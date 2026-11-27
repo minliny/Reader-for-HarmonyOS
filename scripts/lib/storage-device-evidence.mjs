@@ -18,10 +18,20 @@ const names = ['reader-core.sqlite3', 'reader-core.sqlite3-wal', 'reader-core.sq
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 const json = value => JSON.stringify(value);
 const errorText = /Permission denied|No such file|Connect server failed|Device not found|No devices|\berror:|\bfailed\b/i;
+const hdcRefusal = /^\[Fail\]\[(E[0-9]{6})\](?=[ \t]|$)/m;
 function successful(result, label) {
   const output = `${result.stdout ?? ''}`;
   if (result.error || result.status !== 0 || result.stderr?.trim() || errorText.test(output)) throw new Error(`${label} did not complete with verified output`);
   return output;
+}
+function successfulHdc(result, label) {
+  // HDC can report a guest-side refusal while the client exits successfully.
+  const refusal = hdcRefusal.exec(result.stdout ?? '') ?? hdcRefusal.exec(result.stderr ?? '');
+  if (refusal) {
+    const code = refusal[1];
+    throw Object.assign(new Error(`${label} failed (HDC ${code})`), { code });
+  }
+  return successful(result, label);
 }
 function localCommand(program, args, label) {
   const result = portableSpawnSync(program, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
@@ -38,14 +48,15 @@ function localRecord(path) {
   const bytes = readFileSync(path);
   return { bytes: bytes.length, sha256: sha(bytes) };
 }
-function checkedShell(context, command, sandbox = false) {
+function checkedShell(context, command, label, sandbox = false) {
   const sentinel = `READER_STORAGE_OK_${randomUUID().replaceAll('-', '')}`;
   const guarded = `set -e; ${command}; printf '\\n${sentinel}\\n'`;
-  const result = sandbox ? context.runHdc(['-t', context.target, 'shell', '-b', context.bundleName, guarded], { timeoutMs: 30000 }) :
-    context.query(guarded, { timeoutMs: 30000 });
-  const output = successful(result, 'official storage shell');
+  const options = { timeoutMs: 30000, allowFailure: true };
+  const result = sandbox ? context.runHdc(['-t', context.target, 'shell', '-b', context.bundleName, guarded], options) :
+    context.query(guarded, options);
+  const output = successfulHdc(result, label);
   const marker = `\n${sentinel}\n`;
-  if (!output.endsWith(marker)) throw new Error('storage shell did not return its success sentinel');
+  if (!output.endsWith(marker)) throw new Error(`${label} did not return its success sentinel`);
   return output.slice(0, -marker.length).trim();
 }
 export function parseStorageBundleDetails(output, bundleName) {
@@ -55,7 +66,7 @@ export function parseStorageBundleDetails(output, bundleName) {
   return { uid, metadataSha256: sha(json(value)), value };
 }
 function bundleDetails(context) {
-  const output = successful(context.query(`bm dump -n ${context.bundleName}`, { timeoutMs: 30000 }), 'installed bundle metadata');
+  const output = successfulHdc(context.query(`bm dump -n ${context.bundleName}`, { timeoutMs: 30000, allowFailure: true }), 'installed bundle metadata');
   return parseStorageBundleDetails(output, context.bundleName);
 }
 export function assertStorageProcessInventory(output, uid) {
@@ -66,7 +77,7 @@ export function assertStorageProcessInventory(output, uid) {
   if (rows.some(row => Number(row.trim().split(/\s+/)[0]) === uid)) throw new Error('application UID still has a writer process; no storage admission');
 }
 function requireStopped(context, uid) {
-  assertStorageProcessInventory(checkedShell(context, 'ps -A -o UID,PID,PPID,NAME'), uid);
+  assertStorageProcessInventory(checkedShell(context, 'ps -A -o UID,PID,PPID,NAME', 'stopped application UID inventory'), uid);
 }
 export function parseStorageFileObservation(output) {
   const lines = output.split(/\r?\n/);
@@ -85,7 +96,7 @@ export function assertStorageFilesUnchanged(expected, observed) {
 }
 function deviceFiles(context) {
   const output = checkedShell(context, `test -d ${quote(storageRoot)}; test ! -L ${quote(storageRoot)}; ` +
-    names.map(name => { const path = `${storageRoot}/${name}`; return `if test -e ${quote(path)}; then test -f ${quote(path)}; test ! -L ${quote(path)}; sha256sum ${quote(path)}; else printf 'MISSING ${name}\\n'; fi`; }).join('; '), true);
+    names.map(name => { const path = `${storageRoot}/${name}`; return `if test -e ${quote(path)}; then test -f ${quote(path)}; test ! -L ${quote(path)}; sha256sum ${quote(path)}; else printf 'MISSING ${name}\\n'; fi`; }).join('; '), 'official sandbox storage file observation', true);
   return parseStorageFileObservation(output);
 }
 function probeCopy(inspector, database) {
@@ -105,7 +116,10 @@ export function collectStorageDeviceEvidence(context) {
   const python = resolveHarmonyTool('python', { cwd: hostRoot });
   const bundle = bundleDetails(context);
   if (context.mode === 'install') {
-    const stopped = successful(context.query(`aa force-stop ${context.bundleName}`, { timeoutMs: 30000 }), 'application force-stop');
+    // Establish that the official sandbox channel works before stopping the app.
+    const operation = 'official bundle sandbox access preflight';
+    if (checkedShell(context, 'true', operation, true) !== '') throw new Error(`${operation} returned unexpected output`);
+    const stopped = successfulHdc(context.query(`aa force-stop ${context.bundleName}`, { timeoutMs: 30000, allowFailure: true }), 'application force-stop');
     if (!/force stop process successfully\./.test(stopped)) throw new Error('application stop was not acknowledged');
   }
   requireStopped(context, bundle.uid);
@@ -118,8 +132,8 @@ export function collectStorageDeviceEvidence(context) {
   const records = [];
   for (const source of before.filter(row => row.sha256 !== null)) {
     const destination = resolve(raw, source.name);
-    const output = successful(context.runHdc(['-t', context.target, 'file', 'recv', '-b', context.bundleName,
-      `${storageRoot}/${source.name}`, destination], { timeoutMs: 120000 }), 'official sandbox transfer');
+    const output = successfulHdc(context.runHdc(['-t', context.target, 'file', 'recv', '-b', context.bundleName,
+      `${storageRoot}/${source.name}`, destination], { timeoutMs: 120000, allowFailure: true }), 'official sandbox transfer');
     if (!/FileTransfer finish,.*File count = 1\b/.test(output)) throw new Error('sandbox transfer has no complete-file receipt');
     const actual = localRecord(destination);
     if (actual.sha256 !== source.sha256) throw new Error('transferred storage bytes do not match the stopped application');
