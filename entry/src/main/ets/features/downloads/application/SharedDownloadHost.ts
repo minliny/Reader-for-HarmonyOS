@@ -1,6 +1,6 @@
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from '../../../app/ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { SharedDownloadGateway } from './SharedDownloadGateway';

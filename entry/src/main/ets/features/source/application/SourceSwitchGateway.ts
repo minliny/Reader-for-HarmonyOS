@@ -14,7 +14,7 @@ import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure 
 import { acquisitionCandidateRank, acquisitionReadableCurrent, acquisitionBookFailureCurrent,
   acquisitionAttemptFailureCurrent } from '../../../app/library/BookAcquisitionPresentation';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import {
   classifyReaderSource,
   readerSourceCategoryIsText,

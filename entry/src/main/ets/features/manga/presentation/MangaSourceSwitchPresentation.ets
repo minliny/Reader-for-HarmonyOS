@@ -1,6 +1,6 @@
 import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';

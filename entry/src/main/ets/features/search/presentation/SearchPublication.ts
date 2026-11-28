@@ -1,5 +1,5 @@
 import type { SearchEntrySourceReadObservation, SearchPresentation } from './SearchPresentation';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { SearchSource } from '../application/SearchGateway';
 
 /** Navigation-owned immutable snapshots. Never pass the payload through @Prop:

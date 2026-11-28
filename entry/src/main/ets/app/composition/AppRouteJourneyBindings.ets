@@ -26,7 +26,7 @@ import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase
 import { ReaderExitActions, type ReaderExitActionPorts } from './ReaderExitActions';
 import type { SystemFileOpenReaderIdentity } from '../navigation/ReaderSystemFileOpenNavigationHost';
 import { errorMessageOf } from '../ErrorMessage';
-import type { ShelfBook, BookshelfState } from '../ReaderCoreGateway';
+import type { ShelfBook, BookshelfState } from '../ReaderCoreGatewayTypes';
 import type { BookshelfDataState, BookshelfFilter } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
 import type { BookshelfDetailScenePorts } from '../../features/bookshelf/ui/BookshelfDetailScene';

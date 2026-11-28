@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../ReaderCoreGateway';
+import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ReaderNavigation, ReaderNavigationSnapshot } from '../navigation/ReaderNavigation';
 import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfViewState';

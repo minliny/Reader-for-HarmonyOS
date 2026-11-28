@@ -565,10 +565,14 @@ function checkExpectedSignature(hapPath, kind, signature) {
 }
 
 /** Build-only path. One JVM may run while the already opened ZIP is inspected. */
-async function inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries = []) {
+async function inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries = [], onWhileSigning) {
   const java = resolveHarmonyTool('java');
-  if (!canOverlapHapSignature(java)) return measureBuildStep('inspectHap.synchronousSigner', () =>
-    inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries));
+  if (!canOverlapHapSignature(java)) {
+    const sealed = measureBuildStep('inspectHap.synchronousSigner', () =>
+      inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries));
+    if (onWhileSigning) onWhileSigning();
+    return sealed;
+  }
   const verifyRoot = mkdtempSync(join(tmpdir(), 'reader-hap-signature-'));
   let task;
   try {
@@ -577,6 +581,7 @@ async function inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResourc
       hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, () => {
         task = startHapSignatureProcess(java, args, REPO_ROOT);
       }, forbiddenResourceEntries));
+    if (onWhileSigning) onWhileSigning();
     const waiting = performance.now();
     const result = await task.result;
     recordBuildElapsed('inspectHap.signToolWait', waiting);
@@ -1034,7 +1039,7 @@ export function syncNative(env = process.env) {
   }
 }
 
-function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCommand, buildClass, evidence, sdk, env) {
+function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCommand, buildClass, evidence, sdk, env, provenanceOptions = {}) {
   const stripTool = resolveHarmonyTool('objcopy');
   const output = resolve(runDir, `${buildClass}-${basename(hap, '.hap')}-provenance.json`);
   const { manifest } = generateBuildProvenance([
@@ -1047,7 +1052,7 @@ function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCommand, 
     '--hvigor-version', hvigorVersion,
     '--sdk-version', `HarmonyOS ${sdk.version} (API ${sdk.apiVersion})`,
   ], { inspectedHap: { ...evidence.inspectedHap, assertUnchanged: evidence.assertUnchanged },
-    buildClass, cacheStrippedNative: buildClass === 'iteration' });
+    buildClass, cacheStrippedNative: buildClass === 'iteration', ...provenanceOptions });
   return { path: basename(output), manifest };
 }
 
@@ -1374,13 +1379,31 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     }));
     const expectedBundledSources = sourceRecord(`entry/src/main/${bundledSourceEntry}`);
     if (!expectedBundledSources) fail('bundled source input is missing from the build snapshot');
+    const acceptance = buildClass === 'acceptance';
+    let controllerAfter;
+    let workspaceContractAfter;
+    let harmonyGitAfter;
+    let coreGitAfter;
+    const collectAfterChecks = () => {
+      if (controllerAfter !== undefined) return;
+      controllerAfter = measureBuildStep('controllerAfter', () => controllerSnapshot());
+      assertSnapshotUnchanged(harmonyGateBefore, controllerAfter, 'Harmony build controller and gate inputs');
+      workspaceContractAfter = measureBuildStep('workspaceContractAfter', () => workspaceContractSnapshot());
+      assertSnapshotUnchanged(workspaceContractBefore, workspaceContractAfter, 'workspace HAP contract and skill inputs');
+      harmonyGitAfter = measureBuildStep('gitHarmonyAfter', () => gitRecord(REPO_ROOT, acceptance));
+      assertGitRecordUnchanged(sourceGitBefore, harmonyGitAfter, 'Harmony source worktree');
+      coreGitAfter = measureBuildStep('gitCoreAfter', () => gitRecord(CORE_ROOT, acceptance));
+      assertGitRecordUnchanged(coreGitBefore, coreGitAfter, 'Core source worktree');
+    };
     const inspected = new Map();
-    for (const path of artifactPaths) {
+    for (let index = 0; index < artifactPaths.length; index += 1) {
+      const path = artifactPaths[index];
       const started = performance.now();
       try {
         inspected.set(path, await inspectBuiltHapForSeal(path,
           basename(path).endsWith('-signed.hap') ? 'signed' : 'unsigned', basename(path),
-          requiredResources, abi, appIdentity.expectedVersion, expectedBundledSources, omittedLeanFontArchiveEntries));
+          requiredResources, abi, appIdentity.expectedVersion, expectedBundledSources, omittedLeanFontArchiveEntries,
+          index === 0 ? collectAfterChecks : undefined));
       } finally { recordBuildElapsed('inspectHap', started); }
     }
     const artifacts = [...inspected.values()].map(evidence => evidence.artifact);
@@ -1398,15 +1421,9 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     measureBuildStep('resolvedDependenciesAfter', () => assertResolvedCorePackage(sandboxRepo, expectedVendor));
     if (incremental) preserveIncrementalCache = true;
     assertSnapshotUnchanged(sourceBefore, sourceAfter, 'source worktree build inputs');
-    const controllerAfter = measureBuildStep('controllerAfter', () => controllerSnapshot());
-    assertSnapshotUnchanged(harmonyGateBefore, controllerAfter, 'Harmony build controller and gate inputs');
+    collectAfterChecks();
     measureBuildStep('appIdentityAfter', () => assertAppIdentityUnchanged(appIdentity, nativeEnvironment,
       { precomputedRecords: appContentRecords(sourceAfter, controllerAfter) }));
-    assertSnapshotUnchanged(workspaceContractBefore, measureBuildStep('workspaceContractAfter', () => workspaceContractSnapshot()),
-      'workspace HAP contract and skill inputs');
-    const acceptance = buildClass === 'acceptance';
-    assertGitRecordUnchanged(sourceGitBefore, measureBuildStep('gitHarmonyAfter', () => gitRecord(REPO_ROOT, acceptance)), 'Harmony source worktree');
-    assertGitRecordUnchanged(coreGitBefore, measureBuildStep('gitCoreAfter', () => gitRecord(CORE_ROOT, acceptance)), 'Core source worktree');
 
     writeJson(resolve(runDir, 'app-content-snapshot.json'), appIdentity.contentSnapshot);
     writeJson(resolve(runDir, 'app-release-ledger.json'), appIdentity.ledger);
@@ -1429,6 +1446,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
         evidence,
         appIdentity.contentSnapshot.buildIdentityInputs.toolchain.sdk.ets,
         nativeEnvironment,
+        buildClass === 'iteration' ? { precomputedGit: { core: coreGitAfter, harmony: harmonyGitAfter }, precomputedCoreSnapshotVerified: true } : {},
       ));
       nativeProvenance.push(provenance);
       artifact.storageContract = measureBuildStep('storageDelivery', () =>

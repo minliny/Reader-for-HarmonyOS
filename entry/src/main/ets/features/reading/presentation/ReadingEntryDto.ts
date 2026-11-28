@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookshelfSourceDisplayName } from '../../bookshelf/application/BookshelfSourceNameProjection';
 import type { RemoteReadingEntryInput } from '../application/ReadingEntryHost';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../application/RemoteReadingFlowGateway';

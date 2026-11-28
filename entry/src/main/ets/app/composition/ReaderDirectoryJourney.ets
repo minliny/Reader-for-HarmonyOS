@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { ShelfBook } from '../ReaderCoreGateway';
+import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { DirectoryReturnTarget, ReaderNavigation, ReaderNavigationSnapshot } from '../navigation/ReaderNavigation';
 import type { LocalReadingTocEntry } from '../../features/reading/application/LocalReadingFlowTypes';

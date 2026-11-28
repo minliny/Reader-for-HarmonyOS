@@ -338,6 +338,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 
 export function generateBuildProvenance(argv, {
   inspectedHap, buildClass, cacheStrippedNative = false,
+  precomputedGit, precomputedCoreSnapshotVerified = false,
   command = [process.execPath, scriptPath, ...argv],
 } = {}) {
   const args = parseArgs(argv);
@@ -389,8 +390,8 @@ export function generateBuildProvenance(argv, {
   if (requiredRustProfile !== undefined && coreIdentity.rustProfile !== requiredRustProfile) {
     throw new Error(`Core build identity must use the selected Rust profile: ${requiredRustProfile}`);
   }
-  const coreGit = gitRecord(coreRepo);
-  const harmonyGit = gitRecord(harmonyRepo);
+  const coreGit = precomputedGit?.core ?? gitRecord(coreRepo);
+  const harmonyGit = precomputedGit?.harmony ?? gitRecord(harmonyRepo);
   if (coreIdentity.gitCommit !== coreGit.commit || coreIdentity.gitDirty !== coreGit.dirty) {
     throw new Error('Core build identity does not match the Core worktree used for the manifest');
   }
@@ -408,13 +409,30 @@ export function generateBuildProvenance(argv, {
   }
   const coreInputArtifact = fileRecord(coreInputPath);
   const coreInputSnapshot = JSON.parse(readRegular(coreInputPath, 'utf8'));
-  verifyCoreBuildSnapshot(coreRepo, coreInputSnapshot);
+  if (!(precomputedCoreSnapshotVerified && buildClass === 'iteration' && allowDirty)) {
+    verifyCoreBuildSnapshot(coreRepo, coreInputSnapshot);
+  }
   const hostTrackedInputs = execFileSync('git', ['-C', harmonyRepo, 'ls-files', '--cached', '-z'], {
     encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   }).split('\0').filter(path => path && !path.startsWith('.reader-artifacts/') && !path.startsWith('.reader-local/'));
+  const outputBase = basename(outputCanonical);
+  const dirRealpathCache = new Map();
+  const cachedCanonicalPath = candidate => {
+    const parent = dirname(candidate);
+    let realParent = dirRealpathCache.get(parent);
+    if (realParent === undefined) {
+      realParent = lstatSync(parent, { throwIfNoEntry: false }) ? realpathSync(parent) : canonicalPath(parent);
+      dirRealpathCache.set(parent, realParent);
+    }
+    const stat = lstatSync(candidate, { throwIfNoEntry: false });
+    if (stat && !stat.isSymbolicLink()) return resolve(realParent, basename(candidate));
+    return canonicalPath(candidate);
+  };
+  const mayCollideWithOutput = candidate =>
+    basename(candidate) === outputBase || Boolean(lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink());
   const sourceInputs = [...coreInputSnapshot.files.map(file => resolve(coreRepo, file.path)),
     ...hostTrackedInputs.map(path => resolve(harmonyRepo, path))];
-  if (sourceInputs.some(path => canonicalPath(path) === outputCanonical)) {
+  if (sourceInputs.some(path => mayCollideWithOutput(path) && cachedCanonicalPath(path) === outputCanonical)) {
     throw new Error('provenance output must not replace a Core/Host source input');
   }
   if (buildEvidence.values['core_input_snapshot_sha256'] !== coreInputArtifact.sha256) {
@@ -430,7 +448,7 @@ export function generateBuildProvenance(argv, {
     throw new Error('Harmony app native input does not match the NAPI package native library');
   }
   const napiPackage = parsePackageManifest(napiManifestPath);
-  if (fileRecord(napiManifestPath).sha256 !== buildEvidence.values['package_manifest_sha256']) {
+  if (napiPackage.sha256 !== buildEvidence.values['package_manifest_sha256']) {
     throw new Error('Core build evidence does not bind the NAPI package manifest');
   }
   const vendor = treeRecord(vendorRoot);
@@ -445,7 +463,9 @@ export function generateBuildProvenance(argv, {
   verifyStorageBuildContract(storageBuildContract, { coreIdentity, identitySha256: identityArtifact.sha256,
     coreInputSnapshot, nativeRecord: nativeSo,
     contractSource: readRegular(resolve(coreRepo, 'storage/storage-contract.v1.json'), 'utf8') });
-  verifyStorageBootstrapIdentity(readRegular(bootstrapIdentityPath), storageBuildContract);
+  const bootstrapBytes = readRegular(bootstrapIdentityPath);
+  const bootstrapSha256 = sha256(bootstrapBytes);
+  verifyStorageBootstrapIdentity(bootstrapBytes, storageBuildContract);
   if (buildEvidence.values['storage_contract_sha256'] !== fileRecord(storageCompanionPath).sha256) {
     throw new Error('Core build evidence does not bind the storage companion');
   }
@@ -469,7 +489,7 @@ export function generateBuildProvenance(argv, {
   if (hapRecord.bytes !== lstatSync(hapPath).size) throw new Error('inspected HAP size changed');
   const embeddedNative = exactHapRecord(archive.embeddedNative, nativeEntry);
   const embeddedBootstrap = exactHapRecord(archive.embeddedBootstrap, bootstrapEntry);
-  if (embeddedBootstrap.sha256 !== fileRecord(bootstrapIdentityPath).sha256) {
+  if (embeddedBootstrap.sha256 !== bootstrapSha256) {
     throw new Error('HAP storage bootstrap expectation differs from the verified Native companion');
   }
   const cachedPackaging = cacheStrippedNative ?

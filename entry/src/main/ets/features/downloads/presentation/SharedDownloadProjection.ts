@@ -1,4 +1,4 @@
-import type { ShelfBook, ShelfReadingPosition } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook, ShelfReadingPosition } from '../../../app/ReaderCoreGatewayTypes';
 import type { LocalReadingDownloadState } from '../../reading/application/LocalReadingFlowTypes';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 

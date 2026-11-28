@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookContentKindLabel } from '../../../app/library/BookCoverDisplay.ts';
 import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation.ts';
 

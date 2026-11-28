@@ -1,6 +1,6 @@
 import { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { ReaderSystemFileOpenHost } from '../composition/system-open/ReaderSystemFileOpenHost';
-import type { ShelfBook } from '../ReaderCoreGateway';
+import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 
 export interface SystemFileOpenReaderIdentity { sourceId: string; bookId: string; }
 export interface SystemFileOpenNavigationView {

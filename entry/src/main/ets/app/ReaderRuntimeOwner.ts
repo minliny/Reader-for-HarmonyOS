@@ -1405,4 +1405,7 @@ registerRuntimeOwnerAccessors(
   (): ReaderRuntimeOwner => ReaderRuntimeOwner.current(),
   (candidate: object): boolean => ReaderRuntimeOwner.isCurrent(candidate as ReaderRuntimeOwner),
 );
-registerRuntimeRequestPort((): ReaderRuntimeRequestPort => ReaderRuntimeOwner.current());
+registerRuntimeRequestPort(
+  (): ReaderRuntimeRequestPort => ReaderRuntimeOwner.current(),
+  (candidate: object): boolean => ReaderRuntimeOwner.isCurrent(candidate as ReaderRuntimeOwner),
+);

@@ -1,5 +1,5 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { BookshelfState, ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { BookshelfState, ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { BookshelfFlowGateway, type BookshelfDataState, type BookshelfFilter } from './BookshelfFlowGateway';
 import { BookshelfCatalogUpdate, type BookshelfCatalogProgress } from './BookshelfCatalogUpdate';

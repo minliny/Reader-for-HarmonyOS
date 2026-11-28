@@ -15,7 +15,7 @@ import {
   TYPE_SHELF_LIST_STATUS,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { BOOKSHELF_LIST_PROGRESS_STROKE } from './BookshelfGridSpec';
 import { bookshelfContinueCardFrame, type BookshelfContinueCardFrame } from './BookshelfContinueCardSpec';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
