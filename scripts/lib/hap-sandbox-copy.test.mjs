@@ -186,10 +186,20 @@ test('copySourceSandbox omits docs, tests, and CI metadata directories outside B
   }
 });
 
-test('requiredHapResources leanFonts omits extra font faces while preserving core fonts, identity, and licenses', () => {
-  const repoRoot = join(import.meta.dirname, '..', '..');
-  const full = requiredHapResources(repoRoot);
-  const lean = requiredHapResources(repoRoot, { leanFonts: true });
+test('requiredHapResources leanFonts omits extra font faces while preserving core fonts, identity, and licenses', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-hap-required-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const required = JSON.parse(readFileSync(join(import.meta.dirname, 'hap-required-resources.json'), 'utf8'));
+  const putRaw = (rel, text = `asset:${rel}\n`) => {
+    const target = join(root, 'entry/src/main/resources/rawfile', rel);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  };
+  for (const rel of required.paths) {
+    putRaw(rel, rel === 'reader-core-storage-identity.v1.json' ? '{"schemaVersion":1}\n' : `asset:${rel}\n`);
+  }
+  const full = requiredHapResources(root);
+  const lean = requiredHapResources(root, { leanFonts: true });
   const leanPaths = new Set(lean.map(entry => entry.path));
   assert.equal(full.length - lean.length, LEAN_OMITTED_FONT_FILES.length);
   for (const omitted of LEAN_OMITTED_FONT_FILES) {
