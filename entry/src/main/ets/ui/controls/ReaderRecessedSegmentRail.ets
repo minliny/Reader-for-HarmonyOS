@@ -21,8 +21,8 @@ export interface ReaderRecessedSegmentOption {
  */
 @Component
 export struct ReaderRecessedSegmentRail {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
   @StorageProp('readerReduceMotion') @Watch('syncThumb') private reduceMotion: boolean = false;
   @Prop @Watch('syncThumb') options: ReaderRecessedSegmentOption[] = [];
   @Prop @Watch('moveThumb') selectedId: string = '';

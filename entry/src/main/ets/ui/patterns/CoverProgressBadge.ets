@@ -16,8 +16,8 @@ export type CoverProgressBadgeVariant = 'pill' | 'inline';
  */
 @Component
 export struct CoverProgressBadge {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerUiConfigurationRevision') private configurationRevision: number = 0;
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerUiConfigurationRevision') private configurationRevision: number = 0;
   @Prop percent: number = 0;
   @Prop variant: CoverProgressBadgeVariant = 'pill';
   @Prop compactScale: number = 1;

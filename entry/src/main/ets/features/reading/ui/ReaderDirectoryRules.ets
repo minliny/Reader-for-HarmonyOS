@@ -51,8 +51,8 @@ export struct ReaderDirectoryRules {
   @Prop focusTargetId: string = '';
   @Prop availableWidthVp: number = -1;
   @Prop availableHeightVp: number = -1;
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
-  @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @State private rules: DirectoryRuleDraft[] = [];
   private nextRuleId: number = 0;
   @State private message: string = '';

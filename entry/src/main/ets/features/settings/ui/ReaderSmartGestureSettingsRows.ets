@@ -12,7 +12,7 @@ const TAP_ACTIONS: ReaderSmartTapAction[] = ['next', 'toggleControls', 'none'];
 @Component
 export struct ReaderSmartGestureSettingsRows {
   @StorageLink('readerSmartGestureSettings') private settings: ReaderSmartGestureSettings = DEFAULT_READER_SMART_GESTURES;
-  @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @Prop generation: number = 0;
   @State private saving: boolean = false;
   inputCurrent: () => boolean = (): boolean => false;
