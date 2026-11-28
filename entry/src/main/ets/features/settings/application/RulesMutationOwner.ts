@@ -1,7 +1,7 @@
 import { RULES_MUTATION_METHODS } from './RulesMutationContract';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { isCurrentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { RulesMutationIntentStore, type RulesMutationIntent, type RuleSubscriptionJourney, type RuleSubscriptionStep } from './RulesMutationIntentStore';
@@ -352,7 +352,7 @@ export class RulesMutationOwner {
     this.state.message = '上次规则操作仍需核对，暂不可覆盖当前记录';
   }
   private params(intent: RulesMutationIntent): JsonObject { return { operationId: intent.operationId, sequence: intent.sequence, mutation: intent.mutation }; }
-  private current(admission: () => boolean): boolean { try { return ReaderRuntimeOwner.isCurrent(this.runtime as ReaderRuntimeOwner) && admission(); } catch (_) { return false; } }
+  private current(admission: () => boolean): boolean { try { return isCurrentRuntimeRequestPort(this.runtime as ReaderRuntimeRequestPort) && admission(); } catch (_) { return false; } }
   private requireSubscriptionCapability(kind: 0 | 1 | 2 | 3): void {
     this.requireCapability();
     if (kind===3) return;

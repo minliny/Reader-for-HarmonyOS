@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookshelfManagementMutationState } from './BookshelfManagementIntentStore';

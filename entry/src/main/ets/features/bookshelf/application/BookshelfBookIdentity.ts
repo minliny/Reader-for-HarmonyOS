@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookAuthorIdentity, bookIdentityText, bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import type { SearchBook } from '../../search/application/SearchGateway';
 import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';

@@ -1,5 +1,5 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { BookshelfState, ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { BookshelfState, ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { BookshelfHost } from '../application/BookshelfHost';

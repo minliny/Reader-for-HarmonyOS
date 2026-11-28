@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { TOK_CONTENT_MAX_W_PHONE, TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET, TOK_SPACE_CONTROL_INLINE, TOK_SPACE_MD } from '../../../ui/foundation/ReaderTokens';

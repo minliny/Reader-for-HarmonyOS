@@ -1,10 +1,10 @@
-import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import type { ReaderRoute } from '../../../app/navigation/ReaderNavigation';
 import { MangaBookPresentation } from './MangaBookPresentation';
 import { MangaSessionGateway } from '../application/MangaSessionGateway';
 
 export interface MangaPositionScene {
-  owner?: ReaderRuntimeOwner;
+  owner?: ReaderRuntimeRequestPort;
   mounting: number;
   navigation: number;
   route: ReaderRoute;
@@ -16,7 +16,7 @@ export interface MangaPositionScene {
 }
 
 interface MangaPositionOpening {
-  owner: ReaderRuntimeOwner;
+  owner: ReaderRuntimeRequestPort;
   identity: string;
   current: () => boolean;
   project: () => void;

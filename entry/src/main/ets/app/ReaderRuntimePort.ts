@@ -14,9 +14,14 @@ export interface ReaderRuntimeRequestPort {
 }
 
 let getCurrentRequestPortFn: (() => ReaderRuntimeRequestPort) | undefined;
+let isCurrentRequestPortFn: ((candidate: object) => boolean) | undefined;
 
-export function registerRuntimeRequestPort(getCurrent: () => ReaderRuntimeRequestPort): void {
+export function registerRuntimeRequestPort(
+  getCurrent: () => ReaderRuntimeRequestPort,
+  isCurrent?: (candidate: object) => boolean,
+): void {
   getCurrentRequestPortFn = getCurrent;
+  isCurrentRequestPortFn = isCurrent;
 }
 
 export function currentRuntimeRequestPort(): ReaderRuntimeRequestPort {
@@ -24,4 +29,8 @@ export function currentRuntimeRequestPort(): ReaderRuntimeRequestPort {
     throw new Error('ReaderRuntimeOwner must be installed by EntryAbility');
   }
   return getCurrentRequestPortFn();
+}
+
+export function isCurrentRuntimeRequestPort(candidate: object): boolean {
+  return isCurrentRequestPortFn !== undefined && isCurrentRequestPortFn(candidate);
 }

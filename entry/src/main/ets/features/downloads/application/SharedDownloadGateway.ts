@@ -1,6 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { LocalReadingFlowGateway, type LocalReadingDownloadState } from '../../reading/application/LocalReadingFlowGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';

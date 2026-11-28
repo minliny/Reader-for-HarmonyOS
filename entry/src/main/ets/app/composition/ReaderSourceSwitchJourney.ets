@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../ReaderCoreGateway';
+import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { DetailReturnRoute, ReaderNavigation, ReaderReturnContext } from '../navigation/ReaderNavigation';
 import type { MangaSourceSwitchPresentation, MangaSourceSwitchScene } from '../../features/manga/presentation/MangaSourceSwitchPresentation';

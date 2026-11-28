@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway.ts';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes.ts';
 
 export interface BookshelfBookSlotLike {
   readonly key: string;

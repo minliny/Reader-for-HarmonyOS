@@ -1,5 +1,5 @@
 import hilog from '@ohos.hilog';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderExitLease } from '../../../app/navigation/ReaderNavigation';
 import type { BookshelfCatalogSeeds } from '../../bookshelf/application/BookshelfCatalogOwner';

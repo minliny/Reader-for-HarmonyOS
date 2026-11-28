@@ -1,7 +1,7 @@
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
 import type { SearchBook, SearchResultDelta } from '../application/SearchGateway';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { SearchViewState } from './SearchViewState';
 import { SearchResultRelevance } from './SearchResultRelevance';
 import { searchCandidateRank } from './SearchCandidatePolicy';

@@ -4,7 +4,7 @@ import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { isCurrentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 
@@ -342,5 +342,5 @@ export class RulesMutationIntentStore {
         throw new Error('订阅更新结果与预期步骤不匹配');
     }
   }
-  private assertCurrent(): void { if (!ReaderRuntimeOwner.isCurrent(this.runtime as ReaderRuntimeOwner)) throw new Error('规则服务已退役，请由当前服务核对原记录'); }
+  private assertCurrent(): void { if (!isCurrentRuntimeRequestPort(this.runtime as ReaderRuntimeRequestPort)) throw new Error('规则服务已退役，请由当前服务核对原记录'); }
 }

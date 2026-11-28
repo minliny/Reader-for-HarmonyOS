@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { ReadingOfflineGateway, type ReadingOfflineProjectionFailureObserver,
   type ReadingOfflineProjectionFailureStage } from '../../reading/application/ReadingOfflineGateway';

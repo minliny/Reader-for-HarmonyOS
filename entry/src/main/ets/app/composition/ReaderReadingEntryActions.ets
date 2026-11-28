@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../ReaderCoreGateway';
+import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from '../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ReaderEntryStartupTrace } from '../ReaderStartupTrace';
