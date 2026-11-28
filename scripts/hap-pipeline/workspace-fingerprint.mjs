@@ -19,6 +19,8 @@ export const BUILD_INPUTS = [
   'entry/src',
   'entry/libs',
   'entry/vendor/core-harmony',
+  // The contract HAR is a first-party build input and must be sealed with the HAP.
+  'foundation-contracts',
   'build-profile.json5',
   'entry/build-profile.json5',
   'hvigor-config.json5',
@@ -31,7 +33,7 @@ export const BUILD_INPUTS = [
   'entry/oh-package-lock.json5',
 ];
 export const DEPENDENCY_INPUTS = BUILD_INPUTS.filter(path => /(?:^|\/)oh-package(?:-lock)?\.json5$/.test(path) ||
-  path === 'entry/vendor/core-harmony');
+  path === 'entry/vendor/core-harmony' || path === 'foundation-contracts');
 // App identity, controller snapshots and storage proofs bind the same implementation files.
 export const HAP_PIPELINE_INPUTS = [
   'scripts/hap-pipeline.mjs',

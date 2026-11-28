@@ -1,0 +1,12 @@
+{
+  "module": {
+    "name": "foundation-contracts",
+    "type": "har",
+    "description": "Reader platform-neutral contracts for HarmonyOS shared modules.",
+    "deviceTypes": [
+      "phone",
+      "tablet",
+      "2in1"
+    ]
+  }
+}

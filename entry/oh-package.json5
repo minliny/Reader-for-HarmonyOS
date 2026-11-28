@@ -6,6 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "@reader/core-harmony": "file:./vendor/core-harmony"
+    "@reader/core-harmony": "file:./vendor/core-harmony",
+    "@reader/foundation-contracts": "file:../foundation-contracts"
   }
 }

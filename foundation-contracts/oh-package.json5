@@ -1,0 +1,8 @@
+{
+  "name": "@reader/foundation-contracts",
+  "version": "0.1.0",
+  "description": "Reader platform-neutral contracts for HarmonyOS shared modules.",
+  "main": "Index.ts",
+  "types": "Index.ts",
+  "dependencies": {}
+}
