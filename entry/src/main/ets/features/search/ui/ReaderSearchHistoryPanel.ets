@@ -17,7 +17,7 @@ import { SearchHistoryGeometry, SearchHistoryPanelLayout } from './SearchHistory
 /** A bounded non-scrolling history panel showing at most 6 complete rows. */
 @Component
 export struct ReaderSearchHistoryPanel {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @State private pressedKey: string = '';
   private readonly delayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
     this.pressedKey = key;

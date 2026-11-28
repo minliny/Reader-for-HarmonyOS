@@ -17,7 +17,7 @@ export struct ReaderDirectoryChapterRow {
     if (key.length === 0) this.pressedKey = '';
     else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
   });
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
   @Prop rowHeight: number = 44;
   @Prop currentChapterIndex: number = -1;

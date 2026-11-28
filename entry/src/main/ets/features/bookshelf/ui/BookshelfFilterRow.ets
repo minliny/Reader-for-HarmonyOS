@@ -21,8 +21,8 @@ const BOOKSHELF_SOURCE_FILTER_OPTIONS: ReaderRecessedSegmentOption[] = [
 
 @Component
 export struct BookshelfFilterContent {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
 
   @Prop navigation: number = 0;
   @Prop contentFilter: string = 'all';

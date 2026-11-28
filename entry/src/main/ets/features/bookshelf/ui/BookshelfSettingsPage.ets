@@ -26,7 +26,7 @@ const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
 @Component
 export struct BookshelfSettingsPage {
   @Prop embeddedWide: boolean = false;
-  @StorageLink('readerAppForeground') private appForeground: boolean = true;
+  @StorageProp('readerAppForeground') private appForeground: boolean = true;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
   @StorageLink('readerBookshelfViewMode') private mode: string = DEFAULT_BOOKSHELF_VIEW;
