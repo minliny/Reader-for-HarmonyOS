@@ -159,9 +159,30 @@ prepare_hap_tools() {
   check_hap_tools
   printf '%s\n' '@ohos:registry=https://repo.harmonyos.com/npm/' > "$HOME/.npmrc"
   cd "$host"
+  if [[ -n "${HAP_TOOLS_CACHE_DIR:-}" && "${HAP_TOOLS_CACHE_HIT:-false}" == true && -d "$HAP_TOOLS_CACHE_DIR/tools" && ! -L "$HAP_TOOLS_CACHE_DIR/tools" ]]; then
+    rm -rf "$HVIGOR_SHARED_TOOLS"
+    mkdir -p "$(dirname "$HVIGOR_SHARED_TOOLS")"
+    cp -R "$HAP_TOOLS_CACHE_DIR/tools" "$HVIGOR_SHARED_TOOLS"
+    if "$READER_NODE" tools/reader-build-tools.mjs --profile release >/dev/null 2>&1 && \
+       [[ "$("$HVIGOR_SHARED_TOOLS/$wrapper_pnpm/node_modules/.bin/pnpm" --version 2>/dev/null || true)" == "$wrapper_pnpm" ]]; then
+      printf 'hap-build-tools REUSED (cache hit)\n' | tee -a "$summary"
+      return 0
+    fi
+    rm -rf "$HVIGOR_SHARED_TOOLS"
+  fi
   "$READER_NODE" tools/reader-build-tools.mjs --install
   "$NODE_HOME/bin/npm" install --prefix "$HVIGOR_SHARED_TOOLS/$wrapper_pnpm" --save-exact \
     --ignore-scripts --no-audit --no-fund "pnpm@$wrapper_pnpm"
+  if [[ -n "${HAP_TOOLS_CACHE_DIR:-}" && "${HAP_TOOLS_CACHE_HIT:-false}" != true && -d "$HAP_TOOLS_CACHE_DIR" && ! -L "$HAP_TOOLS_CACHE_DIR" ]]; then
+    find "$HAP_TOOLS_CACHE_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+    cp -R "$HVIGOR_SHARED_TOOLS" "$HAP_TOOLS_CACHE_DIR/tools"
+    chmod -R a+rX "$HAP_TOOLS_CACHE_DIR"
+    local owner
+    owner=$(stat -c '%u:%g' "$HAP_TOOLS_CACHE_DIR")
+    if [[ "$owner" != 0:0 ]]; then
+      chown -R "$owner" "$HAP_TOOLS_CACHE_DIR"
+    fi
+  fi
 }
 
 prepare_tools() {
