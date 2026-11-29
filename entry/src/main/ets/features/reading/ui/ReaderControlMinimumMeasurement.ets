@@ -21,7 +21,7 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_UI, TY
   TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
-  READER_CONTROL_BRIGHTNESS_ICON_SIZE, READER_CONTROL_BRIGHTNESS_CONTROL_GAP,
+  readerControlBrightnessMinRailHeight,
   READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, READER_CONTROL_HOME_SECTION_GAP } from './ReaderControlGeometry';
 
 import type { ReaderControlPlaybackProfileData, ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
@@ -288,7 +288,6 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     if (automatic === undefined) return undefined;
     const automaticSize = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
       automatic.heightVp + TOK_BORDER_W * 2, automatic.singleLineWidthVp + TOK_BORDER_W * 2);
-    const automaticHitHeight = Math.max(44, automaticSize);
     const quick = input.measureHomeForm(widths.quickContentWidthVp);
     const full = input.measureHomeForm(widths.fullContentWidthVp);
     if (quick === undefined || full === undefined) return undefined;
@@ -309,9 +308,7 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     }
     // The brightness rail shares the same Quick vertical budget. Its real
     // cap label must fit without shortening the original actionable track.
-    const brightnessMinimum = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH + READER_CONTROL_BRIGHTNESS_ICON_SIZE / 2 +
-      READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 + 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP + 44 +
-      (automaticHitHeight - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
+    const brightnessMinimum = readerControlBrightnessMinRailHeight(automaticSize);
     minimum = { module: minimum.module,
       quick: { heightVp: Math.max(minimum.quick.heightVp, brightnessMinimum),
         minWidthVp: minimum.quick.minWidthVp, fits: minimum.quick.fits && automaticSize <= READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - TOK_BORDER_W * 2 },
