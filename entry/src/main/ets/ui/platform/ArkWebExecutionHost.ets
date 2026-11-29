@@ -6,6 +6,7 @@ import inputMethod from '@ohos.inputMethod';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerAppColor, type ReaderAppColorRole } from '../foundation/ReaderAppColors';
+import { readerSvgTint } from '../foundation/ReaderSvgTint';
 import { readerPaperActionIcon } from '../foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
@@ -313,7 +314,7 @@ export struct ArkWebExecutionHost {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 2 }) {
         Image(icon).width(16).height(16).objectFit(ImageFit.Contain)
-          .fillColor(this.color(danger ? 'app.sourceUi.danger' : 'app.sourceUi.primary'))
+          .attributeModifier(readerSvgTint(this.color(danger ? 'app.sourceUi.danger' : 'app.sourceUi.primary')))
           .accessibilityLevel('no');
         Text(text)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12)

@@ -83,10 +83,12 @@ export class SourceHost {
     const host = this.admitted(identity);
     return host === undefined ? Promise.reject(new Error('书源页面已关闭')) : host.mutateGroup(params);
   }
-  toggleSources(ids: string[], enabled: boolean, identity: string): void {
-    this.admitted(identity)?.toggleSources(ids, enabled);
+  toggleSources(ids: string[], enabled: boolean, identity: string, onApplied?: () => void): void {
+    this.admitted(identity)?.toggleSources(ids, enabled, onApplied);
   }
-  deleteSources(ids: string[], identity: string): void { this.admitted(identity)?.deleteSources(ids); }
+  deleteSources(ids: string[], identity: string, onApplied?: () => void): void {
+    this.admitted(identity)?.deleteSources(ids, onApplied);
+  }
   exportAll(identity: string): void { this.admitted(identity)?.exportAll(); }
   acceptTransferredReports(reports: SourceV9ImportedReport[], sourceIds: string[], identity: string,
     onImportAdmitted?: (importIdentity: number) => void): Promise<boolean> {

@@ -21,6 +21,7 @@ import { projectSourceManagementV9, sourceV9Supports, type SourceV9Counts, type 
 import type { SourceManagementViewState } from '../presentation/SourceJourneyPresentation';
 import { TYPE_SELECT_SOURCE_GROUP_VALUE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { type BookSource } from '../application/SourceGateway';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
@@ -154,6 +155,8 @@ export class SourceManagementFiltersOwner {
   private groupOptionsCacheSource: BookSource[] | undefined = undefined;
   private pendingGroupFocus: string = '';
   private groupFocusRevision: number = 0;
+  private groupCommitTimer: number | undefined = undefined;
+  private searchDebounceTimer: number | undefined = undefined;
   private readonly verificationFilterTextMetrics: Map<SourceFilterTextLane, ReaderSourceTextMetrics> = new Map();
   private readonly verificationFilterTextRevisions: Map<SourceFilterTextLane, number> = new Map();
   private verificationGroupTextMetrics: ReaderSourceTextMetrics | undefined;
@@ -204,6 +207,7 @@ export class SourceManagementFiltersOwner {
   }
 
   selectUngrouped(): void {
+    this.cancelSearchDebounce();
     this.paint().searchQuery = '';
     this.paint().searchInputRevision += 1;
     this.paint().statusValue = '全部';
@@ -212,8 +216,23 @@ export class SourceManagementFiltersOwner {
   }
 
   retireMoreMenu(): void {
+    this.cancelSearchDebounce();
     this.closeMoreMenu();
     this.paint().moreAnchor = undefined;
+  }
+
+  private cancelSearchDebounce(): void {
+    if (this.searchDebounceTimer !== undefined) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = undefined;
+    }
+  }
+
+  private cancelGroupCommit(): void {
+    if (this.groupCommitTimer !== undefined) {
+      clearTimeout(this.groupCommitTimer);
+      this.groupCommitTimer = undefined;
+    }
   }
 
   invalidateGroupChoices(): void { this.groupOptionsCacheSource = undefined; }
@@ -226,6 +245,7 @@ export class SourceManagementFiltersOwner {
 
   retireGroupSelection(): void {
     this.cancelGroupFocus();
+    this.cancelGroupCommit();
     this.verificationGroupTextMetrics = undefined;
     this.host.presentation.setGroupOpen(false);
     this.paint().groupClosing = false;
@@ -272,12 +292,18 @@ export class SourceManagementFiltersOwner {
   commitGroupSelection(option: string, identity: string): void {
     if (!this.groupSearchIsCurrent(identity) || this.visibleGroupOptions().indexOf(option) < 0) return;
     this.cancelGroupFocus();
+    this.cancelGroupCommit();
     // Applying a group can scroll the list to its top before the panel finishes closing.
     this.paint().groupClosingAnchor = this.groupTriggerAnchor();
     this.paint().groupClosing = true;
     this.host.opening.hideManagementKeyboard(this.host.opening.temporaryBackIdentity());
     this.paint().groupValue = option;
-    this.results.changed('group');
+    // Defer the heavy list projection & LazyForEach reload off the tap frame so collapse animates smoothly.
+    this.groupCommitTimer = setTimeout((): void => {
+      this.groupCommitTimer = undefined;
+      if (!this.host.opening.mounted() || this.paint().groupValue !== option) return;
+      this.results.changed('group');
+    }, 16);
   }
 
   groupSearchIsCurrent(identity: string): boolean {
@@ -412,12 +438,6 @@ export class SourceManagementFiltersOwner {
     return readerOverlayPanel(viewport, spec.width, height, 'anchor-end', this.moreAnchorInPane(), 8);
   }
 
-  morePointerX(): number {
-    const anchor = this.moreAnchorInPane();
-    const panel = this.moreMenuRect();
-    return Math.max(6, Math.min(panel.width - 18, anchor.left + anchor.width / 2 - panel.left - 6));
-  }
-
   moreTransition(): TransitionEffect {
     if (this.host.presentation.reduceMotion()) return TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.expand', true));
     return TransitionEffect.asymmetric(
@@ -446,7 +466,19 @@ export class SourceManagementFiltersOwner {
       if (value === this.paint().searchQuery) return;
       this.host.focus.cancelToolsReturnFocus('edit');
       this.paint().searchQuery = value;
+      this.cancelSearchDebounce();
+      if (value.length === 0) {
+        this.results.changed('edit');
+        return;
+      }
+      this.searchDebounceTimer = setTimeout((): void => {
+        this.searchDebounceTimer = undefined;
+        if (identity !== this.sourceSearchInputIdentity() || !this.host.opening.managementOpeningIsCurrent()) return;
+        this.results.changed('edit');
+      }, 120);
+      return;
     }
+    this.cancelSearchDebounce();
     this.results.changed('edit');
   }
 
@@ -583,6 +615,7 @@ export class SourceManagementFiltersOwner {
 
   clearFilters(): void {
     if (!this.host.opening.managementInputIsCurrent() || this.host.presentation.groupOpen()) return;
+    this.cancelSearchDebounce();
     this.paint().searchQuery = '';
     this.paint().statusValue = '全部';
     this.paint().categoryValue = 'all';
@@ -645,7 +678,9 @@ export function SourceManagementGroupSheet($$: SourceManagementFiltersOwnerSlot)
       value: $$.owner.paint().groupValue,
       options: $$.owner.visibleGroupOptions(),
       variant: 'sourceGroup',
-      controlWidth: Math.max(148, $$.owner.paint().groupClosingAnchor?.width ?? $$.owner.paint().groupTriggerWidth),
+      menuKind: 'source',
+      alignRight: true,
+      controlWidth: Math.max(184, $$.owner.paint().groupClosingAnchor?.width ?? $$.owner.paint().groupTriggerWidth),
       menuHeaderHeight: $$.owner.paint().groupClosingAnchor?.height ?? $$.owner.paint().groupTriggerHeight,
       emptyOptionsText: '没有匹配的分组',
       menuHeader: (): void => { $$.owner.paintGroupSearch($$.owner.paint().groupSelectionId); },
@@ -658,7 +693,8 @@ export function SourceManagementGroupSheet($$: SourceManagementFiltersOwnerSlot)
       focusIdPrefix: $$.owner.groupPanelFocusPrefix($$.owner.paint().groupSelectionId),
       nativeAnchorId: 'reader-source-group-panel',
       auditOverlayAnchor: $$.owner.groupTriggerAnchor(),
-      x: ($$.owner.paint().groupClosingAnchor?.left ?? $$.owner.paint().groupX) - $$.owner.host.native.originX(),
+      x: (($$.owner.paint().groupClosingAnchor?.left ?? $$.owner.paint().groupX) +
+        ($$.owner.paint().groupClosingAnchor?.width ?? $$.owner.paint().groupTriggerWidth)) - $$.owner.host.native.originX(),
       y: ($$.owner.paint().groupClosingAnchor?.top ?? $$.owner.paint().groupY) - $$.owner.host.native.originY(),
       hostTopVp: $$.owner.groupOverlayTop(), hostBottomVp: $$.owner.host.native.overlayBottom(),
       hostLeftVp: $$.owner.host.native.overlayLeft(), hostRightVp: $$.owner.host.native.overlayRight(),
@@ -677,15 +713,15 @@ export function SourceManagementGroupFooter($$: SourceManagementFiltersOwnerSlot
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 7 }) {
       Image($r('app.media.bookshelf_more_settings')).width(15).height(15)
-        .fillColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme())).accessibilityLevel('no');
+        .attributeModifier(readerSvgTint(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()))).accessibilityLevel('no');
       Text('管理分组').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('18fp')
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()));
     }.width('100%').padding({ left: 14, right: 14 });
   }.id('reader-source-v9-manage-groups').width('100%').height(44).padding(0).borderRadius(0)
-    .attributeModifier(new ReaderPressFeedback(readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()),
+    .attributeModifier(new ReaderPressFeedback(Color.Transparent,
       $$.owner.host.presentation.appThemeScheme(), 0, 0, !$$.owner.paint().groupClosing))
-    .border({ width: { top: 1 }, color: readerAppColor('TOK_LINE', $$.owner.host.presentation.appThemeScheme()) })
+    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
     .enabled(!$$.owner.paint().groupClosing).onClick((): void => {
       if (!$$.owner.groupSearchIsCurrent(identity)) return;
       $$.owner.host.opening.hideManagementKeyboard($$.owner.host.opening.temporaryBackIdentity());
@@ -731,19 +767,13 @@ export function SourceManagementMoreMenu($$: SourceManagementFiltersOwnerSlot) {
           readerFrostedPanelMaterial($$.owner.host.presentation.appThemeScheme(), READER_GLASS_BLUR_VP) : undefined)
         .border($$.owner.moreMenuMaterial().native ? { width: 0, color: Color.Transparent } :
           { width: 1, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) })
-        .shadow($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
-          READER_NO_SHADOW : readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
         .attributeModifier(new ReaderImmersiveMaterialModifier($$.owner.moreMenuMaterial(),
           readerNativeSurfaceOutline($$.owner.host.presentation.appThemeScheme(), resolvePopupSpec('source-v9-more-menu').borderRadius)));
-      if (!$$.owner.moreMenuMaterial().native && !$$.owner.moreMenuMaterial().frosted) {
-        Row().width(12).height(12).rotate({ angle: 45 })
-          .backgroundColor(readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()))
-          .border({ width: { top: 1, left: 1 }, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) })
-          .position({ x: $$.owner.morePointerX(), y: $$.owner.moreMenuRect().top < $$.owner.moreAnchorInPane().top ?
-            $$.owner.moreMenuRect().height - 6 : -6 }).zIndex(1)
-          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-      }
-    }.width($$.owner.moreMenuRect().width).clip(false)
+    }.width($$.owner.moreMenuRect().width)
+      .borderRadius(resolvePopupSpec('source-v9-more-menu').borderRadius)
+      .shadow($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
+        READER_NO_SHADOW : readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
+      .clip(false)
       .position({ x: $$.owner.moreMenuRect().left, y: $$.owner.moreMenuRect().top })
       .transition($$.owner.moreTransition());
   }
@@ -816,6 +846,7 @@ export function SourceManagementCategoryFilter($$: SourceManagementFiltersOwnerS
   }.id('reader-source-category-filter').width($$.owner.host.native.contentFrame().width)
     .constraintSize({ minHeight: readerScaledControlHeight(32, 16, $$.owner.host.native.fontScale()) })
     .padding(2).borderRadius(TOK_RADIUS_MD + 2).margin({ top: TOK_SPACE_SM })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
     .backgroundColor(readerAppColor('app.sourceUi.field', $$.owner.host.presentation.appThemeScheme()));
 }
 
@@ -842,7 +873,7 @@ function SourceFilterChip($$: SourceManagementFiltersOwnerSlot, label: string, v
     .constraintSize({ minHeight: readerScaledControlHeight(28, 15, $$.owner.host.native.fontScale()) })
     .padding({ left: 4, right: 4 })
     .attributeModifier(new ReaderPressFeedback(readerAppColor($$.owner.paint().statusValue === label ? 'app.sourceUi.primary' :
-      'TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()), $$.owner.host.presentation.appThemeScheme(), 14))
+      'TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()), $$.owner.host.presentation.appThemeScheme(), 999))
     .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(28, 15, $$.owner.host.native.fontScale())))
     .border({ width: TOK_BORDER_W, color: $$.owner.paint().statusValue === label ?
       readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()) : readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })

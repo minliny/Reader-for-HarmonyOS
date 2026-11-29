@@ -36,6 +36,50 @@ interface SourceV9BatchReturn {
   stopped: boolean;
 }
 
+interface SourceV9CheckRowEntry {
+  readonly row: SourceV9CheckRow;
+  readonly index: number;
+  readonly isLast: boolean;
+  readonly key: string;
+}
+
+class SourceV9CheckRowDataSource implements IDataSource {
+  private items: SourceV9CheckRowEntry[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): SourceV9CheckRowEntry { return this.items[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx = this.listeners.indexOf(listener);
+    if (idx >= 0) this.listeners.splice(idx, 1);
+  }
+
+  replace(rows: SourceV9CheckRow[]): void {
+    const next: SourceV9CheckRowEntry[] = rows.map((row: SourceV9CheckRow, index: number): SourceV9CheckRowEntry => ({
+      row,
+      index,
+      isLast: index === rows.length - 1,
+      key: `${row.source.sourceId}:${row.outcome?.traceId ?? ''}:${row.outcome?.report?.traceId ?? ''}:${row.outcome?.available === true ? 'pass' : row.outcome?.available === false ? 'fail' : 'empty'}:${index === rows.length - 1 ? '1' : '0'}`,
+    }));
+    const prev = this.items;
+    this.items = next;
+    if (prev.length === next.length) {
+      for (let i = 0; i < next.length; i += 1) {
+        if (prev[i].key !== next[i].key) {
+          for (const listener of this.listeners.slice()) listener.onDataChange(i);
+        }
+      }
+      return;
+    }
+    for (const listener of this.listeners.slice()) listener.onDataReloaded();
+  }
+}
+
 const MODES: SourceV9SegmentChoice[] = [{ id: 'search', label: '搜索' }, { id: 'explore', label: '发现' }];
 const DEPTHS: SourceV9SegmentChoice[] = [
   { id: 'L2', label: 'L2 快速' }, { id: 'L4', label: 'L4 目录' }, { id: 'L5', label: 'L5 正文' },
@@ -78,7 +122,13 @@ export struct SourceV9CheckDialog {
   private batchReturn: SourceV9BatchReturn | undefined = undefined;
   private generation: number = 0;
   private mounted: boolean = false;
+  private readonly rowsDataSource: SourceV9CheckRowDataSource = new SourceV9CheckRowDataSource();
   private readonly chromeClaimToken: string = `source-v9-check-dialog:${++sourceV9CheckDialogChromeSeq}`;
+
+  private setCheckRows(rows: SourceV9CheckRow[]): void {
+    this.rows = rows;
+    this.rowsDataSource.replace(rows);
+  }
   private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
@@ -147,7 +197,7 @@ export struct SourceV9CheckDialog {
     this.completed = 0;
     this.runError = '';
     if (single === undefined) {
-      this.rows = [];
+      this.setCheckRows([]);
       this.batchTotal = sources.length;
     }
     this.activeSources = [];
@@ -163,7 +213,7 @@ export struct SourceV9CheckDialog {
         } catch (error) { return { source, error: errorMessageOf(error) }; }
       }, (row: SourceV9CheckRow): void => {
         this.activeSources = this.activeSources.filter((item: BookSource): boolean => item.sourceId !== row.source.sourceId);
-        this.rows = recordSourceV9Check(this.rows, row);
+        this.setCheckRows(recordSourceV9Check(this.rows, row));
         this.completed += 1;
         if (single !== undefined && row.error !== undefined) this.runError = row.error;
       }, parallel ? SOURCE_V9_BATCH_CHECK_CONCURRENCY : 1);
@@ -369,47 +419,49 @@ export struct SourceV9CheckDialog {
 
   @Builder
   private batchRows() {
-    Column() {
-      ForEach(this.rows, (row: SourceV9CheckRow, index: number): void => {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Row({ space: 8 }) {
-            Row().width(8).height(8).borderRadius(4).backgroundColor(sourceV9ReportFill(sourceV9DiagnosticTone(row.outcome?.report), this.scheme) ??
-              readerAppColor('app.sourceUi.muted', this.scheme)).accessibilityLevel('no');
-            Text(row.source.name).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(readerAppColor('TOK_INK', this.scheme));
-            Text(row.outcome === undefined ? '未取得报告' : row.outcome.available ? '通过' : '未通过')
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11)
-              .fontColor(readerAppColor(row.outcome?.available ? 'TOK_PRIMARY_TEXT' : 'TOK_MUTED', this.scheme));
-            Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') :
-              $r('app.media.reader_chevron_right')).width(14).height(14).accessibilityLevel('no');
-          }.width('100%');
-        }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) })
-          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.scheme),
-            this.scheme, 0, 0, !this.running && this.inputEnabled))
-          .border({ width: { bottom: index === this.rows.length - 1 ? 0 : 1 },
-            color: readerAppColor('TOK_LINE', this.scheme) })
-          .enabled(!this.running && this.inputEnabled)
-          .onClick((): void => {
-            if (!this.mounted || this.running || !this.inputEnabled || this.drillId.length > 0) return;
-            const current = this.rows.find((item: SourceV9CheckRow): boolean =>
-              item.source.sourceId === row.source.sourceId);
-            if (current === undefined) return;
-            this.batchReturn = { mode: this.mode, depth: this.depth, keyword: this.keyword,
-              completed: this.completed, stopped: this.stopped };
-            this.drillId = current.source.sourceId;
-            this.runError = current.error ?? '';
-            this.stopped = false;
-            this.completed = 0;
-            this.mode = 'search';
-            this.depth = 'L2';
-            this.keyword = '';
-            this.restoreOptions(this.singleSource());
-          });
-      }, (row: SourceV9CheckRow): string => row.source.sourceId + ':' +
-        (row.outcome?.traceId ?? '') + ':' + (row.outcome?.report?.traceId ?? '') + ':' +
-        (row.outcome?.available === true ? 'pass' : row.outcome?.available === false ? 'fail' : 'empty'));
-    }.width('100%').borderRadius(14).clip(true);
+    List({ space: 0 }) {
+      LazyForEach(this.rowsDataSource, (entry: SourceV9CheckRowEntry): void => {
+        ListItem() {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 8 }) {
+              Row().width(8).height(8).borderRadius(4).backgroundColor(sourceV9ReportFill(sourceV9DiagnosticTone(entry.row.outcome?.report), this.scheme) ??
+                readerAppColor('app.sourceUi.muted', this.scheme)).accessibilityLevel('no');
+              Text(entry.row.source.name).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(readerAppColor('TOK_INK', this.scheme));
+              Text(entry.row.outcome === undefined ? '未取得报告' : entry.row.outcome.available ? '通过' : '未通过')
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11)
+                .fontColor(readerAppColor(entry.row.outcome?.available ? 'TOK_PRIMARY_TEXT' : 'TOK_MUTED', this.scheme));
+              Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') :
+                $r('app.media.reader_chevron_right')).width(14).height(14).accessibilityLevel('no');
+            }.width('100%');
+          }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) })
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.scheme),
+              this.scheme, 0, 0, !this.running && this.inputEnabled))
+            .border({ width: { bottom: entry.isLast ? 0 : 1 },
+              color: readerAppColor('TOK_LINE', this.scheme) })
+            .enabled(!this.running && this.inputEnabled)
+            .onClick((): void => {
+              if (!this.mounted || this.running || !this.inputEnabled || this.drillId.length > 0) return;
+              const current = this.rows.find((item: SourceV9CheckRow): boolean =>
+                item.source.sourceId === entry.row.source.sourceId);
+              if (current === undefined) return;
+              this.batchReturn = { mode: this.mode, depth: this.depth, keyword: this.keyword,
+                completed: this.completed, stopped: this.stopped };
+              this.drillId = current.source.sourceId;
+              this.runError = current.error ?? '';
+              this.stopped = false;
+              this.completed = 0;
+              this.mode = 'search';
+              this.depth = 'L2';
+              this.keyword = '';
+              this.restoreOptions(this.singleSource());
+            });
+        }.width('100%');
+      }, (entry: SourceV9CheckRowEntry): string => entry.key);
+    }.width('100%').constraintSize({ maxHeight: 320 }).scrollBar(BarState.Auto).cachedCount(6)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+      .borderRadius(14).clip(true);
   }
 }
 

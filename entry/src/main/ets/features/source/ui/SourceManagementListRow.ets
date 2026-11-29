@@ -27,9 +27,12 @@ import { TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { type BookSource } from '../application/SourceGateway';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerSourceCategoryLabel } from '../application/ReaderSourceCategory';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
@@ -67,6 +70,12 @@ export interface SourceTextLayoutScope {
   rowAnchor: number;
 }
 
+function sourceListItemSignature(source: BookSource): string {
+  return `${source.name}-${source.baseUrl}-${source.group ?? ''}-${source.category}-` +
+    `${source.loginUrl ?? ''}-${source.sourceVersion ?? ''}-${source.enabled}-${source.checkState ?? 'unchecked'}-` +
+    `${source.checkMessage ?? ''}-${source.loginState ?? 'unknown'}-${source.checkReports?.[0]?.report.traceId ?? ''}`;
+}
+
 class SourceListDataSource implements IDataSource {
   private items: BookSource[] = [];
   private listeners: DataChangeListener[] = [];
@@ -93,15 +102,50 @@ class SourceListDataSource implements IDataSource {
   }
 
   replace(items: BookSource[]): void {
+    const previous = this.items;
+    const oldKeys = previous.map((source: BookSource): string => source.sourceId);
+    const prevByKey = new Map<string, BookSource>();
+    for (const source of previous) {
+      prevByKey.set(source.sourceId, source);
+    }
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const item of items) {
+      nextKeys.push(item.sourceId);
+      const prev = prevByKey.get(item.sourceId);
+      if (prev !== undefined && prev !== item && sourceListItemSignature(prev) !== sourceListItemSignature(item)) {
+        changedKeys.add(item.sourceId);
+      }
+    }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.items = items;
+    notifyKeyedListDiff(this.listeners, ops);
+  }
+
+  changeIndices(indices: readonly number[]): void {
+    if (this.items.length === 0 || indices.length === 0 || this.listeners.length === 0) return;
+    const operations: DataOperation[] = [];
+    const seen = new Set<number>();
+    for (const index of indices) {
+      if (index >= 0 && index < this.items.length && !seen.has(index)) {
+        seen.add(index);
+        operations.push({ type: DataOperationType.CHANGE, index });
+      }
+    }
+    if (operations.length === 0) return;
     for (const listener of this.listeners) {
-      listener.onDataReloaded();
+      listener.onDatasetChange(operations);
     }
   }
 
-  reload(): void {
+  changeAll(): void {
+    if (this.items.length === 0 || this.listeners.length === 0) return;
+    const operations: DataOperation[] = [];
+    for (let index = 0; index < this.items.length; index += 1) {
+      operations.push({ type: DataOperationType.CHANGE, index });
+    }
     for (const listener of this.listeners) {
-      listener.onDataReloaded();
+      listener.onDatasetChange(operations);
     }
   }
 
@@ -231,6 +275,7 @@ export class SourceManagementListPaint {
   @Track statusCounts: SourceV9Counts = { all: 0, enabled: 0, disabled: 0, abnormal: 0 };
   @Track hasReadableSources: boolean = false;
   @Track projectedSourceCount: number = 0;
+  @Track projectionRevision: number = 0;
   @Track firstSourceId: string = '';
   @Track lastSourceId: string = '';
   @Track verificationReservedTextRowId: string = '';
@@ -243,7 +288,11 @@ export class SourceManagementListOwner {
     this.paint().pressedRowKey = key;
   });
   private projectedSources: BookSource[] = [];
+  private sourceById: Map<string, BookSource> = new Map<string, BookSource>();
+  private projectedById: Map<string, BookSource> = new Map<string, BookSource>();
+  private indexedSourcesRef: BookSource[] | undefined = undefined;
   private projectionRebuildPending: boolean = false;
+  private projectionDirty: boolean = false;
   private readonly sourceDataSource: SourceListDataSource = new SourceListDataSource();
   private readonly sourceScroller: Scroller = new Scroller();
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding('reader-source-list');
@@ -279,8 +328,20 @@ export class SourceManagementListOwner {
   projectedSourceCount(): number { return this.paint().projectedSourceCount; }
   statusCounts(): SourceV9Counts { return this.paint().statusCounts; }
   filterHeight(): number { return this.layoutBudget().filterHeight; }
-  batchSelectionCount(): number { return this.paint().batchSourceIds.length; }
+  batchSelectionCount(): number {
+    this.paint().projectionRevision;
+    return this.paint().batchSourceIds.length;
+  }
   hasPendingReadRecovery(): boolean { return this.view.readback.pendingRecovery(); }
+
+  private ensureSourceIndex(): void {
+    const current = this.host.view.sources() ?? this.projectedSources;
+    if (current !== this.indexedSourcesRef) {
+      this.indexedSourcesRef = current;
+      this.sourceById.clear();
+      for (const source of current) this.sourceById.set(source.sourceId, source);
+    }
+  }
 
 
   mountTypography(options: SourceTextOptions | undefined): SourceTextOptions | undefined {
@@ -406,26 +467,39 @@ export class SourceManagementListOwner {
   }
 
   notifyBatchModeChanged(): void {
-    this.sourceDataSource.reload();
+    this.paint().projectionRevision += 1;
+    this.sourceDataSource.changeAll();
   }
 
   endBatch(): void {
     this.host.presentation.setBatchMode(false);
     this.paint().batchSourceIds = [];
+    this.paint().projectionRevision += 1;
     this.host.focus.completeV9ListReturn('batch');
   }
 
   visibleBatchSelected(): boolean {
+    this.paint().projectionRevision;
+    this.paint().projectedSourceCount;
     return this.projectedSources.length > 0 && this.visibleIds().every((id: string): boolean => this.paint().batchSourceIds.includes(id));
   }
 
   toggleVisibleBatch(): void {
     if (!this.host.opening.managementInputIsCurrent() || !this.host.presentation.batchMode()) return;
     const visible = this.visibleIds();
-    this.paint().batchSourceIds = this.visibleBatchSelected() ?
+    const deselecting = this.visibleBatchSelected();
+    const previous = new Set<string>(this.paint().batchSourceIds);
+    this.paint().batchSourceIds = deselecting ?
       this.paint().batchSourceIds.filter((id: string): boolean => !visible.includes(id)) :
       Array.from(new Set<string>(this.paint().batchSourceIds.concat(visible)));
-    this.sourceDataSource.reload();
+    const next = new Set<string>(this.paint().batchSourceIds);
+    const changedIndices: number[] = [];
+    for (let index = 0; index < this.projectedSources.length; index += 1) {
+      const id = this.projectedSources[index].sourceId;
+      if (previous.has(id) !== next.has(id)) changedIndices.push(index);
+    }
+    this.paint().projectionRevision += 1;
+    this.sourceDataSource.changeIndices(changedIndices);
   }
 
   toggleBatchSource(source: BookSource, checked: boolean): void {
@@ -434,9 +508,10 @@ export class SourceManagementListOwner {
     if (checked === previous) return;
     this.paint().batchSourceIds = checked ? this.paint().batchSourceIds.concat([source.sourceId]) :
       this.paint().batchSourceIds.filter((id: string): boolean => id !== source.sourceId);
+    this.paint().projectionRevision += 1;
     const index = this.projectedSources.findIndex((item: BookSource): boolean => item.sourceId === source.sourceId);
     if (index >= 0) this.sourceDataSource.change(index);
-    else this.sourceDataSource.reload();
+    else this.sourceDataSource.changeAll();
   }
 
   private rowPressKey(source: BookSource, part: string): string {
@@ -581,8 +656,8 @@ export class SourceManagementListOwner {
 
   currentSourceRow(source: BookSource): BookSource {
     // The retained row must observe the owner publication that changes its content slots.
-    return (this.host.view.sources() ?? this.projectedSources).find(
-      (current: BookSource): boolean => current.sourceId === source.sourceId) ?? source;
+    this.ensureSourceIndex();
+    return this.sourceById.get(source.sourceId) ?? source;
   }
 
   sourceDomain(source: BookSource): string {
@@ -601,7 +676,7 @@ export class SourceManagementListOwner {
 
   private sourceRowIsCurrent(source: BookSource, opening: string): boolean {
     if (!this.host.opening.managementBackIsCurrent(opening) || this.host.opening.isInputAllowed() === false || this.host.presentation.groupOpen()) return false;
-    const current = this.projectedSources.find((candidate: BookSource): boolean => candidate.sourceId === source.sourceId);
+    const current = this.projectedById.get(source.sourceId);
     return current !== undefined && this.sourceRenderKey(current) === this.sourceRenderKey(source);
   }
 
@@ -638,12 +713,12 @@ export class SourceManagementListOwner {
 
   sourceSwitchValue(sourceId: string, fallback: boolean): boolean {
     // An unchanged LazyForEach key retains this control across owner publications.
-    const current = (this.host.view.sources() ?? this.projectedSources).find((source: BookSource): boolean => source.sourceId === sourceId);
-    return current?.enabled ?? fallback;
+    this.ensureSourceIndex();
+    return this.sourceById.get(sourceId)?.enabled ?? fallback;
   }
 
   sourceSwitchName(sourceId: string, fallback: string): string {
-    return this.projectedSources.find((source: BookSource): boolean => source.sourceId === sourceId)?.name ?? fallback;
+    return this.projectedById.get(sourceId)?.name ?? fallback;
   }
 
   sourceToggleBusy(): boolean {
@@ -662,7 +737,8 @@ export class SourceManagementListOwner {
 
   sourceDetectEnabled(sourceId: string): boolean {
     if (!this.host.view.inputEnabled() || !this.host.opening.managementBackIsCurrent(this.host.opening.temporaryBackIdentity()) || this.host.opening.isInputAllowed() === false || this.host.presentation.groupOpen()) return false;
-    const current = this.host.view.sources().find((candidate: BookSource): boolean => candidate.sourceId === sourceId);
+    this.ensureSourceIndex();
+    const current = this.sourceById.get(sourceId);
     // Diagnostic intent neither confirms nor replays an unresolved source write.
     return current !== undefined && current.checkState !== 'checking';
   }
@@ -712,15 +788,34 @@ export class SourceManagementListOwner {
     return resolveReaderPageGeometry(input).content.frame.width;
   }
 
+  private measureFooterLabelVp(text: string, fontSizeFp: number, fontFamily?: string, fontWeight?: number | FontWeight): number {
+    const scale = this.host.native.fontScale();
+    const fallback = Math.ceil(text.length * fontSizeFp * scale);
+    try {
+      const context = this.host.native.getUIContext();
+      const px = context.getMeasureUtils().measureText({
+        textContent: text,
+        fontSize: fontSizeFp,
+        fontFamily,
+        fontWeight: fontWeight ?? FontWeight.Medium,
+      });
+      const vp = context.px2vp(px);
+      return Number.isFinite(vp) && vp > 0 ? Math.ceil(vp) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   footerManageWidth(): number {
-    return Math.max(112, Math.ceil(4 * 16 * this.host.native.fontScale()) + 28);
+    const add = resolveReaderLabeledIconActionSpec('source-management-add');
+    const textWidth = this.measureFooterLabelVp('批量管理', add.text.fontSizeFp, add.text.fontFamily, add.text.fontWeight);
+    return Math.max(112, textWidth + 28);
   }
 
   footerStacked(): boolean {
-    const scale = this.host.native.fontScale();
     const add = resolveReaderLabeledIconActionSpec('source-management-add');
-    // Both current labels are four full-width CJK glyphs in their shared font.
-    const addWidth = Math.ceil(add.text.fontSizeFp * scale) * '导入书源'.length + add.iconSize + add.gap;
+    const addTextWidth = this.measureFooterLabelVp('导入书源', add.text.fontSizeFp, add.text.fontFamily, add.text.fontWeight);
+    const addWidth = addTextWidth + add.iconSize + add.gap;
     return this.footerContentWidth() < this.footerManageWidth() + TOK_SPACE_CONTROL_INLINE + addWidth;
   }
 
@@ -745,9 +840,7 @@ export class SourceManagementListOwner {
   }
 
   sourceRowKey(source: BookSource): string {
-    if (!this.host.presentation.batchMode()) return source.sourceId;
-    const selected = this.paint().batchSourceIds.includes(source.sourceId) ? '1' : '0';
-    return `batch:${selected}:${source.sourceId}`;
+    return source.sourceId;
   }
 
   sourceRenderKey(source: BookSource): string {
@@ -919,21 +1012,42 @@ export class SourceManagementListOwner {
   }
 
   scheduleProjectionRefresh(): void {
+    // 被检测弹窗或子页遮挡期间合并多次后台状态变更，恢复可见后一次性刷新。
+    if (!this.host.view.inputEnabled() && this.projectedSources.length > 0) {
+      this.projectionDirty = true;
+      return;
+    }
+    // 首次由空数据填充为非空书源时同步首帧投影，避免额外等待异步定时器。
+    if (this.projectedSources.length === 0 && this.host.view.sources().length > 0) {
+      this.projectionRebuildPending = false;
+      this.projectionDirty = false;
+      this.rebuildSourceProjection('owner-update');
+      return;
+    }
     // 同一轮内多次 owner 更新会各自触发全量重建；合并到下一帧只做一次。
     if (this.projectionRebuildPending) return;
     this.projectionRebuildPending = true;
     setTimeout((): void => {
       this.projectionRebuildPending = false;
       if (!this.host.opening.mounted()) return;
+      this.projectionDirty = false;
       this.rebuildSourceProjection('owner-update');
     }, 0);
   }
 
+  flushPendingProjection(): void {
+    if (!this.projectionDirty || !this.host.opening.mounted()) return;
+    this.projectionDirty = false;
+    this.rebuildSourceProjection('owner-update');
+  }
+
   rebuildSourceProjection(trigger: SourceProjectionTrigger): void {
+    this.projectionDirty = false;
     const key = this.currentFilterKey();
     const changed = this.lastProjectionFilterKey.length > 0 && this.lastProjectionFilterKey !== key;
     if (changed || this.verificationFilterRevision === 0) this.verificationFilterRevision += 1;
     this.lastProjectionFilterKey = key;
+    this.ensureSourceIndex();
     const projection = this.filterInputs.project();
     this.paint().statusCounts = projection.counts;
     this.paint().hasReadableSources = this.host.view.sources().some(sourceV9Supports);
@@ -954,9 +1068,12 @@ export class SourceManagementListOwner {
       }
     }
     this.projectedSources = projected;
+    this.projectedById.clear();
+    for (const source of projected) this.projectedById.set(source.sourceId, source);
     this.paint().firstSourceId = projected[0]?.sourceId ?? '';
     this.paint().lastSourceId = projected[projected.length - 1]?.sourceId ?? '';
     this.paint().projectedSourceCount = projected.length;
+    this.paint().projectionRevision += 1;
     this.sourceDataSource.replace(projected);
     if (changed && this.host.opening.mounted()) {
       this.cancelScrollRestore();
@@ -1244,7 +1361,7 @@ function SourceListLoginButton($$: SourceManagementListOwnerSlot, source: BookSo
     Row({ space: 3 }) {
       Image(source.loginState === 'verified' ? readerActionIcon('check', $$.owner.host.presentation.appThemeScheme()) :
         source.loginState === 'expired' ? readerActionIcon('close', $$.owner.host.presentation.appThemeScheme()) : $r('app.media.source_v9_question'))
-        .width(12).height(12).fillColor($$.owner.loginInk(source)).accessibilityLevel('no');
+        .width(12).height(12).attributeModifier(readerSvgTint($$.owner.loginInk(source))).accessibilityLevel('no');
       Text('登录', $$.owner.host.view.textLayoutOptions()?.('row/login', source.sourceId, '登录'))
         .fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
@@ -1296,8 +1413,7 @@ export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, i
       .padding({ left: 6, right: 6 }).borderRadius(999).margin({ top: TOK_SPACE_SM, bottom: $$.owner.actionBottomInset() })
       .border({ width: TOK_BORDER_W, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
       .backgroundColor(readerAppColor('TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()))
-      .shadow(readerSurfaceElevation('floating', $$.owner.host.presentation.appThemeScheme()))
-      .transition($$.owner.batchTransition());
+      .shadow(readerSurfaceElevation('floating', $$.owner.host.presentation.appThemeScheme()));
   } else {
     Flex({ direction: $$.owner.footerStacked() ? FlexDirection.Column : FlexDirection.Row,
       alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(TOK_SPACE_CONTROL_INLINE) } }) {
@@ -1341,7 +1457,7 @@ export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, i
 function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource, label: string, action: SourceV9ListAction) {
   Button({ type: ButtonType.Capsule, stateEffect: false }) {
     Column({ space: 2 }) {
-      Image(icon).width(16).height(16).fillColor($$.owner.batchActionInk(action)).accessibilityLevel('no');
+      Image(icon).width(16).height(16).attributeModifier(readerSvgTint($$.owner.batchActionInk(action))).accessibilityLevel('no');
       Text(label).fontSize(10).lineHeight('14fp').maxLines(1).textAlign(TextAlign.Center)
         .minFontScale(1).maxFontScale(1.4).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor($$.owner.batchActionInk(action))

@@ -102,6 +102,7 @@ import { SharedDownloadPresentation } from '../../features/downloads/presentatio
 import type { SharedDownloadOpeningIntent } from '../../features/downloads/presentation/SharedDownloadUiContract';
 import { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import { SourceJourneyPresentation } from '../../features/source/presentation/SourceJourneyPresentation';
+import { SourceOrchestrator } from '../../features/source/application/SourceOrchestrator';
 import type { SourceSwitchProbeQuery } from '../../features/source/application/SourceSwitchGateway';
 import type { SourceSwitchHost, SourceSwitchPendingTransaction } from '../../features/source/application/SourceSwitchHost';
 import {
@@ -201,6 +202,7 @@ export class AppRouteJourneyBindings {
   private mountedRuntimeOwner: ReaderRuntimeOwner | undefined;
   private lastAutoCheckUpdateEnabled: boolean | undefined = undefined;
   private lastForeground: boolean = true;
+  private sourcePrewarmTimer: number | undefined = undefined;
   readonly libraryJourney: ReaderLibraryJourney;
   readonly settingsNavigation: ReaderSettingsJourney;
   readonly sourceJourney: SourceJourneyPresentation;
@@ -453,9 +455,26 @@ export class AppRouteJourneyBindings {
     this.refreshBookshelf();
     void this.reconcilePendingSourceSwitches();
     this.mountSystemFileOpenNavigation(owner);
+    this.scheduleSourcePrewarm(owner);
+  }
+
+  private scheduleSourcePrewarm(owner: ReaderRuntimeOwner): void {
+    if (this.sourcePrewarmTimer !== undefined) {
+      clearTimeout(this.sourcePrewarmTimer);
+      this.sourcePrewarmTimer = undefined;
+    }
+    this.sourcePrewarmTimer = setTimeout((): void => {
+      this.sourcePrewarmTimer = undefined;
+      if (this.shelfReceiptRetired || this.mountedRuntimeOwner !== owner || !this.isCurrentRuntime(owner)) return;
+      void SourceOrchestrator.forRuntime(owner)?.prewarm();
+    }, 400);
   }
 
   disposePresentations(): void {
+    if (this.sourcePrewarmTimer !== undefined) {
+      clearTimeout(this.sourcePrewarmTimer);
+      this.sourcePrewarmTimer = undefined;
+    }
     this.sourceSwitchPresentation.retireMangaRecovery();
     this.entryStartupTrace.retire();
     this.libraryAcquisition.dispose();

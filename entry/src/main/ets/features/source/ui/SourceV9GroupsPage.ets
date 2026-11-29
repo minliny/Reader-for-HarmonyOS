@@ -1,6 +1,8 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -13,6 +15,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -59,6 +62,11 @@ interface GroupRow {
 class GroupSourceData implements IDataSource {
   private rows: BookSource[] = [];
   private listeners: DataChangeListener[] = [];
+  private readonly keyOf: (source: BookSource) => string;
+
+  constructor(keyOf: (source: BookSource) => string = (source: BookSource): string => source.sourceId) {
+    this.keyOf = keyOf;
+  }
 
   totalCount(): number { return this.rows.length; }
   getData(index: number): BookSource { return this.rows[index]; }
@@ -72,8 +80,21 @@ class GroupSourceData implements IDataSource {
   }
 
   replace(rows: BookSource[]): void {
+    const previous = this.rows;
+    const oldKeys = previous.map((source: BookSource): string => this.keyOf(source));
+    const prevByKey = new Map<string, BookSource>();
+    for (const source of previous) prevByKey.set(this.keyOf(source), source);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const source of rows) {
+      const key = this.keyOf(source);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== source) changedKeys.add(key);
+    }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
-    for (const listener of this.listeners) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners, ops);
   }
 
   notifySelection(sourceId: string): void {
@@ -127,6 +148,7 @@ export struct SourceV9GroupsPage {
   @State @Watch('syncOverlayChrome') private dialog: GroupDialog = 'none';
   @State private pending: boolean = false;
   @State private name: string = '';
+  @State private createNameDirty: boolean = false;
   @State private query: string = '';
   @State private selection: string[] = [];
   @State private target: string | undefined = '';
@@ -147,8 +169,8 @@ export struct SourceV9GroupsPage {
   private supported: BookSource[] = [];
   private groupBySource: Map<string, string> = new Map();
   private groupNames: Map<string, string> = new Map();
-  private detailData: GroupSourceData = new GroupSourceData();
-  private candidateData: GroupSourceData = new GroupSourceData();
+  private detailData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.rowKey(source));
+  private candidateData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.candidateKey(source));
   private readonly chromeClaimToken: string = `source-v9-groups:${++sourceV9GroupsChromeSeq}`;
   private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
@@ -313,6 +335,7 @@ export struct SourceV9GroupsPage {
     this.mutationProblem = '';
     this.dialogGroupId = this.detailGroupId ?? '';
     this.name = kind === 'rename' ? this.detailName : '';
+    this.createNameDirty = false;
     this.query = '';
     this.selection = [];
     this.dialog = kind;
@@ -326,6 +349,7 @@ export struct SourceV9GroupsPage {
     this.movingIds = ids.slice();
     this.target = target;
     this.name = '';
+    this.createNameDirty = false;
     this.dialog = 'move';
   }
 
@@ -333,6 +357,7 @@ export struct SourceV9GroupsPage {
     this.dialog = 'none';
     this.mutationProblem = '';
     this.externalMove = false;
+    this.createNameDirty = false;
     this.movingIds = [];
     this.selection = [];
     this.refreshCandidates();
@@ -392,7 +417,11 @@ export struct SourceV9GroupsPage {
     this.candidateData.notifySelection(id);
   }
 
-  private setName(name: string): void { if (this.dialogEditable()) this.name = name; }
+  private setName(name: string): void {
+    if (!this.dialogEditable()) return;
+    this.createNameDirty = true;
+    this.name = name;
+  }
 
   private setQuery(query: string): void {
     if (!this.dialogEditable()) return;
@@ -443,6 +472,7 @@ export struct SourceV9GroupsPage {
       this.closeDialog();
       return;
     }
+    this.createNameDirty = true;
     const params = this.dialogParams();
     if (params !== undefined) await this.mutate(params, true);
   }
@@ -532,6 +562,11 @@ export struct SourceV9GroupsPage {
   private rowKey(source: BookSource): string {
     return JSON.stringify([source.sourceId, source.name, source.baseUrl, source.category, source.enabled,
       source.checkState, sourceV9ReportTone(source)]);
+  }
+
+  private candidateKey(source: BookSource): string {
+    return JSON.stringify([source.sourceId, source.name, source.baseUrl,
+      this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]);
   }
 
   private dialogTitle(): string {
@@ -664,12 +699,13 @@ export struct SourceV9GroupsPage {
           onAction: (): void => {
             if (this.inputCurrent() && this.catalog === undefined && this.catalogError.length > 0) this.onRetryCatalog();
           } })
-          .layoutWeight(1);
+          .layoutWeight(1)
+          .padding({ top: geometry.content.startInset, bottom: geometry.content.endInset });
       } else {
         Stack({ alignContent: Alignment.TopStart }) {
           if (this.detailGroupId === undefined || this.detailTransitionActive) {
             Column() {
-              this.groupList();
+              this.groupList(geometry);
             }.width('100%').height('100%').enabled(this.detailGroupId === undefined)
               .hitTestBehavior(this.detailGroupId === undefined ? HitTestMode.Default : HitTestMode.None)
               .accessibilityLevel(this.detailGroupId === undefined ? 'auto' : 'no-hide-descendants')
@@ -677,15 +713,14 @@ export struct SourceV9GroupsPage {
           }
           if (this.detailGroupId !== undefined) {
             Column() {
-              this.groupDetail();
+              this.groupDetail(geometry);
             }.id(readerTransitionsEnabled() ? 'reader-source-v9-group-detail-motion' : undefined)
               .width('100%').height('100%').backgroundColor(this.color('TOK_PAPER'))
               .translate({ x: this.detailTranslation }).opacity(this.detailOpacity);
           }
         }.width('100%').layoutWeight(1).clip(true);
       }
-    }.width('100%').height('100%').padding({ left: geometry.content.frame.left, right: geometry.content.frame.right,
-      top: geometry.content.startInset, bottom: geometry.content.endInset });
+    }.width('100%').height('100%').padding({ left: geometry.content.frame.left, right: geometry.content.frame.right });
   }
 
   private feedbackHeight(): number {
@@ -767,14 +802,16 @@ export struct SourceV9GroupsPage {
   }
 
   @Builder
-  private groupList() {
-    Scroll(this.groupListScroller) {
-      Column({ space: 10 }) {
-        ForEach(this.groups, (group: GroupRow): void => {
+  private groupList(geometry: ReaderPageGeometry) {
+    List({ space: 10, scroller: this.groupListScroller }) {
+      ForEach(this.groups, (group: GroupRow): void => {
+        ListItem() {
           this.groupRow(group);
-        }, (group: GroupRow): string => JSON.stringify([group.id, group.name, group.members, group.enabled]));
-      }.width('100%').padding({ bottom: 4 });
+        }.width('100%');
+      }, (group: GroupRow): string => JSON.stringify([group.id, group.name, group.members, group.enabled]));
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
+      .contentStartOffset(geometry.content.startInset)
+      .contentEndOffset(geometry.content.endInset + 4)
       .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId === undefined, this.groupListScroller));
   }
 
@@ -785,7 +822,7 @@ export struct SourceV9GroupsPage {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
             Image($r('app.media.source_group_folder')).width(17).height(17)
-              .fillColor(this.color(group.id === '' ? 'app.sourceUi.muted' : 'app.sourceUi.primary'));
+              .attributeModifier(readerSvgTint(this.color(group.id === '' ? 'app.sourceUi.muted' : 'app.sourceUi.primary')));
           }.width(36).height(36).borderRadius(10).backgroundColor(this.color('app.sourceUi.field')).flexShrink(0);
           Column({ space: 2 }) {
             Text(group.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -815,7 +852,7 @@ export struct SourceV9GroupsPage {
   }
 
   @Builder
-  private groupDetail() {
+  private groupDetail(geometry: ReaderPageGeometry) {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       this.action('整组检测', 'primary', this.pageEditable() && this.detailCount > 0, (): void => this.checkGroup(), 32, 12,
         'reader-source-v9-group-check');
@@ -829,7 +866,7 @@ export struct SourceV9GroupsPage {
         this.action('删除分组', 'danger', this.pageEditable(), (): void => this.openDialog('delete'), 32, 12,
           'reader-source-v9-group-delete');
       }
-    }.width('100%').padding({ bottom: 8 });
+    }.width('100%').padding({ top: geometry.content.startInset, bottom: 8 });
     Column() {
       if (this.detailCount === 0) {
         ReaderPageState({ title: '当前分组暂无书源', variant: 'inline', padded: true })
@@ -843,12 +880,13 @@ export struct SourceV9GroupsPage {
             }
           }, (source: BookSource): string => this.rowKey(source));
         }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Off).cachedCount(4)
+          .contentEndOffset(geometry.content.endInset + 4)
           .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId !== undefined, this.groupDetailScroller))
           .divider({ strokeWidth: 1, color: this.color('TOK_LINE') })
           .borderRadius(14).clip(true).border({ width: 1, color: this.color('TOK_LINE') })
           .backgroundColor(this.color('TOK_CARD_BG'));
       }
-    }.width('100%').layoutWeight(1).padding({ top: 4, bottom: 4 })
+    }.width('100%').layoutWeight(1).padding({ top: 4 })
       .justifyContent(FlexAlign.Start);
   }
 
@@ -981,7 +1019,7 @@ export struct SourceV9GroupsPage {
   @Builder
   private nameField(placeholder: string, excludedId: string) {
     this.field(this.name, placeholder, (input: string): void => this.setName(input));
-    if (this.nameError(excludedId).length > 0) {
+    if (this.createNameDirty && this.nameError(excludedId).length > 0) {
       Text(this.nameError(excludedId)).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
         .fontSize(12).lineHeight('17fp').maxFontScale(this.fontScale()).fontColor(this.color('app.sourceUi.danger'));
     }
@@ -1009,8 +1047,7 @@ export struct SourceV9GroupsPage {
           ListItem() {
             this.candidateRow(source);
           }
-        }, (source: BookSource): string => JSON.stringify([source.sourceId, source.name, source.baseUrl,
-          this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]));
+        }, (source: BookSource): string => this.candidateKey(source));
       }.width('100%').constraintSize({ maxHeight: Math.min(208, bodyLimit) }).scrollBar(BarState.Auto).cachedCount(3)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     }
