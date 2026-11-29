@@ -18,6 +18,7 @@ import {
 import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/features/source/ui/SourceSwitchVisual.ts';
 import { TOK_SCREEN_INSET } from '../../entry/src/main/ets/ui/foundation/ReaderLayoutTokens.ts';
 import { readerAppColor, type ReaderAppColorRole } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
+import { auditDumpLayout } from '../../scripts/lib/layout-size-budget-audit.mjs';
 
 interface DesignSizeContract {
   schemaVersion: number;
@@ -113,4 +114,38 @@ test('Paper & Pine 2.0 day and night surface tokens match contract and preserve 
       );
     }
   }
+});
+
+test('bookshelf.topBarInset allows both native edge-to-edge (0vp) and classic floating (14vp) symmetric insets', () => {
+  const makeTree = (insetVp: number) => {
+    const x1 = Math.round(insetVp * 3.5);
+    const x2 = Math.round((365.7 - insetVp) * 3.5);
+    return {
+      attributes: { bounds: '[0,0][1280,2832]' },
+      children: [
+        {
+          attributes: { type: 'Column', bounds: '[0,0][1280,2832]' },
+          children: [
+            {
+              attributes: { type: 'Row', bounds: `[${x1},136][${x2},338]` },
+              children: [
+                { attributes: { type: 'Row', id: 'reader-bookshelf-search-bar', bounds: `[${x1},140][${x2},300]` }, children: [] },
+              ],
+            },
+            { attributes: { type: 'List', id: 'reader.bookshelf.viewport:0', bounds: '[56,338][1224,2832]' }, children: [] },
+          ],
+        },
+      ],
+    };
+  };
+
+  for (const inset of [0, 14]) {
+    const report = auditDumpLayout(makeTree(inset), { screen: 'bookshelf', density: 3.5 });
+    const topBarCheck = report.checks.find((c: { id: string }) => c.id === 'bookshelf.topBarInset');
+    assert.ok(topBarCheck?.passed, `Expected inset ${inset}vp to pass bookshelf.topBarInset: ${JSON.stringify(topBarCheck)}`);
+  }
+
+  const badReport = auditDumpLayout(makeTree(7), { screen: 'bookshelf', density: 3.5 });
+  const badCheck = badReport.checks.find((c: { id: string }) => c.id === 'bookshelf.topBarInset');
+  assert.equal(badCheck?.passed, false, 'Expected asymmetric/midway inset 7vp to fail bookshelf.topBarInset');
 });

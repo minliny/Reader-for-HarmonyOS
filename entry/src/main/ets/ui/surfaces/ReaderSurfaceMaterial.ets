@@ -131,20 +131,26 @@ function readerImmersiveMaterial(
   return cached;
 }
 
-/** A fallback may clear material on API 26. Older SDKs have no dispatch entry. */
+/** A fallback clears retained system material on API 26. Older SDKs have no dispatch entry. */
 export function applyReaderImmersiveMaterial(instance: CommonAttribute,
   decision: ReaderSurfaceMaterialDecision | undefined, applyShadow: boolean = true, inspectPanel: boolean = false): boolean {
   let applied = false;
-  if (decision?.native === true && deviceInfo.distributionOSApiVersion >= 260000) {
+  if (deviceInfo.distributionOSApiVersion >= 260000) {
     try {
       if (deviceInfo.apiAvailable('26.0.0')) {
-        const material = readerImmersiveMaterial(decision, applyShadow);
-        if (material !== undefined) {
-          instance.systemMaterial(material);
-          applied = true;
+        if (decision?.native === true) {
+          const material = readerImmersiveMaterial(decision, applyShadow);
+          if (material !== undefined) {
+            instance.systemMaterial(material);
+            applied = true;
+          } else {
+            instance.systemMaterial(uiMaterial.Material.empty);
+          }
+        } else {
+          instance.systemMaterial(uiMaterial.Material.empty);
         }
       }
-    } catch (_) { /* Keep fallback paint when the SDK cannot construct material. */ }
+    } catch (_) { /* Keep fallback paint when the SDK cannot construct or clear material. */ }
   }
   if (READER_LAYOUT_DEBUG_BUILD && (inspectPanel || decision?.style === 'thick' || decision?.style === 'ultraThick')) {
     // This classifies a native actor. The audit reads its actual SDK render

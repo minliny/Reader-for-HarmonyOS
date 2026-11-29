@@ -313,34 +313,41 @@ export struct ReaderSelectPanel {
   @Builder
   private panelBody() {
     Column({ space: 0 }) {
-      if (this.menuHeaderHeight > 0) {
-        this.searchableFrame();
-        this.searchableHeader(this.selectionId);
+      Column({ space: 0 }) {
+        if (this.menuHeaderHeight > 0) {
+          this.searchableFrame();
+          this.searchableHeader(this.selectionId);
+        }
+        Scroll() {
+          Column({ space: 0 }) { this.optionContent(); }.width('100%');
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
+          .onScrollStop(this.onOptionsScrollStop === undefined ? (): void => {} : this.optionsScrollStopAction());
+        if (this.menuFooterHeight > 0) { this.menuFooter(); }
       }
-      Scroll() {
-        Column({ space: 0 }) { this.optionContent(); }.width('100%');
-      }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
-        .onScrollStop(this.onOptionsScrollStop === undefined ? (): void => {} : this.optionsScrollStopAction());
-      if (this.menuFooterHeight > 0) { this.menuFooter(); }
+      .width('100%')
+      .height('100%')
+      .padding(this.variant === 'appearanceLibrary' ? 3 : 0)
+      .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted || this.menuHeaderHeight > 0 ?
+        Color.Transparent : this.panelBackgroundColor())
+      .backgroundEffect(this.panelMaterial().frosted && this.menuHeaderHeight === 0 ?
+        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
+      .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
+        { width: this.menuHeaderHeight > 0 ? 0 : TOK_BORDER_W, color: this.panelBorderColor() })
+      .borderRadius(this.panelRadius())
+      .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial(),
+        readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
+      .clip(true);
     }
     .id(this.layoutOverlay?.id(this.nativeAnchorId) ?? this.nativeAnchorId)
     .customProperty(READER_LAYOUT_SURFACE_HINT, this.panelLayoutHint())
     .width(this.resolvedWidth())
     .height(this.panelHeight())
-    .padding(this.variant === 'appearanceLibrary' ? 3 : 0)
     .zIndex(10)
-    .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted || this.menuHeaderHeight > 0 ?
-      Color.Transparent : this.panelBackgroundColor())
-    .backgroundEffect(this.panelMaterial().frosted && this.menuHeaderHeight === 0 ?
-      readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
-    .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
-      { width: this.menuHeaderHeight > 0 ? 0 : TOK_BORDER_W, color: this.panelBorderColor() })
     .borderRadius(this.panelRadius())
     .opacity(this.panelOpacity)
     .shadow(this.panelMaterial().native || this.panelMaterial().frosted ? READER_NO_SHADOW : this.panelShadow())
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial(),
-      readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
-    .clip(true).onAppear((): void => {
+    .clip(false)
+    .onAppear((): void => {
       this.layoutOverlay?.mount(this.getUIContext(), this.nativeAnchorId);
       this.expandPanel();
     }).onDisAppear((): void => this.layoutOverlay?.unmount());

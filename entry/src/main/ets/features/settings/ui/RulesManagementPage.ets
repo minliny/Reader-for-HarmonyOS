@@ -461,7 +461,7 @@ export struct RulesManagementPage {
       title: '规则与订阅',
       showBack: !this.embeddedWide,
       balancedCenteredSlots: !this.embeddedWide,
-      trailingWidthVp: 44,
+      trailingWidthVp: 56,
       backFocusId: this.backFocusId,
       onBack: (): void => {
         if (this.inputAllowed()) this.onBack();

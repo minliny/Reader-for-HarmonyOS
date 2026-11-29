@@ -66,9 +66,9 @@
       },
       {
         "id": "bookshelf.topBarInset",
-        "label": "书架悬浮顶栏边距",
+        "label": "书架顶栏边距（原生通栏 0 / 经典悬浮 14）",
         "match": { "parentOfId": "reader-bookshelf-search-bar" },
-        "insetX": 14,
+        "allowedInsetX": [0, 14],
         "insetTolerance": 1.5,
         "severity": "BLOCK"
       },

@@ -284,7 +284,11 @@ export function auditDumpLayout(tree, options = {}) {
     const expectedParts = [];
     if (rule.width) expectedParts.push(`w=${formatRange(rule.width)}`);
     if (rule.height) expectedParts.push(`h=${formatRange(rule.height)}`);
-    if (rule.insetX !== undefined) expectedParts.push(`insetX=${rule.insetX}±${rule.insetTolerance}vp`);
+    if (Array.isArray(rule.allowedInsetX) && rule.allowedInsetX.length > 0) {
+      expectedParts.push(`insetX∈[${rule.allowedInsetX.join(',')}]±${rule.insetTolerance}vp`);
+    } else if (rule.insetX !== undefined) {
+      expectedParts.push(`insetX=${rule.insetX}±${rule.insetTolerance}vp`);
+    }
     if (rule.aspectRatio) expectedParts.push(`ratio=[${rule.aspectRatio[0]}, ${rule.aspectRatio[1]}]`);
 
     const failingSamples = [];
@@ -305,7 +309,15 @@ export function auditDumpLayout(tree, options = {}) {
       if (rule.height && (v.height < rule.height[0] - 0.1 || v.height > rule.height[1] + 0.1)) {
         failReason += `h=${round1(v.height)}vp `;
       }
-      if (rule.insetX !== undefined) {
+      if (Array.isArray(rule.allowedInsetX) && rule.allowedInsetX.length > 0) {
+        const tol = rule.insetTolerance ?? 1.5;
+        const matched = rule.allowedInsetX.some(
+          allowed => Math.abs(insetLeft - allowed) <= tol && Math.abs(insetRight - allowed) <= tol,
+        );
+        if (!matched) {
+          failReason += `inset=(${insetLeft},${insetRight})vp `;
+        }
+      } else if (rule.insetX !== undefined) {
         const tol = rule.insetTolerance ?? 1.5;
         if (Math.abs(insetLeft - rule.insetX) > tol || Math.abs(insetRight - rule.insetX) > tol) {
           failReason += `inset=(${insetLeft},${insetRight})vp `;

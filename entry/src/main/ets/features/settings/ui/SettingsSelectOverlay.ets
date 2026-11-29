@@ -171,29 +171,33 @@ export struct SettingsSelectOverlay {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.visible) {
         Column() {
-          if (this.phoneChoicesCapacity() > 0) {
-            this.phoneSheet(true);
-          } else {
-            Scroll() { this.phoneSheet(false); }
-              .width('100%').constraintSize({ maxHeight: this.phoneSheetBox().viewport.height }).scrollBar(BarState.Auto);
-          }
+          Column() {
+            if (this.phoneChoicesCapacity() > 0) {
+              this.phoneSheet(true);
+            } else {
+              Scroll() { this.phoneSheet(false); }
+                .width('100%').constraintSize({ maxHeight: this.phoneSheetBox().viewport.height }).scrollBar(BarState.Auto);
+            }
+          }.width('100%')
+            .backgroundColor(this.panelMaterial('modalSheet').native ? Color.Transparent :
+              this.panelMaterial('modalSheet').frosted ?
+                (this.appThemeScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+                readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
+            .backgroundEffect(undefined)
+            .border(this.panelMaterial('modalSheet').native ? { width: 0, color: Color.Transparent } :
+              this.panelMaterial('modalSheet').frosted ?
+                { width: { top: 1 }, color: this.appThemeScheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
+                { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
+            .borderRadius(PHONE_SHEET_CORNERS)
+            .clip(true)
+            .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('modalSheet'),
+              readerNativeSurfaceOutline(this.appThemeScheme, PHONE_SHEET_CORNERS, 'top')));
         }.width('100%')
           .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-phone:${this.field}` : '')
-          .backgroundColor(this.panelMaterial('modalSheet').native ? Color.Transparent :
-            this.panelMaterial('modalSheet').frosted ?
-              (this.appThemeScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
-              readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
-          .backgroundEffect(undefined)
-          .border(this.panelMaterial('modalSheet').native ? { width: 0, color: Color.Transparent } :
-            this.panelMaterial('modalSheet').frosted ?
-              { width: { top: 1 }, color: this.appThemeScheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
-              { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
           .borderRadius(PHONE_SHEET_CORNERS)
-          .clip(true)
           .shadow(this.panelMaterial('modalSheet').native || this.panelMaterial('modalSheet').frosted ?
             READER_NO_SHADOW : readerSurfaceElevation('sheet', this.appThemeScheme))
-          .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('modalSheet'),
-            readerNativeSurfaceOutline(this.appThemeScheme, PHONE_SHEET_CORNERS, 'top')))
+          .clip(false)
           .transition(this.panelTransition(true), (entering: boolean): void => this.finishMotion(entering, identity));
       }
     }
@@ -303,29 +307,34 @@ export struct SettingsSelectOverlay {
 
   @Builder
   private tabletPanel(identity: string) {
-    Scroll() {
     Column() {
-      ForEach(this.options, (option: string, index: number) => {
-        this.tabletOption(option, index);
-      }, (option: string): string => `settings-tablet-option-${this.field}-${option}`);
+      Scroll() {
+      Column() {
+        ForEach(this.options, (option: string, index: number) => {
+          this.tabletOption(option, index);
+        }, (option: string): string => `settings-tablet-option-${this.field}-${option}`);
+      }
+      .width('100%')
+        .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? 'reader-settings-select-options' : '');
+      }
+      .width('100%').height('100%').scrollBar(BarState.Auto)
+      .backgroundColor(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
+        readerAppColor(this.tabletSpec().surfaceBackgroundRole, this.appThemeScheme))
+      .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
+        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
+      .border(this.panelMaterial('popoverMenu').native ? { width: 0, color: Color.Transparent } :
+        { width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
+      .borderRadius(this.tabletSpec().borderRadius)
+      .clip(true)
+      .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('popoverMenu'),
+        readerNativeSurfaceOutline(this.appThemeScheme, this.tabletSpec().borderRadius)));
     }
-    .width('100%')
-      .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? 'reader-settings-select-options' : '');
-    }
-    .width(this.tabletFrame().width).height(this.tabletFrame().height).scrollBar(BarState.Auto)
+    .width(this.tabletFrame().width).height(this.tabletFrame().height)
     .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-tablet:${this.field}` : '')
-    .backgroundColor(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
-      readerAppColor(this.tabletSpec().surfaceBackgroundRole, this.appThemeScheme))
-    .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
-      readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
-    .border(this.panelMaterial('popoverMenu').native ? { width: 0, color: Color.Transparent } :
-      { width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
     .borderRadius(this.tabletSpec().borderRadius)
-    .clip(true)
     .shadow(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ?
       READER_NO_SHADOW : readerSurfaceElevation('popover', this.appThemeScheme))
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('popoverMenu'),
-      readerNativeSurfaceOutline(this.appThemeScheme, this.tabletSpec().borderRadius)))
+    .clip(false)
     .position({
       x: this.tabletFrame().left - this.hostGeometry.left,
       y: this.tabletFrame().top - this.hostGeometry.top,

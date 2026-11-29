@@ -293,3 +293,54 @@ test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Downlo
     );
   }
 });
+
+test('Batch A: fallback systemMaterial clear, clip/shadow split, and Rules header slot balance', () => {
+  const material = readEts('ui/surfaces/ReaderSurfaceMaterial.ets');
+  assert.match(
+    material,
+    /instance\.systemMaterial\(uiMaterial\.Material\.empty\)/,
+    'applyReaderImmersiveMaterial must clear retained systemMaterial on non-native fallback',
+  );
+
+  for (const rel of [
+    'features/settings/ui/SettingsSelectOverlay.ets',
+    'ui/controls/ReaderSelectPanel.ets',
+    'ui/surfaces/ReaderPanelFrame.ets',
+  ]) {
+    const lines = readEts(rel).split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!/\.clip\(true\)/.test(lines[i])) continue;
+      const chainLines: string[] = [lines[i]];
+      for (let j = i - 1; j >= Math.max(0, i - 10); j -= 1) {
+        if (/[;}]\s*$/.test(lines[j]) && !/\.clip\(/.test(lines[j])) break;
+        chainLines.unshift(lines[j]);
+        if (/^\s*\}\./.test(lines[j])) break;
+      }
+      if (!/;\s*$/.test(lines[i])) {
+        for (let j = i + 1; j < Math.min(lines.length, i + 10); j += 1) {
+          chainLines.push(lines[j]);
+          if (/;\s*$/.test(lines[j])) break;
+        }
+      }
+      assert.equal(
+        /\.shadow\(/.test(chainLines.join('\n')),
+        false,
+        `${rel}:${i + 1} must not combine .clip(true) and .shadow(...) on the same node`,
+      );
+    }
+  }
+
+  const pageBackBar = readEts('ui/chrome/PageBackBar.ets');
+  assert.match(
+    pageBackBar,
+    /Blank\(\)\.width\(this\.variant === 'download' \? DOWNLOAD_HEADER_SLOT_WIDTH : this\.resolvedSlotWidth\(\)\)/,
+    'PageBackBar must use resolvedSlotWidth() for centered spacer when showBack is false',
+  );
+
+  const rulesPage = readEts('features/settings/ui/RulesManagementPage.ets');
+  assert.match(
+    rulesPage,
+    /trailingWidthVp:\s*56\b/,
+    'RulesManagementPage must match its 56vp trailing minWidth with trailingWidthVp: 56',
+  );
+});

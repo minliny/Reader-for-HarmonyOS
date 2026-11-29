@@ -113,7 +113,7 @@ export struct PageBackBar {
           .onClick((): void => this.onLeadingAction());
       } else if (!this.showBack) {
         if (this.centered || this.variant === 'download') {
-          Blank().width(this.variant === 'download' ? DOWNLOAD_HEADER_SLOT_WIDTH : this.trailingWidthVp).height(44);
+          Blank().width(this.variant === 'download' ? DOWNLOAD_HEADER_SLOT_WIDTH : this.resolvedSlotWidth()).height(44);
         }
       } else if (this.variant === 'download') {
         this.downloadBack();

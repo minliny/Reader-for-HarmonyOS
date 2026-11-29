@@ -161,7 +161,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'manga-chapter-end') {
       instance.borderRadius(20).shadow(readerSurfaceElevation('popover', this.scheme));
     } else if (this.id === 'manga-toolbar') {
-      instance.borderRadius(DIRECTORY_CHROME_VISUAL.headerRadius).clip(true)
+      instance.borderRadius(DIRECTORY_CHROME_VISUAL.headerRadius).clip(false)
         .shadow(readerSurfaceElevation('floating', this.scheme));
     }
   }
