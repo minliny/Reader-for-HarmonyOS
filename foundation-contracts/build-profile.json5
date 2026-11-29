@@ -1,8 +1,5 @@
 {
   "apiType": "stageMode",
-  "buildOption": {
-    "artifactType": "original"
-  },
   "targets": [
     {
       "name": "default"
