@@ -255,3 +255,23 @@ test('a proof from another catalog identity cannot bypass the unlisted chapter g
   assert.equal(f.loads.length, 0);
   assert.equal(f.deferred.length, 1);
 });
+
+test('selections with closeControlOnCommit disabled keep controls open across normal commit and target recovery', async () => {
+  const f = fixture();
+  f.owner.select(new ReaderDeferredChapterSelection(4, 0, true, true, undefined, -2, false));
+  const active = f.owner.ticket!;
+  assert.equal(active.closeOnCommit, false);
+  f.owner.complete(active.selectionToken, active.lifecycleToken, () => measuredCommit(active, 0), () => f.calls.push('report'));
+  assert.equal(f.calls.includes('close-panel'), false);
+
+  f.calls.length = 0;
+  f.owner.select(new ReaderDeferredChapterSelection(4, 0, true, true, undefined, -2, false));
+  f.owner.captureCandidate(f.owner.ticket!.selectionToken, () => f.target);
+  assert.equal(f.owner.recover(new Error('ack missing'), 2), true);
+  assert.equal(f.owner.ticket?.closeOnCommit, false);
+  f.serial.resolve();
+  f.read.resolve(stored(4, 7, 'body'));
+  await setImmediate();
+  assert.equal(f.calls.includes('complete-target'), true);
+  assert.equal(f.calls.includes('close-panel'), false);
+});

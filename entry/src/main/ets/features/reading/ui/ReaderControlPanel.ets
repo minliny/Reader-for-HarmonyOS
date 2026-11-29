@@ -649,8 +649,18 @@ export struct ReaderControlPanel {
       sessionFontScale: this.currentFacts().geometry.fontScale, reduceMotion: this.currentFacts().geometry.reduceMotion,
       progressPercent: this.quickHome.effectiveProgressPercent(), progressLabelWidth: this.quickHome.homeMetric('percentWidth', 26.23),
       progressLaneHeight: this.quickHome.progressLaneHeight(), progressInputRevision: this.quickHomePaint.progressInputRevision,
-      onPreviousChapter: (): void => { if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(-1)) this.onIntent({ kind: 'previousChapter' }); },
-      onNextChapter: (): void => { if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(1)) this.onIntent({ kind: 'nextChapter' }); },
+      onPreviousChapter: (): void => {
+        if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(-1)) {
+          this.onIntent({ kind: 'inputActivity' });
+          this.onIntent({ kind: 'previousChapter' });
+        }
+      },
+      onNextChapter: (): void => {
+        if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(1)) {
+          this.onIntent({ kind: 'inputActivity' });
+          this.onIntent({ kind: 'nextChapter' });
+        }
+      },
       onBookmarkPress: (event: TouchEvent): void => this.observeQuickOrModulePress(event, 'bookmark',
         this.currentFacts().document.bookmarks.pageEnabled && this.quickHome.progressInputEnabled(true)),
       bookmarkClickHandler: (_scope: string): (() => void) => this.motion.controlActionHandler((): void => {

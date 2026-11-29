@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import {
-  ReaderControlCatalogRouting, ReaderControlSelectionObservations, readerControlBookmarkPosition,
+  createReaderControlProgressSliderState, ReaderControlCatalogRouting, ReaderControlSelectionObservations,
+  readerControlBookmarkPosition, readerControlStepAnchorChapterIndex, reduceReaderControlProgressSlider,
+  resolveReaderControlCatalogSelection,
   type ReaderControlCatalogTarget, type ReaderControlObservedCommit, type ReaderDirectorySelectionFacts,
   type ReaderQuickSearchSelectionFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
@@ -223,4 +225,79 @@ test('only a new and complete bookmark projection can suppress an older observat
   assert.equal(readerBookmarkReadFailureSuperseded('', start, start), false);
   assert.equal(readerBookmarkReadFailureSuperseded('', start, [{ ...start[0] }]), false);
   assert.equal(readerBookmarkReadFailureSuperseded('same canonical error', start, complete), false);
+});
+
+test('catalog step and seek targets resolve with closeControlOnCommit disabled', () => {
+  const toc: LocalReadingTocEntry[] = [
+    { index: 2, title: 'Chapter 2', downloadState: 'unknown' },
+    { index: 7, title: 'Chapter 7', downloadState: 'unknown' },
+  ];
+  assert.deepEqual(resolveReaderControlCatalogSelection({ kind: 'head', chapterIndex: 7 }, toc), {
+    chapterIndex: 7, chapterOffset: 0, requireChapterStart: true, requestedProgress: undefined, closeControlOnCommit: false,
+  });
+  assert.deepEqual(resolveReaderControlCatalogSelection({ kind: 'exact', chapterIndex: 7, chapterOffset: 42 }, toc), {
+    chapterIndex: 7, chapterOffset: 42, requireChapterStart: false, requestedProgress: undefined, closeControlOnCommit: false,
+  });
+  assert.deepEqual(resolveReaderControlCatalogSelection({ kind: 'approximate', position: 1, chapterProgress: 0.35 }, toc), {
+    chapterIndex: 7, chapterOffset: 0, requireChapterStart: false, requestedProgress: 0.35, closeControlOnCommit: false,
+  });
+  assert.equal(resolveReaderControlCatalogSelection({ kind: 'approximate', position: 5, chapterProgress: 0.5 }, toc), undefined);
+});
+
+test('continuous chapter stepping anchors on active in-flight selection target and falls back when stale', () => {
+  const owner: ReaderControlSelectionOwner = { sourceId: 'local', bookId: 'book', lifecycleToken: 2,
+    selectionToken: 5, controlOpenRevision: 7, mounted: true, exitRequested: false, controlVisible: true, controlClosing: false };
+  const activeTicket: ReaderControlSelectionTicket = { sourceId: 'local', bookId: 'book', lifecycleToken: 2,
+    selectionToken: 5, controlOpenRevision: 7, targetChapterIndex: 8, closeOnCommit: false };
+  assert.equal(readerControlStepAnchorChapterIndex(4, activeTicket, owner), 8);
+  assert.equal(readerControlStepAnchorChapterIndex(4, undefined, owner), 4);
+  assert.equal(readerControlStepAnchorChapterIndex(4, { ...activeTicket, selectionToken: 4 }, owner), 4);
+  assert.equal(readerControlStepAnchorChapterIndex(4, { ...activeTicket, bookId: 'other' }, owner), 4);
+  assert.equal(readerControlStepAnchorChapterIndex(4, activeTicket, { ...owner, mounted: false }), 4);
+});
+
+test('progress slider reduction handles drag, track click, deduplicated end, repeated taps and clamping', () => {
+  let state = createReaderControlProgressSliderState();
+  const begin = reduceReaderControlProgressSlider(state, 12, 'begin', 0, 100);
+  state = begin.state;
+  assert.deepEqual(begin, { state: { previewPercent: 12, clickCommittedPercent: -1 }, commitPercent: undefined, inputActivity: true });
+
+  const moving = reduceReaderControlProgressSlider(state, 34, 'moving', 0, 100);
+  state = moving.state;
+  assert.deepEqual(moving, { state: { previewPercent: 34, clickCommittedPercent: -1 }, commitPercent: undefined, inputActivity: false });
+
+  const end = reduceReaderControlProgressSlider(state, 48, 'end', 0, 100);
+  state = end.state;
+  assert.deepEqual(end, { state: { previewPercent: -1, clickCommittedPercent: -1 }, commitPercent: 48, inputActivity: true });
+
+  const click = reduceReaderControlProgressSlider(state, 62, 'click', 0, 100);
+  state = click.state;
+  assert.deepEqual(click, { state: { previewPercent: -1, clickCommittedPercent: 62 }, commitPercent: 62, inputActivity: true });
+
+  const trailingEnd = reduceReaderControlProgressSlider(state, 62, 'end', 0, 100);
+  state = trailingEnd.state;
+  assert.deepEqual(trailingEnd, { state: { previewPercent: -1, clickCommittedPercent: -1 }, commitPercent: undefined, inputActivity: false });
+
+  const sameTap = reduceReaderControlProgressSlider(state, 62, 'click', 0, 100);
+  state = sameTap.state;
+  assert.equal(sameTap.commitPercent, 62);
+  state = reduceReaderControlProgressSlider(state, 62, 'end', 0, 100).state;
+
+  const beginThenClick = reduceReaderControlProgressSlider(state, 20, 'begin', 0, 100);
+  state = beginThenClick.state;
+  const clickAfterBegin = reduceReaderControlProgressSlider(state, 75, 'click', 0, 100);
+  state = clickAfterBegin.state;
+  assert.equal(clickAfterBegin.commitPercent, 75);
+  const endAfterBeginClick = reduceReaderControlProgressSlider(state, 75, 'end', 0, 100);
+  state = endAfterBeginClick.state;
+  assert.equal(endAfterBeginClick.commitPercent, undefined);
+
+  const clamped = reduceReaderControlProgressSlider(state, 150, 'click', 0, 100);
+  assert.equal(clamped.commitPercent, 100);
+  assert.deepEqual(reduceReaderControlProgressSlider(state, Number.NaN, 'end', 0, 100), {
+    state, commitPercent: undefined, inputActivity: false,
+  });
+  assert.deepEqual(reduceReaderControlProgressSlider(state, 50, 'other', 0, 100), {
+    state, commitPercent: undefined, inputActivity: false,
+  });
 });
