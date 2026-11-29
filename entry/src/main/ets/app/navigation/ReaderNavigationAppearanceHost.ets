@@ -49,6 +49,7 @@ export struct ReaderNavigationAppearanceHost {
     // and the space beside the translated capsule stay outside its hit region.
     .margin({ bottom: this.bottomInset })
     .translate({ x: this.translateX })
+    .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((event: TouchEvent): void => this.onTouchActivity(event))

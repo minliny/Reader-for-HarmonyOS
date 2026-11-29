@@ -6,6 +6,10 @@ import { isReaderRealtimeBlurEnabled, type ReaderNavigationAppearance, type Read
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
+const NATIVE_FLOATING_SHADOW_BLEED_X: number = 28;
+const NATIVE_FLOATING_SHADOW_BLEED_TOP: number = 12;
+const NATIVE_FLOATING_SHADOW_BLEED_BOTTOM: number = 28;
+
 /** HDS renders the bounded navigation bar. The shell's routed page and its
  * scroller stay mounted as siblings of this navigation-only host. */
 @Component
@@ -53,18 +57,29 @@ export struct ReaderSystemNavigationBar {
 
   @Builder
   private bottomBar() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       ForEach([`${this.scheme}:${this.appearance}`], (_renderKey: string): void => {
         HdsTabs({ index: this.selectedIndex() }) {
           this.tabItems();
-        }.width(this.surfaceWidth).height(this.surfaceHeight)
+        }.width(this.surfaceWidth + 2 * NATIVE_FLOATING_SHADOW_BLEED_X)
+        .height(this.surfaceHeight + NATIVE_FLOATING_SHADOW_BLEED_TOP + NATIVE_FLOATING_SHADOW_BLEED_BOTTOM)
+        .position({ x: -NATIVE_FLOATING_SHADOW_BLEED_X, y: -NATIVE_FLOATING_SHADOW_BLEED_TOP })
         .vertical(false).barPosition(BarPosition.End).barOverlap(true)
+        .backgroundColor(Color.Transparent)
+        .divider(undefined)
+        .clip(false)
+        .responseRegion({
+          x: NATIVE_FLOATING_SHADOW_BLEED_X,
+          y: NATIVE_FLOATING_SHADOW_BLEED_TOP,
+          width: this.surfaceWidth,
+          height: this.surfaceHeight,
+        })
         .barFloatingStyle(this.floatingStyle())
         .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
         .onContentWillChange(this.selectionHandler(this.current))
         .onTabBarClick(this.currentTapHandler(this.current));
       }, (renderKey: string): string => renderKey);
-    }.width(this.surfaceWidth).height(this.surfaceHeight);
+    }.width(this.surfaceWidth).height(this.surfaceHeight).clip(false);
   }
 
   @Builder
@@ -101,8 +116,8 @@ export struct ReaderSystemNavigationBar {
   private floatingStyle(): HdsTabsFloatingStyle {
     return {
       barWidth: { smallWidth: this.surfaceWidth, mediumWidth: this.surfaceWidth, largeWidth: this.surfaceWidth },
-      barBottomMargin: 0,
-      gradientMask: { maskColor: Color.Transparent, maskHeight: this.surfaceHeight },
+      barBottomMargin: NATIVE_FLOATING_SHADOW_BLEED_BOTTOM,
+      gradientMask: { maskColor: Color.Transparent, maskHeight: 0 },
       adaptToHandedness: false,
       systemMaterialEffect: {
         materialType: this.appearance === 'immersive' ? hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.ADAPTIVE,

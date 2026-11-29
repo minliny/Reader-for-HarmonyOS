@@ -246,6 +246,16 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.equal(navBarSource.includes('.iconStyle('), false, 'HdsTabs stroke SVGs must not use .iconStyle(');
   assert.match(navBarSource, /BottomTabBarStyle\.of\(/);
   assert.match(navBarSource, /\.tabBar\(/);
+  assert.match(navBarSource, /gradientMask:\s*\{\s*maskColor:\s*Color\.Transparent,\s*maskHeight:\s*0\s*\}/);
+  assert.equal(navBarSource.includes('maskHeight: this.surfaceHeight'), false, 'HdsTabs floating gradientMask must use maskHeight: 0');
+  assert.match(navBarSource, /\.backgroundColor\(Color\.Transparent\)/);
+  assert.match(navBarSource, /\.divider\(undefined\)/);
+  assert.match(navBarSource, /barBottomMargin:\s*NATIVE_FLOATING_SHADOW_BLEED_BOTTOM/);
+  assert.equal(navBarSource.includes('barBottomMargin: 0'), false, 'HdsTabs floating barBottomMargin must reserve shadow bleed');
+  assert.match(navBarSource, /\.clip\(false\)/);
+  assert.match(navBarSource, /\.responseRegion\(/);
+  const appearanceHostSource = readFileSync(join(etsRoot, 'app/navigation/ReaderNavigationAppearanceHost.ets'), 'utf8');
+  assert.match(appearanceHostSource, /\.clip\(false\)/);
 
   const surfaceSpecs = readFileSync(join(etsRoot, 'ui/surfaces/ReaderSurfaceSpecs.ets'), 'utf8');
   assert.match(surfaceSpecs, /export function readerFrostedInnerSurfaceColor\(/);
