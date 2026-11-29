@@ -4,6 +4,7 @@ import json
 import pathlib
 import shutil
 import sqlite3
+import subprocess
 import sys
 
 
@@ -17,13 +18,28 @@ def record(path):
     return {"name": path.name, "bytes": path.stat().st_size, "sha256": digest.hexdigest()}
 
 
+def stat_token(path):
+    st = path.lstat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def copy_cow(source, destination):
+    if sys.platform == "darwin":
+        result = subprocess.run(["cp", "-c", str(source), str(destination)], capture_output=True)
+        if result.returncode == 0:
+            return
+    shutil.copyfile(source, destination)
+
+
 def main():
     if len(sys.argv) != 3:
         raise RuntimeError("Usage: storage-snapshot.py <raw copy directory> <new analysis directory>")
     raw, work = map(pathlib.Path, sys.argv[1:])
     if raw.is_symlink() or not raw.is_dir() or work.exists():
         raise RuntimeError("snapshot requires an existing raw directory and a new analysis directory")
-    before = sorted((record(path) for path in raw.iterdir()), key=lambda value: value["name"])
+    raw_paths = sorted(raw.iterdir(), key=lambda value: value.name)
+    before = [record(path) for path in raw_paths]
+    before_stats = [stat_token(path) for path in raw_paths]
     work.mkdir(mode=0o700)
     # SHM is a transient coordination file. Preserve the original in raw/, but
     # reconstruct it beside the analysis copy. Never open the original device
@@ -31,7 +47,7 @@ def main():
     for name in ("reader-core.sqlite3", "reader-core.sqlite3-wal"):
         source = raw / name
         if source.exists():
-            shutil.copyfile(source, work / name)
+            copy_cow(source, work / name)
     admission = work / "admission"
     admission.mkdir(mode=0o700)
     logical = admission / "reader-core.sqlite3"
@@ -50,8 +66,8 @@ def main():
             destination.close()
     finally:
         source.close()
-    after = sorted((record(path) for path in raw.iterdir()), key=lambda value: value["name"])
-    if before != after:
+    after_paths = sorted(raw.iterdir(), key=lambda value: value.name)
+    if [p.name for p in after_paths] != [p.name for p in raw_paths] or [stat_token(p) for p in after_paths] != before_stats:
         raise RuntimeError("raw storage backup changed while constructing analysis copy")
     print(json.dumps({"format": "reader.storage-snapshot", "version": 1, "method": "sqlite-backup-api",
                       "rawFiles": before, "logical": record(logical), "quickCheck": "ok"}, separators=(",", ":")))

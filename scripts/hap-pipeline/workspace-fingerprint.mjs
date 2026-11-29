@@ -39,6 +39,7 @@ export const HAP_PIPELINE_INPUTS = [
   'scripts/hap-pipeline/workspace-fingerprint.mjs',
   'scripts/hap-pipeline/build-and-sign.mjs',
   'scripts/hap-pipeline/deploy-and-verify.mjs',
+  'scripts/hap-pipeline/fonts-pack.mjs',
 ];
 
 // Identity-generation/build code is an effective input, but the ledger's

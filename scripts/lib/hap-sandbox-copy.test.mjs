@@ -178,15 +178,16 @@ test('copySourceSandbox omits docs, tests, and CI metadata directories outside B
   put(source, '.worktrees/wt/file.txt', 'worktree');
   put(source, 'evidence/e.json', '{}');
   put(source, 'entry/src/main/cpp/tests/unit.cpp', 'int test_main() { return 0; }\n');
+  put(source, 'fonts-pack/SampleFont.ttf', 'font-bytes\n');
   const snapshot = copySourceSandbox(source, destination, cache, { incremental: false });
   assert.deepEqual(snapshot, sourceSnapshot(destination));
   assert.equal(existsSync(join(destination, 'entry/src/main/cpp/tests/unit.cpp')), true);
-  for (const omitted of ['docs', 'tests', '.github', '.pytest_cache', '.worktrees', 'evidence']) {
+  for (const omitted of ['docs', 'tests', 'fonts-pack', '.github', '.pytest_cache', '.worktrees', 'evidence']) {
     assert.equal(existsSync(join(destination, omitted)), false, `${omitted} should not be copied into Hvigor sandbox`);
   }
 });
 
-test('requiredHapResources leanFonts omits extra font faces while preserving core fonts, identity, and licenses', t => {
+test('requiredHapResources keeps only lightweight bundled assets and excludes externalized fonts-pack CJK fonts', t => {
   const root = mkdtempSync(join(tmpdir(), 'reader-hap-required-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const required = JSON.parse(readFileSync(join(import.meta.dirname, 'hap-required-resources.json'), 'utf8'));
@@ -198,34 +199,36 @@ test('requiredHapResources leanFonts omits extra font faces while preserving cor
   for (const rel of required.paths) {
     putRaw(rel, rel === 'reader-core-storage-identity.v1.json' ? '{"schemaVersion":1}\n' : `asset:${rel}\n`);
   }
-  const full = requiredHapResources(root);
-  const lean = requiredHapResources(root, { leanFonts: true });
-  const leanPaths = new Set(lean.map(entry => entry.path));
-  assert.equal(full.length - lean.length, LEAN_OMITTED_FONT_FILES.length);
-  for (const omitted of LEAN_OMITTED_FONT_FILES) {
-    assert.equal(leanPaths.has(`resources/rawfile/${omitted}`), false, `${omitted} should be omitted in lean mode`);
+  const bundled = requiredHapResources(root);
+  const bundledPaths = new Set(bundled.map(entry => entry.path));
+  for (const externalized of [
+    'resources/rawfile/SarasaMonoSC-Regular.ttf',
+    'resources/rawfile/NotoSansSC-VF.otf',
+    'resources/rawfile/NotoSerifSC-Regular.ttf',
+    'resources/rawfile/LXGWWenKaiLite-Regular.ttf',
+    'resources/rawfile/ZhuqueFangsong-Regular.ttf',
+  ]) {
+    assert.equal(bundledPaths.has(externalized), false, `${externalized} must live in fonts-pack/`);
   }
   for (const kept of [
     'resources/rawfile/reader-core-storage-identity.v1.json',
     'resources/rawfile/InterVariable.ttf',
-    'resources/rawfile/NotoSansSC-UIRegular.otf',
-    'resources/rawfile/NotoSerifSC-Regular.ttf',
+    'resources/rawfile/ReaderMangaSans900.otf',
     'resources/rawfile/licenses/oss-reuse-NOTICE.txt',
   ]) {
-    assert.equal(leanPaths.has(kept), true, `${kept} must stay required in lean mode`);
+    assert.equal(bundledPaths.has(kept), true, `${kept} must stay required in main HAP`);
   }
 });
 
-test('leanReaderFontsSource rewrites omitted font literals to retained base fonts', async () => {
+test('ReaderFonts.ets supports sandbox file:// loading for externalized fonts without $rawfile dependencies', async () => {
   const { readFileSync } = await import('node:fs');
   const fontSourcePath = join(import.meta.dirname, '..', '..', 'entry', 'src', 'main', 'ets', 'ui', 'foundation', 'ReaderFonts.ets');
-  const original = readFileSync(fontSourcePath, 'utf8');
-  const rewritten = leanReaderFontsSource(original);
-  for (const omitted of LEAN_OMITTED_FONT_FILES) {
-    assert.equal(original.includes(`$rawfile('${omitted}')`), true, `${omitted} should exist in ReaderFonts.ets`);
-    assert.equal(rewritten.includes(`$rawfile('${omitted}')`), false, `${omitted} should be rewritten in lean ReaderFonts.ets`);
-  }
-  assert.equal(rewritten.includes("$rawfile('NotoSansSC-UIRegular.otf')"), true);
-  assert.equal(rewritten.includes("$rawfile('NotoSerifSC-Regular.ttf')"), true);
-  assert.equal(rewritten.includes("$rawfile('InterVariable.ttf')"), true);
+  const source = readFileSync(fontSourcePath, 'utf8');
+  assert.equal(source.includes('configureReaderFontsRoot'), true);
+  assert.equal(source.includes('file://'), true);
+  assert.equal(source.includes("$rawfile('InterVariable.ttf')"), true);
+  assert.equal(source.includes("$rawfile('ReaderMangaSans900.otf')"), true);
+  assert.equal(source.includes("$rawfile('NotoSerifSC-Regular.ttf')"), false);
+  assert.equal(source.includes("$rawfile('SarasaMonoSC-Regular.ttf')"), false);
+  assert.equal(leanReaderFontsSource(source), source);
 });

@@ -12,6 +12,12 @@ export function readerFontLoadReady(family: string): boolean {
   return readyFontFamilies.has(family);
 }
 
+/** Mark an optional external font family ready to fall back to the system font
+ * when the independent sandbox font pack has not been installed yet. */
+export function markReaderFontFallbackReady(family: string): void {
+  readyFontFamilies.add(family);
+}
+
 export function loadReaderFontChecked(family: string, source: Resource | string): Promise<void> {
   const existing = fontLoads.get(family);
   if (existing !== undefined) return existing;

@@ -6,49 +6,14 @@ import { CORE_GATE_STAGES } from '../../../Reader-Core/scripts/lib/core-gate-sta
 
 const configPath = fileURLToPath(new URL('./hap-required-resources.json', import.meta.url));
 
-export const LEAN_OMITTED_FONT_FILES = Object.freeze([
-  'SarasaMonoSC-Regular.ttf',
-  'NotoSansSC-VF.otf',
-  'NotoSerifSC-Bold.ttf',
-  'LXGWWenKaiGBLite-Regular.ttf',
-  'LXGWWenKaiLite-Regular.ttf',
-  'ZhuqueFangsong-Regular.ttf',
-  'NotoSansSC-UIBold.otf',
-  'NotoSansSC-UIMedium.otf',
-  'ReaderMangaSans550.otf',
-  'ReaderMangaSans600.otf',
-  'ReaderMangaSans650.otf',
-]);
+// Large CJK fonts have been extracted to the independent fonts-pack/ module.
+// Retain these exports as empty/pass-through so legacy callers stay compatible.
+export const LEAN_OMITTED_FONT_FILES = Object.freeze([]);
 
-export const LEAN_FONT_FALLBACK_MAP = Object.freeze({
-  'NotoSerifSC-Bold.ttf': 'NotoSerifSC-Regular.ttf',
-  'LXGWWenKaiLite-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'LXGWWenKaiGBLite-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'ZhuqueFangsong-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'SarasaMonoSC-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'NotoSansSC-VF.otf': 'NotoSansSC-UIRegular.otf',
-  'NotoSansSC-UIMedium.otf': 'NotoSansSC-UIRegular.otf',
-  'NotoSansSC-UIBold.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans550.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans600.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans650.otf': 'NotoSansSC-UIRegular.otf',
-});
+export const LEAN_FONT_FALLBACK_MAP = Object.freeze({});
 
 export function leanReaderFontsSource(sourceText) {
-  let rewritten = String(sourceText);
-  for (const [omitted, fallback] of Object.entries(LEAN_FONT_FALLBACK_MAP)) {
-    const literal = `$rawfile('${omitted}')`;
-    if (!rewritten.includes(literal)) {
-      throw new Error(`leanReaderFontsSource expected ${literal} in ReaderFonts.ets`);
-    }
-    rewritten = rewritten.replaceAll(literal, `$rawfile('${fallback}')`);
-  }
-  for (const omitted of Object.keys(LEAN_FONT_FALLBACK_MAP)) {
-    if (rewritten.includes(`$rawfile('${omitted}')`)) {
-      throw new Error(`leanReaderFontsSource failed to replace $rawfile('${omitted}')`);
-    }
-  }
-  return rewritten;
+  return String(sourceText);
 }
 
 export function publishVerifiedHapRun(staging, published, assertInputs, recoveryMarker) {
@@ -119,6 +84,7 @@ export function verifyPublishedCoreGate(directory, record) {
 const BOOT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYSTEM_INSTABILITY = /SceneBoard exits|LIFECYCLE_TIMEOUT|guest reset|kernel panic|System is reset|OnSystemReset/i;
 const BOOT_MILESTONES = ['kernel', 'init', 'samgr.ready', 'appspawn.started', 'wms.ready', 'boot.completed'];
+const PHYSICAL_BOOT_START_TOLERANCE_MS = 2000;
 function procReadDenied(value, path, strict = false) {
   return (strict ?
     /^(?:(?:\/bin\/sh|sh):\s*)?cat:\s*(\/proc\/(?:sys\/kernel\/random\/boot_id|uptime)):\s*Permission denied$/i :
@@ -245,31 +211,45 @@ function physicalBootSample(query, now, monotonicNow) {
   // Toybox uptime uses sysinfo(); init exposes CLOCK_MONOTONIC boot milestones.
   // User-build phones can deny procfs without denying these read-only APIs.
   const hostStart = now(), monotonicStart = monotonicNow();
-  const epoch = () => {
+  // Batch all nine ordered readings into one remote shell call to avoid 9x
+  // wireless HDC subprocess latency inside the ten-second sampling budget.
+  const command = ['set -e', 'date -u +%s.%N', 'TZ=UTC uptime -s',
+    ...BOOT_MILESTONES.map(name => `param get ohos.boot.time.${name}`), 'date -u +%s.%N'].join('\n');
+  const response = String(query(command)).replace(/\r\n/g, '\n').replace(/\n$/, '');
+  const hostEnd = now(), monotonicEnd = monotonicNow();
+  const rows = response.split('\n');
+  if (rows.length !== BOOT_MILESTONES.length + 3) throw new Error('Physical boot sample must contain exactly nine rows');
+  const epoch = value => {
     // Whole-second truncation can add almost a second to the apparent skew.
-    const text = String(query('date -u +%s.%N')).trim();
+    const text = String(value).trim();
     const match = /^(\d{10,})(?:\.(\d{3,9})|\.%N)?$/.exec(text);
     if (!match) throw new Error('Physical guest clock is unavailable');
     const milliseconds = Number(match[1]) * 1000 + Number(match[2]?.slice(0, 3) ?? '0');
     if (!Number.isSafeInteger(milliseconds)) throw new Error('Physical guest clock is unavailable');
     return milliseconds;
   };
-  const guestStart = epoch(), startText = String(query('TZ=UTC uptime -s')).trim();
+  const guestStart = epoch(rows[0]), startText = rows[1].trim();
   const bootStart = Date.parse(startText.replace(' ', 'T') + 'Z');
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(startText) || !Number.isFinite(bootStart) ||
     new Date(bootStart).toISOString().slice(0, 19).replace('T', ' ') !== startText) throw new Error('Physical boot timestamp is invalid');
-  const milestones = BOOT_MILESTONES.map(name => {
-    const text = String(query(`param get ohos.boot.time.${name}`)).trim();
+  const milestones = rows.slice(2, -1).map(value => {
+    const text = value.trim();
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) <= 0) throw new Error('Physical boot milestone identity is unavailable');
     return text;
   });
-  const guestEnd = epoch(), hostEnd = now(), monotonicEnd = monotonicNow();
+  const guestEnd = epoch(rows.at(-1));
   if (monotonicEnd < monotonicStart || monotonicEnd - monotonicStart > 10_000 || guestEnd < guestStart ||
     guestStart < hostStart - 1000 || guestStart > hostEnd + 1000 || guestEnd < hostStart - 1000 || guestEnd > hostEnd + 1000 ||
     Math.abs(hostEnd - hostStart - (monotonicEnd - monotonicStart)) > 1000) throw new Error('Physical guest/host clock or observation is inconsistent');
   if (bootStart > guestStart + 1000 || milestones.some(value => Number(value) > Number(milestones.at(-1))) ||
     milestones.at(-1) / 1000 > guestEnd - bootStart + 1000) throw new Error('Physical boot milestone timing is inconsistent');
   return { bootStart, milestones, guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd };
+}
+
+function physicalBootStartContinuous(prior, next) {
+  const delta = next.bootStart - prior.bootStart;
+  const maxAdvance = Math.max(0, next.monotonicEnd - prior.monotonicStart) + PHYSICAL_BOOT_START_TOLERANCE_MS;
+  return delta >= -PHYSICAL_BOOT_START_TOLERANCE_MS && delta <= maxAdvance;
 }
 
 // Only minimal read-only system queries are allowed until this succeeds.
@@ -296,7 +276,7 @@ export function assertSameTargetBoot(initial, current) {
   const after = physical ? current.physicalBootWitness : current.vmGuestBootWitness;
   if (before?.version !== 1 || after?.version !== 1 ||
       !Array.isArray(before.samples) || !Array.isArray(after.samples) ||
-      before.samples.length !== 2 || after.samples.length !== 2) fail();
+      before.samples.length !== 2 || (after.samples.length !== 1 && after.samples.length !== 2)) fail();
   const samples = [...before.samples, ...after.samples];
   const first = samples[0];
   for (const sample of samples) {
@@ -305,14 +285,15 @@ export function assertSameTargetBoot(initial, current) {
         sample.milestones.some(value => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) ||
         digest(JSON.stringify(sample.milestones)) !== before.milestonesSha256 ||
         before.milestonesSha256 !== after.milestonesSha256 ||
-        Math.abs(sample.bootStart - first.bootStart) > 1000 ||
+        (physical ? !physicalBootStartContinuous(first, sample) : Math.abs(sample.bootStart - first.bootStart) > 1000) ||
         sample.guestEnd < sample.guestStart || sample.hostEnd < sample.hostStart || sample.monotonicEnd < sample.monotonicStart ||
         sample.monotonicEnd - sample.monotonicStart > 10000 ||
         (physical && (sample.guestStart < sample.hostStart - 1000 || sample.guestStart > sample.hostEnd + 1000 ||
           sample.guestEnd < sample.hostStart - 1000 || sample.guestEnd > sample.hostEnd + 1000)) ||
         (guestOnly && sample.guestEnd - sample.guestStart > sample.monotonicEnd - sample.monotonicStart + 1000) ||
         Math.abs(sample.hostEnd - sample.hostStart - (sample.monotonicEnd - sample.monotonicStart)) > 1000 ||
-        Math.abs(sample.guestStart - first.guestStart - (sample.monotonicStart - first.monotonicStart)) > 2000 ||
+        sample.guestEnd - first.guestStart > sample.monotonicEnd - first.monotonicStart + 2000 ||
+        (sample !== first && sample.guestStart - first.guestEnd < sample.monotonicStart - first.monotonicEnd - 2000) ||
         Math.abs(sample.hostStart - first.hostStart - (sample.monotonicStart - first.monotonicStart)) > 1000) fail();
   }
   if (guestOnly && [[initial, before], [current, after]].some(([readiness, witness]) => {
@@ -323,15 +304,20 @@ export function assertSameTargetBoot(initial, current) {
     const prior = samples[i - 1], next = samples[i];
     const elapsed = next.monotonicStart - prior.monotonicEnd;
     if (elapsed < 0 || next.guestStart <= prior.guestEnd ||
-        Math.abs(next.guestStart - prior.guestEnd - elapsed) > 2000 ||
+        (physical && !physicalBootStartContinuous(prior, next)) ||
+        next.guestStart - prior.guestEnd < elapsed - 2000 ||
+        next.guestEnd - prior.guestStart > next.monotonicEnd - prior.monotonicStart + 2000 ||
         Math.abs(next.hostStart - prior.hostEnd - elapsed) > 1000) fail();
   }
 }
 
 // Only minimal read-only system queries are allowed until this succeeds.
 // The caller binds the current confirmed VM's emulator log explicitly.
-export function targetReadiness({ targetKind, query, vmLog, targetEndpoint, now = Date.now, monotonicNow = () => performance.now(), wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000) }) {
+// When `prior` is supplied from an earlier two-sample readiness pass in the
+// same session, capture a single continuation witness and skip the extra 2s wait.
+export function targetReadiness({ targetKind, query, vmLog, targetEndpoint, prior, now = Date.now, monotonicNow = () => performance.now(), wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000) }) {
   if (!['vm', 'physical'].includes(targetKind)) throw new Error('Invalid target kind');
+  const continuation = prior !== undefined;
   const boot = query('param get bootevent.boot.completed').trim();
   if (boot !== 'true') throw new Error('Target boot is not complete; stopped before Bundle Manager or application operations');
   const bootId = procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
@@ -360,66 +346,76 @@ export function targetReadiness({ targetKind, query, vmLog, targetEndpoint, now 
       if (marker < 0) throw new Error('VM emulator log has no Guest OS Boot Completed marker');
       const tail = text.slice(marker);
       if (SYSTEM_INSTABILITY.test(tail)) throw new Error('VM system instability detected; stop app operations and preserve system evidence');
-      logRecord = { sha256: digest(firstBytes), bytes: firstBytes.length, bootMarker: true, instabilityAfterMarker: false };
+      if (continuation && fallback && instance.snapshotLog) {
+        logRecord = { sha256: digest(firstBytes), bytes: firstBytes.length, bootMarker: true, instabilityAfterMarker: false,
+          startupMode: 'snapshot-resume', instanceSha256: instance.identity,
+          snapshotLog: { sha256: digest(instance.snapshotLog.bytes), bytes: instance.snapshotLog.bytes.length, restoredPort: instance.snapshotLog.port } };
+      } else {
+        logRecord = { sha256: digest(firstBytes), bytes: firstBytes.length, bootMarker: true, instabilityAfterMarker: false,
+          ...(continuation && fallback ? { instanceSha256: instance.identity } : {}) };
+      }
     }
   }
-  const observationStart = monotonicNow(), wallStart = now();
-  wait();
-  const observationMs = monotonicNow() - observationStart;
-  if (physicalFallback && (observationMs < 2000 || observationMs > 10_000 || Math.abs(now() - wallStart - observationMs) > 1000)) throw new Error('Physical readiness observation interval or clock is invalid');
-  if (physicalFallback) {
-    const second = physicalBootSample(query, now, monotonicNow);
-    physicalSecond = second;
-    if (JSON.stringify(second.milestones) !== JSON.stringify(physicalSample.milestones) ||
-      Math.abs(second.bootStart - physicalSample.bootStart) > 1000 ||
-      second.guestStart <= physicalSample.guestEnd ||
-      second.guestStart - physicalSample.guestEnd < observationMs - 2000 ||
-      second.guestEnd - physicalSample.guestStart > second.monotonicEnd - physicalSample.monotonicStart + 2000) throw new Error('Physical boot identity or uptime changed during readiness observation');
-  }
-  if ((guestOnly || fallback) && (observationMs < (guestOnly || instance.snapshotLog ? 2000 : 1000) || observationMs > 10_000 || Math.abs(now() - wallStart - observationMs) > 1000)) throw new Error('VM readiness observation interval or clock is invalid');
-  if (guestOnly && fallback) {
-    const second = vmBootSample(query, now, monotonicNow);
-    guestSecond = second;
-    if (JSON.stringify(second.milestones) !== JSON.stringify(firstSample.milestones) ||
-      Math.abs(second.bootStart - firstSample.bootStart) > 1000 ||
-      second.guestStart <= firstSample.guestEnd ||
-      second.guestStart - firstSample.guestEnd < observationMs - 2000 ||
-      second.guestEnd - firstSample.guestStart > second.monotonicEnd - firstSample.monotonicStart + 2000)
-      throw new Error('VM guest boot identity, milestones or uptime changed during readiness observation');
-  }
-  if (targetKind === 'vm' && !guestOnly) {
-    const bytes = readFileSync(vmLog), current = bytes.toString('utf8');
-    const marker = current.lastIndexOf('Guest OS Boot Completed!!');
-    if (marker < 0) throw new Error('VM boot marker disappeared during readiness observation');
-    if (SYSTEM_INSTABILITY.test(current.slice(marker))) throw new Error('VM system became unstable during readiness observation');
-    if (fallback) {
-      const second = vmBootSample(query, now, monotonicNow), observedBytes = readFileSync(vmLog), stat = lstatSync(vmLog), latest = vmInstance(observedBytes, second, { vmLog, targetEndpoint });
-      if (stat.dev !== firstStat.dev || stat.ino !== firstStat.ino || stat.size !== observedBytes.length || observedBytes.length < firstBytes.length || !observedBytes.subarray(0, firstBytes.length).equals(firstBytes) ||
-        latest.identity !== instance.identity || JSON.stringify(second.milestones) !== JSON.stringify(firstSample.milestones) ||
+  let observationMs;
+  if (!continuation) {
+    const observationStart = monotonicNow(), wallStart = now();
+    wait();
+    observationMs = monotonicNow() - observationStart;
+    if (physicalFallback && (observationMs < 2000 || observationMs > 10_000 || Math.abs(now() - wallStart - observationMs) > 1000)) throw new Error('Physical readiness observation interval or clock is invalid');
+    if (physicalFallback) {
+      const second = physicalBootSample(query, now, monotonicNow);
+      physicalSecond = second;
+      if (JSON.stringify(second.milestones) !== JSON.stringify(physicalSample.milestones) ||
+        !physicalBootStartContinuous(physicalSample, second) ||
+        second.guestStart <= physicalSample.guestEnd ||
+        second.guestStart - physicalSample.guestEnd < observationMs - 2000 ||
+        second.guestEnd - physicalSample.guestStart > second.monotonicEnd - physicalSample.monotonicStart + 2000) throw new Error('Physical boot identity or uptime changed during readiness observation');
+    }
+    if ((guestOnly || fallback) && (observationMs < (guestOnly || instance.snapshotLog ? 2000 : 1000) || observationMs > 10_000 || Math.abs(now() - wallStart - observationMs) > 1000)) throw new Error('VM readiness observation interval or clock is invalid');
+    if (guestOnly && fallback) {
+      const second = vmBootSample(query, now, monotonicNow);
+      guestSecond = second;
+      if (JSON.stringify(second.milestones) !== JSON.stringify(firstSample.milestones) ||
         Math.abs(second.bootStart - firstSample.bootStart) > 1000 ||
         second.guestStart <= firstSample.guestEnd ||
         second.guestStart - firstSample.guestEnd < observationMs - 2000 ||
-        second.guestEnd - firstSample.guestStart > second.monotonicEnd - firstSample.monotonicStart + 2000) throw new Error('VM boot instance, milestones or uptime changed during readiness observation');
-      if (instance.snapshotLog) {
-        const first = instance.snapshotLog, current = latest.snapshotLog;
-        if (!current || current.stat.dev !== first.stat.dev || current.stat.ino !== first.stat.ino || current.bytes.length < first.bytes.length ||
-          !current.bytes.subarray(0, first.bytes.length).equals(first.bytes)) throw new Error('VM snapshot companion log changed during readiness observation');
-        logRecord = { ...logRecord, startupMode: 'snapshot-resume', snapshotLog: {
-          sha256: digest(current.bytes), bytes: current.bytes.length, restoredPort: current.port } };
-      }
-      logRecord = { ...logRecord, sha256: digest(observedBytes), bytes: observedBytes.length, instanceSha256: instance.identity };
+        second.guestEnd - firstSample.guestStart > second.monotonicEnd - firstSample.monotonicStart + 2000)
+        throw new Error('VM guest boot identity, milestones or uptime changed during readiness observation');
     }
+    if (targetKind === 'vm' && !guestOnly) {
+      const bytes = readFileSync(vmLog), current = bytes.toString('utf8');
+      const marker = current.lastIndexOf('Guest OS Boot Completed!!');
+      if (marker < 0) throw new Error('VM boot marker disappeared during readiness observation');
+      if (SYSTEM_INSTABILITY.test(current.slice(marker))) throw new Error('VM system became unstable during readiness observation');
+      if (fallback) {
+        const second = vmBootSample(query, now, monotonicNow), observedBytes = readFileSync(vmLog), stat = lstatSync(vmLog), latest = vmInstance(observedBytes, second, { vmLog, targetEndpoint });
+        if (stat.dev !== firstStat.dev || stat.ino !== firstStat.ino || stat.size !== observedBytes.length || observedBytes.length < firstBytes.length || !observedBytes.subarray(0, firstBytes.length).equals(firstBytes) ||
+          latest.identity !== instance.identity || JSON.stringify(second.milestones) !== JSON.stringify(firstSample.milestones) ||
+          Math.abs(second.bootStart - firstSample.bootStart) > 1000 ||
+          second.guestStart <= firstSample.guestEnd ||
+          second.guestStart - firstSample.guestEnd < observationMs - 2000 ||
+          second.guestEnd - firstSample.guestStart > second.monotonicEnd - firstSample.monotonicStart + 2000) throw new Error('VM boot instance, milestones or uptime changed during readiness observation');
+        if (instance.snapshotLog) {
+          const first = instance.snapshotLog, current = latest.snapshotLog;
+          if (!current || current.stat.dev !== first.stat.dev || current.stat.ino !== first.stat.ino || current.bytes.length < first.bytes.length ||
+            !current.bytes.subarray(0, first.bytes.length).equals(first.bytes)) throw new Error('VM snapshot companion log changed during readiness observation');
+          logRecord = { ...logRecord, startupMode: 'snapshot-resume', snapshotLog: {
+            sha256: digest(current.bytes), bytes: current.bytes.length, restoredPort: current.port } };
+        }
+        logRecord = { ...logRecord, sha256: digest(observedBytes), bytes: observedBytes.length, instanceSha256: instance.identity };
+      }
+    }
+    const finalBootId = procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
+    if (query('param get bootevent.boot.completed').trim() !== 'true' || finalBootId.text !== bootId.text || finalBootId.denied !== bootId.denied || query('pidof com.ohos.sceneboard').trim() !== sceneBoard) throw new Error('Target boot/SceneBoard changed during readiness observation');
   }
-  const finalBootId = procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
-  if (query('param get bootevent.boot.completed').trim() !== 'true' || finalBootId.text !== bootId.text || finalBootId.denied !== bootId.denied || query('pidof com.ohos.sceneboard').trim() !== sceneBoard) throw new Error('Target boot/SceneBoard changed during readiness observation');
   return { status: 'PASS', checkedAt: new Date().toISOString(), bootIdSha256: physicalFallback ? digest(JSON.stringify([physicalSample.bootStart, physicalSample.milestones])) :
       bootId.denied ? (guestOnly ? digest(JSON.stringify([firstSample.bootStart, firstSample.milestones])) : instance.identity) : digest(bootId.text),
     bootIdentitySource: physicalFallback ? 'physical-boot-milestones-v1' : bootId.denied ? (guestOnly ? 'vm-guest-boot-milestones-v1' : instance.snapshotLog ? 'vm-snapshot-resume-fingerprint-v1' : 'vm-startup-fingerprint-v1') : 'kernel-boot-id',
     ...(physicalFallback ? { physicalBootWitness: { version: 1, milestonesSha256: digest(JSON.stringify(physicalSample.milestones)),
-      samples: [physicalSample, physicalSecond] } } : {}),
+      samples: physicalSecond ? [physicalSample, physicalSecond] : [physicalSample] } } : {}),
     ...(guestOnly && bootId.denied ? { vmGuestBootWitness: { version: 1, milestonesSha256: digest(JSON.stringify(firstSample.milestones)),
-      samples: [firstSample, guestSecond] } } : {}),
-    ...(physicalFallback || fallback || guestOnly ? { uptimeSource: physicalFallback || fallback ? 'toybox-sysinfo' : 'procfs', observationMs } : {}),
+      samples: guestSecond ? [firstSample, guestSecond] : [firstSample] } } : {}),
+    ...(physicalFallback || fallback || guestOnly ? { uptimeSource: physicalFallback || fallback ? 'toybox-sysinfo' : 'procfs', ...(observationMs !== undefined ? { observationMs } : {}) } : {}),
     ...(targetKind === 'vm' ? { evidenceScope: guestOnly ? 'guest-only' : 'guest-and-emulator-log' } : {}),
     sceneBoardPidSha256: digest(sceneBoard), bootCompleted: true, sceneBoardStable: true, emulatorLog: logRecord };
 }

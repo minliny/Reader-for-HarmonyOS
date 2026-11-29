@@ -8,6 +8,7 @@ import { build, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, r
   syncNative, syncSigning } from './hap-pipeline/build-and-sign.mjs';
 import { LOCAL_HDC_SERVER, REMOTE_VM_HDC_SERVER, inspectDeployment, installDeployment, verifyManifest, verifyManifestWithInspector,
   withDeploymentHdcSession } from './hap-pipeline/deploy-and-verify.mjs';
+import { buildFontsPack, syncFontsPack } from './hap-pipeline/fonts-pack.mjs';
 import { DEFAULT_ARTIFACT_ROOT, applyHapRetention, planHapRetention, withArtifactLock, withHapRunLock } from './hap-pipeline/locks-and-retention.mjs';
 import { APP_CONTENT_INPUTS, REPO_ROOT, fail } from './hap-pipeline/workspace-fingerprint.mjs';
 
@@ -97,6 +98,8 @@ function usage() {
   node scripts/hap-pipeline.mjs verify --manifest <manifest.json>
   node scripts/hap-pipeline.mjs inspect --manifest <manifest.json> --artifact signed --target <exact> <route flags>
   node scripts/hap-pipeline.mjs install --manifest <manifest.json> --artifact signed --target <exact> <route flags> [--no-launch]
+  node scripts/hap-pipeline.mjs build-fonts
+  node scripts/hap-pipeline.mjs sync-fonts --target <exact> <route flags> [--manifest <fonts-manifest.json>]
 
 Deployment routes:
   Remote VM   --target-kind vm --vm-location remote
@@ -157,6 +160,11 @@ async function main() {
   } else if (command === 'inspect') await withDeploymentHdcSession(options, () => inspectDeployment(options));
   else if (command === 'install') await withDeploymentHdcSession(options, () => withHapRunLock(dirname(resolve(requiredOption(options, '--manifest'))),
     () => installDeployment(options)), { preflight: true });
+  else if (command === 'build-fonts') {
+    const root = option(options, '--artifact-root');
+    console.log(JSON.stringify(buildFontsPack(root ? { artifactRoot: resolve(root) } : {})));
+  }
+  else if (command === 'sync-fonts') await syncFontsPack(options);
   else if (command === 'prune') {
     const plan = planHapRetention(resolve(option(options, '--artifact-root', DEFAULT_ARTIFACT_ROOT)), retentionLimit(options));
     console.log(JSON.stringify(options.get('--apply') === true ? applyHapRetention(plan) : plan, null, 2));

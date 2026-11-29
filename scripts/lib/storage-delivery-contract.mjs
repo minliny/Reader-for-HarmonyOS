@@ -58,6 +58,8 @@ export function verifyStorageDeliveryContract(directory, artifact, sourceNative)
   const expectedBootstrap = storageBootstrapIdentityBytes(value.build);
   if (!bootstrap || bootstrap.sha256 !== storageSha256(expectedBootstrap) || bootstrap.bytes !== expectedBootstrap.length) throw new Error('storage bootstrap resource is not bound to this HAP Native');
   return { contract: build.contract, contractSha256: build.contractSha256, coreBuildId: build.coreBuildId,
-    coreInputFingerprint: build.coreInputFingerprint, nativeInputSha256: build.nativeSha256,
+    coreInputFingerprint: build.coreInputFingerprint,
+    ...(build.storageInspectorFingerprint ? { storageInspectorFingerprint: build.storageInspectorFingerprint } : {}),
+    nativeInputSha256: build.nativeSha256,
     nativeSha256: value.embeddedNativeSha256, hapSha256: value.hapSha256, companionSha256: record.sha256 };
 }

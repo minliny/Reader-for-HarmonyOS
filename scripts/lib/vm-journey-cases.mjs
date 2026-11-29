@@ -800,32 +800,20 @@ export const journeys = {
     const chapterBefore = /测试编号 (\d+) · 本地书籍$/u.exec(ui.value(chapterLabel) ?? '');
     if (!chapterBefore) ui.block('暂停后未取得当前本地章节编号');
     const chapterNumber = Number(chapterBefore[1]);
-    const reader = steadyReader(mode);
-    const chapterReturn = { ...reader,
-      all: [...reader.all, ...capsuleState('自动翻页', false)], none: [auto],
-      transition: chapterAdvance('reader-chapter-local'),
-    };
-    const reopenAutoPage = async expectedChapter => {
-      await ui.tap('切章后从正文重新打开阅读控制', stageMode(mode), {
-        route: 'reading', all: [{ ...controlTopBar, enabled: 'true' }], modalOpen: true,
-      });
-      if (!ui.has(auto)) {
-        await ui.tap('重新进入自动翻页模块', entry('autoPage'), {
-          route: 'reading', all: [auto, resumeAction, stop], modalOpen: true,
-        });
-      }
-      const chapter = { ...chapterLabel,
-        text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')} · 本地书籍$`, 'u') };
-      await ui.wait('核对相邻章节和暂停的自动翻页控制', {
-        route: 'reading', all: [auto, resumeAction, stop, chapter], modalOpen: true,
-      });
-    };
-    await ui.tap('从自动翻页模块切换下一章并检查保留帧', next, {
-      ...chapterReturn, filmstrip: true,
+    const expectedChapterLabel = expectedChapter => ({
+      ...chapterLabel,
+      text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')} · 本地书籍$`, 'u'),
     });
-    await reopenAutoPage(chapterNumber + 1);
-    await ui.tap('从自动翻页模块切回上一章', previous, chapterReturn);
-    await reopenAutoPage(chapterNumber);
+    const chapterStayOpen = expectedChapter => ({
+      route: 'reading',
+      all: [auto, resumeAction, stop, expectedChapterLabel(expectedChapter)],
+      modalOpen: true,
+      transition: chapterAdvance('reader-chapter-local'),
+    });
+    await ui.tap('从自动翻页模块切换下一章并检查保留帧', next, {
+      ...chapterStayOpen(chapterNumber + 1), filmstrip: true,
+    });
+    await ui.tap('从自动翻页模块切回上一章', previous, chapterStayOpen(chapterNumber));
     await ui.tap('停止并核对自动翻页回到可启动状态', stop, {
       route: 'reading', all: [toggle, stopDisabled], none: [stop],
       requiredRules: ['R14'], features: ['auto-page-transport'], screenCapture: true,
@@ -1065,37 +1053,40 @@ export const journeys = {
       ui.defer('选中文本并核对原生操作菜单', '当前正文未向远端布局转储暴露可操作段落');
     }
     await ui.key('退出正文，核对书籍分享入口', 'Back', { route: 'detail', all: [readBook] });
+    const detailMoreTrigger = enabled(/^reader-source-trigger:.*"detail-more"\]$/u);
+    const detailMoreSheet = id('reader-detail-more-sheet');
     const copy = enabled('reader-detail-share-copy');
-    await reveal(ui, copy, { type: 'Scroll' }, '本地详情');
-    await ui.wait('核对书籍信息、复制及原文件分享入口', {
-      route: 'detail', all: [enabled('reader-detail-share-book'), copy, enabled('reader-detail-share-file')], screenCapture: true,
+    await ui.tap('打开详情更多面板核对分享及原文件入口', detailMoreTrigger, {
+      route: 'detail',
+      all: [detailMoreSheet, enabled('reader-detail-share-book'), copy, enabled('reader-detail-share-file')],
+      requiredRules: ['R9', 'R10'], screenCapture: true,
     });
     await ui.share('打开并从原生分享面板返回详情', enabled('reader-detail-share-book'), { route: 'detail', all: [readBook] });
     await ui.key('离开详情返回书架', 'Back', bookshelfReady);
     await openSettings(ui);
     const backup = label('备份与恢复');
-    const exportAction = label('导出恢复包');
-    const restoreAction = label('导入恢复包');
+    const exportAction = label('立即备份');
+    const restoreAction = label('恢复备份');
     const passphrase = { type: 'TextInput', label: '恢复包口令' };
     const repeated = { type: 'TextInput', label: '再次输入恢复包口令' };
-    const exportConfirm = action('确认导出');
-    const inspectConfirm = action('选择恢复包');
+    const exportConfirm = action('确认备份');
+    const inspectConfirm = action('确认');
     const credentials = 'ReaderPublicJourney14';
     const openBackup = { route: 'settings', all: [exportAction, restoreAction] };
     await reveal(ui, backup, settingsScroll, '设置首页');
     await ui.tap('打开备份与恢复', backup, { route: 'settings', all: [exportAction, restoreAction] });
-    await ui.tap('核对加密导出要求双份口令且空口令不可提交', exportAction, {
-      route: 'settings', all: [passphrase, repeated, action('取消')], none: [exportConfirm],
+    await ui.tap('核对加密导出默认支持留空并可直接备份', exportAction, {
+      route: 'settings', all: [passphrase, action('取消'), exportConfirm], none: [repeated],
       requiredRules: ['R9', 'R10', 'R13'], transition: surface('dialog'), filmstrip: true,
     });
-    await ui.input('输入固定公开夹具口令', passphrase, credentials, {
+    await ui.input('输入固定公开夹具口令后要求复输确认', passphrase, credentials, {
       route: 'settings', all: [repeated], none: [exportConfirm],
     });
     await ui.input('复输口令后仅允许确认导出', repeated, credentials, { route: 'settings', all: [exportConfirm] });
     await ui.tap('导出真实加密归档，核对回读结果', exportConfirm, {
       ...openBackup, all: [restoreAction, text(/^恢复包已导出。/u)], screenCapture: true,
     });
-    await ui.tap('核对导入要求口令后才开放文件选择', restoreAction, {
+    await ui.tap('核对选择加密备份文件后才弹出解锁口令框', restoreAction, {
       route: 'settings', all: [passphrase, action('取消')], none: [inspectConfirm], requiredRules: ['R9', 'R10', 'R13'],
     });
     await ui.input('输入不同的公开口令用于校验失败', passphrase, 'ReaderPublicWrong14', { route: 'settings', all: [inspectConfirm] });
