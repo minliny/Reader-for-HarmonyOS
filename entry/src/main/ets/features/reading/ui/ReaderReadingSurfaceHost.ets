@@ -1775,7 +1775,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           onAppearanceNoticeAction: (generation: number): void => $$.actors.preferences.retryAppearanceSaveRecovery(generation),
           onTtsConfigurationNoticeAction: (generation: number): void => $$.actors.speech.openTtsConfigurationRecovery(generation),
           onReplaceNoticeAction: (generation: number): void => $$.actors.controls.openReplaceRecovery(generation),
-        });
+        }).zIndex(12);
       }
     }
     .width('100%')

@@ -17,7 +17,7 @@ function smooth(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function sampleReaderControlMotionPresentation(progress: number): ReaderControlMotionPresentation {
+export function sampleReaderControlMotionPresentation(progress: number, reduceMotion: boolean = false): ReaderControlMotionPresentation {
   const p = unit(progress);
   const quickClarity = smooth(1 - p / 0.2);
   const fullClarity = smooth((p - 0.8) / 0.2);
@@ -27,7 +27,7 @@ export function sampleReaderControlMotionPresentation(progress: number): ReaderC
   // User correction: fading must retain a visible impression of real content,
   // not create an empty panel throughout the middle of the morph.
   const contentOpacity = 0.35 + 0.65 * clarity;
-  return { quickClarity, fullClarity, contentOpacity, contentBlur: 2 * (1 - clarity) };
+  return { quickClarity, fullClarity, contentOpacity, contentBlur: reduceMotion ? 0 : 2 * (1 - clarity) };
 }
 
 /** Offscreen source outlines must not fly across the visible Full details.

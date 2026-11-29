@@ -538,10 +538,9 @@ export struct ReaderControlAppearanceContent {
   private presentation(): ReaderControlMotionPresentation {
     if (this.cachedPaint === undefined || this.paintProgress !== this.motionProgress) {
       this.paintProgress = this.motionProgress;
-      this.cachedPaint = sampleReaderControlMotionPresentation(this.motionProgress);
+      this.cachedPaint = sampleReaderControlMotionPresentation(this.motionProgress, this.reduceMotion);
     }
     return this.cachedPaint;
-
   }
   private pathCache: ReaderControlMotionPathCache<PathShape> = new ReaderControlMotionPathCache<PathShape>(
     (path: string): PathShape => new PathShape().commands(path));

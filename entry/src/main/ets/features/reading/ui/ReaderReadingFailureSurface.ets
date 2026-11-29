@@ -1,5 +1,6 @@
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
+import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import { readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
 
@@ -79,19 +80,23 @@ export struct ReaderReadingFailureSurface {
 
   build() {
     Scroll() {
-      ReaderPageState({
-        title: this.sourceSwitchFailureMessage.length > 0 ? '换源未完成' : '正文暂时无法显示',
-        message: this.sourceSwitchFailureMessage.length > 0 ? this.sourceSwitchFailureMessage : this.failureHint,
-        padded: false, customActions: true,
-        inkColor: readerAppearanceThemeStyle(this.theme).ink,
-        mutedColor: readerAppearanceThemeStyle(this.theme).ink,
-        actionContent: (): void => this.failureActions(),
-      }).padding(24);
+      Column() {
+        ReaderPageState({
+          title: this.sourceSwitchFailureMessage.length > 0 ? '换源未完成' : '正文暂时无法显示',
+          message: this.sourceSwitchFailureMessage.length > 0 ? this.sourceSwitchFailureMessage : this.failureHint,
+          padded: false, customActions: true,
+          inkColor: readerAppearanceThemeStyle(this.theme).ink,
+          mutedColor: readerAppColor('TOK_MESSAGE_MUTED', readerThemeDefinition(this.theme).scheme),
+          actionContent: (): void => this.failureActions(),
+        }).padding(24);
+      }.width('100%').constraintSize({ minHeight: '100%' }).justifyContent(FlexAlign.Center);
     }
     .width(this.layout.width)
     .height(this.layout.height)
     .position({ x: this.layout.left, y: this.layout.top })
     .backgroundColor(readerAppearanceThemeStyle(this.theme).paperStart)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
     .zIndex(6);
   }
 }
