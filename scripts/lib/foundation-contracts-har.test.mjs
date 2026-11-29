@@ -5,16 +5,26 @@ import test from 'node:test';
 import { sourceSnapshot } from '../hap-pipeline.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const contractNames = [
-  'ReadingOfflineContract',
-  'ReaderSmartGesturePolicy',
-  'ReaderTtsPlaybackRates',
-  'ReaderOnlineTtsProfile',
-  'ReaderTtsHostContract',
-  'ReaderKeyboardShortcuts',
-  'ReaderShareHostContract',
-  'ReaderTtsVoiceContract',
+const contractEntries = [
+  ['ReadingOfflineContract', 'entry/src/main/ets/platform/contracts/ReadingOfflineContract.ts'],
+  ['ReaderSmartGesturePolicy', 'entry/src/main/ets/platform/contracts/ReaderSmartGesturePolicy.ts'],
+  ['ReaderTtsPlaybackRates', 'entry/src/main/ets/platform/contracts/ReaderTtsPlaybackRates.ts'],
+  ['ReaderOnlineTtsProfile', 'entry/src/main/ets/platform/contracts/ReaderOnlineTtsProfile.ts'],
+  ['ReaderTtsHostContract', 'entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts'],
+  ['ReaderKeyboardShortcuts', 'entry/src/main/ets/platform/contracts/ReaderKeyboardShortcuts.ts'],
+  ['ReaderShareHostContract', 'entry/src/main/ets/platform/contracts/ReaderShareHostContract.ts'],
+  ['ReaderTtsVoiceContract', 'entry/src/main/ets/platform/contracts/ReaderTtsVoiceContract.ts'],
+  ['ReaderWidthClass', 'entry/src/main/ets/ui/foundation/ReaderWidthClass.ts'],
+  ['ReaderLayoutTokens', 'entry/src/main/ets/ui/foundation/ReaderLayoutTokens.ts'],
+  ['ReaderSelectGeometry', 'entry/src/main/ets/ui/foundation/ReaderSelectGeometry.ts'],
+  ['ReaderSearchControlGeometry', 'entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts'],
+  ['ReaderHeaderMetrics', 'entry/src/main/ets/ui/foundation/ReaderHeaderMetrics.ts'],
+  ['ProductMotionTiming', 'entry/src/main/ets/ui/foundation/ProductMotionTiming.ts'],
+  ['MotionTimeline', 'entry/src/main/ets/ui/foundation/MotionTimeline.ts'],
+  ['MotionPointTrack', 'entry/src/main/ets/ui/foundation/MotionPointTrack.ts'],
+  ['ReaderCoreGatewayTypes', 'entry/src/main/ets/app/ReaderCoreGatewayTypes.ts'],
 ];
+const contractNames = contractEntries.map(([name]) => name);
 const read = path => readFileSync(resolve(root, path), 'utf8');
 const json = path => JSON.parse(read(path));
 
@@ -39,9 +49,9 @@ test('foundation contract sources have no Entry, ArkUI or platform dependency', 
 });
 
 test('Entry keeps compatibility shims for every extracted contract', () => {
-  for (const name of contractNames) {
-    const shim = read(`entry/src/main/ets/platform/contracts/${name}.ts`).trim();
-    assert.equal(shim, "export * from '@reader/foundation-contracts';");
+  for (const [name, entryPath] of contractEntries) {
+    const shim = read(entryPath).trim();
+    assert.equal(shim, "export * from '@reader/foundation-contracts';", name);
   }
   const entry = json('entry/oh-package.json5');
   assert.equal(entry.dependencies['@reader/foundation-contracts'], 'file:../foundation-contracts');

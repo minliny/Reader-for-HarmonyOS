@@ -8,7 +8,7 @@
 
 ## HAR 拆分蓝图与已实施边界
 
-`entry/src/main/ets/platform/contracts/` 中的 8 个模块只包含跨 Host、平台适配和纯策略使用的类型、常量和纯函数，不依赖 ArkUI、EntryAbility、资源或业务 feature。它们已移动到 `foundation-contracts` HAR 的 `src/main/ets/contracts/`，公开入口为 `foundation-contracts/Index.ts`。
+`entry/src/main/ets/platform/contracts/` 中的第一批 8 个模块只包含跨 Host、平台适配和纯策略使用的类型、常量和纯函数，不依赖 ArkUI、EntryAbility、资源或业务 feature。它们已移动到 `foundation-contracts` HAR 的 `src/main/ets/contracts/`，公开入口为 `foundation-contracts/Index.ts`。阶段 1 CI 全绿后，第二批 9 个零环纯逻辑模块也按同一边界进入 HAR，共 17 个模块、761 行。
 
 - `ReadingOfflineContract`
 - `ReaderSmartGesturePolicy`
@@ -19,9 +19,21 @@
 - `ReaderShareHostContract`
 - `ReaderTtsVoiceContract`
 
+第二批模块及当前实现行数如下。
+
+- `ReaderWidthClass`（18 行）
+- `ReaderLayoutTokens`（8 行）
+- `ReaderSelectGeometry`（30 行）
+- `ReaderSearchControlGeometry`（48 行）
+- `ReaderHeaderMetrics`（30 行）
+- `ProductMotionTiming`（34 行）
+- `MotionTimeline`（54 行）
+- `MotionPointTrack`（21 行）
+- `ReaderCoreGatewayTypes`（102 行）
+
 Entry 侧原路径保留为兼容重导出层。业务模块和平台适配的相对路径不变，因此本轮没有大规模路径替换。Entry 依赖 `@reader/foundation-contracts` 的本地 HAR，根构建模块声明、OHPM lockfile、Node TS 测试 loader 和 HAP `BUILD_INPUTS`/`DEPENDENCY_INPUTS` 均已同步。
 
-依赖方向为 `entry -> foundation-contracts`。HAR 不导入 Entry、业务 feature、资源、Core 或平台 API。后续可以在相同边界上拆 `ui-foundation`，但本轮不把 ArkUI 组件、字体加载器或资源移入 HAR，避免引入产品渲染和资源所有权风险。
+依赖方向为 `entry -> foundation-contracts`。HAR 不导入 Entry、业务 feature、资源、Core 或平台 API。`ReaderWindowMetrics`、生成的 `ReaderAppColors` 和带有 feature 类型导入的 `LocalReadingFlowTypes` 仍保留在 Entry，待各自的生成链和依赖边界单独收敛后再评估。本轮不把 ArkUI 组件、字体加载器或资源移入 HAR，避免引入产品渲染和资源所有权风险。
 
 ## 字体盘点
 
@@ -59,9 +71,11 @@ Entry 侧原路径保留为兼容重导出层。业务模块和平台适配的�
 
 两种方案都需要产品确认离线可用范围和缺字体验。本轮保留完整字体和 `--lean-fonts` DEV 迭代能力，未修改 `RC`/`REL` 资源门禁。
 
-## 需要补齐的验证
+## 本轮验证
 
-- 已完成源码静态盘点、HAR 依赖接线、OHPM local lockfile 生成和纯 Node 测试 loader 接线。
-- 待执行 `node scripts/test-host.mjs --all`、`node scripts/test-toolchain-portability.mjs` 和 `node --test scripts/lib/*.test.mjs`。
-- HAP iteration build/verify 需要可用 DevEco/Hvigor 和当前私有签名材料。缺少签名私钥或工具链时保持 `NOT_RUN`，不使用其他证书，不清理应用数据。
-- VM、真机、字体视觉、B1/B2 产品验收均保持 `NOT_RUN`。
+- 已完成源码静态盘点、HAR 依赖接线、OHPM local lockfile 接线和纯 Node 测试 loader 接线。
+- `node --test scripts/lib/foundation-contracts-har.test.mjs scripts/lib/hap-sandbox-copy.test.mjs scripts/lib/hap-native-preparation.test.mjs scripts/lib/regular-input-snapshot.test.mjs scripts/lib/app-build-identity.test.mjs` 通过 29/29。
+- `node scripts/test-toolchain-portability.mjs` 通过，`node scripts/test-host.mjs --all` 通过 617/617。
+- `node tools/generate-theme-registry.mjs --check` 通过。该检查使用临时同级只读仓库别名，未修改主工作树。
+- 非 Draft PR #53 的 HarmonyOS CI Run `46227945518` 已通过 `host-fast-checks`、`core-fixture-parity`、`unsigned-hap-build (api26r)` 和汇总 gate。断网 OHPM/Hvigor/HAP 阶段报告 `unsigned-hap-build PASS (73s)`，处于原基线 72–102 秒范围内。
+- HAP iteration build/verify、VM、真机、字体视觉和 B1/B2 产品验收仍保持 `NOT_RUN`。本轮没有改动正式包字体资源、字体选择或 `DEV --lean-fonts`。
