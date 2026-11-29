@@ -34,7 +34,7 @@ export class SyncHostConfigurationGateway {
         !['appThemeMode', 'readerThemeId', 'defaultDayReaderThemeId', 'defaultNightReaderThemeId'].includes(key))) {
         throw new Error('备份的旧主题配置包含未知字段');
       }
-      const system = AppStorage.get<string>('readerSystemScheme');
+      const system = ReaderThemeHost.observedSystemScheme();
       const current = AppStorage.get<string>('readerAppScheme');
       const migrated = migrateLegacyReaderThemeSelection({
         appThemeMode: theme['appThemeMode'] as 'day' | 'night' | 'system',

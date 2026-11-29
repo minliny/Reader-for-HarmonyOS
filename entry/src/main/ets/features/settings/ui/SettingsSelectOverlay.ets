@@ -1,6 +1,7 @@
 import { ReaderInsetsVp, ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport, readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport,
+  type ReaderBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { ReaderChoiceRow, readerSettingsTabletOptionHeight } from '../../../ui/controls/ReaderChoiceRow';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -10,14 +11,17 @@ import {
   TYPE_SETTINGS_SELECT_PHONE_CANCEL,
   TYPE_SETTINGS_SELECT_TITLE,
 } from '../../../ui/foundation/ReaderTypography';
-import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, READER_HEAVY_GLASS_BLUR_VP, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
+import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { readerReadableFontScale, readerScaledBarHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 
-export type SettingsSelectField = 'language' | 'startup' | 'renderMode';
+export type SettingsSelectField = 'language' | 'startup' | 'renderMode' | 'controlAlignment';
+
+let settingsSelectOverlayChromeSeq: number = 0;
 
 const PHONE_HORIZONTAL_INSET = 14;
 const PHONE_BOTTOM_INSET = 20;
@@ -41,15 +45,15 @@ const PHONE_SHEET_CORNERS: OutlineRadiuses = { topLeft: 24, topRight: 24 };
  */
 @Component
 export struct SettingsSelectOverlay {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
   @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
 
-  @Prop visible: boolean = true;
-  @Prop expandedLayout: boolean = false;
+  @Prop @Watch('syncOverlayChrome') visible: boolean = true;
+  @Prop @Watch('syncOverlayChrome') expandedLayout: boolean = false;
   @Prop @Watch('onFieldChanged') field: SettingsSelectField = 'language';
   @Prop @Watch('onFieldChanged') selectionId: string = '';
   @Prop value: string = '';
@@ -62,15 +66,30 @@ export struct SettingsSelectOverlay {
 
   private mounted: boolean = false;
   private closed: boolean = false;
+  private readonly chromeClaimToken: string = `settings-select-overlay:${++settingsSelectOverlayChromeSeq}`;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.closed = false;
     registerReaderFonts(this.getUIContext().getFont());
+    this.syncOverlayChrome();
     if (!this.visible) this.onClosed(this.selectionId);
   }
 
-  aboutToDisappear(): void { this.mounted = false; this.closed = true; }
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.closed = true;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+  }
+
+  private syncOverlayChrome(): void {
+    if (this.mounted && this.visible && !this.expandedLayout) {
+      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.select', this.appThemeScheme)));
+    } else {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    }
+  }
 
   private onFieldChanged(): void { this.closed = false; }
   private ownsOpening(identity: string): boolean {
@@ -112,6 +131,8 @@ export struct SettingsSelectOverlay {
             .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
               this.expandedLayout ? Color.Transparent : readerAppColor('app.scrim.select', this.appThemeScheme),
               this.panelMaterial('modalSheet').native, !this.expandedLayout))
+            .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+              [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
             .hitTestBehavior(HitTestMode.Default)
             .accessibilityLevel('no')
             .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.scrim', this.reduceMotion)))
@@ -140,27 +161,34 @@ export struct SettingsSelectOverlay {
             this.phoneSheet(true);
           } else {
             Scroll() { this.phoneSheet(false); }
-              .width('100%').constraintSize({ maxHeight: this.viewport().height }).scrollBar(BarState.Auto);
+              .width('100%').constraintSize({ maxHeight: this.phoneSheetBox().viewport.height }).scrollBar(BarState.Auto);
           }
         }.width('100%')
           .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-phone:${this.field}` : '')
-          .backgroundEffect(this.panelMaterial('modalSheet').frosted ?
-            { radius: READER_HEAVY_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
-          .backgroundColor(this.panelMaterial('modalSheet').native || this.panelMaterial('modalSheet').frosted ?
-            Color.Transparent : readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
+          .backgroundColor(this.panelMaterial('modalSheet').native ? Color.Transparent :
+            this.panelMaterial('modalSheet').frosted ?
+              (this.appThemeScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+              readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
+          .backgroundEffect(undefined)
           .border(this.panelMaterial('modalSheet').native ? { width: 0, color: Color.Transparent } :
-            { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
+            this.panelMaterial('modalSheet').frosted ?
+              { width: { top: 1 }, color: this.appThemeScheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
+              { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
           .borderRadius(PHONE_SHEET_CORNERS)
           .clip(true)
-          .shadow(this.panelMaterial('modalSheet').native ? undefined : readerSurfaceElevation('sheet', this.appThemeScheme))
+          .shadow(this.panelMaterial('modalSheet').native || this.panelMaterial('modalSheet').frosted ?
+            READER_NO_SHADOW : readerSurfaceElevation('sheet', this.appThemeScheme))
           .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('modalSheet'),
             readerNativeSurfaceOutline(this.appThemeScheme, PHONE_SHEET_CORNERS, 'top')))
           .transition(this.panelTransition(true), (entering: boolean): void => this.finishMotion(entering, identity));
       }
     }
-    .position({ x: this.viewport().left - this.hostGeometry.left, y: this.viewport().top - this.hostGeometry.top })
-    .width(this.viewport().width)
-    .height(this.viewport().height)
+    .position({
+      x: this.phoneSheetBox().viewport.left - this.hostGeometry.left,
+      y: this.phoneSheetBox().viewport.top - this.hostGeometry.top,
+    })
+    .width(this.phoneSheetBox().viewport.width)
+    .height(this.phoneSheetBox().viewport.height)
     .hitTestBehavior(HitTestMode.Transparent);
   }
 
@@ -216,7 +244,9 @@ export struct SettingsSelectOverlay {
         .height(this.phoneCancelHeight())
         .padding(0)
         .border({ width: 1, color: readerAppColor('app.border.control', this.appThemeScheme) })
-        .attributeModifier(new ReaderPressFeedback(readerAppColor('app.surface.menuSolid', this.appThemeScheme),
+        .attributeModifier(new ReaderPressFeedback(this.panelMaterial('modalSheet').frosted ?
+          readerFrostedInnerSurfaceColor('sheetGroup', this.appThemeScheme) :
+          readerAppColor('app.surface.menuSolid', this.appThemeScheme),
           this.appThemeScheme, PHONE_RADIUS, PHONE_RADIUS, this.ownsOpening(identity)))
         .accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityText('取消')
         .onClick((): void => this.dismiss(identity));
@@ -226,7 +256,7 @@ export struct SettingsSelectOverlay {
     .padding({
       left: PHONE_HORIZONTAL_INSET,
       right: PHONE_HORIZONTAL_INSET,
-      bottom: PHONE_BOTTOM_INSET,
+      bottom: this.phoneBottomInset(),
     })
     .borderRadius(PHONE_SHEET_CORNERS);
   }
@@ -239,7 +269,9 @@ export struct SettingsSelectOverlay {
       }, (option: string): string => `settings-phone-option-${this.field}-${option}`);
     }.width('100%')
       .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? 'reader-settings-select-options' : '')
-      .backgroundColor(readerAppColor('app.surface.menuSolid', this.appThemeScheme))
+      .backgroundColor(this.panelMaterial('modalSheet').frosted ?
+        readerFrostedInnerSurfaceColor('sheetGroup', this.appThemeScheme) :
+        readerAppColor('app.surface.menuSolid', this.appThemeScheme))
       .border({ width: 1, color: readerAppColor('app.border.control', this.appThemeScheme) })
       .borderRadius(PHONE_RADIUS).clip(true);
   }
@@ -268,15 +300,16 @@ export struct SettingsSelectOverlay {
     }
     .width(this.tabletFrame().width).height(this.tabletFrame().height).scrollBar(BarState.Auto)
     .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-tablet:${this.field}` : '')
-    .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
-      { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
     .backgroundColor(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
       readerAppColor(this.tabletSpec().surfaceBackgroundRole, this.appThemeScheme))
+    .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
+      readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
     .border(this.panelMaterial('popoverMenu').native ? { width: 0, color: Color.Transparent } :
       { width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
     .borderRadius(this.tabletSpec().borderRadius)
     .clip(true)
-    .shadow(this.panelMaterial('popoverMenu').native ? undefined : readerSurfaceElevation('popover', this.appThemeScheme))
+    .shadow(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ?
+      READER_NO_SHADOW : readerSurfaceElevation('popover', this.appThemeScheme))
     .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('popoverMenu'),
       readerNativeSurfaceOutline(this.appThemeScheme, this.tabletSpec().borderRadius)))
     .position({
@@ -297,6 +330,16 @@ export struct SettingsSelectOverlay {
     }, (identity: string): string => identity);
   }
 
+  private phoneSheetBox(): ReaderBottomSheetViewport {
+    this.readerWindowMetricsRevision;
+    const host = this.hostGeometry.width > 0 && this.hostGeometry.height > 0 ? this.hostGeometry : undefined;
+    return readerBottomSheetViewport(ReaderWindowCoordinator.metrics(), host);
+  }
+
+  private phoneBottomInset(): number {
+    return readerBottomSheetBottomPadding(this.phoneSheetBox().bottomSafeInset, PHONE_BOTTOM_INSET);
+  }
+
   private viewport(): ReaderRectVp {
     this.readerWindowMetricsRevision;
     const host = this.hostGeometry.width > 0 && this.hostGeometry.height > 0 ? this.hostGeometry : undefined;
@@ -310,8 +353,8 @@ export struct SettingsSelectOverlay {
     return readerScaledControlHeight(PHONE_OPTION_HEIGHT, TYPE_SETTINGS_SELECT_PHONE_CANCEL.lineHeightFp as number, this.fontScale());
   }
   private phoneChoicesCapacity(): number {
-    return Math.max(0, this.viewport().height - 24 - this.phoneTitleHeight() - PHONE_CANCEL_GAP -
-      PHONE_BOTTOM_INSET - this.phoneCancelHeight());
+    return Math.max(0, this.phoneSheetBox().viewport.height - 24 - this.phoneTitleHeight() - PHONE_CANCEL_GAP -
+      this.phoneBottomInset() - this.phoneCancelHeight());
   }
   private tabletFrame(): ReaderRectVp {
     const spec = this.tabletSpec();
@@ -336,6 +379,7 @@ export struct SettingsSelectOverlay {
   private title(): string {
     if (this.field === 'language') return '选择语言';
     if (this.field === 'renderMode') return '选择渲染模式';
+    if (this.field === 'controlAlignment') return '选择宽屏控制栏位置';
     return '选择启动页';
   }
 }

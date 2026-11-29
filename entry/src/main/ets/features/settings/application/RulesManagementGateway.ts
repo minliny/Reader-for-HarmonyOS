@@ -7,10 +7,17 @@ import { RulesMutationOwner, type RulesMutationSnapshot } from './RulesMutationO
 export interface ManagedReplaceRule {
   id: number;
   name: string;
+  group?: string;
   pattern: string;
   replacement: string;
+  scope?: string;
+  scopeTitle: boolean;
+  scopeSource: boolean;
+  scopeContent: boolean;
+  excludeScope?: string;
   isEnabled: boolean;
   isRegex: boolean;
+  timeoutMillisecond: number;
   order: number;
 }
 
@@ -46,11 +53,45 @@ export type RuleSubscriptionType = 0 | 1 | 2;
 export interface ReplaceRuleDraft {
   id?: number;
   name: string;
+  group?: string;
   pattern: string;
   replacement: string;
+  scope?: string;
+  scopeTitle?: boolean;
+  scopeSource?: boolean;
+  scopeContent?: boolean;
+  excludeScope?: string;
   isEnabled: boolean;
   isRegex: boolean;
+  timeoutMillisecond?: number;
   order: number;
+}
+
+export function parseRulesIntegerDraft(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+export function isReplaceRuleDraftChanged(existing: ManagedReplaceRule, draft: ReplaceRuleDraft): boolean {
+  const scopeTitle = draft.scopeTitle ?? existing.scopeTitle;
+  const scopeSource = draft.scopeSource ?? existing.scopeSource;
+  const scopeContent = draft.scopeContent ?? existing.scopeContent;
+  const timeoutMillisecond = draft.timeoutMillisecond ?? existing.timeoutMillisecond;
+  return existing.name.trim() !== draft.name.trim() ||
+    existing.pattern !== draft.pattern ||
+    existing.replacement !== draft.replacement ||
+    existing.isEnabled !== draft.isEnabled ||
+    existing.isRegex !== draft.isRegex ||
+    existing.order !== draft.order ||
+    existing.scopeTitle !== scopeTitle ||
+    existing.scopeSource !== scopeSource ||
+    existing.scopeContent !== scopeContent ||
+    existing.timeoutMillisecond !== timeoutMillisecond ||
+    existing.group !== draft.group ||
+    existing.scope !== draft.scope ||
+    existing.excludeScope !== draft.excludeScope;
 }
 
 export interface TxtTocRuleDraft {
@@ -129,10 +170,19 @@ export class RulesManagementGateway {
   }
 
   async saveReplaceRule(draft: ReplaceRuleDraft): Promise<void> {
+    const scopeTitle = draft.scopeTitle ?? false;
+    const scopeSource = draft.scopeSource ?? false;
+    const scopeContent = draft.scopeContent ?? true;
+    const timeoutMillisecond = draft.timeoutMillisecond ?? 3000;
+    const validateScope: string[] = [];
+    if (scopeContent) validateScope.push('chapter');
+    if (scopeTitle) validateScope.push('title');
+    if (scopeSource) validateScope.push('source');
+    if (validateScope.length === 0) validateScope.push('chapter');
     const validation = await this.owner.request('replace.validate', {
       pattern: draft.pattern,
       isRegex: draft.isRegex,
-      scope: ['chapter'],
+      scope: validateScope,
     });
     if (validation.data['valid'] !== true) {
       throw new Error('保存失败：替换规则格式有误');
@@ -141,13 +191,17 @@ export class RulesManagementGateway {
       name: draft.name.trim(),
       pattern: draft.pattern,
       replacement: draft.replacement,
-      scopeTitle: false,
-      scopeContent: true,
+      scopeTitle,
+      scopeSource,
+      scopeContent,
       isEnabled: draft.isEnabled,
       isRegex: draft.isRegex,
-      timeoutMillisecond: 3000,
+      timeoutMillisecond,
       order: draft.order,
     };
+    if (draft.group !== undefined) params['group'] = draft.group;
+    if (draft.scope !== undefined) params['scope'] = draft.scope;
+    if (draft.excludeScope !== undefined) params['excludeScope'] = draft.excludeScope;
     if (draft.id !== undefined) {
       params['id'] = draft.id;
     }
@@ -485,15 +539,31 @@ export class RulesManagementGateway {
 
   private decodeReplaceRule(value: unknown): ManagedReplaceRule {
     const row = this.requireObject(value, 'replace rule');
-    return {
+    const group = this.optionalString(row, 'group');
+    const scope = this.optionalString(row, 'scope');
+    const excludeScope = this.optionalString(row, 'excludeScope');
+    const scopeTitle = typeof row['scopeTitle'] === 'boolean' ? row['scopeTitle'] as boolean : false;
+    const scopeSource = typeof row['scopeSource'] === 'boolean' ? row['scopeSource'] as boolean : false;
+    const scopeContent = typeof row['scopeContent'] === 'boolean' ? row['scopeContent'] as boolean : true;
+    const timeoutMillisecond = typeof row['timeoutMillisecond'] === 'number' && Number.isSafeInteger(row['timeoutMillisecond']) ?
+      row['timeoutMillisecond'] as number : 3000;
+    const decoded: ManagedReplaceRule = {
       id: this.requireInteger(row, 'id'),
       name: this.requireString(row, 'name'),
       pattern: this.requireString(row, 'pattern'),
       replacement: this.requireString(row, 'replacement'),
+      scopeTitle,
+      scopeSource,
+      scopeContent,
       isEnabled: this.requireBoolean(row, 'isEnabled'),
       isRegex: this.requireBoolean(row, 'isRegex'),
+      timeoutMillisecond,
       order: this.requireInteger(row, 'order'),
     };
+    if (group !== undefined) decoded.group = group;
+    if (scope !== undefined) decoded.scope = scope;
+    if (excludeScope !== undefined) decoded.excludeScope = excludeScope;
+    return decoded;
   }
 
   private decodeTxtTocRule(value: unknown): ManagedTxtTocRule {
@@ -551,6 +621,13 @@ export class RulesManagementGateway {
 
   private requireString(row: JsonObject, key: string): string {
     const value = row[key];
+    if (typeof value !== 'string') throw new Error(`invalid ${key}`);
+    return value;
+  }
+
+  private optionalString(row: JsonObject, key: string): string | undefined {
+    const value = row[key];
+    if (value === undefined || value === null) return undefined;
     if (typeof value !== 'string') throw new Error(`invalid ${key}`);
     return value;
   }

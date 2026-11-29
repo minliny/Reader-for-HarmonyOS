@@ -1,0 +1,77 @@
+import { common } from '@kit.AbilityKit';
+import preferences from '@ohos.data.preferences';
+import {
+  normalizeWebDavAutoBackupFrequency,
+  type WebDavAutoBackupFrequency,
+  type WebDavAutoBackupState,
+} from './WebDavAutoBackupPolicy';
+
+const STORE_NAME = 'reader_webdav_auto_backup_v1';
+const KEY_FREQUENCY = 'frequency';
+const KEY_INCLUDE_ORIGINALS = 'include_originals';
+const KEY_LAST_ATTEMPT_AT = 'last_attempt_at';
+const KEY_LAST_SUCCESS_AT = 'last_success_at';
+const KEY_LAST_PACKAGE_SHA256 = 'last_package_sha256';
+
+function finiteTimestamp(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export async function readWebDavAutoBackupState(context: common.Context): Promise<WebDavAutoBackupState> {
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  const frequency = normalizeWebDavAutoBackupFrequency(await store.get(KEY_FREQUENCY, 'off'));
+  const lastAttemptAt = finiteTimestamp(await store.get(KEY_LAST_ATTEMPT_AT, 0));
+  const lastSuccessAt = finiteTimestamp(await store.get(KEY_LAST_SUCCESS_AT, 0));
+  const rawSha = await store.get(KEY_LAST_PACKAGE_SHA256, '');
+  const lastPackageSha256 = typeof rawSha === 'string' && /^[0-9a-f]{64}$/.test(rawSha) ? rawSha : '';
+  return { frequency, lastAttemptAt, lastSuccessAt, lastPackageSha256 };
+}
+
+export async function setWebDavAutoBackupFrequency(
+  context: common.Context,
+  frequency: WebDavAutoBackupFrequency,
+): Promise<void> {
+  const normalized = normalizeWebDavAutoBackupFrequency(frequency);
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  await store.put(KEY_FREQUENCY, normalized);
+  await store.flush();
+  if (normalizeWebDavAutoBackupFrequency(await store.get(KEY_FREQUENCY, 'off')) !== normalized) {
+    throw new Error('WEBDAV_AUTO_BACKUP_PREFERENCE_UNCONFIRMED');
+  }
+}
+
+export async function readWebDavIncludeOriginals(context: common.Context): Promise<boolean> {
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  return (await store.get(KEY_INCLUDE_ORIGINALS, false)) === true;
+}
+
+export async function setWebDavIncludeOriginals(context: common.Context, enabled: boolean): Promise<void> {
+  const normalized = enabled === true;
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  await store.put(KEY_INCLUDE_ORIGINALS, normalized);
+  await store.flush();
+  if ((await store.get(KEY_INCLUDE_ORIGINALS, false)) !== normalized) {
+    throw new Error('WEBDAV_INCLUDE_ORIGINALS_PREFERENCE_UNCONFIRMED');
+  }
+}
+
+export async function recordWebDavAutoBackupAttempt(context: common.Context, atMs: number): Promise<void> {
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  await store.put(KEY_LAST_ATTEMPT_AT, Math.max(0, Math.floor(atMs)));
+  await store.flush();
+}
+
+export async function recordWebDavAutoBackupSuccess(
+  context: common.Context,
+  atMs: number,
+  packageSha256: string,
+): Promise<void> {
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  const ts = Math.max(0, Math.floor(atMs));
+  await store.put(KEY_LAST_ATTEMPT_AT, ts);
+  await store.put(KEY_LAST_SUCCESS_AT, ts);
+  if (/^[0-9a-f]{64}$/.test(packageSha256)) {
+    await store.put(KEY_LAST_PACKAGE_SHA256, packageSha256);
+  }
+  await store.flush();
+}
