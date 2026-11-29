@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { MeasureOptions } from '@ohos.measure';
 import { MESSAGE_ACTION, MESSAGE_META, MESSAGE_NOTICE_TITLE } from '../foundation/ReaderMessageStyle';
+import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRecoveryAction } from './ReaderRecoveryAction';
@@ -93,7 +94,7 @@ export struct ReaderRecoveryNotice {
           }
           .id(this.titleId).width('100%').fontFamily(MESSAGE_NOTICE_TITLE.fontFamily)
           .fontWeight(MESSAGE_NOTICE_TITLE.fontWeight).fontSize(MESSAGE_NOTICE_TITLE.fontSizeFp)
-          .lineHeight(MESSAGE_NOTICE_TITLE.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(MESSAGE_NOTICE_TITLE.lineHeightFp, MESSAGE_NOTICE_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           // A fitting business title may need one more native line for its
           // decorative action reservation. Folding still uses the title alone.

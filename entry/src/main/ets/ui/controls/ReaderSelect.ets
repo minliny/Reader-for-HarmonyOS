@@ -14,10 +14,7 @@ import {
 } from '../foundation/ReaderTokens';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
-import {
-  TYPE_SELECT_DEFAULT_VALUE,
-  TYPE_SELECT_LIBRARY_VALUE,
-} from '../foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_SELECT_DEFAULT_VALUE, TYPE_SELECT_LIBRARY_VALUE } from '../foundation/ReaderTypography';
 
 // The trigger stays in the form row. Its popup is hosted separately so
 // option targets remain within their own ArkUI hit-testing bounds.
@@ -28,7 +25,7 @@ const CHEVRON_W = 12;
 const CHEVRON_H = 8;
 const APPEARANCE_TRIGGER_H = 30;
 const APPEARANCE_VALUE_VERTICAL_SPACE = 15; // Original 30vp frame around the 15fp value line.
-const APPEARANCE_HIT_OUTSET = 6;
+const APPEARANCE_HIT_OUTSET = 7;
 
 export type ReaderSelectVariant =
   | 'default'
@@ -142,11 +139,11 @@ export struct ReaderSelect {
   private appearanceLibraryTrigger() {
     Row({ space: 6 }) {
       Text(this.value).layoutWeight(1).fontFamily(TYPE_SELECT_LIBRARY_VALUE.fontFamily)
-        .fontSize(TYPE_SELECT_LIBRARY_VALUE.fontSizeFp).lineHeight(TYPE_SELECT_LIBRARY_VALUE.lineHeightFp as number).halfLeading(true)
+        .fontSize(TYPE_SELECT_LIBRARY_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SELECT_LIBRARY_VALUE.lineHeightFp, TYPE_SELECT_LIBRARY_VALUE.fontSizeFp)).halfLeading(true)
         .fontWeight(TYPE_SELECT_LIBRARY_VALUE.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
       Image((this.appThemeScheme === 'night' ? $r('app.media.reader_appearance_make_chevron_theme_night') : $r('app.media.reader_appearance_make_chevron'))).width(12).height(12)
-        .rotate({ angle: this.isOpen && !this.reduceMotion ? 90 : 0 }).animation(this.dropdownAnimation());
+        .rotate({ angle: this.isOpen ? 90 : 0 }).animation(this.dropdownAnimation());
     }.width('100%').height(this.triggerHeight()).padding({ left: 11, right: 9 })
       .borderRadius(Math.min(this.resolvedWidth(), this.triggerHeight()) / 2)
       .backgroundColor(this.isOpen ? readerAppColor('app.appearance.selectOpenFill', this.appThemeScheme) : readerAppColor('app.appearance.selectFill', this.appThemeScheme));
@@ -158,14 +155,14 @@ export struct ReaderSelect {
       Text(this.value).layoutWeight(1)
         .fontFamily(TYPE_SELECT_DEFAULT_VALUE.fontFamily).fontWeight(TYPE_SELECT_DEFAULT_VALUE.fontWeight)
         .fontSize(TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)
-        .lineHeight(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp as number).halfLeading(true)
+        .lineHeight(readerLineHeightFp(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp, TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)).halfLeading(true)
         .maxFontScale(this.variant === 'sourceGroup' ? (this.triggerHeight() - 2 * TOK_BORDER_W) /
           (TYPE_SELECT_DEFAULT_VALUE.lineHeightFp as number) : undefined)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).textAlign(TextAlign.Start)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
         .width(CHEVRON_W).height(CHEVRON_H).flexShrink(0)
-        .rotate({ angle: this.isOpen && !this.reduceMotion ? 180 : 0 })
+        .rotate({ angle: this.isOpen ? 180 : 0 })
         .animation(this.dropdownAnimation()).accessibilityLevel('no');
     }
     .id(this.variant === 'sourceGroup' && this.focusId.length > 0 ? `${this.focusId}:frame` : '')

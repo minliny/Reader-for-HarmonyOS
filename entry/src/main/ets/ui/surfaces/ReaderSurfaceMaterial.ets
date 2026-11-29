@@ -7,9 +7,11 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   normalizeReaderNavigationPreferences,
-  resolveReaderSurfaceMaterial,
+  resolveReaderModalScrimColor,
+  resolveReaderSurfacePaintPolicy,
   type ReaderImmersiveStyleName,
   type ReaderNavigationPreferences,
+  type ReaderSurfaceContainerKind,
   type ReaderSurfaceMaterialDecision,
   type ReaderSurfaceMaterialRole,
 } from '../../app/HarmonyCapabilityPolicy';
@@ -46,10 +48,19 @@ export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribu
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    const frosted = isReaderNativeChromeStyle(this.preferences) && isReaderRealtimeBlurEnabled(this.preferences);
-    const frostedColor = this.scheme === 'night' ? '#8F000000' : '#59151715';
-    const color = frosted ? frostedColor : this.standardScrim;
-    instance.backgroundEffect(undefined).backgroundColor(color);
+    const explicitTransparent = this.standardScrim === Color.Transparent ||
+      (typeof this.standardScrim === 'string' &&
+        (this.standardScrim === 'transparent' || this.standardScrim === '#00000000'));
+    if (explicitTransparent) {
+      instance.backgroundEffect(undefined).backgroundColor(Color.Transparent);
+      return;
+    }
+    const standardString = typeof this.standardScrim === 'string' ? this.standardScrim : '#00000000';
+    const resolved = typeof this.standardScrim === 'string'
+      ? resolveReaderModalScrimColor(this.preferences, this.scheme, standardString, false,
+        this.overlayUsesNativeMaterial, this.allowBlur, this.strongScrim)
+      : this.standardScrim;
+    instance.backgroundEffect(undefined).backgroundColor(resolved);
   }
 }
 
@@ -61,8 +72,6 @@ export const READER_NO_SHADOW: ShadowOptions = {
 };
 
 const materialCache: Map<string, uiMaterial.ImmersiveMaterial> = new Map<string, uiMaterial.ImmersiveMaterial>();
-const materialFallbackPaint: WeakMap<ReaderSurfaceMaterialDecision, string> =
-  new WeakMap<ReaderSurfaceMaterialDecision, string>();
 
 function mapImmersiveStyle(style: ReaderImmersiveStyleName): uiMaterial.ImmersiveStyle {
   switch (style) {
@@ -84,18 +93,16 @@ export function readerSurfaceMaterialDecision(
   preferences: ReaderNavigationPreferences,
   appScheme: string,
   systemScheme: string,
+  containerKind: ReaderSurfaceContainerKind = 'customContainer',
 ): ReaderSurfaceMaterialDecision {
-  const decision = resolveReaderSurfaceMaterial(role, preferences, readerHarmonyCapabilities(), appScheme, systemScheme);
-  // OpenHarmony 7.0 (API 26) renders CommonMethod.systemMaterial(ImmersiveMaterial)
-  // as pure transparent on custom Stack/Column containers even with
-  // UIMaterial.state="enable" and zero conflicting paint attributes.
-  // Route custom surfaces to ArkUI GPU realtime backgroundEffect (frosted).
+  const policy = resolveReaderSurfacePaintPolicy(role, containerKind, preferences,
+    readerHarmonyCapabilities(), appScheme, systemScheme);
   return {
-    native: false,
-    frosted: isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences),
-    style: decision.style,
-    interactive: decision.interactive,
-    performanceMode: decision.performanceMode,
+    native: policy.strategy === 'native',
+    frosted: policy.strategy === 'frostedFallback',
+    style: policy.style,
+    interactive: policy.interactive,
+    performanceMode: policy.performanceMode,
   };
 }
 
@@ -133,11 +140,6 @@ export function applyReaderImmersiveMaterial(instance: CommonAttribute,
         }
       }
     } catch (_) { /* Keep fallback paint when the SDK cannot construct material. */ }
-  }
-  if (!applied && decision?.native === true) {
-    // The node may have selected a transparent fill for native material.
-    const fallback = materialFallbackPaint.get(decision);
-    if (fallback !== undefined) instance.backgroundColor(fallback);
   }
   if (READER_LAYOUT_DEBUG_BUILD && (inspectPanel || decision?.style === 'thick' || decision?.style === 'ultraThick')) {
     // This classifies a native actor. The audit reads its actual SDK render

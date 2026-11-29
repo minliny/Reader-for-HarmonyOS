@@ -27,7 +27,7 @@ class ReaderLabeledIconLabelModifier implements AttributeModifier<TextAttribute>
       instance.minFontScale(1);
       instance.maxFontScale(readerReadableFontScale(this.scale));
     }
-    instance.lineHeight(text.lineHeightFp ?? Math.round(text.fontSizeFp * 1.5));
+    instance.lineHeight(`${text.lineHeightFp ?? Math.round(text.fontSizeFp * 1.5)}fp`);
     instance.halfLeading(true);
     if (text.letterSpacingFp !== undefined) instance.letterSpacing(text.letterSpacingFp);
     if (spec.labelMarginLeft !== undefined) instance.margin({ left: spec.labelMarginLeft });

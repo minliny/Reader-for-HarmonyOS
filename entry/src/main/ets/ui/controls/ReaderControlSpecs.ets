@@ -176,6 +176,7 @@ function copyReaderButtonSpec(): ReaderButtonSpec {
 const SOURCE_COMPACT: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_COMPACT.text = TYPE_SOURCE_TOOLS_COMPACT_ACTION;
 SOURCE_COMPACT.height = 30; SOURCE_COMPACT.radius = 7; SOURCE_COMPACT.horizontalPadding = 10;
+SOURCE_COMPACT.minWidth = 44; SOURCE_COMPACT.responseOffset = -7; SOURCE_COMPACT.responseHeight = 44;
 // Tools actions pay their own target width without changing retained source variants.
 const SOURCE_TOOLS_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 SOURCE_TOOLS_ACTION.height = undefined;

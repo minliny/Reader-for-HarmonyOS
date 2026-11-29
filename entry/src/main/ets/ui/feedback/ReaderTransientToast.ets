@@ -2,7 +2,7 @@ import { readerKeyboardHostBottom } from '../layout/ReaderKeyboardGeometry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../foundation/ReaderWindowMetrics';
 import { MESSAGE_ACTION, MESSAGE_BODY, MESSAGE_TITLE } from '../foundation/ReaderMessageStyle';
-import type { ReaderTextStyle } from '../foundation/ReaderTypography';
+import { readerLineHeightFp, type ReaderTextStyle } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam, readerReduceMotionFromStorage }
   from '../foundation/ReaderMotionPolicy';
@@ -85,7 +85,7 @@ export struct ReaderTransientToast {
               // This status mark is the glyph inside a fixed22vp icon.
               // Message title/body below retain system-scaled text units.
               .fontSize('14vp')
-              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
+              .fontColor(readerAppColor(this.markInkRole(), this.appThemeScheme))
               .textAlign(TextAlign.Center)
               .width(22)
               .height(22);
@@ -93,7 +93,7 @@ export struct ReaderTransientToast {
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme));
+          .backgroundColor(readerAppColor(this.markBackgroundRole(), this.appThemeScheme));
 
           Column() {
             if (this.toast.title.trim().length > 0) {
@@ -101,8 +101,8 @@ export struct ReaderTransientToast {
                 .fontFamily(MESSAGE_ACTION.fontFamily)
                 .fontWeight(MESSAGE_ACTION.fontWeight)
                 .fontSize(MESSAGE_ACTION.fontSizeFp)
-                .lineHeight(MESSAGE_ACTION.lineHeightFp as number)
-                .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
+                .lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
+                .fontColor(readerAppColor(this.toastInkRole(), this.appThemeScheme))
                 .wordBreak(WordBreak.BREAK_WORD);
             }
             Text(this.toast.message, this.toastMessageTextOptions())
@@ -110,8 +110,8 @@ export struct ReaderTransientToast {
               .fontFamily(this.toastMessageStyle().fontFamily)
               .fontWeight(this.toastMessageStyle().fontWeight)
               .fontSize(this.toastMessageStyle().fontSizeFp)
-              .lineHeight(this.toastMessageStyle().lineHeightFp as number)
-              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
+              .lineHeight(readerLineHeightFp(this.toastMessageStyle().lineHeightFp, this.toastMessageStyle().fontSizeFp))
+              .fontColor(readerAppColor(this.toastInkRole(), this.appThemeScheme))
               .margin({ top: this.toast.title.length > 0 ? 2 : 0 })
               .wordBreak(WordBreak.BREAK_WORD)
               .onAreaChange(this.toastTextLayout(this.toast.generation));
@@ -124,8 +124,10 @@ export struct ReaderTransientToast {
         .id(this.toastVerificationId(false))
         .constraintSize({ maxWidth: 560 })
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .borderRadius(999)
-        .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
+        .borderRadius(20)
+        .backgroundColor(readerAppColor(this.toastBackgroundRole(), this.appThemeScheme))
+        .border(this.toast.tone === 'error' ? undefined :
+          { width: 1, color: readerAppColor('TOK_MESSAGE_FEEDBACK_BORDER', this.appThemeScheme) })
         .shadow(readerSurfaceElevation('dialog', this.appThemeScheme))
         .opacity(this.toastOpacity)
         .translate({ y: this.toastOffsetY });
@@ -139,11 +141,30 @@ export struct ReaderTransientToast {
       if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.editingHostHeight) > .1) this.editingHostHeight = height;
       if (Number.isFinite(y) && Math.abs(y - this.editingHostY) > .1) this.editingHostY = y;
     })
-    .padding({ left: 15 + readerInteractiveSafeLeft(readerWindowMetrics(), true),
-      right: 15 + readerInteractiveSafeRight(readerWindowMetrics(), true), bottom: this.toastBottomInset() })
+    .padding({
+      left: 15 + (this.bounded ? 0 : readerInteractiveSafeLeft(readerWindowMetrics(), true)),
+      right: 15 + (this.bounded ? 0 : readerInteractiveSafeRight(readerWindowMetrics(), true)),
+      bottom: this.toastBottomInset(),
+    })
     .zIndex(1000)
     .visibility(this.displayed ? Visibility.Visible : Visibility.Hidden)
     .hitTestBehavior(HitTestMode.None);
+  }
+
+  private toastBackgroundRole(): 'TOK_MESSAGE_DANGER' | 'TOK_MESSAGE_FEEDBACK' {
+    return this.toast.tone === 'error' ? 'TOK_MESSAGE_DANGER' : 'TOK_MESSAGE_FEEDBACK';
+  }
+
+  private toastInkRole(): 'TOK_ON_PRIMARY' | 'TOK_MESSAGE_FEEDBACK_INK' {
+    return this.toast.tone === 'error' ? 'TOK_ON_PRIMARY' : 'TOK_MESSAGE_FEEDBACK_INK';
+  }
+
+  private markBackgroundRole(): 'TOK_ON_PRIMARY' | 'TOK_MESSAGE_FEEDBACK_MARK' {
+    return this.toast.tone === 'error' ? 'TOK_ON_PRIMARY' : 'TOK_MESSAGE_FEEDBACK_MARK';
+  }
+
+  private markInkRole(): 'TOK_MESSAGE_DANGER' | 'TOK_MESSAGE_FEEDBACK_MARK_INK' {
+    return this.toast.tone === 'error' ? 'TOK_MESSAGE_DANGER' : 'TOK_MESSAGE_FEEDBACK_MARK_INK';
   }
 
   private toastMessageStyle(): ReaderTextStyle {
@@ -195,9 +216,9 @@ export struct ReaderTransientToast {
   }
 
   private toastBottomInset(): number {
+    if (this.bounded) return 16;
     if (this.metricsRevision < 0) return 52;
     const metrics = readerWindowMetrics();
-    if (this.bounded) return Math.max(52, readerInteractiveSafeBottom(metrics, true) + 16);
     const height = this.editingHostHeight >= 0 ? this.editingHostHeight : metrics.windowRect.height;
     return Math.max(52, height - readerKeyboardHostBottom(metrics, this.editingHostY, height) + 16);
   }
@@ -237,8 +258,21 @@ export struct ReaderTransientToast {
     if (this.activeHost !== this.hostId || current === undefined || current.generation !== generation) return;
     this.clearDismissTimer();
     retireReaderTransientToast(generation);
-    this.displayed = false;
-    this.toastOpacity = 0;
+    const reduceMotion = readerReduceMotionFromStorage();
+    try {
+      this.getUIContext().animateTo({
+        duration: reduceMotion ? 80 : 140,
+        curve: Curve.EaseOut,
+        onFinish: (): void => {
+          if (this.handledGeneration === generation) this.displayed = false;
+        },
+      }, (): void => {
+        this.toastOpacity = 0;
+      });
+    } catch (_) {
+      this.displayed = false;
+      this.toastOpacity = 0;
+    }
   }
 
   private clearDismissTimer(): void {

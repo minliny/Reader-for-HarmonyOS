@@ -1,7 +1,7 @@
 import { readerPaperActionIcon } from '../foundation/ReaderActionIconResources';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
-import { TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { SheetSurfaceSpec, DrawerSurfaceSpec, resolveSheetSpec, resolveDrawerSpec } from './ReaderSurfaceSpecs';
@@ -41,7 +41,7 @@ export class ReaderBoundedTitleModifier implements AttributeModifier<TextAttribu
     instance.fontFamily(type.fontFamily).fontWeight(type.fontWeight).fontSize(type.fontSizeFp)
       .fontColor(readerAppColor(this.id === 'source-switch-window' ? 'TOK_READ_INK' : 'TOK_TTS_INK', this.scheme));
     if (this.id === 'source-switch-window') instance.constraintSize({ minWidth: 0 })
-      .lineHeight(TYPE_SOURCE_SWITCH_HEADING.lineHeightFp as number).margin({ left: 7 });
+      .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_HEADING.lineHeightFp, TYPE_SOURCE_SWITCH_HEADING.fontSizeFp)).margin({ left: 7 });
   }
 }
 
@@ -79,7 +79,7 @@ export struct ReaderBoundedSurfaceHeader {
       Row({ space: 8 }) { this.leading();
         Text(this.title).fontFamily(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontFamily)
           .fontSize(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontSizeFp).fontWeight(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE.fontWeight)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1);
+          .fontColor(readerAppColor('TOK_READ_INK', this.drawerScheme())).layoutWeight(1);
         this.accessory();
       }.width('100%').height(this.naturalHeaderHeightVp > 0 ? Math.max(28, this.naturalHeaderHeightVp) : 28);
     } else if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' || this.specId === 'search-task-status') {
@@ -88,7 +88,7 @@ export struct ReaderBoundedSurfaceHeader {
       Column({ space: 0 }) {
         this.headerRow();
         Text('').width(Math.max(0, this.surfaceWidth - 1)).height(1)
-          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
+          .backgroundColor(readerAppColor('TOK_LINE', this.drawerScheme()));
       }.width('100%').constraintSize({ minHeight: Math.max(44, readerScaledControlHeight(34, 16, this.fontScale())) });
     } else { this.headerRow(); }
   }
@@ -120,7 +120,7 @@ export struct ReaderBoundedSurfaceHeader {
       }
       Row({ space: 12 }) {
         Text(this.title).fontFamily(this.drawerSpec().titleFontFamily).fontWeight(this.drawerSpec().titleFontWeight)
-          .fontSize(this.drawerSpec().titleFontSize).lineHeight(this.drawerSpec().titleLineHeight).halfLeading(true)
+          .fontSize(this.drawerSpec().titleFontSize).lineHeight(`${this.drawerSpec().titleLineHeight}fp`).halfLeading(true)
           .minFontScale(this.drawerSpec().titleMinFontScale).maxFontScale(Math.max(1, this.fontScale()))
           .fontColor(readerAppColor(this.drawerSpec().inkRole, this.drawerScheme())).layoutWeight(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -149,18 +149,18 @@ export struct ReaderBoundedSurfaceHeader {
         Row() { this.importTitle(); }.width('100%').padding({ left: 20, right: 20, top: 20, bottom: 17 }).alignItems(VerticalAlign.Center);
       } else {
         Text(this.title).fontFamily(TYPE_FILE_IMPORT_TITLE.fontFamily).fontWeight(TYPE_FILE_IMPORT_TITLE.fontWeight)
-          .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(TYPE_FILE_IMPORT_TITLE.lineHeightFp as number)
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1).width('100%')
+          .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_TITLE.lineHeightFp, TYPE_FILE_IMPORT_TITLE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1).width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 17 });
       }
-      Blank().width('100%').height(1).backgroundColor(readerAppColor('app.import.separator', this.appThemeScheme));
+      Blank().width('100%').height(1).backgroundColor(readerAppColor('app.import.separator', this.drawerScheme()));
     }.width('100%').onAreaChange((oldValue: Area, next: Area): void => this.onAreaChanged(oldValue, next));
   }
 
   @Builder private importTitle() {
     Text(this.title).fontFamily(TYPE_FILE_IMPORT_TITLE.fontFamily).fontWeight(TYPE_FILE_IMPORT_TITLE.fontWeight)
-      .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(TYPE_FILE_IMPORT_TITLE.lineHeightFp as number)
-      .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1);
+      .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_TITLE.lineHeightFp, TYPE_FILE_IMPORT_TITLE.fontSizeFp))
+      .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1);
   }
 
   private sheetSpec(): SheetSurfaceSpec {
@@ -178,7 +178,7 @@ export struct ReaderBoundedSurfaceHeader {
         .margin({ top: this.sheetSpec().handleTop, bottom: this.sheetSpec().handleBottom });
       Row({ space: this.sheetSpec().compactHeader ? this.sheetSpec().titleGap : 0 }) {
         Text(this.title).fontFamily(this.sheetSpec().titleFontFamily).fontWeight(this.sheetSpec().titleFontWeight)
-          .fontSize(this.sheetSpec().titleFontSize).lineHeight(this.sheetSpec().titleLineHeight).halfLeading(true)
+          .fontSize(this.sheetSpec().titleFontSize).lineHeight(`${this.sheetSpec().titleLineHeight}fp`).halfLeading(true)
           .fontColor(readerAppColor(this.sheetSpec().titleRole, this.drawerScheme())).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width(this.sheetSpec().compactHeader ? undefined : '100%')
@@ -206,10 +206,10 @@ export struct ReaderBoundedSurfaceHeader {
   @Builder private headerRow() {
     Row({ space: this.specId === 'source-switch-window' ? 0 : 8 }) {
       if (this.specId === 'source-switch-window') {
-        Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_switch_theme_night') : $r('app.media.reader_directory_switch'))
+        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_directory_switch_theme_night') : $r('app.media.reader_directory_switch'))
           .width(18).height(18).margin({ left: 9 }).accessibilityLevel('no');
       } else if (this.specId === 'tts-config-manager') {
-        Image(this.appThemeScheme === 'night' ? $r('app.media.reader_tts_online_engine_theme_night') : $r('app.media.reader_tts_online_engine'))
+        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_tts_online_engine_theme_night') : $r('app.media.reader_tts_online_engine'))
           .width(20).height(20).accessibilityLevel('no');
       }
       this.titleText();
@@ -227,10 +227,10 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private titleText() {
     if (this.naturalHeaderHeightVp > 0) {
-      Text(this.title).layoutWeight(1).attributeModifier(new ReaderBoundedTitleModifier(this.specId, this.appThemeScheme))
+      Text(this.title).layoutWeight(1).attributeModifier(new ReaderBoundedTitleModifier(this.specId, this.drawerScheme()))
         .maxLines(2).wordBreak(WordBreak.BREAK_WORD).textOverflow({ overflow: TextOverflow.Ellipsis });
     } else {
-      Text(this.title).layoutWeight(1).attributeModifier(new ReaderBoundedTitleModifier(this.specId, this.appThemeScheme));
+      Text(this.title).layoutWeight(1).attributeModifier(new ReaderBoundedTitleModifier(this.specId, this.drawerScheme()));
     }
   }
 
@@ -238,20 +238,20 @@ export struct ReaderBoundedSurfaceHeader {
     if (this.specId === 'source-switch-window') {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
+          Image(this.drawerScheme() === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
             .width(20).height(20).accessibilityLevel('no');
-        }.width(22).height(22).borderRadius(8).backgroundColor(readerAppColor('TOK_SS_CLOSE_BG', this.appThemeScheme));
+        }.width(22).height(22).borderRadius(8).backgroundColor(readerAppColor('TOK_SS_CLOSE_BG', this.drawerScheme()));
       }.width(44).height(44).padding(0).margin({ left: 1 })
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, this.actionEnabled))
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 8, 8, this.actionEnabled))
         .id(this.closeFocusId).enabled(this.actionEnabled).focusable(this.actionEnabled)
         .accessibilityText('关闭换源')
         .onClick((): void => { if (this.actionEnabled) this.onClose(); });
     } else {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Image(this.appThemeScheme === 'night' ? $r('app.media.reader_tts_make_close_theme_night') : $r('app.media.reader_tts_make_close'))
+        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_tts_make_close_theme_night') : $r('app.media.reader_tts_make_close'))
           .width(16).height(16).accessibilityLevel('no');
       }.width(44).height(44).padding(0)
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, this.actionEnabled))
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
         .id(this.closeFocusId)
         .enabled(this.actionEnabled)
         .accessibilityText('关闭 TTS 配置').onClick((): void => { if (this.actionEnabled) this.onClose(); });

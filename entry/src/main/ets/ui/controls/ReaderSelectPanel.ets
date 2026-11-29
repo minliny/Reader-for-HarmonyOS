@@ -432,7 +432,7 @@ export struct ReaderSelectPanel {
             .fontFamily(TYPE_SELECT_SOURCE_GROUP_VALUE.fontFamily)
             .fontWeight(TYPE_SELECT_SOURCE_GROUP_VALUE.fontWeight)
             .fontSize(TYPE_SELECT_SOURCE_GROUP_VALUE.fontSizeFp)
-            .lineHeight(TYPE_SELECT_SOURCE_GROUP_VALUE.lineHeightFp as number).halfLeading(true)
+            .lineHeight(`${TYPE_SELECT_SOURCE_GROUP_VALUE.lineHeightFp ?? Math.round(TYPE_SELECT_SOURCE_GROUP_VALUE.fontSizeFp * 1.5)}fp`).halfLeading(true)
             .fontColor(readerAppColor('TOK_CONTROL_INK', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }

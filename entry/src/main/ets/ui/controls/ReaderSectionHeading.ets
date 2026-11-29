@@ -1,5 +1,5 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { TYPE_CARD_SECTION_HEADING, TYPE_SECTION_HEADING } from '../foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_CARD_SECTION_HEADING, TYPE_SECTION_HEADING } from '../foundation/ReaderTypography';
 
 type ReaderSectionHeadingVariant = 'settings-section' | 'tool-card';
 
@@ -18,7 +18,7 @@ export struct ReaderSectionHeading {
         .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
         .fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight)
         .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
-        .lineHeight(TYPE_CARD_SECTION_HEADING.lineHeightFp as number).halfLeading(true)
+        .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp)).halfLeading(true)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
     } else {
       Text(this.title)
@@ -27,7 +27,7 @@ export struct ReaderSectionHeading {
         .fontFamily(TYPE_SECTION_HEADING.fontFamily)
         .fontWeight(TYPE_SECTION_HEADING.fontWeight)
         .fontSize(TYPE_SECTION_HEADING.fontSizeFp)
-        .lineHeight(TYPE_SECTION_HEADING.lineHeightFp as number).halfLeading(true)
+        .lineHeight(readerLineHeightFp(TYPE_SECTION_HEADING.lineHeightFp, TYPE_SECTION_HEADING.fontSizeFp)).halfLeading(true)
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .padding({ left: 4, right: 4 })
         .maxLines(1)

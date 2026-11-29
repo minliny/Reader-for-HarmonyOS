@@ -6,8 +6,9 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
-  TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+  TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER, readerLineHeightFp } from '../foundation/ReaderTypography';
+import { readerFloatingHudShadow, readerFrostedBarMaterial, readerFrostedTopBarBorder,
+  readerFrostedTopBarOutline, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
@@ -76,7 +77,8 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
     if (reading) {
       if (this.fillWidth) instance.width('100%');
       instance.textAlign(TextAlign.Start)
-        .lineHeight(style.lineHeightFp as number).letterSpacing(style.letterSpacingFp as number);
+        .minFontScale(Math.min(1, this.fontScale)).maxFontScale(Math.max(1, this.fontScale))
+        .lineHeight(readerLineHeightFp(style.lineHeightFp, style.fontSizeFp)).letterSpacing(style.letterSpacingFp as number);
     } else instance.width('100%').height(Math.ceil((this.primary ? 22 : 17) * this.fontScale))
       .minFontScale(1).maxFontScale(this.fontScale);
     instance.fontFamily(style.fontFamily).fontWeight(style.fontWeight).fontSize(style.fontSizeFp)
@@ -100,7 +102,6 @@ export struct ReaderReadingTopBar {
   @Prop subtitleSource: string = '';
   @Prop scheme: string = 'day';
   @Prop inputEnabled: boolean = true;
-  @Prop blurEnabled: boolean = false;
   @BuilderParam leading: () => void = this.empty;
   @BuilderParam trailing: () => void = this.empty;
   @State private subtitleWidthVp: number = 0;
@@ -163,7 +164,7 @@ export struct ReaderReadingTopBar {
   }
 
   private materialDecision(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.appScheme, this.systemScheme);
+    return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.scheme, this.systemScheme);
   }
 
   build() {
@@ -208,10 +209,10 @@ export struct ReaderReadingTopBar {
       .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
       .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
         this.materialDecision().frosted ?
-          { width: 1, color: this.scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF' } :
+          { width: 1, color: readerFrostedTopBarBorder(this.scheme) } :
           { width: 1, color: readerHeaderVeilBorder(this.scheme) })
       .outline(this.materialDecision().frosted ?
-        { width: 1, color: this.scheme === 'night' ? '#24FFFFFF' : '#161E2421', radius: this.resolvedHeight() / 2 } :
+        { width: 1, color: readerFrostedTopBarOutline(this.scheme), radius: this.resolvedHeight() / 2 } :
         undefined)
       .borderRadius(this.resolvedHeight() / 2)
       .clip(false)

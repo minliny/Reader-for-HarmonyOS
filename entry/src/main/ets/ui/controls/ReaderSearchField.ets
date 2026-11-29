@@ -12,6 +12,7 @@ import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
 import { ReaderEditableTarget } from '../layout/ReaderEditableTarget';
 import { DEBUG } from '../../../../../build/default/generated/profile/default/BuildProfile';
 import {
+  readerLineHeightFp,
   ReaderTextStyle,
   TYPE_SEARCH_BOOK_PANEL_INPUT,
   TYPE_SEARCH_DIRECTORY_INPUT,
@@ -562,7 +563,7 @@ export struct ReaderSearchField {
         .fontWeight(this.bookTextStyle().fontWeight)
         .fontSize(this.bookTextStyle().fontSizeFp)
         .fontFeature('"tnum" 1')
-        .lineHeight(this.bookTextStyle().lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(this.bookTextStyle().lineHeightFp, this.bookTextStyle().fontSizeFp))
         .halfLeading(true)
         .minFontScale(Math.min(1, this.bookFontScale()))
         .maxFontScale(Math.max(1, this.bookFontScale()))
@@ -631,7 +632,7 @@ export struct ReaderSearchField {
         .fontWeight(this.textStyle().fontWeight)
         .fontSize(this.textStyle().fontSizeFp)
         .fontFeature('"tnum" 1')
-        .lineHeight(this.textStyle().lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(this.textStyle().lineHeightFp, this.textStyle().fontSizeFp))
         .halfLeading(true)
         .maxLines(1)
         .fontColor(this.inputColor())
@@ -706,7 +707,7 @@ export struct ReaderSearchField {
         .fontFamily(TYPE_SEARCH_RSS_HINT.fontFamily)
         .fontWeight(TYPE_SEARCH_RSS_HINT.fontWeight)
         .fontSize(TYPE_SEARCH_RSS_HINT.fontSizeFp)
-        .lineHeight(TYPE_SEARCH_RSS_HINT.lineHeightFp ?? Math.round(TYPE_SEARCH_RSS_HINT.fontSizeFp * 1.5)).halfLeading(true)
+        .lineHeight(readerLineHeightFp(TYPE_SEARCH_RSS_HINT.lineHeightFp, TYPE_SEARCH_RSS_HINT.fontSizeFp)).halfLeading(true)
         .minFontScale(1).maxFontScale(this.directoryFontScale())
         .fontColor(this.placeholderColor())
         .maxLines(1)

@@ -1,7 +1,7 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
-import { TYPE_FILE_IMPORT_ACTION, TYPE_FILE_IMPORT_CANCEL,
+import { readerLineHeightFp, TYPE_FILE_IMPORT_ACTION, TYPE_FILE_IMPORT_CANCEL,
   TYPE_READER_TTS_CONFIG_MANAGER_FOOTER_CANCEL, TYPE_READER_TTS_CONFIG_MANAGER_FOOTER_SAVE,
   TYPE_READER_REPLACE_RETAINED_EDITOR_ACTIONS_CANCEL, TYPE_READER_REPLACE_RETAINED_EDITOR_ACTIONS_SAVE } from '../foundation/ReaderTypography';
 import { TOK_SPACE_SM, TOK_SPACE_XS, TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -108,7 +108,7 @@ export struct ReaderBoundedSurfaceActions {
         Image(this.appThemeScheme === 'night' ? $r('app.media.import_cancel_theme_night') : $r('app.media.import_cancel'))
           .width(15).height(15).accessibilityLevel('no');
         Text('取消').fontFamily(TYPE_FILE_IMPORT_CANCEL.fontFamily).fontWeight(TYPE_FILE_IMPORT_CANCEL.fontWeight)
-          .fontSize(TYPE_FILE_IMPORT_CANCEL.fontSizeFp).lineHeight(TYPE_FILE_IMPORT_CANCEL.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_FILE_IMPORT_CANCEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_CANCEL.lineHeightFp, TYPE_FILE_IMPORT_CANCEL.fontSizeFp)).halfLeading(true)
           .letterSpacing(TYPE_FILE_IMPORT_CANCEL.letterSpacingFp as number).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       }.justifyContent(FlexAlign.Center);
       }.padding(0)
@@ -124,7 +124,7 @@ export struct ReaderBoundedSurfaceActions {
           (this.appThemeScheme === 'night' ? $r('app.media.import_choose_file_theme_night') : $r('app.media.import_choose_file')))
           .width(15).height(15).accessibilityLevel('no');
         Text(this.primaryLabel).fontFamily(TYPE_FILE_IMPORT_ACTION.fontFamily).fontWeight(TYPE_FILE_IMPORT_ACTION.fontWeight)
-          .fontSize(TYPE_FILE_IMPORT_ACTION.fontSizeFp).lineHeight(TYPE_FILE_IMPORT_ACTION.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_FILE_IMPORT_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_ACTION.lineHeightFp, TYPE_FILE_IMPORT_ACTION.fontSizeFp)).halfLeading(true)
           .letterSpacing(TYPE_FILE_IMPORT_ACTION.letterSpacingFp as number).fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme));
       }.justifyContent(FlexAlign.Center);
       }.padding(0).attributeModifier(new ReaderBoundedFileActionModifier(this.specId, this.actionWidth, this.appThemeScheme, this.primaryEnabled))

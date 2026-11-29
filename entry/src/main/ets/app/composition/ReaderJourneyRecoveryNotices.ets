@@ -14,7 +14,7 @@ import type { ReaderRecoveryView } from '../../ui/feedback/ReaderRecoveryView';
 export struct ReaderJourneyRecoveryNotices {
   @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @State private hostWidth: number = 0;
-  @State private hostHeight: number = 0;
+  @State private hostHeight: number = -1;
   @State private hostY: number = 0;
   @ObjectLink reading: ReadingEntryPresentation;
   @ObjectLink detail: BookshelfDetailPresentation;
@@ -97,6 +97,6 @@ export struct ReaderJourneyRecoveryNotices {
     if (this.readerWindowMetricsRevision < 0) return 0;
     const metrics = readerWindowMetrics();
     return Math.max(0, readerKeyboardHostBottom(metrics, this.hostY,
-      this.hostHeight >= 0 ? this.hostHeight : metrics.windowRect.height) - this.topInset - 12);
+      this.hostHeight > 0 ? this.hostHeight : metrics.windowRect.height) - this.topInset - 12);
   }
 }

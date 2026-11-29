@@ -1,4 +1,5 @@
 import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
+import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
@@ -137,7 +138,7 @@ export struct ReaderDialogSurface {
         Text(this.title)
           .layoutWeight(1)
           .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
-          .fontSize(this.spec().headerFontSize).lineHeight(this.spec().headerLineHeight)
+          .fontSize(this.spec().headerFontSize).lineHeight(`${this.spec().headerLineHeight}fp`)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(this.spec().headerTextAlign);
@@ -147,7 +148,7 @@ export struct ReaderDialogSurface {
         }.id(this.closeNativeId.length > 0 ? this.closeNativeId : undefined)
           .width(32).height(32).padding(0)
           .customProperty(READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_DEBUG_BUILD ? true : undefined)
-          .responseRegion({ x: -12, y: -6, width: 44, height: 44 })
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
           .enabled(this.closeEnabled).opacity(this.closeEnabled ? 1 : 0.45)
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme),
             this.appThemeScheme, 16, 16, this.closeEnabled))
@@ -161,8 +162,9 @@ export struct ReaderDialogSurface {
       Text(this.title)
         .width('100%')
         .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
-        .fontSize(this.spec().headerFontSize).lineHeight(this.spec().headerLineHeight)
+        .fontSize(this.spec().headerFontSize).lineHeight(`${this.spec().headerLineHeight}fp`)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(this.spec().headerTextAlign);
     }
   }
@@ -190,7 +192,8 @@ export struct ReaderDialogSurface {
   private actionCell(id: string) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(this.action(id).label)
-        .fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight).fontSize(MESSAGE_ACTION.fontSizeFp).lineHeight(MESSAGE_ACTION.lineHeightFp as number)
+        .fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight).fontSize(MESSAGE_ACTION.fontSizeFp)
+        .lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
         .fontColor(this.actionLabelColor(this.action(id)));
     }
     .width(this.spec().actionsLayout === 'stack' ? '100%' : this.fixedActionWidth(id))

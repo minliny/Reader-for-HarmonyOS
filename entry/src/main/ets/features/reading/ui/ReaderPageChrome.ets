@@ -1,6 +1,7 @@
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import type { ReaderTextStyle } from '../../../ui/foundation/ReaderTypography';
 import {
+  readerLineHeightFp,
   TYPE_READER_IMMERSIVE_PAGE_ORDINAL,
   TYPE_READER_IMMERSIVE_PROGRESS,
 } from '../../../ui/foundation/ReaderTypography';
@@ -77,7 +78,7 @@ export struct ReaderPageChrome {
             .fontFamily(this.topTitleStyle().fontFamily)
             .fontWeight(this.topTitleStyle().fontWeight)
             .fontSize(this.topTitleStyle().fontSizeFp)
-            .lineHeight(this.topTitleStyle().lineHeightFp)
+            .lineHeight(readerLineHeightFp(this.topTitleStyle().lineHeightFp, this.topTitleStyle().fontSizeFp))
             .letterSpacing(this.topTitleStyle().letterSpacingFp)
             .halfLeading(true)
             .fontColor(this.metaColor())
@@ -100,7 +101,7 @@ export struct ReaderPageChrome {
               .fontFamily(this.topTextStyle().fontFamily)
               .fontWeight(this.topTextStyle().fontWeight)
               .fontSize(this.topTextStyle().fontSizeFp)
-              .lineHeight(this.topTextStyle().lineHeightFp)
+              .lineHeight(readerLineHeightFp(this.topTextStyle().lineHeightFp, this.topTextStyle().fontSizeFp))
               .letterSpacing(this.topTextStyle().letterSpacingFp)
               .fontFeature('"tnum" 1')
               .halfLeading(true)
@@ -148,7 +149,7 @@ export struct ReaderPageChrome {
           .fontFamily(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.fontFamily)
           .fontWeight(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.fontWeight)
           .fontSize(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.fontSizeFp)
-          .lineHeight(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.lineHeightFp)
+          .lineHeight(readerLineHeightFp(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.lineHeightFp, TYPE_READER_IMMERSIVE_PAGE_ORDINAL.fontSizeFp))
           .letterSpacing(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.letterSpacingFp)
           .halfLeading(true)
           .fontColor(this.metaColor())
@@ -163,7 +164,7 @@ export struct ReaderPageChrome {
           .fontFamily(TYPE_READER_IMMERSIVE_PROGRESS.fontFamily)
           .fontWeight(TYPE_READER_IMMERSIVE_PROGRESS.fontWeight)
           .fontSize(TYPE_READER_IMMERSIVE_PROGRESS.fontSizeFp)
-          .lineHeight(TYPE_READER_IMMERSIVE_PROGRESS.lineHeightFp)
+          .lineHeight(readerLineHeightFp(TYPE_READER_IMMERSIVE_PROGRESS.lineHeightFp, TYPE_READER_IMMERSIVE_PROGRESS.fontSizeFp))
           .letterSpacing(TYPE_READER_IMMERSIVE_PROGRESS.letterSpacingFp)
           .fontFeature('"tnum" 1')
           .halfLeading(true)

@@ -58,7 +58,16 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         return;
       }
       case 'reader-menu':
-        instance.backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
+        if (this.material !== undefined) {
+          this.applyMaterialPaint(instance, readerAppColor('TOK_READ_SURFACE', this.scheme),
+            { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) },
+            readerSurfaceElevation('popover', this.scheme), readerNativeSurfaceOutline(this.scheme, 12));
+          instance.borderRadius(12);
+          return;
+        }
+        instance.backgroundColor(this.frostedInner ?
+          readerFrostedInnerSurfaceColor('sheetGroup', this.scheme) :
+          readerAppColor('TOK_READ_SURFACE', this.scheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
           .borderRadius(12);
         return;
@@ -140,7 +149,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'manga-dock') {
       this.applyMaterialPaint(instance, surface, { width: TOK_BORDER_W, color: line },
         readerSurfaceElevation('sheet', this.scheme), readerNativeSurfaceOutline(this.scheme, 24));
-      instance.borderRadius(24).clip(true);
+      instance.borderRadius(24).clip(false);
       return;
     }
     instance.backgroundColor(surface);

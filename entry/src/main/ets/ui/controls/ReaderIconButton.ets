@@ -105,7 +105,7 @@ export struct ReaderIconButton {
 
   private resetPress(): void { this.pressPointer = -1; }
 
-  private canAct(): boolean { return this.mounted && this.actionEnabled && this.accessibilityLabel.trim().length > 0; }
+  private canAct(): boolean { return this.mounted && this.actionEnabled; }
   private restingRadius(): number {
     const spec = resolveReaderIconButtonSpec(this.specId);
     return Math.min(spec.radius, this.paintBoxSize() / 2);

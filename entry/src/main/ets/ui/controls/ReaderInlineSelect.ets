@@ -21,6 +21,7 @@ const POPUP_GAP = 4;
  */
 @Component
 export struct ReaderInlineSelect {
+  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop value: string = '';
   @Prop options: string[] = [];
@@ -70,7 +71,7 @@ export struct ReaderInlineSelect {
     return { builder: (): void => this.selectPanel(identity),
       placement: this.popupAbove() ? Placement.Top : Placement.Bottom, targetSpace: POPUP_GAP,
       enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
-      radius: 0, shadow: readerSurfaceElevation('embedded', 'day'), autoCancel: true, focusable: true,
+      radius: 0, shadow: readerSurfaceElevation('embedded', this.appThemeScheme), autoCancel: true, focusable: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); } };
   }

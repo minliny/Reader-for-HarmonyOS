@@ -1046,3 +1046,10 @@ export const TYPE_READER_READING_FAILURE_DETAIL = new ReaderInheritedTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 16, undefined, undefined, 'system', 'appBaseline');
 
 export const TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_PLACEHOLDER = TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT;
+
+/** Formats a typography role's lineHeight in fp so ArkUI scales it alongside fontSizeFp. */
+export function readerLineHeightFp(lineHeightFp: number | undefined, fallbackFontSizeFp: number = 14): string {
+  const value = lineHeightFp !== undefined && Number.isFinite(lineHeightFp) && lineHeightFp > 0
+    ? lineHeightFp : Math.round(fallbackFontSizeFp * 1.5);
+  return `${value}fp`;
+}

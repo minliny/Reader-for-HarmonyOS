@@ -1,5 +1,7 @@
 import { ReaderFormFieldSpecId, resolveReaderFormFieldSpec } from './ReaderControlSpecs';
+import { readerActionTouchRegion } from './ReaderActionAccessibility';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
@@ -33,7 +35,7 @@ class ReaderFormFieldModifier implements AttributeModifier<TextInputAttribute> {
       if (text.fontFamily !== undefined) instance.fontFamily(text.fontFamily);
       if (text.fontWeight !== undefined) instance.fontWeight(text.fontWeight);
       instance.fontSize(text.fontSizeFp);
-      if (text.lineHeightFp !== undefined) instance.lineHeight(text.lineHeightFp);
+      if (text.lineHeightFp !== undefined) instance.lineHeight(readerLineHeightFp(text.lineHeightFp, text.fontSizeFp));
       if (text.letterSpacingFp !== undefined) instance.letterSpacing(text.letterSpacingFp);
     }
     if (spec.textRole !== undefined) instance.fontColor(readerAppColor(spec.textRole, this.scheme));
@@ -132,22 +134,26 @@ export struct ReaderFormField {
         .enableKeyboardOnFocus(true).maxLines(1).enterKeyType(EnterKeyType.Search).halfLeading(true)
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
         .attributeModifier(new ReaderContentSearchNaturalFrame(this.naturalInputHeightVp))
+        .responseRegion(readerActionTouchRegion('100%', this.naturalInputHeightVp > 0 ? this.naturalInputHeightVp : 14))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else if (this.specId === 'directory-rule-level') {
       TextInput({ text: this.text, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
-        .enabled(this.isEditable).onChange(this.textChangeHandler());
+        .enabled(this.isEditable).onChange(this.textChangeHandler())
+        .onSubmit(this.submitHandler());
     } else if (resolveReaderFormFieldSpec(this.specId).numberInput) {
       TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).type(InputType.Number)
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
-        .enabled(this.isEditable).onChange(this.textChangeHandler());
+        .enabled(this.isEditable).onChange(this.textChangeHandler())
+        .onSubmit(this.submitHandler());
     } else if (this.password) {
       TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).type(InputType.Password)
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
-        .enabled(this.isEditable).onChange(this.textChangeHandler());
+        .enabled(this.isEditable).onChange(this.textChangeHandler())
+        .onSubmit(this.submitHandler());
     } else if (this.specId === 'form-url') {
       TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
@@ -158,7 +164,8 @@ export struct ReaderFormField {
       TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
         .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
-        .enabled(this.isEditable).onChange(this.textChangeHandler());
+        .enabled(this.isEditable).onChange(this.textChangeHandler())
+        .onSubmit(this.submitHandler());
     }
   }
   private fontScale(): number {

@@ -127,7 +127,7 @@ export struct PageBackBar {
 
       if (this.variant === 'download') {
         Text(this.title).fontFamily(TYPE_DOWNLOAD_HEADER_TITLE.fontFamily).fontWeight(TYPE_DOWNLOAD_HEADER_TITLE.fontWeight)
-          .fontSize(TYPE_DOWNLOAD_HEADER_TITLE.fontSizeFp).lineHeight(TYPE_DOWNLOAD_HEADER_TITLE.lineHeightFp as number)
+          .fontSize(TYPE_DOWNLOAD_HEADER_TITLE.fontSizeFp).lineHeight(`${TYPE_DOWNLOAD_HEADER_TITLE.lineHeightFp ?? Math.round(TYPE_DOWNLOAD_HEADER_TITLE.fontSizeFp * 1.5)}fp`)
           .halfLeading(true).fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center).layoutWeight(1)
@@ -139,7 +139,7 @@ export struct PageBackBar {
           .fontWeight(this.variant === 'mangaDirectory' ? visual.headerFontWeight : TYPE_PAGE_TITLE.fontWeight)
           .fontSize(this.variant === 'mangaDirectory' ? visual.headerFontSize : TYPE_PAGE_TITLE.fontSizeFp)
           .lineHeight(this.adaptsTitleSize() ? undefined :
-            this.variant === 'mangaDirectory' ? visual.headerLineHeight : TYPE_PAGE_TITLE.lineHeightFp as number)
+            `${this.variant === 'mangaDirectory' ? visual.headerLineHeight : TYPE_PAGE_TITLE.lineHeightFp}fp`)
           .minFontSize(this.adaptsTitleSize() ? Math.round(TYPE_PAGE_TITLE.fontSizeFp * 0.75) : undefined)
           .maxFontSize(this.adaptsTitleSize() ? TYPE_PAGE_TITLE.fontSizeFp : undefined)
           .heightAdaptivePolicy(TextHeightAdaptivePolicy.LAYOUT_CONSTRAINT_FIRST)

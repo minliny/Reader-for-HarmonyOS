@@ -47,9 +47,12 @@ export function readerKeyboardViewport(metrics: ReaderWindowMetricsSnapshot, hos
   }
   let selected = lanes[0] ?? new ReaderRectVp(host.left, top, Math.max(0, host.width), 0);
   for (const lane of lanes) {
-    if (target === undefined) break;
-    const contains = target !== undefined && target.top >= lane.top && end(target) <= end(lane);
-    const selectedContains = target !== undefined && target.top >= selected.top && end(target) <= end(selected);
+    if (target === undefined) {
+      if (lane.height > selected.height) selected = lane;
+      continue;
+    }
+    const contains = target.top >= lane.top && end(target) <= end(lane);
+    const selectedContains = target.top >= selected.top && end(target) <= end(selected);
     if ((contains && !selectedContains) || (contains === selectedContains && lane.height > selected.height)) selected = lane;
   }
   return { rect: selected, known, occluded: selected.top > top || end(selected) < bottom };

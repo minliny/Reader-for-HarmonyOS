@@ -1,6 +1,6 @@
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale, readerPressSurface } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL } from '../foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL } from '../foundation/ReaderTypography';
 import { TOK_BORDER_W, TOK_SPACE_SM } from '../foundation/ReaderTokens';
 
 type ReaderFormRowKind = 'standard' | 'compact' | 'danger';
@@ -62,7 +62,7 @@ export struct ReaderFormRow {
           .borderRadius(14).scale(readerPressScale(this.pressed, this.reduceMotion))
           .opacity(readerPressOpacity(this.pressed, this.reduceMotion));
       }
-        .width('100%').constraintSize({ minHeight: this.secondaryText.length > 0 ? 58 : 52 }).padding(0)
+        .width('100%').constraintSize({ minHeight: this.kind === 'compact' ? 44 : (this.secondaryText.length > 0 ? 58 : 52) }).padding(0)
         .borderRadius(0).backgroundColor(Color.Transparent)
         .onTouch((event: TouchEvent): void => this.observePress(event))
         .enabled(this.canAct())
@@ -176,7 +176,7 @@ export struct ReaderFormRow {
           this.primaryLabel(true);
           Text(this.secondaryText).width('100%')
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number).halfLeading(true)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp)).halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
       } else {
@@ -191,7 +191,7 @@ export struct ReaderFormRow {
   private primaryLabel(withDetail: boolean) {
     Text(this.label).layoutWeight(withDetail ? undefined : 1).width(withDetail ? '100%' : undefined)
       .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-      .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number).halfLeading(true)
+      .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
       .fontColor(readerAppColor(this.kind === 'danger' ? 'TOK_DANGER' : 'TOK_INK', this.appThemeScheme))
       .maxLines(this.contentMinWidth > 0 && this.contentStacked ? undefined : 1)
       .textOverflow({ overflow: this.contentMinWidth > 0 && this.contentStacked ? TextOverflow.Clip : TextOverflow.Ellipsis });

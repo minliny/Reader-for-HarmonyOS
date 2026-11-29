@@ -157,6 +157,54 @@ function canUseImmersiveSurfaceMaterial(preferences: ReaderNavigationPreferences
     appScheme === systemScheme && (appScheme === 'day' || appScheme === 'night');
 }
 
+export type ReaderSurfaceContainerKind = 'customContainer' | 'nativeHost';
+export type ReaderSurfacePaintStrategy = 'native' | 'frostedFallback' | 'solidFallback';
+
+export interface ReaderSurfacePaintPolicy {
+  readonly role: ReaderSurfaceMaterialRole;
+  readonly containerKind: ReaderSurfaceContainerKind;
+  readonly apiCapable: boolean;
+  readonly containerSupportsSystemMaterial: boolean;
+  readonly strategy: ReaderSurfacePaintStrategy;
+  readonly style: ReaderImmersiveStyleName;
+  readonly interactive: boolean;
+  readonly performanceMode: boolean;
+  readonly allowsBlur: boolean;
+}
+
+/**
+ * Multi-dimensional material policy separating hardware/API capability,
+ * ArkUI container compatibility (API 26 custom Stack/Column limitation),
+ * surface role, render mode, and resolved paint strategy.
+ */
+export function resolveReaderSurfacePaintPolicy(
+  role: ReaderSurfaceMaterialRole,
+  containerKind: ReaderSurfaceContainerKind,
+  preferences: ReaderNavigationPreferences,
+  capabilities: ReaderHarmonyCapabilities,
+  appScheme: string,
+  systemScheme: string,
+): ReaderSurfacePaintPolicy {
+  const decision = resolveReaderSurfaceMaterial(role, preferences, capabilities, appScheme, systemScheme);
+  const containerSupportsSystemMaterial = containerKind === 'nativeHost';
+  const apiCapable = decision.native;
+  const strategy: ReaderSurfacePaintStrategy = apiCapable && containerSupportsSystemMaterial
+    ? 'native'
+    : (isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences)
+      ? 'frostedFallback' : 'solidFallback');
+  return {
+    role,
+    containerKind,
+    apiCapable,
+    containerSupportsSystemMaterial,
+    strategy,
+    style: decision.style,
+    interactive: decision.interactive,
+    performanceMode: decision.performanceMode,
+    allowsBlur: isReaderRealtimeBlurEnabled(preferences),
+  };
+}
+
 export function isReaderRealtimeBlurEnabled(preferences: ReaderNavigationPreferences): boolean {
   return preferences.renderMode === 'quality';
 }
@@ -177,4 +225,30 @@ export function resolveReaderModalScrimSpec(preferences: ReaderNavigationPrefere
     return { blurred: false, radiusVp: 0, scrimColor: standardScrimColor };
   return { blurred: true, radiusVp: READER_MODAL_BLUR_RADIUS_VP,
     scrimColor: scheme === 'night' ? '#6B000000' : '#3D151715' };
+}
+
+/**
+ * Single scrim color resolver shared by ReaderModalScrimModifier and modal callers.
+ * Respects explicit transparent scrims and callers that opt out of frosted blur
+ * (e.g. tablet anchored popovers and inline dropdown pickers).
+ */
+export function resolveReaderModalScrimColor(
+  preferences: ReaderNavigationPreferences,
+  scheme: string,
+  standardScrim: string,
+  isExplicitTransparent: boolean,
+  overlayUsesNativeMaterial: boolean = false,
+  allowBlur: boolean = true,
+  strongScrim: boolean = false,
+): string {
+  if (isExplicitTransparent || !allowBlur) {
+    return standardScrim;
+  }
+  if (!isReaderNativeChromeStyle(preferences) || !shouldBlurBackdrop(preferences, overlayUsesNativeMaterial)) {
+    return standardScrim;
+  }
+  if (strongScrim) {
+    return scheme === 'night' ? '#8F000000' : '#59151715';
+  }
+  return scheme === 'night' ? '#6B000000' : '#3D151715';
 }

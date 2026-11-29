@@ -22,6 +22,7 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
   private revision: number = 0;
   private editingContext: ((field: ReaderRectVp) => ReaderRectVp | undefined) | undefined = undefined;
   private traceCount: number = 0;
+  private transformRetryCount: number = 0;
   trace: ((event: string, detail: string) => void) | undefined = DEBUG ?
     (event: string, detail: string): void => {
       if (this.traceCount++ < 24) hilog.info(0xD004, 'ReaderEditingDiagnostic',
@@ -32,7 +33,7 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
     current: () => boolean, lineHeightVp: number | (() => number), nativeId: string = this.id,
     editingContext?: (field: ReaderRectVp) => ReaderRectVp | undefined): void {
     this.host?.blur(this);
-    this.revision += 1; this.focused = false; this.context = context; this.host = host;
+    this.revision += 1; this.focused = false; this.transformRetryCount = 0; this.context = context; this.host = host;
     this.controller = controller; this.enabled = current; this.nativeId = nativeId;
     this.editingContext = editingContext;
     this.lineHeightVp = lineHeightVp;
@@ -40,7 +41,7 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
   }
   unmount(nativeId?: string): void {
     if (nativeId !== undefined && nativeId !== this.nativeId) return;
-    this.host?.blur(this); this.revision += 1; this.focused = false;
+    this.host?.blur(this); this.revision += 1; this.focused = false; this.transformRetryCount = 0;
     this.context = undefined; this.controller = undefined; this.host = undefined;
   }
   nativeCurrent(id: string): boolean { return this.context !== undefined && id === this.nativeId; }
@@ -50,6 +51,7 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
   }
   edit(focused: boolean): void {
     this.focused = focused;
+    this.transformRetryCount = 0;
     this.trace?.('edit', JSON.stringify({ focused: focused, enabled: this.enabled(), host: this.host !== undefined,
       current: this.current() }));
     if (focused && this.enabled()) this.host?.focus(this);
@@ -83,7 +85,14 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
       const node = context.getFrameNodeById(this.nativeId);
       if (node === null) return undefined;
       const info = context.getComponentUtils().getRectangleById(this.nativeId);
-      if (info.scale.x !== 1 || info.scale.y !== 1 || info.rotate.angle !== 0) return undefined;
+      if (info.scale.x !== 1 || info.scale.y !== 1 || info.rotate.angle !== 0) {
+        if (this.transformRetryCount < 6) {
+          this.transformRetryCount += 1;
+          this.afterLayout((): void => this.changed());
+        }
+        return undefined;
+      }
+      this.transformRetryCount = 0;
       const position = node.getPositionToWindowWithTransform();
       const width = context.px2vp(info.size.width), height = context.px2vp(info.size.height);
       if (!(width > 0 && height > 0)) return undefined;

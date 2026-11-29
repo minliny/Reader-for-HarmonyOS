@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { MESSAGE_TITLE, MESSAGE_BODY, MESSAGE_INLINE_STATE_SPACING } from '../foundation/ReaderMessageStyle';
+import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderRecoveryAction } from './ReaderRecoveryAction';
 
@@ -65,7 +66,7 @@ export struct ReaderPageState {
         this.loadingProgress();
         Text(this.message.length > 0 ? this.message : this.title).layoutWeight(1)
           .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(this.mutedColor ?? readerAppColor('TOK_MUTED', this.appThemeScheme));
       }.width('100%').padding({ left: this.padded ? 20 : 0, right: this.padded ? 20 : 0,
         top: this.padded ? 24 : 0, bottom: this.padded ? 24 : 0 });
@@ -78,13 +79,13 @@ export struct ReaderPageState {
         if (this.title.length > 0) {
           Text(this.title, this.titleTextLayoutOptions).id(this.titleTextId).width('100%').textAlign(TextAlign.Center)
             .fontFamily(MESSAGE_TITLE.fontFamily).fontWeight(MESSAGE_TITLE.fontWeight)
-            .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(MESSAGE_TITLE.lineHeightFp as number)
+            .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_TITLE.lineHeightFp, MESSAGE_TITLE.fontSizeFp))
             .fontColor(this.inkColor ?? readerAppColor('TOK_INK', this.appThemeScheme));
         }
         if (this.message.length > 0) {
           Text(this.message, this.messageTextLayoutOptions).id(this.messageTextId).width('100%').textAlign(TextAlign.Center)
             .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(this.mutedColor ?? readerAppColor('TOK_MUTED', this.appThemeScheme))
             .margin({ top: this.variant === 'readingBookmark' && this.title.length > 0 ? 9 : 0 });
         }

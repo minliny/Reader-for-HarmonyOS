@@ -335,7 +335,7 @@ function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
   ReaderReadingTopBar({ variant: 'reading', barWidth: $$.owner.layout().topBarWidth, barHeight: $$.owner.layout().topBarHeight,
     bookTitle: $$.owner.facts().document.bookTitle, subtitle: $$.owner.topBarChapterTitle(),
     subtitleSource: $$.owner.topBarSourceLabel(), scheme: $$.owner.scheme(),
-    inputEnabled: $$.owner.facts().geometry.inputEnabled, blurEnabled: $$.owner.topBarBlurEnabled(),
+    inputEnabled: $$.owner.facts().geometry.inputEnabled,
     leading: (): void => { $$.owner.buildLeading(); },
     trailing: (): void => { $$.owner.buildTrailing(); },
   });

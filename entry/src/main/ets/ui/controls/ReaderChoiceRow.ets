@@ -1,5 +1,6 @@
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import {
+  readerLineHeightFp,
   ReaderTextStyle, TYPE_SELECT_DEFAULT_VALUE, TYPE_SELECT_OPTION, TYPE_SELECT_OPTION_SELECTED,
   TYPE_SELECT_SOURCE_GROUP_VALUE, TYPE_SELECT_VALUE_SELECTED,
   TYPE_SETTINGS_SELECT_PHONE_OPTION, TYPE_SETTINGS_SELECT_PHONE_OPTION_SELECTED,
@@ -209,7 +210,7 @@ class ReaderChoiceLabelModifier implements AttributeModifier<TextAttribute> {
     instance.fontWeight(text.fontWeight);
     instance.fontSize(text.fontSizeFp);
     if (text.lineHeightFp !== undefined || spec.showIcon !== 'never') {
-      instance.lineHeight(text.lineHeightFp ?? Math.round(text.fontSizeFp * 1.5));
+      instance.lineHeight(readerLineHeightFp(text.lineHeightFp, text.fontSizeFp));
     }
     if (spec.showIcon !== 'never') instance.halfLeading(true);
     if (spec.textAlignStart) instance.textAlign(TextAlign.Start);
@@ -285,7 +286,7 @@ export struct ReaderChoiceRow {
             indicatorColor: readerAppColor('TOK_DOWNLOAD_SURFACE', this.scheme) })
           .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
         Text(this.label).layoutWeight(1).fontFamily(TYPE_DOWNLOAD_BODY.fontFamily).fontWeight(TYPE_DOWNLOAD_BODY.fontWeight)
-          .fontSize(TYPE_DOWNLOAD_BODY.fontSizeFp).lineHeight(TYPE_DOWNLOAD_BODY.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_DOWNLOAD_BODY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BODY.lineHeightFp, TYPE_DOWNLOAD_BODY.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_DOWNLOAD_INK', this.scheme));
       }.width('100%');
     }.constraintSize({ minHeight: this.spec().height }).width('100%')

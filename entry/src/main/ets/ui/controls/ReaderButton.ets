@@ -96,8 +96,9 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     else if (spec.horizontalPadding > 0) instance.padding({ left: spec.horizontalPadding, right: spec.horizontalPadding });
     if (spec.hasBorder && (!this.primary || spec.primaryHasBorder)) instance.border({ width: TOK_BORDER_W, color: readerAppColor(this.primary ? spec.primaryBorder : spec.secondaryBorder, this.scheme) });
     const disabledOpacity = this.primary ? (spec.primaryDisabledOpacity ?? spec.disabledOpacity) : spec.disabledOpacity;
-    if (disabledOpacity < 1) instance.opacity(this.enabled ? 1 : disabledOpacity);
-    if (spec.busyOpacity < 1) instance.opacity(this.busy ? spec.busyOpacity : 1);
+    const effectiveOpacity = !this.enabled && disabledOpacity < 1 ? disabledOpacity :
+      (this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1);
+    if (effectiveOpacity < 1 || disabledOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
     if (spec.responseOffset !== undefined) instance.responseRegion({ x: 0, y: spec.responseOffset,
       width: '100%', height: readerScaledControlHeight(spec.responseHeight, lineHeight, this.fontScale) });
     if (spec.hasSurface) this.feedback().applyNormalAttribute(instance);
@@ -305,12 +306,13 @@ export struct ReaderButton {
     }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .layoutWeight(this.layout === 'equal' ? 1 : undefined)
       .width(this.layout === 'full' ? '100%' : this.matrixWidth())
-      .height(this.controlHeight > 0 ? this.controlHeight : undefined)
       .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET,
-        minHeight: this.controlHeight > 0 ? this.controlHeight : SEARCH_CONTROL_MIN_TARGET })
+        minHeight: this.controlHeight > 0
+          ? readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())
+          : SEARCH_CONTROL_MIN_TARGET })
       .responseRegion(this.controlHeight > 0 ? {
-        y: -Math.max(0, SEARCH_CONTROL_MIN_TARGET - this.controlHeight) / 2,
-        height: Math.max(SEARCH_CONTROL_MIN_TARGET, this.controlHeight),
+        y: -Math.max(0, SEARCH_CONTROL_MIN_TARGET - readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())) / 2,
+        height: Math.max(SEARCH_CONTROL_MIN_TARGET, readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())),
       } : {})
       .enabled(this.actionEnabled)
       .id(this.focusId)

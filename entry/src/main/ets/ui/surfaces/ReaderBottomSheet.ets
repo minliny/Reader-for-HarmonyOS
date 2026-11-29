@@ -1,4 +1,7 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimColor } from '../../app/HarmonyCapabilityPolicy';
+import { readerAppScrimmedStatusChrome } from '../../app/ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
@@ -9,7 +12,8 @@ import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../found
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
-import { readerFloatingHudShadow, readerSurfaceElevation, resolveSheetSpec, type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
+  type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
   readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
 
@@ -28,6 +32,7 @@ export struct ReaderBottomSheet {
   @Prop reduceMotion: boolean = false;
   @Prop nativeId: string = '';
   @Prop drainPendingClose: boolean = false;
+  @Prop scrollable: boolean = true;
   @BuilderParam content: () => void = this.emptyContent;
   onRequestClose: () => void = (): void => {};
   onOpening: () => void = (): void => {};
@@ -57,9 +62,23 @@ export struct ReaderBottomSheet {
     this.coverAppearance += 1;
     this.frameGeneration += 1;
     this.clearCloseTimeout();
+    this.releaseChromeClaim();
     if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
       publishReaderLayoutModal(this.layoutModalId, false, false, 0);
     }
+  }
+
+  private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
+
+  private claimChrome(): void {
+    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
+      readerAppColor(this.spec().hostMaskRole, this.scheme), false, this.frameMaterial().native, true, false);
+    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken(),
+      readerAppScrimmedStatusChrome(this.scheme, scrimColor));
+  }
+
+  private releaseChromeClaim(): void {
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken());
   }
 
   private onVisibilityChanged(): void {
@@ -108,7 +127,11 @@ export struct ReaderBottomSheet {
     return {
       modalTransition: ModalTransition.NONE,
       backgroundColor: Color.Transparent,
-      onWillAppear: (): void => { if (this.mounted) this.onOpening(); },
+      onWillAppear: (): void => {
+        if (!this.mounted) return;
+        this.claimChrome();
+        this.onOpening();
+      },
       onAppear: (): void => {
         if (!this.mounted) return;
         this.coverReady = true;
@@ -127,6 +150,7 @@ export struct ReaderBottomSheet {
       onDisappear: (): void => {
         const appearance = ++this.coverAppearance;
         this.clearCloseTimeout();
+        this.releaseChromeClaim();
         this.coverReady = false;
         this.frameVisible = false;
         this.frameGeneration += 1;
@@ -193,26 +217,29 @@ export struct ReaderBottomSheet {
   @Builder
   private frame(generation: number) {
     Column() {
-      if (this.specId === 'bookshelf-book-action') {
-        Scroll() { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
-          .constraintSize({ maxHeight: Math.max(0, this.frameViewport().height - this.frameBottomPadding()) });
-      } else {
-        this.content();
-      }
+      Column() {
+        if (this.scrollable) {
+          Scroll() { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+            .constraintSize({ maxHeight: Math.max(0, this.frameViewport().height - this.frameBottomPadding()) });
+        } else {
+          this.content();
+        }
+      }.width('100%')
+        .padding({ bottom: this.frameBottomPadding() })
+        .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
+        .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
+          readerAppColor(this.spec().hostBackgroundRole, this.scheme))
+        .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined)
+        .border(this.frameMaterial().frosted ?
+          { width: { top: this.spec().hostBorderWidth }, color: readerFrostedSheetBorder(this.scheme) } :
+          { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
+        .clip(true);
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
       .renderGroup(!(this.frameMaterial().native || this.frameMaterial().frosted) && (!this.opened || !this.visible))
       .constraintSize({ maxHeight: this.frameViewport().height })
-      .padding({ bottom: this.frameBottomPadding() })
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
-      .backgroundColor(this.frameMaterial().frosted ?
-        (this.scheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
-        readerAppColor(this.spec().hostBackgroundRole, this.scheme))
-      .backgroundEffect(undefined)
-      .border(this.frameMaterial().frosted ?
-        { width: { top: this.spec().hostBorderWidth }, color: this.scheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
-        { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
       .shadow(this.frameShadow())
-      .clip(true)
+      .clip(false)
       .hitTestBehavior(HitTestMode.Default).focusable(true).focusScopeId(this.transitionNativeId(), true, false)
       .onAppear((): void => {
         if (!this.mounted || generation !== this.frameGeneration) return;

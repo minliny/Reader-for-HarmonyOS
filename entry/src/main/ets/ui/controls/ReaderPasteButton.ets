@@ -25,7 +25,7 @@ export struct ReaderPasteButton {
   }
 
   private buttonHeight(): number {
-    return readerScaledControlHeight(32, 16, this.fontScale());
+    return readerScaledControlHeight(44, 16, this.fontScale());
   }
 
   build() {

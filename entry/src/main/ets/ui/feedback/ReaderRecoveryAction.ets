@@ -1,5 +1,6 @@
 import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { readerLineHeightFp } from '../foundation/ReaderTypography';
 
 /** Presentation only. Generation and admission remain owned by the caller. */
 @Component
@@ -22,15 +23,15 @@ export struct ReaderRecoveryAction {
     Stack({ alignContent: Alignment.Center }) {
       Text(this.label, this.textLayoutOptions)
         .fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight)
-        .fontSize(MESSAGE_ACTION.fontSizeFp).lineHeight(MESSAGE_ACTION.lineHeightFp as number)
+        .fontSize(MESSAGE_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
         .fontColor(readerAppColor(this.variant === 'notice' ? 'TOK_PRIMARY_DARK' : 'TOK_MESSAGE_SOFT_INK', this.appThemeScheme))
         .textAlign(TextAlign.Center)
         .decoration({ type: this.variant === 'notice' && !this.isBusy ? TextDecorationType.Underline : TextDecorationType.None })
         .opacity(this.isBusy && this.appForeground && !this.appReduceMotion ? 0 : 1);
-      if (this.isBusy) {
+      if (this.isBusy && this.appForeground && !this.appReduceMotion) {
         LoadingProgress().width(18).height(18)
           .color(readerAppColor(this.variant === 'notice' ? 'TOK_PRIMARY_DARK' : 'TOK_MESSAGE_SOFT_INK', this.appThemeScheme))
-          .enableLoading(this.appForeground && !this.appReduceMotion);
+          .enableLoading(true);
       }
     }.accessibilityLevel('no-hide-descendants');
     }

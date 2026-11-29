@@ -231,6 +231,18 @@ export function readerFrostedSheetMaterial(scheme: string): BackgroundEffectOpti
   };
 }
 
+export function readerFrostedSheetBorder(scheme: string): string {
+  return scheme === 'night' ? '#24FFFFFF' : '#1A1E2421';
+}
+
+export function readerFrostedTopBarBorder(scheme: string): string {
+  return scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF';
+}
+
+export function readerFrostedTopBarOutline(scheme: string): string {
+  return scheme === 'night' ? '#24FFFFFF' : '#161E2421';
+}
+
 export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'sheetGroup' | 'contentSheet';
 
 export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKind, scheme: string): string {

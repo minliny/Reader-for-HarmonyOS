@@ -2,6 +2,7 @@ import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import {
+  readerLineHeightFp,
   TYPE_APP_ROW_DETAIL,
   TYPE_APP_ROW_LABEL,
   TYPE_APP_SEGMENT_LABEL,
@@ -52,7 +53,7 @@ export struct ReaderVisualChoiceStrip {
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
           .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
           .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
-          .lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .halfLeading(true)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
@@ -62,7 +63,7 @@ export struct ReaderVisualChoiceStrip {
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
             .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
             .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-            .lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
             .maxLines(1);
@@ -73,7 +74,7 @@ export struct ReaderVisualChoiceStrip {
         Row({ space: 10 }) {
           ForEach(this.options, (option: ReaderVisualChoiceOption, index: number): void => {
             this.optionCard(option, index, identity);
-          }, (option: ReaderVisualChoiceOption): string => `${identity}:${option.id}:${option.id === this.selectedId ? 1 : 0}`);
+          }, (option: ReaderVisualChoiceOption): string => `${identity}:${option.id}`);
         }.width('100%');
       }, (identity: string): string => identity);
     }.width('100%').padding(TOK_SPACE_SM);
@@ -97,8 +98,9 @@ export struct ReaderVisualChoiceStrip {
               TYPE_APP_SEGMENT_LABEL_SELECTED.fontWeight : TYPE_APP_SEGMENT_LABEL.fontWeight)
             .fontSize(option.id === this.selectedId ?
               TYPE_APP_SEGMENT_LABEL_SELECTED.fontSizeFp : TYPE_APP_SEGMENT_LABEL.fontSizeFp)
-            .lineHeight((option.id === this.selectedId ?
-              TYPE_APP_SEGMENT_LABEL_SELECTED.lineHeightFp : TYPE_APP_SEGMENT_LABEL.lineHeightFp) as number)
+            .lineHeight(option.id === this.selectedId ?
+              readerLineHeightFp(TYPE_APP_SEGMENT_LABEL_SELECTED.lineHeightFp, TYPE_APP_SEGMENT_LABEL_SELECTED.fontSizeFp) :
+              readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor(option.id === this.selectedId ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.appThemeScheme))
             .maxLines(1)
