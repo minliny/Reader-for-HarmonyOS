@@ -1,0 +1,130 @@
+export interface ReaderOptionChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly controlId?: string;
+  readonly accessibilityLabel?: string;
+}
+
+export interface SegmentThumbMetrics {
+  readonly width: number;
+  readonly offsetX: number;
+  readonly visible: boolean;
+}
+
+export const OPTION_STACK_FONT_SCALE: number = 1.75;
+export const OPTION_ITEM_MIN_WIDTH_1X: number = 58;
+export const OPTION_ITEM_MAX_WIDTH_1X: number = 82;
+
+function normalizeScale(fontScale: number): number {
+  return Number.isFinite(fontScale) && fontScale > 0 ? Math.max(1, fontScale) : 1;
+}
+
+function normalizeUnits(maxUnits: number): number {
+  return Math.max(2, Number.isFinite(maxUnits) ? maxUnits : 2);
+}
+
+export function estimateOptionLabelUnits(label: string): number {
+  let units = 0;
+  for (let i = 0; i < label.length; i++) {
+    units += label.charCodeAt(i) <= 0x7f ? 0.55 : 1.0;
+  }
+  return Math.max(2, units);
+}
+
+export function maxOptionLabelUnits(choices: readonly ReaderOptionChoice[]): number {
+  let maxUnits = 2;
+  for (let i = 0; i < choices.length; i++) {
+    const units = estimateOptionLabelUnits(choices[i].label);
+    if (units > maxUnits) {
+      maxUnits = units;
+    }
+  }
+  return maxUnits;
+}
+
+export function optionItemMinWidth(maxUnits: number, fontScale: number): number {
+  const scale = normalizeScale(fontScale);
+  const units = normalizeUnits(maxUnits);
+  return Math.max(OPTION_ITEM_MIN_WIDTH_1X, Math.ceil(units * 12 * scale + 34));
+}
+
+export function optionItemMaxWidth(maxUnits: number, fontScale: number): number {
+  const scale = normalizeScale(fontScale);
+  const units = normalizeUnits(maxUnits);
+  return Math.max(OPTION_ITEM_MAX_WIDTH_1X, Math.ceil(units * 12 * scale + 58));
+}
+
+export function optionGroupMinRowWidth(
+  choices: readonly ReaderOptionChoice[],
+  fontScale: number,
+  isChip: boolean,
+): number {
+  const count = Math.max(1, choices.length);
+  const minItem = optionItemMinWidth(maxOptionLabelUnits(choices), fontScale);
+  const gapTotal = isChip ? Math.max(0, count - 1) * 6 : 6;
+  return count * minItem + gapTotal;
+}
+
+export function shouldStackOptionGroup(
+  fontScale: number,
+  availableWidth: number,
+  minRowWidth: number,
+): boolean {
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  if (scale >= OPTION_STACK_FONT_SCALE) {
+    return true;
+  }
+  if (Number.isFinite(availableWidth) && availableWidth > 0 && availableWidth < minRowWidth) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveCompactOptionGroupWidth(
+  choices: readonly ReaderOptionChoice[],
+  fontScale: number,
+  isChip: boolean,
+  maxTrackWidth?: number,
+): number {
+  if (choices.length <= 0) {
+    return 0;
+  }
+  const scale = normalizeScale(fontScale);
+  const maxUnits = maxOptionLabelUnits(choices);
+  const estimated = Math.ceil(maxUnits * 12 * scale + (isChip ? 24 : 22));
+  const minSlot = optionItemMinWidth(maxUnits, scale);
+  const maxSlot = Math.max(minSlot, Math.ceil((maxUnits >= 3 ? 88 : 74) * scale));
+  const slot = Math.max(minSlot, Math.min(maxSlot, estimated));
+  const gapTotal = isChip ? Math.max(0, choices.length - 1) * 6 : 6;
+  const total = slot * choices.length + gapTotal;
+  if (maxTrackWidth !== undefined && Number.isFinite(maxTrackWidth) && maxTrackWidth > 0) {
+    return Math.min(maxTrackWidth, total);
+  }
+  return total;
+}
+
+export function resolveSegmentThumbMetrics(
+  trackWidth: number,
+  inset: number,
+  optionCount: number,
+  selectedIndex: number,
+): SegmentThumbMetrics {
+  const safeInset = Number.isFinite(inset) && inset >= 0 ? inset : 0;
+  if (
+    !Number.isFinite(trackWidth) ||
+    trackWidth <= safeInset * 2 ||
+    !Number.isInteger(optionCount) ||
+    optionCount <= 0 ||
+    !Number.isInteger(selectedIndex) ||
+    selectedIndex < 0 ||
+    selectedIndex >= optionCount
+  ) {
+    return { width: 0, offsetX: 0, visible: false };
+  }
+  const slotWidth = (trackWidth - safeInset * 2) / optionCount;
+  return {
+    width: slotWidth,
+    offsetX: selectedIndex * slotWidth,
+    visible: slotWidth > 0,
+  };
+}

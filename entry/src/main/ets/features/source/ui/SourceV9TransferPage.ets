@@ -18,6 +18,8 @@ import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundati
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPasteButton } from '../../../ui/controls/ReaderPasteButton';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
+import { OPTION_STACK_FONT_SCALE, optionGroupMinRowWidth } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import type { ReaderRectVp, ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
@@ -595,9 +597,9 @@ export struct SourceV9TransferPage {
 
   @Builder
   private segments(choices: SourceV9SegmentChoice[], active: string, emit: (id: string) => void,
-    accessibilityLabel: string, idPrefix: string) {
+    accessibilityLabel: string, idPrefix: string, availableWidth: number = 0) {
     SourceV9SegmentedTrack({ choices: choices, selected: active, idPrefix, accessibilityLabel,
-      actionEnabled: this.editable(), onSelect: (id: string): void => { if (this.editable()) emit(id); } });
+      actionEnabled: this.editable(), availableWidth, onSelect: (id: string): void => { if (this.editable()) emit(id); } });
   }
 
   @Builder
@@ -773,15 +775,47 @@ export struct SourceV9TransferPage {
     }
   }
 
+  private checkSettingsContentWidth(): number {
+    const viewportW = this.paneWidth > 0 ? this.paneWidth : readerWindowMetrics().windowRect.width;
+    return this.geometry.content.frame.width > 0
+      ? this.geometry.content.frame.width
+      : Math.min(TRANSFER_MAX_WIDTH, Math.max(0, viewportW - TOK_SCREEN_INSET * 2));
+  }
+
+  private useTwoColCheckSettings(): boolean {
+    const viewportW = this.paneWidth > 0 ? this.paneWidth : readerWindowMetrics().windowRect.width;
+    const scale = this.fontScale();
+    if (!readerIsExpandedWidth(viewportW) || scale > 1.25 || scale >= OPTION_STACK_FONT_SCALE) {
+      return false;
+    }
+    const usableW = Math.max(0, this.checkSettingsContentWidth() - 14);
+    return usableW * 0.4 >= optionGroupMinRowWidth(CHECK_MODES, scale, false) &&
+      usableW * 0.6 >= optionGroupMinRowWidth(IMPORT_DEPTHS, scale, false);
+  }
+
   @Builder
   private checkSettings(subscription: boolean) {
-    if (!subscription) {
-      this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
-        '检测模式', 'reader-source-v9-import-mode');
+    if (!subscription && this.useTwoColCheckSettings()) {
+      Row({ space: 14 }) {
+        Column() {
+          this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
+            '检测模式', 'reader-source-v9-import-mode', Math.max(0, this.checkSettingsContentWidth() - 14) * 0.4);
+        }.layoutWeight(2);
+        Column() {
+          this.segments(IMPORT_DEPTHS, this.checkDepth,
+            (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
+            'reader-source-v9-import-depth', Math.max(0, this.checkSettingsContentWidth() - 14) * 0.6);
+        }.layoutWeight(3);
+      }.width('100%').alignItems(VerticalAlign.Center);
+    } else {
+      if (!subscription) {
+        this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
+          '检测模式', 'reader-source-v9-import-mode');
+      }
+      this.segments(subscription ? SUBSCRIPTION_DEPTHS : IMPORT_DEPTHS, this.checkDepth,
+        (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
+        subscription ? 'reader-source-v9-subscription-depth' : 'reader-source-v9-import-depth');
     }
-    this.segments(subscription ? SUBSCRIPTION_DEPTHS : IMPORT_DEPTHS, this.checkDepth,
-      (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
-      subscription ? 'reader-source-v9-subscription-depth' : 'reader-source-v9-import-depth');
     if (this.checkMode === 'search') {
       this.field('自定义测试词', this.checkKeyword, '默认使用书源自带测试词或“我的”',
         (value: string): void => { this.checkKeyword = value; });

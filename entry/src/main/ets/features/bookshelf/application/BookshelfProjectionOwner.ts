@@ -12,6 +12,7 @@ import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup, readableBoo
 export interface BookshelfProjectionSnapshot {
   generation: number;
   filter: BookshelfFilter;
+  booksFilter: BookshelfFilter;
   books: ShelfBook[];
   revision: string;
   matchedTotal: number;
@@ -47,12 +48,22 @@ export class BookshelfProjectionOwner {
   private deliveryFailed: boolean = false;
   private readonly localMetricsBackfill: BookshelfLocalMetricsBackfill;
   private value: BookshelfProjectionSnapshot = { generation: 0,
-    filter: { readingState: 'all', sourceKind: 'all' }, books: [], revision: '',
+    filter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    booksFilter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    books: [], revision: '',
     matchedTotal: 0, offset: 0, hasOnlineBooks: false, pageLoading: false,
     visualAdmitted: false, coreEmpty: false };
-  constructor(private readonly owner: ReaderRuntimeOwner, private readonly ownsRuntime: () => boolean,
-    private readonly gateway: (filter: BookshelfFilter) => BookshelfFlowGateway,
-    private readonly loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>) {
+  private readonly owner: ReaderRuntimeOwner;
+  private readonly ownsRuntime: () => boolean;
+  private readonly gateway: (filter: BookshelfFilter) => BookshelfFlowGateway;
+  private readonly loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>;
+  constructor(owner: ReaderRuntimeOwner, ownsRuntime: () => boolean,
+    gateway: (filter: BookshelfFilter) => BookshelfFlowGateway,
+    loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>) {
+    this.owner = owner;
+    this.ownsRuntime = ownsRuntime;
+    this.gateway = gateway;
+    this.loadSources = loadSources;
     this.localMetricsBackfill = new BookshelfLocalMetricsBackfill({
       requestMetrics: async (bookId: string, current: () => boolean): Promise<void> => {
         await this.owner.requestBook('local_book.content.metrics', { bookId },
@@ -149,8 +160,12 @@ export class BookshelfProjectionOwner {
     let facts = this.value.facts;
     if (facts?.fact === 'refreshFailed' || facts?.fact === 'partial') facts = projectOperationFacts({
       phase: state.kind === 'empty' ? 'empty' : 'succeeded', value: state, generation, canRetry: false });
-    this.value = { ...this.value, filter: { readingState: filter.readingState, sourceKind: filter.sourceKind,
-      contentKind: filter.contentKind ?? 'all' }, value: state,
+    const acceptedFilter: BookshelfFilter = {
+      readingState: filter.readingState,
+      sourceKind: filter.sourceKind,
+      contentKind: filter.contentKind ?? 'all',
+    };
+    this.value = { ...this.value, filter: acceptedFilter, booksFilter: acceptedFilter, value: state,
       books, facts, revision: state.shelf.projectionRevision ?? '', matchedTotal: state.shelf.total,
       offset: state.shelf.offset ?? 0, hasOnlineBooks: (state.shelf.unfilteredOnlineTotal ?? 0) > 0,
       continueReading: state.continueReading, coreEmpty: state.kind === 'empty', visualAdmitted: state.kind === 'populated' };

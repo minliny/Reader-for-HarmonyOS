@@ -684,9 +684,9 @@ export struct SourceV9GroupsPage {
     height: number = 32, size: number = 12, controlId: string = '') {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor(this.actionInk(tone))
-        .fontSize(size).minFontSize(10).maxFontSize(size).maxLines(1)
-        .heightAdaptivePolicy(TextHeightAdaptivePolicy.LAYOUT_CONSTRAINT_FIRST)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
+        .fontSize(size).lineHeight(`${Math.round(size * 1.35)}fp`).minFontScale(1).maxFontScale(this.fontScale()).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .accessibilityLevel('no');
     }.constraintSize({ minHeight: readerScaledControlHeight(height, 16, this.fontScale()) })
       .padding({ left: height < 30 ? 7 : 12, right: height < 30 ? 7 : 12, top: 2, bottom: 2 })
       .id(controlId).accessibilityText(label)

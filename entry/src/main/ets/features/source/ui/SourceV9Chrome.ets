@@ -1,6 +1,6 @@
 import { drawing } from '@kit.ArkGraphics2D';
+import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { ReaderRecessedSegmentRail, type ReaderRecessedSegmentOption } from '../../../ui/controls/ReaderRecessedSegmentRail';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -8,10 +8,7 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { sourceV9ReportFill, type SourceV9ReportTone } from '../presentation/SourceManagementV9';
 
-export interface SourceV9SegmentChoice {
-  id: string;
-  label: string;
-}
+export type SourceV9SegmentChoice = ReaderOptionChoice;
 
 @Component
 export struct SourceV9TypeSeal {
@@ -76,39 +73,24 @@ export struct SourceV9CircleCheck {
 
 @Component
 export struct SourceV9SegmentedTrack {
-  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
   @Prop choices: SourceV9SegmentChoice[] = [];
   @Prop selected: string = '';
   @Prop idPrefix: string = '';
   @Prop accessibilityLabel: string = '';
   @Prop actionEnabled: boolean = true;
+  @Prop availableWidth: number = 0;
   onSelect: (id: string) => void = (_id: string): void => {};
 
-  private trackHeight(): number {
-    const scale = readerReadableFontScale(this.windowRevision < 0 ? 1 : readerWindowMetrics().systemFontScale);
-    return readerScaledControlHeight(34, 16, scale);
-  }
-
-  private railOptions(): ReaderRecessedSegmentOption[] {
-    return this.choices.map((choice: SourceV9SegmentChoice): ReaderRecessedSegmentOption => ({
-      id: choice.id,
-      label: choice.label,
-      elementId: this.idPrefix.length > 0 ? this.idPrefix + '-' + choice.id : '',
-      accessibilityText: this.accessibilityLabel + ' · ' + choice.label,
-    }));
-  }
-
   build() {
-    ReaderRecessedSegmentRail({
-      options: this.railOptions(),
+    ReaderOptionGroup({
+      variant: 'groove',
+      radiusKind: 'rect',
+      choices: this.choices,
       selectedId: this.selected,
-      accessibilityGroupLabel: this.accessibilityLabel,
-      trackHeight: this.trackHeight(),
-      trackInset: 3,
-      pillShape: false,
-      activeColorRole: 'app.sourceUi.primary',
-      inactiveColorRole: 'app.sourceUi.muted',
+      idPrefix: this.idPrefix,
+      groupAccessibilityLabel: this.accessibilityLabel,
       actionEnabled: this.actionEnabled,
+      availableWidth: this.availableWidth,
       onSelect: this.onSelect,
     });
   }
@@ -183,9 +165,11 @@ export struct SourceV9AddAction {
       Row({ space: 3 }) {
         Image($r('app.media.source_add')).width(14).height(14).accessibilityLevel('no')
           .fillColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'app.sourceUi.primary', this.scheme));
-        Text(this.label).fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
+        Text(this.label).fontSize(12).lineHeight('16fp').minFontScale(1)
+          .maxFontScale(readerReadableFontScale(this.windowRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-          .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'app.sourceUi.primary', this.scheme));
+          .fontColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'app.sourceUi.primary', this.scheme))
+          .accessibilityLevel('no');
       }
     }.id(this.controlId).constraintSize({ minHeight: this.buttonHeight() }).padding({ left: 8, right: 8, top: 2, bottom: 2 })
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.selected ? 'app.sourceUi.primary' : 'app.sourceUi.selected',

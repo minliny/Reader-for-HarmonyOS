@@ -86,34 +86,48 @@ export struct ReaderSegmentedControl {
           .opacity(this.appThemeScheme === 'night' ? 1 : 0.85)
           .accessibilityLevel('no')
           .hitTestBehavior(HitTestMode.None);
+        // Solid groove base kept separate from linearGradient so ArkUI preserves backgroundColor.
+        Row()
+          .width('100%')
+          .height(this.trackHeight)
+          .borderRadius(this.spec().radius)
+          .backgroundColor(readerAppColor(this.spec().surface, this.appThemeScheme))
+          .accessibilityLevel('no')
+          .hitTestBehavior(HitTestMode.None);
+        Row()
+          .width('100%')
+          .height(this.trackHeight)
+          .clip(true)
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [
+              [readerAppColor(this.appThemeScheme === 'night' ? 'app.segment.border' : 'app.chrome.raisedShadowAmbient', this.appThemeScheme), 0.0],
+              [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.42],
+            ],
+          })
+          .border({ width: this.spec().borderWidth, color: readerAppColor(this.spec().border, this.appThemeScheme) })
+          .borderRadius(this.spec().radius)
+          .accessibilityLevel('no')
+          .hitTestBehavior(HitTestMode.None);
         Row() {
           if (this.themeFontPolicyReady && this.themeInputIsValid()) {
             this.nativeThemeOptions(identity);
           } else {
             Text(`${this.options[this.selectedIndex] ?? ''}（暂不可用）`)
               .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight)
-              .fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp).fontColor(readerAppColor(this.spec().inactiveText, this.appThemeScheme))
+              .fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp)
+              .lineHeight(`${TYPE_APP_SEGMENT_LABEL.lineHeightFp ?? 16}fp`)
+              .fontColor(readerAppColor(this.spec().inactiveText, this.appThemeScheme))
               .constraintSize({ minHeight: 44 }).layoutWeight(1).textAlign(TextAlign.Center)
               .accessibilityText(`${this.accessibilityLabel} ${this.options[this.selectedIndex] ?? ''}，暂不可用`);
           }
         }
         .width('100%')
         .padding(this.spec().padding)
-        .clip(true)
-        .backgroundColor(readerAppColor(this.spec().surface, this.appThemeScheme))
-        .linearGradient({
-          direction: GradientDirection.Bottom,
-          colors: [
-            [readerAppColor(this.appThemeScheme === 'night' ? 'app.segment.border' : 'app.chrome.raisedShadowAmbient', this.appThemeScheme), 0.0],
-            [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.36],
-          ],
-        })
-        .border({ width: this.spec().borderWidth, color: readerAppColor(this.spec().border, this.appThemeScheme) })
-        .borderRadius(this.spec().radius)
         .onAreaChange((_oldArea: Area, area: Area): void => {
           const measured = Number(area.height);
           if (Number.isFinite(measured) && measured > 0 && Math.abs(measured - this.trackHeight) > 0.5) {
-            this.trackHeight = measured;
+            this.trackHeight = Math.max(36, measured);
           }
         })
         .alignItems(VerticalAlign.Center);
@@ -196,7 +210,7 @@ export struct ReaderSegmentedControl {
   private themeTextModifier(id: string): TextModifier {
     const style = this.isSelected(id) ? TYPE_APP_SEGMENT_LABEL_SELECTED : TYPE_APP_SEGMENT_LABEL;
     return new TextModifier().fontFamily(style.fontFamily)
-        .fontSize(style.fontSizeFp).fontWeight(style.fontWeight)
+        .fontSize(style.fontSizeFp).lineHeight(`${style.lineHeightFp ?? 16}fp`).fontWeight(style.fontWeight)
         .minFontScale(0).maxFontScale(this.themeMaxFontScale)
         .maxLines(Math.max(1, this.optionLabel(id).length)).textOverflow({ overflow: TextOverflow.Clip })
         .width('100%').constraintSize({ minHeight: 30 }).padding(0).textAlign(TextAlign.Center)

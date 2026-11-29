@@ -1,5 +1,5 @@
 import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
-import { TYPE_SHELF_SELECTION_ACTION, TYPE_SHELF_SELECTION_AUTHOR, TYPE_SHELF_SELECTION_AUTHOR_WIDE, TYPE_SHELF_SELECTION_HEADING, TYPE_SHELF_SELECTION_REMOVE, TYPE_SHELF_SELECTION_TITLE, TYPE_SHELF_SELECTION_TITLE_WIDE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_INHERITED_BODY, TYPE_SHELF_SELECTION_ACTION, TYPE_SHELF_SELECTION_AUTHOR, TYPE_SHELF_SELECTION_AUTHOR_WIDE, TYPE_SHELF_SELECTION_HEADING, TYPE_SHELF_SELECTION_REMOVE, TYPE_SHELF_SELECTION_TITLE, TYPE_SHELF_SELECTION_TITLE_WIDE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
@@ -13,6 +13,7 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
+import { bookshelfActiveFilterSummary, hasActiveBookshelfFilters } from '../presentation/BookshelfFilterModel';
 import type { ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -141,13 +142,34 @@ export struct BookshelfMultiSelectPage {
     if (this.visibleBooks().length === 0) {
       Column() {
         ReaderPageState({ loading: !this.ready,
-          title: this.ready ? '没有可批量管理的书籍' : '正在加载书架' });
+          title: this.ready ? '没有可批量管理的书籍' : '正在加载书架',
+          message: this.ready && hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter)
+            ? `当前仅显示筛选结果：${bookshelfActiveFilterSummary(this.contentFilter, this.sourceFilter)}`
+            : '' });
       }.width(this.geometry.content.frame.width).height('100%')
         .margin({ left: this.geometry.content.frame.left })
         .padding({ top: this.geometry.content.startInset, bottom: this.geometry.content.endInset })
         .justifyContent(FlexAlign.Center);
     } else {
     List({ space: GRID_ROW_GAP }) {
+      if (hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter)) {
+        ListItem() {
+          Row() {
+            Text(`当前仅显示筛选结果：${bookshelfActiveFilterSummary(this.contentFilter, this.sourceFilter)}`)
+              .width('100%')
+              .fontFamily(TYPE_APP_INHERITED_BODY.fontFamily)
+              .fontWeight(TYPE_APP_INHERITED_BODY.fontWeight)
+              .fontSize(TYPE_APP_INHERITED_BODY.fontSizeFp)
+              .lineHeight('18fp')
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
+          }
+          .width(this.gridWidth())
+          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .borderRadius(12)
+          .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) });
+        }
+      }
         Repeat(this.bookRows())
           .each((repeatItem: RepeatItem<ShelfBook[]>) => {
           ListItem() {
