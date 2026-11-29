@@ -11,6 +11,8 @@ import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment
 import { readerPresentedHeaderBottom, type ReaderStandardPageVariant } from '../../ui/layout/ReaderPageShell';
 import { ReaderFrameStyle, readerFrameStyle } from '../../ui/layout/ReaderFrameStyle';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
 export type MainTabHeaderKind = 'standard' | 'home' | 'floating' | 'mangaDirectory' | 'selection' | 'search' | 'rss' | 'directoryTools' | 'download' | 'reader';
 
@@ -26,6 +28,8 @@ export struct MainTabShell {
   @StorageProp('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWideNavigationRail') private wideNavigationRail: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop activeTab: string = 'bookshelf';
   @Prop standardScroll: boolean = false;
   @Prop standardPageVariant: ReaderStandardPageVariant = 'settingsHome';
@@ -101,7 +105,11 @@ export struct MainTabShell {
       this.headerKind === 'download' ? readerAppColor('TOK_DOWNLOAD_PAPER', this.appThemeScheme) : pageBackground;
     const transparent = this.headerKind === 'floating' || this.headerKind === 'mangaDirectory' ||
       this.headerKind === 'reader';
-    return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: solidHeader,
+    const nativeEdgeTop = this.activeTab === 'bookshelf' && !this.headerVisible &&
+      isReaderNativeChromeStyle(this.navigationPreferences);
+    return readerFrameStyle({ backgroundColor: pageBackground,
+      safeArea: nativeEdgeTop ? 'systemVertical' : 'none',
+      headerBackground: solidHeader,
       headerTransparent: transparent, footerBackground: pageBackground });
   }
 

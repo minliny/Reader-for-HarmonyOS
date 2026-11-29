@@ -5,13 +5,13 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W, TOK_RADIUS_PILL, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
-import { readerSurfaceElevation, READER_GLASS_BLUR_VP } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
   from '../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 
 export interface ReaderBottomTabItem {
   key: string;
@@ -76,15 +76,12 @@ export struct ReaderBottomTabBar {
         .width(this.surfaceWidth)
         .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
         .padding(TOK_SPACE_XS + (this.material().native ? TOK_BORDER_W : 0))
-        .backgroundEffect(this.material().frosted ?
-          { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.header.veilSurfaceScrolled', this.scheme) } : undefined)
-        .backgroundColor(this.material().frosted ?
-          Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.scheme))
-        .border(this.material().native ? { width: 0, color: Color.Transparent } :
-          { width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
         .borderRadius(this.materialRadius())
-        .shadow(this.material().native ? undefined : readerSurfaceElevation('raised', this.scheme))
-        .attributeModifier(new ReaderImmersiveMaterialModifier(this.material()))
+        .backgroundColor(this.material().frosted ? Color.Transparent :
+          readerAppColor('app.navigation.floatingSurface', this.scheme))
+        .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
+        .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
+        .shadow(this.material().frosted ? READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
         .clip(false)
         .hitTestBehavior(HitTestMode.Default)
         .onTouch((): void => {})
@@ -105,7 +102,9 @@ export struct ReaderBottomTabBar {
       Row()
         .width(this.pillWidth()).height(readerMainTabItemHeight(this.fontScale, false))
         .translate({ x: this.paintedTab * (this.pillWidth() + this.itemGap) })
-        .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+        .backgroundColor(this.material().frosted ?
+          (this.scheme === 'night' ? '#387BB094' : '#261F3D31') :
+          readerAppColor('TOK_PRIMARY_DARK', this.scheme))
         .borderRadius(readerMainTabItemHeight(this.fontScale, false) / 2)
         .opacity(this.pillOpacity)
         .hitTestBehavior(HitTestMode.None)
@@ -178,7 +177,8 @@ export struct ReaderBottomTabBar {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
-          .fontColor(readerAppColor(this.current === tab.key ? 'TOK_ON_PRIMARY' : 'TOK_MUTED', this.scheme))
+          .fontColor(readerAppColor(this.current === tab.key ?
+            (this.material().frosted ? 'TOK_GREEN' : 'TOK_ON_PRIMARY') : 'TOK_MUTED', this.scheme))
           .accessibilityLevel('no');
       }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center);
     }

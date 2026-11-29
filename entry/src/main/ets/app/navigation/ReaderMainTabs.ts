@@ -33,3 +33,13 @@ export function readerMainTabIconResource(key: string, active: boolean, scheme: 
   return active ? (night ? 'bookshelf_settings_active_theme_night' : 'bookshelf_settings_active') :
     (night ? 'bookshelf_settings_outline_theme_night' : 'bookshelf_settings_outline');
 }
+
+export function readerNativeMainTabIconResource(key: string, active: boolean, scheme: string): string {
+  const night = scheme === 'night';
+  const suffix = active ? (night ? 'native_active_theme_night' : 'native_active') :
+    (night ? 'native_outline_theme_night' : 'native_outline');
+  if (key === 'bookshelf') return `bookshelf_library_${suffix}`;
+  if (key === 'discover') return `bookshelf_compass_${suffix}`;
+  if (key === 'rss') return `bookshelf_rss_${suffix}`;
+  return `bookshelf_settings_${suffix}`;
+}

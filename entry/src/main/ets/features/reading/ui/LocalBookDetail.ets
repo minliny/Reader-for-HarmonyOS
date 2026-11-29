@@ -44,7 +44,7 @@ import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareRe
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { bookIntroText } from '../../../app/library/BookIntroText';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences, type ReaderSurfaceMaterialDecision, type ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import {
   ReaderInsetsVp, ReaderRectVp, readerVisualSafeLeft,
@@ -599,10 +599,16 @@ export struct LocalBookDetail {
     if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
   }
 
+  private nativeHeaderTopSafeInset(): number {
+    return this.book.contentKind !== 'manga' && isReaderNativeChromeStyle(this.navigationAppearance) ?
+      readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics()) : 0;
+  }
+
   @Builder
   private detailHeader() {
     PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
-      scrolled: this.headerScrolled, centered: true, backFocusId: this.detailBackFocusKey(),
+      scrolled: this.headerScrolled, topSafeInset: this.nativeHeaderTopSafeInset(),
+      centered: true, backFocusId: this.detailBackFocusKey(),
       trailing: (): void => { this.detailMoreTrigger(); },
       onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } });
   }

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   adoptReaderNavigationAppearance,
   isReaderNativeChromeStyle,
@@ -25,6 +28,7 @@ const api26Port: HarmonyCapabilityPort = {
 const nativePreferences: ReaderNavigationPreferences = { override: 'systemNative', renderMode: 'quality' };
 const api26Capabilities = probeHarmonyCapabilities(api26Port);
 const roleSpecs = [
+  ['navigationBar', 'thin', false],
   ['chromeBar', 'regular', false],
   ['floatingDock', 'regular', false],
   ['sessionCapsule', 'ultraThin', true],
@@ -56,14 +60,12 @@ test('API 23 and rejected API 26 checks never call the immersive material probe'
   assert.equal(calls, 0);
 });
 
-test('six surface roles use the requested thickness and light interaction in day and night, while navigationBar stays frosted glass', () => {
+test('seven surface roles use the requested thickness and light interaction in day and night', () => {
   for (const scheme of ['day', 'night']) {
     for (const [role, style, interactive] of roleSpecs) {
       assert.deepEqual(resolveReaderSurfaceMaterial(role, nativePreferences, api26Capabilities, scheme, scheme),
         { native: true, frosted: false, style, interactive, performanceMode: false }, `${role} in ${scheme}`);
     }
-    assert.deepEqual(resolveReaderSurfaceMaterial('navigationBar', nativePreferences, api26Capabilities, scheme, scheme),
-      { native: false, frosted: true, style: 'regular', interactive: false, performanceMode: false }, `navigationBar in ${scheme}`);
   }
 });
 
@@ -84,8 +86,6 @@ test('each failed gate falls back from native to frosted glass in native quality
       assert.equal(decision.frosted, true, role);
       assert.equal(decision.performanceMode, false, role);
     }
-    assert.deepEqual(resolveReaderSurfaceMaterial('navigationBar', preferences, capabilities, app, system),
-      { native: false, frosted: true, style: 'regular', interactive: false, performanceMode: false });
   }
   assert.equal(adoptReaderNavigationAppearance('immersive', 'unified', true), 'unified');
   assert.equal(adoptReaderNavigationAppearance('unified', 'immersive', true), 'unified');
@@ -95,6 +95,7 @@ test('ArkUI can paint the Reader navigation renderer without HDS immersive suppo
   const capabilities = probeHarmonyCapabilities({ ...api26Port, navigation: () => false });
   assert.equal(resolveReaderNavigationAppearance(nativePreferences, capabilities, 'day', 'day'), 'unified');
   assert.equal(resolveReaderSurfaceMaterial('chromeBar', nativePreferences, capabilities, 'day', 'day').native, true);
+  assert.equal(resolveReaderSurfaceMaterial('navigationBar', nativePreferences, capabilities, 'day', 'day').native, true);
 });
 
 test('appearance and render mode form a 3-tier matrix across API 26 and non-API 26 hardware', () => {
@@ -115,8 +116,6 @@ test('appearance and render mode form a 3-tier matrix across API 26 and non-API 
         const fallbackMaterial = resolveReaderSurfaceMaterial(role, preferences, api24Capabilities, 'day', 'day');
         assert.deepEqual(fallbackMaterial, { native: false, frosted: frostedFallback, style, interactive, performanceMode: !quality }, `${role} api24`);
       }
-      assert.deepEqual(resolveReaderSurfaceMaterial('navigationBar', preferences, api26Capabilities, 'day', 'day'),
-        { native: false, frosted: frostedFallback, style: 'regular', interactive: false, performanceMode: !quality });
     }
   }
 });
@@ -132,4 +131,165 @@ test('the modal scrim uses 15vp with day and night tint and clears blur for nati
     assert.deepEqual(resolveReaderModalScrimSpec(performance, scheme, standardScrimColor), solidScrim);
     assert.deepEqual(resolveReaderModalScrimSpec(performance, scheme, standardScrimColor, true), solidScrim);
   }
+});
+
+function collectEtsFiles(directory: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(directory)) {
+    const fullPath = join(directory, entry);
+    if (statSync(fullPath).isDirectory()) collectEtsFiles(fullPath, out);
+    else if (entry.endsWith('.ets')) out.push(fullPath);
+  }
+  return out;
+}
+
+function findMatchingParen(source: string, openParenIndex: number): number {
+  let depth = 0;
+  for (let i = openParenIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractChainedCallsAfter(source: string, closeParenIndex: number): string[] {
+  const calls: string[] = [];
+  let cursor = closeParenIndex + 1;
+  while (cursor < source.length) {
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+    if (source[cursor] !== '.') break;
+    cursor += 1;
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+    const match = /^([A-Za-z0-9_]+)\s*\(/.exec(source.slice(cursor));
+    if (match === null) break;
+    calls.push(match[1]);
+    const callOpenParen = cursor + match[0].length - 1;
+    const callCloseParen = findMatchingParen(source, callOpenParen);
+    if (callCloseParen < 0) break;
+    cursor = callCloseParen + 1;
+  }
+  return calls;
+}
+
+test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and renderGroup guards stay clean', () => {
+  const hostRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const etsRoot = join(hostRoot, 'entry/src/main/ets');
+  const mediaRoot = join(hostRoot, 'entry/src/main/resources/base/media');
+
+  const violations: string[] = [];
+  for (const filePath of collectEtsFiles(etsRoot)) {
+    const source = readFileSync(filePath, 'utf8');
+    let searchFrom = 0;
+    while (true) {
+      const idx = source.indexOf('.backgroundEffect(', searchFrom);
+      if (idx < 0) break;
+      const openParen = idx + '.backgroundEffect'.length;
+      const closeParen = findMatchingParen(source, openParen);
+      assert.ok(closeParen > openParen, `Unclosed .backgroundEffect( in ${filePath}`);
+      const arg = source.slice(openParen + 1, closeParen).trim();
+      if (arg !== 'undefined') {
+        const following = extractChainedCallsAfter(source, closeParen);
+        if (following.includes('backgroundColor')) {
+          violations.push(`${filePath}:${source.slice(0, idx).split('\n').length}`);
+        }
+      }
+      searchFrom = closeParen + 1;
+    }
+  }
+  assert.deepEqual(violations, [], `backgroundColor must precede non-undefined backgroundEffect: ${violations.join(', ')}`);
+
+  const navBarSource = readFileSync(join(etsRoot, 'app/navigation/ReaderSystemNavigationBar.ets'), 'utf8');
+  assert.equal(navBarSource.includes('.iconStyle('), false, 'HdsTabs stroke SVGs must not use .iconStyle(');
+  assert.match(navBarSource, /BottomTabBarStyle\.of\(/);
+  assert.match(navBarSource, /\.tabBar\(/);
+
+  const surfaceSpecs = readFileSync(join(etsRoot, 'ui/surfaces/ReaderSurfaceSpecs.ets'), 'utf8');
+  assert.match(surfaceSpecs, /export function readerFrostedInnerSurfaceColor\(/);
+  for (const forbidden of [
+    "'#33FBF8F2'", "'#3BFBF8F2'", "'#471F2320'", "'#521F2320'", "'#4DECE5D8'", "'#591B1F1C'",
+    "'#24FFFDF9'", "'#2EFFFDF9'", "'#33FFFDF9'", "'#38F8F4EC'",
+  ]) {
+    assert.equal(surfaceSpecs.includes(forbidden), false, `ReaderSurfaceSpecs.ets must not use dull low-alpha tint ${forbidden}`);
+  }
+
+  for (const rel of [
+    'ui/surfaces/ReaderPanelFrame.ets',
+    'features/settings/ui/SettingsSelectOverlay.ets',
+    'features/reading/ui/ReaderControlModuleNavigation.ets',
+    'features/reading/ui/ReaderControlQuickHome.ets',
+  ]) {
+    const content = readFileSync(join(etsRoot, rel), 'utf8');
+    assert.match(content, /readerFrostedInnerSurfaceColor/, `${rel} must wire readerFrostedInnerSurfaceColor`);
+  }
+
+  const surfaceMaterial = readFileSync(join(etsRoot, 'ui/surfaces/ReaderSurfaceMaterial.ets'), 'utf8');
+  assert.equal(surfaceMaterial.includes('typeof AppStorage'), false, 'ReaderSurfaceMaterial.ets must not use typeof AppStorage');
+
+  assert.equal(navBarSource.includes('ReaderNativeTabBarItem'), false, 'HdsTabs must not wrap tab items in a custom @Component');
+  assert.match(navBarSource, /ForEach\(\[`\$\{this\.scheme\}:\$\{this\.appearance\}`\]/);
+
+  const routeStack = readFileSync(join(etsRoot, 'app/navigation/ReaderRouteStackSurface.ets'), 'utf8');
+  assert.match(routeStack, /\.expandSafeArea\(/);
+
+  const fixedHeader = readFileSync(join(etsRoot, 'ui/layout/ReaderFixedHeaderHost.ets'), 'utf8');
+  assert.match(fixedHeader, /\.padding\(\s*\{\s*top:\s*this\.style\.topSafeInset\s*\}\s*\)/);
+  assert.match(fixedHeader, /\.expandSafeArea\(/);
+  const searchHeader = readFileSync(join(etsRoot, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
+  assert.match(searchHeader, /nativeTopSafeInset/);
+  assert.match(searchHeader, /\.expandSafeArea\(/);
+  const backBar = readFileSync(join(etsRoot, 'ui/chrome/PageBackBar.ets'), 'utf8');
+  assert.match(backBar, /topSafeInset/);
+  assert.match(backBar, /\.expandSafeArea\(/);
+
+  const tabRoots = ['library', 'compass', 'rss', 'settings'];
+  const outlineVariants = ['outline', 'outline_theme_night'];
+  const pngVariants = ['native_outline', 'native_outline_theme_night', 'native_active', 'native_active_theme_night'];
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const tab of tabRoots) {
+    for (const variant of outlineVariants) {
+      const svgName = `bookshelf_${tab}_${variant}.svg`;
+      const svg = readFileSync(join(mediaRoot, svgName), 'utf8');
+      assert.equal(svg.includes('<clipPath'), false, `${svgName} must not contain <clipPath`);
+      assert.equal(svg.includes('fill="white"'), false, `${svgName} must not contain fill="white"`);
+    }
+    for (const variant of ['native_active', 'native_active_theme_night']) {
+      assert.equal(existsSync(join(mediaRoot, `bookshelf_${tab}_${variant}.svg`)), false,
+        `duplicate SVG bookshelf_${tab}_${variant}.svg must not coexist with PNG`);
+    }
+    for (const variant of pngVariants) {
+      const pngName = `bookshelf_${tab}_${variant}.png`;
+      const bytes = readFileSync(join(mediaRoot, pngName));
+      assert.equal(bytes.subarray(0, 8).equals(pngHeader), true, `${pngName} must be a valid PNG`);
+    }
+  }
+
+  const bottomSheet = readFileSync(join(etsRoot, 'ui/surfaces/ReaderBottomSheet.ets'), 'utf8');
+  assert.match(bottomSheet, /\.renderGroup\([^;]*frosted/);
+  const controlPanel = readFileSync(join(etsRoot, 'features/reading/ui/ReaderControlPanel.ets'), 'utf8');
+  assert.match(controlPanel, /\.renderGroup\([^;]*frosted/);
+  const controlTopBar = readFileSync(join(etsRoot, 'features/reading/ui/ReaderControlTopBar.ets'), 'utf8');
+  assert.match(controlTopBar, /\.renderGroup\([^;]*frosted/);
+
+  for (const rel of [
+    'features/reading/ui/ReaderControlPanel.ets',
+    'ui/surfaces/ReaderBottomSheet.ets',
+    'ui/surfaces/ReaderBoundedSurface.ets',
+    'ui/surfaces/ReaderPanelFrame.ets',
+    'features/settings/ui/SettingsSelectOverlay.ets',
+    'ui/controls/ReaderSelectPanel.ets',
+    'ui/chrome/ReaderReadingTopBar.ets',
+    'ui/patterns/ReaderBottomTabBar.ets',
+    'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
+  ]) {
+    const content = readFileSync(join(etsRoot, rel), 'utf8');
+    assert.match(content, /READER_NO_SHADOW/, `${rel} must suppress drop shadow on frosted surfaces via READER_NO_SHADOW`);
+  }
+
+  assert.match(surfaceSpecs, /export function readerFloatingHudShadow\([\s\S]*fill:\s*false/);
+  assert.match(controlPanel, /readerFloatingHudShadow/);
+  const readingTopBar = readFileSync(join(etsRoot, 'ui/chrome/ReaderReadingTopBar.ets'), 'utf8');
+  assert.match(readingTopBar, /readerFloatingHudShadow/);
 });

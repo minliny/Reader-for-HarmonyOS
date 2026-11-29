@@ -66,6 +66,8 @@ import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation
 import { readerMainNavigationMode } from '../features/shell/MainNavigationSpec';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry
 @Component
@@ -87,6 +89,8 @@ struct Index {
   });
 
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @StorageProp('readerReduceMotion') @Watch('onReaderParentMotionPolicyChanged') private appReduceMotion: boolean = false;
 
   @StorageProp('readerWindowMetricsRevision') @Watch('onReaderParentWindowChanged') readerWindowMetricsRevision: number = 0;
@@ -462,6 +466,12 @@ struct Index {
 
   private appRouteSafeTop(route: ReaderRoute): number {
     if (route === 'detail' || route === 'directory') return 0;
+    if (isReaderNativeChromeStyle(this.navigationPreferences) && (
+      route === 'bookshelf' || route === 'downloads' || (route === 'settings' && !this.expandedLayout()) ||
+      route === 'bookshelfSettings' || route === 'bookshelfManagement' ||
+      route === 'sync' || route === 'rulesManagement' || route === 'sourceTools')) {
+      return 0;
+    }
     return this.appContentTopInset();
   }
 

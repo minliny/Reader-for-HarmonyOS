@@ -8,8 +8,11 @@ export class ReaderHeaderFrameStyle {
   readonly clip: boolean;
   readonly backgroundColor: string;
   readonly blurRadius: number;
+  readonly blurSaturation: number;
+  readonly blurBrightness: number;
   readonly blurColor: string;
   readonly bottomDividerColor: string;
+  readonly topSafeInset: number;
 
   constructor(
     transparent: boolean,
@@ -17,13 +20,19 @@ export class ReaderHeaderFrameStyle {
     blurRadius: number = 0,
     blurColor: string = '',
     bottomDividerColor: string = '',
+    blurSaturation: number = 1,
+    blurBrightness: number = 1,
+    topSafeInset: number = 0,
   ) {
     this.transparent = transparent;
     this.clip = !transparent;
     this.backgroundColor = transparent ? '#00000000' : backgroundColor;
     this.blurRadius = transparent ? 0 : blurRadius;
+    this.blurSaturation = transparent ? 1 : blurSaturation;
+    this.blurBrightness = transparent ? 1 : blurBrightness;
     this.blurColor = transparent ? '' : blurColor;
     this.bottomDividerColor = transparent ? '' : bottomDividerColor;
+    this.topSafeInset = Math.max(0, topSafeInset);
   }
 }
 
@@ -66,8 +75,11 @@ export interface ReaderFrameStyleOptions {
   headerBackground: string;
   headerTransparent?: boolean;
   headerBlurRadius?: number;
+  headerBlurSaturation?: number;
+  headerBlurBrightness?: number;
   headerBlurColor?: string;
   headerBottomDividerColor?: string;
+  headerTopSafeInset?: number;
   footerBackground: string;
   footerSolid?: boolean;
 }
@@ -81,6 +93,9 @@ export function readerFrameStyle(options: ReaderFrameStyleOptions): ReaderFrameS
       options.headerBlurRadius ?? 0,
       options.headerBlurColor ?? '',
       options.headerBottomDividerColor ?? '',
+      options.headerBlurSaturation ?? 1,
+      options.headerBlurBrightness ?? 1,
+      options.headerTopSafeInset ?? 0,
     ),
     new ReaderFooterFrameStyle(options.footerSolid === true, options.footerBackground));
 }

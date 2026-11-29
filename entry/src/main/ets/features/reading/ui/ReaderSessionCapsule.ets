@@ -10,7 +10,7 @@ import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { applyReaderImmersiveMaterial, defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_GLASS_BLUR_VP } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
 const TTS_CAPSULE_MIN_WIDTH = 94;
@@ -115,10 +115,8 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     }
     applyReaderImmersiveMaterial(instance, undefined);
     if (this.material?.frosted === true) {
-      instance.backgroundEffect({
-        radius: READER_GLASS_BLUR_VP,
-        color: readerAppColor('app.header.veilSurfaceScrolled', this.scheme),
-      }).backgroundColor(Color.Transparent).borderRadius(READER_SESSION_CAPSULE_RADIUS);
+      instance.backgroundColor(Color.Transparent).backgroundEffect(readerFrostedBarMaterial(this.scheme))
+        .borderRadius(READER_SESSION_CAPSULE_RADIUS);
     } else {
       const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
       instance.backgroundEffect(undefined);

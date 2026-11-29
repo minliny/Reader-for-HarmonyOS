@@ -12,6 +12,7 @@ import { ReaderPageScrollHost } from './ReaderPageScrollHost';
 import { ReaderScrollLayout, readerScrollLayout } from './ReaderScrollLayout';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
+import { readerStableContentSafeTop } from '../foundation/ReaderWindowMetrics';
 import { ReaderEditingVisibility } from './ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
 import {
@@ -95,6 +96,17 @@ export struct ReaderStandardPage {
     return this.floatingHeader && !this.nativeChrome();
   }
 
+  private edgeToEdgeNativeTop(): boolean {
+    return this.nativeChrome() && !this.embeddedWide &&
+      this.variant !== 'rssManagement' && this.variant !== 'rssEditor' &&
+      this.variant !== 'rssFeed' && this.variant !== 'rssDetail' &&
+      this.variant !== 'sourceManagement';
+  }
+
+  private headerTopSafeInset(): number {
+    return this.edgeToEdgeNativeTop() ? readerStableContentSafeTop(readerWindowMetrics()) : 0;
+  }
+
   private onLayoutInputsChanged(): void {
     if (!this.mounted) return;
     const metrics = readerWindowMetrics();
@@ -102,7 +114,7 @@ export struct ReaderStandardPage {
     const originX = this.embeddedWide ? this.viewportOriginX : undefined;
     const headerInputs = JSON.stringify([width, metrics.systemFontScale, metrics.densityPixels, metrics.ready,
       readerPageSafeLeft(metrics, originX, true), readerPageSafeRight(metrics, originX, this.viewportWidth, true),
-      this.variant, this.effectiveFloatingHeader()]);
+      this.variant, this.effectiveFloatingHeader(), this.headerTopSafeInset()]);
     const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
       this.initialFooterHeight, readerStandardPageFooterBottom(this.variant, metrics)]);
     if (headerInputs !== this.headerInputs) {
@@ -124,7 +136,7 @@ export struct ReaderStandardPage {
 
   private headerHeight(): number {
     return this.measurements.readForGeneration('standard:header', this.measurementKey,
-      this.effectiveFloatingHeader() ? APP_FLOATING_HEADER_BAR_HEIGHT : APP_HEADER_BAR_HEIGHT);
+      (this.effectiveFloatingHeader() ? APP_FLOATING_HEADER_BAR_HEIGHT : APP_HEADER_BAR_HEIGHT) + this.headerTopSafeInset());
   }
 
   private footerHeight(): number {
@@ -155,20 +167,28 @@ export struct ReaderStandardPage {
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
     if (this.nativeChrome()) {
+      const topSafeInset = this.headerTopSafeInset();
+      const safeArea = this.edgeToEdgeNativeTop() ? 'systemVertical' : 'none';
       if (!this.headerScrolled) {
         return readerFrameStyle({ backgroundColor: pageBackground,
+          safeArea,
           headerTransparent: true,
           headerBackground: pageBackground,
+          headerTopSafeInset: topSafeInset,
           footerBackground: pageBackground });
       }
       const blur = isReaderRealtimeBlurEnabled(this.navigationPreferences);
       const veil = readerNativeScrolledHeaderMaterial(this.appThemeScheme);
       return readerFrameStyle({ backgroundColor: pageBackground,
+        safeArea,
         headerTransparent: false,
         headerBackground: readerNativeScrolledHeaderSolid(this.appThemeScheme),
         headerBlurRadius: blur ? veil.radius : 0,
+        headerBlurSaturation: blur ? (veil.saturation ?? 1) : 1,
+        headerBlurBrightness: blur ? (veil.brightness ?? 1) : 1,
         headerBlurColor: blur ? `${veil.color}` : '',
         headerBottomDividerColor: readerNativeScrolledHeaderDivider(this.appThemeScheme),
+        headerTopSafeInset: topSafeInset,
         footerBackground: pageBackground });
     }
     return readerFrameStyle({ backgroundColor: pageBackground,

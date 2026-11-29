@@ -4,6 +4,8 @@ import { readerPressOpacity, readerPressScale, readerPressSurface } from '../../
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { triggerReaderTouchHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
@@ -47,6 +49,7 @@ interface ReaderQuickHomeGeometry {
   readonly scheme: () => string;
   readonly reducedMotion: () => boolean;
   readonly fontScale: () => number;
+  readonly frosted: () => boolean;
 }
 
 interface ReaderQuickHomeReading {
@@ -563,7 +566,8 @@ export function ReaderControlQuickHomeActions($$: ReaderQuickHomeBuilderInput) {
   .width('100%')
   .height($$.quick.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT))
   .padding({ left: 9, right: 9 })
-  .attributeModifier(new ReaderPanelFrame('reader-card', $$.quick.host.geometry.scheme()));
+  .attributeModifier(new ReaderPanelFrame('reader-card', $$.quick.host.geometry.scheme(), false, undefined, undefined,
+    $$.quick.host.geometry.frosted()));
 }
 
 @Builder
@@ -586,9 +590,15 @@ function ReaderControlQuickHomeAction($$: ReaderQuickActionBuilderInput) {
         .maxLines($$.quick.host.geometry.profile() === undefined ? 1 : undefined)
         .margin({ top: 5.78 });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants')
-      .backgroundColor(readerPressSurface(readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()), $$.quick.host.geometry.scheme(),
+      .backgroundColor(readerPressSurface($$.quick.host.geometry.frosted() ?
+        readerFrostedInnerSurfaceColor('elevated', $$.quick.host.geometry.scheme()) :
+        readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()), $$.quick.host.geometry.scheme(),
         $$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()))
-      .borderRadius(8).scale(readerPressScale($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()))
+      .border({ width: 0, color: Color.Transparent })
+      .borderRadius($$.quick.host.geometry.frosted() ? 10 : 8)
+      .shadow($$.quick.host.geometry.frosted() ?
+        readerFloatingPlateShadow($$.quick.host.geometry.scheme()) : READER_NO_SHADOW)
+      .scale(readerPressScale($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()))
       .opacity(readerPressOpacity($$.quick.host.input.pressed() === $$.action, $$.quick.host.geometry.reducedMotion()));
   }
   .layoutWeight(1)
@@ -596,7 +606,7 @@ function ReaderControlQuickHomeAction($$: ReaderQuickActionBuilderInput) {
   .height(55.438 + $$.quick.homeMetric('actionLabelHeight', 13) - 13)
   .padding(0)
   .backgroundColor(Color.Transparent)
-  .borderRadius(8)
+  .borderRadius($$.quick.host.geometry.frosted() ? 10 : 8)
   .enabled($$.quick.progressInputEnabled(true))
   .accessibilityLevel($$.quick.host.input.menuVisible() || $$.quick.host.input.temporaryLayer() === 'moreMenu' ? 'no-hide-descendants' : 'auto')
   .accessibilityText($$.label)
@@ -734,8 +744,16 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
       }
       .width($$.quick.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE)
       .height($$.quick.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE)
-      .backgroundColor($$.quick.host.reading.brightness().automatic ? readerAppColor('TOK_READ_ACTIVE_SOFT', $$.quick.host.geometry.scheme()) : readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()))
-      .border({ width: TOK_BORDER_W, color: $$.quick.host.reading.brightness().automatic ? readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) : readerAppColor('TOK_LINE_STRONG', $$.quick.host.geometry.scheme()) })
+      .backgroundColor($$.quick.host.reading.brightness().automatic ?
+        readerAppColor('TOK_READ_ACTIVE_SOFT', $$.quick.host.geometry.scheme()) :
+        $$.quick.host.geometry.frosted() ?
+          readerFrostedInnerSurfaceColor('elevated', $$.quick.host.geometry.scheme()) :
+          readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()))
+      .border($$.quick.host.reading.brightness().automatic ?
+        { width: TOK_BORDER_W, color: readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) } :
+        $$.quick.host.geometry.frosted() ?
+          { width: 0, color: Color.Transparent } :
+          { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', $$.quick.host.geometry.scheme()) })
       .borderRadius(Math.min(
         $$.quick.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
         $$.quick.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
@@ -757,8 +775,12 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
   .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
   .height($$.quick.brightnessContentHeight())
   .alignItems(HorizontalAlign.Center)
-  .backgroundColor(readerAppColor('TOK_SURFACE_PANEL', $$.quick.host.geometry.scheme()))
-  .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', $$.quick.host.geometry.scheme()) })
+  .backgroundColor($$.quick.host.geometry.frosted() ?
+    readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()) :
+    readerAppColor('TOK_SURFACE_PANEL', $$.quick.host.geometry.scheme()))
+  .border($$.quick.host.geometry.frosted() ?
+    { width: 0, color: Color.Transparent } :
+    { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', $$.quick.host.geometry.scheme()) })
   .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
   .clip($$.quick.brightnessRequiresChildClip());
 }

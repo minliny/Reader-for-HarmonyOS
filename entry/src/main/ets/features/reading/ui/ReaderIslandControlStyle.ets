@@ -1,8 +1,15 @@
 import { drawing } from '@kit.ArkGraphics2D';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerIslandControlPaint, type ReaderIslandControlTone } from '../../../ui/foundation/ReaderIslandControlPaint';
+import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerIslandPlaybackLayout, READER_ISLAND_TARGET_VP, READER_ISLAND_TRANSPORT_ICON_VP,
   READER_ISLAND_TRANSPORT_LABEL_GAP, READER_ISLAND_ACTION_INSET, type ReaderIslandPlaybackLayout
 } from './ReaderIslandPlaybackLayout';
@@ -31,10 +38,17 @@ export class ReaderIslandControlFrame implements AttributeModifier<CommonAttribu
   private readonly feedback: ReaderPressFeedback;
 
   constructor(scheme: string, available: boolean = true, tone: ReaderIslandControlTone = 'normal',
-    radius: number = ISLAND_CONTROL_RADIUS_VP, actionReady: boolean = available, pressed: boolean = false) {
+    radius: number = ISLAND_CONTROL_RADIUS_VP, actionReady: boolean = available, pressed: boolean = false,
+    frosted: boolean = isReaderFrostedInnerSurfaceActive()) {
     const paint = readerIslandControlPaint(available, tone);
     this.border = readerAppColor(paint.border, scheme);
-    this.feedback = new ReaderPressFeedback(readerAppColor(paint.surface, scheme), scheme, radius,
+    let surface = readerAppColor(paint.surface, scheme);
+    if (frosted) {
+      if (!available) surface = readerFrostedInnerSurfaceColor('soft', scheme);
+      else if (tone === 'marked') surface = readerFrostedInnerSurfaceColor('emphasis', scheme);
+      else if (tone !== 'selected') surface = readerFrostedInnerSurfaceColor('elevated', scheme);
+    }
+    this.feedback = new ReaderPressFeedback(surface, scheme, radius,
       radius, actionReady, pressed);
   }
 
@@ -73,8 +87,14 @@ export struct ReaderIslandAction {
   @Prop @Watch('resetIslandPress') actionReady: boolean = true;
   @Prop visualAvailable: boolean = true;
   @StorageProp('readerReduceMotion') private reduceIslandMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @State private islandPointer: number = -1;
   onAction: () => void = (): void => {};
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   aboutToDisappear(): void { this.resetIslandPress(); }
 
@@ -102,7 +122,7 @@ export struct ReaderIslandAction {
       .opacity(readerPressOpacity(this.islandPointer >= 0, this.reduceIslandMotion))
       .animation(readerPressAnimation(this.reduceIslandMotion))
       .attributeModifier(new ReaderIslandControlFrame(this.scheme, this.visualAvailable, this.tone,
-        ISLAND_PAINT_VP / 2, this.actionReady, this.islandPointer >= 0))
+        ISLAND_PAINT_VP / 2, this.actionReady, this.islandPointer >= 0, this.isFrostedInner()))
       .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }
     .id(this.nativeId)

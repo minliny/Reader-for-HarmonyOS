@@ -10,8 +10,8 @@ import {
   TYPE_SETTINGS_SELECT_PHONE_CANCEL,
   TYPE_SETTINGS_SELECT_TITLE,
 } from '../../../ui/foundation/ReaderTypography';
-import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, READER_HEAVY_GLASS_BLUR_VP, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
+import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { readerReadableFontScale, readerScaledBarHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -112,6 +112,8 @@ export struct SettingsSelectOverlay {
             .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
               this.expandedLayout ? Color.Transparent : readerAppColor('app.scrim.select', this.appThemeScheme),
               this.panelMaterial('modalSheet').native, !this.expandedLayout))
+            .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+              [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
             .hitTestBehavior(HitTestMode.Default)
             .accessibilityLevel('no')
             .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.sheet.scrim', this.reduceMotion)))
@@ -144,15 +146,19 @@ export struct SettingsSelectOverlay {
           }
         }.width('100%')
           .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-phone:${this.field}` : '')
-          .backgroundEffect(this.panelMaterial('modalSheet').frosted ?
-            { radius: READER_HEAVY_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
-          .backgroundColor(this.panelMaterial('modalSheet').native || this.panelMaterial('modalSheet').frosted ?
-            Color.Transparent : readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
+          .backgroundColor(this.panelMaterial('modalSheet').native ? Color.Transparent :
+            this.panelMaterial('modalSheet').frosted ?
+              (this.appThemeScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+              readerAppColor('app.bookshelf.sheetSurface', this.appThemeScheme))
+          .backgroundEffect(undefined)
           .border(this.panelMaterial('modalSheet').native ? { width: 0, color: Color.Transparent } :
-            { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
+            this.panelMaterial('modalSheet').frosted ?
+              { width: { top: 1 }, color: this.appThemeScheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
+              { width: { top: 1 }, color: readerAppColor('app.border.modalHighlight', this.appThemeScheme) })
           .borderRadius(PHONE_SHEET_CORNERS)
           .clip(true)
-          .shadow(this.panelMaterial('modalSheet').native ? undefined : readerSurfaceElevation('sheet', this.appThemeScheme))
+          .shadow(this.panelMaterial('modalSheet').native || this.panelMaterial('modalSheet').frosted ?
+            READER_NO_SHADOW : readerSurfaceElevation('sheet', this.appThemeScheme))
           .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('modalSheet'),
             readerNativeSurfaceOutline(this.appThemeScheme, PHONE_SHEET_CORNERS, 'top')))
           .transition(this.panelTransition(true), (entering: boolean): void => this.finishMotion(entering, identity));
@@ -216,7 +222,9 @@ export struct SettingsSelectOverlay {
         .height(this.phoneCancelHeight())
         .padding(0)
         .border({ width: 1, color: readerAppColor('app.border.control', this.appThemeScheme) })
-        .attributeModifier(new ReaderPressFeedback(readerAppColor('app.surface.menuSolid', this.appThemeScheme),
+        .attributeModifier(new ReaderPressFeedback(this.panelMaterial('modalSheet').frosted ?
+          readerFrostedInnerSurfaceColor('sheetGroup', this.appThemeScheme) :
+          readerAppColor('app.surface.menuSolid', this.appThemeScheme),
           this.appThemeScheme, PHONE_RADIUS, PHONE_RADIUS, this.ownsOpening(identity)))
         .accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityText('取消')
         .onClick((): void => this.dismiss(identity));
@@ -239,7 +247,9 @@ export struct SettingsSelectOverlay {
       }, (option: string): string => `settings-phone-option-${this.field}-${option}`);
     }.width('100%')
       .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? 'reader-settings-select-options' : '')
-      .backgroundColor(readerAppColor('app.surface.menuSolid', this.appThemeScheme))
+      .backgroundColor(this.panelMaterial('modalSheet').frosted ?
+        readerFrostedInnerSurfaceColor('sheetGroup', this.appThemeScheme) :
+        readerAppColor('app.surface.menuSolid', this.appThemeScheme))
       .border({ width: 1, color: readerAppColor('app.border.control', this.appThemeScheme) })
       .borderRadius(PHONE_RADIUS).clip(true);
   }
@@ -268,15 +278,16 @@ export struct SettingsSelectOverlay {
     }
     .width(this.tabletFrame().width).height(this.tabletFrame().height).scrollBar(BarState.Auto)
     .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-tablet:${this.field}` : '')
-    .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
-      { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
     .backgroundColor(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
       readerAppColor(this.tabletSpec().surfaceBackgroundRole, this.appThemeScheme))
+    .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
+      readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
     .border(this.panelMaterial('popoverMenu').native ? { width: 0, color: Color.Transparent } :
       { width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
     .borderRadius(this.tabletSpec().borderRadius)
     .clip(true)
-    .shadow(this.panelMaterial('popoverMenu').native ? undefined : readerSurfaceElevation('popover', this.appThemeScheme))
+    .shadow(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ?
+      READER_NO_SHADOW : readerSurfaceElevation('popover', this.appThemeScheme))
     .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('popoverMenu'),
       readerNativeSurfaceOutline(this.appThemeScheme, this.tabletSpec().borderRadius)))
     .position({

@@ -16,6 +16,12 @@ import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
 import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
 import { ReaderControlSettingsOptionModifier } from './ReaderControlSettingsOptionModifier';
@@ -39,6 +45,12 @@ const SETTINGS_TIMEOUT_OPTIONS: string[] = ['system', 'oneMinute', 'fiveMinutes'
 @Component
 export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   @Prop fixedIsland: boolean = false;
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
@@ -387,24 +399,24 @@ export struct ReaderControlSettingsContent {
           if (this.widePageLayoutAvailable) {
             this.widePageLayoutRow();
           }
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 5 }) {
           this.islandHeading('状态栏与显示');
           this.islandToggle('隐藏状态栏', 'hideStatusBar');
           this.islandToggle('隐藏底部导航栏', 'hideNavigationBar');
           this.islandToggle('拓展到刘海（灵动岛）', 'extendIntoCutout');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 5 }) {
           this.islandHeading('正文排版');
           this.islandToggle('文字两端对齐', 'justifyText');
           this.islandToggle('底部对齐', 'alignPageBottom');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 5 }) {
           this.islandHeading('阅读操作');
           this.islandToggle('音量键翻页', 'volumeKeysTurnPage');
           this.islandToggle('息屏终止朗读', 'stopTtsOnScreenOff');
           this.islandToggle('长按选择文本', 'longPressSelectText');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
       }.width('100%').padding({ bottom: 10 });
     }.id('reader-control-module-settings').width(this.availableWidth).height(this.availableHeight)
       .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true).enabled(this.currentInputEnabled());
@@ -528,7 +540,7 @@ export struct ReaderControlSettingsContent {
         }, (option: string): string => `reader-control-settings-${group}-${option}`);
       }
       .width(this.bar(row).width).height(this.bar(row).height)
-      .attributeModifier(new ReaderPanelFrame('reader-soft-control', this.appThemeScheme))
+      .attributeModifier(new ReaderPanelFrame('reader-soft-control', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()))
       .clip(true).position({ x: 0, y: 0 });
     }
     .width(this.bar(row).width).height(this.bar(row).height)

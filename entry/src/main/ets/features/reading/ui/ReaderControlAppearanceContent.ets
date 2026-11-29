@@ -1,6 +1,13 @@
 import type { ReaderControlFontOrderPresentation } from './ReaderControlPresentationCoordinator';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readReaderControlNativeActor, type MotionActor } from './ReaderControlVerificationMotion';
 import { ReaderAppearancePixelProbe } from '../../../app/diagnostics/ReaderAppearancePixelProbe';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
@@ -167,6 +174,12 @@ export struct ReaderControlAppearanceContent {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') @Watch('publishMinimumMeasurer') private minimumMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   @Prop fixedIsland: boolean = false;
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
@@ -817,7 +830,7 @@ export struct ReaderControlAppearanceContent {
             this.islandDefaultTheme(true);
             this.islandDefaultTheme(false);
           }.width('100%');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 5 }) {
           Text('字体').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
             .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
@@ -826,7 +839,7 @@ export struct ReaderControlAppearanceContent {
               this.islandFont(font);
             }, (font: ReaderAppearanceFontSlot): string => font);
           }.width('100%').height(this.islandFontGridHeight());
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 4 }) {
           Text('排版').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
             .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
@@ -843,7 +856,7 @@ export struct ReaderControlAppearanceContent {
               if (this.currentInputEnabled()) this.onAlignmentRequest(this.displaySnapshot().alignment);
             },
           });
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
         Column({ space: 4 }) {
           Text('翻页方式').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
             .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
@@ -856,7 +869,7 @@ export struct ReaderControlAppearanceContent {
             this.islandTurn('scroll');
             this.islandTurn('none');
           }.width('100%');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme));
+        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
       }.id('reader-control-font-grid').width('100%').padding({ bottom: 10 });
     }.id('reader-control-module-appearance').width(this.availableWidth).height(this.availableHeight)
       .enabled(this.currentInputEnabled()).enableScrollInteraction(this.draggedFontId === '')
@@ -882,7 +895,7 @@ export struct ReaderControlAppearanceContent {
       }.width('100%').padding(3).accessibilityLevel('no-hide-descendants');
     }.id(`reader-control-theme-${theme}`).layoutWeight(1).constraintSize({ minHeight: 48 }).padding(0).opacity(1)
       .attributeModifier(new ReaderIslandControlFrame(this.appThemeScheme, this.currentInputEnabled(),
-        this.displaySnapshot().activeTheme === theme ? 'marked' : 'normal'))
+        this.displaySnapshot().activeTheme === theme ? 'marked' : 'normal', 8, this.currentInputEnabled(), false, this.isFrostedInner()))
       .enabled(this.currentInputEnabled())
       .accessibilityText(`切换到${this.themeLabel(theme)}主题`).accessibilitySelected(this.displaySnapshot().activeTheme === theme)
       .onClick((): void => { if (this.currentInputEnabled()) this.onThemeChange(theme); });
@@ -1034,7 +1047,9 @@ export struct ReaderControlAppearanceContent {
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center).maxLines(1)
         .position({ x: 5, y: 39 });
     }.width(this.frame().themeShells[index].width).height(this.frame().themeShells[index].height).borderRadius(8)
-      .backgroundColor(this.displaySnapshot().activeTheme === theme ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor(this.displaySnapshot().activeTheme === theme ? 'emphasis' : 'soft', this.appThemeScheme) :
+        (this.displaySnapshot().activeTheme === theme ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme)))
       .border({ width: this.displaySnapshot().activeTheme === theme ? TOK_BORDER_W : 0,
         color: readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) })
       .position(this.actorPosition(this.frame().themeShells[index]))
@@ -1214,7 +1229,9 @@ export struct ReaderControlAppearanceContent {
       // A PathShape on the painted node overrides its rounded background in RS,
       // making the borderless selected font appear as a square-cornered block.
       Row().width(this.fontActor(font).width).height(this.fontActor(font).height)
-        .backgroundColor(this.activeFont(font) ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('app.surface.menuSolid', this.appThemeScheme))
+        .backgroundColor(this.activeFont(font) ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) :
+          this.isFrostedInner() ? readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+          readerAppColor('app.surface.menuSolid', this.appThemeScheme))
         .border({ width: this.activeFont(font) ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme),
           style: font === 'import' ? BorderStyle.Dashed : BorderStyle.Solid })
         .borderRadius(12).clip(false).hitTestBehavior(HitTestMode.None);
@@ -1261,7 +1278,9 @@ export struct ReaderControlAppearanceContent {
         .position({ x: 4, y: 10 });
       Row().width(Math.max(0, this.frame().sectionWidth - 4))
         .height(this.selectRowHeight() * 2 + this.stepperRowHeight() * 4 + 2)
-        .backgroundColor(readerAppColor('app.appearance.layoutSurface', this.appThemeScheme)).border({ width: 1, color: readerAppColor('app.appearance.layoutBorder', this.appThemeScheme) })
+        .backgroundColor(this.isFrostedInner() ?
+          readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+          readerAppColor('app.appearance.layoutSurface', this.appThemeScheme)).border({ width: 1, color: readerAppColor('app.appearance.layoutBorder', this.appThemeScheme) })
         .borderRadius(12).position({ x: 2, y: this.layoutRowTop(0) - 1 }).hitTestBehavior(HitTestMode.None);
       this.selectField('indent', (): number => this.layoutRowTop(0));
       this.selectField('language', (): number => this.layoutRowTop(1));
@@ -1398,7 +1417,9 @@ export struct ReaderControlAppearanceContent {
         .position({ x: 13, y: this.minimumProfile()?.stepperStacked ? 12 : this.stepperControlTop(12) });
       Row().width((this.minimumProfile()?.stepperValueWidth ?? 44) + (this.minimumProfile()?.stepButtonTextWidth ?? 26) * 2 + 2)
         .height(Math.max(27, (this.minimumProfile()?.stepperValueHeight ?? 25) + 2,
-          (this.minimumProfile()?.stepButtonTextHeight ?? 25) + 2)).backgroundColor(readerAppColor('app.appearance.selectSurface', this.appThemeScheme))
+          (this.minimumProfile()?.stepButtonTextHeight ?? 25) + 2)).backgroundColor(this.isFrostedInner() ?
+          readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+          readerAppColor('app.appearance.selectSurface', this.appThemeScheme))
         .border({ width: 1, color: readerAppColor('app.appearance.selectBorder', this.appThemeScheme) }).borderRadius(8)
         .position({ x: Math.max(0, this.stepperValueX() - (this.minimumProfile()?.stepButtonTextWidth ?? 26) - 1),
           y: this.stepperControlTop(7) }).hitTestBehavior(HitTestMode.None);

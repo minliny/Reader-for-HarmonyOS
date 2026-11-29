@@ -7,9 +7,9 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 
 export type ReaderReadingTopBarVariant = 'reading' | 'directory' | 'manga';
 
@@ -139,12 +139,19 @@ export struct ReaderReadingTopBar {
     }.width(this.barWidth).height(this.resolvedHeight())
       .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
         Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
-      .backgroundEffect(this.materialDecision().frosted ? readerHeaderVeilMaterial(true, this.scheme) : undefined)
+      .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
       .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
-        { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+        this.materialDecision().frosted ?
+          { width: 1, color: this.scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF' } :
+          { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+      .outline(this.materialDecision().frosted ?
+        { width: 1, color: this.scheme === 'night' ? '#24FFFFFF' : '#161E2421', radius: this.resolvedHeight() / 2 } :
+        undefined)
       .borderRadius(this.resolvedHeight() / 2)
       .clip(false)
-      .shadow(this.materialDecision().native ? undefined : readerSurfaceElevation('raised', this.scheme))
+      .shadow(this.materialDecision().native ?
+        READER_NO_SHADOW : this.materialDecision().frosted ?
+          readerFloatingHudShadow(this.scheme, 'top') : readerSurfaceElevation('raised', this.scheme))
       .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()))
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

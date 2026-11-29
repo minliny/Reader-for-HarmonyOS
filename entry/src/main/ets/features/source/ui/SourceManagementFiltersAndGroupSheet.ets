@@ -25,8 +25,8 @@ import { type BookSource } from '../application/SourceGateway';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics } from '../../../pages/ReaderSourceTextMetrics';
-import { readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
@@ -724,14 +724,17 @@ export function SourceManagementMoreMenu($$: SourceManagementFiltersOwnerSlot) {
           onAction: (id: string): void => $$.owner.chooseMoreAction(id) });
       }.width('100%').padding({ top: 6, bottom: 6 })
         .borderRadius(resolvePopupSpec('source-v9-more-menu').borderRadius).clip(true)
-        .backgroundEffect(undefined)
-        .backgroundColor($$.owner.moreMenuMaterial().native ? Color.Transparent : readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()))
+        .backgroundColor($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
+          Color.Transparent : readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()))
+        .backgroundEffect($$.owner.moreMenuMaterial().frosted ?
+          readerFrostedPanelMaterial($$.owner.host.presentation.appThemeScheme(), READER_GLASS_BLUR_VP) : undefined)
         .border($$.owner.moreMenuMaterial().native ? { width: 0, color: Color.Transparent } :
           { width: 1, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) })
-        .shadow($$.owner.moreMenuMaterial().native ? undefined : readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
+        .shadow($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
+          READER_NO_SHADOW : readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
         .attributeModifier(new ReaderImmersiveMaterialModifier($$.owner.moreMenuMaterial(),
           readerNativeSurfaceOutline($$.owner.host.presentation.appThemeScheme(), resolvePopupSpec('source-v9-more-menu').borderRadius)));
-      if (!$$.owner.moreMenuMaterial().native) {
+      if (!$$.owner.moreMenuMaterial().native && !$$.owner.moreMenuMaterial().frosted) {
         Row().width(12).height(12).rotate({ angle: 45 })
           .backgroundColor(readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()))
           .border({ width: { top: 1, left: 1 }, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) })

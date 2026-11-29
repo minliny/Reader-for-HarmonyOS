@@ -16,16 +16,16 @@ class ReaderSurfaceElevationSpec {
 // The material relationship owns the lift. Fixed position does not imply
 // elevation; cover and reader-body lighting retain their own theme roles.
 const FLAT_ELEVATION = new ReaderSurfaceElevationSpec(0, 0, 'app.surface.transparent');
-const CHROME_SHADOW_RADIUS_VP = 11;
-const CHROME_SHADOW_OFFSET_VP = 3;
+const CHROME_SHADOW_RADIUS_VP = 8;
+const CHROME_SHADOW_OFFSET_VP = 2;
 const FLOATING_ELEVATION = new ReaderSurfaceElevationSpec(CHROME_SHADOW_RADIUS_VP, CHROME_SHADOW_OFFSET_VP, 'app.navigation.floatingShadow');
 const RAISED_ELEVATION = new ReaderSurfaceElevationSpec(CHROME_SHADOW_RADIUS_VP, CHROME_SHADOW_OFFSET_VP, 'app.chrome.raisedShadowAmbient');
-const POPOVER_ELEVATION = new ReaderSurfaceElevationSpec(20, 5, 'app.shadow.menu');
-const SHEET_ELEVATION = new ReaderSurfaceElevationSpec(24, -4, 'app.shadow.sheet');
+const POPOVER_ELEVATION = new ReaderSurfaceElevationSpec(10, 3, 'app.shadow.menu');
+const SHEET_ELEVATION = new ReaderSurfaceElevationSpec(12, -2, 'app.shadow.sheet');
 const CARD_ELEVATION = new ReaderSurfaceElevationSpec(2, 1, 'TOK_DOWNLOAD_SHADOW');
 const COVER_ELEVATION = new ReaderSurfaceElevationSpec(26, 8, 'app.shadow.cover');
 const CONTROL_ELEVATION = new ReaderSurfaceElevationSpec(4, 2, 'app.shadow.control');
-const DIALOG_ELEVATION = new ReaderSurfaceElevationSpec(30, 10, 'app.shadow.dialog');
+const DIALOG_ELEVATION = new ReaderSurfaceElevationSpec(14, 4, 'app.shadow.dialog');
 
 function resolveSurfaceElevationSpec(kind: ReaderSurfaceElevationKind): ReaderSurfaceElevationSpec {
   if (kind === 'embedded' || kind === 'fixed') return FLAT_ELEVATION;
@@ -46,7 +46,7 @@ export function readerSurfaceElevation(kind: ReaderSurfaceElevationKind, scheme:
   const spec = resolveSurfaceElevationSpec(kind);
   const observedDensity = readerWindowMetrics().densityPixels;
   const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
-  if (kind === 'raised') {
+  if (kind === 'raised' || kind === 'sheet' || kind === 'popover' || kind === 'floating' || kind === 'dialog') {
     // The actual material node owns its native border, radius and shadow.
     // No second bitmap, independent bounds or destination-out mask.
     return { radius: spec.radiusVp * density, offsetX: 0, offsetY: spec.offsetYVp * density,
@@ -54,6 +54,42 @@ export function readerSurfaceElevation(kind: ReaderSurfaceElevationKind, scheme:
   }
   return { radius: spec.radiusVp * density, offsetX: 0, offsetY: spec.offsetYVp * density,
     color: readerAppColor(spec.shadowRole, scheme) };
+}
+
+export function readerFloatingHudShadow(scheme: string, placement: 'top' | 'bottom' = 'top'): ShadowOptions {
+  const observedDensity = readerWindowMetrics().densityPixels;
+  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
+  if (placement === 'bottom') {
+    return {
+      radius: (scheme === 'night' ? 24 : 22) * density,
+      offsetX: 0,
+      offsetY: -3 * density,
+      color: scheme === 'night' ? '#99000000' : '#381A1610',
+      type: ShadowType.COLOR,
+      fill: false,
+    };
+  }
+  return {
+    radius: (scheme === 'night' ? 18 : 16) * density,
+    offsetX: 0,
+    offsetY: (scheme === 'night' ? 6 : 5) * density,
+    color: scheme === 'night' ? '#80000000' : '#291A1610',
+    type: ShadowType.COLOR,
+    fill: false,
+  };
+}
+
+export function readerFloatingPlateShadow(scheme: string): ShadowOptions {
+  const observedDensity = readerWindowMetrics().densityPixels;
+  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
+  return {
+    radius: 5 * density,
+    offsetX: 0,
+    offsetY: 1.5 * density,
+    color: scheme === 'night' ? '#40000000' : '#211A1610',
+    type: ShadowType.COLOR,
+    fill: false,
+  };
 }
 
 /** Raised chrome keeps its multi-layer geometry in the same surface authority.
@@ -108,9 +144,21 @@ export function readerHeaderVeilBorder(scheme: string): string {
 }
 
 export function readerNativeScrolledHeaderMaterial(scheme: string): BackgroundEffectOptions {
+  if (scheme === 'night') {
+    return {
+      radius: 28,
+      saturation: 1.2,
+      brightness: 1.0,
+      color: '#B81E2521',
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+    };
+  }
   return {
-    radius: HEADER_VEIL_SPEC.scrolledBlurRadius,
-    color: scheme === 'night' ? '#E61B1F1C' : '#E0ECE5D8',
+    radius: 28,
+    saturation: 1.3,
+    brightness: 1.0,
+    color: '#B3FBF8F2',
+    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
   };
 }
 
@@ -119,11 +167,90 @@ export function readerNativeScrolledHeaderSolid(scheme: string): string {
 }
 
 export function readerNativeScrolledHeaderDivider(scheme: string): string {
-  return readerAppColor('TOK_LINE_STRONG', scheme);
+  return scheme === 'night' ? '#17FFFFFF' : '#141F3D31';
 }
 
-export const READER_GLASS_BLUR_VP = 20;
-export const READER_HEAVY_GLASS_BLUR_VP = 24;
+export const READER_GLASS_BLUR_VP = 28;
+export const READER_HEAVY_GLASS_BLUR_VP = 32;
+
+export function readerFrostedBarMaterial(scheme: string): BackgroundEffectOptions {
+  if (scheme === 'night') {
+    return {
+      radius: 30,
+      saturation: 1.2,
+      brightness: 1.02,
+      color: '#D1242B27',
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+    };
+  }
+  return {
+    radius: 30,
+    saturation: 1.2,
+    brightness: 1.04,
+    color: '#E6FFFDF9',
+    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+  };
+}
+
+export function readerFrostedPanelMaterial(scheme: string,
+  radius: number = 32): BackgroundEffectOptions {
+  if (scheme === 'night') {
+    return {
+      radius,
+      saturation: 1.2,
+      brightness: 1.02,
+      color: '#D1242B27',
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+    };
+  }
+  return {
+    radius,
+    saturation: 1.2,
+    brightness: 1.04,
+    color: '#E6FFFDF9',
+    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+  };
+}
+
+export function readerFrostedSheetMaterial(scheme: string): BackgroundEffectOptions {
+  if (scheme === 'night') {
+    return {
+      radius: 32,
+      saturation: 1.15,
+      brightness: 1.0,
+      color: '#F2222824',
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+    };
+  }
+  return {
+    radius: 32,
+    saturation: 1.18,
+    brightness: 1.0,
+    color: '#F2FFFDF9',
+    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+  };
+}
+
+export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'sheetGroup' | 'contentSheet';
+
+export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKind, scheme: string): string {
+  if (scheme === 'night') {
+    if (kind === 'elevated') return '#26FFFFFF';
+    if (kind === 'emphasis') return '#334E7A65';
+    if (kind === 'soft') return '#26FFFFFF';
+    if (kind === 'navBar') return '#14FFFFFF';
+    if (kind === 'sheetGroup') return '#FF2B322E';
+    if (kind === 'contentSheet') return '#FF2A312D';
+    return '#14FFFFFF';
+  }
+  if (kind === 'elevated') return '#FCFFFFFF';
+  if (kind === 'emphasis') return '#241F4A3A';
+  if (kind === 'soft') return '#FCFFFFFF';
+  if (kind === 'navBar') return '#0A1E2421';
+  if (kind === 'sheetGroup') return '#FFFFFFFF';
+  if (kind === 'contentSheet') return '#FFFFFFFF';
+  return '#0A1E2421';
+}
 const READER_BOTTOM_SHEET_RADIUS_VP = 24;
 
 /** Actual drawer frames, including the selected source drawer. Owners supply

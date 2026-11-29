@@ -3,7 +3,7 @@ import { readerMainTabIconResource } from '../../app/navigation/ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_GLASS_BLUR_VP } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
   from '../../app/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -75,10 +75,9 @@ export struct MainTabBar {
     .padding(MAIN_TAB_RAIL_PADDING + (this.material().native ? TOK_BORDER_W : 0))
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundEffect(this.material().frosted ?
-      { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.header.veilSurfaceScrolled', this.appThemeScheme) } : undefined)
-    .backgroundColor(this.material().frosted ?
+    .backgroundColor(this.material().native || this.material().frosted ?
       Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
+    .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined)
     .border(this.material().native ? { width: 0, color: Color.Transparent } :
       { width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
     .borderRadius(this.railRadius())

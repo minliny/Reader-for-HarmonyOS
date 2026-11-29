@@ -1,6 +1,13 @@
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerControlTtsPlaybackLabel, readerControlTtsStatusLabel, readerControlTtsTwoDigits, readerControlTtsTimerSummary, readerControlTtsTimerCaption, readerControlTtsEngineLabel, readerControlTtsVoiceLabel, readerControlTtsSessionLabel, readerControlTtsMinimumFacts, measureReaderTtsMinimum, sampleReaderTtsTextMinimum, readerTtsTimerCardLayout, type ReaderTtsTimerCardLayout, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile, type ReaderTtsTextMinimum } from './ReaderControlTtsMinimum';
 
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
@@ -102,6 +109,12 @@ let ttsConfigurationFocusSequence = 0;
 export struct ReaderControlTtsContent {
   @StorageProp('readerAppScheme') @Watch('reportMorphActor') private appScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') @Watch('onWindowMetricsChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   // Pure retained source projections have no Scroll, IDs, callbacks or modal hosts.
   @Prop fixedIsland: boolean = false;
@@ -834,7 +847,7 @@ export struct ReaderControlTtsContent {
               Text(this.displayError()).width('100%').padding(10)
                 .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
                 .fontColor(readerAppColor('TOK_DANGER', this.appScheme))
-                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
             }
             if (this.displayState().totalSlices > 1) {
               Column({ space: 4 }) {
@@ -853,7 +866,7 @@ export struct ReaderControlTtsContent {
                     .onChange((value: number, mode: SliderChangeMode): void => this.changeSeekSlider(value, mode));
                 }.width('100%');
               }.width('100%').padding(8)
-                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
             }
             this.islandRate();
             this.islandTimer();
@@ -871,7 +884,7 @@ export struct ReaderControlTtsContent {
   private islandPlayback() {
     Stack() { this.islandPlaybackContents(); }
       .id(this.actorId(false)).width(this.availableWidth).height(this.islandPlaybackHeight())
-      .attributeModifier(new ReaderPanelFrame('reader-island-emphasis', this.appScheme))
+      .attributeModifier(new ReaderPanelFrame('reader-island-emphasis', this.appScheme, false, undefined, undefined, this.isFrostedInner()))
       .onDisAppear((): void => {
         if (this.sourceDetached && this.sourceTransferGeneration > 0)
           this.onMorphActorRetired(this.sourceTransferGeneration, this.actorId(false));
@@ -979,7 +992,7 @@ export struct ReaderControlTtsContent {
           .trackColor(readerAppColor('TOK_TTS_TRACK', this.appScheme))
           .accessibilityText('朗读语速').onChange((value: number, mode: SliderChangeMode): void => this.changeRateSlider(value, mode));
       }.width('100%');
-    }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+    }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
   }
 
   @Builder
@@ -994,7 +1007,7 @@ export struct ReaderControlTtsContent {
       }.width('100%').padding({ left: 8, right: 8 });
       this.islandTimerStep(true);
       this.islandTimerStep(false);
-    }.width('100%').attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+    }.width('100%').attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
   }
 
   @Builder
@@ -1054,7 +1067,7 @@ export struct ReaderControlTtsContent {
       this.islandAudioToggle('allowMixing');
       this.islandAudioToggle('backgroundPlayback');
       this.islandAudioToggle('keepScreenOn');
-    }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+    }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
   }
 
   @Builder
@@ -1475,9 +1488,11 @@ export struct ReaderControlTtsContent {
   @Builder
   private sectionSurface(kind: ReaderControlTtsSection) {
     Stack() {
-      Row().width('100%').height('100%').backgroundColor(readerAppColor('TOK_TTS_QUICK_CARD', this.appScheme))
+      Row().width('100%').height('100%').backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('soft', this.appScheme) : readerAppColor('TOK_TTS_QUICK_CARD', this.appScheme))
         .opacity(1 - this.p()).hitTestBehavior(HitTestMode.None);
-      Row().width('100%').height('100%').backgroundColor(readerAppColor('TOK_TTS_CARD', this.appScheme))
+      Row().width('100%').height('100%').backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_TTS_CARD', this.appScheme))
         .opacity(this.p()).hitTestBehavior(HitTestMode.None);
       Row().width('100%').height(1).backgroundColor(readerAppColor('app.control.paint.99FFFFFF', this.appScheme))
         .position({ x: 0, y: 0 }).opacity(this.p()).hitTestBehavior(HitTestMode.None);

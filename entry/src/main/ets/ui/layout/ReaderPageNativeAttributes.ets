@@ -21,8 +21,14 @@ export class ReaderHeaderFrameModifier implements AttributeModifier<CommonAttrib
   applyNormalAttribute(instance: CommonAttribute): void {
     const blurred = !this.style.transparent && this.style.blurRadius > 0 && this.style.blurColor.length > 0;
     instance.clip(this.style.clip)
-      .backgroundEffect(blurred ? { radius: this.style.blurRadius, color: this.style.blurColor } : undefined)
       .backgroundColor(blurred ? Color.Transparent : this.style.backgroundColor)
+      .backgroundEffect(blurred ? {
+        radius: this.style.blurRadius,
+        saturation: this.style.blurSaturation,
+        brightness: this.style.blurBrightness,
+        color: this.style.blurColor,
+        policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+      } : undefined)
       .border(this.style.bottomDividerColor.length > 0 ?
         { width: { bottom: 1 }, color: this.style.bottomDividerColor } : { width: 0, color: Color.Transparent })
       .zIndex(10);

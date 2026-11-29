@@ -574,6 +574,8 @@ export struct ReaderRouteStackSurface {
     .width('100%').height('100%')
     .id(this.laneId(route, lane))
     .backgroundColor(readerAppColor('app.window.background', this.scheme))
+    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
     .translate({ x: this.laneX(route, lane) })
     .opacity(this.laneOpacity(route, lane))
     .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
@@ -590,6 +592,8 @@ export struct ReaderRouteStackSurface {
     .backgroundColor(Color.Transparent)
     .hideTitleBar(true)
     .hideToolBar(true)
+    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
       [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
     .onBackPressed((): boolean => this.destinationBack(name as ReaderRouteSurfaceKey));
@@ -613,6 +617,8 @@ export struct ReaderRouteStackSurface {
       .mode(NavigationMode.Stack)
       .hideTitleBar(true)
       .hideToolBar(true)
+      .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+        this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
         [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
       .navDestination(this.destination)
@@ -633,6 +639,8 @@ export struct ReaderRouteStackSurface {
       }
     }
     .id(this.surfaceId)
-    .width('100%').height('100%').clip(true);
+    .width('100%').height('100%').clip(true)
+    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : []);
   }
 }

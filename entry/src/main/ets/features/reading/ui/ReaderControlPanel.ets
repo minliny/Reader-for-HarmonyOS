@@ -5,8 +5,9 @@ import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutIn
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { type ReaderControlMeasuredProfile, type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile } from './ReaderControlMinimumMeasurement';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { readerFloatingHudShadow, readerFrostedPanelMaterial, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } from './ReaderControlModuleNavigation';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -15,7 +16,7 @@ import { type ReaderControlPlaybackProfileReader } from './ReaderControlPlayback
 import hilog from '@ohos.hilog';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
 import { type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
-import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
 import { READER_CONTROL_HOME_SECTION_GAP } from './ReaderControlGeometry';
 import { ReaderControlLayoutSnapshot, readerControlExtentFits, type ReaderControlModuleMeasurer, type ReaderControlContentModule } from './ReaderLayoutGeometry';
 
@@ -57,8 +58,6 @@ export struct ReaderControlPanel {
   private readonly factDelivery = createReaderControlFactDelivery();
   private cachedScrimKey: string = '';
   private cachedScrimModifier: ReaderModalScrimModifier | undefined = undefined;
-  private cachedShellKey: string = '';
-  private cachedShellFrame: ReaderPanelFrame | undefined = undefined;
   private cachedFullFillScheme: string = '';
   private cachedFullFillFrame: ReaderPanelFrame | undefined = undefined;
   private cachedQuickFillScheme: string = '';
@@ -218,6 +217,7 @@ export struct ReaderControlPanel {
       profile: (): ReaderControlMeasuredProfile | undefined => this.minimumHost.selectedMinimumProfile(),
       scheme: (): string => this.appScheme, reducedMotion: (): boolean => this.currentFacts().geometry.reduceMotion,
       fontScale: (): number => this.currentFacts().geometry.fontScale,
+      frosted: (): boolean => this.surfaceMaterial('controlPanel').frosted,
     },
     reading: {
       document: (): ReaderControlDocumentSnapshot => this.currentFacts().document,
@@ -363,33 +363,27 @@ export struct ReaderControlPanel {
     if (this.cachedScrimModifier === undefined || this.cachedScrimKey !== key) {
       this.cachedScrimKey = key;
       this.cachedScrimModifier = new ReaderModalScrimModifier(this.navigationPreferences, this.appScheme,
-        readerAppColor('app.scrim.warmModal', this.appScheme), native);
+        readerAppColor('app.scrim.warmModal', this.appScheme), native, true, true);
     }
     return this.cachedScrimModifier;
   }
 
-  private shellFrameModifier(visible: boolean): ReaderPanelFrame {
-    const material = visible ? this.surfaceMaterial('controlPanel') : undefined;
-    const key = `${this.appScheme}:${this.systemScheme}:${visible}:${material?.native === true}:${material?.frosted === true}:${this.navigationPreferences.override}:${this.navigationPreferences.renderMode}`;
-    if (this.cachedShellFrame === undefined || this.cachedShellKey !== key) {
-      this.cachedShellKey = key;
-      this.cachedShellFrame = new ReaderPanelFrame('reader', this.appScheme, false, undefined, material);
-    }
-    return this.cachedShellFrame;
-  }
-
   private fullFillModifier(): ReaderPanelFrame {
-    if (this.cachedFullFillFrame === undefined || this.cachedFullFillScheme !== this.appScheme) {
-      this.cachedFullFillScheme = this.appScheme;
-      this.cachedFullFillFrame = new ReaderPanelFrame('reader-full-fill', this.appScheme);
+    const frosted = this.surfaceMaterial('controlPanel').frosted;
+    const key = `${this.appScheme}:${frosted ? 1 : 0}`;
+    if (this.cachedFullFillFrame === undefined || this.cachedFullFillScheme !== key) {
+      this.cachedFullFillScheme = key;
+      this.cachedFullFillFrame = new ReaderPanelFrame('reader-full-fill', this.appScheme, false, undefined, undefined, frosted);
     }
     return this.cachedFullFillFrame;
   }
 
   private quickFillModifier(): ReaderPanelFrame {
-    if (this.cachedQuickFillFrame === undefined || this.cachedQuickFillScheme !== this.appScheme) {
-      this.cachedQuickFillScheme = this.appScheme;
-      this.cachedQuickFillFrame = new ReaderPanelFrame('reader-quick-fill', this.appScheme);
+    const frosted = this.surfaceMaterial('controlPanel').frosted;
+    const key = `${this.appScheme}:${frosted ? 1 : 0}`;
+    if (this.cachedQuickFillFrame === undefined || this.cachedQuickFillScheme !== key) {
+      this.cachedQuickFillScheme = key;
+      this.cachedQuickFillFrame = new ReaderPanelFrame('reader-quick-fill', this.appScheme, false, undefined, undefined, frosted);
     }
     return this.cachedQuickFillFrame;
   }
@@ -399,24 +393,47 @@ export struct ReaderControlPanel {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
       ReaderControlTopBar({ owner: this.topBarOwner });
-      if (this.motion.directSheetVisible()) {
+      if (this.motion.directSheetVisible() || (this.motion.contentLocation().level === 'secondary' && this.motion.layoutFrame().progress > 0.01)) {
         Stack().width('100%').height('100%').id('reader-control-direct-sheet-scrim')
           .attributeModifier(this.scrimModifier(this.surfaceMaterial('controlPanel').native))
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-          .opacity(this.motionPaint.directSheetScrimOpacity)
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+            [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+          .opacity(this.motion.directSheetVisible() ? this.motionPaint.directSheetScrimOpacity : this.motion.layoutFrame().progress)
           .onTouch((event: TouchEvent): void => event.stopPropagation())
-          .accessibilityLevel('no').onClick((): void => this.motion.closeDirectSheet());
+          .accessibilityLevel('no').onClick((): void => {
+            if (this.motion.directSheetVisible()) this.motion.closeDirectSheet();
+            else this.motion.collapseControl();
+          });
       }
       Stack({ alignContent: Alignment.TopStart }) {
         Stack()
           .id('reader-control-motion-shell')
           .width(this.motion.layoutFrame().shell.width).height(this.motion.layoutFrame().shell.height)
           .position({ x: 0, y: this.motion.layoutFrame().shell.y })
-          .attributeModifier(this.shellFrameModifier(this.motionPaint.visualVisibilityProgress > 0))
+          .backgroundColor(this.motion.directSheetVisible() ?
+            (this.appScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+            (this.motionPaint.visualVisibilityProgress > 0 && this.surfaceMaterial('controlPanel').frosted ?
+              Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.appScheme)))
+          .backgroundEffect(!this.motion.directSheetVisible() && this.motionPaint.visualVisibilityProgress > 0 &&
+            this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
+          .borderRadius(TOK_RADIUS_XL)
+          .border({ width: 1, color: this.appScheme === 'night' ? '#2EFFFFFF' : '#E6FFFFFF' })
+          .outline({ width: 1, color: this.appScheme === 'night' ? '#24FFFFFF' : '#161E2421', radius: TOK_RADIUS_XL })
+          .shadow(this.surfaceMaterial('controlPanel').native ?
+            READER_NO_SHADOW : readerFloatingHudShadow(this.appScheme, 'bottom'))
           .opacity(this.motion.layoutFrame().shell.opacity)
           // The shell is a visual actor only.  A full-size Block here steals
           // pointer hit testing from the mounted header/content actors below,
           // so taps such as the collapse action never reach their onClick.
+          .hitTestBehavior(HitTestMode.None);
+        Stack()
+          .id('reader-control-full-sheet-backing')
+          .width(this.motion.layoutFrame().shell.width).height(this.motion.layoutFrame().shell.height)
+          .position({ x: 0, y: this.motion.layoutFrame().shell.y })
+          .backgroundColor(this.appScheme === 'night' ? '#FF222824' : '#FFF7F4EE')
+          .borderRadius(TOK_RADIUS_XL)
+          .opacity(!this.motion.directSheetVisible() && this.motion.contentLocation().level === 'secondary' ?
+            this.motion.layoutFrame().progress : 0)
           .hitTestBehavior(HitTestMode.None);
         Stack()
           .id('reader-control-full-content-surface')
@@ -543,8 +560,8 @@ export struct ReaderControlPanel {
         }
         .width(this.minimumHost.currentLayout().fullPanelWidth).height(this.motion.controlPanelHeight())
         .id('reader-control-motion-dock')
-        .renderGroup(this.motionPaint.visibilityAnimating ||
-          (this.motionPaint.visualDirectSheet && this.motionPaint.visualTransitionKind === 'navigate'))
+        .renderGroup(!this.surfaceMaterial('controlPanel').frosted && (this.motionPaint.visibilityAnimating ||
+          (this.motionPaint.visualDirectSheet && this.motionPaint.visualTransitionKind === 'navigate')))
         .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'modal-overlay', id: 'reading-controls', active: this.motionPaint.visualVisibilityProgress > 0,
             intercepts: this.currentFacts().geometry.inputEnabled && (this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0) } as LayoutInvariantTag : undefined)
@@ -633,7 +650,8 @@ export struct ReaderControlPanel {
   @Builder
   private chapterProgress() {
     ReaderControlChapterProgressCard({
-      appScheme: this.appScheme, chapterTitle: this.minimumHost.presentedHomeChapterTitle(),
+      appScheme: this.appScheme, frosted: this.surfaceMaterial('controlPanel').frosted,
+      chapterTitle: this.minimumHost.presentedHomeChapterTitle(),
       titleHeight: this.quickHome.homeMetric('chapterTitleHeight', 34), titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
       cardHeight: this.quickHome.homeChapterCardHeight(), totalChapters: this.minimumHost.presentedHomeTotalChapters(),
       readableChapterPosition: this.currentFacts().document.readableChapterPosition, menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
@@ -674,7 +692,8 @@ export struct ReaderControlPanel {
   @Builder
   private moduleNavBar() {
     ReaderControlModuleNavigation({
-      appScheme: this.appScheme, activeModule: this.motion.activeNavigationModule(),
+      appScheme: this.appScheme, frosted: this.surfaceMaterial('controlPanel').frosted,
+      activeModule: this.motion.activeNavigationModule(),
       navHeight: this.minimumHost.currentLayout().contentBudget?.navigationHeightVp ?? this.motion.nativeGeometry().moduleNavH,
       topRadius: this.motion.nativeGeometry().moduleNavRadiusTop,
       labelHeight: this.minimumHost.selectedMinimumProfile()?.navigationLabelHeight ?? 13.889,

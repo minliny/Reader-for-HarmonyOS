@@ -23,7 +23,7 @@ import {
   settleReaderControlLayoutCompensation, type ReaderControlLayoutCompensation,
 } from './ReaderControlLayoutRebase';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { READER_HEAVY_GLASS_BLUR_VP } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedPanelMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -688,9 +688,8 @@ export struct ReaderControlMotionStage {
           .position({ x: 0, y: this.frame().shell.y })
           .backgroundColor(this.frame().visibility > 0 && this.shellMaterial()?.native !== true &&
             this.shellMaterial()?.frosted !== true ? readerAppColor('TOK_READ_SURFACE', this.appScheme) : Color.Transparent)
-          .backgroundEffect(this.frame().visibility > 0 && this.shellMaterial()?.frosted === true ? {
-            radius: READER_HEAVY_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appScheme),
-          } : undefined)
+          .backgroundEffect(this.frame().visibility > 0 && this.shellMaterial()?.frosted === true ?
+            readerFrostedPanelMaterial(this.appScheme) : undefined)
           .borderRadius(24)
           .border(this.shellMaterial()?.native === true ? { width: 0, color: Color.Transparent } :
             { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.appScheme) })

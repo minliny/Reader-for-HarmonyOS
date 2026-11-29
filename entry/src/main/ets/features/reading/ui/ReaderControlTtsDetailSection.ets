@@ -1,4 +1,11 @@
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import {
@@ -74,6 +81,12 @@ export function readerTtsSectionHeader(header: ReaderTtsSectionHeader, appScheme
 export struct ReaderControlTtsConfigSection {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   @Prop section: 'detail' | 'system' = 'detail';
   @Prop displayedFacts: ReaderTtsMinimumFacts | undefined = undefined;
@@ -347,7 +360,8 @@ export struct ReaderControlTtsConfigSection {
           this.toggleRow('backgroundPlayback');
           this.toggleRow('keepScreenOn');
           this.ttsClosedConfigRow('failure');
-        }.width('100%').height(this.textMinimum?.detailCard ?? 340).backgroundColor(readerAppColor('TOK_TTS_CARD', this.appScheme))
+        }.width('100%').height(this.textMinimum?.detailCard ?? 340).backgroundColor(this.isFrostedInner() ?
+          readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_TTS_CARD', this.appScheme))
           .border({ width: 0.5, color: readerAppColor('TOK_TTS_LINE', this.appScheme) }).borderRadius(14).clip(true);
       }.width('100%').alignItems(HorizontalAlign.Start);
     } else {
@@ -366,7 +380,8 @@ export struct ReaderControlTtsConfigSection {
             }
           }.width('100%').height((this.textMinimum?.configRow ?? 48) * ((this.displayedFacts?.online ?? this.onlineServicePage()) ? 1 : 2));
         }.width('100%').height(this.textMinimum?.systemCard ?? (this.onlineServicePage() ? 164 : 212)).padding({ top: 14 })
-          .backgroundColor(readerAppColor('TOK_TTS_CARD', this.appScheme))
+          .backgroundColor(this.isFrostedInner() ?
+            readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_TTS_CARD', this.appScheme))
           .border({ width: 0.5, color: readerAppColor('TOK_TTS_LINE', this.appScheme) }).borderRadius(14).clip(true);
       }.width('100%').alignItems(HorizontalAlign.Start);
     }

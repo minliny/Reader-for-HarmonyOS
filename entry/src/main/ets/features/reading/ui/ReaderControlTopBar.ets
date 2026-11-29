@@ -426,7 +426,7 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
     ReaderControlTopBarContent($$);
   }
     .id('reader-control-motion-topbar')
-    .renderGroup($$.owner.topBarAnimating())
+    .renderGroup(!$$.owner.popupMaterial().frosted && $$.owner.topBarAnimating())
     .width($$.owner.layout().topBarWidth).height($$.owner.layout().topBarHeight)
     .position({ x: ($$.owner.layout().viewportWidth - $$.owner.layout().topBarWidth) / 2,
       y: $$.owner.layout().topBarTop })
