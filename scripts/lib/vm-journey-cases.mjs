@@ -800,32 +800,20 @@ export const journeys = {
     const chapterBefore = /测试编号 (\d+) · 本地书籍$/u.exec(ui.value(chapterLabel) ?? '');
     if (!chapterBefore) ui.block('暂停后未取得当前本地章节编号');
     const chapterNumber = Number(chapterBefore[1]);
-    const reader = steadyReader(mode);
-    const chapterReturn = { ...reader,
-      all: [...reader.all, ...capsuleState('自动翻页', false)], none: [auto],
-      transition: chapterAdvance('reader-chapter-local'),
-    };
-    const reopenAutoPage = async expectedChapter => {
-      await ui.tap('切章后从正文重新打开阅读控制', stageMode(mode), {
-        route: 'reading', all: [{ ...controlTopBar, enabled: 'true' }], modalOpen: true,
-      });
-      if (!ui.has(auto)) {
-        await ui.tap('重新进入自动翻页模块', entry('autoPage'), {
-          route: 'reading', all: [auto, resumeAction, stop], modalOpen: true,
-        });
-      }
-      const chapter = { ...chapterLabel,
-        text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')} · 本地书籍$`, 'u') };
-      await ui.wait('核对相邻章节和暂停的自动翻页控制', {
-        route: 'reading', all: [auto, resumeAction, stop, chapter], modalOpen: true,
-      });
-    };
-    await ui.tap('从自动翻页模块切换下一章并检查保留帧', next, {
-      ...chapterReturn, filmstrip: true,
+    const expectedChapterLabel = expectedChapter => ({
+      ...chapterLabel,
+      text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')} · 本地书籍$`, 'u'),
     });
-    await reopenAutoPage(chapterNumber + 1);
-    await ui.tap('从自动翻页模块切回上一章', previous, chapterReturn);
-    await reopenAutoPage(chapterNumber);
+    const chapterStayOpen = expectedChapter => ({
+      route: 'reading',
+      all: [auto, resumeAction, stop, expectedChapterLabel(expectedChapter)],
+      modalOpen: true,
+      transition: chapterAdvance('reader-chapter-local'),
+    });
+    await ui.tap('从自动翻页模块切换下一章并检查保留帧', next, {
+      ...chapterStayOpen(chapterNumber + 1), filmstrip: true,
+    });
+    await ui.tap('从自动翻页模块切回上一章', previous, chapterStayOpen(chapterNumber));
     await ui.tap('停止并核对自动翻页回到可启动状态', stop, {
       route: 'reading', all: [toggle, stopDisabled], none: [stop],
       requiredRules: ['R14'], features: ['auto-page-transport'], screenCapture: true,

@@ -28,6 +28,10 @@ import {
   type ReaderBrightnessBoundaryEdge, type ReaderBrightnessSunVisual, readerBrightnessTrackWidth,
   sampleBrightnessOverscroll, sampleBrightnessSunVisual,
 } from './ReaderBrightnessRailMotion';
+import {
+  createReaderControlProgressSliderState, reduceReaderControlProgressSlider,
+  type ReaderControlProgressSliderState, type ReaderControlSliderMode,
+} from '../presentation/ReaderControlSelectionRouting';
 
 type ReaderQuickAction = 'directory' | 'search' | 'replace';
 
@@ -115,6 +119,7 @@ export class ReaderControlQuickHomeOwner {
   private cachedSunColorPercent: number = Number.NaN;
   private cachedSunColorScheme: string = '';
   private cachedSunColor: string = '';
+  private progressSliderState: ReaderControlProgressSliderState = createReaderControlProgressSliderState();
 
   constructor(host: ReaderControlQuickHomeEnvironment) { this.host = host; }
 
@@ -222,6 +227,7 @@ export class ReaderControlQuickHomeOwner {
 
   invalidateProgressInput(): void {
     this.host.paint().progressInputRevision += 1;
+    this.progressSliderState = createReaderControlProgressSliderState();
     if (this.host.paint().progressPreviewPercent >= 0) {
       this.host.paint().progressPreviewPercent = -1;
       this.host.effects.placementChanged();
@@ -249,15 +255,23 @@ export class ReaderControlQuickHomeOwner {
     }
   }
 
+  private sliderMode(mode: SliderChangeMode): ReaderControlSliderMode {
+    if (mode === SliderChangeMode.Begin) return 'begin';
+    if (mode === SliderChangeMode.Moving) return 'moving';
+    if (mode === SliderChangeMode.End) return 'end';
+    if (mode === SliderChangeMode.Click) return 'click';
+    return 'other';
+  }
+
   progressChangeHandler(presentedRevision: number): (value: number, mode: SliderChangeMode) => void {
     return (value: number, mode: SliderChangeMode): void => {
-      if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled() || !Number.isFinite(value)) return;
-      this.host.paint().progressPreviewPercent = this.clampPercent(value);
-      if (mode === SliderChangeMode.End) {
-        const committed = this.host.paint().progressPreviewPercent;
-        this.host.paint().progressPreviewPercent = -1;
-        this.host.effects.intent({ kind: 'progressChange', percent: committed });
-      }
+      if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled()) return;
+      const step = reduceReaderControlProgressSlider(this.progressSliderState, value, this.sliderMode(mode),
+        READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX);
+      this.progressSliderState = step.state;
+      this.host.paint().progressPreviewPercent = step.state.previewPercent;
+      if (step.inputActivity) this.host.effects.intent({ kind: 'inputActivity' });
+      if (step.commitPercent !== undefined) this.host.effects.intent({ kind: 'progressChange', percent: step.commitPercent });
       this.host.effects.placementChanged();
     };
   }

@@ -2,7 +2,7 @@ import {
   readerControlSelectionOwnsReading, type ReaderControlSelectionOwner, type ReaderControlSelectionTicket,
 } from '../application/ReaderControlSelectionTransaction.ts';
 import { wholeBookAnchorForPercent } from '../application/LocalReadingWholeBookProgress.ts';
-import type { LocalReadingContentMetrics } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
 import {
@@ -43,6 +43,116 @@ export type ReaderControlCatalogTarget =
   { kind: 'head'; chapterIndex: number } |
   { kind: 'exact'; chapterIndex: number; chapterOffset: number } |
   { kind: 'approximate'; position: number; chapterProgress: number };
+
+export interface ReaderControlCatalogSelectionSpec {
+  readonly chapterIndex: number;
+  readonly chapterOffset: number;
+  readonly requireChapterStart: boolean;
+  readonly requestedProgress: number | undefined;
+  readonly closeControlOnCommit: boolean;
+}
+
+/** Projects a chapter-step or progress-seek target while keeping the control panel open. */
+export function resolveReaderControlCatalogSelection(
+  target: ReaderControlCatalogTarget,
+  readingToc: LocalReadingTocEntry[],
+): ReaderControlCatalogSelectionSpec | undefined {
+  if (target.kind === 'head') {
+    return {
+      chapterIndex: target.chapterIndex,
+      chapterOffset: 0,
+      requireChapterStart: true,
+      requestedProgress: undefined,
+      closeControlOnCommit: false,
+    };
+  }
+  if (target.kind === 'exact') {
+    return {
+      chapterIndex: target.chapterIndex,
+      chapterOffset: target.chapterOffset,
+      requireChapterStart: false,
+      requestedProgress: undefined,
+      closeControlOnCommit: false,
+    };
+  }
+  const entry = readingToc[target.position];
+  if (entry === undefined) return undefined;
+  return {
+    chapterIndex: entry.index,
+    chapterOffset: 0,
+    requireChapterStart: false,
+    requestedProgress: target.chapterProgress,
+    closeControlOnCommit: false,
+  };
+}
+
+/** Steps from an in-flight control selection's target chapter so consecutive taps advance cleanly. */
+export function readerControlStepAnchorChapterIndex(
+  currentChapterIndex: number,
+  ticket: ReaderControlSelectionTicket | undefined,
+  owner: ReaderControlSelectionOwner,
+): number {
+  return ticket !== undefined && readerControlSelectionOwnsReading(ticket, owner)
+    ? ticket.targetChapterIndex
+    : currentChapterIndex;
+}
+
+export type ReaderControlSliderMode = 'begin' | 'moving' | 'end' | 'click' | 'other';
+
+export interface ReaderControlProgressSliderState {
+  readonly previewPercent: number;
+  readonly clickCommittedPercent: number;
+}
+
+export interface ReaderControlProgressSliderStep {
+  readonly state: ReaderControlProgressSliderState;
+  readonly commitPercent: number | undefined;
+  readonly inputActivity: boolean;
+}
+
+export function createReaderControlProgressSliderState(): ReaderControlProgressSliderState {
+  return { previewPercent: -1, clickCommittedPercent: -1 };
+}
+
+/** Reduces slider preview/commit state across drag, tap-click, and trailing end callbacks. */
+export function reduceReaderControlProgressSlider(
+  state: ReaderControlProgressSliderState,
+  value: number,
+  mode: ReaderControlSliderMode,
+  min: number,
+  max: number,
+): ReaderControlProgressSliderStep {
+  if (!Number.isFinite(value) || mode === 'other') {
+    return { state, commitPercent: undefined, inputActivity: false };
+  }
+  const clamped = Math.max(min, Math.min(max, value));
+  if (mode === 'begin' || mode === 'moving') {
+    return {
+      state: { previewPercent: clamped, clickCommittedPercent: -1 },
+      commitPercent: undefined,
+      inputActivity: mode === 'begin' || state.previewPercent < 0,
+    };
+  }
+  if (mode === 'click') {
+    return {
+      state: { previewPercent: -1, clickCommittedPercent: clamped },
+      commitPercent: clamped,
+      inputActivity: true,
+    };
+  }
+  if (state.previewPercent < 0 && state.clickCommittedPercent === clamped) {
+    return {
+      state: { previewPercent: -1, clickCommittedPercent: -1 },
+      commitPercent: undefined,
+      inputActivity: false,
+    };
+  }
+  return {
+    state: { previewPercent: -1, clickCommittedPercent: -1 },
+    commitPercent: clamped,
+    inputActivity: true,
+  };
+}
 
 type ReaderControlCatalogAction = 'chapter step' | 'seek' | 'selection';
 
