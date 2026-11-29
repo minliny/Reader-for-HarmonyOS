@@ -1,11 +1,11 @@
-import { READER_HEAVY_GLASS_BLUR_VP, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerSurfaceElevation } from './ReaderSurfaceSpecs';
 import { DIRECTORY_CHROME_VISUAL, mangaDirectoryColor } from '../foundation/ReaderDirectoryChromeVisual';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TOK_BORDER_W, TOK_RADIUS_XL } from '../foundation/ReaderTokens';
 import type { ReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import type { ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
-import { applyReaderImmersiveMaterial, readerNativeSurfaceOutline } from './ReaderSurfaceMaterial';
+import { applyReaderImmersiveMaterial, isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW, readerNativeSurfaceOutline } from './ReaderSurfaceMaterial';
 import { readerIslandCardPaint, readerReadingPanelPaint } from './ReaderReadingPanelPaint';
 
 export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'reader-full-card' | 'reader-soft-control' | 'floating-action-dock' |
@@ -21,13 +21,15 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   private readonly side: boolean;
   private readonly raisedShape: ReaderRaisedShape | undefined;
   private readonly material: ReaderSurfaceMaterialDecision | undefined;
+  private readonly frostedInner: boolean;
   constructor(id: ReaderPanelFrameId, scheme: string, side: boolean = false, raisedShape?: ReaderRaisedShape,
-    material?: ReaderSurfaceMaterialDecision) {
+    material?: ReaderSurfaceMaterialDecision, frostedInner: boolean = isReaderFrostedInnerSurfaceActive()) {
     this.id = id;
     this.scheme = scheme;
     this.side = side;
     this.raisedShape = raisedShape;
     this.material = material;
+    this.frostedInner = frostedInner;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
@@ -46,9 +48,8 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         const frosted = !native && this.material?.frosted === true;
         const paint = readerReadingPanelPaint(this.scheme, native || frosted);
         if (!native) applyReaderImmersiveMaterial(instance, this.material, true, true);
-        instance.backgroundEffect(frosted ?
-          { radius: READER_HEAVY_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.scheme) } : undefined)
-          .backgroundColor(paint.surface ?? Color.Transparent)
+        instance.backgroundColor(paint.surface ?? Color.Transparent)
+          .backgroundEffect(frosted ? readerFrostedPanelMaterial(this.scheme) : undefined)
           .borderRadius(TOK_RADIUS_XL);
         if (native) applyReaderImmersiveMaterial(instance, this.material, paint.nativeShadow, true);
         // Native material controls border and shadow on its node. The independent
@@ -63,28 +64,39 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         return;
       case 'reader-card':
       case 'reader-full-card':
-        instance.backgroundColor(readerAppColor('TOK_SURFACE_PANEL', this.scheme))
-          .border({ width: TOK_BORDER_W,
-            color: readerAppColor(this.id === 'reader-card' ? 'TOK_LINE_STRONG' : 'TOK_LINE', this.scheme) })
-          .borderRadius(this.id === 'reader-card' ? 8 : 12);
+        instance.backgroundColor(this.frostedInner ?
+          readerFrostedInnerSurfaceColor('card', this.scheme) :
+          readerAppColor('TOK_SURFACE_PANEL', this.scheme))
+          .border(this.frostedInner ?
+            { width: 0, color: Color.Transparent } :
+            { width: TOK_BORDER_W,
+              color: readerAppColor(this.id === 'reader-card' ? 'TOK_LINE_STRONG' : 'TOK_LINE', this.scheme) })
+          .borderRadius(this.frostedInner ? 14 : (this.id === 'reader-card' ? 8 : 12));
         return;
       case 'reader-island-card':
       case 'reader-island-emphasis': {
-        const paint = readerIslandCardPaint(this.scheme, this.id === 'reader-island-emphasis');
-        instance.backgroundColor(paint.surface)
+        const emphasis = this.id === 'reader-island-emphasis';
+        const paint = readerIslandCardPaint(this.scheme, emphasis);
+        instance.backgroundColor(this.frostedInner ?
+          readerFrostedInnerSurfaceColor(emphasis ? 'emphasis' : 'elevated', this.scheme) : paint.surface)
           .border({ width: TOK_BORDER_W, color: paint.border })
           .borderRadius(12);
         return;
       }
       case 'reader-soft-control':
-        instance.backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.scheme))
+        instance.backgroundColor(this.frostedInner ?
+          readerFrostedInnerSurfaceColor('soft', this.scheme) :
+          readerAppColor('TOK_SURFACE_PANEL_SOFT', this.scheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .borderRadius(8);
         return;
       case 'reader-quick-fill':
       case 'reader-full-fill':
-        // During morph the outline is a separate actor above scrolling content.
-        instance.backgroundColor(readerAppColor('TOK_SURFACE_PANEL', this.scheme))
+        // Direct full-height and expanded quick sheets need a luminous frosted
+        // paper backing card so dense lists stay legible above book text.
+        instance.backgroundColor(this.frostedInner ?
+          readerFrostedInnerSurfaceColor('contentSheet', this.scheme) :
+          readerAppColor('TOK_SURFACE_PANEL', this.scheme))
           .borderRadius(this.id === 'reader-quick-fill' ? 8 : 12);
         return;
       default:
@@ -100,13 +112,13 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
       instance.outline(outline);
     } else if (this.material?.frosted) {
       applyReaderImmersiveMaterial(instance, this.material, true, true);
-      instance.backgroundEffect({
-        radius: READER_HEAVY_GLASS_BLUR_VP,
-        color: readerAppColor('app.surface.glassHeavy', this.scheme),
-      }).backgroundColor(Color.Transparent).border(border).shadow(shadow).outline(undefined);
+      instance.backgroundColor(Color.Transparent)
+        .backgroundEffect(readerFrostedPanelMaterial(this.scheme))
+        .border(border).shadow(READER_NO_SHADOW).outline(undefined);
     } else {
       applyReaderImmersiveMaterial(instance, this.material, true, true);
-      instance.backgroundEffect(undefined).backgroundColor(background).border(border).shadow(shadow).outline(undefined);
+      instance.backgroundEffect(undefined)
+        .backgroundColor(background).border(border).shadow(shadow).outline(undefined);
     }
   }
 

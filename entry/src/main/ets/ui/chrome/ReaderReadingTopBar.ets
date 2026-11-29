@@ -7,9 +7,10 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
 
 export type ReaderReadingTopBarVariant = 'reading' | 'directory' | 'manga';
 
@@ -49,17 +50,20 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
   private readonly primary: boolean;
   private readonly scheme: string;
   private readonly fontScale: number;
+  private readonly fillWidth: boolean;
 
-  constructor(variant: ReaderReadingTopBarVariant, primary: boolean, scheme: string, fontScale: number = 1) {
+  constructor(variant: ReaderReadingTopBarVariant, primary: boolean, scheme: string, fontScale: number = 1,
+    fillWidth: boolean = true) {
     this.variant = variant;
     this.primary = primary;
     this.scheme = scheme;
     this.fontScale = fontScale;
+    this.fillWidth = fillWidth;
   }
 
   applyNormalAttribute(instance: TextAttribute): void {
     instance.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .ellipsisMode(!this.primary && readerHarmonyApi24() ? EllipsisMode.CENTER : EllipsisMode.END);
+      .ellipsisMode(this.variant !== 'reading' && !this.primary && readerHarmonyApi24() ? EllipsisMode.CENTER : EllipsisMode.END);
     if (this.variant === 'manga') {
       instance.fontFamily(this.primary ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
         .fontWeight(this.primary ? FontWeight.Bold : FontWeight.Regular);
@@ -69,9 +73,11 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
     const reading = this.variant === 'reading';
     const style = reading ? (this.primary ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_CONTROL_CHAPTER_SOURCE) :
       (this.primary ? TYPE_READER_DIRECTORY_BOOK_TITLE : TYPE_READER_DIRECTORY_CHAPTER);
-    if (reading) instance.width('100%').textAlign(TextAlign.Start)
-      .lineHeight(style.lineHeightFp as number).letterSpacing(style.letterSpacingFp as number);
-    else instance.width('100%').height(Math.ceil((this.primary ? 22 : 17) * this.fontScale))
+    if (reading) {
+      if (this.fillWidth) instance.width('100%');
+      instance.textAlign(TextAlign.Start)
+        .lineHeight(style.lineHeightFp as number).letterSpacing(style.letterSpacingFp as number);
+    } else instance.width('100%').height(Math.ceil((this.primary ? 22 : 17) * this.fontScale))
       .minFontScale(1).maxFontScale(this.fontScale);
     instance.fontFamily(style.fontFamily).fontWeight(style.fontWeight).fontSize(style.fontSizeFp)
       .fontColor(readerAppColor(this.primary ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
@@ -91,11 +97,13 @@ export struct ReaderReadingTopBar {
   @Prop barHeight: number = 54;
   @Prop bookTitle: string = '';
   @Prop subtitle: string = '';
+  @Prop subtitleSource: string = '';
   @Prop scheme: string = 'day';
   @Prop inputEnabled: boolean = true;
   @Prop blurEnabled: boolean = false;
   @BuilderParam leading: () => void = this.empty;
   @BuilderParam trailing: () => void = this.empty;
+  @State private subtitleWidthVp: number = 0;
 
   @Builder private empty() {}
 
@@ -106,6 +114,8 @@ export struct ReaderReadingTopBar {
 
   private measuredHeightKey: string = '';
   private measuredHeight: number = 54;
+  private subtitleLayoutKey: string = '';
+  private subtitleLayout: ReaderReadingTopBarSubtitleLayout = { primary: '', sourceTail: '', showSource: false };
   private resolvedHeight(): number {
     const key = `${this.variant}|${this.barHeight}|${this.windowMetricsRevision}`;
     const ready = readerReadingTopBarFontsReady(this.variant);
@@ -116,35 +126,98 @@ export struct ReaderReadingTopBar {
     return this.measuredHeight;
   }
 
+  private measureSubtitleWidth(text: string): number | undefined {
+    if (text.length === 0) return 0;
+    const style = TYPE_READER_CONTROL_CHAPTER_SOURCE;
+    try {
+      const context = this.getUIContext();
+      const width = context.px2vp(context.getMeasureUtils().measureText({
+        textContent: text,
+        fontSize: style.fontSizeFp,
+        fontFamily: style.fontFamily,
+        fontWeight: style.fontWeight,
+        letterSpacing: style.letterSpacingFp === undefined ? undefined : `${style.letterSpacingFp}fp`,
+      }));
+      return Number.isFinite(width) && width >= 0 ? width : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  private resolvedSubtitle(): ReaderReadingTopBarSubtitleLayout {
+    if (this.variant !== 'reading' || this.subtitleSource.trim().length === 0) {
+      return { primary: this.subtitle, sourceTail: '', showSource: false };
+    }
+    const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.windowMetricsRevision}`;
+    const ready = readerReadingTopBarFontsReady('reading');
+    if (!ready || this.subtitleLayoutKey !== key) {
+      this.subtitleLayout = resolveReaderReadingTopBarSubtitle(
+        this.subtitle,
+        this.subtitleSource,
+        this.subtitleWidthVp,
+        (text: string): number | undefined => this.measureSubtitleWidth(text),
+      );
+      this.subtitleLayoutKey = ready ? key : '';
+    }
+    return this.subtitleLayout;
+  }
+
   private materialDecision(): ReaderSurfaceMaterialDecision {
     return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.appScheme, this.systemScheme);
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Row({ space: this.variant === 'reading' ? 8 : 0 }) {
+      Row({ space: this.variant === 'reading' ? 4 : 0 }) {
         this.leading();
         Column({ space: this.variant === 'manga' ? 1 : this.variant === 'reading' ? 5 : 6 }) {
           Text(this.bookTitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, true, this.scheme, this.titleFontScale()));
-          Text(this.subtitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale()));
+          if (this.resolvedSubtitle().showSource) {
+            Row() {
+              Text(this.resolvedSubtitle().primary)
+                .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), false))
+                .flexShrink(0);
+              Text(this.resolvedSubtitle().sourceTail)
+                .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), true))
+                .layoutWeight(1)
+                .constraintSize({ minWidth: 0 });
+            }.width('100%').alignItems(VerticalAlign.Center);
+          } else {
+            Text(this.resolvedSubtitle().primary)
+              .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale()));
+          }
         }.layoutWeight(1)
           .constraintSize({ minWidth: 0 })
           .margin({ left: this.variant === 'directory' ? 8 : 0 })
-          .alignItems(this.variant === 'reading' ? HorizontalAlign.Start : HorizontalAlign.Center);
+          .alignItems(this.variant === 'reading' ? HorizontalAlign.Start : HorizontalAlign.Center)
+          .onAreaChange((_previous: Area, current: Area): void => {
+            if (this.variant !== 'reading') return;
+            const width = Number(current.width);
+            if (Number.isFinite(width) && width > 0 && Math.abs(width - this.subtitleWidthVp) > 0.5) {
+              this.subtitleWidthVp = width;
+            }
+          });
         this.trailing();
       }.width('100%').height('100%')
-        .padding(this.variant === 'reading' ? { left: 13, right: 13 } : 0)
+        .padding(this.variant === 'reading' ? { left: 8, right: 8 } : 0)
         .alignItems(VerticalAlign.Center).enabled(this.inputEnabled)
         .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
     }.width(this.barWidth).height(this.resolvedHeight())
       .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
         Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
-      .backgroundEffect(this.materialDecision().frosted ? readerHeaderVeilMaterial(true, this.scheme) : undefined)
+      .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
       .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
-        { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+        this.materialDecision().frosted ?
+          { width: 1, color: this.scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF' } :
+          { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+      .outline(this.materialDecision().frosted ?
+        { width: 1, color: this.scheme === 'night' ? '#24FFFFFF' : '#161E2421', radius: this.resolvedHeight() / 2 } :
+        undefined)
       .borderRadius(this.resolvedHeight() / 2)
       .clip(false)
-      .shadow(this.materialDecision().native ? undefined : readerSurfaceElevation('raised', this.scheme))
+      .shadow(this.materialDecision().native ?
+        READER_NO_SHADOW : this.materialDecision().frosted ?
+          readerFloatingHudShadow(this.scheme, 'top') : readerSurfaceElevation('raised', this.scheme))
       .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()))
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

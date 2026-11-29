@@ -8,9 +8,9 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
-import { readerOverlayViewport } from '../layout/ReaderOverlayGeometry';
-import { READER_HEAVY_GLASS_BLUR_VP, readerSurfaceElevation, resolveSheetSpec, type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
+import { readerFloatingHudShadow, readerSurfaceElevation, resolveSheetSpec, type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
   readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
 
 /** The cover owns native modal isolation and system Back. The scrim and
@@ -163,7 +163,8 @@ export struct ReaderBottomSheet {
         Stack().width('100%').height('100%')
           .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
             readerAppColor(this.spec().hostMaskRole, this.scheme), this.frameMaterial().native))
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+            [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
           .accessibilityLevel('no')
           .onClick((): void => {
             if (this.mounted && this.visible && this.opened) this.onRequestClose();
@@ -193,23 +194,25 @@ export struct ReaderBottomSheet {
   private frame(generation: number) {
     Column() {
       if (this.specId === 'bookshelf-book-action') {
-        Scroll() { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto);
+        Scroll() { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+          .constraintSize({ maxHeight: Math.max(0, this.frameViewport().height - this.frameBottomPadding()) });
       } else {
         this.content();
       }
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
-      .renderGroup(!this.opened || !this.visible)
+      .renderGroup(!(this.frameMaterial().native || this.frameMaterial().frosted) && (!this.opened || !this.visible))
       .constraintSize({ maxHeight: this.frameViewport().height })
-      .backgroundEffect(this.frameMaterial().frosted ?
-        { radius: READER_HEAVY_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.scheme) } : undefined)
-      .backgroundColor(this.frameMaterial().native || this.frameMaterial().frosted ?
-        Color.Transparent : readerAppColor(this.spec().hostBackgroundRole, this.scheme))
-      .border(this.frameMaterial().native ? { width: 0, color: Color.Transparent } :
-        { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
+      .padding({ bottom: this.frameBottomPadding() })
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
-      .shadow(this.frameMaterial().native ? undefined : this.frameShadow())
-      .attributeModifier(new ReaderImmersiveMaterialModifier(this.frameMaterial(), readerNativeSurfaceOutline(this.scheme,
-        { topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius }, 'top'))).clip(true)
+      .backgroundColor(this.frameMaterial().frosted ?
+        (this.scheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+        readerAppColor(this.spec().hostBackgroundRole, this.scheme))
+      .backgroundEffect(undefined)
+      .border(this.frameMaterial().frosted ?
+        { width: { top: this.spec().hostBorderWidth }, color: this.scheme === 'night' ? '#24FFFFFF' : '#1A1E2421' } :
+        { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
+      .shadow(this.frameShadow())
+      .clip(true)
       .hitTestBehavior(HitTestMode.Default).focusable(true).focusScopeId(this.transitionNativeId(), true, false)
       .onAppear((): void => {
         if (!this.mounted || generation !== this.frameGeneration) return;
@@ -256,13 +259,31 @@ export struct ReaderBottomSheet {
     return readerSurfaceMaterialDecision('modalSheet', this.appearancePreferences, this.scheme, this.systemScheme);
   }
 
-  private frameViewport(): ReaderRectVp {
+  private sheetViewport(): ReaderBottomSheetViewport {
     this.metricsRevision;
-    return readerOverlayViewport(readerWindowMetrics());
+    return readerBottomSheetViewport(readerWindowMetrics());
+  }
+
+  private frameViewport(): ReaderRectVp {
+    return this.sheetViewport().viewport;
+  }
+
+  private frameBottomSafeInset(): number {
+    return this.sheetViewport().bottomSafeInset;
+  }
+
+  private frameBottomPadding(): number {
+    return readerBottomSheetBottomPadding(this.frameBottomSafeInset(), this.spec().contentBottom);
   }
 
   private frameShadow(): ShadowOptions {
     this.metricsRevision;
+    if (this.frameMaterial().native) {
+      return READER_NO_SHADOW;
+    }
+    if (this.frameMaterial().frosted) {
+      return readerFloatingHudShadow(this.scheme, 'bottom');
+    }
     return readerSurfaceElevation(this.spec().hostElevation, this.scheme);
   }
 

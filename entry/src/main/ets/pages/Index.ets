@@ -7,7 +7,7 @@ import { AppSecondaryRouteStack, AppWideSettingsRoute, AppWideSettingsStackConte
   type AppWideSettingsRouteInput } from './AppSecondaryRouteStack';
 import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertOwner';
 import { ReaderNativeAlertWindow } from '../ui/platform/ReaderNativeAlertWindow';
-import { readerAppColor } from '../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../ui/foundation/ReaderAppColors';
 import { BookshelfGroupPresentation } from '../features/bookshelf/presentation/BookshelfGroupPresentation';
 import { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
@@ -66,6 +66,8 @@ import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation
 import { readerMainNavigationMode } from '../features/shell/MainNavigationSpec';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry
 @Component
@@ -87,6 +89,8 @@ struct Index {
   });
 
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @StorageLink('readerReduceMotion') @Watch('onReaderParentMotionPolicyChanged') private appReduceMotion: boolean = false;
 
   @StorageLink('readerWindowMetricsRevision') @Watch('onReaderParentWindowChanged') readerWindowMetricsRevision: number = 0;
@@ -369,9 +373,8 @@ struct Index {
       .width('100%')
       .height(LayoutPolicy.matchParent)
       .backgroundColor(readerAppColor('app.window.background', this.appThemeScheme))
-      .expandSafeArea(this.mangaOwnsWindowEdges() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [SafeAreaType.SYSTEM],
-        this.mangaOwnsWindowEdges() ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END] :
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM],
         this.mangaOwnsWindowEdges() ? [LayoutSafeAreaEdge.ALL] : [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   }
@@ -406,7 +409,9 @@ struct Index {
         route: this.route, directoryTarget: this.directoryReturnTarget,
         detail: this.presentedReaderDetail(), detailMatchesBook: (): boolean => this.readingMotion.matchesBook(),
         detailAboveReader: this.detailAboveReader(),
-        foreground: this.searchAppForeground, covered: this.arkWebCapturesInput, expanded: this.expandedLayout(),
+        foreground: this.searchAppForeground,
+        covered: this.arkWebCapturesInput || this.shelfGroupPresentation.identity.length > 0,
+        expanded: this.expandedLayout(),
         reduceMotion: this.appReduceMotion, viewportWidth: this.routeViewportWidth(),
         ports: (): RetainedReaderScenePorts => this.journeys.retainedReaderPorts(),
         backGestureEnabled: this.readerDetailBackGestureEnabled(), detailMotion: this.readingMotion,
@@ -462,6 +467,12 @@ struct Index {
 
   private appRouteSafeTop(route: ReaderRoute): number {
     if (route === 'detail' || route === 'directory') return 0;
+    if (isReaderNativeChromeStyle(this.navigationPreferences) && (
+      route === 'bookshelf' || route === 'downloads' || (route === 'settings' && !this.expandedLayout()) ||
+      route === 'bookshelfSettings' || route === 'bookshelfManagement' ||
+      route === 'sync' || route === 'rulesManagement' || route === 'sourceTools')) {
+      return 0;
+    }
     return this.appContentTopInset();
   }
 
@@ -553,13 +564,13 @@ struct Index {
         entry: this.readingEntry, source: this.sourceSwitchPresentation, manga: this.mangaSourceSwitch,
         entryPickerAllowed: this.route === 'detail' || this.route === 'bookshelf' || this.journeys.isDetailDirectoryRoute(),
         interactive: this.searchAppForeground && !this.arkWebCapturesInput,
-        consumeTopInset: this.readerOwnsWindowEdges(), actions: this.journeys.sourceSwitchActions,
+        consumeTopInset: true, actions: this.journeys.sourceSwitchActions,
       },
       modals: {
         groups: this.shelfGroupPresentation, imports: this.shelfMutations, json: this.jsonImportPresentation,
         expandedLayout: this.expandedLayout(),
         groupInput: (): boolean => this.searchAppForeground && !this.arkWebCapturesInput &&
-          (this.route === 'bookshelf' || this.route === 'detail'),
+          (this.route === 'bookshelf' || this.route === 'detail' || this.route === 'reading'),
         canRestoreImportFocus: (): boolean => this.journeys.isInteractiveBookshelfPresentation(
           this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount) &&
           !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
@@ -579,7 +590,8 @@ struct Index {
           this.shelfRead.snapshot.visualAdmitted && !this.shelfRead.headerScrolled,
         pageInputEnabled: !this.arkWebCapturesInput && (this.route === 'bookshelf' ? this.bookshelfContentAcceptsInput() :
           this.route === 'detail' ? this.journeys.detailContentIsForeground() :
-          !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible),
+          this.shelfGroupPresentation.identity.length === 0 &&
+            !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible),
       },
     });
   }

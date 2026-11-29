@@ -1,6 +1,6 @@
 import lazy { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import type { HdsTabsFloatingStyle } from '@kit.UIDesignKit';
-import { MAIN_TABS, readerMainTabIconResource, type MainTabDef } from './ReaderMainTabs';
+import { MAIN_TABS, readerNativeMainTabIconResource, type MainTabDef } from './ReaderMainTabs';
 import type { ReaderNavigationAppearance, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
@@ -34,46 +34,58 @@ export struct ReaderSystemNavigationBar {
   }
 
   @Builder
+  private tabSlot(tab: MainTabDef) {
+    TabContent() {
+      Stack() {}.width(0).height(0).accessibilityLevel('no');
+    }.tabBar(BottomTabBarStyle.of($r(`app.media.${readerNativeMainTabIconResource(tab.key, tab.key === this.current, this.scheme)}`),
+      tab.label)
+      .labelStyle({ selectedColor: this.scheme === 'night' ? '#86CEA8' : '#1E5C45',
+        unselectedColor: this.scheme === 'night' ? '#9DA6A1' : '#5A605C' }).id(`reader-main-tab-${tab.key}`));
+  }
+
+  @Builder
   private tabItems() {
-    ForEach(MAIN_TABS, (tab: MainTabDef): void => {
-      TabContent() {
-        Stack() {}.width(0).height(0).accessibilityLevel('no');
-      }.tabBar(BottomTabBarStyle.of($r(`app.media.${readerMainTabIconResource(tab.key, tab.key === this.current, this.scheme)}`),
-        tab.label)
-        .iconStyle({ selectedColor: readerAppColor('TOK_GREEN', this.scheme),
-          unselectedColor: readerAppColor('TOK_MUTED', this.scheme) })
-        .labelStyle({ selectedColor: readerAppColor('TOK_GREEN', this.scheme),
-          unselectedColor: readerAppColor('TOK_MUTED', this.scheme) }).id(`reader-main-tab-${tab.key}`));
-    }, (tab: MainTabDef): string => tab.key);
+    if (MAIN_TABS.length > 0) this.tabSlot(MAIN_TABS[0]);
+    if (MAIN_TABS.length > 1) this.tabSlot(MAIN_TABS[1]);
+    if (MAIN_TABS.length > 2) this.tabSlot(MAIN_TABS[2]);
+    if (MAIN_TABS.length > 3) this.tabSlot(MAIN_TABS[3]);
   }
 
   @Builder
   private bottomBar() {
-    HdsTabs({ index: this.selectedIndex() }) {
-      this.tabItems();
-    }.width(this.surfaceWidth).height(this.surfaceHeight)
-    .vertical(false).barPosition(BarPosition.End).barOverlap(true)
-    .barFloatingStyle(this.floatingStyle())
-    .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
-    .onContentWillChange(this.selectionHandler(this.current))
-    .onTabBarClick(this.currentTapHandler(this.current));
+    Stack() {
+      ForEach([`${this.scheme}:${this.appearance}`], (_renderKey: string): void => {
+        HdsTabs({ index: this.selectedIndex() }) {
+          this.tabItems();
+        }.width(this.surfaceWidth).height(this.surfaceHeight)
+        .vertical(false).barPosition(BarPosition.End).barOverlap(true)
+        .barFloatingStyle(this.floatingStyle())
+        .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
+        .onContentWillChange(this.selectionHandler(this.current))
+        .onTabBarClick(this.currentTapHandler(this.current));
+      }, (renderKey: string): string => renderKey);
+    }.width(this.surfaceWidth).height(this.surfaceHeight);
   }
 
   @Builder
   private rail() {
-    HdsTabs({ index: this.selectedIndex() }) {
-      this.tabItems();
-    }.width(this.surfaceWidth).height(this.surfaceHeight)
-    .vertical(true).barPosition(BarPosition.Start).barOverlap(false).barMode(BarMode.Fixed)
-    .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
-    .barBackgroundColor(Color.Transparent)
-    .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK)
-    .backgroundEffect(undefined).backgroundColor(Color.Transparent)
-    .border({ width: 0, color: Color.Transparent }).shadow(undefined)
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))
-    .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
-    .onContentWillChange(this.selectionHandler(this.current))
-    .onTabBarClick(this.currentTapHandler(this.current));
+    Stack() {
+      ForEach([`${this.scheme}:${this.appearance}`], (_renderKey: string): void => {
+        HdsTabs({ index: this.selectedIndex() }) {
+          this.tabItems();
+        }.width(this.surfaceWidth).height(this.surfaceHeight)
+        .vertical(true).barPosition(BarPosition.Start).barOverlap(false).barMode(BarMode.Fixed)
+        .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE : BlurStyle.COMPONENT_THIN)
+        .backgroundEffect(undefined).backgroundColor(Color.Transparent)
+        .border({ width: 0, color: Color.Transparent }).shadow(undefined)
+        .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))
+        .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
+        .onContentWillChange(this.selectionHandler(this.current))
+        .onTabBarClick(this.currentTapHandler(this.current));
+      }, (renderKey: string): string => renderKey);
+    }.width(this.surfaceWidth).height(this.surfaceHeight);
   }
 
   private railMaterial(): ReaderSurfaceMaterialDecision | undefined {

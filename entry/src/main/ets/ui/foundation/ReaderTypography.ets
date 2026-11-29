@@ -335,12 +335,14 @@ export const TYPE_SHELF_MANAGEMENT_SMALL_ACTION = new ReaderTextStyle(
 // `Reader/ImmersiveMeta` tuple, but remain separate semantic contracts so a
 // later design change to time, progress, or page ordinal does not couple the
 // other corners by accident.
+export const TYPE_READER_IMMERSIVE_TOP_TITLE = new ReaderTextStyle(
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12.5, 14, 0, 'system', 'figmaNode');
 export const TYPE_READER_IMMERSIVE_TIME = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 14.4, 0, 'system', 'figmaNode');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 16, 0, 'system', 'figmaNode');
 export const TYPE_READER_IMMERSIVE_PROGRESS = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 14.4, 0, 'system', 'figmaNode');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 16, 0, 'system', 'figmaNode');
 export const TYPE_READER_IMMERSIVE_PAGE_ORDINAL = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 14.4, 0, 'system', 'figmaNode');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 16, 0, 'system', 'figmaNode');
 export const TYPE_READER_SESSION_LABEL = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 10, 12.5, 0, 'system', 'figmaNode');
 export const TYPE_READER_SESSION_COUNTDOWN = new ReaderTextStyle(

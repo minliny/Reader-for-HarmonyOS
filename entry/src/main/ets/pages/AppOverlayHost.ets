@@ -101,10 +101,10 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         interactive: $$.sourceSwitch.interactive, reduceMotion: $$.reduceMotion,
         consumeTopInset: $$.sourceSwitch.consumeTopInset, actions: $$.sourceSwitch.actions,
       });
-    }.width('100%').height('100%').padding({ top: $$.topInset })
+    }.width('100%').height('100%')
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
-      if ($$.route === 'bookshelf' || $$.route === 'detail') {
+      if ($$.route === 'bookshelf' || $$.route === 'detail' || $$.route === 'reading') {
         BookshelfGroupDialog({ presentation: $$.modals.groups, isInputAllowed: $$.modals.groupInput });
       }
       if ($$.route === 'bookshelf') {

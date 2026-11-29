@@ -377,3 +377,29 @@ test('R14 cannot pass a requested feature missing companion or scan evidence', (
   assert.deepEqual(gate({ features: [{ id: 'feature', state: 'fail', detail: 'selected value never changed' }] })
     .violations.map(issue => issue.rule), ['R14']);
 });
+
+test('bottom-center windowEdge sheets dock flush at window bottom even with asymmetric horizontal cutouts', () => {
+  const edgeViewport = {
+    x: safeViewport.x,
+    y: safeViewport.y,
+    width: safeViewport.width,
+    height: viewport.y + viewport.height - safeViewport.y,
+  };
+  for (const sheetId of ['reader-bookshelf-more-sheet', 'reader-control-more-menu', 'reader-detail-more-sheet']) {
+    const dockedSheet = panel({
+      id: sheetId,
+      placement: 'bottom-center',
+      bounds: rect(safeViewport.x, 320, safeViewport.width, 280),
+      viewport: edgeViewport,
+      windowEdge: true,
+      close: 'native-dismiss',
+    });
+    assert.deepEqual(gate({ surfaces: [dockedSheet] }).violations, []);
+
+    const hollowCavitySheet = {
+      ...dockedSheet,
+      bounds: rect(safeViewport.x, 320, safeViewport.width, 252),
+    };
+    assert.deepEqual(gate({ surfaces: [hollowCavitySheet] }).violations.map(issue => issue.rule), ['R10']);
+  }
+});

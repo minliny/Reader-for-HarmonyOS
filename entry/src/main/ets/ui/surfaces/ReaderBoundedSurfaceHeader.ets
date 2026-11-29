@@ -172,14 +172,14 @@ export struct ReaderBoundedSurfaceHeader {
     Column({ space: 0 }) {
       Row() {
         Blank().width(this.sheetSpec().handleWidth).height(this.sheetSpec().handleHeight)
-          .backgroundColor(readerAppColor(this.sheetSpec().handleRole, this.appThemeScheme))
+          .backgroundColor(readerAppColor(this.sheetSpec().handleRole, this.drawerScheme()))
           .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2);
       }.width('100%').justifyContent(FlexAlign.Center)
         .margin({ top: this.sheetSpec().handleTop, bottom: this.sheetSpec().handleBottom });
       Row({ space: this.sheetSpec().compactHeader ? this.sheetSpec().titleGap : 0 }) {
         Text(this.title).fontFamily(this.sheetSpec().titleFontFamily).fontWeight(this.sheetSpec().titleFontWeight)
           .fontSize(this.sheetSpec().titleFontSize).lineHeight(this.sheetSpec().titleLineHeight).halfLeading(true)
-          .fontColor(readerAppColor(this.sheetSpec().titleRole, this.appThemeScheme)).maxLines(1)
+          .fontColor(readerAppColor(this.sheetSpec().titleRole, this.drawerScheme())).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width(this.sheetSpec().compactHeader ? undefined : '100%')
           .layoutWeight(this.sheetSpec().compactHeader ? 1 : 0);
@@ -195,10 +195,10 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private sheetClose() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(readerPaperActionIcon('close', this.appThemeScheme))
+      Image(readerPaperActionIcon('close', this.drawerScheme()))
         .width(this.sheetSpec().closeIcon).height(this.sheetSpec().closeIcon).accessibilityLevel('no');
     }.width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, this.actionEnabled))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')
       .onClick((): void => { if (this.actionEnabled) this.onClose(); });
   }

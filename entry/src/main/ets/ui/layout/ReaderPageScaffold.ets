@@ -84,6 +84,8 @@ export struct ReaderPageScaffold {
         }.id(readerTransitionsEnabled() ? this.transitionHeaderId() : undefined)
           .width('100%').padding({ left: this.geometry.header.insetLeft, right: this.geometry.header.insetRight })
           .margin({ top: this.geometry.header.top }).zIndex(10)
+          .expandSafeArea(this.frameStyle.header.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+            this.frameStyle.header.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
           .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
       }
       // Keep sibling blocking on a child hit. A layout carrier's empty lane
@@ -110,15 +112,16 @@ export struct ReaderPageScaffold {
       .padding({ left: this.geometry.frameInsetLeft, right: this.geometry.frameInsetRight })
       .attributeModifier(new ReaderPageFrameModifier(this.frameStyle))
       .expandSafeArea(
-        this.frameStyle.safeArea === 'none' ? [] :
-          this.frameStyle.safeArea === 'systemCutoutAll' ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [SafeAreaType.SYSTEM],
+        this.frameStyle.safeArea === 'none' ? [] : [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
         this.frameStyle.safeArea === 'none' ? [] :
           this.frameStyle.safeArea === 'systemCutoutAll' ?
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END] :
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .ignoreLayoutSafeArea(
-        this.frameStyle.safeArea === 'systemCutoutAll' ? [LayoutSafeAreaType.SYSTEM] : [],
-        this.frameStyle.safeArea === 'systemCutoutAll' ? [LayoutSafeAreaEdge.ALL] : [])
+        this.frameStyle.safeArea === 'none' ? [] : [LayoutSafeAreaType.SYSTEM],
+        this.frameStyle.safeArea === 'none' ? [] :
+          this.frameStyle.safeArea === 'systemCutoutAll' ? [LayoutSafeAreaEdge.ALL] :
+            [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       .opacity(this.pageVisible ? 1 : 0)
       .hitTestBehavior(this.pageVisible && !this.transparentContent ? HitTestMode.Default : HitTestMode.Transparent)
       .onAppear((): void => this.observeMount());

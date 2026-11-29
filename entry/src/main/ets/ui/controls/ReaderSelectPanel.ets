@@ -1,7 +1,7 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
-import { READER_GLASS_BLUR_VP, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline,
+import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { FrameCallback } from '@kit.ArkUI';
 import type { AnimatorResult } from '@ohos.animator';
@@ -329,15 +329,15 @@ export struct ReaderSelectPanel {
     .height(this.panelHeight())
     .padding(this.variant === 'appearanceLibrary' ? 3 : 0)
     .zIndex(10)
-    .backgroundEffect(this.panelMaterial().frosted && this.menuHeaderHeight === 0 ?
-      { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
     .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted || this.menuHeaderHeight > 0 ?
       Color.Transparent : this.panelBackgroundColor())
+    .backgroundEffect(this.panelMaterial().frosted && this.menuHeaderHeight === 0 ?
+      readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
     .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
       { width: this.menuHeaderHeight > 0 ? 0 : TOK_BORDER_W, color: this.panelBorderColor() })
     .borderRadius(this.panelRadius())
     .opacity(this.panelOpacity)
-    .shadow(this.panelMaterial().native ? undefined : this.panelShadow())
+    .shadow(this.panelMaterial().native || this.panelMaterial().frosted ? READER_NO_SHADOW : this.panelShadow())
     .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial(),
       readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
     .clip(true).onAppear((): void => {
@@ -356,9 +356,9 @@ export struct ReaderSelectPanel {
       .id(`${this.selectionId}:frame`)
       .width('100%').height(this.searchablePaintHeight())
       .position({ x: 0, y: SOURCE_GROUP_SELECT_PAINT_INSET })
-      .backgroundEffect(this.panelMaterial().frosted ?
-        { radius: READER_GLASS_BLUR_VP, color: readerAppColor('app.surface.glassHeavy', this.appThemeScheme) } : undefined)
       .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted ? Color.Transparent : this.panelBackgroundColor())
+      .backgroundEffect(this.panelMaterial().frosted ?
+        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
       .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
         { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(SOURCE_GROUP_SELECT_RADIUS)

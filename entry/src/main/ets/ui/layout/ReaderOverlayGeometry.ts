@@ -6,9 +6,45 @@ import { readerScaledBarHeight, readerScaledControlHeight } from '../foundation/
 export type ReaderOverlayPlacement = 'center' | 'bottom' | 'anchor-start' | 'anchor-end' |
   'anchor-overlap-start' | 'anchor-overlap-end';
 
+export interface ReaderBottomSheetViewport {
+  readonly viewport: ReaderRectVp;
+  readonly bottomSafeInset: number;
+}
+
 function finite(value: number): number { return Number.isFinite(value) ? value : 0; }
 function size(value: number): number { return Math.max(0, finite(value)); }
 function clamp(value: number, min: number, max: number): number { return Math.max(min, Math.min(max, finite(value))); }
+
+/** Docked bottom-sheet frame extending to the window bottom when no keyboard occludes it. */
+export function readerBottomSheetViewport(
+  metrics: ReaderWindowMetricsSnapshot,
+  host?: ReaderRectVp,
+): ReaderBottomSheetViewport {
+  const windowWidth = size(metrics.windowRect.width);
+  const windowHeight = size(metrics.windowRect.height);
+  const safe = readerInteractiveSafeInsets(metrics);
+  const left = clamp(Math.max(finite(host?.left ?? 0), safe.left), 0, windowWidth);
+  const right = clamp(Math.min(host === undefined ? windowWidth : finite(host.left) + size(host.width),
+    windowWidth - safe.right), left, windowWidth);
+  const verticalHost = new ReaderRectVp(left, finite(host?.top ?? 0), right - left,
+    host === undefined ? windowHeight : size(host.height));
+  const keyboard = readerKeyboardViewport(metrics, verticalHost);
+  const top = clamp(keyboard.rect.top, 0, windowHeight);
+  const safeBottomEdge = clamp(keyboard.rect.top + keyboard.rect.height, top, windowHeight);
+  const hostBottom = host === undefined ? windowHeight : clamp(finite(host.top) + size(host.height), top, windowHeight);
+  const keyboardActive = keyboard.occluded || (!keyboard.known && finite(metrics.keyboardInsets.bottom) > 0);
+  const bottom = keyboardActive ? safeBottomEdge : Math.max(safeBottomEdge, hostBottom);
+  const bottomSafeInset = keyboardActive ? 0 : Math.max(0, bottom - safeBottomEdge);
+  return {
+    viewport: new ReaderRectVp(left, top, Math.max(0, right - left), Math.max(0, bottom - top)),
+    bottomSafeInset,
+  };
+}
+
+/** Merge visual bottom breathing room with system bottom safe inset instead of stacking them. */
+export function readerBottomSheetBottomPadding(bottomSafeInset: number, visualMinimum: number): number {
+  return Math.max(size(visualMinimum), size(bottomSafeInset));
+}
 
 /** Intersect the existing host with the window's interactive safe edges and keyboard lane in window-local vp. */
 export function readerOverlayViewport(metrics: ReaderWindowMetricsSnapshot, host?: ReaderRectVp, margins?: ReaderInsetsVp,

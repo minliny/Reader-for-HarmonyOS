@@ -51,6 +51,7 @@ interface ReaderNativeSurfaceSpec {
   placement?: LayoutAuditPlacement;
   anchorId?: string;
   contentId?: string;
+  windowEdge?: boolean;
 }
 
 const INTERACTIVE_TYPES: string[] = ['Button', 'TextInput', 'TextArea', 'Toggle', 'CheckBox', 'Checkbox', 'Radio',
@@ -64,12 +65,14 @@ const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
   { id: 'reader-control-appearance-overlay', close: 'native-dismiss' },
   { id: 'reader-source-v9-more-menu', close: 'native-dismiss' },
   { id: 'reader-source-group-panel', close: 'close-action', placement: 'anchor-overlap' },
-  { id: 'reader-search-sheet:filter', close: 'native-dismiss', placement: 'bottom-center' },
-  { id: 'reader-search-sheet:task', close: 'native-dismiss', placement: 'bottom-center' },
-  { id: 'reader-bookshelf-more-sheet', close: 'native-dismiss', placement: 'bottom-center' },
-  { id: 'reader-bookshelf-book-action-sheet', close: 'native-dismiss', placement: 'bottom-center' },
-  { id: 'reader-settings-select-phone:language', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options' },
-  { id: 'reader-settings-select-phone:startup', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options' },
+  { id: 'reader-search-sheet:filter', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-search-sheet:task', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-bookshelf-more-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-bookshelf-book-action-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-control-more-menu', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-detail-more-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-settings-select-phone:language', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options', windowEdge: true },
+  { id: 'reader-settings-select-phone:startup', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options', windowEdge: true },
   { id: 'reader-settings-select-tablet:language', close: 'native-dismiss', placement: 'anchor',
     anchorId: 'reader-settings-select-trigger:language', contentId: 'reader-settings-select-options' },
   { id: 'reader-settings-select-tablet:startup', close: 'native-dismiss', placement: 'anchor',
@@ -358,11 +361,20 @@ export class ReaderNativeLayoutAudit {
       const contentHeight = body?.bounds?.height;
       const bodyViewport = body?.clip;
       const overhead = node.bounds === undefined || bodyViewport === undefined ? undefined : Math.max(0, node.bounds.height - bodyViewport.height);
-      const frame: LayoutInvariantSurfaceAudit = { id: spec.id, bounds: node.bounds, viewport: node.surfaceHint?.viewport ?? safeViewport,
-        placement: node.surfaceHint?.placement ?? spec.placement,
+      const placement = node.surfaceHint?.placement ?? spec.placement;
+      const edgeViewport: LayoutInvariantRect | undefined = spec.windowEdge === true ?
+        (placement === 'bottom-center' && safeViewport !== undefined && windowViewport !== undefined ?
+          { x: safeViewport.x, y: safeViewport.y, width: safeViewport.width,
+            height: Math.max(0, windowViewport.y + windowViewport.height - safeViewport.y) } :
+          windowViewport ?? safeViewport) :
+        safeViewport;
+      const frame: LayoutInvariantSurfaceAudit = { id: spec.id, bounds: node.bounds,
+        viewport: node.surfaceHint?.viewport ?? edgeViewport,
+        placement,
         anchor: node.surfaceHint?.anchor ?? (spec.anchorId === undefined ? undefined : this.byId.get(spec.anchorId)?.bounds),
         contentBounds: body?.bounds, contentViewport: bodyViewport, expectsContentMeasurement: spec.contentId !== undefined,
-        naturalHeight: contentHeight === undefined || overhead === undefined ? undefined : contentHeight + overhead, close };
+        naturalHeight: contentHeight === undefined || overhead === undefined ? undefined : contentHeight + overhead,
+        close, windowEdge: spec.windowEdge };
       result.push(frame);
     }
     for (const node of this.nodes) {

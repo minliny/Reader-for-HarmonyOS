@@ -18,6 +18,9 @@ export struct ReaderFixedHeaderHost {
   build() {
     Column() { this.content(); }
       .width('100%')
+      .padding({ top: this.style.topSafeInset })
+      .expandSafeArea(this.style.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+        this.style.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
       .attributeModifier(new ReaderHeaderFrameModifier(this.style))
       .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent))
       .id(this.nativeMeasurement.id)

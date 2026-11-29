@@ -19,11 +19,17 @@ export class ReaderThemeHost {
   private static generation: number = 0;
   private static recoveryBarrier: (() => Promise<void>) | undefined = undefined;
   private static unsubscribe: (() => void) | undefined = undefined;
+  private static colorModeSync: ((mode: ReaderAppThemeMode, scheme: ReaderThemeScheme) => boolean) | undefined = undefined;
 
-  static async install(owner: ReaderRuntimeOwner, scheme: ReaderThemeScheme): Promise<void> {
+  static async install(
+    owner: ReaderRuntimeOwner,
+    scheme: ReaderThemeScheme,
+    onColorModeSync?: (mode: ReaderAppThemeMode, scheme: ReaderThemeScheme) => boolean,
+  ): Promise<void> {
     ReaderThemeHost.detach();
     const generation = ReaderThemeHost.generation;
     ReaderThemeHost.systemScheme = scheme;
+    ReaderThemeHost.colorModeSync = onColorModeSync;
     AppStorage.setOrCreate('readerSystemScheme', scheme);
     await owner.waitForPredecessorClose();
     if (generation !== ReaderThemeHost.generation || !ReaderRuntimeOwner.isCurrent(owner)) return;
@@ -52,6 +58,7 @@ export class ReaderThemeHost {
     ReaderThemeHost.unsubscribe = undefined;
     ReaderThemeHost.store = undefined;
     ReaderThemeHost.recoveryBarrier = undefined;
+    ReaderThemeHost.colorModeSync = undefined;
   }
 
   static setRecoveryBarrier(barrier: () => Promise<void>): void {
@@ -73,10 +80,12 @@ export class ReaderThemeHost {
     if (scheme === ReaderThemeHost.systemScheme) return;
     const generation = ReaderThemeHost.generation;
     ReaderThemeHost.systemScheme = scheme;
-    AppStorage.setOrCreate('readerSystemScheme', scheme);
+    const store = ReaderThemeHost.store;
+    if (store === undefined || store.current().appThemeMode === 'system') {
+      AppStorage.setOrCreate('readerSystemScheme', scheme);
+    }
     await ReaderThemeHost.prepareUserChange();
     if (generation !== ReaderThemeHost.generation) throw new Error('THEME_OWNER_CHANGED');
-    const store = ReaderThemeHost.store;
     if (store === undefined) return;
     const commit = await store.change((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
       changeAppearanceThemeSelection(current, 'system', '', scheme),
@@ -159,11 +168,13 @@ export class ReaderThemeHost {
 
   private static publish(snapshot: ReaderAppearanceSnapshot, revision: number): void {
     const scheme = effectiveAppScheme(appearanceThemeSelection(snapshot), ReaderThemeHost.systemScheme);
+    const synced = ReaderThemeHost.colorModeSync?.(snapshot.appThemeMode, scheme) === true;
+    AppStorage.setOrCreate('readerSystemScheme', synced ? scheme : ReaderThemeHost.systemScheme);
     AppStorage.setOrCreate('readerAppThemeMode', snapshot.appThemeMode);
     AppStorage.setOrCreate('readerAppScheme', scheme);
     AppStorage.setOrCreate('readerAppearanceRevision', revision);
     ReaderWindowCoordinator.updateAppChromeStyle(new ReaderWindowChromeStyle(
       readerAppColor('app.window.background', scheme), scheme === 'night' ? 'light' : 'dark',
-      readerAppColor('app.window.foreground', scheme)));
+      readerAppColor('app.window.foreground', scheme), '', true));
   }
 }

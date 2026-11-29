@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderInsetsVp, ReaderKeyboardAreaVp, ReaderRectVp, ReaderWindowMetricsSnapshot }
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
-import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport }
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport, readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport }
   from '../../entry/src/main/ets/ui/layout/ReaderOverlayGeometry.ts';
 
 test('a 320vp portrait overlay uses the window safe edges on its first frame', () => {
@@ -60,4 +60,94 @@ test('1.6× and 2× short settings menus budget the actual scaled row boxes and 
   assert.equal(readerOverlayListHeight(0, tabletRow, 2, 1, 0, 0, 1, 0), 115);
   const largeTabletRow = readerOverlayChoiceRowHeight(44, 20, 2, 10);
   assert.equal(readerOverlayListHeight(0, largeTabletRow, 2, 1, 0, 0, 1, 0), 131);
+});
+
+test('readerBottomSheetViewport extends flush to window bottom and absorbs nav inset without keyboard', () => {
+  const window = new ReaderRectVp(0, 0, 390, 844);
+  const metrics = new ReaderWindowMetricsSnapshot(
+    window,
+    window,
+    new ReaderInsetsVp(0, 38, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 28),
+  );
+  const box = readerBottomSheetViewport(metrics);
+  const safeViewport = readerOverlayViewport(metrics);
+  assert.deepEqual(box.viewport, new ReaderRectVp(0, 38, 390, 806));
+  assert.equal(box.bottomSafeInset, 28);
+  assert.equal(box.viewport.height - box.bottomSafeInset, safeViewport.height);
+});
+
+test('readerBottomSheetViewport respects asymmetric landscape cutouts while extending to window bottom', () => {
+  const window = new ReaderRectVp(0, 0, 844, 390);
+  const metrics = new ReaderWindowMetricsSnapshot(
+    window,
+    window,
+    new ReaderInsetsVp(0, 24, 0, 0),
+    new ReaderInsetsVp(36, 0, 12, 0),
+    new ReaderInsetsVp(0, 0, 0, 21),
+    new ReaderInsetsVp(0, 0, 0, 0),
+  );
+  const box = readerBottomSheetViewport(metrics);
+  assert.deepEqual(box.viewport, new ReaderRectVp(36, 24, 796, 366));
+  assert.equal(box.bottomSafeInset, 21);
+});
+
+test('readerBottomSheetViewport stops above keyboard without extra bottomSafeInset', () => {
+  const window = new ReaderRectVp(0, 0, 390, 844);
+  const metrics = new ReaderWindowMetricsSnapshot(
+    window,
+    window,
+    new ReaderInsetsVp(0, 38, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 28),
+  );
+  metrics.ready = true;
+  metrics.keyboardArea = new ReaderKeyboardAreaVp(true, true, [new ReaderRectVp(0, 520, 390, 324)]);
+  const box = readerBottomSheetViewport(metrics);
+  assert.deepEqual(box.viewport, new ReaderRectVp(0, 38, 390, 482));
+  assert.equal(box.bottomSafeInset, 0);
+
+  const legacyMetrics = new ReaderWindowMetricsSnapshot(
+    window,
+    window,
+    new ReaderInsetsVp(0, 38, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 28),
+    new ReaderInsetsVp(0, 0, 0, 300),
+  );
+  const legacyBox = readerBottomSheetViewport(legacyMetrics);
+  assert.deepEqual(legacyBox.viewport, new ReaderRectVp(0, 38, 390, 506));
+  assert.equal(legacyBox.bottomSafeInset, 0);
+});
+
+test('readerBottomSheetViewport bounds to explicit host and handles unready zero metrics', () => {
+  const window = new ReaderRectVp(0, 0, 390, 844);
+  const metrics = new ReaderWindowMetricsSnapshot(
+    window,
+    window,
+    new ReaderInsetsVp(0, 38, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 0),
+    new ReaderInsetsVp(0, 0, 0, 28),
+  );
+  const bounded = readerBottomSheetViewport(metrics, new ReaderRectVp(10, 48, 370, 796));
+  assert.deepEqual(bounded.viewport, new ReaderRectVp(10, 48, 370, 796));
+  assert.equal(bounded.bottomSafeInset, 28);
+
+  const zero = readerBottomSheetViewport(new ReaderWindowMetricsSnapshot());
+  assert.deepEqual(zero.viewport, new ReaderRectVp(0, 0, 0, 0));
+  assert.equal(zero.bottomSafeInset, 0);
+});
+
+test('readerBottomSheetBottomPadding merges nav safe inset and visual breathing room without stacking', () => {
+  assert.equal(readerBottomSheetBottomPadding(28, 16), 28);
+  assert.equal(readerBottomSheetBottomPadding(28, 20), 28);
+  assert.equal(readerBottomSheetBottomPadding(48, 16), 48);
+  assert.equal(readerBottomSheetBottomPadding(0, 16), 16);
+  assert.equal(readerBottomSheetBottomPadding(0, 20), 20);
+  assert.equal(readerBottomSheetBottomPadding(-4, Number.NaN), 0);
 });

@@ -3,6 +3,7 @@ import type { Configuration } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { deviceInfo, type BusinessError } from '@kit.BasicServicesKit';
 import { ReaderBrightnessWriter, type ReaderBrightnessWindow } from './ReaderBrightnessWriter';
+import { ReaderOverlayChromeStack } from './ReaderOverlayChromeStack';
 import { ReaderStatusBarMeasurement } from './ReaderStatusBarMeasurement';
 import { ReaderTopSafeAreaMeasurement, type ReaderTopAvoidAreas, type ReaderTopSafeAreaPhase }
   from './ReaderTopSafeAreaMeasurement';
@@ -134,7 +135,7 @@ interface ReaderWindowStepResult {
   failure?: Error;
 }
 
-const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B241D');
+const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B241D', '', true);
 
 /**
  * The single HarmonyOS window boundary for Reader.
@@ -174,6 +175,8 @@ export class ReaderWindowCoordinator {
   private static avoidAreaListener: ((options: window.AvoidAreaOptions) => void) | undefined = undefined;
   private static desiredChrome: ReaderWindowChromeRequest =
     new ReaderWindowChromeRequest('app', APP_CHROME_STYLE);
+  private static readonly overlayChromeStack: ReaderOverlayChromeStack<ReaderWindowChromeStyle> =
+    new ReaderOverlayChromeStack<ReaderWindowChromeStyle>();
   private static desiredChromeRevision: number = 0;
   private static appliedChromeRevision: number = -1;
   private static limitedChromeRevision: number = -1;
@@ -309,6 +312,7 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.limitedPolicyRevision = -1;
     ReaderWindowCoordinator.appliedChromeRevision = -1;
     ReaderWindowCoordinator.limitedChromeRevision = -1;
+    ReaderWindowCoordinator.overlayChromeStack.clear();
     if (win !== undefined) ReaderWindowCoordinator.publishUiConfigurationRevision();
   }
 
@@ -350,6 +354,21 @@ export class ReaderWindowCoordinator {
     // They inherit the exact reading underlay/tone pair instead of overriding
     // only the icon tone and disconnecting it from the pixels below the bar.
     ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('overlay', inheritedReaderStyle));
+  }
+
+  static claimAppOverlayChrome(token: string, style: ReaderWindowChromeStyle): void {
+    const active = ReaderWindowCoordinator.overlayChromeStack.upsert(token, style);
+    ReaderWindowCoordinator.requestOverlayChrome(active);
+  }
+
+  static releaseAppOverlayChrome(token: string): void {
+    const result = ReaderWindowCoordinator.overlayChromeStack.remove(token);
+    if (!result.changed || ReaderWindowCoordinator.desiredChrome.owner !== 'overlay') return;
+    if (result.active !== undefined) {
+      ReaderWindowCoordinator.requestOverlayChrome(result.active);
+    } else {
+      ReaderWindowCoordinator.requestAppChrome();
+    }
   }
 
   /**

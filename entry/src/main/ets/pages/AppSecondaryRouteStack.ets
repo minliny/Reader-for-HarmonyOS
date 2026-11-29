@@ -252,6 +252,11 @@ function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
     presentation: input.presentations.rules, identity,
     inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
     embeddedWide: input.embeddedWide,
+    onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
+      blocksSettingsSwitch?: () => boolean): void => {
+      const current = input.actions.current();
+      input.actions.registerTemporaryBack('rulesManagement', current.generation, current.owner, handler, bridgeIdentity, blocksSettingsSwitch);
+    },
     onBack: input.actions.returnFromRules,
     onImport: (): void => input.presentations.json.openRuleBundle(input.presentations.rules, identity,
       rulesManagementImportFocus(identity, input.embeddedWide)),

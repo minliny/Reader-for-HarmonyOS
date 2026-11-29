@@ -119,6 +119,7 @@ function surfaceMaterialSpecForRole(role: ReaderSurfaceMaterialRole): { style: R
     case 'sessionCapsule':
       return { style: 'ultraThin', interactive: true };
     case 'navigationBar':
+      return { style: 'thin', interactive: false };
     case 'chromeBar':
     case 'floatingDock':
       return { style: 'regular', interactive: false };
@@ -138,8 +139,7 @@ export function resolveReaderSurfaceMaterial(
   systemScheme: string,
 ): ReaderSurfaceMaterialDecision {
   const spec = surfaceMaterialSpecForRole(role);
-  const native = role !== 'navigationBar' &&
-    canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme);
+  const native = canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme);
   const frosted = !native && isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
   return {
     native,

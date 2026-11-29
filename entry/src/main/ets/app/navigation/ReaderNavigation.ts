@@ -414,7 +414,7 @@ export class ReaderReturnNavigation {
   }
 }
 
-export type TemporaryBackScope = 'bookshelf' | 'settings' | 'source' | 'sourceTools' | 'downloads' | 'directory';
+export type TemporaryBackScope = 'bookshelf' | 'settings' | 'source' | 'sourceTools' | 'downloads' | 'directory' | 'rulesManagement';
 
 interface TemporaryBackLease {
   readonly scope: TemporaryBackScope;

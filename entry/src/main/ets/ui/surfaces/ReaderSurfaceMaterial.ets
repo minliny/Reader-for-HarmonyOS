@@ -2,7 +2,6 @@ import deviceInfo from '@ohos.deviceInfo';
 import lazy { uiMaterial } from '@kit.ArkUI';
 import { readerHarmonyCapabilities } from '../../app/HarmonyCapabilityProbe';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL } from '../foundation/ReaderLayoutInvariantSignals';
-import { readerAppColor, type ReaderAppColorRole } from '../foundation/ReaderThemeRegistry';
 import { readerSurfaceOutlinePaint } from './ReaderReadingPanelPaint';
 import {
   isReaderNativeChromeStyle,
@@ -19,24 +18,38 @@ export function defaultNavigationPreferences(): ReaderNavigationPreferences {
   return normalizeReaderNavigationPreferences(undefined);
 }
 
+export function isReaderFrostedInnerSurfaceActive(): boolean {
+  try {
+    const preferences = AppStorage.get<ReaderNavigationPreferences>('readerNavigationAppearancePreferences');
+    return preferences !== undefined && isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
+  } catch (_e) {
+    return false;
+  }
+}
+
 export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribute> {
   private readonly preferences: ReaderNavigationPreferences;
   private readonly scheme: string;
   private readonly standardScrim: string | Color;
   private readonly overlayUsesNativeMaterial: boolean;
   private readonly allowBlur: boolean;
+  private readonly strongScrim: boolean;
 
   constructor(preferences: ReaderNavigationPreferences, scheme: string, standardScrim: string | Color,
-    overlayUsesNativeMaterial: boolean = false, allowBlur: boolean = true) {
+    overlayUsesNativeMaterial: boolean = false, allowBlur: boolean = true, strongScrim: boolean = false) {
     this.preferences = preferences;
     this.scheme = scheme;
     this.standardScrim = standardScrim;
     this.overlayUsesNativeMaterial = overlayUsesNativeMaterial;
     this.allowBlur = allowBlur;
+    this.strongScrim = strongScrim;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    instance.backgroundEffect(undefined).backgroundColor(this.standardScrim);
+    const frosted = isReaderNativeChromeStyle(this.preferences) && isReaderRealtimeBlurEnabled(this.preferences);
+    const frostedColor = this.scheme === 'night' ? '#8F000000' : '#59151715';
+    const color = frosted ? frostedColor : this.standardScrim;
+    instance.backgroundEffect(undefined).backgroundColor(color);
   }
 }
 
@@ -50,18 +63,6 @@ export const READER_NO_SHADOW: ShadowOptions = {
 const materialCache: Map<string, uiMaterial.ImmersiveMaterial> = new Map<string, uiMaterial.ImmersiveMaterial>();
 const materialFallbackPaint: WeakMap<ReaderSurfaceMaterialDecision, string> =
   new WeakMap<ReaderSurfaceMaterialDecision, string>();
-
-function materialFallbackRole(role: ReaderSurfaceMaterialRole): ReaderAppColorRole {
-  switch (role) {
-    case 'navigationBar': return 'app.navigation.floatingSurface';
-    case 'chromeBar': return 'app.navigation.floatingSurface';
-    case 'floatingDock': return 'app.surface.dock';
-    case 'sessionCapsule': return 'app.sessionCapsule.surface';
-    case 'controlPanel': return 'TOK_READ_SURFACE';
-    case 'popoverMenu': return 'app.surface.menuSolid';
-    case 'modalSheet': return 'app.bookshelf.sheetSurface';
-  }
-}
 
 function mapImmersiveStyle(style: ReaderImmersiveStyleName): uiMaterial.ImmersiveStyle {
   switch (style) {
@@ -85,28 +86,17 @@ export function readerSurfaceMaterialDecision(
   systemScheme: string,
 ): ReaderSurfaceMaterialDecision {
   const decision = resolveReaderSurfaceMaterial(role, preferences, readerHarmonyCapabilities(), appScheme, systemScheme);
-  if (decision.native) {
-    let admitted = false;
-    if (deviceInfo.distributionOSApiVersion >= 260000) {
-      try {
-        admitted = deviceInfo.apiAvailable('26.0.0') && readerImmersiveMaterial(decision) !== undefined;
-      } catch (_) {
-        admitted = false;
-      }
-    }
-    if (admitted) {
-      materialFallbackPaint.set(decision, readerAppColor(materialFallbackRole(role), appScheme));
-      return decision;
-    }
-    return {
-      native: false,
-      frosted: isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences),
-      style: decision.style,
-      interactive: decision.interactive,
-      performanceMode: decision.performanceMode,
-    };
-  }
-  return decision;
+  // OpenHarmony 7.0 (API 26) renders CommonMethod.systemMaterial(ImmersiveMaterial)
+  // as pure transparent on custom Stack/Column containers even with
+  // UIMaterial.state="enable" and zero conflicting paint attributes.
+  // Route custom surfaces to ArkUI GPU realtime backgroundEffect (frosted).
+  return {
+    native: false,
+    frosted: isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences),
+    style: decision.style,
+    interactive: decision.interactive,
+    performanceMode: decision.performanceMode,
+  };
 }
 
 function readerImmersiveMaterial(
@@ -133,14 +123,16 @@ function readerImmersiveMaterial(
 export function applyReaderImmersiveMaterial(instance: CommonAttribute,
   decision: ReaderSurfaceMaterialDecision | undefined, applyShadow: boolean = true, inspectPanel: boolean = false): boolean {
   let applied = false;
-  if (deviceInfo.distributionOSApiVersion >= 260000) {
+  if (decision?.native === true && deviceInfo.distributionOSApiVersion >= 260000) {
     try {
       if (deviceInfo.apiAvailable('26.0.0')) {
         const material = readerImmersiveMaterial(decision, applyShadow);
-        instance.systemMaterial(material);
-        applied = material !== undefined;
+        if (material !== undefined) {
+          instance.systemMaterial(material);
+          applied = true;
+        }
       }
-    } catch (_) { /* Restore normal surface paint below. */ }
+    } catch (_) { /* Keep fallback paint when the SDK cannot construct material. */ }
   }
   if (!applied && decision?.native === true) {
     // The node may have selected a transparent fill for native material.
@@ -175,6 +167,45 @@ export class ReaderImmersiveMaterialModifier implements AttributeModifier<Common
   applyNormalAttribute(instance: CommonAttribute): void {
     const applied = applyReaderImmersiveMaterial(instance, this.material);
     if (this.outline !== undefined) instance.outline(applied ? this.outline : undefined);
+  }
+}
+
+export class ReaderSurfacePaintModifier implements AttributeModifier<CommonAttribute> {
+  private readonly material: ReaderSurfaceMaterialDecision | undefined;
+  private readonly solidBackground: ResourceColor;
+  private readonly frostedEffect: BackgroundEffectOptions;
+  private readonly border: BorderOptions | undefined;
+  private readonly shadow: ShadowOptions | undefined;
+
+  constructor(
+    material: ReaderSurfaceMaterialDecision | undefined,
+    solidBackground: ResourceColor,
+    frostedEffect: BackgroundEffectOptions,
+    border?: BorderOptions,
+    shadow?: ShadowOptions,
+  ) {
+    this.material = material;
+    this.solidBackground = solidBackground;
+    this.frostedEffect = frostedEffect;
+    this.border = border;
+    this.shadow = shadow;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.material?.native === true) {
+      applyReaderImmersiveMaterial(instance, this.material);
+      return;
+    }
+    applyReaderImmersiveMaterial(instance, undefined);
+    if (this.material?.frosted === true) {
+      instance.backgroundColor(Color.Transparent).backgroundEffect(this.frostedEffect);
+    } else {
+      instance.backgroundEffect(undefined).backgroundColor(this.solidBackground);
+    }
+    if (this.border !== undefined) instance.border(this.border);
+    if (this.material?.frosted === true) instance.shadow(READER_NO_SHADOW);
+    else if (this.shadow !== undefined) instance.shadow(this.shadow);
+    instance.outline(undefined);
   }
 }
 

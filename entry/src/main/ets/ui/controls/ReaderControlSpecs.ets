@@ -353,14 +353,14 @@ SEARCH_SCOPE.selectedWeight = TYPE_SEARCH_SCOPE_SELECTED.fontWeight; SEARCH_SCOP
 SEARCH_SCOPE.horizontalPadding = 10; SEARCH_SCOPE.verticalPadding = 5; SEARCH_SCOPE.hasSurface = true; SEARCH_SCOPE.hasBorder = true;
 SEARCH_SCOPE.primarySurface = 'app.action.fill'; SEARCH_SCOPE.secondarySurface = 'TOK_PAPER'; SEARCH_SCOPE.primaryBorder = 'TOK_GREEN';
 SEARCH_SCOPE.secondaryBorder = 'TOK_BORDER'; SEARCH_SCOPE.secondaryText = 'TOK_INK'; SEARCH_SCOPE.maxLines = 1;
-// Search filter choices use a quiet selected state inside the shared menu surface.
+// Search filter choices match Paper & Pine 2.0 solid capsule tokens inside the bounded sheet.
 const SEARCH_FILTER_OPTION: ReaderButtonSpec = bareReaderButton(SEARCH_SCOPE.text);
-SEARCH_FILTER_OPTION.selectedWeight = SEARCH_SCOPE.selectedWeight; SEARCH_FILTER_OPTION.radius = 8;
+SEARCH_FILTER_OPTION.selectedWeight = SEARCH_SCOPE.selectedWeight; SEARCH_FILTER_OPTION.radius = 999;
 SEARCH_FILTER_OPTION.horizontalPadding = 10; SEARCH_FILTER_OPTION.verticalPadding = 5;
 SEARCH_FILTER_OPTION.hasSurface = true; SEARCH_FILTER_OPTION.hasBorder = true;
-SEARCH_FILTER_OPTION.primarySurface = 'TOK_PRIMARY_SOFT'; SEARCH_FILTER_OPTION.secondarySurface = 'app.surface.transparent';
-SEARCH_FILTER_OPTION.primaryBorder = 'TOK_GREEN'; SEARCH_FILTER_OPTION.secondaryBorder = 'app.border.filter';
-SEARCH_FILTER_OPTION.primaryText = 'TOK_GREEN'; SEARCH_FILTER_OPTION.secondaryText = 'TOK_INK'; SEARCH_FILTER_OPTION.maxLines = 1;
+SEARCH_FILTER_OPTION.primarySurface = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondarySurface = 'TOK_PAPER';
+SEARCH_FILTER_OPTION.primaryBorder = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondaryBorder = 'TOK_LINE';
+SEARCH_FILTER_OPTION.primaryText = 'TOK_ON_PRIMARY'; SEARCH_FILTER_OPTION.secondaryText = 'TOK_INK'; SEARCH_FILTER_OPTION.maxLines = 1;
 const SEARCH_RETRY_PROGRESS: ReaderButtonSpec = bareReaderButton(MESSAGE_ACTION);
 SEARCH_RETRY_PROGRESS.minWidth = 44; SEARCH_RETRY_PROGRESS.minHeight = 44;
 SEARCH_RETRY_PROGRESS.secondaryText = 'TOK_GREEN'; SEARCH_RETRY_PROGRESS.maxLines = 1;
@@ -399,7 +399,7 @@ const BUTTONS: Record<ReaderButtonSpecId, ReaderButtonSpec> = {
 };
 export function resolveReaderButtonSpec(id: ReaderButtonSpecId): ReaderButtonSpec { return BUTTONS[id]; }
 
-export type ReaderFormFieldSpecId = 'source-debug' | 'rules-input' | 'sync-credential' | 'form-body' | 'form-url' | 'shelf-native' | 'shelf-order' | 'source-code' | 'reader-replace-text' | 'reader-content-search' | 'directory-rule-pattern' | 'directory-rule-level' | 'tts-manager-name' | 'tts-manager-value';
+export type ReaderFormFieldSpecId = 'source-debug' | 'rules-input' | 'rules-number' | 'sync-credential' | 'form-body' | 'form-url' | 'shelf-native' | 'shelf-order' | 'source-code' | 'reader-replace-text' | 'reader-content-search' | 'directory-rule-pattern' | 'directory-rule-level' | 'tts-manager-name' | 'tts-manager-value';
 export interface ReaderFormFieldInsets {
   left: number;
   right: number;
@@ -457,7 +457,9 @@ const FIELDS: Record<ReaderFormFieldSpecId, ReaderFormFieldSpec> = {
   'source-debug': { width: '100%', nativeLayoutWeight: undefined, nativeInsets: undefined, transparentSurface: false, borderRole: 'TOK_BORDER', borderWidth: TOK_BORDER_W, caretRole: undefined, placeholderStyle: TYPE_FORM_BODY_INPUT, text: TYPE_FORM_BODY_INPUT, height: 44, radius: 10, horizontalPadding: 12,
     textRole: 'TOK_INK', surfaceRole: 'TOK_PAPER', placeholderRole: undefined, allPadding: undefined, hasBorder: true, multiline: false, numberInput: false },
   'rules-input': { width: '100%', nativeLayoutWeight: undefined, nativeInsets: undefined, transparentSurface: false, borderRole: 'TOK_BORDER', borderWidth: TOK_BORDER_W, caretRole: undefined, placeholderStyle: TYPE_FORM_BODY_INPUT, text: TYPE_FORM_BODY_INPUT, height: 44, radius: 10, horizontalPadding: 12,
-    textRole: 'TOK_INK', surfaceRole: 'TOK_PAPER', placeholderRole: undefined, allPadding: undefined, hasBorder: true, multiline: false, numberInput: false },
+    textRole: 'TOK_INK', surfaceRole: 'TOK_PAPER', placeholderRole: 'TOK_MUTED', allPadding: undefined, hasBorder: true, multiline: false, numberInput: false },
+  'rules-number': { width: '100%', nativeLayoutWeight: undefined, nativeInsets: undefined, transparentSurface: false, borderRole: 'TOK_BORDER', borderWidth: TOK_BORDER_W, caretRole: undefined, placeholderStyle: TYPE_FORM_BODY_INPUT, text: TYPE_FORM_BODY_INPUT, height: 44, radius: 10, horizontalPadding: 12,
+    textRole: 'TOK_INK', surfaceRole: 'TOK_PAPER', placeholderRole: 'TOK_MUTED', allPadding: undefined, hasBorder: true, multiline: false, numberInput: true },
   'sync-credential': { width: '100%', nativeLayoutWeight: undefined, nativeInsets: undefined, transparentSurface: false, borderRole: 'TOK_BORDER', borderWidth: TOK_BORDER_W, caretRole: undefined, placeholderStyle: TYPE_FORM_BODY_INPUT, text: TYPE_FORM_BODY_INPUT, height: 44, radius: 10, horizontalPadding: 12,
     textRole: 'TOK_CONTROL_INK', surfaceRole: 'TOK_FIELD_SURFACE', placeholderRole: 'app.text.syncHint', allPadding: undefined, hasBorder: true, multiline: false, numberInput: false },
 };

@@ -15,7 +15,7 @@ import { TYPE_APP_HOME_TITLE } from '../foundation/ReaderTypography';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies.ts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
@@ -112,13 +112,13 @@ export struct AppTopBar {
     .constraintSize({ minHeight: this.barHeight(), maxWidth: this.effectiveFloating() ? 580 : undefined })
     .padding({ left: this.effectiveFloating() ? 9 : this.leftInset(), right: this.effectiveFloating() ? 9 : this.rightInset(), top: this.effectiveFloating() ? 0 : 6 })
     .alignItems(VerticalAlign.Center)
-    .backgroundEffect(this.surfaceMaterial()?.frosted === true ?
-      readerHeaderVeilMaterial(false, this.appThemeScheme) : undefined)
     .backgroundColor(this.nativeChrome() ? Color.Transparent :
       (this.effectiveFloating() && this.surfaceMaterial()?.native !== true && this.surfaceMaterial()?.frosted !== true) ?
         readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) :
         (!this.floating && this.surface === 'solid') ?
           readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent)
+    .backgroundEffect(this.surfaceMaterial()?.frosted === true ?
+      readerFrostedBarMaterial(this.appThemeScheme) : undefined)
     .border({ width: this.nativeChrome() || this.surfaceMaterial()?.native ? 0 : this.effectiveFloating() ? 1 : { bottom: this.divider ? 1 : 0 },
       color: this.nativeChrome() || this.surfaceMaterial()?.native ? Color.Transparent : this.effectiveFloating() ?
         readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
