@@ -547,6 +547,10 @@ export function inspectHap(hapPath, kind, publicPath = basename(hapPath), requir
   return inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion).artifact;
 }
 
+export async function inspectHapAsync(hapPath, kind, publicPath = basename(hapPath), requiredResources, abi = 'arm64-v8a', expectedVersion) {
+  return (await inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion)).artifact;
+}
+
 const bundledSourceEntry = 'resources/rawfile/reader-tested-book-source-collection.json';
 const storageBootstrapEntry = `resources/rawfile/${STORAGE_BOOTSTRAP_RESOURCE}`;
 

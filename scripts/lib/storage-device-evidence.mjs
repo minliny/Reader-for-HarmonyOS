@@ -2,7 +2,7 @@
 // complete DB/WAL/SHM bytes, then the candidate's compiled read-only inspector.
 // There is deliberately no CLI argument for an externally asserted PASS JSON.
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { portableSpawnSync, resolveHarmonyTool } from './harmony-toolchain.mjs';
@@ -34,9 +34,34 @@ function localCommand(program, args, label) {
   return successful(result, label);
 }
 function localRecord(path) {
-  if (!lstatSync(path).isFile()) throw new Error('storage transferred input must be a regular file');
+  const stat = lstatSync(path);
+  if (!stat.isFile()) throw new Error('storage transferred input must be a regular file');
   const bytes = readFileSync(path);
-  return { bytes: bytes.length, sha256: sha(bytes) };
+  return { bytes: bytes.length, sha256: sha(bytes), dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs };
+}
+function sameLocalStat(path, expected) {
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.dev === expected.dev && stat.ino === expected.ino &&
+    stat.size === expected.bytes && stat.mtimeMs === expected.mtimeMs;
+}
+function pruneOldStorageDeployments(baseDir, keepCompleted = 5, keepIncomplete = 10) {
+  if (!existsSync(baseDir)) return;
+  const completed = [], incomplete = [];
+  for (const name of readdirSync(baseDir)) {
+    if (name.startsWith('.')) continue;
+    const entry = resolve(baseDir, name);
+    try {
+      const stat = lstatSync(entry);
+      if (!stat.isDirectory()) continue;
+      if (existsSync(resolve(entry, 'snapshot.json'))) completed.push({ entry, mtimeMs: stat.mtimeMs });
+      else incomplete.push({ entry, mtimeMs: stat.mtimeMs });
+    } catch { /* Ignore entries removed concurrently. */ }
+  }
+  completed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  incomplete.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const old of [...completed.slice(keepCompleted), ...incomplete.slice(keepIncomplete)]) {
+    try { rmSync(old.entry, { recursive: true, force: true }); } catch { /* Best-effort retention cleanup. */ }
+  }
 }
 function checkedShell(context, command, sandbox = false) {
   const sentinel = `READER_STORAGE_OK_${randomUUID().replaceAll('-', '')}`;
@@ -111,7 +136,9 @@ export function collectStorageDeviceEvidence(context) {
   requireStopped(context, bundle.uid);
   const before = deviceFiles(context);
   if (before[0].sha256 === null) throw new Error('no database found; missing or empty storage has not been proven by this collector');
-  const directory = resolve(hostRoot, '.reader-local/storage-deployment', randomUUID());
+  const deploymentRoot = resolve(hostRoot, '.reader-local/storage-deployment');
+  pruneOldStorageDeployments(deploymentRoot);
+  const directory = resolve(deploymentRoot, randomUUID());
   const raw = resolve(directory, 'raw');
   mkdirSync(raw, { recursive: true, mode: 0o700 });
   try {
@@ -126,16 +153,18 @@ export function collectStorageDeviceEvidence(context) {
     records.push({ name: source.name, ...actual });
   }
   requireStopped(context, bundle.uid);
-  assertStorageFilesUnchanged(before, deviceFiles(context));
+  const rawRecords = records.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 }));
   const snapshotOutput = localCommand(python, [resolve(hostRoot, 'scripts/lib/storage-snapshot.py'), raw, resolve(directory, 'analysis')], 'SQLite consistent snapshot');
   const backup = JSON.parse(snapshotOutput);
   if (backup.format !== 'reader.storage-snapshot' || backup.version !== 1 || backup.quickCheck !== 'ok' ||
-      json([...backup.rawFiles].sort((a, b) => a.name.localeCompare(b.name))) !== json([...records].sort((a, b) => a.name.localeCompare(b.name)))) throw new Error('consistent storage backup receipt does not bind the transferred files');
+      json([...backup.rawFiles].sort((a, b) => a.name.localeCompare(b.name))) !== json([...rawRecords].sort((a, b) => a.name.localeCompare(b.name)))) throw new Error('consistent storage backup receipt does not bind the transferred files');
   const database = resolve(directory, 'analysis/admission/reader-core.sqlite3');
-  if (localRecord(database).sha256 !== backup.logical?.sha256) throw new Error('logical storage backup changed');
+  const databaseRecord = localRecord(database);
+  if (databaseRecord.sha256 !== backup.logical?.sha256) throw new Error('logical storage backup changed');
   const sidecar = resolve(directory, 'analysis/admission/storage-meta.json');
   const sourceSidecar = before.find(record => record.name === 'storage-meta.json');
-  if (sourceSidecar.sha256 !== null && localRecord(sidecar).sha256 !== sourceSidecar.sha256) throw new Error('storage admission sidecar is not the captured source');
+  const sidecarRecord = sourceSidecar.sha256 !== null ? localRecord(sidecar) : null;
+  if (sidecarRecord && sidecarRecord.sha256 !== sourceSidecar.sha256) throw new Error('storage admission sidecar is not the captured source');
   const observation = probeCopy(inspector, database);
   const layout = observation.layout === null ? null : { ...observation.layout, dataFormatGeneration: observation.observedDataFormatGeneration };
   const backupBytes = JSON.stringify(backup, null, 2) + '\n';
@@ -143,7 +172,7 @@ export function collectStorageDeviceEvidence(context) {
   const binding = { serverKey: context.serverKey, target: context.target, bootIdSha256: context.bootIdSha256,
     bundleName: context.bundleName, installedIdentitySha256: context.installedIdentitySha256 };
   const manifest = { format: 'reader.storage-device-snapshot', version: 1, binding, readiness: context.initialReadiness, uid: bundle.uid,
-    files: before, transferred: records, logicalSha256: backup.logical.sha256,
+    files: before, transferred: rawRecords, logicalSha256: backup.logical.sha256,
     inspector: inspector.identity, layout, storageObservation: observation, candidateHapSha256: context.candidate.hapSha256 };
   const manifestBytes = JSON.stringify(manifest, null, 2) + '\n';
   writeFileSync(resolve(directory, 'snapshot.json'), manifestBytes, { flag: 'wx', mode: 0o600 });
@@ -158,15 +187,15 @@ export function collectStorageDeviceEvidence(context) {
     revalidate() {
       if (!active) throw new Error('storage collector was released');
       const current = context.observeInstalled();
-      if (installedStorageIdentity(current) !== context.installedIdentitySha256 || bundleDetails(context).metadataSha256 !== bundle.metadataSha256) throw new Error('installed application changed during storage admission');
-      assertSameTargetBoot(context.initialReadiness, context.observeReadiness());
+      if (installedStorageIdentity(current) !== context.installedIdentitySha256 || current.uid !== bundle.uid) throw new Error('installed application changed during storage admission');
+      assertSameTargetBoot(context.initialReadiness, context.observeReadiness(context.initialReadiness));
       requireStopped(context, bundle.uid);
       assertStorageFilesUnchanged(before, deviceFiles(context));
       if (localRecord(resolve(directory, 'snapshot.json')).sha256 !== facts.snapshot.manifestSha256 ||
           localRecord(resolve(directory, 'backup.json')).sha256 !== facts.snapshot.backupReceiptSha256 ||
-          records.some(record => localRecord(resolve(raw, record.name)).sha256 !== record.sha256) ||
-          (sourceSidecar.sha256 !== null && localRecord(sidecar).sha256 !== sourceSidecar.sha256) ||
-          localRecord(database).sha256 !== backup.logical.sha256) throw new Error('retained storage recovery bytes changed');
+          records.some(record => !sameLocalStat(resolve(raw, record.name), record)) ||
+          (sidecarRecord && localRecord(sidecar).sha256 !== sourceSidecar.sha256) ||
+          !sameLocalStat(database, databaseRecord)) throw new Error('retained storage recovery bytes changed');
       return facts;
     },
     // Do not restart an old application on failure or kill the newly launched
