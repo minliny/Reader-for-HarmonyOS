@@ -2,6 +2,8 @@ import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibil
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -128,14 +130,27 @@ class SourceToolListDataSource implements IDataSource {
     for (const sourceId of selectedSourceIds) {
       selected.add(sourceId);
     }
+    const previous = this.items;
+    const oldKeys = previous.map((row: SourceToolListRow): string => row.source.sourceId);
+    const prevByKey = new Map<string, SourceToolListRow>();
+    for (const row of previous) prevByKey.set(row.source.sourceId, row);
     const next: SourceToolListRow[] = [];
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
     for (const source of sources) {
-      next.push(new SourceToolListRow(source, sourceListRevision, selected.has(source.sourceId), actionsEnabled));
+      const nextSelected = selected.has(source.sourceId);
+      const row = new SourceToolListRow(source, sourceListRevision, nextSelected, actionsEnabled);
+      next.push(row);
+      nextKeys.push(source.sourceId);
+      const prev = prevByKey.get(source.sourceId);
+      if (prev !== undefined && (prev.source !== source || prev.sourceListRevision !== sourceListRevision ||
+        prev.selected !== nextSelected || prev.actionsEnabled !== actionsEnabled)) {
+        changedKeys.add(source.sourceId);
+      }
     }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.items = next;
-    for (const listener of this.listeners) {
-      listener.onDataReloaded();
-    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -164,11 +179,26 @@ class SourceCheckResultDataSource implements IDataSource {
     }
   }
 
+  private keyOf(result: SourceBatchCheckResult): string {
+    return JSON.stringify([result.sourceId, result.traceId, result.state]);
+  }
+
   replace(items: SourceBatchCheckResult[]): void {
-    this.items = items.slice();
-    for (const listener of this.listeners) {
-      listener.onDataReloaded();
+    const previous = this.items;
+    const oldKeys = previous.map((result: SourceBatchCheckResult): string => this.keyOf(result));
+    const prevByKey = new Map<string, SourceBatchCheckResult>();
+    for (const result of previous) prevByKey.set(this.keyOf(result), result);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const item of items) {
+      const key = this.keyOf(item);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== item) changedKeys.add(key);
     }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    this.items = items.slice();
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -197,11 +227,27 @@ class SourceDebugLogDataSource implements IDataSource {
     }
   }
 
+  private keyOf(log: SourceDebugLog): string {
+    return `debug-${log.sourceId ?? ''}-${log.traceId ?? ''}-${log.requestId ?? 0}-` +
+      `${log.timestampMs}-${log.state}-${log.message}`;
+  }
+
   replace(items: SourceDebugLog[]): void {
-    this.items = items.slice();
-    for (const listener of this.listeners) {
-      listener.onDataReloaded();
+    const previous = this.items;
+    const oldKeys = previous.map((log: SourceDebugLog): string => this.keyOf(log));
+    const prevByKey = new Map<string, SourceDebugLog>();
+    for (const log of previous) prevByKey.set(this.keyOf(log), log);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const item of items) {
+      const key = this.keyOf(item);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== item) changedKeys.add(key);
     }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    this.items = items.slice();
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

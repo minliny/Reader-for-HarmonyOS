@@ -1,6 +1,7 @@
 import { FrameCallback } from '@kit.ArkUI';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
+import { diffKeyedList, type KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
 import type { SearchBook } from '../application/SearchGateway';
 import type { SearchEntrySourceReadObservation, SearchHistoryStatus } from '../presentation/SearchPresentation';
 import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
@@ -226,66 +227,36 @@ export class SearchResultDataSource implements IDataSource {
     for (let index = 0; index < oldKeys.length; index++) previous.set(oldKeys[index], oldItems[index]);
     const nextKeys: string[] = [];
     const nextItems: SearchBookGroup[] = [];
-    const additions: number[] = [];
-    const nextSet = new Set<string>();
     for (let index = 0; index < items.length; index++) {
-      const next = items[index]; const key = this.key(next);
-      nextKeys.push(key); nextSet.add(key);
+      const next = items[index];
+      const key = this.key(next);
+      nextKeys.push(key);
       const retained = previous.get(key);
-      if (retained === undefined) { nextItems.push(next); additions.push(index); }
-      else {
+      if (retained === undefined) {
+        nextItems.push(next);
+      } else {
         this.update(retained, next);
         nextItems.push(retained);
       }
     }
-    const retainedOld = oldKeys.filter((key: string): boolean => nextSet.has(key));
-    const retainedNext = nextKeys.filter((key: string): boolean => previous.has(key));
-    const reordered = retainedOld.some((key: string, index: number): boolean => key !== retainedNext[index]);
-    const operations: DataOperation[] = [];
-    if (reordered) {
-      const nextPositions = new Map<string, number>();
-      for (let index = 0; index < nextKeys.length; index++) nextPositions.set(nextKeys[index], index);
-      const moved: string[] = [];
-      for (const key of changedKeys ?? []) if (this.positions.has(key) &&
-        nextPositions.has(key) && this.positions.get(key) !== nextPositions.get(key)) moved.push(key);
-      const single = moved.length === 1 && oldKeys.length === nextKeys.length && additions.length === 0;
-      const oldRest = single ? oldKeys.filter((key: string): boolean => key !== moved[0]) : [];
-      const nextRest = single ? nextKeys.filter((key: string): boolean => key !== moved[0]) : [];
-      if (single && oldRest.every((key: string, index: number): boolean => key === nextRest[index])) {
-        operations.push({ type: DataOperationType.MOVE, index: {
-          from: this.positions.get(moved[0]) as number, to: nextPositions.get(moved[0]) as number } });
-      } else {
-        operations.push({ type: DataOperationType.RELOAD });
-      }
-    } else {
-      for (let index = oldKeys.length - 1; index >= 0;) {
-        if (nextSet.has(oldKeys[index])) { index--; continue; }
-        const end = index;
-        while (index >= 0 && !nextSet.has(oldKeys[index])) index--;
-        operations.push({ type: DataOperationType.DELETE, index: index + 1, count: end - index });
-      }
-      const additionAnchors: Map<number, number> = new Map();
-      let nextOriginal = oldKeys.length;
-      for (let index = nextKeys.length - 1; index >= 0; index--) {
-        const original = this.positions.get(nextKeys[index]);
-        if (original !== undefined) nextOriginal = original;
-        else additionAnchors.set(index, nextOriginal);
-      }
-      for (let position = 0; position < additions.length;) {
-        const start = additions[position]; let end = position + 1;
-        while (end < additions.length && additions[end] === additions[end - 1] + 1) end++;
-        const anchor = additionAnchors.get(start) as number;
-        operations.push({ type: DataOperationType.ADD, index: anchor, count: end - position,
-          key: nextKeys.slice(start, start + end - position) });
-        position = end;
-      }
-    }
-    this.items = nextItems; this.keys = nextKeys;
+    const diffOps: KeyedListDiffOp[] = diffKeyedList(oldKeys, nextKeys);
+    const reordered = diffOps.some((op: KeyedListDiffOp): boolean => op.type === 'move' || op.type === 'reload');
+    const operations: DataOperation[] = diffOps.map((op: KeyedListDiffOp): DataOperation => {
+      if (op.type === 'reload') return { type: DataOperationType.RELOAD };
+      if (op.type === 'delete') return { type: DataOperationType.DELETE, index: op.index, count: op.count };
+      if (op.type === 'move') return { type: DataOperationType.MOVE, index: { from: op.from, to: op.to } };
+      if (op.type === 'add') return { type: DataOperationType.ADD, index: op.index, count: op.count, key: op.keys };
+      return { type: DataOperationType.CHANGE, index: op.index };
+    });
+    this.items = nextItems;
+    this.keys = nextKeys;
     this.input = items;
     this.positions = new Map();
     for (let index = 0; index < nextKeys.length; index++) this.positions.set(nextKeys[index], index);
-    if (operations.length > 0) for (const listener of this.listeners) {
-      listener.onDatasetChange(operations);
+    if (operations.length > 0) {
+      for (const listener of this.listeners) {
+        listener.onDatasetChange(operations);
+      }
     }
     return reordered;
   }

@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
@@ -1563,7 +1564,7 @@ export struct SearchPage {
     } catch (_error) { return false; }
   }
 
-  private finishScrollRestore(current: () => boolean): void {
+  private finishScrollRestore(current: () => boolean, waitForLayout: boolean = false): void {
     const publish = (): void => {
       if (!current()) return;
       this.restoreScheduled = false;
@@ -1573,9 +1574,9 @@ export struct SearchPage {
       this.observePageAnchor('anchor-restored');
       if (this.pendingResultFocus.length > 0) this.restoreResultFocus(current);
     };
-    // The native scroll command settles at layout. Keep a remounted list out
-    // of the presented surface until that frame has applied the saved anchor.
-    if (this.retainedViewportPending) {
+    // Keep a remounted offscreen list out of the presented surface until one
+    // extra layout frame has applied an offscreen scrollToIndex jump.
+    if (this.retainedViewportPending && waitForLayout) {
       this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), publish));
     } else {
       publish();
@@ -1623,11 +1624,15 @@ export struct SearchPage {
       // A realized row already has an authoritative position. Do not jump it
       // to START and then correct it in the next frame for every metadata tick.
       if (this.restoreMeasuredAnchor(index, key) || attempt >= 2) {
-        this.finishScrollRestore(current);
+        this.finishScrollRestore(current, attempt > 0);
         return;
       }
-      // Realize an offscreen anchor only once; subsequent frames only measure.
-      if (attempt === 0) this.resultScroller.scrollToIndex(this.resultNativeIndex(index), false, ScrollAlign.START);
+      // Realize an offscreen anchor once with exact target extraOffset.
+      if (attempt === 0) {
+        const targetY = Math.min(this.searchContentStartInset(), this.restoreItemY);
+        this.resultScroller.scrollToIndex(this.resultNativeIndex(index), false, ScrollAlign.START,
+          { extraOffset: LengthMetrics.vp(this.searchContentStartInset() - targetY) });
+      }
       this.restoreScheduled = false;
       this.scheduleScrollRestore(attempt + 1);
     }));

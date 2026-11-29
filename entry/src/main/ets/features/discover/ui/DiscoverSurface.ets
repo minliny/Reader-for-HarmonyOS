@@ -6,7 +6,7 @@ import type { DiscoverBook } from '../application/DiscoverGateway';
 export struct DiscoverSurface {
   @ObjectLink presentation: DiscoverScenePresentation;
   @Prop expandedLayout: boolean = false;
-  identity: string = '';
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onRss: () => void = (): void => {};
   onSettings: () => void = (): void => {};

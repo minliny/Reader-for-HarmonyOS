@@ -30,11 +30,60 @@ import { BOOKSHELF_LIST_CARD_PADDING, BOOKSHELF_LIST_COLUMN_GAP, BOOKSHELF_LIST_
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { bookCoverDisplayUrl, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { bookshelfBookIdentityKey, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfRowReconciler';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { TOK_BORDER_W, TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { DEFAULT_BOOKSHELF_VIEW } from '../application/BookshelfViewMode';
 
 const GRID_ROW_GAP = 12;
+
+interface BookshelfMultiSelectRow {
+  readonly rowIndex: number;
+  readonly books: ShelfBook[];
+  readonly signature: string;
+}
+
+class BookshelfMultiSelectRowDataSource implements IDataSource {
+  private rows: BookshelfMultiSelectRow[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.rows.length; }
+  getData(index: number): BookshelfMultiSelectRow { return this.rows[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
+  }
+
+  replace(bookRows: ShelfBook[][]): void {
+    const previous = this.rows;
+    const oldKeys = previous.map((row: BookshelfMultiSelectRow): string => bookshelfRowSlotKey(row.rowIndex));
+    const prevByKey = new Map<string, BookshelfMultiSelectRow>();
+    for (const row of previous) prevByKey.set(bookshelfRowSlotKey(row.rowIndex), row);
+
+    const next: BookshelfMultiSelectRow[] = [];
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (let index = 0; index < bookRows.length; index += 1) {
+      const books = bookRows[index];
+      const key = bookshelfRowSlotKey(index);
+      const signature = bookshelfRowRenderKey(books, index);
+      next.push({ rowIndex: index, books, signature });
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev.signature !== signature) changedKeys.add(key);
+    }
+
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    this.rows = next;
+    notifyKeyedListDiff(this.listeners, ops);
+  }
+}
 
 /**
  * Figma `Bookshelf/MultiSelect` (`2956:1266`). Entry preselects exactly the
@@ -49,7 +98,7 @@ export struct BookshelfMultiSelectPage {
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
 
   @StorageProp('readerWindowMetricsRevision') @Watch('onGeometryInputsChanged') private readerWindowMetricsRevision: number = 0;
-  @StorageProp('readerBookshelfViewMode') private storedViewMode: string = DEFAULT_BOOKSHELF_VIEW;
+  @StorageProp('readerBookshelfViewMode') @Watch('syncRowDataSource') private storedViewMode: string = DEFAULT_BOOKSHELF_VIEW;
   @StorageProp('readerBookshelfSourceFilter') @Watch('reconcileSelection') private sourceFilter: string = 'all';
   @StorageProp('readerBookshelfContentFilter') @Watch('reconcileSelection') private contentFilter: string = 'all';
   @Prop @Watch('reconcileSelection') books: ShelfBook[] = [];
@@ -79,6 +128,7 @@ export struct BookshelfMultiSelectPage {
   private measurementRevision: number = 0;
   private viewportHeight: number = 0;
   private mounted: boolean = false;
+  private readonly rowDataSource: BookshelfMultiSelectRowDataSource = new BookshelfMultiSelectRowDataSource();
   private readonly measurements: ReaderMeasurementStore = new ReaderMeasurementStore();
 
   aboutToAppear(): void {
@@ -91,6 +141,7 @@ export struct BookshelfMultiSelectPage {
       this.selectedKeys = [this.initialSelectedKey];
     }
     this.onGeometryInputsChanged();
+    this.syncRowDataSource();
   }
 
   aboutToDisappear(): void {
@@ -170,25 +221,21 @@ export struct BookshelfMultiSelectPage {
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) });
         }
       }
-        Repeat(this.bookRows())
-          .each((repeatItem: RepeatItem<ShelfBook[]>) => {
+        LazyForEach(this.rowDataSource, (row: BookshelfMultiSelectRow) => {
           ListItem() {
           Row({ space: this.isListMode() ? BOOKSHELF_LIST_COLUMN_GAP : this.gridFrame().columnGap }) {
-            ForEach(repeatItem.item, (book: ShelfBook) => {
+            ForEach(row.books, (book: ShelfBook) => {
               if (this.isListMode()) {
                 this.selectionListCard(book);
               } else {
                 this.selectionCard(book);
               }
-            }, (book: ShelfBook): string => `bookshelf-multi-${this.bookKey(book)}`);
+            }, (book: ShelfBook): string => `bookshelf-multi-${bookshelfBookIdentityKey(book)}`);
           }
           .width(this.gridWidth())
           .alignItems(VerticalAlign.Top);
           }
-        })
-        .key((row: ShelfBook[]): string =>
-          `bookshelf-multi-row-${row.map((book: ShelfBook): string => this.bookKey(book)).join('|')}`)
-        .virtualScroll({ reusable: true });
+        }, (row: BookshelfMultiSelectRow): string => bookshelfRowSlotKey(row.rowIndex));
     }
     .height('100%')
     .width(this.geometry.content.frame.width)
@@ -453,6 +500,7 @@ export struct BookshelfMultiSelectPage {
     input.contentNativeEndInset = input.footerHeight;
     input.contentEndInset = 20;
     this.geometry = resolveReaderPageGeometry(input);
+    this.syncRowDataSource();
   }
 
   private removeBarClearance(): number {
@@ -463,8 +511,13 @@ export struct BookshelfMultiSelectPage {
   private removeLabelHeight(): number { return Math.ceil((TYPE_SHELF_SELECTION_REMOVE.lineHeightFp as number) * this.fontScale()); }
   private removeActionHeight(): number { return Math.max(READER_ACTION_MIN_TARGET, 22 + 6 + this.removeLabelHeight()); }
 
+  private syncRowDataSource(): void {
+    this.rowDataSource.replace(this.bookRows());
+  }
+
   private reconcileSelection(): void {
     this.selectedKeys = this.selectedKeys.filter((key: string): boolean => this.hasBookKey(key));
+    this.syncRowDataSource();
   }
 
   private canRemoveSelection(): boolean {

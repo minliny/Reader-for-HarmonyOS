@@ -763,6 +763,8 @@ export class AppRouteJourneyBindings {
       hydrateMangaPosition: (book: ReadingBookDetail): void => this.hydrateMangaPositions([book]),
       refreshDetail: (): void => { void this.readingEntryActions.refreshDetailAcquisition(); },
       refreshShelf: (): void => this.refreshBookshelf(),
+      reattachShelf: (): void => this.shelfRead.attach(),
+      prepareBookshelfReturn: (): Promise<boolean> => this.shelfRead.refreshAndWait(120),
       returnToBookshelf: (): void => this.libraryJourney.returnToBookshelf(),
       returnFromDetail: (): void => this.libraryJourney.returnFromDetail(),
       showDownloads: (intent: SharedDownloadOpeningIntent): void => this.downloadNavigation.open(intent),

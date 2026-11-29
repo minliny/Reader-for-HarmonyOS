@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 import {
@@ -137,4 +138,16 @@ test('appending or removing tail rows emits targeted add and delete deltas only'
   assert.equal(deleted.index, 1);
   assert.equal(deleted.count, 1);
   assert.equal(rows[0], row0Ref);
+});
+
+test('BookshelfPage avoids navigationGeneration ForEach remounts and uses direct @ObjectLink slot hosts', () => {
+  const bookshelfSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets', import.meta.url),
+    'utf8',
+  );
+  assert.equal(bookshelfSource.includes('ForEach([this.navigationGeneration]'), false);
+  assert.doesNotMatch(bookshelfSource, /struct BookshelfRowSlotHost[\s\S]*@BuilderParam/);
+  assert.doesNotMatch(bookshelfSource, /struct BookshelfBookSlotHost[\s\S]*@BuilderParam/);
+  assert.match(bookshelfSource, /struct BookshelfRowSlotHost[\s\S]*@ObjectLink slot:\s*BookshelfRowSlot/);
+  assert.match(bookshelfSource, /struct BookshelfBookSlotHost[\s\S]*@ObjectLink bookSlot:\s*BookshelfBookSlot/);
 });
