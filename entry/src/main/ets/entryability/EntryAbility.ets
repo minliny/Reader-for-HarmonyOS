@@ -1,4 +1,4 @@
-import { prepareReaderShelfFonts, prepareReaderFontFamily } from '../ui/foundation/ReaderFonts';
+import { configureReaderFontsRoot, prepareReaderShelfFonts, prepareReaderFontFamily } from '../ui/foundation/ReaderFonts';
 import { BookCoverFailureCache } from '../app/library/BookCoverFailureCache';
 import { readerAppearanceSnapshotFontFamily } from '../features/reading/ui/ReaderAppearanceRenderStyle';
 import { setReaderAppearanceFont, type ReaderAppearanceSnapshot } from '../features/reading/application/ReaderAppearanceState';
@@ -7,6 +7,7 @@ import { ReaderSettingsGateway } from '../features/reading/application/ReaderSet
 import { SyncGateway } from '../features/sync/application/SyncGateway';
 import { LocalConfigurationReset } from '../features/settings/application/LocalConfigurationReset';
 import { ReaderThemeHost } from '../app/ReaderThemeHost';
+import type { ReaderAppThemeMode, ReaderThemeScheme } from '../ui/foundation/ReaderThemeRegistry';
 import { ReaderNavigationAppearancePreferences } from '../app/ReaderNavigationAppearancePreferences';
 import { ReaderControlPlacementPreferences } from '../app/ReaderControlPlacementPreferences';
 import { ReaderSmartGesturePreferences } from '../app/ReaderSmartGesturePreferences';
@@ -77,6 +78,7 @@ export default class EntryAbility extends UIAbility {
   private mangaPlatformDiagnostic: ReaderMangaPlatformDiagnostic | undefined = undefined;
   private preparedReadingFontOwner: ReaderRuntimeOwner | undefined = undefined;
   private preparedReadingFontSnapshot: ReaderAppearanceSnapshot | undefined = undefined;
+  private appliedColorMode: ConfigurationConstant.ColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     try {
@@ -143,6 +145,7 @@ export default class EntryAbility extends UIAbility {
           AppStorage.setOrCreate('readerBookshelfViewMode', mode);
         }
       }).catch((): void => {});
+    configureReaderFontsRoot(this.context.filesDir);
     this.shelfFontsReady = trace.measure('startup.shelf-fonts', (): Promise<void> => prepareReaderShelfFonts());
     const coverFailureCacheReady = BookCoverFailureCache.attachCacheDir(this.context.cacheDir).catch((): void => {});
     void this.shelfFontsReady.catch((error: Error): void => {
@@ -183,8 +186,26 @@ export default class EntryAbility extends UIAbility {
         async (method: string, params: JsonObject, options: ReaderCapacityQueryOptions): Promise<JsonObject> => (await owner.request(method, params, options)).data,
         (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner));
     }
+    const initialSystemScheme: ReaderThemeScheme =
+      this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day';
+    const syncColorMode = (mode: ReaderAppThemeMode, _scheme: ReaderThemeScheme): boolean => {
+      const targetMode = mode === 'day' ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT :
+        mode === 'night' ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK :
+        ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+      if (targetMode !== this.appliedColorMode) {
+        try {
+          appContext.setColorMode(targetMode);
+          this.appliedColorMode = targetMode;
+        } catch (error) {
+          this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
+          hilog.warn(DOMAIN, 'Reader', 'App colorMode sync failed: %{private}s', errorMessageOf(error));
+          return false;
+        }
+      }
+      return true;
+    };
     this.themeReady = trace.measure('startup.theme', (): Promise<void> => ReaderThemeHost.install(owner,
-      this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day'))
+      initialSystemScheme, syncColorMode))
       .catch((error: Error): void => {
         hilog.error(DOMAIN, 'Reader', 'Theme restoration failed: %{private}s', error.message);
       });
@@ -525,8 +546,9 @@ export default class EntryAbility extends UIAbility {
 
   onConfigurationUpdate(newConfig: Configuration): void {
     if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
-    if (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
-        newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+    if (this.appliedColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET &&
+        (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+         newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT)) {
       void ReaderThemeHost.systemChanged(newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day')
         .catch((error: Error): void => hilog.error(DOMAIN, 'Reader', 'System theme write failed: %{private}s', error.message));
     }
@@ -544,6 +566,7 @@ export default class EntryAbility extends UIAbility {
     this.runtimeOwner?.setReadingPreparationContext(true, false);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
+    this.triggerWebDavAutoBackup('foreground');
   }
 
   onBackground(): void {
@@ -557,9 +580,17 @@ export default class EntryAbility extends UIAbility {
     this.runtimeOwner?.releaseMangaOfflineProbe();
     this.eventLoopProbe?.stop('background');
     this.capacityProbe?.stop();
+    this.triggerWebDavAutoBackup('background');
     this.runtimeOwner?.flush().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core storage flush failed: %{private}s', error.message);
     });
+  }
+
+  private triggerWebDavAutoBackup(trigger: 'foreground' | 'background'): void {
+    const owner = this.runtimeOwner;
+    if (owner === undefined || this.publicFixture !== undefined || !ReaderRuntimeOwner.isCurrent(owner)) return;
+    void new SyncGateway(owner).runAutoLibraryBackup(trigger, (): boolean => ReaderRuntimeOwner.isCurrent(owner))
+      .catch((): void => {});
   }
 
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
@@ -588,6 +619,7 @@ export default class EntryAbility extends UIAbility {
     this.startupContent?.close();
     this.startupContent = undefined;
     ReaderThemeHost.detach();
+    this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
     ReaderNavigationAppearancePreferences.detach();
     const owner = this.runtimeOwner;
     if (owner !== undefined && ReaderRuntimeOwner.isCurrent(owner)) {

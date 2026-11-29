@@ -96,9 +96,9 @@ export class ReaderLibraryJourney {
     this.ports = ports;
   }
 
-  acceptShelfState(state: BookshelfDataState): void {
+  acceptShelfState(state: BookshelfDataState, filterOnly: boolean = false): void {
     if (state.kind === 'populated') {
-      this.ports.catalog().automatic(state.shelf.books);
+      if (!filterOnly) this.ports.catalog().automatic(state.shelf.books);
       this.ports.preparePersistedShelf();
     } else this.ports.emptyShelfReady();
   }

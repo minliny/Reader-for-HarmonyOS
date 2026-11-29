@@ -110,8 +110,7 @@ export class ReaderExitActions {
     else this.ports.returnToBookshelf();
   }
 
-  requestMangaShelfMutation(afterOpen: () => void): void {
-    if (this.ports.entry().contentKind !== 'manga') return;
+  requestShelfMutation(afterOpen: () => void): void {
     this.requestBookInfo(afterOpen);
   }
 

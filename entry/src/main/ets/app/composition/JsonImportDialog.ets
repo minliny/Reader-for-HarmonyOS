@@ -8,7 +8,7 @@ import { ReaderTransientFeedback } from '../../ui/feedback/ReaderTransientFeedba
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage,
   type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
 import { TYPE_FORM_ACTION } from '../../ui/foundation/ReaderTypography';
-import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { registerReaderFonts } from '../../ui/foundation/ReaderFonts';
 import { TOK_SPACE_XS } from '../../ui/foundation/ReaderTokens';
 import { ReaderDialogSurface, DialogActionView } from '../../ui/surfaces/ReaderDialogSurface';
@@ -128,7 +128,8 @@ export struct JsonImportDialog {
         .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
           readerAppColor('app.scrim.modal', this.appThemeScheme)))
         .accessibilityLevel('no')
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .onClick((): void => this.dismissIfCurrent());
       ReaderDialogViewport({ scroller: this.editingScroller, nativeId: this.editingScroll.id,
         onScrollAppeared: (): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller),

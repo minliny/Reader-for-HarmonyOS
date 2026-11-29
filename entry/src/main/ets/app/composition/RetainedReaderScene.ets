@@ -20,7 +20,8 @@ export interface RetainedReaderScenePorts {
   inputCurrent: (readerIdentity: string) => boolean;
   directory: ReaderDirectoryOperations;
   directoryNavigation: ReadingDirectoryNavigationPorts;
-  toggleMangaShelf: () => void;
+  toggleShelf: () => void;
+  openGroup: (focusId?: string) => void;
   loginMangaSource: () => Promise<void>;
   attachExit: (request: ReaderExitRequest, identity: string, current: () => boolean,
     mangaGeneration?: number) => (() => void) | undefined;
@@ -109,7 +110,7 @@ export struct RetainedReaderScene {
           this.source.host()?.canCancelPreparation(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,
         onOpenBookInfo: this.ports.openBookInfo, onOpenDownloads: this.ports.openDownloads,
-        onToggleShelf: this.ports.toggleMangaShelf, onMangaLogin: this.ports.loginMangaSource,
+        onToggleShelf: this.ports.toggleShelf, onOpenGroup: this.ports.openGroup, onMangaLogin: this.ports.loginMangaSource,
         readingReadyGeneration: this.reading.readyGeneration, onReadingReady: this.ports.ready,
         onReadingCommitted: (commit: ReadingCommit): void => this.commits.accept(commit),
         onReadingPrefetchActivity: (sourceId: string, bookId: string, activity: ReadingPrefetchActivity): void =>

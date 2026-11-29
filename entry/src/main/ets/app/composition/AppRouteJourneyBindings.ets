@@ -199,6 +199,8 @@ export class AppRouteJourneyBindings {
   readonly librarySearch: LibrarySearchPresentation;
   private readonly bookshelfHost: BookshelfHost;
   private mountedRuntimeOwner: ReaderRuntimeOwner | undefined;
+  private lastAutoCheckUpdateEnabled: boolean | undefined = undefined;
+  private lastForeground: boolean = true;
   readonly libraryJourney: ReaderLibraryJourney;
   readonly settingsNavigation: ReaderSettingsJourney;
   readonly sourceJourney: SourceJourneyPresentation;
@@ -235,7 +237,8 @@ export class AppRouteJourneyBindings {
       sources: (): BookshelfNamedSource[][] => [this.librarySearch.host.sources(), this.sourceJourney.snapshot().sources,
         this.sourceJourney.snapshot().tools.sources],
       membership: (books: ShelfBook[]): void => this.librarySearch.host.updateShelf(books),
-      accepted: (state: BookshelfDataState): void => this.libraryJourney.acceptShelfState(state),
+      accepted: (state: BookshelfDataState, filterOnly?: boolean): void =>
+        this.libraryJourney.acceptShelfState(state, filterOnly === true),
       ready: (): void => this.traceStartupStage?.('shelf.model-ready', 'ready'),
       beginRead: (): number => this.beginStartupStage?.('shelf.query') ?? -1,
       endRead: (startedAt: number, status: string): void => this.endStartupStage?.('shelf.query', startedAt, status),
@@ -434,8 +437,17 @@ export class AppRouteJourneyBindings {
     };
     this.librarySearch.mount();
     this.detailShelf.mount(owner);
+    this.lastAutoCheckUpdateEnabled = undefined;
+    this.lastForeground = this.searchAppForeground;
     // Mount after configuration recovery to avoid recursively waiting on that barrier.
-    this.settingsPresentation.mount(owner, (): void => this.shelfCatalog.automatic(this.shelfRead.snapshot.books));
+    this.settingsPresentation.mount(owner, (): void => {
+      const enabled = this.settingsPresentation.autoCheckUpdateEnabled();
+      const becameEnabled = enabled && this.lastAutoCheckUpdateEnabled !== true;
+      this.lastAutoCheckUpdateEnabled = enabled;
+      if (becameEnabled && this.shelfRead.snapshot.visualAdmitted) {
+        this.shelfCatalog.automatic(this.shelfRead.snapshot.books);
+      }
+    });
     this.shelfMutations.restore();
     // Show the shelf immediately and read original source-switch receipts in parallel.
     this.refreshBookshelf();
@@ -487,7 +499,8 @@ export class AppRouteJourneyBindings {
     return this.navigationOwner.dispatchBack({
       wideSettings: this.ports.wideSettings(),
       nativeSurface: (): boolean => this.arkWebBack?.() === true ||
-        (this.route === 'detail' && (this.shelfGroupPresentation.back() || this.detailMoreBack?.() === true)),
+        (this.route === 'detail' && (this.shelfGroupPresentation.back() || this.detailMoreBack?.() === true)) ||
+        (this.route === 'reading' && this.shelfGroupPresentation.back()),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
       jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.dismissJsonImport() : undefined,
@@ -506,10 +519,16 @@ export class AppRouteJourneyBindings {
 
   visibilityChanged(): void {
     this.transientFeedback.reset();
+    const foreground = this.searchAppForeground;
+    const resumed = foreground && !this.lastForeground;
+    this.lastForeground = foreground;
     if (this.libraryAcquisition.currentOwner() === undefined || this.shelfReceiptRetired) return;
     this.readingEntry.shelfPreparationVisibilityChanged((): ReadingShelfPreparationScene => this.readingShelfPreparationScene());
     this.libraryAcquisition.visibilityChanged(this.route === 'search' && this.searchAppForeground);
     this.librarySearch.host.visibilityChanged();
+    if (resumed && this.route === 'bookshelf' && !this.readingEntry.sessionActive && this.shelfRead.snapshot.visualAdmitted) {
+      this.shelfCatalog.automatic(this.shelfRead.snapshot.books);
+    }
     void this.readingEntryActions.refreshDetailAcquisition();
     this.readingExitActions.navigationSettled();
   }
@@ -1170,7 +1189,8 @@ export class AppRouteJourneyBindings {
       runtime: (): ReaderRuntimeOwner | undefined => this.currentReadingRuntime(),
       inputCurrent: (readerIdentity: string): boolean => this.readerContentInputCurrent(readerIdentity),
       directory: this.directoryJourney.operations, directoryNavigation: this.directoryNavigationPorts(),
-      toggleMangaShelf: (): void => this.requestMangaShelfMutation(),
+      toggleShelf: (): void => this.requestShelfMutation(),
+      openGroup: (focusId?: string): void => { void this.openCurrentReaderGroup(focusId); },
       loginMangaSource: (): Promise<void> => this.mangaSourceLogin.openCurrent((): MangaSourceLoginScene => ({
         owner: this.currentReadingRuntime(), sourceId: this.readingEntry.book?.sourceId,
         navigation: this.navigationGeneration, mounting: this.detailShelfAdmissionMount,
@@ -1212,8 +1232,36 @@ export class AppRouteJourneyBindings {
 
   private retryDirectoryCatalog(): void { this.directoryJourney.retryDetailCatalog(); }
 
-  private requestMangaShelfMutation(): void {
-    this.readingExitActions.requestMangaShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity()));
+  private requestShelfMutation(): void {
+    this.readingExitActions.requestShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity()));
+  }
+
+  private async openCurrentReaderGroup(focusId?: string): Promise<void> {
+    const owner = this.currentReadingRuntime();
+    const book = this.readingEntry.book;
+    const identity = this.currentReaderPresentationIdentity();
+    if (owner === undefined || book === undefined || !this.readingEntry.sessionActive ||
+      !this.readingEntry.inBookshelf || !this.readerContentInputCurrent(identity)) return;
+    const mounting = this.detailShelfAdmissionMount, navigation = this.navigationGeneration;
+    const current = (): boolean => this.route === 'reading' && this.readingEntry.sessionActive &&
+      this.currentReadingRuntime() === owner && this.detailShelfAdmissionMount === mounting &&
+      this.navigationGeneration === navigation && this.currentReaderPresentationIdentity() === identity &&
+      this.readingEntry.inBookshelf && this.readingEntry.book?.sourceId === book.sourceId &&
+      this.readingEntry.book?.bookId === book.bookId;
+    try {
+      const shelfBook = await this.bookshelfHost.loadShelfBook(book.sourceId, book.bookId);
+      if (!current() || !this.readerContentInputCurrent(identity) || shelfBook === undefined ||
+        shelfBook.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
+      this.shelfGroupPresentation.open(owner, shelfBook, identity, current, (): void => {
+        this.shelfRead.invalidate();
+        this.refreshBookshelf();
+      }, (message: string, admitted: () => boolean): void => {
+        this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
+          (): boolean => this.searchAppForeground && current() && admitted());
+      }, focusId, (): boolean => this.readerContentInputCurrent(identity) && current());
+    } catch (error) {
+      if (current()) hilog.warn(DOMAIN, 'Reader', 'Reader shelf group lookup: %{private}s', errorMessageOf(error));
+    }
   }
 
   private requestReaderBookInfo(afterOpen?: () => void): void { this.readingExitActions.requestBookInfo(afterOpen); }
@@ -1297,6 +1345,7 @@ export class AppRouteJourneyBindings {
       readerIdentity === this.currentReaderPresentationIdentity() &&
       retainedReaderRoute(this.route, this.directoryReturnTarget) === 'reading' &&
       this.searchAppForeground && !this.arkWebCapturesInput &&
+      this.shelfGroupPresentation.identity.length === 0 &&
       !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible;
   }
 

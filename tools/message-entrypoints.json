@@ -1483,14 +1483,81 @@
       "status": "diagnostic-only"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.recoveryAction::shared.recovery-action",
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.confirmDelete::native.alert",
       "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
       "owner": "RulesManagementPage",
-      "member": "recoveryAction",
-      "family": "shared.recovery-action",
-      "category": "规则与订阅页的原规则操作核对和列表读取",
-      "effectiveHost": "设置内的规则与订阅路由或宽屏右侧面板。当前 RulesManagementSurface 传递原打开身份，snapshot.ruleMutation、receipt 与 readFacts 提供恢复内容及代次。",
-      "retireRule": "退场或过期身份的动作不派发。有效代次交给原 onReconcile，规则 owner 持有写入、核对与重读。",
+      "member": "confirmDelete",
+      "family": "native.alert",
+      "category": "经 ReaderNativeAlertOwner 的原生确认/选择桥",
+      "effectiveHost": "规则与订阅路由或宽屏右侧面板当前打开实例；仅 actionAllowed(true) 且当前 opening 有效时呈现删除确认。",
+      "retireRule": "页面退场或 draftOpening/路由身份变化退役 nativeAlertOwner；确认动作先核对当前代次后再派发原删除操作。",
+      "status": "registered-source-entry",
+      "bridge": "owned-alert-native-callback"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.confirmDelete::shared.alert-owner",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "confirmDelete",
+      "family": "shared.alert-owner",
+      "category": "原生确认/选择的原宿主 owner 入口",
+      "effectiveHost": "RulesManagementPage 删除替换/TXT/字典/订阅规则的二次确认桥，绑定当前 draftOpening 与 actionAllowed(true)。",
+      "retireRule": "页面退场、被拦截或确认代次过期时退役 owner，拒绝旧回调分派删除，实际删除由 Orchestrator/Gateway 持有。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.editorDialogSurface::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "editorDialogSurface",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限外框",
+      "effectiveHost": "RulesManagementPage 规则新建/编辑弹窗（替换规则、TXT 目录规则、字典规则、规则订阅），由 editorOpen 与当前 opening 拥有。",
+      "retireRule": "点击关闭/取消或页面退场立即收起弹窗；保存动作检查必填、数值及脏改并受写入阻塞保护。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.pageListItems::shared.page-state",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "pageListItems",
+      "family": "shared.page-state",
+      "category": "规则与订阅列表的加载、空态和筛选空态",
+      "effectiveHost": "RulesManagementPage 原生列表主体；仅在当前分类规则列表首次加载中、空列表或搜索筛选无结果时呈现页面状态。",
+      "retireRule": "列表加载完成、切换分类或修改搜索词时更新或收起页面状态，空态只触发新建引导或清空搜索。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.recoveryNotice::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "recoveryNotice",
+      "family": "shared.recovery-notice",
+      "category": "原操作待核对/待继续或明确结果的消息表面",
+      "effectiveHost": "规则与订阅页 ReaderStandardPage 顶部有界覆盖槽；绑定当前 RulesManagementSurface 原打开身份与 snapshot.ruleMutation/receipt/readFacts。",
+      "retireRule": "页面退场、弹层遮挡或身份代次变化停用操作；核对重读动作交给原 onReconcile，写入与事实继续由 RulesManagementOrchestrator 持有。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.showFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "showFeedback",
+      "family": "shared.transient",
+      "category": "规则操作保存、校验、订阅更新及复制反馈",
+      "effectiveHost": "RulesManagementPage 当前 mounted 且 inputAllowed() 时展示轻量短提示。",
+      "retireRule": "页面退场重置 transientFeedback 适配器，过期身份不显示提示；短提示仅承载结果通知，不取代未确认态恢复横幅。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.subscriptionPreviewDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
+      "owner": "RulesManagementPage",
+      "member": "subscriptionPreviewDialog",
+      "family": "shared.dialog-surface",
+      "category": "自绘确认/输入的公共有限外框",
+      "effectiveHost": "RulesManagementPage 书源订阅差异预览与确认入库弹层，绑定 snapshot.subscriptionPreview 状态。",
+      "retireRule": "取消关闭或页面退场调用 onDismissSubscriptionPreview；确认写入先核对 actionAllowed(true) 后交给原 onApplySubscriptionPreview。",
       "status": "registered-source-entry"
     },
     {
@@ -1737,17 +1804,6 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets#<module>.SourceManagementRetainedReadFeedback::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets",
-      "owner": "<module>",
-      "member": "SourceManagementRetainedReadFeedback",
-      "family": "shared.page-state",
-      "category": "页面或局部内容的加载/空态/无内容失败",
-      "effectiveHost": "当前已挂载书源页有旧列表且读取进行中时，保留内容并在筛选头呈现内联加载。",
-      "retireRule": "读回完成、原操作待核对或退场后移除内联状态。加载动效沿用前景和减少动态效果门控。",
-      "status": "registered-source-entry"
-    },
-    {
       "id": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets#<module>.SourceManagementRetainedReadFeedback::shared.recovery-action",
       "file": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets",
       "owner": "<module>",
@@ -1914,6 +1970,28 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets#ReaderWebDavConfigPage.loadingState::shared.page-state",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets",
+      "owner": "ReaderWebDavConfigPage",
+      "member": "loadingState",
+      "family": "shared.page-state",
+      "category": "WebDAV 配置读取与保存测试中",
+      "effectiveHost": "L0 设置「备份与恢复」Push 进入的 WebDAV 配置二级页，当前页面与请求代次。",
+      "retireRule": "离开配置页、完成保存/测试或面板退役即撤下。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets#ReaderWebDavConfigPage.showMessage::shared.transient",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets",
+      "owner": "ReaderWebDavConfigPage",
+      "member": "showMessage",
+      "family": "shared.transient",
+      "category": "WebDAV 配置连接测试与保存反馈",
+      "effectiveHost": "当前挂载并处于前景的 WebDAV 配置二级页代次。",
+      "retireRule": "新动作、返回上级或前景变化阻止旧反馈。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets#ReaderWebDavLibraryPanel.configNotice::shared.recovery-notice",
       "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets",
       "owner": "ReaderWebDavLibraryPanel",
@@ -2059,6 +2137,17 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets#ReaderWebDavLibraryPanel.archiveSheetContent::shared.page-state",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets",
+      "owner": "ReaderWebDavLibraryPanel",
+      "member": "archiveSheetContent",
+      "family": "shared.page-state",
+      "category": "读取 WebDAV 远端备份列表",
+      "effectiveHost": "L0 设置「备份与恢复」页 WebDAV 二级弹窗列表加载状态，绑定当次弹窗打开与列表读取代次。",
+      "retireRule": "关闭弹窗、面板退役或读取结束即撤下。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/sync/ui/SyncPage.ets#SyncPage.manualActionsSection::shared.page-state",
       "file": "entry/src/main/ets/features/sync/ui/SyncPage.ets",
       "owner": "SyncPage",
@@ -2133,6 +2222,17 @@
       "category": "详情分组操作明确失败或确认后刷新失败的短反馈",
       "effectiveHost": "当前详情的 Runtime、导航及挂载代次、详情展示身份和同一本在架书籍均有效，应用处于前景，且分组展示仍准入。",
       "retireRule": "换书、退场、进入后台、切换 Runtime 或退役分组展示后拒绝过期反馈。未确认事务的核对和继续留在分组原 owner。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.openCurrentReaderGroup::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
+      "owner": "AppRouteJourneyBindings",
+      "member": "openCurrentReaderGroup",
+      "family": "shared.transient",
+      "category": "阅读页分组操作明确失败或确认后刷新失败的短反馈",
+      "effectiveHost": "当前阅读页的 Runtime、导航及挂载代次、阅读展示身份和同一本在架书籍均有效，应用处于前景，且分组展示仍准入。",
+      "retireRule": "离读、换书、进入后台、切换 Runtime 或退役分组展示后拒绝过期反馈。未确认事务的核对和继续留在分组原 owner。",
       "status": "registered-source-entry"
     },
     {
