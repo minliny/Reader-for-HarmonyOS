@@ -1737,17 +1737,6 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets#<module>.SourceManagementRetainedReadFeedback::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets",
-      "owner": "<module>",
-      "member": "SourceManagementRetainedReadFeedback",
-      "family": "shared.page-state",
-      "category": "页面或局部内容的加载/空态/无内容失败",
-      "effectiveHost": "当前已挂载书源页有旧列表且读取进行中时，保留内容并在筛选头呈现内联加载。",
-      "retireRule": "读回完成、原操作待核对或退场后移除内联状态。加载动效沿用前景和减少动态效果门控。",
-      "status": "registered-source-entry"
-    },
-    {
       "id": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets#<module>.SourceManagementRetainedReadFeedback::shared.recovery-action",
       "file": "entry/src/main/ets/features/source/ui/SourceManagementRecoveryBanner.ets",
       "owner": "<module>",
