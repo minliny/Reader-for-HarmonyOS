@@ -185,25 +185,51 @@ prepare_hap_tools() {
   fi
 }
 
+rewrite_ubuntu_apt_mirror() {
+  local target_uri=$1 file
+  for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    if [[ -f "$file" && ! -L "$file" ]]; then
+      sed -i -E "s#https?://((azure\.)?archive|security)\.ubuntu\.com/ubuntu/?#${target_uri}#g" "$file"
+    fi
+  done
+}
+
+apt_install_packages() {
+  if ! curl -fsSI --connect-timeout 5 --max-time 8 http://archive.ubuntu.com/ubuntu/dists/noble/InRelease >/dev/null 2>&1 || \
+     ! apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -q update; then
+    rewrite_ubuntu_apt_mirror 'http://azure.archive.ubuntu.com/ubuntu/'
+    rm -rf /var/lib/apt/lists/*
+    apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -q update
+  fi
+  if ! DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -yq install --no-install-recommends "$@"; then
+    rewrite_ubuntu_apt_mirror 'http://azure.archive.ubuntu.com/ubuntu/'
+    rm -rf /var/lib/apt/lists/*
+    apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -q update
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -yq install --no-install-recommends "$@"
+  fi
+}
+
 prepare_tools() {
   local executable
+  local -a apt_packages=()
   test -x "$OHOS_NATIVE_HOME/llvm/bin/clang"
   test -x "$OHOS_NATIVE_HOME/llvm/bin/$rust_target-clang"
   test -r "$LIBCLANG_PATH/libclang.so"
   for executable in cc pkg-config; do
     if ! command -v "$executable"; then
-      apt-get -q update
-      DEBIAN_FRONTEND=noninteractive apt-get -yq install --no-install-recommends build-essential pkg-config
+      apt_packages+=(build-essential pkg-config)
       break
     fi
   done
   for executable in cmake ninja; do
     if [[ ! -x "$OHOS_NATIVE_HOME/build-tools/cmake/bin/$executable" ]] && ! command -v "$executable"; then
-      apt-get -q update
-      DEBIAN_FRONTEND=noninteractive apt-get -yq install --no-install-recommends cmake ninja-build
+      apt_packages+=(cmake ninja-build)
       break
     fi
   done
+  if (( ${#apt_packages[@]} > 0 )); then
+    apt_install_packages "${apt_packages[@]}"
+  fi
 
   local rustup_init="$private/rustup-init"
   curl --fail --silent --show-error --location --retry 3 --output "$rustup_init" \
