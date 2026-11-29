@@ -8,20 +8,27 @@ import {
   createDefaultReaderAppearanceSnapshot,
   type ReaderAppearanceSnapshot,
 } from '../application/ReaderAppearanceState';
-import { readerAppearanceChromeTone } from './ReaderAppearanceRenderStyle';
 import {
   createDefaultReaderReadingLayout,
   type ReaderReadingLayoutSnapshot,
 } from './ReaderLayoutGeometry';
 import {
   ReaderPageChromeMeasurements,
+  READER_PAGE_CHROME_BATTERY_GAP,
+  READER_PAGE_CHROME_BATTERY_HEIGHT,
+  READER_PAGE_CHROME_BATTERY_WIDTH,
   READER_PAGE_CHROME_BOOKMARK_SIZE,
+  READER_PAGE_CHROME_TOP_TITLE_LINES,
   resolveReaderPageChromeLayout,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 
-import { measureReaderPageChromeText, readerPageChromeTextMeasurements,
-  readerPageChromeTopTextStyle } from './ReaderPageChromeTextMeasurement';
+import {
+  measureReaderPageChromeText,
+  readerPageChromeTextMeasurements,
+  readerPageChromeTopTextStyle,
+  readerPageChromeTopTitleStyle,
+} from './ReaderPageChromeTextMeasurement';
 
 /**
  * Figma `Reader/ImmersiveInfo` + the page-owned part of
@@ -44,6 +51,7 @@ export struct ReaderPageChrome {
   @StorageLink('readerTopInfoSuppressed') private topInfoSuppressed: boolean = false;
   @Prop topStartText: string = '';
   @Prop topEndText: string = '';
+  @Prop batteryPercent: number = -1;
   @Prop topTranslateY: number = 0;
   @Prop bottomStartText: string = '';
   @Prop bottomEndText: string = '';
@@ -64,33 +72,75 @@ export struct ReaderPageChrome {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (!this.topInfoSuppressed && this.topStartText.length > 0) {
-        Text(this.topStartText)
-          .fontFamily(this.topTextStyle().fontFamily)
-          .fontWeight(this.topTextStyle().fontWeight)
-          .fontSize(this.topTextStyle().fontSizeFp)
-          .lineHeight(this.topTextStyle().lineHeightFp)
-          .letterSpacing(this.topTextStyle().letterSpacingFp)
-          .fontColor(this.metaColor())
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: this.chromeLayout().topStartMaxWidth })
-          .position({ x: this.chromeLayout().topStartX, y: this.chromeLayout().topStartY })
-          .translate({ y: this.topTranslateY }).opacity(this.incomingOpacity);
+        Row() {
+          Text(this.topStartText)
+            .fontFamily(this.topTitleStyle().fontFamily)
+            .fontWeight(this.topTitleStyle().fontWeight)
+            .fontSize(this.topTitleStyle().fontSizeFp)
+            .lineHeight(this.topTitleStyle().lineHeightFp)
+            .letterSpacing(this.topTitleStyle().letterSpacingFp)
+            .halfLeading(true)
+            .fontColor(this.metaColor())
+            .maxLines(READER_PAGE_CHROME_TOP_TITLE_LINES)
+            .wordBreak(WordBreak.BREAK_ALL)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%');
+        }
+        .alignItems(VerticalAlign.Center)
+        .width(this.chromeLayout().topStartMaxWidth)
+        .height(this.titleTrackHeight())
+        .position({ x: this.chromeLayout().topStartX, y: this.chromeLayout().topStartY })
+        .translate({ y: this.topTranslateY }).opacity(this.incomingOpacity);
       }
 
-      if (!this.topInfoSuppressed && this.topEndText.length > 0) {
-        Text(this.topEndText)
-          .fontFamily(this.topTextStyle().fontFamily)
-          .fontWeight(this.topTextStyle().fontWeight)
-          .fontSize(this.topTextStyle().fontSizeFp)
-          .lineHeight(this.topTextStyle().lineHeightFp)
-          .letterSpacing(this.topTextStyle().letterSpacingFp)
-          .fontColor(this.metaColor())
-          .maxLines(1)
-          .constraintSize({ maxWidth: this.chromeLayout().topEndMaxWidth })
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .position({ x: this.chromeLayout().topEndX, y: this.chromeLayout().topEndY })
-          .translate({ y: this.topTranslateY }).opacity(this.incomingOpacity);
+      if (!this.topInfoSuppressed && (this.topEndText.length > 0 || this.hasBattery())) {
+        Row({ space: READER_PAGE_CHROME_BATTERY_GAP }) {
+          if (this.topEndText.length > 0) {
+            Text(this.topEndText)
+              .fontFamily(this.topTextStyle().fontFamily)
+              .fontWeight(this.topTextStyle().fontWeight)
+              .fontSize(this.topTextStyle().fontSizeFp)
+              .lineHeight(this.topTextStyle().lineHeightFp)
+              .letterSpacing(this.topTextStyle().letterSpacingFp)
+              .fontFeature('"tnum" 1')
+              .halfLeading(true)
+              .fontColor(this.metaColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .translate({ y: -0.5 });
+          }
+          if (this.hasBattery()) {
+            Row() {
+              Stack({ alignContent: Alignment.Start }) {
+                Column()
+                  .width(this.batteryFillWidth())
+                  .height(5.5)
+                  .borderRadius(0.8)
+                  .backgroundColor(this.metaColor())
+                  .opacity(0.85);
+              }
+              .width(18.5)
+              .height(9.5)
+              .padding({ left: 1.5, right: 1.5 })
+              .borderRadius(2)
+              .border({ width: 1, color: this.metaColor() });
+              Column()
+                .width(1.5)
+                .height(4)
+                .margin({ left: 1 })
+                .borderRadius({ topRight: 1, bottomRight: 1 })
+                .backgroundColor(this.metaColor())
+                .opacity(0.75);
+            }
+            .alignItems(VerticalAlign.Center)
+            .width(READER_PAGE_CHROME_BATTERY_WIDTH)
+            .height(READER_PAGE_CHROME_BATTERY_HEIGHT);
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        .constraintSize({ maxWidth: this.chromeLayout().topEndMaxWidth })
+        .position({ x: this.chromeLayout().topEndX, y: this.chromeLayout().topEndY })
+        .translate({ y: this.topTranslateY }).opacity(this.incomingOpacity);
       }
 
       if (this.bottomStartText.length > 0) {
@@ -100,6 +150,7 @@ export struct ReaderPageChrome {
           .fontSize(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.fontSizeFp)
           .lineHeight(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.lineHeightFp)
           .letterSpacing(TYPE_READER_IMMERSIVE_PAGE_ORDINAL.letterSpacingFp)
+          .halfLeading(true)
           .fontColor(this.metaColor())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -114,6 +165,8 @@ export struct ReaderPageChrome {
           .fontSize(TYPE_READER_IMMERSIVE_PROGRESS.fontSizeFp)
           .lineHeight(TYPE_READER_IMMERSIVE_PROGRESS.lineHeightFp)
           .letterSpacing(TYPE_READER_IMMERSIVE_PROGRESS.letterSpacingFp)
+          .fontFeature('"tnum" 1')
+          .halfLeading(true)
           .fontColor(this.metaColor())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -133,7 +186,9 @@ export struct ReaderPageChrome {
     const layout = this.layout;
     const context = this.getUIContext();
     const topStyle = this.topTextStyle();
-    const key = JSON.stringify([this.topStartText, this.topEndText, this.bottomStartText,
+    const topTitleStyle = this.topTitleStyle();
+    const hasBattery = this.hasBattery();
+    const key = JSON.stringify([this.topStartText, this.topEndText, hasBattery, this.bottomStartText,
       this.bottomEndText, this.sessionVisible, this.sessionWidth, this.sessionHeight,
       layout.viewportWidth, layout.viewportHeight, layout.systemFontScale, layout.contentLeft, layout.pageChromeFooterHeight,
       layout.pageChromeVisualSafeLeft, layout.pageChromeVisualSafeRight,
@@ -141,17 +196,23 @@ export struct ReaderPageChrome {
       layout.pageChromeStatusMetrics?.revision,
       layout.pageChromeInteractiveSafeRight, layout.pageChromeInteractiveSafeBottom, layout.hideNavigationBar,
       context.px2vp(1), context.fp2px(1), topStyle.fontFamily, topStyle.fontSizeFp,
-      topStyle.fontWeight, topStyle.lineHeightFp, topStyle.letterSpacingFp]);
+      topStyle.fontWeight, topStyle.lineHeightFp, topStyle.letterSpacingFp,
+      topTitleStyle.fontSizeFp, topTitleStyle.lineHeightFp]);
     if (key === this.chromeLayoutCacheKey && this.chromeLayoutCache !== undefined) return this.chromeLayoutCache;
-    const topStart = this.textMeasure(this.topStartText, topStyle);
+    const topStart = this.textMeasure(this.topStartText, topTitleStyle);
+    const titleTrackHeight = this.titleTrackHeight();
     const topEnd = this.textMeasure(this.topEndText, topStyle);
+    const batteryWidth = hasBattery ?
+      (this.topEndText.length > 0 ? READER_PAGE_CHROME_BATTERY_GAP : 0) + READER_PAGE_CHROME_BATTERY_WIDTH : 0;
+    const topEndWidth = topEnd.width + batteryWidth;
+    const topEndHeight = Math.max(topEnd.height, hasBattery ? READER_PAGE_CHROME_BATTERY_HEIGHT : 0);
     const bottomStart = this.textMeasure(this.bottomStartText, TYPE_READER_IMMERSIVE_PAGE_ORDINAL);
     const bottomEnd = this.textMeasure(this.bottomEndText, TYPE_READER_IMMERSIVE_PROGRESS);
     const result = resolveReaderPageChromeLayout(layout, new ReaderPageChromeMeasurements(
       topStart.width,
-      topStart.height,
-      topEnd.width,
-      topEnd.height,
+      Math.max(topStart.height, titleTrackHeight),
+      topEndWidth,
+      topEndHeight,
       bottomStart.width,
       bottomStart.height,
       bottomEnd.width,
@@ -162,7 +223,8 @@ export struct ReaderPageChrome {
       READER_PAGE_CHROME_BOOKMARK_SIZE, READER_PAGE_CHROME_BOOKMARK_SIZE,
     ));
     this.noSessionChromeLayout = resolveReaderPageChromeLayout(layout, new ReaderPageChromeMeasurements(
-      topStart.width, topStart.height, topEnd.width, topEnd.height, bottomStart.width, bottomStart.height,
+      topStart.width, Math.max(topStart.height, titleTrackHeight), topEndWidth, topEndHeight,
+      bottomStart.width, bottomStart.height,
       bottomEnd.width, bottomEnd.height, false, 0, 0,
       READER_PAGE_CHROME_BOOKMARK_SIZE, READER_PAGE_CHROME_BOOKMARK_SIZE));
     this.chromeLayoutCacheKey = key;
@@ -194,6 +256,25 @@ export struct ReaderPageChrome {
     this.topTextStyleCacheKey = key;
     this.topTextStyleCache = style;
     return style;
+  }
+
+  private topTitleStyle(): ReaderTextStyle {
+    return readerPageChromeTopTitleStyle();
+  }
+
+  private titleTrackHeight(): number {
+    const context = this.getUIContext();
+    const style = this.topTitleStyle();
+    return Math.max(0, context.px2vp(context.fp2px((style.lineHeightFp ?? style.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES)));
+  }
+
+  private hasBattery(): boolean {
+    return Number.isFinite(this.batteryPercent) && this.batteryPercent >= 0;
+  }
+
+  private batteryFillWidth(): number {
+    const percent = Math.max(0, Math.min(100, this.batteryPercent));
+    return percent <= 0 ? 0 : Math.max(1.5, 13.5 * percent / 100);
   }
 
   private metaColor(): string {

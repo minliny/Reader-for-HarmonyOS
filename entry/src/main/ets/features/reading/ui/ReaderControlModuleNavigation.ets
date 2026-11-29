@@ -2,6 +2,8 @@ import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAcce
 import { readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_RADIUS_LG } from '../../../ui/foundation/ReaderTokens';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { TYPE_READER_CONTROL_SOURCE_ACTION, TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL } from '../../../ui/foundation/ReaderTypography';
 
 export type ReaderControlNavigationModule = 'autoPage' | 'tts' | 'appearance' | 'settings';
@@ -10,6 +12,7 @@ export type ReaderControlNavigationModule = 'autoPage' | 'tts' | 'appearance' | 
 @Component
 export struct ReaderControlModuleNavigation {
   @Prop appScheme: string = 'day';
+  @Prop frosted: boolean = false;
   @Prop activeModule: string = '';
   @Prop navHeight: number = 0;
   @Prop topRadius: number = 0;
@@ -36,8 +39,12 @@ export struct ReaderControlModuleNavigation {
     .width('100%')
     .height(this.navHeight)
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
-    .backgroundColor(readerAppColor('TOK_SURFACE_SOLID_OPAQUE', this.appScheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+    .backgroundColor(this.frosted ?
+      readerFrostedInnerSurfaceColor('navBar', this.appScheme) :
+      readerAppColor('TOK_SURFACE_SOLID_OPAQUE', this.appScheme))
+    .border(this.frosted ?
+      { width: 0, color: Color.Transparent } :
+      { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
     .borderRadius(TOK_RADIUS_LG);
   }
 
@@ -47,13 +54,19 @@ export struct ReaderControlModuleNavigation {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
         Image($r(`app.media.${this.moduleIcon(icon, module)}`))
-          .width(20)
-          .height(20).accessibilityLevel('no');
+          .width(22)
+          .height(22).accessibilityLevel('no');
       }
       .width(42)
       .height(42)
-      .backgroundColor(readerPressSurface(readerAppColor(this.isActiveModule(module) ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme),
+      .backgroundColor(readerPressSurface(this.isActiveModule(module) ?
+        readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
+        this.frosted ? readerFrostedInnerSurfaceColor('elevated', this.appScheme) :
+        readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
         this.appScheme, this.quickOrModulePress === module, this.reduceMotion))
+      .border({ width: 0, color: Color.Transparent })
+      .shadow(this.frosted && !this.isActiveModule(module) ?
+        readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW)
       .borderRadius(21).scale(readerPressScale(this.quickOrModulePress === module, this.reduceMotion))
       .opacity(readerPressOpacity(this.quickOrModulePress === module, this.reduceMotion));
 
@@ -62,11 +75,11 @@ export struct ReaderControlModuleNavigation {
         .width('100%')
         .height(this.labelHeight)
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontFamily)
-        .fontWeight(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontWeight, { enableVariableFontWeight: true })
+        .fontWeight(this.isActiveModule(module) ? FontWeight.Bold : FontWeight.Medium)
         .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
         .lineHeight(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.lineHeightFp as number)
         .halfLeading(true)
-        .fontColor(this.isActiveModule(module) ? readerAppColor('TOK_READ_PRIMARY', this.appScheme) : readerAppColor('TOK_READ_ICON', this.appScheme))
+        .fontColor(this.isActiveModule(module) ? readerAppColor('TOK_READ_PRIMARY', this.appScheme) : readerAppColor('TOK_READ_INK', this.appScheme))
         .textAlign(TextAlign.Center)
         .maxLines(!this.hasMeasuredProfile ? 1 : undefined)
         .accessibilityLevel('no')

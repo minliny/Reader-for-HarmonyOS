@@ -10,6 +10,13 @@ import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderControlQuickBack } from './ReaderControlQuickBack';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
@@ -54,6 +61,12 @@ export struct ReaderControlReplaceContent {
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   private readonly editorScroller: Scroller = new Scroller();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
@@ -524,7 +537,7 @@ export struct ReaderControlReplaceContent {
     if (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined) {
     Stack({ alignContent: Alignment.TopStart }) {
       Row().width(this.availableWidth).height(this.availableHeight)
-        .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appThemeScheme)).hitTestBehavior(HitTestMode.None);
+        .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner())).hitTestBehavior(HitTestMode.None);
       Scroll(this.quickScroller) {
         Stack({ alignContent: Alignment.TopStart }) {
           this.quickBack();
@@ -564,7 +577,9 @@ export struct ReaderControlReplaceContent {
             Column() { this.statusContent(); }
               .width(this.frame().list.width).height(Math.min(this.frame().statusHeight, this.frame().list.height))
               .position({ x: this.frame().list.x, y: this.frame().list.y })
-              .backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.appThemeScheme)).borderRadius(8);
+              .backgroundColor(this.isFrostedInner() ?
+                readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+                readerAppColor('TOK_SURFACE_SOLID', this.appThemeScheme)).borderRadius(8);
           }
           this.quickFooter();
         }
@@ -616,7 +631,9 @@ export struct ReaderControlReplaceContent {
       .borderRadius(8)
       .id(`${this.state.sessionKey}:replace-editor:${focusRole}`)
       .attributeModifier(new ReaderActionAccessibility(label, this.layer === '' && this.fullInput() && this.readyInput(), false, true,
-        new ReaderPressFeedback(readerAppColor(add ? 'TOK_READ_PRIMARY' : 'TOK_READ_ELEVATED', this.appThemeScheme),
+        new ReaderPressFeedback(add ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) :
+          (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+            readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme)),
           this.appThemeScheme, 8, 8, this.layer === '' && this.fullInput() && this.readyInput()), 'nativeButton'))
       .onClick((): void => { if (this.layer === '' && this.fullInput() && this.readyInput()) action(); });
   }
@@ -691,7 +708,9 @@ export struct ReaderControlReplaceContent {
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
     }.width(this.frame().list.width).height(this.frame().rowHeight).clip(false)
       .clipShape(this.rowClip(index()))
-      .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme)).border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) }).borderRadius(8)
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+        readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme)).border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) }).borderRadius(8)
       .accessibilityLevel(index() >= 0 && (this.fullInput() || (this.quickInput() && index() < 3)) ? 'auto' : 'no-hide-descendants');
   }
   private scopeSummary(rule: ReaderReplaceRule): string {

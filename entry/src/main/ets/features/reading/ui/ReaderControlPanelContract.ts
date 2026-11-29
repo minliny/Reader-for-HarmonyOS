@@ -133,6 +133,7 @@ export interface ReaderControlDocumentSnapshot<SearchPublication> {
     readonly bookActive: boolean;
   };
   readonly allowChapterRefresh: boolean;
+  readonly inBookshelf: boolean;
 }
 
 export interface ReaderControlPreferencesSnapshot {
@@ -214,6 +215,9 @@ export type ReaderControlIntent<ProfileReader, ModuleFacts, PlaybackReceipt> =
   | { readonly kind: 'openRecovery'; readonly identity: string }
   | { readonly kind: 'refreshChapter' }
   | { readonly kind: 'openBookInfo' }
+  | { readonly kind: 'openDownloads' }
+  | { readonly kind: 'toggleShelf' }
+  | { readonly kind: 'openGroup'; readonly focusId?: string }
   | { readonly kind: 'downloadBook' }
   | { readonly kind: 'pageChange'; readonly page: ReaderControlPage; readonly origin: ReaderControlVerificationOrigin }
   | { readonly kind: 'moduleSelect'; readonly module: string }
@@ -452,6 +456,7 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
       }
       current.document.source.bookId = next.document.source.bookId;
       current.document.source.name = next.document.source.name;
+      current.document.inBookshelf = next.document.inBookshelf;
       current.document.progressPercent = next.document.progressPercent;
       if (current.document.totalChapters !== next.document.totalChapters) {
         current.document.totalChapters = next.document.totalChapters;

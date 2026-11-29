@@ -463,11 +463,11 @@ export class ReaderAuxiliarySessionHost {
     if (ports.chrome.continuous()) {
       const chrome = ports.chrome.continuousChrome(ports.chrome.continuousProgressText());
       this.flightChrome = new ReaderPageChromeSnapshot(chrome.topStartText, chrome.topEndText,
-        chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight);
+        chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight, chrome.batteryPercent);
     } else {
       const page = ports.chrome.currentTurnPage();
       this.flightChrome = new ReaderPageChromeSnapshot(page.chromeTopStartText, page.chromeTopEndText,
-        page.chromeBottomStartText, page.chromeBottomEndText, true, width, capsule.targetHeight);
+        page.chromeBottomStartText, page.chromeBottomEndText, true, width, capsule.targetHeight, page.chromeBatteryPercent);
     }
     this.flightSpeechState = ports.activity.speech();
     this.flightAutoStatus = ports.activity.automatic().status;

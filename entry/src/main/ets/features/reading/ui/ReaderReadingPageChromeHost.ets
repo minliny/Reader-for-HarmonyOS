@@ -5,7 +5,13 @@ import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../applic
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
-import { ReaderPageChromeSnapshot, ReaderPageOrdinal, formatReaderPageProgress } from '../presentation/ReaderPageChromeModel';
+import { batteryInfo } from '@kit.BasicServicesKit';
+import {
+  ReaderPageChromeSnapshot,
+  ReaderPageOrdinal,
+  formatReaderPageBottomProgress,
+  formatReaderPageProgress,
+} from '../presentation/ReaderPageChromeModel';
 import type { PreparedReaderPageTurn, ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
 import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN } from './ReaderControlGeometry';
@@ -86,7 +92,7 @@ export interface ReaderPageChromeView {
 }
 
 export interface ReaderPageChromeEffects {
-  readonly publishClock: (text: string) => void;
+  readonly publishClock: (text: string, batteryPercent: number) => void;
   readonly advanceRenderRevision: () => void;
   readonly scheduleTextures: () => void;
   readonly flushReadingImagePixels: () => void;
@@ -105,6 +111,7 @@ export class ReaderReadingPageChromeHost {
   private continuousChrome: ReaderContinuousChromeCache | undefined = undefined;
   private clockTimer: number = -1;
   private pendingClockText: string | undefined = undefined;
+  private pendingBatteryPercent: number | undefined = undefined;
 
   constructor(document: ReaderPageChromeDocument, view: ReaderPageChromeView, effects: ReaderPageChromeEffects) {
     this.document = document;
@@ -138,7 +145,8 @@ export class ReaderReadingPageChromeHost {
     const contentVersion = origin?.contentVersion ?? measured.materializedContentVersion;
     const scalarCount = origin?.layoutMap.scalarCount() ?? measured.chapterLayoutMap?.scalarCount() ?? 0;
     const key = this.paginationKey(chapterIndex, contentVersion);
-    const chrome = this.snapshot(chapterIndex, pageStart, scalarCount);
+    const ordinal = this.pageChromeOrdinal(key, pageStart, measured.physicalPagination.draft);
+    const chrome = this.snapshot(chapterIndex, pageStart, scalarCount, ordinal);
     const bottomJustifyGap = measured.page === undefined ? 0 : this.bottomJustifyGap(measured.page);
     const bookmark = this.view.bookmark().snapshotCurrent(this.view.projection().pageTurnRenderRevision);
     const facingChapter = this.facingChapter(chapterIndex);
@@ -168,7 +176,8 @@ export class ReaderReadingPageChromeHost {
     const key = prepared.key;
     const showTitle = (chapter.documentRange?.startScalar ?? 0) === 0 && ranges.length > 0 && page.startScalar === ranges[0].startScalar;
     const bottomJustifyGap = this.bottomJustifyGap(page);
-    const chrome = this.snapshot(key.chapterIndex, page.startScalar, prepared.context.layoutMap.scalarCount());
+    const ordinal = this.pageChromeOrdinal(key, page.startScalar, this.document.measured().physicalPagination.draft);
+    const chrome = this.snapshot(key.chapterIndex, page.startScalar, prepared.context.layoutMap.scalarCount(), ordinal);
     const bookmark = this.view.bookmark().snapshotPrepared(key.chapterIndex, chapter.sourceId, chapter.bookId,
       chapter.bodyVersion, chapter.processingVersion, page.startScalar, page.endScalar);
     const facingChapter = this.facingChapter(key.chapterIndex);
@@ -225,20 +234,26 @@ export class ReaderReadingPageChromeHost {
     const chapter = measured.chapter;
     const chapterIndex = chapter?.chapterIndex ?? -1;
     // The launch refresh follows the same layout read as the page stage.
-    this.paginationKey(chapterIndex, measured.materializedContentVersion);
-    return this.snapshot(chapterIndex, measured.page?.startScalar ?? -1, measured.chapterLayoutMap?.scalarCount() ?? 0);
+    const key = this.paginationKey(chapterIndex, measured.materializedContentVersion);
+    const pageStart = measured.page?.startScalar ?? -1;
+    const ordinal = this.pageChromeOrdinal(key, pageStart, measured.physicalPagination.draft);
+    return this.snapshot(chapterIndex, pageStart, measured.chapterLayoutMap?.scalarCount() ?? 0, ordinal);
   }
 
   /** Keep the rendered page's actual scalar anchor independent from the
    * control slider's desired destination. */
-  snapshot(chapterIndex: number, pageStartScalar: number, chapterScalarCount: number): ReaderPageChromeSnapshot {
+  snapshot(chapterIndex: number, pageStartScalar: number, chapterScalarCount: number,
+    ordinal?: ReaderPageOrdinal): ReaderPageChromeSnapshot {
     const sessionVisible = this.view.capsuleVisible();
     const title = this.chapterTitle(chapterIndex);
+    const progressText = this.document.catalogPending() && this.document.catalogCount() === undefined &&
+      this.document.metrics() === undefined ?
+      '—' : formatReaderPageProgress(this.progress(chapterIndex, pageStartScalar, chapterScalarCount));
     return new ReaderPageChromeSnapshot(
       this.view.bookTitle(), this.view.chrome().pageChromeClockText, title.length > 0 ? title : '—',
-      this.document.catalogPending() && this.document.catalogCount() === undefined && this.document.metrics() === undefined ?
-        '—' : formatReaderPageProgress(this.progress(chapterIndex, pageStartScalar, chapterScalarCount)),
-      sessionVisible, sessionVisible ? this.view.capsuleWidth() : 0, sessionVisible ? this.view.capsuleHeight() : 0);
+      formatReaderPageBottomProgress(ordinal, progressText),
+      sessionVisible, sessionVisible ? this.view.capsuleWidth() : 0, sessionVisible ? this.view.capsuleHeight() : 0,
+      this.view.chrome().pageChromeBatteryPercent);
   }
 
   resetContinuousSnapshot(): void { this.continuousChrome = undefined; }
@@ -247,6 +262,7 @@ export class ReaderReadingPageChromeHost {
     const chapter = this.document.measured().chapter;
     const chrome = this.view.chrome();
     const bookTitle = this.view.bookTitle(), clock = chrome.pageChromeClockText;
+    const batteryPercent = chrome.pageChromeBatteryPercent;
     const visible = this.view.capsuleVisible();
     const width = visible ? this.view.capsuleWidth() : 0;
     const height = visible ? this.view.capsuleHeight() : 0;
@@ -255,6 +271,7 @@ export class ReaderReadingPageChromeHost {
     const previous = this.continuousChrome;
     if (previous !== undefined && previous.revision === revision && previous.chapter === chapter &&
       previous.chapterTitle === chrome.chapterTitle && previous.bookTitle === bookTitle && previous.clock === clock &&
+      previous.snapshot.batteryPercent === batteryPercent &&
       previous.scalar === scalar && previous.scalarCount === scalarCount &&
       previous.catalog.toc === catalog.toc && previous.catalog.revision === catalog.revision &&
       previous.catalog.navigation === catalog.navigation && previous.catalogPending === catalogPending &&
@@ -264,7 +281,8 @@ export class ReaderReadingPageChromeHost {
     const title = this.chapterTitle(index);
     const progress = catalogPending && catalog.navigation === undefined && metrics === undefined ?
       '—' : formatReaderPageProgress(this.progress(index, scalar, scalarCount));
-    const snapshot = new ReaderPageChromeSnapshot(bookTitle, clock, title.length > 0 ? title : '—', progress, visible, width, height);
+    const snapshot = new ReaderPageChromeSnapshot(bookTitle, clock, title.length > 0 ? title : '—', progress,
+      visible, width, height, batteryPercent);
     this.continuousChrome = { revision, chapter, chapterTitle: chrome.chapterTitle, bookTitle, clock,
       scalar, scalarCount, catalog, catalogPending, metrics, snapshot };
     return snapshot;
@@ -326,16 +344,19 @@ export class ReaderReadingPageChromeHost {
   retireClock(): void {
     this.clearClockTimer();
     this.pendingClockText = undefined;
+    this.pendingBatteryPercent = undefined;
   }
 
   private refreshClock(lifecycle: number): void {
     if (!this.view.sessionActive(lifecycle)) return;
     const text = formatReaderPageClock(Date.now());
+    const batteryPercent = readBatteryPercentSafe();
     if (this.frozen()) {
       this.pendingClockText = text;
+      this.pendingBatteryPercent = batteryPercent;
       return;
     }
-    this.admitClock(text);
+    this.admitClock(text, batteryPercent);
   }
 
   private armClock(lifecycle: number): void {
@@ -355,9 +376,10 @@ export class ReaderReadingPageChromeHost {
     this.clockTimer = -1;
   }
 
-  private admitClock(text: string): void {
-    if (this.view.chrome().pageChromeClockText === text) return;
-    this.effects.publishClock(text);
+  private admitClock(text: string, batteryPercent: number): void {
+    if (this.view.chrome().pageChromeClockText === text &&
+      this.view.chrome().pageChromeBatteryPercent === batteryPercent) return;
+    this.effects.publishClock(text, batteryPercent);
     this.effects.advanceRenderRevision();
     this.effects.scheduleTextures();
   }
@@ -367,8 +389,21 @@ export class ReaderReadingPageChromeHost {
     this.effects.flushReadingImagePixels();
     this.effects.clearCapsuleFreeze();
     const text = this.pendingClockText;
+    const batteryPercent = this.pendingBatteryPercent;
     this.pendingClockText = undefined;
-    if (text !== undefined) this.admitClock(text);
+    this.pendingBatteryPercent = undefined;
+    if (text !== undefined) {
+      this.admitClock(text, batteryPercent ?? this.view.chrome().pageChromeBatteryPercent);
+    }
     this.effects.flushCapsuleMeasurement();
+  }
+}
+
+function readBatteryPercentSafe(): number {
+  try {
+    return Number.isFinite(batteryInfo.batterySOC) && batteryInfo.batterySOC >= 0 ?
+      Math.max(0, Math.min(100, Math.round(batteryInfo.batterySOC))) : -1;
+  } catch (_error) {
+    return -1;
   }
 }

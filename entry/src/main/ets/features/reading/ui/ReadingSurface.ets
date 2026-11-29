@@ -177,6 +177,8 @@ export struct ReaderReadingTextFragment {
       .fontWeight(FontWeight.Regular)
       .fontSize(this.appearance.fontSize)
       .lineHeight(readerAppearanceLineHeight(this.appearance))
+      .halfLeading(true)
+      .fontFeature('"chws" 1')
       .letterSpacing(this.appearance.letterSpacing)
       .fontColor(this.themeStyle().ink)
       .copyOption(this.longPressSelectText ? CopyOptions.InApp : CopyOptions.None)
@@ -377,6 +379,7 @@ export struct ReadingSurface {
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
   @Prop chromeTopStartText: string = '';
   @Prop chromeTopEndText: string = '';
+  @Prop chromeBatteryPercent: number = -1;
   @Prop chromeTopTranslateY: number = 0;
   @Prop chromeBottomStartText: string = '';
   @Prop chromeBottomEndText: string = '';
@@ -557,6 +560,7 @@ export struct ReadingSurface {
       ReaderPageChrome({
         topStartText: this.chromeTopStartText,
         topEndText: this.chromeTopEndText,
+        batteryPercent: this.chromeBatteryPercent,
         topTranslateY: this.chromeTopTranslateY,
         bottomStartText: this.chromeBottomStartText,
         bottomEndText: this.chromeBottomEndText,

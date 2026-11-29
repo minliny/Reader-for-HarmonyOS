@@ -3,6 +3,13 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { TYPE_READER_DIRECTORY_TITLE, TYPE_READER_DIRECTORY_TITLE_INTER } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
@@ -18,6 +25,14 @@ export struct ReaderDirectoryChapterRow {
     else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
   });
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return this.variant === 'control' &&
+      isReaderNativeChromeStyle(this.navigationPreferences) &&
+      isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
   @Prop rowHeight: number = 44;
   @Prop currentChapterIndex: number = -1;
@@ -89,9 +104,11 @@ export struct ReaderDirectoryChapterRow {
       .layoutWeight(this.variant === 'standalone' ? 0 : 1)
       .padding({ left: 9 + readerDirectoryIndentVp(this.entry), right: 9 })
       .fontFamily((this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontFamily)
-      .fontWeight((this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontWeight)
+      .fontWeight(this.entry.index === this.currentChapterIndex ? FontWeight.Bold :
+        (this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontWeight)
       .fontSize((this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontSizeFp)
-      .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      .fontColor(readerAppColor(this.entry.index === this.currentChapterIndex ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
+        this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 
   @Builder
@@ -138,7 +155,7 @@ export struct ReaderDirectoryChapterRow {
       Row() {
       Row() {
         if (this.entry.index === this.currentChapterIndex) {
-          Row().width(3).height(this.rowHeight).borderRadius(1.5).backgroundColor(readerAppColor('TOK_ACCENT', this.appThemeScheme));
+          Row().width(3.5).height(this.rowHeight).borderRadius(1.75).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
         }
         if (this.variant === 'standalone') {
           Stack({ alignContent: Alignment.Center }) { this.chapterTitle(); }.layoutWeight(1).height(this.rowHeight);
@@ -191,7 +208,9 @@ export struct ReaderDirectoryChapterRow {
           .onClick((): void => this.marker());
       }
     }.width('100%').height(this.rowHeight).borderRadius(6)
-      .backgroundColor(this.entry.index === this.currentChapterIndex ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : Color.Transparent);
+      .backgroundColor(this.entry.index === this.currentChapterIndex ?
+        (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
+          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent);
     }
   }
 }

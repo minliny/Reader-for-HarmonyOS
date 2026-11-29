@@ -142,3 +142,18 @@ test('canonical remeasurement preserves white-space intervals and exact measured
   owner.index.recordChapter({ key, contentScalarLength: 18, pageStartScalars: [0, 6, 12] });
   assert.deepEqual(canonicalMeasuredPageRequest(owner.index, key, () => undefined, start, 11), { offset: 6, unresolvedAnchor: -1 });
 });
+
+test('forward line admission packs fitting first lines down to bodyCapacity to avoid bottom voids', () => {
+  const owner = new ReaderPhysicalPaginationOwner<number>();
+  owner.appendFragment(0, 0, 5, 20, true, 0);
+  const multiLines = [measuredLine(0, 5, 10), measuredLine(1, 10, 15)];
+  const calls: string[] = [];
+  assert.equal(admitForwardMeasuredLines(multiLines, owner, {
+    knownEnd: undefined, isParagraphStart: true,
+    capacity: () => 36, paragraphSpacing: () => 4,
+    spanHeight: (first, last) => { calls.push(`${first}:${last}`); return (last - first + 1) * 10; },
+    appendLine: (line, height, paragraphStart) => owner.appendFragment(line.lineIndex, line.startScalar, line.endScalar, height, paragraphStart, 4),
+  }), 'page-ready');
+  assert.deepEqual(calls, ['0:0', '0:1']);
+  assert.equal(owner.endScalar, 10);
+});

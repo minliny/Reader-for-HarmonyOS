@@ -12,6 +12,13 @@ import { ReaderIslandAction, ReaderIslandControlFrame, ReaderIslandSwitchRow, re
 import { READER_ISLAND_PLAYBACK_INSET_X, READER_ISLAND_PLAYBACK_INSET_Y, READER_ISLAND_PLAYBACK_ACTION_GAP,
   READER_ISLAND_PLAYBACK_STATUS_GAP, type ReaderIslandPlaybackLayout } from './ReaderIslandPlaybackLayout';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerReadableFontScale, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderControlQuickBack } from './ReaderControlQuickBack';
@@ -63,6 +70,12 @@ export struct ReaderControlAutoPageContent {
   @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppForeground') @Watch('syncRunningPulse') private foreground: boolean = true;
   @StorageProp('readerReduceMotion') @Watch('syncRunningPulse') private reducedMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
 
   // Pure retained source projections have no Scroll, IDs, callbacks or modal hosts.
   @Prop fixedIsland: boolean = false;
@@ -595,7 +608,7 @@ export struct ReaderControlAutoPageContent {
                 .onChange((value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode));
             }.width('100%');
           }.width('100%').padding({ left: 10, right: 10, bottom: 8 })
-            .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+            .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
           Column() {
             Row() {
               Text('定时停止').layoutWeight(1).fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
@@ -604,13 +617,13 @@ export struct ReaderControlAutoPageContent {
             }.width('100%').padding({ top: 8 });
             this.islandTimerRow(true);
             this.islandTimerRow(false);
-          }.width('100%').padding({ left: 10, right: 10 }).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+          }.width('100%').padding({ left: 10, right: 10 }).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
           Column() {
             ReaderIslandSwitchRow({ scheme: this.appScheme, label: '跟随高亮', value: this.followHighlight,
               actionReady: this.currentInputEnabled(),
               onChange: (value: boolean): void => { if (this.currentInputEnabled()) this.onFollowHighlightChange(value); },
             });
-          }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme));
+          }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
         }.width('100%').padding({ bottom: 10 });
       }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .onDidScroll((): void => this.reportMorphActor());
@@ -622,7 +635,7 @@ export struct ReaderControlAutoPageContent {
   private islandPlayback() {
     Stack() { this.islandPlaybackContents(); }
       .id(this.actorId(false)).width(this.availableWidth).height(this.islandPlaybackHeight())
-      .attributeModifier(new ReaderPanelFrame('reader-island-emphasis', this.appScheme))
+      .attributeModifier(new ReaderPanelFrame('reader-island-emphasis', this.appScheme, false, undefined, undefined, this.isFrostedInner()))
       .onDisAppear((): void => {
         if (this.sourceDetached && this.sourceTransferGeneration > 0)
           this.onMorphActorRetired(this.sourceTransferGeneration, this.actorId(false));
@@ -784,7 +797,7 @@ export struct ReaderControlAutoPageContent {
   private normalContent() {
     Stack({ alignContent: Alignment.TopStart }) {
       Row().width(this.availableWidth).height(this.availableHeight)
-        .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appScheme)).hitTestBehavior(HitTestMode.None);
+        .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appScheme, false, undefined, undefined, this.isFrostedInner())).hitTestBehavior(HitTestMode.None);
       Scroll(this.scroller) {
         Stack({ alignContent: Alignment.TopStart }) {
           this.quickHeader();
@@ -890,7 +903,8 @@ export struct ReaderControlAutoPageContent {
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
         .clipShape(this.sharedClip('control'));
     }.width(this.frame().control.width).height(this.frame().control.height)
-      .backgroundColor(this.sourceOnly === 'full' ? Color.Transparent : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+      .backgroundColor(this.sourceOnly === 'full' ? Color.Transparent :
+        this.isFrostedInner() ? readerFrostedInnerSurfaceColor('soft', this.appScheme) : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
       .border({ width: this.sourceOnly === 'full' ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
       .borderRadius(8)
       .opacity(this.sourceDetached && this.form === 'full' ? 0 : 1)
@@ -919,7 +933,8 @@ export struct ReaderControlAutoPageContent {
           .width(16).height(16).position({ x: 3, y: 5.5 });
         Image($r(previous ? (this.appScheme === 'night' ? 'app.media.reader_auto_full_chevron_left_theme_night' : 'app.media.reader_auto_full_chevron_left') : (this.appScheme === 'night' ? 'app.media.reader_auto_full_chevron_right_theme_night' : 'app.media.reader_auto_full_chevron_right')))
           .width(16).height(16).position({ x: 8, y: 5.5 });
-      }.width(27).height(27).backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
+      }.width(27).height(27).backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('elevated', this.appScheme) : readerAppColor('TOK_READ_ELEVATED', this.appScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(8).position({ x: (this.chapterActor(previous).width - 27) / 2, y: 5 });
       Text(previous ? '上一章' : '下一章').width(this.textMetric('chapterLabelWidth', 27))
         .height(this.textMetric('chapterLabelHeight', 9)).fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontFamily)
@@ -975,7 +990,8 @@ export struct ReaderControlAutoPageContent {
       Image($r(this.appScheme === 'night' ? 'app.media.reader_auto_full_stop_theme_night' : 'app.media.reader_auto_full_stop'))
         .width(17).height(17).accessibilityLevel('no');
     }.width(this.frame().stop.width).height(this.frame().stop.height).padding(0)
-      .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme)).border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(12)
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('elevated', this.appScheme) : readerAppColor('TOK_READ_ELEVATED', this.appScheme)).border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(12)
       .position({ x: this.frame().stop.x, y: this.frame().stop.y })
       .responseRegion(this.transportResponse('stop'))
       .enabled(this.sharedInput() && this.status !== 'stopped').opacity(this.status === 'stopped' ? 0.4 : 1)
@@ -1083,7 +1099,8 @@ export struct ReaderControlAutoPageContent {
       .width(this.sectionInnerWidth())
       .height(this.minimumProfile() === undefined ? 138 :
         this.frame().timer.height - (33.39 + this.textMetric('timerTitleHeight', 14.4) - 14.4) - 10)
-      .backgroundColor(this.sourceOnly === 'full' ? Color.Transparent : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+      .backgroundColor(this.sourceOnly === 'full' ? Color.Transparent :
+        this.isFrostedInner() ? readerFrostedInnerSurfaceColor('soft', this.appScheme) : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
       .border({ width: this.sourceOnly === 'full' ? 0 : TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
       .borderRadius(10)
       .position({ x: 4, y: 33.39 + this.textMetric('timerTitleHeight', 14.4) - 14.4 });
@@ -1119,7 +1136,8 @@ export struct ReaderControlAutoPageContent {
         .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.lineHeightFp as number)
         .fontColor(readerAppColor('TOK_READ_ICON', this.appScheme)).textAlign(TextAlign.Center).accessibilityLevel('no');
     }.width(this.speedActor(increase ? 'plus' : 'minus').width).height(this.speedActor(increase ? 'plus' : 'minus').height).padding(0)
-      .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('elevated', this.appScheme) : readerAppColor('TOK_READ_ELEVATED', this.appScheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.appScheme) })
       .borderRadius(12)
       .position({ x: this.speedActor(increase ? 'plus' : 'minus').x, y: this.speedActor(increase ? 'plus' : 'minus').y })
@@ -1184,7 +1202,8 @@ export struct ReaderControlAutoPageContent {
       }.width(this.frame().speed.width).height(this.frame().speed.height).position({ x: 0, y: 0 })
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
     }.width(this.frame().speed.width).height(this.frame().speed.height)
-      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appScheme))
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_READ_SURFACE', this.appScheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(6)
       .position({ x: this.frame().speed.x, y: this.frame().speed.y })
       .translate({ y: this.sharedScrollTranslation() }).clipShape(this.sharedClip('speed'))
@@ -1215,7 +1234,8 @@ export struct ReaderControlAutoPageContent {
     .width(this.sectionInnerWidth())
     .height(this.frame().follow.height)
     .padding({ left: 9, right: 9, top: 6, bottom: 6 })
-    .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appScheme))
+    .backgroundColor(this.isFrostedInner() ?
+      readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_READ_SURFACE', this.appScheme))
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
     .borderRadius(6)
     .position({ x: this.frame().follow.x, y: this.frame().follow.y })

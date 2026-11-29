@@ -19,6 +19,7 @@ import { projectReaderChapterBookmarkExcerpts, ReaderControlBookmarkRead, reader
 import { ReaderChapterSelectionOwner, ReaderDeferredChapterSelection, type ReaderChapterSelectionDispatch,
   type ReaderChapterSelectionPresentation, type ReaderChapterSelectionScope } from '../presentation/ReaderChapterSelectionOwner';
 import { ReaderControlCatalogRouting, ReaderControlSelectionObservations, readerControlBookmarkPosition,
+  readerControlStepAnchorChapterIndex, resolveReaderControlCatalogSelection,
   type ReaderControlCatalogRoutingHost, type ReaderControlCatalogTarget, type ReaderControlDeferredCatalogSelection,
   type ReaderControlObservedCommit, type ReaderControlSelectionObservationHost,
   type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts } from '../presentation/ReaderControlSelectionRouting';
@@ -163,7 +164,10 @@ export class ReaderControlDirectoryOperationsHost {
       isCatalogPending: (): boolean => this.data.catalogPending(),
       captureControlOwner: (): (() => boolean) => this.captureCatalogOwner(),
       hydrate: (): Promise<void> => this.data.hydrateCatalog(),
-      findAdjacent: (delta: number): number | undefined => this.data.adjacentChapter(this.data.currentChapterIndex(), delta),
+      findAdjacent: (delta: number): number | undefined => this.data.adjacentChapter(
+        readerControlStepAnchorChapterIndex(this.data.currentChapterIndex(), this.selection.ticket, this.selectionOwner()),
+        delta,
+      ),
       metrics: (): LocalReadingContentMetrics | undefined => this.data.contentMetrics(),
       catalogLength: (): number => this.data.readingToc().length,
       dispatch: (target: ReaderControlCatalogTarget): void => this.dispatchCatalogTarget(target),
@@ -496,10 +500,11 @@ export class ReaderControlDirectoryOperationsHost {
   seek(percent: number): void { this.catalogRouting.seek(percent); }
 
   private dispatchCatalogTarget(target: ReaderControlCatalogTarget): void {
+    const resolved = resolveReaderControlCatalogSelection(target, this.data.readingToc());
+    if (resolved === undefined) return;
     this.actions.clearChapterEndTimer();
-    if (target.kind === 'head') this.selectAnchor(target.chapterIndex, 0, true);
-    else if (target.kind === 'exact') this.selectAnchor(target.chapterIndex, target.chapterOffset, false, true, undefined, -2, false);
-    else this.selectAnchor(this.data.readingToc()[target.position].index, 0, false, true, target.chapterProgress, -2, false);
+    this.selectAnchor(resolved.chapterIndex, resolved.chapterOffset, resolved.requireChapterStart,
+      true, resolved.requestedProgress, -2, resolved.closeControlOnCommit);
   }
 
   selectAnchor(chapterIndex: number, chapterOffset: number, requireChapterStart: boolean, stopTts: boolean = true,

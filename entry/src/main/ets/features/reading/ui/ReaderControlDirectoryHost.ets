@@ -237,6 +237,9 @@ export interface ReaderNativeControlActions {
   readonly bookmarkEnabled: () => boolean;
   readonly windowMetricsRevision: () => number;
   readonly openBookInfo: () => void;
+  readonly openDownloads: () => void;
+  readonly toggleShelf: () => void;
+  readonly openGroup: (focusId?: string) => void;
   readonly deleteBookmarks: (times: number[]) => void;
   readonly createBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
   readonly reduceMotion: () => boolean;
@@ -307,6 +310,12 @@ export function readerNativeControlIntent(actors: ReaderNativeControlActors,
         return actors.directory.requestDownload();
       case 'openBookInfo':
         return other.openBookInfo();
+      case 'openDownloads':
+        return other.openDownloads();
+      case 'toggleShelf':
+        return other.toggleShelf();
+      case 'openGroup':
+        return other.openGroup(intent.focusId);
       case 'pageChange':
         return actors.interaction.setControlPage(intent.page, intent.origin);
       case 'selectChapter':
@@ -495,6 +504,7 @@ export interface ReaderNativeControlFrameInput {
   readonly reducedMotion: () => boolean;
   readonly offlineOperationActive: () => boolean;
   readonly refreshEnabled: () => boolean;
+  readonly inBookshelf: () => boolean;
   readonly verification: () => ReaderControlVerificationSession;
   readonly bookmarkIdentity: () => ReaderBookIdentity | undefined;
   readonly searchPublication: ReaderContentSearchPublication;
@@ -599,6 +609,7 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       bookActive: input.offlineOperationActive(),
     },
     allowChapterRefresh: input.refreshEnabled(),
+    inBookshelf: input.inBookshelf(),
   };
   const preferences: ReaderControlPreferencesSnapshot = {
     brightness: {
@@ -737,6 +748,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.download.bookEnabled === second.download.bookEnabled &&
     first.download.bookActive === second.download.bookActive &&
     first.allowChapterRefresh === second.allowChapterRefresh &&
+    first.inBookshelf === second.inBookshelf &&
     first.catalog.defaultEntries === second.catalog.defaultEntries &&
     first.search.manga === second.search.manga;
 }

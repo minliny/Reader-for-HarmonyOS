@@ -1,7 +1,10 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { MeasureOptions } from '@ohos.measure';
-import { ReaderTextStyle, TYPE_READER_IMMERSIVE_TIME } from '../../../ui/foundation/ReaderTypography';
-import { READER_FONT_HARMONYOS_SANS } from '../../../ui/foundation/ReaderFontFamilies';
+import {
+  ReaderTextStyle,
+  TYPE_READER_IMMERSIVE_TIME,
+  TYPE_READER_IMMERSIVE_TOP_TITLE,
+} from '../../../ui/foundation/ReaderTypography';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 
 // Only font metrics are shared, never page/bookmark state. The bounded cache
@@ -9,30 +12,16 @@ import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 export const readerPageChromeTextMeasurements: Map<string, Size> = new Map<string, Size>();
 
 /**
- * OpenHarmony SystemUI ClockIcon uses body2, the system font and AUTO line
- * height (applications_systemui d0f84037f1975dd9bf13ccbd279bd2d9b56e8a01).
- * A public status rectangle is not an OEM glyph baseline. Resolve the public
- * typography resource instead of deriving a font size from that rectangle.
+ * Keep the top clock and metadata aligned with the unified lightweight
+ * immersive chrome scale rather than inflating to system body2.
  */
-export function readerPageChromeTopTextStyle(layout: ReaderReadingLayoutSnapshot,
-  context: UIContext): ReaderTextStyle {
-  if (layout.pageChromeStatusMetrics?.ready !== true || layout.pageChromeTopRegionHeight <= 0) {
-    return TYPE_READER_IMMERSIVE_TIME;
-  }
-  try {
-    // getNumber(id) returns px for an fp resource; px2fp prevents applying
-    // density or accessibility scaling a second time in Text/MeasureUtils.
-    const px = context.getHostContext()?.resourceManager.getNumber($r('sys.float.ohos_id_text_size_body2').id);
-    const fp = px === undefined ? 0 : context.px2fp(px);
-    if (Number.isFinite(fp) && fp > 0) {
-      return new ReaderTextStyle(READER_FONT_HARMONYOS_SANS, 400, fp, undefined,
-        undefined, 'system', 'platformCalibration');
-    }
-  } catch (_) {
-    // An unavailable system resource retains the explicit design fallback;
-    // never infer a replacement size from a cutout or status-area height.
-  }
+export function readerPageChromeTopTextStyle(_layout: ReaderReadingLayoutSnapshot,
+  _context: UIContext): ReaderTextStyle {
   return TYPE_READER_IMMERSIVE_TIME;
+}
+
+export function readerPageChromeTopTitleStyle(): ReaderTextStyle {
+  return TYPE_READER_IMMERSIVE_TOP_TITLE;
 }
 
 export function measureReaderPageChromeText(text: string, style: ReaderTextStyle,

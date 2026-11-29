@@ -64,6 +64,7 @@ export class ReaderPageTurnRenderPage implements BookTurnTexturePage {
   bottomJustifyGap: number;
   chromeTopStartText: string;
   chromeTopEndText: string;
+  chromeBatteryPercent: number;
   chromeBottomStartText: string;
   chromeBottomEndText: string;
   chromeSessionVisible: boolean;
@@ -97,6 +98,7 @@ export class ReaderPageTurnRenderPage implements BookTurnTexturePage {
     this.bottomJustifyGap = bottomJustifyGap;
     this.chromeTopStartText = chrome.topStartText;
     this.chromeTopEndText = chrome.topEndText;
+    this.chromeBatteryPercent = chrome.batteryPercent;
     this.chromeBottomStartText = chrome.bottomStartText;
     this.chromeBottomEndText = chrome.bottomEndText;
     this.chromeSessionVisible = chrome.sessionVisible;
@@ -165,6 +167,7 @@ struct ReaderPageTurnSurface {
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
   @Prop chromeTopStartText: string = '';
   @Prop chromeTopEndText: string = '';
+  @Prop chromeBatteryPercent: number = -1;
   @Prop chromeTopTranslateY: number = 0;
   @Prop chromeBottomStartText: string = '';
   @Prop chromeBottomEndText: string = '';
@@ -239,6 +242,7 @@ struct ReaderPageTurnSurface {
           onSelectionActivity: this.onSelectionActivity,
           chromeTopStartText: this.chromeTopStartText,
           chromeTopEndText: this.chromeTopEndText,
+          chromeBatteryPercent: this.chromeBatteryPercent,
           chromeTopTranslateY: this.chromeTopTranslateY,
           chromeBottomStartText: this.chromeBottomStartText,
           chromeBottomEndText: this.chromeBottomEndText,
@@ -380,6 +384,7 @@ export struct ReaderPageTurnStage {
       bottomJustifyGap: this.slotPage(slot).bottomJustifyGap,
       chromeTopStartText: this.slotPage(slot).chromeTopStartText,
       chromeTopEndText: this.slotPage(slot).chromeTopEndText,
+      chromeBatteryPercent: this.slotPage(slot).chromeBatteryPercent,
       chromeTopTranslateY: this.topInfoMovesWithPage ? 0 : -this.translateY,
       chromeBottomStartText: this.slotPage(slot).chromeBottomStartText,
       chromeBottomEndText: this.slotPage(slot).chromeBottomEndText,

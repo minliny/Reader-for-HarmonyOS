@@ -142,7 +142,7 @@ export function createDefaultReaderSettingsSnapshot(): ReaderSettingsSnapshot {
     hideNavigationBar: false,
     extendIntoCutout: false,
     justifyText: false,
-    alignPageBottom: false,
+    alignPageBottom: true,
     volumeKeysTurnPage: false,
     stopTtsOnScreenOff: false,
     longPressSelectText: true,

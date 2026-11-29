@@ -176,6 +176,7 @@ export struct ReaderShell {
   onDirectoryBackBridge: (handler: (() => boolean) | undefined, identity: string, opening: number) => void = (): void => {};
   onOpenDirectory: () => void = (): void => {};
   onOpenBookInfo: () => void = (): void => {};
+  onOpenGroup: (focusId?: string) => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
   onMangaLogin: () => Promise<void> = (): Promise<void> => Promise.reject(new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE'));
   onCloseSourceSwitch: (scopeId?: number) => void = (): void => {};
@@ -324,6 +325,16 @@ export struct ReaderShell {
           },
           onOpenBookInfo: (): void => {
             if (this.acceptsTextInput(_identity)) this.onOpenBookInfo();
+          },
+          inBookshelf: this.inBookshelf,
+          onOpenDownloads: (): void => {
+            if (this.acceptsTextInput(_identity)) this.onOpenDownloads();
+          },
+          onToggleShelf: (): void => {
+            if (this.acceptsTextInput(_identity)) this.onToggleShelf();
+          },
+          onOpenGroup: (focusId?: string): void => {
+            if (this.acceptsTextInput(_identity)) this.onOpenGroup(focusId);
           },
           onSwitchSource: (focusId?: string): void => {
             if (this.acceptsTextInput(_identity)) this.onSwitchSource(focusId);

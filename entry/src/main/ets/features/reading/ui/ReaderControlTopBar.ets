@@ -1,71 +1,26 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
-import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
-import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
-import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { ReaderInsetsVp, ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import { readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
-import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
-import { applyReaderPopupMaterial } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { PopupSurfaceSpec, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
 import { READER_CONTROL_HOME_SHORT_ACTION_HEIGHT } from './ReaderControlGeometry';
 import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 import type { ReaderControlIntent, ReaderControlIntentResult, ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
 import type { ReaderControlSessionState } from './ReaderControlSessionState';
-import { readReaderControlNativeActor, readReaderControlPopupOwner,
-  type MotionActor, type ReaderControlPopupOwnerObservation } from './ReaderControlVerificationMotion';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 
-interface ReaderControlMenuVerificationFrame {
-  frameTimeNs: number;
-  menu: MotionActor;
-  popupOwner: ReaderControlPopupOwnerObservation;
-  trigger?: MotionActor;
-  mountedActions: string[];
-}
-
-interface ReaderControlMenuNativeState {
-  visible: boolean;
-  generation: number;
-}
-
-interface ReaderControlMenuNativeTrace extends ReaderControlMenuNativeState {
-  layout: string;
-  frames: ReaderControlMenuVerificationFrame[];
-}
-
-class ReaderControlMoreFrameCallback extends FrameCallback {
-  private readonly callback: (time: number) => void;
-
-  constructor(callback: (time: number) => void) {
-    super();
-    this.callback = callback;
-  }
-
-  onFrame(time: number): void { this.callback(time); }
-  onIdle(_remaining: number): void {}
-}
-
 /** The mounted panel owns the @State reference. Only facts that affect native
- * popup painting are tracked. Tickets and measured-width reuse are private. */
+ * sheet presentation are tracked. Tickets and pending actions are private. */
 @Observed
 export class ReaderControlTopBarPaint {
   @Track visible: boolean = false;
-  @Track topAnchor: ReaderRectVp | undefined = undefined;
-  @Track shortAnchor: ReaderRectVp | undefined = undefined;
-}
-
-export interface ReaderControlTopBarOrigin {
-  readonly x: number;
-  readonly y: number;
+  @Track presentationId: string = '';
 }
 
 export interface ReaderControlTopBarView {
@@ -78,10 +33,7 @@ export interface ReaderControlTopBarView {
   readonly scheme: () => string;
   readonly buildLeading: () => void;
   readonly buildTrailing: () => void;
-  readonly buildMoreMenu: (generation: number) => void;
   readonly uiContext: () => UIContext;
-  readonly origin: () => ReaderControlTopBarOrigin;
-  readonly editingMetricsRevision: () => number;
   readonly popupMaterial: () => ReaderSurfaceMaterialDecision;
   readonly directSheetVisible: () => boolean;
   readonly shortHomeContentInput: () => boolean;
@@ -98,22 +50,16 @@ export interface ReaderControlTopBarView {
   readonly reportBackdropRegions: () => void;
 }
 
-const INERT_MORE_POPUP_OPTIONS: CustomPopupOptions = {
-  builder: (): void => {},
-};
-
-/** Owns one More menu shared by the regular and short-window controls.
- * Native callbacks are admitted only by their captured menu generation and
+/** Owns one More bottom sheet shared by the regular and short-window controls.
+ * Native callbacks are admitted only by their captured sheet presentation ID and
  * original mounted control scope. */
 export class ReaderControlTopBarOwner {
   private readonly view: ReaderControlTopBarView;
   private moreMenuGeneration: number = 0;
   private moreMenuRecoveryIdentity: string = '';
-  private moreMenuMeasuredWidth: number = 0;
-  private moreMenuWidthKey: string = '';
   private moreMenuOwnerScope: string = '';
-  private verificationMenuTicket: number = 0;
-  private verificationPopupOwnerId: number = -1;
+  private moreSheetTriggerId: string = 'reader-control-more';
+  private pendingMoreAction: (() => void) | undefined = undefined;
   private backdropRect: ReaderControlBackdropRect = { x: 0, y: 0, width: 0, height: 0 };
 
   constructor(view: ReaderControlTopBarView) {
@@ -133,7 +79,7 @@ export class ReaderControlTopBarOwner {
   topBarAnimating(): boolean { return this.view.topBarAnimating(); }
   topBarBlurEnabled(): boolean { return this.view.topBarBlurEnabled(); }
   popupMaterial(): ReaderSurfaceMaterialDecision { return this.view.popupMaterial(); }
-  menuVisible(): boolean { return this.view.paint().visible; }
+  menuVisible(): boolean { return this.view.paint().visible || this.view.paint().presentationId.length > 0; }
   topBarRect(): ReaderControlBackdropRect { return this.backdropRect; }
 
   measureTopBar(current: Area): void {
@@ -143,11 +89,13 @@ export class ReaderControlTopBarOwner {
   }
 
   retireMenuTrace(): void {
-    this.verificationMenuTicket += 1;
+    this.pendingMoreAction = undefined;
+    this.view.paint().visible = false;
+    this.view.paint().presentationId = '';
   }
 
   toggleMoreMenu(): void {
-    this.setMoreMenuVisible(!this.menuVisible());
+    this.setMoreMenuVisible(!this.view.paint().visible);
   }
 
   guardAction(action: () => void): () => void { return this.view.guardAction(action); }
@@ -167,17 +115,16 @@ export class ReaderControlTopBarOwner {
     return this.facts().document.source.id === 'local';
   }
 
-  private sourceLabel(): string {
+  topBarChapterTitle(): string {
+    return this.facts().document.chapterTitle.trim();
+  }
+
+  topBarSourceLabel(): string {
     const label = this.facts().document.source.name.trim();
     if (this.isLocalBook()) {
       return label.length > 0 && label !== this.facts().document.source.id ? label : '本地书籍';
     }
     return label.length > 0 && label !== this.facts().document.source.id ? label : '在线书源';
-  }
-
-  topBarSubtitle(): string {
-    const chapter = this.facts().document.chapterTitle.trim();
-    return chapter.length > 0 ? `${chapter} · ${this.sourceLabel()}` : this.sourceLabel();
   }
 
   recoveryIdentityChanged(): void {
@@ -186,216 +133,163 @@ export class ReaderControlTopBarOwner {
   }
 
   private setMoreMenuVisible(visible: boolean): void {
-    if (this.menuVisible() === visible) return;
-    if (visible && (!this.view.runtimeMounted() || !this.facts().geometry.inputEnabled || this.facts().geometry.obscured || (this.facts().geometry.temporary.layer !== '') || !this.view.topBarPresented())) return;
+    const paint = this.view.paint();
     if (visible) {
+      if (paint.visible || paint.presentationId.length > 0) return;
+      if (!this.view.runtimeMounted() || !this.facts().geometry.inputEnabled || this.facts().geometry.obscured ||
+        this.facts().geometry.temporary.layer !== '' || !this.view.topBarPresented()) return;
       this.moreMenuGeneration += 1;
       this.moreMenuRecoveryIdentity = this.facts().document.recovery.identity;
       this.moreMenuOwnerScope = this.view.currentOwnerScope();
-      this.moreMenuMeasuredWidth = 0;
-      this.moreMenuWidthKey = '';
+      this.moreSheetTriggerId = this.layout().topBarVisible ? 'reader-control-more' : 'reader-control-more-short';
+      this.pendingMoreAction = undefined;
+      paint.presentationId = `reader-control-more:${this.moreMenuGeneration}`;
+      paint.visible = true;
+      this.facts().geometry.verification?.layer('more', true, this.moreMenuGeneration, this.view.visualSession());
+      this.view.syncProgressInput();
+      this.view.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'moreMenu' });
+      this.view.refreshDockPlacement();
+      return;
     }
-    this.view.paint().visible = visible;
-    this.facts().geometry.verification?.layer('more', visible, this.moreMenuGeneration, this.view.visualSession());
-    this.observeMoreMenuFrames(visible, this.moreMenuGeneration);
-    this.view.syncProgressInput();
-    this.view.onIntent({ kind: 'temporaryLayerChange', active: visible, layer: 'moreMenu' });
-    this.view.refreshDockPlacement();
+    if (!paint.visible) return;
+    paint.visible = false;
+    this.facts().geometry.verification?.layer('more', false, this.moreMenuGeneration, this.view.visualSession());
   }
 
-  private observeMoreMenuFrames(visible: boolean, generation: number): void {
-    const verification = this.facts().geometry.verification;
-    if (verification?.observing() !== true) return;
-    const ticket = ++this.verificationMenuTicket;
-    if (visible) this.verificationPopupOwnerId = -1;
-    const frames: ReaderControlMenuVerificationFrame[] = [];
-    const context = this.view.uiContext();
-    const target = this.layout().topBarVisible ? 'reader-control-more' : 'reader-control-more-short';
-    const trigger = readReaderControlNativeActor(context, target);
-    const menuId = 'reader-control-more-menu';
-    const collect = (frameTimeNs: number): void => {
-      if (!this.view.runtimeMounted() || ticket !== this.verificationMenuTicket || verification.observing() !== true) return;
-      const menu = readReaderControlNativeActor(context, menuId);
-      const actions: string[] = [];
-      if (menu.mounted) {
-        for (const action of ['info','refresh','download','recovery']) {
-          const node = context.getAttachedFrameNodeById(menuId + '-item-' + action);
-          if (node !== null && !node.isDisposed() && node.isAttached() && node.isVisible()) actions.push(action);
-        }
-      }
-      const popupOwner = readReaderControlPopupOwner(context, menu, this.verificationPopupOwnerId);
-      if (visible && popupOwner.status === 'measured' && popupOwner.relation === 'scroll-ancestor' &&
-        popupOwner.uniqueId !== undefined) this.verificationPopupOwnerId = popupOwner.uniqueId;
-      const frame: ReaderControlMenuVerificationFrame = { frameTimeNs: frameTimeNs, menu: menu, popupOwner: popupOwner,
-        trigger: frames.length === 0 ? trigger : undefined, mountedActions: actions };
-      frames.push(frame);
-      // The system owns Popup animation. Read a bounded normal frame window;
-      // a static/unavailable native stream is classified as an evidence gap.
-      if (frames.length < 35) {
-        context.postFrameCallback(new ReaderControlMoreFrameCallback(collect));
-      } else {
-        const trace: ReaderControlMenuNativeTrace = {
-          visible: visible, generation: generation, layout: target, frames: frames,
-        };
-        verification.effect('more-popup', 'trace', trace, 'motion');
-      }
-    };
-    context.postFrameCallback(new ReaderControlMoreFrameCallback(collect));
+  requestCloseMoreSheet(presentationId: string): void {
+    if (presentationId.length === 0 || presentationId !== this.view.paint().presentationId) return;
+    this.pendingMoreAction = undefined;
+    this.setMoreMenuVisible(false);
+  }
+
+  finishMoreSheet(presentationId: string): void {
+    const paint = this.view.paint();
+    if (presentationId.length === 0 || presentationId !== paint.presentationId) return;
+    const action = this.pendingMoreAction;
+    const triggerId = this.moreSheetTriggerId;
+    const current = this.view.runtimeMounted() && this.facts().geometry.inputEnabled && !this.facts().geometry.obscured &&
+      this.view.topBarPresented() && this.moreMenuOwnerScope === this.view.currentOwnerScope();
+    this.pendingMoreAction = undefined;
+    paint.visible = false;
+    paint.presentationId = '';
+    this.view.syncProgressInput();
+    this.view.onIntent({ kind: 'temporaryLayerChange', active: false, layer: 'moreMenu' });
+    this.view.refreshDockPlacement();
+    if (!current) return;
+    if (action !== undefined) {
+      action();
+      return;
+    }
+    if (triggerId.length > 0) {
+      try { this.view.uiContext().getFocusController().requestFocus(triggerId); } catch (_) {}
+    }
   }
 
   dismissMoreMenu(generation: number = this.moreMenuGeneration): void {
-    if (generation === this.moreMenuGeneration) this.setMoreMenuVisible(false);
+    if (generation !== this.moreMenuGeneration) return;
+    this.pendingMoreAction = undefined;
+    this.setMoreMenuVisible(false);
   }
 
-  performMoreAction(action: 'info' | 'refresh' | 'download' | 'recovery', generation: number = this.moreMenuGeneration): void {
-    if (generation !== this.moreMenuGeneration || !this.menuVisible() || !this.view.runtimeMounted() ||
-      !this.facts().geometry.inputEnabled || this.facts().geometry.obscured || !this.view.topBarPresented() ||
-      this.moreMenuOwnerScope !== this.view.currentOwnerScope()) return;
-    if (action === 'refresh' && !this.facts().document.allowChapterRefresh) return;
-    if (action === 'download' && !this.facts().document.download.bookEnabled) return;
-    if (action === 'recovery' && (!this.facts().document.recovery.available || this.moreMenuRecoveryIdentity.length === 0 ||
-      this.moreMenuRecoveryIdentity !== this.facts().document.recovery.identity)) return;
+  performMoreAction(action: string, presentationId: string): void {
+    const paint = this.view.paint();
+    if (presentationId.length === 0 || presentationId !== paint.presentationId || !paint.visible ||
+      !this.view.runtimeMounted() || !this.facts().geometry.inputEnabled || this.facts().geometry.obscured ||
+      !this.view.topBarPresented() || this.moreMenuOwnerScope !== this.view.currentOwnerScope()) return;
     const recoveryIdentity = this.moreMenuRecoveryIdentity;
-    this.dismissMoreMenu(generation);
-    if (action === 'info') this.view.onIntent({ kind: 'openBookInfo' });
-    else if (action === 'refresh') this.view.onIntent({ kind: 'refreshChapter' });
-    else if (action === 'recovery') this.view.onIntent({ kind: 'openRecovery', identity: recoveryIdentity });
-    else this.view.onIntent({ kind: 'downloadBook' });
-  }
-
-  private readerMoreMenuWidth(): number {
-    const surface = this.readerMoreSurfaceSpec();
-    const labels = this.readerMoreActions().map((action: ReaderMenuActionView): string => action.label);
-    const key = JSON.stringify([labels, this.facts().geometry.minimum.metricsRevision, this.facts().geometry.minimum.key,
-      surface.actionFontFamily, surface.actionFontSize, surface.actionFontWeight]);
-    // Reuse ordinary motion publications. A live label/font publication owns
-    // a new measurement even while the same native popup remains open.
-    if (this.menuVisible() && key !== this.moreMenuWidthKey) {
-      this.moreMenuWidthKey = key;
-      this.moreMenuMeasuredWidth = 0;
-      try {
-        const context = this.view.uiContext();
-        let width: number = 0;
-        labels.forEach((label: string): void => {
-          const measured = context.getMeasureUtils().measureTextSize({
-            textContent: label, fontFamily: surface.actionFontFamily,
-            fontSize: `${surface.actionFontSize}fp`, fontWeight: `${surface.actionFontWeight}`,
-          });
-          const measuredWidth = context.px2vp(Number(measured.width));
-          if (!Number.isFinite(measuredWidth) || measuredWidth <= 0) throw new Error('Invalid More label width');
-          width = Math.max(width, measuredWidth);
-        });
-        this.moreMenuMeasuredWidth = Math.ceil(width) + surface.actionPaddingLeft + surface.actionPaddingRight;
-      } catch (_) {
-        // Native text measurement can be unavailable during window changes.
-        // Keep the authored bounded menu until the next font/input revision.
-        this.moreMenuMeasuredWidth = surface.width;
-      }
-    }
-    return Math.max(surface.width, this.moreMenuMeasuredWidth);
-  }
-
-  recordMoreAnchor(area: Area, shortWindow: boolean): void {
-    const left = Number(area.globalPosition.x);
-    const top = Number(area.globalPosition.y);
-    const width = Number(area.width);
-    const height = Number(area.height);
-    if (!Number.isFinite(left) || !Number.isFinite(top) || width <= 0 || height <= 0) return;
-    const current = shortWindow ? this.view.paint().shortAnchor : this.view.paint().topAnchor;
-    if (current !== undefined && current.left === left && current.top === top &&
-      current.width === width && current.height === height) return;
-    const anchor = new ReaderRectVp(left, top, width, height);
-    if (shortWindow) this.view.paint().shortAnchor = anchor;
-    else this.view.paint().topAnchor = anchor;
-  }
-
-  readerMoreAnchor(): ReaderRectVp | undefined {
-    return this.layout().topBarVisible ? this.view.paint().topAnchor : this.view.paint().shortAnchor;
-  }
-
-  readerMorePopupRect(): ReaderRectVp {
-    this.view.editingMetricsRevision();
-    const metrics = readerWindowMetrics();
-    const layout = this.layout();
-    const origin = this.view.origin();
-    const host = new ReaderRectVp(origin.x, origin.y, layout.viewportWidth, layout.viewportHeight);
-    const anchor = this.readerMoreAnchor();
-    const viewport = readerOverlayViewport(metrics, host, new ReaderInsetsVp(12, 8, 12, 8), anchor);
-    const surface = this.readerMoreSurfaceSpec();
-    const actionHeight = readerScaledControlHeight(surface.actionHeight, surface.actionLineHeight, metrics.systemFontScale);
-    const height = readerOverlayListHeight(0, actionHeight, this.readerMoreActions().length, 0,
-      0, 0, surface.borderWidth, surface.pointerHeight);
-    return readerOverlayPanel(viewport, this.readerMoreMenuWidth(), height, 'anchor-end', anchor, 8);
-  }
-
-  readerMoreSurfaceSpec(): PopupSurfaceSpec {
-    return resolvePopupSpec('reader-more-menu');
-  }
-
-  readerMorePopupOptions(): CustomPopupOptions {
-    if (!this.menuVisible()) return INERT_MORE_POPUP_OPTIONS;
-    const generation = this.moreMenuGeneration;
-    const surface = this.readerMoreSurfaceSpec();
-    const density = readerWindowMetrics().densityPixels;
-    const material = this.view.popupMaterial();
-    const anchor = this.readerMoreAnchor();
-    const rect = this.readerMorePopupRect();
-    const options: CustomPopupOptions = {
-      builder: (): void => { this.view.buildMoreMenu(generation); },
-      placement: anchor !== undefined && rect.top < anchor.top ? Placement.TopRight : Placement.BottomRight,
-      width: rect.width,
-      offset: anchor === undefined ? undefined : { x: rect.left - (anchor.left + anchor.width - rect.width), y: 0 },
-      enableArrow: true, arrowWidth: surface.pointerWidth, arrowHeight: surface.pointerHeight,
-      radius: surface.borderRadius,
-      arrowPointPosition: ArrowPointPosition.CENTER,
-      targetSpace: 8,
-      popupColor: readerAppColor(surface.surfaceBackgroundRole, this.scheme()),
-      backgroundBlurStyle: BlurStyle.NONE,
-      borderWidth: surface.borderWidth,
-      borderLinearGradient: { colors: [
-        [readerAppColor(surface.surfaceBorderRole, this.scheme()), 0],
-        [readerAppColor(surface.surfaceBorderRole, this.scheme()), 1],
-      ] },
-      shadow: { radius: surface.shadowRadius * density,
-        color: readerAppColor(surface.surfaceShadowRole, this.scheme()),
-        offsetY: surface.shadowOffsetY * density },
-      autoCancel: true, mask: true, focusable: true, followTransformOfTarget: true,
-      transition: this.facts().geometry.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
-      onStateChange: (event: PopupStateChangeParam): void => {
-        const verification = generation === this.moreMenuGeneration ? this.facts().geometry.verification : undefined;
-        if (verification?.observing() === true) {
-          const facts: ReaderControlMenuNativeState = { visible: event.isVisible, generation: generation };
-          verification.effect('more-popup', 'native-state', facts);
+    const chapterIndex = this.facts().document.chapterIndex;
+    const focusId = this.moreSheetTriggerId;
+    if (action === 'info') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'openBookInfo' }); });
+    } else if (action === 'group') {
+      if (!this.readerMoreActionEnabled('group')) return;
+      this.queueMoreAction((): void => {
+        if (this.facts().document.inBookshelf) this.view.onIntent({ kind: 'openGroup', focusId });
+      });
+    } else if (action === 'refresh') {
+      if (!this.readerMoreActionEnabled('refresh')) return;
+      this.queueMoreAction((): void => {
+        if (this.facts().document.allowChapterRefresh) this.view.onIntent({ kind: 'refreshChapter' });
+      });
+    } else if (action === 'downloadChapter') {
+      if (!this.readerMoreActionEnabled('downloadChapter')) return;
+      this.queueMoreAction((): void => {
+        if (!this.isLocalBook() && this.facts().document.download.chapterEnabled && chapterIndex >= 0) {
+          this.view.onIntent({ kind: 'downloadChapter', chapterIndex });
         }
-        if (!event.isVisible) this.dismissMoreMenu(generation);
-      },
-    };
-    if (applyReaderPopupMaterial(options, material)) {
-      options.popupColor = Color.Transparent;
-      options.borderWidth = 0;
-      options.borderLinearGradient = undefined;
-      options.shadow = undefined;
+      });
+    } else if (action === 'download') {
+      if (!this.readerMoreActionEnabled('download')) return;
+      this.queueMoreAction((): void => {
+        if (this.facts().document.download.bookEnabled) this.view.onIntent({ kind: 'downloadBook' });
+      });
+    } else if (action === 'downloads') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'openDownloads' }); });
+    } else if (action === 'shelf') {
+      this.queueMoreAction((): void => { this.view.onIntent({ kind: 'toggleShelf' }); });
+    } else if (action === 'recovery') {
+      if (!this.readerMoreActionEnabled('recovery')) return;
+      this.queueMoreAction((): void => {
+        if (this.facts().document.recovery.available && recoveryIdentity.length > 0 &&
+          recoveryIdentity === this.facts().document.recovery.identity) {
+          this.view.onIntent({ kind: 'openRecovery', identity: recoveryIdentity });
+        }
+      });
     }
-    return options;
   }
 
-  private readerMoreActionEnabled(action: 'info' | 'refresh' | 'download' | 'recovery'): boolean {
+  private queueMoreAction(action: () => void): void {
+    this.pendingMoreAction = action;
+    this.setMoreMenuVisible(false);
+  }
+
+  private readerMoreActionEnabled(action: 'info' | 'group' | 'refresh' | 'downloadChapter' | 'download' | 'downloads' | 'shelf' | 'recovery'): boolean {
+    const doc = this.facts().document;
     return this.facts().geometry.inputEnabled && !this.facts().geometry.obscured &&
       (!this.menuVisible() || this.moreMenuOwnerScope === this.view.currentOwnerScope()) &&
-      (action !== 'refresh' || this.facts().document.allowChapterRefresh) &&
-      (action !== 'download' || this.facts().document.download.bookEnabled) &&
-      (action !== 'recovery' || this.facts().document.recovery.available);
+      (action !== 'group' || doc.inBookshelf) &&
+      (action !== 'refresh' || doc.allowChapterRefresh) &&
+      (action !== 'downloadChapter' || (!this.isLocalBook() && doc.download.chapterEnabled && doc.chapterIndex >= 0)) &&
+      (action !== 'download' || doc.download.bookEnabled) &&
+      (action !== 'recovery' || doc.recovery.available);
   }
 
   readerMoreActions(): ReaderMenuActionView[] {
+    const doc = this.facts().document;
+    const scheme = this.effectiveScheme();
+    const local = this.isLocalBook();
+    const inBookshelf = doc.inBookshelf;
+    const shelfLabel = inBookshelf ? '移出书架' : '加入书架';
     const actions: ReaderMenuActionView[] = [
-      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info')),
-      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh')),
-      new ReaderMenuActionView('download', this.facts().document.download.bookActive ? '正在下载章节…' : '下载全部章节',
-        this.readerMoreActionEnabled('download')),
+      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info'),
+        readerActionIcon('info', scheme), '书籍信息', '', '', '', 'default', true),
+      new ReaderMenuActionView('group', '编辑书籍分组', this.readerMoreActionEnabled('group'),
+        readerActionIcon('folder', scheme), '编辑书籍分组', '', inBookshelf ? '' : '加入书架后可分组', '', 'default', true),
+      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh'),
+        readerActionIcon('refresh', scheme), '刷新本章', '',
+        local ? '本地书籍无需刷新' : (!doc.allowChapterRefresh ? '当前暂不可刷新' : '')),
+      new ReaderMenuActionView('downloadChapter', '下载本章', this.readerMoreActionEnabled('downloadChapter'),
+        readerActionIcon('download', scheme), '下载本章', '',
+        local ? '本地书籍无需下载' : (doc.chapterIndex < 0 ? '章节尚未打开' : '')),
+      new ReaderMenuActionView('download', doc.download.bookActive ? '正在下载章节…' : '下载全部章节',
+        this.readerMoreActionEnabled('download'), readerActionIcon('storage', scheme),
+        doc.download.bookActive ? '正在下载章节…' : '下载全部章节', '',
+        local ? '本地书籍无需下载' : (doc.download.bookActive ? '正在下载' : '')),
+      new ReaderMenuActionView('downloads', '下载管理', this.readerMoreActionEnabled('downloads'),
+        readerActionIcon('more', scheme), '下载管理', '', '', '', 'default', true),
+      new ReaderMenuActionView('shelf', shelfLabel, this.readerMoreActionEnabled('shelf'),
+        readerActionIcon(inBookshelf ? 'trash' : 'import', scheme), shelfLabel, '', '', '',
+        inBookshelf ? 'danger' : 'default', inBookshelf),
     ];
-    if (this.facts().document.recovery.available) actions.push(new ReaderMenuActionView('recovery', '待处理事项', this.readerMoreActionEnabled('recovery')));
+    if (doc.recovery.available) {
+      actions.push(new ReaderMenuActionView('recovery', '待处理事项', this.readerMoreActionEnabled('recovery'),
+        readerActionIcon('refresh', scheme), '待处理事项', '', '', '', 'default', true));
+    }
     return actions;
+  }
+
+  effectiveScheme(): 'day' | 'night' {
+    return this.scheme() === 'night' ? 'night' : 'day';
   }
 
   topBarInputEnabled(): boolean {
@@ -416,17 +310,13 @@ export interface ReaderControlTopBarSlot {
   readonly owner: ReaderControlTopBarOwner;
 }
 
-interface ReaderControlMoreMenuInput extends ReaderControlTopBarSlot {
-  readonly generation: number;
-}
-
 @Builder
 export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
   Stack({ alignContent: Alignment.Top }) {
     ReaderControlTopBarContent($$);
   }
     .id('reader-control-motion-topbar')
-    .renderGroup($$.owner.topBarAnimating())
+    .renderGroup(!$$.owner.popupMaterial().frosted && $$.owner.topBarAnimating())
     .width($$.owner.layout().topBarWidth).height($$.owner.layout().topBarHeight)
     .position({ x: ($$.owner.layout().viewportWidth - $$.owner.layout().topBarWidth) / 2,
       y: $$.owner.layout().topBarTop })
@@ -441,24 +331,10 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
 }
 
 @Builder
-export function ReaderControlMoreMenu($$: ReaderControlMoreMenuInput) {
-  ReaderActionMenuSurface({
-    specId: 'reader-more-menu', nativeId: 'reader-control-more-menu',
-    auditAnchoredPopup: true, auditNativePopupBubble: true, auditPopupAnchor: $$.owner.readerMoreAnchor(),
-    nativePopupMaterial: $$.owner.popupMaterial().native,
-    scheme: $$.owner.scheme(), actions: $$.owner.readerMoreActions(),
-    viewportHeight: Math.max(0, $$.owner.readerMorePopupRect().height - $$.owner.readerMoreSurfaceSpec().pointerHeight -
-      2 * $$.owner.readerMoreSurfaceSpec().borderWidth),
-    onAction: (id: string): void => {
-      if (id === 'info' || id === 'refresh' || id === 'download' || id === 'recovery') $$.owner.performMoreAction(id, $$.generation);
-    },
-  });
-}
-
-@Builder
 function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
   ReaderReadingTopBar({ variant: 'reading', barWidth: $$.owner.layout().topBarWidth, barHeight: $$.owner.layout().topBarHeight,
-    bookTitle: $$.owner.facts().document.bookTitle, subtitle: $$.owner.topBarSubtitle(), scheme: $$.owner.scheme(),
+    bookTitle: $$.owner.facts().document.bookTitle, subtitle: $$.owner.topBarChapterTitle(),
+    subtitleSource: $$.owner.topBarSourceLabel(), scheme: $$.owner.scheme(),
     inputEnabled: $$.owner.facts().geometry.inputEnabled, blurEnabled: $$.owner.topBarBlurEnabled(),
     leading: (): void => { $$.owner.buildLeading(); },
     trailing: (): void => { $$.owner.buildTrailing(); },
@@ -467,16 +343,16 @@ function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
 
 @Builder
 export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
-  // The 24vp Back glyph retains its alignment inside a 44vp action target.
+  // The 24vp Back glyph sits in a 36vp layout slot while extending its 44vp touch target into the bar's left inset.
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Image($r($$.owner.scheme() === 'night' ? 'app.media.book_detail_back_theme_night' : 'app.media.book_detail_back'))
       .width(24)
       .height(24).accessibilityLevel('no');
   }
-  .width(44)
+  .width(36)
   .height(44)
   .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .responseRegion(readerActionTouchRegion(44, 44))
+  .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
   .attributeModifier(new ReaderActionAccessibility('退出阅读，返回上一页',
     $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu'),
     false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
@@ -488,9 +364,9 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
 
 @Builder
 function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
-  Row({ space: 4 }) {
+  Row({ space: 3 }) {
     Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_switch_horizontal_theme_night' : 'app.media.rc_switch_horizontal'))
-      .width(14).height(14).accessibilityLevel('no');
+      .width(14).height(14).flexShrink(0).accessibilityLevel('no');
     Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
       .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp).lineHeight(TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp)
@@ -500,39 +376,40 @@ function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
 
 @Builder
 export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    ReaderControlSourceActionLabel($$);
-  }.width(62).height($$.owner.sourceActionHeight()).padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .id($$.owner.sourceFocusId(false))
-  .responseRegion(readerActionTouchRegion(62, $$.owner.sourceActionHeight()))
-  .attributeModifier(new ReaderActionAccessibility('换源',
-    $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(),
-    false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
-  .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
-  .onClick($$.owner.guardAction((): void => {
-    // 本地书籍换源置灰不可点; 仅在线书籍可换源。
-    if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook()) {
-      $$.owner.switchSource(false);
-    }
-  }));
+  Row({ space: 2 }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      ReaderControlSourceActionLabel($$);
+    }.constraintSize({ minWidth: 48 }).height($$.owner.sourceActionHeight()).padding({ left: 4, right: 4, top: 0, bottom: 0 })
+    .backgroundColor(Color.Transparent).borderRadius(0)
+    .id($$.owner.sourceFocusId(false))
+    .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+    .attributeModifier(new ReaderActionAccessibility('换源',
+      $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(),
+      false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+    .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
+    .onClick($$.owner.guardAction((): void => {
+      // 本地书籍换源置灰不可点; 仅在线书籍可换源。
+      if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook()) {
+        $$.owner.switchSource(false);
+      }
+    }));
 
-  // 20vp 图标在独立的 44vp 响应区内居中。
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots'))
-      .width(20)
-      .height(20).accessibilityLevel('no');
-  }
-  .width(44)
-  .height(44)
-  .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .responseRegion(readerActionTouchRegion(44, 44))
-  .id('reader-control-more')
-  .attributeModifier(new ReaderActionAccessibility('更多',
-    $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
-    new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
-  .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }))
-  .onAreaChange((_previous: Area, area: Area): void => $$.owner.recordMoreAnchor(area, false))
-  .bindPopup($$.owner.menuVisible() && $$.owner.layout().topBarVisible, $$.owner.readerMorePopupOptions());
+    // 20vp 图标置于 36vp 布局槽内，右侧扩展至顶栏 8vp 内边距以保持 44vp 触控热区且不与「换源」重叠。
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots'))
+        .width(20)
+        .height(20).accessibilityLevel('no');
+    }
+    .width(36)
+    .height(44)
+    .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+    .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
+    .id('reader-control-more')
+    .attributeModifier(new ReaderActionAccessibility('更多',
+      $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
+      new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+    .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }));
+  }.alignItems(VerticalAlign.Center).flexShrink(0);
 }
 
 @Builder
@@ -571,9 +448,7 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
       .accessibilityText('更多')
       .onClick($$.owner.guardAction((): void => {
         if ($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())) $$.owner.toggleMoreMenu();
-      }))
-      .onAreaChange((_previous: Area, area: Area): void => $$.owner.recordMoreAnchor(area, true))
-      .bindPopup($$.owner.menuVisible() && !$$.owner.layout().topBarVisible, $$.owner.readerMorePopupOptions());
+      }));
   }.width(Math.max(180, $$.owner.frame().content.width)).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).justifyContent(FlexAlign.End);
   }.width($$.owner.frame().content.width).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None).enableScrollInteraction($$.owner.frame().content.width < 180).clip(true);

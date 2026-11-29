@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   defaultReaderControlIntent, ReaderControlFactDelivery,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelContract.ts';
@@ -59,6 +62,7 @@ function closedFacts(): ReaderControlPanelFacts {
         publication: undefined as unknown as ReaderControlPanelFacts['document']['search']['publication'] },
       replace: createReaderControlReplaceState(), recovery: { available: false, identity: '' },
       download: { chapterEnabled: false, bookEnabled: false, bookActive: false }, allowChapterRefresh: false,
+      inBookshelf: true,
     },
     preferences: {
       brightness: { percent: 100, automatic: true, revision: 0 }, appearance: createDefaultReaderAppearanceSnapshot(),
@@ -210,4 +214,46 @@ test('unbound intents retain optional input, immediate decline and font plan, an
   const preview = defaultReaderControlIntent({ kind: 'previewControlReplace' });
   assert.ok(preview instanceof Promise);
   await assert.rejects(preview, /当前章节预览尚未就绪/);
+  assert.equal(defaultReaderControlIntent({ kind: 'openDownloads' }), undefined);
+  assert.equal(defaultReaderControlIntent({ kind: 'toggleShelf' }), undefined);
+  assert.equal(defaultReaderControlIntent({ kind: 'openGroup', focusId: 'reader-control-more' }), undefined);
+});
+
+test('control delivery updates document.inBookshelf without mutating previous facts', () => {
+  const before = closedFacts();
+  const after = {
+    ...before,
+    geometry: { ...before.geometry, reduceMotion: true },
+    document: { ...before.document, inBookshelf: false },
+  };
+  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
+  let observed: boolean | undefined;
+  delivery.deliver(before, after, event => {
+    if (event === 'layout') observed = delivery.active()?.document.inBookshelf;
+  });
+  assert.equal(before.document.inBookshelf, true);
+  assert.equal(observed, false);
+});
+
+test('ReaderControlPanel owns More bottom-sheet builders instead of unbound global @Builders', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const topBarSource = readFileSync(
+    resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets'),
+    'utf8',
+  );
+  const panelSource = readFileSync(
+    resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets'),
+    'utf8',
+  );
+
+  assert.doesNotMatch(topBarSource, /ReaderBoundedSurface\(/);
+  assert.doesNotMatch(topBarSource, /\bReaderControlMoreMenu\b/);
+  assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetHeader\b/);
+  assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetActions\b/);
+
+  assert.match(panelSource, /@Builder\s+private\s+controlMoreMenu\s*\(\s*presentationId:\s*string\s*\)/);
+  assert.match(panelSource, /@Builder\s+private\s+controlMoreSheetHeader\s*\(\s*\)/);
+  assert.match(panelSource, /@Builder\s+private\s+controlMoreSheetActions\s*\(\s*presentationId:\s*string\s*\)/);
+  assert.match(panelSource, /header:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetHeader\(\);\s*\}/);
+  assert.match(panelSource, /actions:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetActions\(presentationId\);\s*\}/);
 });

@@ -2,14 +2,15 @@ import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutIn
 import { READER_DETAIL_PRIMARY_ACTION, READER_DETAIL_TRANSITION_HEADER } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
-import { readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { motionAnimateParam, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
-import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { detailChapterPreview } from '../presentation/DetailChapterPreview';
 import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '../presentation/ReadingDetailShelfActionPolicy';
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
@@ -18,15 +19,12 @@ import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/f
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
-  readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { MeasureOptions } from '@ohos.measure';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { bookContentKindLabel, bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
-import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -44,10 +42,10 @@ import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareRe
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { bookIntroText } from '../../../app/library/BookIntroText';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences, type ReaderSurfaceMaterialDecision, type ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import {
-  ReaderInsetsVp, ReaderRectVp, readerVisualSafeLeft,
+  readerVisualSafeLeft,
   readerVisualSafeRight, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom,
 } from '../../../ui/foundation/ReaderWindowMetrics';
 import {
@@ -73,7 +71,6 @@ import { DetailHeaderSpec, detailHeaderSpec } from '../../../ui/foundation/Reade
 
 const DETAIL_INFO_WIDTH = 228;
 const DETAIL_COLUMN_GAP = 16;
-const DETAIL_MENU_WIDTH = 184;
 const DETAIL_DOCK_HEIGHT = 68;
 const DETAIL_DOCK_BOTTOM_GAP = 12;
 const DETAIL_DOCK_CONTENT_GAP = 24;
@@ -134,8 +131,6 @@ export struct LocalBookDetail {
   onCancelAdd: (identity?: string) => void = (_identity?: string): void => {};
   onBack: () => void = (): void => {};
   @State private viewportWidth: number = 0;
-  @State private viewportLeft: number = 0;
-  @State private viewportTop: number = 0;
   private viewportHeight: number = 0;
   @State private introExpanded: boolean = false;
   @State private introOverflow: boolean = false;
@@ -147,9 +142,11 @@ export struct LocalBookDetail {
   @State private detailPressedAction: string = '';
   private detailPressPointer: number = -1;
   @State private moreOpen: boolean = false;
-  @State private moreAnchor: ReaderRectVp | undefined = undefined;
+  @State private moreSheetId: string = '';
   private moreLease: string = '';
   private moreRevision: number = 0;
+  private moreRestoreFocus: boolean = false;
+  private afterMoreClose: (() => void) | undefined = undefined;
   private shownBookIdentity: string = '';
   @State @Watch('invalidateFrame') private mangaFontsReady: boolean = false;
   @State private dockRaisedShape: ReaderRaisedShape | undefined = undefined;
@@ -273,7 +270,7 @@ export struct LocalBookDetail {
       footer: (): void => { this.detailFooter(); },
     })
       .id(ReaderUIVerificationProbe.enabled() ? 'reader-book-detail-verification' : '')
-      .accessibilityLevel(this.moreOpen ? 'no-hide-descendants' : 'auto')
+      .accessibilityLevel(this.moreOpen || this.moreSheetId.length > 0 ? 'no-hide-descendants' : 'auto')
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down && this.acceptsDetailInput()) this.cancelDirectoryFocusRestore();
       })
@@ -284,10 +281,6 @@ export struct LocalBookDetail {
         if (!this.mounted) return;
         const width = readerPageAreaLength(area.width);
         const height = readerPageAreaLength(area.height);
-        const left = readerPageAreaLength(area.globalPosition.x);
-        const top = readerPageAreaLength(area.globalPosition.y);
-        if (Number.isFinite(left) && Math.abs(this.viewportLeft - left) > .1) this.viewportLeft = left;
-        if (Number.isFinite(top) && Math.abs(this.viewportTop - top) > .1) this.viewportTop = top;
         if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) return;
         const widthChanged = Math.abs(this.viewportWidth - width) > .1;
         if (!widthChanged && Math.abs(this.viewportHeight - height) <= .1) return;
@@ -295,7 +288,22 @@ export struct LocalBookDetail {
         this.viewportHeight = height;
         this.invalidateFrame();
       });
-      if (this.moreOpen) this.detailMoreMenu();
+      if (this.moreSheetId.length > 0) {
+        ForEach([this.moreSheetId], (id: string): void => {
+          ReaderBottomSheet({
+            visible: this.moreOpen,
+            specId: 'bookshelf-book-action',
+            surfaceWidth: resolveSheetSpec('bookshelf-book-action').maxWidth,
+            scheme: this.appThemeScheme,
+            reduceMotion: this.appReduceMotion,
+            nativeId: 'reader-detail-more-sheet',
+            drainPendingClose: true,
+            content: (): void => { this.detailMoreMenu(id); },
+            onRequestClose: (): void => { if (id === this.moreSheetId) this.closeMore(true); },
+            onClosed: (): void => { this.finishMoreSheet(id); },
+          });
+        }, (id: string): string => id);
+      }
     }.width('100%').height('100%');
   }
 
@@ -346,7 +354,6 @@ export struct LocalBookDetail {
     this.readingFacts();
     this.summary();
     this.catalog();
-    if (this.book.contentKind !== 'manga' && this.detailBookAvailable()) this.shareActions();
   }
 
   @Builder
@@ -417,34 +424,6 @@ export struct LocalBookDetail {
     }.width('100%');
   }
 
-  @Builder
-  private shareActions() {
-    Flex({ wrap: FlexWrap.Wrap }) {
-      this.shareAction('分享书籍信息', 'book');
-      this.shareAction('复制书籍信息', 'copy');
-      if (this.retainedShareFile !== undefined && readerCanShareOriginal(this.book)) {
-        this.shareAction('分享原文件', 'file');
-        this.shareAction('保存原书', 'save');
-      }
-    }.width('100%');
-  }
-
-  @Builder
-  private shareAction(label: string, action: 'book' | 'copy' | 'file' | 'save') {
-    Button(label, { type: ButtonType.Normal, stateEffect: false })
-      .constraintSize({ minWidth: READER_ACTION_MIN_TARGET, minHeight: READER_ACTION_MIN_TARGET })
-      .padding({ left: 10, right: 10 })
-      .fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-      .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
-      .id(`reader-detail-share-${action}`)
-      .attributeModifier(new ReaderActionAccessibility(label, this.shareActionAvailable(), false, true,
-        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, this.shareActionAvailable()), 'nativeButton'))
-      .onClick((): void => {
-        if (action === 'save') void this.saveOriginalBook();
-        else void this.runShareAction(action);
-      });
-  }
-
   private shareActionAvailable(): boolean {
     return this.appForeground && !this.shareBusy && !this.savingOriginal && this.acceptsDetailInput() && this.detailBookAvailable();
   }
@@ -483,7 +462,7 @@ export struct LocalBookDetail {
     const generation = ++this.shareGeneration;
     const current = (): boolean => generation === this.shareGeneration && this.appForeground &&
       this.acceptsDetailInput() && this.detailBookAvailable() && this.detailScrollIdentity() === identity;
-    const actions = readerSystemShareActions(() => this.getUIContext(), `reader-detail-share-${action}`);
+    const actions = readerSystemShareActions(() => this.getUIContext(), this.moreFocusKey());
     const book = this.book;
     const retained = this.retainedShareFile;
     this.shareBusy = true;
@@ -556,7 +535,7 @@ export struct LocalBookDetail {
       this.savePresentationIdentity = identity;
       this.retireSaveOriginal();
     }
-    if (this.moreOpen && !this.moreLease.startsWith(`${this.detailScrollIdentity()}:`)) this.closeMore(false);
+    if (this.moreSheetId.length > 0 && !this.moreSheetId.startsWith(`${this.detailScrollIdentity()}:`)) this.closeMore(false);
     this.clearDetailPress();
     this.retireShareAction();
     if (this.pendingDirectoryFocus.length > 0 && this.pendingDirectoryFocus !== this.directoryFocusKey()) {
@@ -599,10 +578,16 @@ export struct LocalBookDetail {
     if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
   }
 
+  private nativeHeaderTopSafeInset(): number {
+    return this.book.contentKind !== 'manga' && isReaderNativeChromeStyle(this.navigationAppearance) ?
+      readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics()) : 0;
+  }
+
   @Builder
   private detailHeader() {
     PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
-      scrolled: this.headerScrolled, centered: true, backFocusId: this.detailBackFocusKey(),
+      scrolled: this.headerScrolled, topSafeInset: this.nativeHeaderTopSafeInset(),
+      centered: true, backFocusId: this.detailBackFocusKey(),
       trailing: (): void => { this.detailMoreTrigger(); },
       onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } });
   }
@@ -613,41 +598,66 @@ export struct LocalBookDetail {
       accessibilityLabel: '更多操作', focusId: this.moreFocusKey(), actionScope: this.admissionIdentity,
       actionEnabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
       selectionState: this.moreOpen ? 'selected' : 'none',
-      onTap: (): void => { if (this.moreOpen) this.closeMore(true); else this.openMore(); } })
-      .onAreaChange((_old: Area, area: Area): void => {
-        const left = readerPageAreaLength(area.globalPosition.x);
-        const top = readerPageAreaLength(area.globalPosition.y);
-        const width = readerPageAreaLength(area.width);
-        const height = readerPageAreaLength(area.height);
-        if (Number.isFinite(left) && Number.isFinite(top) && width > 0 && height > 0) {
-          this.moreAnchor = new ReaderRectVp(left, top, width, height);
-        }
-      });
+      onTap: (): void => { if (this.moreOpen) this.closeMore(true); else this.openMore(); } });
   }
 
   private moreFocusKey(): string { return sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-more'); }
 
   private openMore(): void {
-    if (!this.acceptsDetailInput() || !this.detailKindConfirmed() || this.moreOpen) return;
+    if (!this.acceptsDetailInput() || !this.detailKindConfirmed() || this.moreOpen || this.moreSheetId.length > 0) return;
     this.clearDetailPress();
     const revision = ++this.moreRevision;
-    this.moreLease = `${this.detailScrollIdentity()}:${revision}`;
+    const lease = `${this.detailScrollIdentity()}:${revision}`;
+    this.moreLease = lease;
+    this.moreSheetId = lease;
+    this.moreRestoreFocus = false;
+    this.afterMoreClose = undefined;
     this.moreOpen = true;
     this.onMoreBack((): boolean => {
-      if (!this.moreOpen || revision !== this.moreRevision || !this.acceptsDetailInput()) return false;
-      this.closeMore(true);
+      if (this.moreSheetId !== lease || !this.acceptsDetailInput()) return false;
+      if (this.moreOpen) this.closeMore(true);
       return true;
-    }, this.moreLease);
-    const first = this.detailMenuActions().find((action: ReaderMenuActionView): boolean => action.enabled);
-    if (first !== undefined) this.scheduleMoreFocus(revision, `${this.moreFocusKey()}-menu-item-${first.id}`);
+    }, lease);
   }
 
   private closeMore(restoreFocus: boolean): void {
+    if (!restoreFocus) {
+      this.moreRevision += 1;
+      this.afterMoreClose = undefined;
+      this.moreRestoreFocus = false;
+      this.moreOpen = false;
+      this.moreSheetId = '';
+      if (this.moreLease.length > 0) {
+        this.onMoreBack(undefined, this.moreLease);
+        this.moreLease = '';
+      }
+      return;
+    }
     if (!this.moreOpen) return;
-    const revision = ++this.moreRevision;
+    this.moreRevision += 1;
+    this.afterMoreClose = undefined;
+    this.moreRestoreFocus = true;
     this.moreOpen = false;
-    this.onMoreBack(undefined, this.moreLease);
-    this.moreLease = '';
+  }
+
+  private finishMoreSheet(id: string): void {
+    if (id.length === 0 || id !== this.moreSheetId) return;
+    const action = this.afterMoreClose;
+    const restoreFocus = this.moreRestoreFocus;
+    const revision = this.moreRevision;
+    this.afterMoreClose = undefined;
+    this.moreRestoreFocus = false;
+    this.moreOpen = false;
+    this.moreSheetId = '';
+    if (this.moreLease === id) {
+      this.onMoreBack(undefined, id);
+      this.moreLease = '';
+    }
+    if (!this.acceptsDetailInput()) return;
+    if (action !== undefined) {
+      action();
+      return;
+    }
     if (restoreFocus) this.scheduleMoreFocus(revision, this.moreFocusKey());
   }
 
@@ -662,107 +672,101 @@ export struct LocalBookDetail {
   }
 
   private detailMenuActions(): ReaderMenuActionView[] {
-    return [
+    const scheme = this.appThemeScheme;
+    const actions: ReaderMenuActionView[] = [
       new ReaderMenuActionView('source', '更换书源', this.sourceSwitchEnabled && !this.removing,
-        this.appThemeScheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal')),
+        readerActionIcon('source', scheme), '更换书源', '',
+        this.book.sourceId === 'local' ? '本地书籍不支持换源' : '', '', 'default', true),
       new ReaderMenuActionView('downloads', '缓存与下载', this.downloadsEnabled && !this.removing,
-        readerActionIcon('download', this.appThemeScheme)),
+        readerActionIcon('download', scheme), '缓存与下载', '', '', '', 'default', true),
       new ReaderMenuActionView('group', '编辑书籍分组', this.groupEnabled && !this.removing,
-        readerActionIcon('folder', this.appThemeScheme)),
+        readerActionIcon('folder', scheme), '编辑书籍分组', '',
+        !this.inBookshelf ? '加入书架后可分组' : '', '', 'default', true),
     ];
+    if (this.book.contentKind !== 'manga' && this.detailBookAvailable()) {
+      const shareEnabled = this.shareActionAvailable();
+      actions.push(
+        new ReaderMenuActionView('share-book', '分享书籍信息', shareEnabled,
+          readerActionIcon('more', scheme), '分享书籍信息'),
+        new ReaderMenuActionView('share-copy', '复制书籍信息', shareEnabled,
+          readerActionIcon('check', scheme), '复制书籍信息'),
+      );
+      if (this.retainedShareFile !== undefined && readerCanShareOriginal(this.book)) {
+        actions.push(
+          new ReaderMenuActionView('share-file', '分享原文件', shareEnabled,
+            readerActionIcon('import', scheme), '分享原文件'),
+          new ReaderMenuActionView('share-save', '保存原书', shareEnabled,
+            readerActionIcon('storage', scheme), '保存原书'),
+        );
+      }
+    }
+    return actions;
   }
 
-  private chooseMoreAction(id: string): void {
-    if (!this.moreOpen || !this.acceptsDetailInput() || this.removing) return;
+  private chooseMoreAction(id: string, sheetId: string): void {
+    if (sheetId !== this.moreSheetId || !this.moreOpen || !this.acceptsDetailInput() || this.removing) return;
     if (id === 'source' && this.sourceSwitchEnabled) {
-      this.closeMore(false);
-      this.onSwitchSource(this.moreFocusKey());
+      this.queueMoreAction(false, (): void => { if (this.sourceSwitchEnabled && !this.removing) this.onSwitchSource(this.moreFocusKey()); });
     } else if (id === 'downloads' && this.downloadsEnabled) {
-      this.closeMore(false);
-      this.onOpenDownloads();
+      this.queueMoreAction(false, (): void => { if (this.downloadsEnabled && !this.removing) this.onOpenDownloads(); });
     } else if (id === 'group' && this.groupEnabled) {
-      this.closeMore(true);
-      this.onOpenGroup(this.moreFocusKey());
+      this.queueMoreAction(false, (): void => { if (this.groupEnabled && !this.removing) this.onOpenGroup(this.moreFocusKey()); });
+    } else if (id === 'share-book' && this.shareActionAvailable()) {
+      this.queueMoreAction(true, (): void => { void this.runShareAction('book'); });
+    } else if (id === 'share-copy' && this.shareActionAvailable()) {
+      this.queueMoreAction(true, (): void => { void this.runShareAction('copy'); });
+    } else if (id === 'share-file' && this.shareActionAvailable()) {
+      this.queueMoreAction(true, (): void => { void this.runShareAction('file'); });
+    } else if (id === 'share-save' && this.shareActionAvailable()) {
+      this.queueMoreAction(true, (): void => { void this.saveOriginalBook(); });
     }
   }
 
+  private queueMoreAction(restoreFocus: boolean, action: () => void): void {
+    this.moreRevision += 1;
+    this.moreRestoreFocus = restoreFocus;
+    this.afterMoreClose = action;
+    this.moreOpen = false;
+  }
+
   @Builder
-  private detailMoreMenu() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%').opacity(.32)
-        .attributeModifier(new ReaderModalScrimModifier(this.navigationAppearance, this.appThemeScheme,
-          readerAppColor('app.scrim.select', this.appThemeScheme), this.surfaceMaterial('popoverMenu').native))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .accessibilityLevel('no').onClick((): void => this.closeMore(true));
-      Stack({ alignContent: Alignment.TopEnd }) {
-        Column() {
-          ReaderActionMenuSurface({ nativeId: `${this.moreFocusKey()}-menu`,
-            scheme: this.appThemeScheme, availableWidth: this.detailMoreRect().width,
-            viewportHeight: Math.max(0, this.detailMoreRect().height - 14),
-            reduceMotion: this.appReduceMotion, actions: this.detailMenuActions(),
-            onAction: (id: string): void => this.chooseMoreAction(id) });
-        }.width('100%').padding({ top: 6, bottom: 6 }).borderRadius(16)
-          .backgroundEffect(undefined)
-          .backgroundColor(this.surfaceMaterial('popoverMenu').native ? Color.Transparent :
-            readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme))
-          .border({ width: this.surfaceMaterial('popoverMenu').native ? 0 : 1,
-            color: this.surfaceMaterial('popoverMenu').native ? Color.Transparent : readerAppColor('TOK_LINE', this.appThemeScheme) })
-          .shadow(this.surfaceMaterial('popoverMenu').native ? undefined : readerSurfaceElevation('dialog', this.appThemeScheme))
-          .attributeModifier(new ReaderImmersiveMaterialModifier(this.surfaceMaterial('popoverMenu'),
-            readerNativeSurfaceOutline(this.appThemeScheme, 16)));
-        if (!this.surfaceMaterial('popoverMenu').native) {
-          Column().width(12).height(12).rotate({ angle: this.detailMoreAboveAnchor() ? 225 : 45 })
-            .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme))
-            .border({ width: { top: 1, left: 1 }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-            .position({ x: this.detailMorePointerX(),
-              y: this.detailMoreAboveAnchor() ? this.detailMoreRect().height - 6 : -6 }).zIndex(1)
-            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-        }
-      }.width(this.detailMoreRect().width).clip(false)
-        .position({ x: this.detailMoreRect().left - this.viewportLeft, y: this.detailMoreRect().top - this.viewportTop })
-        .transition(this.detailMoreTransition());
-    }.width('100%').height('100%');
+  private detailMoreMenu(sheetId: string) {
+    ReaderBoundedSurface({
+      specId: 'bookshelf-book-action',
+      scheme: 'auto',
+      header: (): void => { this.detailMoreHeader(); },
+      actions: (): void => { this.detailMoreActions(sheetId); },
+    });
   }
 
-  private detailMoreAnchor(): ReaderRectVp {
-    return this.moreAnchor ?? new ReaderRectVp(this.viewportLeft + this.liveWidth() - this.geometry.header.insetRight - 44,
-      this.viewportTop + this.geometry.content.startInset - 50, 44, 44);
+  @Builder
+  private detailMoreHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      title: '更多',
+      scheme: 'auto',
+    });
   }
 
-  private detailMoreRect(): ReaderRectVp {
-    this.readerWindowMetricsRevision;
-    const metrics = ReaderWindowCoordinator.metrics();
-    const anchor = this.detailMoreAnchor();
-    const host = this.viewportHeight > 0 ?
-      new ReaderRectVp(this.viewportLeft, this.viewportTop, this.liveWidth(), this.viewportHeight) : undefined;
-    const viewport = readerOverlayViewport(metrics, host, new ReaderInsetsVp(8, 6, 8, 6), anchor);
-    const spec = resolvePopupSpec('reader-more-menu');
-    const rowHeight = readerScaledControlHeight(spec.actionHeight, spec.actionLineHeight, metrics.systemFontScale);
-    const height = readerOverlayListHeight(0, rowHeight, this.detailMenuActions().length, 0, 6, 6, 1, 0);
-    return readerOverlayPanel(viewport, DETAIL_MENU_WIDTH, height, 'anchor-end', anchor, 8);
-  }
-
-  private detailMoreAboveAnchor(): boolean { return this.detailMoreRect().top < this.detailMoreAnchor().top; }
-
-  private detailMorePointerX(): number {
-    const panel = this.detailMoreRect();
-    const anchor = this.detailMoreAnchor();
-    return Math.max(6, Math.min(panel.width - 18, anchor.left + anchor.width / 2 - panel.left - 6));
+  @Builder
+  private detailMoreActions(sheetId: string) {
+    Column() {
+      ReaderActionMenuSurface({
+        variant: 'bookshelf',
+        actions: this.detailMenuActions(),
+        scheme: 'auto',
+        actionIdPrefix: 'reader-detail-',
+        reduceMotion: this.appReduceMotion,
+        onAction: (id: string): void => this.chooseMoreAction(id, sheetId),
+      });
+    }.width('100%').padding({
+      left: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+      right: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+    });
   }
 
   private surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision {
     return readerSurfaceMaterialDecision(role, this.navigationAppearance, this.appThemeScheme, this.systemScheme);
-  }
-
-  private detailMoreTransition(): TransitionEffect {
-    if (this.appReduceMotion) return TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam());
-    return TransitionEffect.asymmetric(
-      TransitionEffect.scale({ x: 1, y: .84, centerX: '100%', centerY: 0 })
-        .combine(TransitionEffect.opacity(.55)).animation({
-          duration: motionAnimateParam('dropdown.menu.expand').duration, curve: readerMotionStandardCurve() }),
-      TransitionEffect.OPACITY.animation({
-        duration: motionAnimateParam('dropdown.menu.collapse').duration, curve: readerMotionStandardCurve() }),
-    );
   }
 
   @Builder
@@ -1294,7 +1298,9 @@ export struct LocalBookDetail {
     const manga = this.book.contentKind === 'manga';
     const pageBackground = manga ? mangaDirectoryColor('paper', this.appThemeScheme) :
       readerAppColor('TOK_PAPER', this.appThemeScheme);
+    const nativeEdgeTop = !manga && isReaderNativeChromeStyle(this.navigationAppearance);
     return readerFrameStyle({ backgroundColor: pageBackground, alignment: 'top',
+      safeArea: nativeEdgeTop ? 'systemVertical' : 'none',
       headerBackground: pageBackground, headerTransparent: true, footerBackground: pageBackground });
   }
 
@@ -1306,11 +1312,13 @@ export struct LocalBookDetail {
     input.viewportHeight = this.viewportHeight;
     input.measurementRevision = ++this.geometryRevision;
     const stableSafeTop = readerStableInteractiveSafeTop(metrics);
-    input.headerTop = this.headerSpec.headerTop(stableSafeTop);
-    const minimumHeaderHeight = manga ? mangaDirectoryHeaderHeight(this.mangaFontScale()) : this.headerSpec.barHeight;
+    const nativeEdgeTop = !manga && isReaderNativeChromeStyle(this.navigationAppearance);
+    input.headerTop = nativeEdgeTop ? 0 : this.headerSpec.headerTop(stableSafeTop);
+    const minimumHeaderHeight = (manga ? mangaDirectoryHeaderHeight(this.mangaFontScale()) : this.headerSpec.barHeight) +
+      (nativeEdgeTop ? stableSafeTop : 0);
     input.headerHeight = Math.max(minimumHeaderHeight, this.measurements.readForGeneration('detail:header', this.measurementKey, minimumHeaderHeight));
-    input.headerInsetLeft = Math.max(14, this.safeLeft());
-    input.headerInsetRight = Math.max(14, this.safeRight());
+    input.headerInsetLeft = nativeEdgeTop ? 0 : Math.max(14, this.safeLeft());
+    input.headerInsetRight = nativeEdgeTop ? 0 : Math.max(14, this.safeRight());
     input.contentGap = manga ? visual.contentTop - visual.headerHeight - this.headerSpec.topGap : this.headerSpec.contentGap;
     input.contentUnderlap = 0;
     input.contentMaxWidth = manga ? visual.contentWidthMax : TOK_CONTENT_MAX_W_TABLET;

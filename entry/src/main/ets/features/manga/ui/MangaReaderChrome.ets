@@ -768,7 +768,9 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
   }
   actionPanelInsets(): ReaderInsetsVp {
     const insets = this.panelInsets(this.scene.window.windowMetricsRevision);
-    return { left: insets.left, right: insets.right, top: this.widePanel() ? insets.top : 0, bottom: insets.bottom };
+    const bottom = this.widePanel() ? insets.bottom :
+      Math.max(resolveDrawerSpec('reader-action-sheet').contentInset, insets.bottom);
+    return { left: insets.left, right: insets.right, top: this.widePanel() ? insets.top : 0, bottom };
   }
   panelInputCurrent(opening: number): boolean {
     return opening === this.state.actionPanelPresentationGeneration && this.scene.window.panel.length > 0 &&
@@ -1183,8 +1185,10 @@ export function MangaActionPanelBody(host: MangaReaderChrome, opening: number) {
         } else if (host.scene.window.panel === 'mode') { MangaModePanel(host, opening); }
         else if (host.scene.window.panel === 'settings') { MangaSettingsPanel(host, opening); }
         else { MangaMorePanel(host, opening); }
-      }.width('100%').padding({ left: host.panelContentInset(), right: host.panelContentInset(), bottom: resolveDrawerSpec('reader-action-sheet').contentInset });
-    }.width('100%').constraintSize({ maxHeight: Math.max(1, host.panelContentHeight() - host.actionHeaderHeight()) })
+      }.width('100%').padding({ left: host.panelContentInset(), right: host.panelContentInset(),
+        bottom: host.widePanel() ? resolveDrawerSpec('reader-action-sheet').contentInset : 0 });
+    }.width('100%').constraintSize({ maxHeight: Math.max(1,
+      host.panelHeight() - host.actionPanelInsets().bottom - (host.widePanel() ? host.actionPanelInsets().top : 0) - host.actionHeaderHeight()) })
       .layoutWeight(host.widePanel() ? 1 : 0).scrollBar(BarState.Auto).align(Alignment.Top);
   }
 

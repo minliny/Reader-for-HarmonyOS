@@ -59,5 +59,6 @@ export function readerPageTextureIdentity(
     bookmarkMode,
     sessionOverlay ? 'session-overlay' : 'page-chrome',
   ].join('|');
-  return facingChapterIdentity.length > 0 ? `${identity}|${facingChapterIdentity}` : identity;
+  const withBattery = chrome.batteryPercent >= 0 ? `${identity}|bat:${Math.round(chrome.batteryPercent)}` : identity;
+  return facingChapterIdentity.length > 0 ? `${withBattery}|${facingChapterIdentity}` : withBattery;
 }

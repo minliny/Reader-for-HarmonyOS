@@ -6,6 +6,8 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL,
   TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP } from './ReaderControlGeometry';
 
 /** The existing Home card surface. The panel provides measured extents, owns
@@ -13,6 +15,7 @@ import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTRO
 @Component
 export struct ReaderControlChapterProgressCard {
   @Prop appScheme: string = 'day';
+  @Prop frosted: boolean = false;
   @Prop chapterTitle: string = '';
   @Prop titleHeight: number = 34;
   @Prop titleLaneHeight: number = 36;
@@ -59,7 +62,7 @@ export struct ReaderControlChapterProgressCard {
     .id('reader-control-chapter-progress-card')
     .height(this.cardHeight)
     .alignItems(HorizontalAlign.Start)
-    .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme));
+    .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
   }
 
   @Builder
@@ -138,13 +141,19 @@ export struct ReaderControlChapterProgressCard {
             .fontSize(11).lineHeight(15 * Math.max(1, this.sessionFontScale)).halfLeading(true).maxLines(1)
             .fontColor(readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme));
         }.width(this.bookmarkWidth).height(this.bookmarkHeight).justifyContent(FlexAlign.Center).borderRadius(14)
-          .backgroundColor(readerPressSurface(readerAppColor(this.pageBookmarkStatus === 'bookmarked' ?
-            'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme),
+          .backgroundColor(readerPressSurface(this.pageBookmarkStatus === 'bookmarked' ?
+            readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme) :
+            this.frosted ? readerFrostedInnerSurfaceColor('elevated', this.appScheme) :
+            readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
           this.appScheme, this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .scale(readerPressScale(this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .opacity(readerPressOpacity(this.quickOrModulePress === 'bookmark', this.reduceMotion))
-          .border({ width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
-            'app.border.readerConfig', this.appScheme) });
+          .border(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
+            { width: 0, color: Color.Transparent } :
+            { width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
+              'app.border.readerConfig', this.appScheme) })
+          .shadow(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
+            readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW);
       }.id('novel-bookmark-pill').width(this.bookmarkWidth).height(this.bookmarkHeight)
         .responseRegion({ x: 0, y: -(Math.max(0, 44 - this.bookmarkHeight) / 2),
           width: '100%', height: Math.max(44, this.bookmarkHeight) })

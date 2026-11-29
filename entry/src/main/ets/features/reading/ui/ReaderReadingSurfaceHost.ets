@@ -92,6 +92,7 @@ import { ReaderPageTurnStage, type ReaderPageTurnRenderPage, type ReaderPageTurn
 import { ReaderBookmarkRibbonFrame } from '../presentation/ReaderPageBookmarkModel';
 import { type ReaderControlNavigationIntent } from './ReaderControlPresentationCoordinator';
 import { type ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
+import { batteryInfo } from '@kit.BasicServicesKit';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
@@ -101,6 +102,15 @@ import { type ReaderChineseConversionMode } from '../application/ReaderChineseCo
 import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot, type ReaderPageTurnStyle } from '../application/ReaderSettingsState';
 import type { ReadingPhase, ReadingOptionalRenderValue } from '../application/ReadingExperienceRenderSnapshots';
+
+function readBatteryPercentSafe(): number {
+  try {
+    return Number.isFinite(batteryInfo.batterySOC) && batteryInfo.batterySOC >= 0 ?
+      Math.max(0, Math.min(100, Math.round(batteryInfo.batterySOC))) : -1;
+  } catch (_error) {
+    return -1;
+  }
+}
 
 export interface ReadingChromeRenderUpdate {
   readonly controlSession?: ReaderControlSessionState;
@@ -125,6 +135,7 @@ export interface ReadingChromeRenderUpdate {
   readonly chineseConversionOperationId?: string;
   readonly readerSettingsSnapshot?: ReaderSettingsSnapshot;
   readonly pageChromeClockText?: string;
+  readonly pageChromeBatteryPercent?: number;
   readonly sessionCapsuleMeasurement?: ReadingOptionalRenderValue<ReadingCapsuleMeasurement>;
   readonly sessionControlClosing?: boolean;
   readonly windowControlsPresented?: boolean;
@@ -162,6 +173,7 @@ export class ReadingChromeRenderSnapshot {
   @Track readonly chineseConversionOperationId: string;
   @Track readonly readerSettingsSnapshot: ReaderSettingsSnapshot;
   @Track readonly pageChromeClockText: string;
+  @Track readonly pageChromeBatteryPercent: number;
   @Track readonly sessionCapsuleMeasurement: ReadingCapsuleMeasurement | undefined;
   @Track readonly sessionControlClosing: boolean;
   @Track readonly windowControlsPresented: boolean;
@@ -196,6 +208,7 @@ export class ReadingChromeRenderSnapshot {
     this.chineseConversionOperationId = update?.chineseConversionOperationId ?? previous?.chineseConversionOperationId ?? '';
     this.readerSettingsSnapshot = update?.readerSettingsSnapshot ?? previous?.readerSettingsSnapshot ?? createDefaultReaderSettingsSnapshot();
     this.pageChromeClockText = update?.pageChromeClockText ?? previous?.pageChromeClockText ?? formatReaderPageClock(Date.now());
+    this.pageChromeBatteryPercent = update?.pageChromeBatteryPercent ?? previous?.pageChromeBatteryPercent ?? readBatteryPercentSafe();
     this.sessionCapsuleMeasurement = update?.sessionCapsuleMeasurement === undefined ? previous?.sessionCapsuleMeasurement : update.sessionCapsuleMeasurement.value;
     this.sessionControlClosing = update?.sessionControlClosing ?? previous?.sessionControlClosing ?? false;
     this.windowControlsPresented = update?.windowControlsPresented ?? previous?.windowControlsPresented ?? false;
@@ -1512,6 +1525,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
               $$.chrome.continuousChromeProgressText).topStartText,
             topEndText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
               $$.chrome.continuousChromeProgressText).topEndText,
+            batteryPercent: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
+              $$.chrome.continuousChromeProgressText).batteryPercent,
             bottomStartText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
               $$.chrome.continuousChromeProgressText).bottomStartText,
             bottomEndText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
@@ -1703,6 +1718,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           isSessionOverlay: true,
           topStartText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).topStartText,
           topEndText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).topEndText,
+          batteryPercent: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).batteryPercent,
           bottomStartText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).bottomStartText,
           bottomEndText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).bottomEndText,
           sessionVisible: true,

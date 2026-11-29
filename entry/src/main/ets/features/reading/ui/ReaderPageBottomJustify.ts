@@ -16,8 +16,8 @@ export function readerPageBottomJustifyGap(
     return 0;
   }
   const surplus = bodyCapacity - contentHeight;
-  if (!Number.isFinite(surplus) || surplus <= 0 || surplus >= lastFragmentHeight) {
+  if (!Number.isFinite(surplus) || surplus <= 0 || surplus >= lastFragmentHeight * 2.1) {
     return 0;
   }
-  return surplus / (fragmentCount - 1);
+  return Math.min(6, surplus / (fragmentCount - 1));
 }

@@ -348,7 +348,11 @@ export struct ReadingExperience {
    */
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
     (_chapterIndex: number, _chapterTitle: string): void => {};
+  @Prop inBookshelf: boolean = true;
   onOpenBookInfo: () => void = (): void => {};
+  onOpenDownloads: () => void = (): void => {};
+  onToggleShelf: () => void = (): void => {};
+  onOpenGroup: (focusId?: string) => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
   onDeleteBookmarks: (bookmarkTimes: number[]) => void = (_bookmarkTimes: number[]): void => {};
   onDownloadChapter: (chapterIndex: number) => void = (_chapterIndex: number): void => {};
@@ -1219,7 +1223,8 @@ export struct ReadingExperience {
     capsuleHeight: (): number => this.auxiliarySession.activeSessionCapsuleHeight(),
   };
   private readonly pageChromeEffects: ReaderPageChromeEffects = {
-    publishClock: (text: string): void => this.publishChromeState({ pageChromeClockText: text }),
+    publishClock: (text: string, batteryPercent: number): void =>
+      this.publishChromeState({ pageChromeClockText: text, pageChromeBatteryPercent: batteryPercent }),
     advanceRenderRevision: (): void =>
       this.publishPageTurnProjection({ pageTurnRenderRevision: this.pageTurnProjection.pageTurnRenderRevision + 1 }),
     scheduleTextures: (): void => this.turnRuntime.presentation.texture.schedule(),
@@ -1534,6 +1539,7 @@ export struct ReadingExperience {
     reducedMotion: (): boolean => this.reduceMotion,
     offlineOperationActive: (): boolean => this.offlineBookOperationActive,
     refreshEnabled: (): boolean => this.controlInteraction.canRefreshCurrentChapter(),
+    inBookshelf: (): boolean => this.inBookshelf,
     verification: (): ReaderControlVerificationSession => this.controlVerification,
     bookmarkIdentity: (): ReaderBookIdentity | undefined => this.bookmarkIdentity,
     searchPublication: this.quickSearchPublication,
@@ -1551,6 +1557,9 @@ export struct ReadingExperience {
         this.readerBookmark.controlEnabled(this.pageTurnProjection.bookmarkPresentationRevision + this.pageTurnProjection.pageTurnRenderRevision),
       windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
       openBookInfo: (): void => this.onOpenBookInfo(),
+      openDownloads: (): void => this.onOpenDownloads(),
+      toggleShelf: (): void => this.onToggleShelf(),
+      openGroup: (focusId?: string): void => this.onOpenGroup(focusId),
       deleteBookmarks: (times: number[]): void => { if (this.bookmarkWriteEnabled()) this.onDeleteBookmarks(times); },
       createBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
         if (this.bookmarkWriteEnabled()) this.onCreateChapterStartBookmark(request);

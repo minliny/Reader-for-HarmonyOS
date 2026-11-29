@@ -4,9 +4,20 @@ import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../application/ReaderSettingsState';
 import { READER_BOOKMARK_RIBBON_HEIGHT, READER_BOOKMARK_RIBBON_WIDTH }
   from '../presentation/ReaderPageBookmarkModel';
-import { ReaderPageChromeMeasurements, READER_PAGE_CHROME_BOOKMARK_SIZE, resolveReaderPageChromeLayout,
-  type ReaderPageChromeLayoutSnapshot } from './ReaderPageChromeLayout';
-import { measureReaderPageChromeText, readerPageChromeTopTextStyle } from './ReaderPageChromeTextMeasurement';
+import {
+  ReaderPageChromeMeasurements,
+  READER_PAGE_CHROME_BATTERY_GAP,
+  READER_PAGE_CHROME_BATTERY_WIDTH,
+  READER_PAGE_CHROME_BOOKMARK_SIZE,
+  READER_PAGE_CHROME_TOP_TITLE_LINES,
+  resolveReaderPageChromeLayout,
+  type ReaderPageChromeLayoutSnapshot,
+} from './ReaderPageChromeLayout';
+import {
+  measureReaderPageChromeText,
+  readerPageChromeTopTextStyle,
+  readerPageChromeTopTitleStyle,
+} from './ReaderPageChromeTextMeasurement';
 import { READER_PAGE_CHROME_TOP_ROW_PADDING_VP, resolveReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 
 interface ReaderReadingLayoutCache {
@@ -58,13 +69,29 @@ export class ReaderPageGeometryHost {
     if (metrics.ready && layout.pageChromeTopRegionHeight > 0) {
       const context = getUIContext();
       const topStyle = readerPageChromeTopTextStyle(layout, context);
-      const title = measureReaderPageChromeText(bookTitle(), topStyle, layout, context);
+      const topTitleStyle = readerPageChromeTopTitleStyle();
+      const titleTrackHeight = context.px2vp(context.fp2px(
+        (topTitleStyle.lineHeightFp ?? topTitleStyle.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES));
       const clock = measureReaderPageChromeText(clockText(), topStyle, layout, context);
-      const informationHeight = Math.max(title.height, clock.height);
-      const measuredInformationLane = informationHeight + READER_PAGE_CHROME_TOP_ROW_PADDING_VP * 2;
-      if (measuredInformationLane > layout.pageChromeTopRegionHeight) {
-        layout = resolveReaderReadingLayout(width, height, expanded, metrics, cutout,
-          undefined, informationHeight, 0, wide, margin, footerHeight, hideNavigationBar);
+      const informationHeight = Math.max(titleTrackHeight, clock.height);
+      const statusOrigin = Math.max(0, metrics.statusBarRect.top);
+      const cutoutBand = metrics.statusBarCutoutRect.height > 0 && metrics.statusBarCutoutRect.top > statusOrigin;
+      if (cutoutBand) {
+        const cutoutTop = metrics.statusBarCutoutRect.top;
+        const cutoutHeight = metrics.statusBarCutoutRect.height;
+        const centeredTop = Math.max(statusOrigin, cutoutTop + (cutoutHeight - informationHeight) / 2);
+        const requiredBottom = Math.max(cutoutTop + cutoutHeight, centeredTop + informationHeight) - statusOrigin;
+        if (requiredBottom > layout.pageChromeTopRegionHeight) {
+          const requiredHeight = Math.max(0, requiredBottom - READER_PAGE_CHROME_TOP_ROW_PADDING_VP * 2);
+          layout = resolveReaderReadingLayout(width, height, expanded, metrics, cutout,
+            undefined, requiredHeight, 0, wide, margin, footerHeight, hideNavigationBar);
+        }
+      } else {
+        const measuredInformationLane = informationHeight + READER_PAGE_CHROME_TOP_ROW_PADDING_VP * 2;
+        if (measuredInformationLane > layout.pageChromeTopRegionHeight) {
+          layout = resolveReaderReadingLayout(width, height, expanded, metrics, cutout,
+            undefined, informationHeight, 0, wide, margin, footerHeight, hideNavigationBar);
+        }
       }
     }
     // Reserve the full opening below the system status crop. Pagination and
@@ -97,6 +124,9 @@ export class ReaderPageGeometryHost {
   bookmarkCornerLayout(layout: ReaderReadingLayoutSnapshot, context: UIContext,
     bookTitle: string, clockText: string, settings: ReaderSettingsSnapshot): ReaderPageChromeLayoutSnapshot {
     const topStyle = readerPageChromeTopTextStyle(layout, context);
+    const topTitleStyle = readerPageChromeTopTitleStyle();
+    const titleTrackHeight = context.px2vp(context.fp2px(
+      (topTitleStyle.lineHeightFp ?? topTitleStyle.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES));
     const key = JSON.stringify([bookTitle, clockText, layout.viewportWidth,
       layout.viewportHeight, layout.contentTop, layout.contentLeft, layout.contentRight, layout.systemFontScale,
       layout.pageChromeVisualSafeTop, layout.pageChromeVisualSafeLeft, layout.pageChromeVisualSafeRight,
@@ -104,13 +134,16 @@ export class ReaderPageGeometryHost {
       settings.hideStatusBar === true,
       settings.navigationMode,
       context.px2vp(1), context.fp2px(1), topStyle.fontFamily, topStyle.fontSizeFp,
-      topStyle.fontWeight, topStyle.lineHeightFp, topStyle.letterSpacingFp]);
+      topStyle.fontWeight, topStyle.lineHeightFp, topStyle.letterSpacingFp,
+      topTitleStyle.fontSizeFp, topTitleStyle.lineHeightFp]);
     if (key === this.bookmarkCornerLayoutCacheKey && this.bookmarkCornerLayoutCache !== undefined)
       return this.bookmarkCornerLayoutCache;
     const clock = measureReaderPageChromeText(clockText, topStyle, layout, context);
-    const title = measureReaderPageChromeText(bookTitle, topStyle, layout, context);
+    const topEndWidth = clock.width + (clockText.length > 0 ? READER_PAGE_CHROME_BATTERY_GAP + READER_PAGE_CHROME_BATTERY_WIDTH : 0);
+    const title = measureReaderPageChromeText(bookTitle, topTitleStyle, layout, context);
+    const titleHeight = Math.max(title.height, titleTrackHeight);
     const result = resolveReaderPageChromeLayout(layout, new ReaderPageChromeMeasurements(
-      title.width, title.height, clock.width, clock.height, 0, 0, 0, 0, false, 0, 0,
+      title.width, titleHeight, topEndWidth, clock.height, 0, 0, 0, 0, false, 0, 0,
       READER_PAGE_CHROME_BOOKMARK_SIZE, READER_PAGE_CHROME_BOOKMARK_SIZE));
     const hint = measureReaderPageChromeText('松手移除本页书签', MESSAGE_META, layout, context);
     const hintHeight = hint.height;
@@ -120,7 +153,7 @@ export class ReaderPageGeometryHost {
     this.bookmarkHintHeight = hintHeight;
     this.bookmarkHintBodyTop = layout.contentTop;
     this.bookmarkHintY = Math.max(layout.pageChromeVisualSafeTop + layout.pageChromeTopRegionHeight,
-      result.topStartY + title.height, result.topEndY + clock.height,
+      result.topStartY + titleHeight, result.topEndY + clock.height,
       result.topAccessoryY + result.topAccessoryHeight, layout.contentTop - hintHeight);
     this.bookmarkCornerLayoutCacheKey = key;
     this.bookmarkCornerLayoutCache = result;

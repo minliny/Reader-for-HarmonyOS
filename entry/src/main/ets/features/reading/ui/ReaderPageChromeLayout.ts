@@ -16,8 +16,13 @@ export const READER_PAGE_CHROME_BOOKMARK_SIZE = 24;
 // offset; the complete line remains constrained to the measured status lane.
 export const READER_SYSTEM_STATUS_TEXT_SHIFT_RATIO = 0.2;
 
-/** With the navigation bar hidden there is no indicator to clear; keep only a small optical gap. */
-export const READER_PAGE_CHROME_HIDDEN_NAV_BOTTOM_INSET = 10;
+export const READER_PAGE_CHROME_TOP_TITLE_LINES = 2;
+export const READER_PAGE_CHROME_BATTERY_WIDTH = 21;
+export const READER_PAGE_CHROME_BATTERY_HEIGHT = 10;
+export const READER_PAGE_CHROME_BATTERY_GAP = 5;
+
+/** With the navigation bar hidden there is no indicator to clear; keep a balanced optical gap. */
+export const READER_PAGE_CHROME_HIDDEN_NAV_BOTTOM_INSET = 14;
 
 export function readerPageChromeBottomInset(safeBottom: number, hideNavigationBar: boolean = false): number {
   return Math.max(hideNavigationBar ? READER_PAGE_CHROME_HIDDEN_NAV_BOTTOM_INSET : READER_PAGE_CHROME_BOTTOM_INSET, safeBottom);
@@ -140,10 +145,24 @@ export function resolveReaderPageChromeLayout(
   const statusHeight = metrics !== undefined && metrics.ready &&
     Number.isFinite(metrics.statusBarRect.height) && metrics.statusBarRect.height > 0 ?
     metrics.statusBarRect.height : 0;
-  // The larger information lane reserves body/cutout clearance. Position
-  // each label by its measured height relative to the actual status region;
-  // neither extra clearance nor a bookmark may shift its vertical centre.
-  const top = statusHeight > 0 ? statusContentTop(informationOrigin, statusHeight, measurements.topStartHeight) :
+  const cutoutBand = metrics !== undefined && metrics.ready &&
+    Number.isFinite(metrics.statusBarCutoutRect.height) && metrics.statusBarCutoutRect.height > 0 &&
+    Number.isFinite(metrics.statusBarCutoutRect.top) && metrics.statusBarCutoutRect.top > informationOrigin;
+  const laneTop = cutoutBand ? metrics!.statusBarCutoutRect.top : informationOrigin;
+  const laneHeight = cutoutBand ? metrics!.statusBarCutoutRect.height : statusHeight;
+  const refHeight = measurements.topStartHeight > 0 && measurements.topEndHeight > 0 ?
+    Math.min(measurements.topStartHeight, measurements.topEndHeight) :
+    Math.max(measurements.topStartHeight, measurements.topEndHeight);
+  const statusCenterY = statusHeight > 0 ? (cutoutBand ?
+    laneTop + laneHeight / 2 :
+    statusContentTop(laneTop, laneHeight, refHeight, false) + refHeight / 2) : 0;
+  const statusMinTop = cutoutBand ? informationOrigin : laneTop;
+  const statusMaxBottom = cutoutBand ? undefined : laneTop + laneHeight;
+  // The larger information lane reserves body/cutout clearance. Align all
+  // top-lane items around a single shared vertical center so title, clock,
+  // and bookmark/battery sit on the same optical axis regardless of line count.
+  const top = statusHeight > 0 ?
+    centerInStatusLane(statusCenterY, measurements.topStartHeight, statusMinTop, statusMaxBottom) :
     layout.pageChromeTopRegionHeight > 0 ? informationOrigin +
     Math.max(0, (layout.pageChromeTopRegionHeight - measurements.topStartHeight) / 2) :
     Math.max(READER_PAGE_CHROME_TOP_INSET, informationOrigin + READER_PAGE_CHROME_SAFE_TOP_GAP);
@@ -156,12 +175,14 @@ export function resolveReaderPageChromeLayout(
   result.topStartX = visualLeft;
   result.topStartY = top;
   result.topEndX = Math.max(visualLeft, visualRight - measurements.topEndWidth);
-  result.topEndY = statusHeight > 0 ? statusContentTop(informationOrigin, statusHeight, measurements.topEndHeight) :
+  result.topEndY = statusHeight > 0 ?
+    centerInStatusLane(statusCenterY, measurements.topEndHeight, statusMinTop, statusMaxBottom) :
     top + Math.max(0, (measurements.topStartHeight - measurements.topEndHeight) / 2);
   result.topStartMaxWidth = Math.max(0,
     result.topEndX - READER_PAGE_CHROME_FOOTER_GAP - visualLeft);
   result.topEndMaxWidth = Math.max(0, visualRight - visualLeft);
-  const topTrackHeight = statusHeight > 0 ? statusHeight : layout.pageChromeTopRegionHeight;
+  const topTrackHeight = statusHeight > 0 ?
+    Math.max(statusHeight, laneTop + laneHeight - informationOrigin) : layout.pageChromeTopRegionHeight;
   const accessoryHeight = topTrackHeight > 0 ?
     Math.min(measurements.topAccessoryHeight, topTrackHeight) : measurements.topAccessoryHeight;
   const accessoryWidth = Math.min(measurements.topAccessoryWidth, accessoryHeight);
@@ -172,7 +193,8 @@ export function resolveReaderPageChromeLayout(
   let topRightFloor = visualLeft;
   const fallbackRowTop = layout.pageChromeTopRegionHeight > 0 ? informationOrigin +
     Math.max(0, (layout.pageChromeTopRegionHeight - measuredRowHeight) / 2) : top;
-  const accessoryTop = statusHeight > 0 ? informationOrigin + Math.max(0, (statusHeight - accessoryHeight) / 2) :
+  const accessoryTop = statusHeight > 0 ?
+    centerInStatusLane(statusCenterY, accessoryHeight, statusMinTop, statusMaxBottom) :
     fallbackRowTop + Math.max(0, (measuredRowHeight - accessoryHeight) / 2);
   const rowTop = statusHeight > 0 ? Math.min(result.topStartY, result.topEndY,
     accessoryWidth > 0 ? accessoryTop : Number.MAX_SAFE_INTEGER) : fallbackRowTop;
@@ -218,7 +240,7 @@ export function resolveReaderPageChromeLayout(
     result.topAccessoryX = fitsWithClock ? result.topEndX - gap - result.topAccessoryWidth :
       Math.max(topLeft, Math.min(topLeftLimit, result.topEndX - gap) - result.topAccessoryWidth);
     result.topAccessoryY = statusHeight > 0 ?
-      informationOrigin + Math.max(0, (statusHeight - result.topAccessoryHeight) / 2) :
+      centerInStatusLane(statusCenterY, result.topAccessoryHeight, statusMinTop, statusMaxBottom) :
       rowTop + Math.max(0, (rowHeight - result.topAccessoryHeight) / 2);
     if (statusHeight === 0) {
       result.topEndY = rowTop + Math.max(0, (rowHeight - measurements.topEndHeight) / 2);
@@ -257,12 +279,21 @@ export function resolveReaderPageChromeLayout(
   return result;
 }
 
-function statusContentTop(origin: number, statusHeight: number, contentHeight: number): number {
-  // H * (0.5 - 0.3 * h/H): centre the measured line, then account for the
-  // observed system-clock optical track by 20% of that line's height. Clamp
-  // short status regions / large text so the correction cannot overflow.
-  const available = Math.max(0, statusHeight - contentHeight);
-  return origin + Math.min(available, available / 2 + contentHeight * READER_SYSTEM_STATUS_TEXT_SHIFT_RATIO);
+function statusContentTop(laneTop: number, laneHeight: number, contentHeight: number, exactCutout: boolean): number {
+  if (exactCutout) {
+    return laneTop + Math.max(0, (laneHeight - contentHeight) / 2);
+  }
+  const available = Math.max(0, laneHeight - contentHeight);
+  return laneTop + Math.min(available, available / 2 + contentHeight * READER_SYSTEM_STATUS_TEXT_SHIFT_RATIO);
+}
+
+function centerInStatusLane(centerY: number, contentHeight: number, minTop: number, maxBottom?: number): number {
+  const idealTop = centerY - contentHeight / 2;
+  if (maxBottom === undefined) {
+    return Math.max(minTop, idealTop);
+  }
+  const maxTop = Math.max(minTop, maxBottom - contentHeight);
+  return Math.min(maxTop, Math.max(minTop, idealTop));
 }
 
 function cornerEdge(corner: ReaderDisplayCornerVp, rowTop: number, left: boolean): number {

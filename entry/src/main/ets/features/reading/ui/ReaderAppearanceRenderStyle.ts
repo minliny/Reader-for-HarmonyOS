@@ -151,6 +151,10 @@ export function readerAppearanceFontScale(snapshot: ReaderAppearanceSnapshot): n
   return snapshot.fontSize / 18;
 }
 
+export function isReaderOpeningFullWidthPunctuation(text: string): boolean {
+  return /^[“‘「『（《【〈〔〖]/.test(text);
+}
+
 export function readerAppearanceParagraphIndent(
   fontSize: number,
   indent: ReaderAppearanceIndent,
@@ -161,12 +165,24 @@ export function readerAppearanceParagraphIndent(
   return indent === 'firstLine' ? fontSize * 2 : 0;
 }
 
+export function readerAppearanceParagraphOpticalIndent(
+  fontSize: number,
+  indent: ReaderAppearanceIndent,
+  text?: string,
+): number {
+  const base = readerAppearanceParagraphIndent(fontSize, indent);
+  if (base <= 0 || text === undefined || text.length === 0 || !isReaderOpeningFullWidthPunctuation(text)) {
+    return base;
+  }
+  return Math.max(0, base - fontSize * 0.5);
+}
+
 export function createNativeReadingPaginationLayoutSignature(
   layout: ReaderReadingLayoutSnapshot,
   appearance: ReaderAppearanceSnapshot,
   punctuationOverflow: boolean = false,
 ): string {
-  const shaping = punctuationOverflow ? 'native-paragraph-v3|punctuation-overflow|' : 'native-paragraph-v3|';
+  const shaping = punctuationOverflow ? 'native-paragraph-v4|punctuation-overflow|' : 'native-paragraph-v4|';
   return shaping + createReadingPaginationLayoutSignature({
     deviceForm: layout.widthClass === 'expanded' ? 'tablet' : 'phone',
     viewportWidth: layout.viewportWidth,

@@ -9,7 +9,7 @@ import { collectForwardMeasuredLines, collectReverseMeasuredLines } from '../app
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from '../application/ReadingSurfaceLayoutMap';
 import { READER_MEASUREMENT_UNICODE_PROBE, ReaderMeasurementRun,
   type ReaderTitleMeasurement, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
-import { readerAppearanceLineHeight, readerAppearanceParagraphIndent, readerAppearanceSnapshotFontFamily,
+import { readerAppearanceLineHeight, readerAppearanceParagraphOpticalIndent, readerAppearanceSnapshotFontFamily,
   readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
 import { ArkUILineMetric } from './ReaderArkUILineMetric';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
@@ -223,8 +223,9 @@ export class ReaderReadingMeasurementNative {
 
   private measureParagraph(paragraph: MeasurementParagraph): void {
     if (paragraph.nativeMeasured) return;
-    this.nodes.measure(this.surface.context(), this.paragraphText(paragraph), paragraph.controller,
-      this.bodyStyle(paragraph.isParagraphStart));
+    const text = this.paragraphText(paragraph);
+    this.nodes.measure(this.surface.context(), text, paragraph.controller,
+      this.bodyStyle(paragraph.isParagraphStart, text));
     // A transferred node is still a measured paragraph.
     paragraph.nativeMeasured = true;
   }
@@ -259,7 +260,7 @@ export class ReaderReadingMeasurementNative {
     };
   }
 
-  private bodyStyle(paragraphStart?: boolean): ReaderNativeTextStyle {
+  private bodyStyle(paragraphStart?: boolean, paragraphText?: string): ReaderNativeTextStyle {
     const style: ReaderNativeTextStyle = {
       widthVp: this.surface.layout().bodyWidth(), fontFamily: readerAppearanceSnapshotFontFamily(this.surface.appearance()),
       fontSize: this.surface.appearance().fontSize, fontWeight: FontWeight.Regular,
@@ -270,7 +271,8 @@ export class ReaderReadingMeasurementNative {
     };
     if (paragraphStart !== undefined) {
       style.indentVp = paragraphStart ? this.surface.context().px2vp(this.surface.context().fp2px(
-        readerAppearanceParagraphIndent(this.surface.appearance().fontSize, this.surface.appearance().indent))) : 0;
+        readerAppearanceParagraphOpticalIndent(this.surface.appearance().fontSize,
+          this.surface.appearance().indent, paragraphText))) : 0;
     }
     return style;
   }
@@ -296,7 +298,7 @@ export class ReaderReadingMeasurementNative {
         if (nativeRecipe === undefined) {
           nativeRecipe = { key: readerNativeParagraphKey(), text: paragraph.text,
             startScalar: paragraph.chapterStartScalar, firstLine: line.lineIndex, lastLine: line.lineIndex,
-            style: this.bodyStyle(paragraph.isParagraphStart) };
+            style: this.bodyStyle(paragraph.isParagraphStart, this.paragraphText(paragraph)) };
           if (!transferred) {
             this.transferParagraph(paragraph, nativeRecipe.key,
               host.continuous() ? 0 : line.lineIndex,
@@ -345,7 +347,7 @@ export class ReaderReadingMeasurementNative {
       const recipe: ReaderNativeParagraphRecipe = {
         key: readerNativeParagraphKey(), text: paragraph.text, startScalar: paragraph.chapterStartScalar,
         firstLine: selected[0].lineIndex, lastLine: selected[selected.length - 1].lineIndex,
-        style: this.bodyStyle(true),
+        style: this.bodyStyle(true, this.paragraphText(paragraph)),
       };
       const fragments: ReadingSurfacePageFragment[] = [];
       let previousHeight = 0;

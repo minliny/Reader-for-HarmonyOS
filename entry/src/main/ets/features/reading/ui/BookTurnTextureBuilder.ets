@@ -60,6 +60,7 @@ export function BookTurnTextureBuilder(input: BookTurnTextureBuildInput) {
       bottomJustifyGap: input.page.bottomJustifyGap,
       chromeTopStartText: input.page.chromeTopStartText,
       chromeTopEndText: input.page.chromeTopEndText,
+      chromeBatteryPercent: input.page.chromeBatteryPercent,
       chromeBottomStartText: input.page.chromeBottomStartText,
       chromeBottomEndText: input.page.chromeBottomEndText,
       chromeSessionVisible: false,

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReaderPageChromeSnapshot } from '../../entry/src/main/ets/features/reading/presentation/ReaderPageChromeModel.ts';
+import {
+  formatReaderPageBottomProgress,
+  ReaderPageChromeSnapshot,
+  ReaderPageOrdinal,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderPageChromeModel.ts';
 import { readerPageSurfaceIdentity, readerPageTextureIdentity }
   from '../../entry/src/main/ets/features/reading/ui/ReaderPageTurnIdentities.ts';
 import { ReaderSessionMorphMeasurements, ReaderSessionMorphSourceMeasurement }
@@ -16,6 +20,16 @@ test('the native surface identity and texture identity retain their exact format
   const basic = readerPageTextureIdentity('local', 'book', 'paper', false, true, 7, 33, 'version', 'layout', 0, chrome);
   assert.match(basic, /status-visible/);
   assert.match(basic, /\|hidden\|session-overlay$/);
+
+  const withBattery = new ReaderPageChromeSnapshot('Book', '11:45', 'Chapter', '2/5 · 22%', true, 96, 24, 78);
+  assert.match(
+    readerPageTextureIdentity('local', 'book', 'day', true, false, 7, 33, 'version', 'layout', 0, withBattery),
+    /\|bat:78$/,
+  );
+  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1, 5), '22%'), '2/5 · 22%');
+  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1), '22%'), '2 · 22%');
+  assert.equal(formatReaderPageBottomProgress(new ReaderPageOrdinal(1, 5), '—'), '2/5');
+  assert.equal(formatReaderPageBottomProgress(undefined, '22%'), '22%');
 });
 
 test('the capsule source cache qualifies an exact actor against the current layout lazily', () => {

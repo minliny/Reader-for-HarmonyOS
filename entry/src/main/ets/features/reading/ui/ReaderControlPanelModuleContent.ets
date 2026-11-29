@@ -376,10 +376,16 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     timerMinutes: $$.scene.facts().playback.automatic.timerMinutes, timerSeconds: $$.scene.facts().playback.automatic.timerSeconds,
     timerSummaryText: $$.scene.facts().playback.automatic.timerSummary, followHighlight: $$.scene.facts().playback.automatic.followHighlight,
     onBack: (): void => $$.scene.input.requestHome(),
-    onPreviousChapter: (): void => { $$.scene.dispatch({ kind: 'previousChapter' }); },
+    onPreviousChapter: (): void => {
+      $$.scene.dispatch({ kind: 'inputActivity' });
+      $$.scene.dispatch({ kind: 'previousChapter' });
+    },
     onToggleRunning: (): void => { $$.scene.dispatch({ kind: 'autoPageToggle' }); },
     onStop: (): void => { $$.scene.dispatch({ kind: 'autoPageStop' }); },
-    onNextChapter: (): void => { $$.scene.dispatch({ kind: 'nextChapter' }); },
+    onNextChapter: (): void => {
+      $$.scene.dispatch({ kind: 'inputActivity' });
+      $$.scene.dispatch({ kind: 'nextChapter' });
+    },
     onTimerChange: (minutes: number, seconds: number): void => {
       $$.scene.dispatch({ kind: 'autoPageFullTimerChange', minutes, seconds });
     },

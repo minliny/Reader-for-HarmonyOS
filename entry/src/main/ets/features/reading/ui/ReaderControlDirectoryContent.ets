@@ -17,6 +17,13 @@ import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER
 
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
@@ -133,6 +140,12 @@ export struct ReaderControlDirectoryContent {
   private readonly editingScroller: Scroller = new Scroller();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') @Watch('onWindowMetricsChanged') private minimumMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
   onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void =
@@ -878,27 +891,6 @@ export struct ReaderControlDirectoryContent {
     if (localBookId !== undefined) readerDirectorySignalScrollCommand(localBookId);
   }
 
-  private tabGrooveDirX(): number { return this.value(this.tab === 'bookmarks' ? 15 : 16, 9); }
-  private tabGrooveBmX(): number {
-    return this.value(this.tab === 'bookmarks' ? 142 : 143, 169) + (this.availableWidth - this.value(286, 338)) / 2;
-  }
-  private tabGroovePillHeight(): number { return Math.max(0, this.tabHeight() - this.value(13, 8)); }
-  private tabGrooveX(): number { return Math.max(0, this.tabGrooveDirX() - 3); }
-  private tabGrooveY(): number { return this.contentGeometry().tabTop + (this.tabHeight() - this.tabGroovePillHeight()) / 2 - 3; }
-  private tabGrooveWidth(): number { return Math.max(0, this.tabGrooveBmX() + this.tabWidth() - this.tabGrooveDirX() + 6); }
-  private tabGrooveHeight(): number { return this.tabGroovePillHeight() + 6; }
-  private tabThumbShadow(active: boolean): ShadowOptions {
-    if (!active) return { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 };
-    const observed = readerWindowMetrics().densityPixels;
-    const density = Number.isFinite(observed) && observed > 0 ? observed : 1;
-    return {
-      radius: 3.5 * density,
-      color: readerAppColor('app.shadow.cover', this.appThemeScheme),
-      offsetX: 0,
-      offsetY: 1.5 * density,
-    };
-  }
-
   @Builder
   private tabButton(tab: string, title: string, presentation: () => number = (): number => this.layoutPresentation ?? 0) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -912,16 +904,15 @@ export struct ReaderControlDirectoryContent {
             (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark'))).width(15).height(15);
         }
         Text(title).fontFamily(TYPE_READER_DIRECTORY_TAB_COMPACT.fontFamily).fontWeight(TYPE_READER_DIRECTORY_TAB_COMPACT.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_TAB_COMPACT.fontSizeFp).lineHeight(TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_READER_DIRECTORY_TAB_COMPACT.fontSizeFp).lineHeight(`${TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp}fp`).halfLeading(true)
           .minFontScale(1).maxFontScale(this.fontScale())
           .fontColor(this.tab === tab ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
       }.width('100%').height(this.tabHeight() - this.value(13, 8)).justifyContent(FlexAlign.Center)
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
     }.width('100%').height(this.tabHeight() - this.value(13, 8))
-      .borderRadius(8)
-      .backgroundColor(this.tab === tab ? readerAppColor('app.segment.selected', this.appThemeScheme) : Color.Transparent)
-      .border(this.tab === tab ? { width: 0.5, color: readerAppColor('TOK_LINE', this.appThemeScheme) } : { width: 0 })
-      .shadow(this.tabThumbShadow(this.tab === tab))
+      .borderRadius(8).backgroundColor(this.tab === tab ?
+        (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
+          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.width(this.tabWidth()).height(this.tabHeight()).padding(0)
       .borderRadius(8).backgroundColor(Color.Transparent)
@@ -1033,7 +1024,9 @@ export struct ReaderControlDirectoryContent {
         else if (kind === 'load') Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_search_theme_night') : $r('app.media.reader_directory_search')).width(16).height(16);
         else if (this.ascending) Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_sort_ascending_theme_night') : $r('app.media.reader_directory_sort_ascending')).width(16).height(16);
         else Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_sort_descending_theme_night') : $r('app.media.reader_directory_sort_descending')).width(16).height(16);
-      }.width(32).height(32).borderRadius(8).backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
+      }.width(32).height(32).borderRadius(8).backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
+        readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.width(44).height(44).padding(0).margin({ right: 5, bottom: 5 }).borderRadius(8).backgroundColor(Color.Transparent)
       .attributeModifier(new ReaderActionAccessibility(title, this.toolbarInteractive(), false, true,
@@ -1248,33 +1241,6 @@ export struct ReaderControlDirectoryContent {
     Stack({ alignContent: Alignment.TopStart }) {
       Scroll(this.editingScroller) {
         Stack({ alignContent: Alignment.TopStart }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Row()
-          .width('100%').height('100%')
-          .translate({ y: 0.75 })
-          .borderRadius(10)
-          .backgroundColor(readerAppColor(this.appThemeScheme === 'night' ? 'TOK_LINE' : 'TOK_SURFACE_ELEVATED', this.appThemeScheme))
-          .opacity(this.appThemeScheme === 'night' ? 1 : 0.85)
-          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-        Row()
-          .width('100%').height('100%')
-          .clip(true)
-          .borderRadius(10)
-          .backgroundColor(readerAppColor('app.segment.surface', this.appThemeScheme))
-          .linearGradient({
-            direction: GradientDirection.Bottom,
-            colors: [
-              [readerAppColor(this.appThemeScheme === 'night' ? 'app.segment.border' : 'app.chrome.raisedShadowAmbient', this.appThemeScheme), 0.0],
-              [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.36],
-            ],
-          })
-          .border({ width: 0.75, color: readerAppColor('app.segment.border', this.appThemeScheme) })
-          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      }
-        .width(this.tabGrooveWidth()).height(this.tabGrooveHeight())
-        .position({ x: this.tabGrooveX(), y: this.tabGrooveY() })
-        .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-        .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       Stack() { this.tabButton('directory', '章节'); }
         .position({ x: this.value(this.tab === 'bookmarks' ? 15 : 16, 9),
           y: this.contentGeometry().tabTop });
@@ -1331,7 +1297,9 @@ export struct ReaderControlDirectoryContent {
             Text(this.displaySnapshot().currentPosition).fontFamily(TYPE_READER_DIRECTORY_POSITION.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_POSITION.fontSizeFp)
               .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).flexShrink(0).maxLines(1).textAlign(TextAlign.End);
           }.width('100%').height(this.footerHeight() - 1).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
-            .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme));
+            .backgroundColor(this.isFrostedInner() ?
+              readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
+              readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme));
           }.width('100%').height(this.footerHeight())
             .position({ x: 0, y: this.contentGeometry().footerContentY });
         }.width(Math.max(0, this.availableWidth - 2)).height(this.contentGeometry().footerViewportHeight)

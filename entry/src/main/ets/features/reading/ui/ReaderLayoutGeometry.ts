@@ -13,8 +13,7 @@ import {
 import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 import type { ReaderWidePageLayout } from '../application/ReaderSettingsState.ts';
 import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry.ts';
-import { READER_PAGE_CHROME_FOOTER_HEIGHT, READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT,
-  readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
+import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
 import {
   READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
   READER_CONTROL_MOTION_CONTENT_INSET_MAX,
@@ -104,8 +103,8 @@ class ReaderDesignProfile {
     this.contentTop = 72;
     this.contentHorizontal = 32;
     this.topBarTop = 19;
-    this.topBarSideGap = 15;
-    this.topBarMaxWidth = 360;
+    this.topBarSideGap = 13;
+    this.topBarMaxWidth = 560;
     this.dockBottomGap = 19;
     this.dockLeftGap = 13;
     this.dockRightGap = 13;
@@ -419,10 +418,9 @@ export function resolveReaderReadingLayout(
   const safeBottom = hideNavigationBar ? visualBottom : interactiveBottom;
   const footerHeight = Number.isFinite(measuredFooterPaintHeightVp) ?
     Math.max(READER_PAGE_CHROME_FOOTER_HEIGHT, measuredFooterPaintHeightVp) : READER_PAGE_CHROME_FOOTER_HEIGHT;
-  // Pay only the upper extension of the centered capsule target. Reserve it
-  // even while idle so playback never repaginates the current chapter.
-  const footerGap = Math.max(READER_PAGE_CHROME_BODY_BOTTOM_GAP_VP,
-    Math.ceil((READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT - footerHeight) / 2));
+  // Keep a compact footer breathing gap while reserving stable pagination
+  // across idle and active session-capsule states.
+  const footerGap = READER_PAGE_CHROME_BODY_BOTTOM_GAP_VP;
   const contentBottom = readerPageChromeBottomInset(safeBottom, hideNavigationBar) + footerHeight + footerGap;
   const systemFontScale = metrics.systemFontScale > 0 ? metrics.systemFontScale : 1;
   return new ReaderReadingLayoutSnapshot(

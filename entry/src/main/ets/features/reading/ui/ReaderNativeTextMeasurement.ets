@@ -30,7 +30,7 @@ const nativeTextGeometry: WeakMap<typeNode.Text, string> = new WeakMap();
 const nativeTextContent: WeakMap<typeNode.Text, string> = new WeakMap();
 const nativeTextPunctuationOverhang: WeakMap<typeNode.Text, number> = new WeakMap();
 export function readerNativeTextGeometryKey(style: ReaderNativeTextStyle): string {
-  return JSON.stringify([style.widthVp, style.fontFamily, style.fontSize, style.fontWeight,
+  return JSON.stringify(['v4', style.widthVp, style.fontFamily, style.fontSize, style.fontWeight,
     style.lineHeight, style.letterSpacing, style.alignment, style.breakAll,
     style.bookBody === true, style.indentVp ?? 0, style.direction ?? null, style.extraLineSpacingVp ?? 0,
     style.bookBody === true && style.punctuationOverflow === true]);
@@ -61,20 +61,24 @@ export class ReaderNativeTextMeasurement {
       node.initialize(content, { controller });
       node.attribute.width(style.widthVp).fontFamily(style.fontFamily)
         .fontWeight(style.fontWeight).fontSize(style.fontSize).lineHeight(style.lineHeight)
+        .halfLeading(true)
         .letterSpacing(style.letterSpacing).fontColor(style.color).textAlign(style.alignment);
       if (style.bookBody === true) {
         // ArkUI shapes the original text in place. Auto-spacing never inserts
         // characters into the scalar/UTF-16 coordinates used by progress.
         const attribute = node.attribute;
+        attribute.fontFeature('"chws" 1');
         attribute.enableAutoSpacing?.(true);
         attribute.fallbackLineSpacing?.(true);
         attribute.compressLeadingPunctuation?.(true);
+        attribute.optimizeTrailingSpace?.(true);
         if (style.punctuationOverflow === true && deviceInfo.distributionOSApiVersion >= 260000) {
           try {
             if (deviceInfo.apiAvailable('26.0.0') && attribute.punctuationOverflow !== undefined) {
               const emPx = context.fp2px(style.fontSize);
               if (Number.isFinite(emPx) && emPx > 0) {
                 attribute.punctuationOverflow(true);
+                attribute.orphanCharOptimization?.(true);
                 node.commonAttribute.clip(false);
                 nativeTextPunctuationOverhang.set(node, emPx);
               }
