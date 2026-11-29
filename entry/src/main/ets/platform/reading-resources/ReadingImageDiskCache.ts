@@ -625,6 +625,19 @@ export class ReadingImageDiskCache {
     return index;
   }
 
+  hasUnattributedReadingStorageFiles(snapshot: ReadingImageStorageSnapshot): boolean {
+    const roots = [this.rootDirectory(), this.legacyRootDirectory()];
+    for (const file of snapshot.files) {
+      if (file.textOwner !== undefined || file.owners.length > 0) continue;
+      for (const root of roots) {
+        if (!file.path.startsWith(`${root}/`)) continue;
+        const hash = file.path.substring(root.length + 1).split('/')[0];
+        if (/^[0-9a-f]{64}$/.test(hash)) return true;
+      }
+    }
+    return false;
+  }
+
   /** A successful Core image-only cleanup selector is not a disk receipt.
    * Compare actual remaining paths and inodes only after Host unlink settles. */
   async readingStorageCleanupReceipt(before: ReadingImageCleanupInventory): Promise<MangaStorageCleanup> {

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import * as projection from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadProjection.ts';
 
+class ReaderCoreRequestError extends Error {
+  event = { error: { details: {} as Record<string, unknown> } };
+}
+function isReaderCoreTransactionPendingError() { return false; }
+class SharedDownloadIntentPreferences {}
 class SharedDownloadAdmissionError extends Error {}
 class SharedDownloadProjectionRefreshError extends Error {}
 
@@ -12,6 +17,62 @@ const stripped = (relPath: string): string => {
   const raw = readFileSync(new URL(relPath, sourceRoot), 'utf8');
   return stripTypeScriptTypes(raw.replace(/^import[^;]*;\s*/gm, '')).replace(/^export /gm, '');
 };
+
+const { SharedDownloadStorageGateway } = new Function(
+  'ReaderCoreRequestError',
+  'isReaderCoreTransactionPendingError',
+  'SharedDownloadIntentPreferences',
+  stripped('features/downloads/application/SharedDownloadStorageGateway.ts') + '; return { SharedDownloadStorageGateway };',
+)(ReaderCoreRequestError, isReaderCoreTransactionPendingError, SharedDownloadIntentPreferences) as {
+  SharedDownloadStorageGateway: new (
+    runtime: Record<string, unknown>,
+    disk: Record<string, unknown>,
+    persistence: Record<string, unknown>,
+  ) => {
+    summary(current?: () => boolean): Promise<projection.DownloadStorageSummary>;
+    bookImageBytes(sourceId: string, bookId: string): number | undefined;
+  };
+};
+
+async function loadReadingImageDiskCacheClass() {
+  const harmonyPorts = new Map<string, string>([
+    ['@ohos.app.ability.common', 'export default {};'],
+    ['@ohos.file.fs', 'export default {};'],
+    ['@ohos.file.statvfs', 'export default {};'],
+    ['@ohos.security.cryptoFramework', `
+      import { createHash } from 'node:crypto';
+      export default { createMd: () => {
+        const hash = createHash('sha256');
+        return { update: ({ data }) => hash.update(data), digest: () => ({ data: hash.digest() }) };
+      } };
+    `],
+    ['@ohos.util', `
+      export default { LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } put(key, value) { this.set(key, value); } },
+        TextEncoder: class { encodeInto(text) { return new TextEncoder().encode(text); } },
+        TextDecoder: { create: (encoding, options) => {
+          const decoder = new TextDecoder(encoding, options);
+          return { decodeToString: bytes => decoder.decode(bytes) };
+        } } };
+    `],
+  ]);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const port = harmonyPorts.get(specifier);
+      return port === undefined ? nextResolve(specifier, context) :
+        { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
+    },
+  });
+  try {
+    const mod = await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
+    return mod.ReadingImageDiskCache as new (context: { filesDir: string }) => {
+      rootDirectory(): string;
+      legacyRootDirectory(): string;
+      hasUnattributedReadingStorageFiles(snapshot: Record<string, unknown>): boolean;
+    };
+  } finally {
+    hooks.deregister();
+  }
+}
 
 const { MangaSessionGateway } = new Function(
   stripped('features/manga/application/MangaSessionGateway.ts') + '; return { MangaSessionGateway };',
@@ -246,4 +307,114 @@ test('reload exceeding initial batch publishes first 12 ready books before tail 
   assert.equal(final.loading, false);
   assert.ok(final.books.every(book => book.projectionStatus === 'ready'));
   host.retire();
+});
+
+test('online novel without cached images keeps text cachedBytes when attributed-only, and becomes undefined when unattributed files exist', async () => {
+  const shelfBooks = [
+    { sourceId: 'src-a', bookId: 'novel-clean', contentKind: 'text', title: '纯净小说', author: '甲', addedAt: 1 },
+    { sourceId: 'src-a', bookId: 'novel-unknown', contentKind: 'text', title: '未归属小说', author: '乙', addedAt: 2 },
+  ];
+  const Host = loadHostClass(shelfBooks);
+  const imageBytesByBook = new Map<string, number | undefined>([
+    [JSON.stringify(['src-a', 'novel-clean']), 0],
+    [JSON.stringify(['src-a', 'novel-unknown']), undefined],
+  ]);
+
+  const owner = {
+    supportsCoreCapability: () => true,
+    captureReadingContentValidity: () => () => true,
+    bookAcquisitions: () => ({ downloadStatusRevision: () => 1, subscribeDownloadStatus: () => () => {} }),
+    getDownloadStorageGateway: () => ({
+      bookImageBytes: (sourceId: string, bookId: string) => imageBytesByBook.get(JSON.stringify([sourceId, bookId])),
+    }),
+    async mangaStorageSummary() {
+      return { totalBytes: 512, retainedBytes: 512, automaticBytes: 0, cleanableBytes: 0 };
+    },
+    async requestBook(_method: string, params: Record<string, unknown>) {
+      return {
+        data: {
+          sourceId: 'src-a',
+          bookId: String(params['bookId']),
+          tocAvailable: true,
+          chapters: [
+            { chapterIndex: 0, title: '第一章', url: 'ch:0', navigable: true, state: 'cached', cachedBytes: 512 },
+          ],
+        },
+      };
+    },
+  };
+
+  const snapshots: Array<{ books: projection.DownloadBookView[]; loading: boolean }> = [];
+  const host = new Host(owner, snapshot => snapshots.push({ books: snapshot.books, loading: snapshot.loading }));
+  await host.reload(() => true);
+
+  const final = snapshots.at(-1)!;
+  assert.equal(final.loading, false);
+  const cleanNovel = final.books.find(book => book.bookId === 'novel-clean')!;
+  const unknownNovel = final.books.find(book => book.bookId === 'novel-unknown')!;
+  assert.equal(cleanNovel.bytes, 512, 'clean novel should retain正文 cachedBytes when image bytes are 0');
+  assert.equal(unknownNovel.bytes, undefined, 'novel should become undefined when unattributed image bytes exist');
+  host.retire();
+});
+
+test('SharedDownloadStorageGateway.bookImageBytes and ReadingImageDiskCache.hasUnattributedReadingStorageFiles distinguish attributed-only vs unattributed disks', async () => {
+  const ReadingImageDiskCache = await loadReadingImageDiskCacheClass();
+  const cache = new ReadingImageDiskCache({ filesDir: '/tmp/reader-download-storage-test' });
+  const hashDir = 'a'.repeat(64);
+  const attributedFile = {
+    path: `${cache.rootDirectory()}/${hashDir}/img1.jpg`,
+    bytes: 256,
+    owners: [{ sourceId: 'src-a', bookId: 'manga-1', chapterIndex: 0 }],
+    textOwner: undefined,
+  };
+  const unattributedFile = {
+    path: `${cache.rootDirectory()}/${hashDir}/orphan.jpg`,
+    bytes: 128,
+    owners: [],
+    textOwner: undefined,
+  };
+  assert.equal(cache.hasUnattributedReadingStorageFiles({ files: [attributedFile], hostImageChapters: [], protectedChapters: [] }), false);
+  assert.equal(cache.hasUnattributedReadingStorageFiles({ files: [attributedFile, unattributedFile], hostImageChapters: [], protectedChapters: [] }), true);
+
+  let currentFiles = [attributedFile];
+  const makeSnapshot = () => ({
+    files: currentFiles,
+    hostImageChapters: [],
+    protectedChapters: [],
+  });
+  const gateway = new SharedDownloadStorageGateway(
+    {
+      readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
+      request: async () => ({
+        data: {
+          totalBytes: 0,
+          retainedBytes: 0,
+          automaticBytes: 0,
+          cleanableBytes: 0,
+          hasMore: false,
+          protectedChapters: [],
+          removedChapters: [],
+        },
+      }),
+    },
+    {
+      captureReadingStorageInventory: async () => makeSnapshot(),
+      isReadingStorageInventoryCurrent: () => true,
+      readingStorageSummary: async () => ({ totalBytes: 256, retainedBytes: 256, automaticBytes: 0, cleanableBytes: 0 }),
+      readingStorageBookIndex: async () => new Map([[JSON.stringify(['src-a', 'manga-1']), 256]]),
+      hasUnattributedReadingStorageFiles: (snap: Record<string, unknown>) => cache.hasUnattributedReadingStorageFiles(snap),
+    },
+    {
+      loadLegacyProtection: async () => [],
+      saveLegacyProtection: async () => {},
+    },
+  );
+
+  await gateway.summary(() => true);
+  assert.equal(gateway.bookImageBytes('src-a', 'manga-1'), 256);
+  assert.equal(gateway.bookImageBytes('src-a', 'novel-1'), 0);
+
+  currentFiles = [attributedFile, unattributedFile];
+  await gateway.summary(() => true);
+  assert.equal(gateway.bookImageBytes('src-a', 'novel-1'), undefined);
 });
