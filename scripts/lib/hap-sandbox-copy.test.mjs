@@ -26,6 +26,7 @@ function fixture(t) {
   put(source, asset, 'original payload');
   put(source, profile, '{"source": true}');
   put(source, join(otherAbi, 'libreader_core_napi.so'), 'unused ABI');
+  put(source, 'foundation-contracts/build/generated.txt', 'generated output');
   return { source, destination, cache, put };
 }
 
@@ -40,6 +41,7 @@ test('warm sandbox verification matches a full snapshot and retains deletions an
   assert.deepEqual(warm, sourceSnapshot(destination));
   assert.equal(existsSync(join(destination, 'entry/src/obsolete.txt')), false);
   assert.equal(existsSync(join(destination, otherAbi)), false);
+  assert.equal(existsSync(join(destination, 'foundation-contracts/build')), false);
   assert.equal(readFileSync(join(destination, 'entry/build/generated.txt'), 'utf8'), 'excluded output');
   assert.equal(readFileSync(join(destination, profile), 'utf8'), '{"effective": true}');
 });
@@ -181,6 +183,7 @@ test('copySourceSandbox omits docs, tests, and CI metadata directories outside B
   const snapshot = copySourceSandbox(source, destination, cache, { incremental: false });
   assert.deepEqual(snapshot, sourceSnapshot(destination));
   assert.equal(existsSync(join(destination, 'entry/src/main/cpp/tests/unit.cpp')), true);
+  assert.equal(existsSync(join(destination, 'foundation-contracts/build')), false);
   for (const omitted of ['docs', 'tests', '.github', '.pytest_cache', '.worktrees', 'evidence']) {
     assert.equal(existsSync(join(destination, omitted)), false, `${omitted} should not be copied into Hvigor sandbox`);
   }

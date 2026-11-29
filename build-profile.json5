@@ -22,6 +22,10 @@
   },
   "modules": [
     {
+      "name": "foundation-contracts",
+      "srcPath": "./foundation-contracts"
+    },
+    {
       "name": "entry",
       "srcPath": "./entry",
       "targets": [
