@@ -1,11 +1,13 @@
 import curves from '@ohos.curves';
+import type { UIContext } from '@ohos.arkui.UIContext';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
-import { readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
-import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { triggerReaderHaptic, triggerReaderTouchHaptic } from '../../../ui/controls/ReaderTouchHaptic';
+import {
+  readerPressOpacity, readerPressPointer, readerPressScale, readerPressSurface,
+} from '../../../ui/foundation/ReaderPressMotion';
+import { triggerReaderTouchHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL,
@@ -16,28 +18,25 @@ import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderControlHomeFormProfile, ReaderControlMeasuredProfile } from './ReaderControlMinimumMeasurement';
 import {
-  READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
-  READER_CONTROL_BRIGHTNESS_CONTROL_GAP, READER_CONTROL_BRIGHTNESS_ICON_SIZE, READER_CONTROL_BRIGHTNESS_ICON_TOP,
+  READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT, READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH,
+  READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE, READER_CONTROL_BRIGHTNESS_CONTROL_GAP,
+  READER_CONTROL_BRIGHTNESS_ICON_SIZE, READER_CONTROL_BRIGHTNESS_ICON_TOP,
   READER_CONTROL_BRIGHTNESS_MAX, READER_CONTROL_BRIGHTNESS_MIN, READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_BRIGHTNESS_STEP, READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH,
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, READER_CONTROL_HOME_QUICK_ACTION_HEIGHT,
   READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT,
-  READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, readerControlBrightnessTrackHeight,
+  READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, readerControlBrightnessAutoMarginTop,
+  readerControlBrightnessMinRailHeight, readerControlBrightnessTrackHeight,
 } from './ReaderControlGeometry';
 import {
-  detectBrightnessBoundaryEdge, lerpReaderArgbColor, READER_BRIGHTNESS_SUN_RAY_ANGLES,
-  type ReaderBrightnessBoundaryEdge, type ReaderBrightnessSunVisual, readerBrightnessTrackWidth,
-  sampleBrightnessOverscroll, sampleBrightnessSunVisual,
+  detectBrightnessAutoTransition, detectBrightnessBoundaryEdge, lerpReaderArgbColor,
+  READER_BRIGHTNESS_AUTO_RING_START_OPACITY, READER_BRIGHTNESS_SUN_RAY_ANGLES,
+  type ReaderBrightnessAutoTransition, type ReaderBrightnessBoundaryEdge, type ReaderBrightnessSunVisual,
+  readerBrightnessAutoImpulsePeak, readerBrightnessAutoRingTargetDiameter, readerBrightnessAutoScale,
+  readerBrightnessTrackWidth, sampleBrightnessOverscroll, sampleBrightnessSunVisual,
 } from './ReaderBrightnessRailMotion';
-import { readableReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
 import {
-  commitReaderControlPendingProgress, createReaderControlPendingProgressState,
-  createReaderControlProgressHapticState, createReaderControlProgressSliderState,
-  effectiveReaderControlProgressPercent, reconcileReaderControlPendingProgress,
-  reduceReaderControlProgressHaptic, reduceReaderControlProgressSlider,
-  resolveReaderControlProgressChapterPreview,
-  type ReaderControlPendingProgressState, type ReaderControlProgressChapterLookup,
-  type ReaderControlProgressChapterPreview, type ReaderControlProgressHapticState,
+  createReaderControlProgressSliderState, reduceReaderControlProgressSlider,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
 } from '../presentation/ReaderControlSelectionRouting';
 
@@ -78,6 +77,7 @@ interface ReaderQuickHomeInput {
 }
 
 interface ReaderQuickHomeEffects {
+  readonly uiContext: () => UIContext;
   readonly buildBrightnessActions: () => void;
   readonly observePress: (event: TouchEvent, action: string, enabled: boolean) => void;
   readonly captureAction: () => (() => boolean);
@@ -98,9 +98,6 @@ export interface ReaderControlQuickHomeEnvironment {
 @Observed
 export class ReaderControlQuickHomePaint {
   @Track progressPreviewPercent: number = -1;
-  @Track progressCommittedPercent: number = -1;
-  @Track progressPreviewChapterTitle: string = '';
-  @Track progressPreviewReadablePosition: number = -1;
   @Track progressInputRevision: number = 0;
   @Track brightnessPreviewPercent: number = -1;
   @Track brightnessActive: boolean = false;
@@ -108,6 +105,10 @@ export class ReaderControlQuickHomePaint {
   @Track brightnessOverscrollScaleX: number = 1;
   @Track brightnessOverscrollScaleY: number = 1;
   @Track brightnessOverscrollShiftY: number = 0;
+  @Track brightnessAutoPressed: boolean = false;
+  @Track brightnessAutoImpulseScale: number = 1;
+  @Track brightnessAutoRingSize: number = READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE;
+  @Track brightnessAutoRingOpacity: number = 0;
 }
 
 /** The rail and slider share the Home ticket. Holds keep dock placement
@@ -124,6 +125,12 @@ export class ReaderControlQuickHomeOwner {
   private brightnessDragCurrent: (() => boolean) | undefined = undefined;
   private brightnessLastEmittedPercent: number = -1;
   private brightnessLastBoundaryEdge: ReaderBrightnessBoundaryEdge = 'none';
+  private brightnessAutoPointer: number = -1;
+  private brightnessAutoLastAutomatic: boolean | undefined = undefined;
+  private brightnessAutoExpectTransition: boolean = false;
+  private brightnessAutoUnlockHapticSent: boolean = false;
+  private brightnessAutoImpulseGeneration: number = 0;
+  private brightnessAutoRingGeneration: number = 0;
   private cachedSunPercent: number = Number.NaN;
   private cachedSunReducedMotion: boolean = false;
   private cachedSunVisual: ReaderBrightnessSunVisual | undefined = undefined;
@@ -131,9 +138,6 @@ export class ReaderControlQuickHomeOwner {
   private cachedSunColorScheme: string = '';
   private cachedSunColor: string = '';
   private progressSliderState: ReaderControlProgressSliderState = createReaderControlProgressSliderState();
-  private progressHapticState: ReaderControlProgressHapticState = createReaderControlProgressHapticState();
-  private pendingProgressState: ReaderControlPendingProgressState = createReaderControlPendingProgressState();
-  private progressCommittedFallbackTimer: number = -1;
 
   constructor(host: ReaderControlQuickHomeEnvironment) { this.host = host; }
 
@@ -177,6 +181,20 @@ export class ReaderControlQuickHomeOwner {
     this.brightnessLastBoundaryEdge = 'none';
   }
 
+  private resetBrightnessAutoMotion(): void {
+    const paint = this.host.paint();
+    this.brightnessAutoPointer = -1;
+    this.brightnessAutoExpectTransition = false;
+    this.brightnessAutoUnlockHapticSent = false;
+    this.brightnessAutoImpulseGeneration += 1;
+    this.brightnessAutoRingGeneration += 1;
+    paint.brightnessAutoPressed = false;
+    paint.brightnessAutoImpulseScale = 1;
+    paint.brightnessAutoRingOpacity = 0;
+    paint.brightnessAutoRingSize = this.brightnessAutoVisualSize();
+    this.brightnessAutoLastAutomatic = this.host.reading.brightness().automatic;
+  }
+
   observeBrightnessTrackTouch(event: TouchEvent): void {
     if (event.type === TouchType.Down) {
       if (this.brightnessInputEnabled()) this.host.paint().brightnessActive = true;
@@ -188,8 +206,29 @@ export class ReaderControlQuickHomeOwner {
     }
   }
 
+  observeBrightnessAutoTouch(event: TouchEvent): void {
+    this.brightnessAutoPointer = readerPressPointer(event, this.brightnessAutoPointer, this.brightnessInputEnabled());
+    const nextPressed = this.brightnessAutoPointer >= 0;
+    const paint = this.host.paint();
+    if (nextPressed === paint.brightnessAutoPressed) return;
+    if (this.host.geometry.reducedMotion() || !this.host.input.mounted()) {
+      paint.brightnessAutoPressed = nextPressed;
+      return;
+    }
+    try {
+      this.host.effects.uiContext().animateTo({ curve: curves.responsiveSpringMotion() }, (): void => {
+        paint.brightnessAutoPressed = nextPressed;
+      });
+    } catch (_) {
+      paint.brightnessAutoPressed = nextPressed;
+    }
+  }
+
   toggleAutomaticBrightness(): void {
     if (!this.brightnessInputEnabled()) return;
+    this.brightnessAutoLastAutomatic = this.host.reading.brightness().automatic;
+    this.brightnessAutoExpectTransition = true;
+    triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
     this.brightnessDragging = false;
     this.brightnessDragCurrent = undefined;
     this.resetBrightnessMotion();
@@ -230,96 +269,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   effectiveProgressPercent(): number {
-    return effectiveReaderControlProgressPercent(
-      this.host.paint().progressPreviewPercent,
-      this.host.paint().progressCommittedPercent,
-      this.host.reading.document().progressPercent,
-      READER_CONTROL_PROGRESS_MIN,
-      READER_CONTROL_PROGRESS_MAX,
-    );
-  }
-
-  effectiveChapterTitle(fallbackTitle: string): string {
-    const paint = this.host.paint();
-    return paint.progressPreviewReadablePosition >= 0 && paint.progressPreviewChapterTitle.length > 0
-      ? paint.progressPreviewChapterTitle
-      : fallbackTitle;
-  }
-
-  effectiveReadableChapterPosition(fallbackPosition: number): number {
-    const pos = this.host.paint().progressPreviewReadablePosition;
-    return pos >= 0 ? pos : fallbackPosition;
-  }
-
-  private clearPreviewChapter(): void {
-    const paint = this.host.paint();
-    paint.progressPreviewChapterTitle = '';
-    paint.progressPreviewReadablePosition = -1;
-  }
-
-  private resolveChapterPreview(percent: number): ReaderControlProgressChapterPreview | undefined {
-    const doc = this.host.reading.document();
-    if (!doc.catalog.complete) return undefined;
-    const pub = doc.catalog.publication;
-    const rev = doc.catalog.revision;
-    const readableToc = pub !== undefined
-      ? pub.readableEntriesAt(rev)
-      : readableReaderDirectoryEntries(doc.catalog.defaultEntries);
-    const lookup = pub === undefined ? undefined :
-      (chapterIndex: number): ReaderControlProgressChapterLookup | undefined => {
-        const entry = pub.entryAt(rev, chapterIndex);
-        const readablePosition = pub.readableRankAt(rev, chapterIndex);
-        return entry !== undefined && readablePosition !== undefined ? { entry, readablePosition } : undefined;
-      };
-    return resolveReaderControlProgressChapterPreview(
-      percent,
-      doc.catalog.complete,
-      readableToc,
-      doc.catalog.contentMetrics,
-      lookup,
-    );
-  }
-
-  private applyChapterPreview(percent: number): void {
-    const preview = this.resolveChapterPreview(percent);
-    if (preview === undefined) {
-      this.clearPreviewChapter();
-      return;
-    }
-    const paint = this.host.paint();
-    paint.progressPreviewChapterTitle = preview.chapterTitle;
-    paint.progressPreviewReadablePosition = preview.readableChapterPosition;
-  }
-
-  clearCommittedProgress(): void {
-    if (this.progressCommittedFallbackTimer >= 0) {
-      clearTimeout(this.progressCommittedFallbackTimer);
-      this.progressCommittedFallbackTimer = -1;
-    }
-    this.pendingProgressState = createReaderControlPendingProgressState();
-    this.host.paint().progressCommittedPercent = -1;
-    if (this.host.paint().progressPreviewPercent < 0) {
-      this.clearPreviewChapter();
-    }
-  }
-
-  onProgressDocumentChanged(): void {
-    if (this.pendingProgressState.committedPercent < 0) return;
-    const next = reconcileReaderControlPendingProgress(
-      this.pendingProgressState,
-      this.host.reading.document().chapterSelectionPending,
-    );
-    this.pendingProgressState = next;
-    if ((next.observedPending || next.committedPercent < 0) && this.progressCommittedFallbackTimer >= 0) {
-      clearTimeout(this.progressCommittedFallbackTimer);
-      this.progressCommittedFallbackTimer = -1;
-    }
-    if (this.host.paint().progressCommittedPercent !== next.committedPercent) {
-      this.host.paint().progressCommittedPercent = next.committedPercent;
-    }
-    if (next.committedPercent < 0 && this.host.paint().progressPreviewPercent < 0) {
-      this.clearPreviewChapter();
-    }
+    return this.host.paint().progressPreviewPercent >= 0 ? this.host.paint().progressPreviewPercent : this.clampPercent(this.host.reading.document().progressPercent);
   }
 
   progressInputEnabled(forAppearance: boolean = false): boolean {
@@ -329,14 +279,10 @@ export class ReaderControlQuickHomeOwner {
   }
 
   invalidateProgressInput(): void {
-    const wasPreviewing = this.host.paint().progressPreviewPercent >= 0;
     this.host.paint().progressInputRevision += 1;
     this.progressSliderState = createReaderControlProgressSliderState();
-    this.progressHapticState = createReaderControlProgressHapticState();
-    this.host.paint().progressPreviewPercent = -1;
-    this.clearCommittedProgress();
-    this.clearPreviewChapter();
-    if (wasPreviewing) {
+    if (this.host.paint().progressPreviewPercent >= 0) {
+      this.host.paint().progressPreviewPercent = -1;
       this.host.effects.placementChanged();
     }
   }
@@ -357,8 +303,12 @@ export class ReaderControlQuickHomeOwner {
     this.lastScopeTicket = ticket;
     this.lastScopeEnabled = enabled;
     this.invalidateProgressInput();
+    if (this.brightnessAutoLastAutomatic === undefined) {
+      this.brightnessAutoLastAutomatic = this.host.reading.brightness().automatic;
+    }
     if (!this.brightnessDragging && !this.brightnessInputEnabled()) {
       this.resetBrightnessMotion();
+      this.resetBrightnessAutoMotion();
     }
   }
 
@@ -373,46 +323,45 @@ export class ReaderControlQuickHomeOwner {
   progressChangeHandler(presentedRevision: number): (value: number, mode: SliderChangeMode) => void {
     return (value: number, mode: SliderChangeMode): void => {
       if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled()) return;
-      const sliderMode = this.sliderMode(mode);
-      const step = reduceReaderControlProgressSlider(this.progressSliderState, value, sliderMode,
+      const step = reduceReaderControlProgressSlider(this.progressSliderState, value, this.sliderMode(mode),
         READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX);
-      const hapticStep = reduceReaderControlProgressHaptic(this.progressHapticState, value, sliderMode,
-        READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX, readerMotionNowMs());
-      this.progressHapticState = hapticStep.state;
-      if (hapticStep.effect !== 'none') triggerReaderHaptic(hapticStep.effect, this.host.geometry.reducedMotion());
       this.progressSliderState = step.state;
       this.host.paint().progressPreviewPercent = step.state.previewPercent;
-      if (step.state.previewPercent >= 0 && this.pendingProgressState.committedPercent >= 0) {
-        this.clearCommittedProgress();
-      }
-      if (step.state.previewPercent >= 0 && hapticStep.effect !== 'none') {
-        this.applyChapterPreview(step.state.previewPercent);
-      }
       if (step.inputActivity) this.host.effects.intent({ kind: 'inputActivity' });
-      if (step.commitPercent !== undefined) {
-        this.pendingProgressState = commitReaderControlPendingProgress(step.commitPercent);
-        this.host.paint().progressCommittedPercent = step.commitPercent;
-        this.applyChapterPreview(step.commitPercent);
-        this.host.effects.intent({ kind: 'progressChange', percent: step.commitPercent });
-        if (this.progressCommittedFallbackTimer >= 0) clearTimeout(this.progressCommittedFallbackTimer);
-        this.progressCommittedFallbackTimer = setTimeout((): void => {
-          this.progressCommittedFallbackTimer = -1;
-          if (this.pendingProgressState.committedPercent >= 0 && !this.pendingProgressState.observedPending &&
-            !this.host.reading.document().chapterSelectionPending && this.host.reading.document().catalog.complete) {
-            this.clearCommittedProgress();
-          }
-        }, 300);
-      }
+      if (step.commitPercent !== undefined) this.host.effects.intent({ kind: 'progressChange', percent: step.commitPercent });
       this.host.effects.placementChanged();
     };
   }
 
+  brightnessAutoVisualWidth(): number {
+    return Math.max(
+      READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+      this.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+    );
+  }
+
+  brightnessAutoVisualHeight(): number {
+    return Math.max(
+      READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+      this.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+    );
+  }
+
+  brightnessAutoVisualSize(): number {
+    return Math.min(this.brightnessAutoVisualWidth(), this.brightnessAutoVisualHeight());
+  }
+
+  brightnessAutoHitHeight(): number {
+    return Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT, this.brightnessAutoVisualHeight());
+  }
+
+  brightnessAutoMarginTop(): number {
+    return readerControlBrightnessAutoMarginTop(this.brightnessAutoVisualHeight(), this.brightnessAutoHitHeight());
+  }
+
   brightnessContentHeight(): number {
-    const automatic = Math.max(44, this.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE);
-    const minimum = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH + READER_CONTROL_BRIGHTNESS_ICON_SIZE / 2 +
-      READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 + 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP + 44 +
-      (automatic - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
-    return Math.max(this.host.geometry.frame().brightness.height, minimum);
+    return Math.max(this.host.geometry.frame().brightness.height,
+      readerControlBrightnessMinRailHeight(this.brightnessAutoVisualHeight()));
   }
 
   brightnessRequiresChildClip(): boolean {
@@ -438,8 +387,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   brightnessTrackHeight(): number {
-    return readerControlBrightnessTrackHeight(this.brightnessContentHeight(),
-      Math.max(44, this.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE));
+    return readerControlBrightnessTrackHeight(this.brightnessContentHeight(), this.brightnessAutoVisualHeight());
   }
 
   private clampBrightness(value: number): number {
@@ -476,6 +424,7 @@ export class ReaderControlQuickHomeOwner {
     paint.brightnessOverscrollScaleY = 1;
     paint.brightnessOverscrollShiftY = 0;
     this.brightnessDragging = true;
+    this.brightnessAutoUnlockHapticSent = false;
     this.brightnessLastEmittedPercent = this.brightnessDragStartPercent;
     this.brightnessLastBoundaryEdge = detectBrightnessBoundaryEdge(this.brightnessDragStartPercent);
     this.host.effects.placementChanged();
@@ -502,13 +451,22 @@ export class ReaderControlQuickHomeOwner {
     paint.brightnessOverscrollScaleY = overscroll.scaleY;
     paint.brightnessOverscrollShiftY = overscroll.translateY;
     const edge = detectBrightnessBoundaryEdge(clamped);
-    if (edge !== 'none' && edge !== this.brightnessLastBoundaryEdge) {
+    const firedBoundaryHaptic = edge !== 'none' && edge !== this.brightnessLastBoundaryEdge;
+    if (firedBoundaryHaptic) {
       triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
     }
     this.brightnessLastBoundaryEdge = edge;
     // The window writer owns coalescing. Emit every changed sample, including
     // the final MOVE before a held pause; no UP-dependent trailing throttle.
     if (paint.brightnessPreviewPercent !== this.brightnessLastEmittedPercent) {
+      if (this.host.reading.brightness().automatic) {
+        this.brightnessAutoLastAutomatic = true;
+        this.brightnessAutoExpectTransition = true;
+        if (!this.brightnessAutoUnlockHapticSent) {
+          this.brightnessAutoUnlockHapticSent = true;
+          if (!firedBoundaryHaptic) triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
+        }
+      }
       this.brightnessLastEmittedPercent = paint.brightnessPreviewPercent;
       this.host.effects.intent({ kind: 'brightnessChange', percent: paint.brightnessPreviewPercent });
     }
@@ -533,6 +491,75 @@ export class ReaderControlQuickHomeOwner {
 
   onBrightnessConfirmed(): void {
     if (!this.brightnessDragging) this.host.paint().brightnessPreviewPercent = -1;
+    const currentAutomatic = this.host.reading.brightness().automatic;
+    const transition = detectBrightnessAutoTransition(this.brightnessAutoLastAutomatic, currentAutomatic);
+    this.brightnessAutoLastAutomatic = currentAutomatic;
+    if (transition !== 'none') {
+      const expected = this.brightnessAutoExpectTransition;
+      this.brightnessAutoExpectTransition = false;
+      if (expected) this.playBrightnessAutoTransitionFeedback(transition);
+    }
+  }
+
+  private playBrightnessAutoTransitionFeedback(transition: ReaderBrightnessAutoTransition): void {
+    if (this.host.geometry.reducedMotion() || !this.host.input.mounted()) return;
+    const paint = this.host.paint();
+    const peak = readerBrightnessAutoImpulsePeak(transition, false);
+    const generation = ++this.brightnessAutoImpulseGeneration;
+    let context: UIContext;
+    try {
+      context = this.host.effects.uiContext();
+      context.animateTo({
+        duration: 120,
+        curve: Curve.EaseOut,
+        onFinish: (): void => {
+          if (!this.host.input.mounted() || generation !== this.brightnessAutoImpulseGeneration) return;
+          try {
+            context.animateTo({ curve: curves.springMotion(0.32, 0.78) }, (): void => {
+              paint.brightnessAutoImpulseScale = 1;
+            });
+          } catch (_) {
+            paint.brightnessAutoImpulseScale = 1;
+          }
+        },
+      }, (): void => {
+        paint.brightnessAutoImpulseScale = peak;
+      });
+    } catch (_) {
+      paint.brightnessAutoImpulseScale = 1;
+      return;
+    }
+
+    if (transition !== 'enabled') return;
+    const visualSize = this.brightnessAutoVisualSize();
+    const targetDiameter = readerBrightnessAutoRingTargetDiameter(visualSize);
+    if (targetDiameter <= visualSize) return;
+    const ringGeneration = ++this.brightnessAutoRingGeneration;
+    paint.brightnessAutoRingSize = visualSize;
+    paint.brightnessAutoRingOpacity = READER_BRIGHTNESS_AUTO_RING_START_OPACITY;
+    try {
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.host.input.mounted() || ringGeneration !== this.brightnessAutoRingGeneration) return;
+        try {
+          context.animateTo({
+            duration: 400,
+            curve: Curve.FastOutSlowIn,
+            onFinish: (): void => {
+              if (ringGeneration === this.brightnessAutoRingGeneration) {
+                paint.brightnessAutoRingOpacity = 0;
+              }
+            },
+          }, (): void => {
+            paint.brightnessAutoRingSize = targetDiameter;
+            paint.brightnessAutoRingOpacity = 0;
+          });
+        } catch (_) {
+          paint.brightnessAutoRingOpacity = 0;
+        }
+      }));
+    } catch (_) {
+      paint.brightnessAutoRingOpacity = 0;
+    }
   }
 
   cancelBrightnessDrag(): void {
@@ -540,9 +567,13 @@ export class ReaderControlQuickHomeOwner {
     const current = this.brightnessDragCurrent?.() ?? true;
     this.brightnessDragging = false;
     this.brightnessDragCurrent = undefined;
+    this.brightnessAutoUnlockHapticSent = false;
     this.resetBrightnessMotion();
     if (current) this.host.effects.intent({ kind: 'brightnessCancel' });
-    else this.host.paint().brightnessPreviewPercent = -1;
+    else {
+      this.brightnessAutoExpectTransition = false;
+      this.host.paint().brightnessPreviewPercent = -1;
+    }
     // Keep the current preview until the writer settles any already-issued
     // native call. onBrightnessConfirmed then projects that successful ACK.
     this.brightnessLastEmittedPercent = -1;
@@ -564,10 +595,59 @@ export class ReaderControlQuickHomeOwner {
     const value = READER_CONTROL_BRIGHTNESS_MIN +
       (1 - clampedY / trackHeight) * range;
     const next = this.roundBrightness(value);
-    if (detectBrightnessBoundaryEdge(next) !== 'none' && next !== this.effectiveBrightnessPercent()) {
+    const exitingAuto = this.host.reading.brightness().automatic;
+    const hitBoundary = detectBrightnessBoundaryEdge(next) !== 'none' && next !== this.effectiveBrightnessPercent();
+    if (exitingAuto) {
+      this.brightnessAutoLastAutomatic = true;
+      this.brightnessAutoExpectTransition = true;
+    }
+    if (hitBoundary || exitingAuto) {
       triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
     }
     this.host.effects.intent({ kind: 'brightnessChange', percent: next });
+  }
+
+  brightnessAutoScale(): number {
+    return readerBrightnessAutoScale(
+      this.host.paint().brightnessAutoPressed && this.brightnessInputEnabled(),
+      this.host.paint().brightnessAutoImpulseScale,
+      this.host.geometry.reducedMotion(),
+    );
+  }
+
+  brightnessAutoColorAnimation(): AnimateParam {
+    return this.host.geometry.reducedMotion() ? { duration: 0 } : { duration: 180, curve: Curve.EaseOut };
+  }
+
+  brightnessAutoInkColor(): string {
+    return readerAppColor(
+      this.host.reading.brightness().automatic ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK',
+      this.host.geometry.scheme(),
+    );
+  }
+
+  brightnessAutoSurfaceColor(): ResourceColor {
+    const scheme = this.host.geometry.scheme();
+    const base = this.host.reading.brightness().automatic
+      ? readerAppColor('TOK_READ_PRIMARY', scheme)
+      : readerAppColor('TOK_READ_ELEVATED', scheme);
+    return readerPressSurface(
+      base,
+      scheme,
+      this.host.paint().brightnessAutoPressed && this.brightnessInputEnabled(),
+      this.host.geometry.reducedMotion(),
+    );
+  }
+
+  brightnessAutoBorder(): BorderOptions {
+    const scheme = this.host.geometry.scheme();
+    return {
+      width: TOK_BORDER_W,
+      color: readerAppColor(
+        this.host.reading.brightness().automatic ? 'TOK_READ_PRIMARY' : 'TOK_LINE_STRONG',
+        scheme,
+      ),
+    };
   }
 
   brightnessTrackWidth(): number {
@@ -855,32 +935,53 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
     // Keep the measured circular A marker centred in its paid 44vp carrier.
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack({ alignContent: Alignment.Center }) {
-        Text('A')
-          .fontFamily(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontFamily)
-          .fontWeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontWeight)
-          .fontSize(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp)
-          .lineHeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp as number)
-          .fontColor($$.quick.host.reading.brightness().automatic ? readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) : readerAppColor('TOK_READ_INK', $$.quick.host.geometry.scheme()))
-          .textAlign(TextAlign.Center);
+        Stack()
+          .width($$.quick.host.paint().brightnessAutoRingSize)
+          .height($$.quick.host.paint().brightnessAutoRingSize)
+          .borderRadius($$.quick.host.paint().brightnessAutoRingSize / 2)
+          .border({ width: 1.5, color: readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) })
+          .opacity($$.quick.host.paint().brightnessAutoRingOpacity)
+          .animation(null)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+
+        Stack({ alignContent: Alignment.Center }) {
+          Text('A')
+            .fontFamily(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontFamily)
+            .fontWeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontWeight)
+            .fontSize(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp)
+            .lineHeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp as number)
+            .fontColor($$.quick.brightnessAutoInkColor())
+            .animation($$.quick.brightnessAutoColorAnimation())
+            .textAlign(TextAlign.Center);
+        }
+        .width($$.quick.brightnessAutoVisualWidth())
+        .height($$.quick.brightnessAutoVisualHeight())
+        .backgroundColor($$.quick.brightnessAutoSurfaceColor())
+        .border($$.quick.brightnessAutoBorder())
+        .borderRadius($$.quick.brightnessAutoVisualSize() / 2)
+        .animation($$.quick.brightnessAutoColorAnimation())
+        .scale({ x: $$.quick.brightnessAutoScale(), y: $$.quick.brightnessAutoScale() })
+        .opacity(readerPressOpacity(
+          $$.quick.host.paint().brightnessAutoPressed && $$.quick.brightnessInputEnabled(),
+          $$.quick.host.geometry.reducedMotion(),
+        ))
+        .animation(null)
+        .accessibilityLevel('no-hide-descendants')
+        .hitTestBehavior(HitTestMode.None);
       }
-      .width($$.quick.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE)
-      .height($$.quick.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE)
-      .backgroundColor($$.quick.host.reading.brightness().automatic ? readerAppColor('TOK_READ_ACTIVE_SOFT', $$.quick.host.geometry.scheme()) : readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()))
-      .border({ width: TOK_BORDER_W, color: $$.quick.host.reading.brightness().automatic ? readerAppColor('TOK_READ_PRIMARY', $$.quick.host.geometry.scheme()) : readerAppColor('TOK_LINE_STRONG', $$.quick.host.geometry.scheme()) })
-      .borderRadius(Math.min(
-        $$.quick.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
-        $$.quick.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants');
     }
-    .width(Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH,
-      $$.quick.host.geometry.layout().contentBudget?.brightnessAutoWidthVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE))
-    .height(Math.max(44, $$.quick.host.geometry.layout().contentBudget?.brightnessAutoHeightVp ?? READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE))
-    .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.quick.host.geometry.scheme(), 999, 999, $$.quick.brightnessInputEnabled()))
-    .margin({ top: READER_CONTROL_BRIGHTNESS_CONTROL_GAP })
-    // Preserve the authored palette while exposing the automatic/manual
-    // state through the existing control opacity; no unapproved color is
-    // introduced for the selected endpoint.
-    .opacity($$.quick.host.reading.brightness().automatic ? 1 : 0.72)
+    .width(Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH, $$.quick.brightnessAutoVisualWidth()))
+    .height($$.quick.brightnessAutoHitHeight())
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .margin({ top: $$.quick.brightnessAutoMarginTop() })
     .accessibilityText($$.quick.host.reading.brightness().automatic ? '跟随系统亮度，已开启，点击改为手动' : '手动亮度，点击跟随系统')
+    .onTouch((event: TouchEvent): void => $$.quick.observeBrightnessAutoTouch(event))
     .onClick($$.quick.guardedAction((): void => {
       $$.quick.toggleAutomaticBrightness();
     }));
