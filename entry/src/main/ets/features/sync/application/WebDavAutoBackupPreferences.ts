@@ -8,6 +8,7 @@ import {
 
 const STORE_NAME = 'reader_webdav_auto_backup_v1';
 const KEY_FREQUENCY = 'frequency';
+const KEY_INCLUDE_ORIGINALS = 'include_originals';
 const KEY_LAST_ATTEMPT_AT = 'last_attempt_at';
 const KEY_LAST_SUCCESS_AT = 'last_success_at';
 const KEY_LAST_PACKAGE_SHA256 = 'last_package_sha256';
@@ -36,6 +37,21 @@ export async function setWebDavAutoBackupFrequency(
   await store.flush();
   if (normalizeWebDavAutoBackupFrequency(await store.get(KEY_FREQUENCY, 'off')) !== normalized) {
     throw new Error('WEBDAV_AUTO_BACKUP_PREFERENCE_UNCONFIRMED');
+  }
+}
+
+export async function readWebDavIncludeOriginals(context: common.Context): Promise<boolean> {
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  return (await store.get(KEY_INCLUDE_ORIGINALS, false)) === true;
+}
+
+export async function setWebDavIncludeOriginals(context: common.Context, enabled: boolean): Promise<void> {
+  const normalized = enabled === true;
+  const store = await preferences.getPreferences(context, STORE_NAME);
+  await store.put(KEY_INCLUDE_ORIGINALS, normalized);
+  await store.flush();
+  if ((await store.get(KEY_INCLUDE_ORIGINALS, false)) !== normalized) {
+    throw new Error('WEBDAV_INCLUDE_ORIGINALS_PREFERENCE_UNCONFIRMED');
   }
 }
 

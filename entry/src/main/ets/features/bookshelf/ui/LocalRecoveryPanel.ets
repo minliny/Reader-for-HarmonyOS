@@ -333,7 +333,7 @@ export struct LocalRecoveryPanel {
   @Builder
   private actions(expected: number) {
     if (this.preview !== undefined) {
-      ReaderFormRow({ kind: 'standard', label: '恢复包校验完成', secondaryText: this.originalCounts(this.preview) });
+      ReaderFormRow({ kind: 'standard', label: '恢复包校验完成', showTopDivider: false, secondaryText: this.originalCounts(this.preview) });
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
           onAction: (): void => this.clearPreview(expected) });
@@ -344,7 +344,7 @@ export struct LocalRecoveryPanel {
       if (this.systemPending) {
         Column() { this.resumeControl(expected); }.width('100%').padding(TOK_SPACE_SM);
       }
-      ReaderFormRow({ label: '立即备份', disclosure: true,
+      ReaderFormRow({ label: '立即备份', disclosure: true, showTopDivider: this.systemPending,
         actionEnabled: !this.externalBusy && this.canStart('export', expected), onAction: (): void => this.openDialog('export', expected) });
       if (!this.systemPending) {
         ReaderFormRow({ label: '恢复备份', disclosure: true,

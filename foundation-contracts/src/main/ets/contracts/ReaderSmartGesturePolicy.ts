@@ -1,5 +1,5 @@
 export type ReaderSmartGesture = 'tap' | 'slideForward' | 'backPress';
-export type ReaderSmartTapAction = 'next' | 'toggleControls' | 'none';
+export type ReaderSmartTapAction = 'next' | 'toggleControls';
 export type ReaderSmartGestureAction = 'pass' | 'block' | 'pageNext' | 'scrollNext' | 'toggleControls' | 'back';
 
 export interface ReaderSmartGestureSettings {
@@ -11,7 +11,7 @@ export const DEFAULT_READER_SMART_GESTURES: ReaderSmartGestureSettings = { enabl
 export const READER_SMART_GESTURE_VIEWPORT_FRACTION: number = 0.85;
 
 export function normalizeReaderSmartGestureSettings(enabled: boolean, tapAction: string): ReaderSmartGestureSettings {
-  return { enabled, tapAction: tapAction === 'toggleControls' || tapAction === 'none' ? tapAction : 'next' };
+  return { enabled, tapAction: tapAction === 'toggleControls' ? 'toggleControls' : 'next' };
 }
 
 export interface ReaderSmartGestureBoundary {
@@ -35,9 +35,6 @@ export function readerSmartGestureAction(gesture: ReaderSmartGesture, settings: 
     boundary.settingsOpen || boundary.dialogOpen || boundary.selectionActive || boundary.zoomed ||
     boundary.chapterLoading || boundary.sourceSwitching) return 'block';
   if (gesture === 'backPress') return 'back';
-  if (gesture === 'tap') {
-    if (settings.tapAction === 'none') return 'block';
-    if (settings.tapAction === 'toggleControls') return 'toggleControls';
-  }
+  if (gesture === 'tap' && settings.tapAction === 'toggleControls') return 'toggleControls';
   return boundary.continuous ? 'scrollNext' : 'pageNext';
 }

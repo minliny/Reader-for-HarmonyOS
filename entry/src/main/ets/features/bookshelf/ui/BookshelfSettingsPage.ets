@@ -190,7 +190,6 @@ export struct BookshelfSettingsPage {
         ForEach([this.preferenceControlIdentity()], (identity: string): void => {
           ReaderVisualChoiceStrip({
             label: '显示方式',
-            summary: this.mode === 'list' ? '列表模式' : '封面网格',
             options: BOOKSHELF_VIEW_OPTIONS,
             selectedId: this.mode === 'list' ? 'list' : 'cover',
             inputIdentity: identity,
@@ -225,7 +224,7 @@ export struct BookshelfSettingsPage {
       } else {
         ForEach([this.preferenceControlIdentity()], (identity: string): void => {
           ReaderFormRow({ label: '自动检查书架更新', kind: 'standard',
-            secondaryText: '自动检查书架中书籍的最新章节', actionEnabled: !this.settingsPending(),
+            actionEnabled: !this.settingsPending(),
             isBusy: this.operation.receipt?.facts.fact === 'refreshing',
             onLabelAction: (): void => this.updateAutoCheck(!this.autoCheckUpdate, identity) }) {
             ReaderToggle({ specId: 'bookshelf-update-toggle', value: this.autoCheckUpdate,

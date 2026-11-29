@@ -28,6 +28,7 @@ export struct ReaderFormRow {
   @State private contentStacked: boolean = false;
   private contentRowWidth: number = 0;
   @Prop @Watch('refreshContentLayout') kind: ReaderFormRowKind = 'standard';
+  @Prop showTopDivider: boolean = true;
   @Prop @Watch('clearPress') actionEnabled: boolean = true;
   @Prop @Watch('clearPress') isBusy: boolean = false;
   @Prop disclosure: boolean = false;
@@ -86,7 +87,8 @@ export struct ReaderFormRow {
         .width('100%')
         .padding(TOK_SPACE_SM)
         .alignItems(HorizontalAlign.End)
-        .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
+        .border({ width: { top: this.showTopDivider && this.kind !== 'compact' ? TOK_BORDER_W : 0 },
+          color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
         .onAreaChange(this.contentWidthChangeHandler());
     } else {
       Row({ space: TOK_SPACE_SM }) {
@@ -118,7 +120,7 @@ export struct ReaderFormRow {
         .padding({ left: this.contentInset(), right: this.contentInset(),
           top: this.secondaryText.length > 0 ? 6 : 0, bottom: this.secondaryText.length > 0 ? 6 : 0 })
         .alignItems(VerticalAlign.Center)
-        .border({ width: { top: this.kind === 'compact' ? 0 : TOK_BORDER_W },
+        .border({ width: { top: this.showTopDivider && this.kind !== 'compact' ? TOK_BORDER_W : 0 },
           color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
         .onAreaChange(this.contentWidthChangeHandler());
     }

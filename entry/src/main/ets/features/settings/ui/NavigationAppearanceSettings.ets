@@ -34,7 +34,6 @@ export struct NavigationAppearanceSettings {
       Column() {
         ReaderFormRow({
           label: '系统原生外观',
-          secondaryText: this.appearanceSummary(),
           actionEnabled: this.nativeToggleEnabled(),
           onLabelAction: (): void => this.toggleOverride(generation),
         }) {
@@ -50,8 +49,6 @@ export struct NavigationAppearanceSettings {
         Stack() {
           ReaderFormRow({
             label: '渲染模式',
-            secondaryText: this.preferences.renderMode === 'quality' ?
-              '启用实时模糊与可用的原生材质' : '使用实色界面，关闭实时模糊与原生材质',
             disclosure: true,
             actionEnabled: this.actionEnabled,
             onAction: (): void => this.onOpenRenderMode(generation),
@@ -84,14 +81,6 @@ export struct NavigationAppearanceSettings {
 
   private nativeToggleValue(): boolean {
     return isReaderNativeChromeStyle(this.preferences);
-  }
-
-  private appearanceSummary(): string {
-    if (isReaderNativeChromeStyle(this.preferences)) {
-      return this.preferences.renderMode === 'performance' ?
-        '原生无框顶栏、实底浮层与整页搜索' : '原生无框顶栏、原生/雾面浮层与整页搜索';
-    }
-    return '关闭时使用统一实底栏与弹窗；开启后启用无框顶栏、原生材质与整页搜索';
   }
 
   private toggleOverride(generation: number): void {
