@@ -75,3 +75,55 @@ test('ReaderControlPanel, ReaderTtsWaveform, and ReaderLibrarySearchSurface avoi
   assert.equal(/\.renderGroup\s*\(/.test(searchSurface), false,
     'ReaderLibrarySearchSurface must not enable renderGroup on height/clip-animating containers');
 });
+
+test('ReaderControlPanel isolates directSheet above scrim and base control dock without hiding underlying controls', () => {
+  const controlPanel = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets', import.meta.url),
+    'utf8',
+  );
+  const dockIndex = controlPanel.indexOf(".id('reader-control-motion-dock')");
+  const scrimIndex = controlPanel.indexOf(".id('reader-control-direct-sheet-scrim')");
+  const sheetIndex = controlPanel.indexOf(".id('reader-control-direct-sheet-host')");
+  assert.ok(dockIndex >= 0 && scrimIndex > dockIndex && sheetIndex > scrimIndex,
+    'ReaderControlPanel must layer reader-control-motion-dock -> scrim -> reader-control-direct-sheet-host');
+  const dockBlock = controlPanel.slice(dockIndex, scrimIndex);
+  assert.equal(/directSheetTranslate[XY]/.test(dockBlock), false,
+    'reader-control-motion-dock must not apply directSheetTranslateX/Y');
+
+  const runtimeHost = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelRuntimeHost.ets', import.meta.url),
+    'utf8',
+  );
+  const directSheetBranch = runtimeHost.slice(
+    runtimeHost.indexOf("mode === 'directSheet'"),
+    runtimeHost.indexOf("mode === 'morph'"),
+  );
+  assert.equal(/paint\.dockOpacity\s*=\s*reduce\s*\?\s*0/.test(directSheetBranch), false,
+    'directSheet motion must keep underlying paint.dockOpacity visible');
+
+  const readingSurfaceHost = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderReadingSurfaceHost.ets', import.meta.url),
+    'utf8',
+  );
+  const controlHostIndex = readingSurfaceHost.indexOf('ReaderControlDirectoryHost({');
+  const launchStageIndex = readingSurfaceHost.indexOf('ReaderSessionLaunchStage({');
+  assert.ok(controlHostIndex >= 0 && launchStageIndex > controlHostIndex);
+  assert.equal(/\.visibility\([^)]*sourceSwitchVisible\(\)/.test(
+    readingSurfaceHost.slice(controlHostIndex, launchStageIndex)), false,
+  'ReaderReadingSurfaceHost must not hide ReaderControlDirectoryHost while SourceSwitchPanel scrim is open');
+
+  const downloadSheets = readFileSync(
+    new URL('../../entry/src/main/ets/features/downloads/ui/SharedDownloadSheets.ets', import.meta.url),
+    'utf8',
+  );
+  const opsStart = downloadSheets.indexOf('function DownloadOperationsSurface(');
+  const opsEnd = downloadSheets.indexOf('interface DownloadOperationsHeaderInput');
+  assert.ok(opsStart >= 0 && opsEnd > opsStart);
+  assert.equal(/\.opacity\([^)]*modal\.confirmation\(\)\.length/.test(downloadSheets.slice(opsStart, opsEnd)), false,
+    'DownloadOperationsSurface must stay visible beneath DownloadConfirmationOverlay');
+  const confirmStart = downloadSheets.indexOf('function DownloadConfirmationOverlay(');
+  const confirmEnd = downloadSheets.indexOf('interface DownloadConfirmationSurfaceInput');
+  assert.ok(confirmStart >= 0 && confirmEnd > confirmStart);
+  assert.equal(/if\s*\([^)]*modal\.sheet\(\)\.length\s*===\s*0/.test(downloadSheets.slice(confirmStart, confirmEnd)), false,
+    'DownloadConfirmationOverlay must unconditionally render its scrim over underlying sheets');
+});

@@ -1,4 +1,5 @@
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
+import { READER_SHEET_CLOSE_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import {
@@ -273,7 +274,9 @@ export struct ReaderControlTtsContent {
   private committedSliderSeek: number = -1;
   @State private configField: ReaderTtsConfigField | 'manage' | '' = '';
   @State private configIdentity: string = '';
+  @State private configOverlayVisible: boolean = false;
   @State private inlineConfigurationGeometry: ReaderTtsInlineConfigurationGeometry | undefined = undefined;
+  private configCloseTimer: number | undefined = undefined;
   @State private managerBusy: boolean = false;
   @State @Watch('onMinimumInputsChanged') private serviceTab: string = '';
   @State private serviceBusy: boolean = false;
@@ -458,7 +461,7 @@ export struct ReaderControlTtsContent {
     // its keyboard/RESIZE facts change; it must not dismiss that editor.
     const currentEditor = this.configMounted && this.configField !== '' && p === 1 &&
       (this.editorInputCurrent?.() ?? this.fullInput());
-    if (!this.fullInput() && !currentEditor) this.dismissConfiguration();
+    if (!this.fullInput() && !currentEditor) this.dismissConfiguration(false, true);
   }
   aboutToAppear(): void {
     this.configMounted = this.sourceOnly === 'none';
@@ -476,9 +479,16 @@ export struct ReaderControlTtsContent {
     this.minimumMeasurer = undefined;
     if (identity.length > 0) this.onMinimumMeasurerReady(identity, undefined);
     this.configMounted = false;
+    this.clearConfigCloseTimer();
     if (this.sourceOnly !== 'none') return;
     this.serviceGeneration += 1;
-    this.dismissConfiguration();
+    this.dismissConfiguration(false, true);
+  }
+
+  private clearConfigCloseTimer(): void {
+    if (this.configCloseTimer === undefined) return;
+    clearTimeout(this.configCloseTimer);
+    this.configCloseTimer = undefined;
   }
 
   private requestConfigurationDismiss(): void {
@@ -486,17 +496,35 @@ export struct ReaderControlTtsContent {
     this.dismissConfiguration(true);
   }
 
-  private dismissConfiguration(returnFocus: boolean = false): void {
+  private dismissConfiguration(returnFocus: boolean = false, immediate: boolean = false): void {
     const origin = this.configField;
     if (this.sourceOnly !== 'none' || origin === '') return;
     const identity = this.configIdentity;
     const generation = this.configGeneration;
+    const animatedModal = !immediate && this.configMounted && (this.fixedIsland || origin === 'manage');
+    if (animatedModal) {
+      if (!this.configOverlayVisible) return;
+      if (returnFocus && this.fixedIsland && this.configMounted) {
+        this.islandConfigurationReturnFocus = {
+          identity: identity, generation: generation, origin: origin === 'manage' ? this.managerFocusOrigin : origin,
+        };
+      }
+      if (origin === 'voice') this.onAuditionStop();
+      this.configOverlayVisible = false;
+      this.clearConfigCloseTimer();
+      this.configCloseTimer = setTimeout((): void => {
+        this.finishConfigurationDismiss(identity);
+      }, READER_SHEET_CLOSE_MS + 160);
+      return;
+    }
+    this.clearConfigCloseTimer();
     if (returnFocus && this.fixedIsland && this.configMounted) {
       this.islandConfigurationReturnFocus = {
         identity: identity, generation: generation, origin: origin === 'manage' ? this.managerFocusOrigin : origin,
       };
     }
     this.configGeneration += 1;
+    this.configOverlayVisible = false;
     this.configField = '';
     this.configIdentity = '';
     this.inlineConfigurationGeometry = undefined;
@@ -508,14 +536,34 @@ export struct ReaderControlTtsContent {
     }
   }
 
+  private finishConfigurationDismiss(identity: string): void {
+    this.clearConfigCloseTimer();
+    if (this.sourceOnly !== 'none' || this.configField === '' || this.configOverlayVisible ||
+      identity.length === 0 || identity !== this.configIdentity) return;
+    const origin = this.configField;
+    const generation = this.configGeneration;
+    this.configGeneration += 1;
+    this.configField = '';
+    this.configIdentity = '';
+    this.inlineConfigurationGeometry = undefined;
+    this.managerBusy = false;
+    this.onTemporaryLayerChange(false);
+    if (!this.fixedIsland && origin !== 'manage') {
+      this.scheduleConfigurationFocus(identity, generation, origin);
+    }
+  }
+
   private openConfiguration(field: ReaderTtsConfigField | 'manage'): void {
     if (!this.fullInput() || this.configField === 'manage') return;
+    if (this.configField !== '' && !this.configOverlayVisible) return;
+    this.clearConfigCloseTimer();
     this.islandConfigurationReturnFocus = undefined;
     if (field === 'manage') this.managerFocusOrigin = this.configField === '' ? 'manage' : this.configField;
     if (this.configField === 'voice') this.onAuditionStop();
     if (!this.fixedIsland && field !== 'manage') this.captureInlineConfigurationGeometry(field);
     this.configField = field;
     this.configIdentity = `${field}:${++this.configGeneration}`;
+    this.configOverlayVisible = true;
     this.onTemporaryLayerChange(true);
   }
 
@@ -563,7 +611,7 @@ export struct ReaderControlTtsContent {
   }
 
   private async commitConfiguration(id: string, identity: string): Promise<void> {
-    if (!this.fullInput() || identity !== this.configIdentity || this.configField === '' ||
+    if (!this.fullInput() || !this.configOverlayVisible || identity !== this.configIdentity || this.configField === '' ||
       !this.configurationChoices().some((choice: ReaderTtsConfigChoice): boolean => choice.id === id)) return;
     const field = this.configField;
     if (field === 'engine' || field === 'manage') {
@@ -1294,13 +1342,15 @@ export struct ReaderControlTtsContent {
     return {
       modalTransition: ModalTransition.NONE, backgroundColor: Color.Transparent, enableSafeArea: false,
       onAppear: (): void => this.scheduleConfigurationFocus(identity, generation),
-      onDisappear: (): void => this.scheduleConfigurationFocus(identity, generation, origin),
+      onDisappear: (): void => {
+        if (this.managerCurrent(identity)) this.dismissConfiguration(false, true);
+        this.scheduleConfigurationFocus(identity, generation, origin);
+      },
       onWillDismiss: (action: DismissContentCoverAction): void => {
         if (!this.managerCurrent(identity)) return;
         if (this.consumeManagerKeyboardBack(action, identity)) return;
         if (this.managerBusy) return;
-        action.dismiss();
-        if (this.managerCurrent(identity)) this.dismissConfiguration();
+        if (this.managerCurrent(identity)) this.dismissConfiguration(this.fixedIsland);
       },
     };
   }
@@ -1324,9 +1374,9 @@ export struct ReaderControlTtsContent {
         if (this.configField === 'manage' &&
           (this.consumeManagerKeyboardBack(action, this.configIdentity) || this.managerBusy)) return;
         this.dismissConfiguration(true);
-        action.dismiss();
       },
       onDisappear: (): void => {
+        if (this.configField !== '') this.dismissConfiguration(false, true);
         const focus = this.islandConfigurationReturnFocus;
         this.islandConfigurationReturnFocus = undefined;
         if (focus !== undefined) this.scheduleConfigurationFocus(focus.identity, focus.generation, focus.origin);
@@ -1346,6 +1396,7 @@ export struct ReaderControlTtsContent {
   @Builder
   private managerOverlay(identity: string) {
     ReaderTtsConfigOverlay({ title: '第三方 TTS 配置', manager: true, windowModal: true,
+      overlayVisible: this.configOverlayVisible,
       engines: this.httpEngines, engine: this.onlineEngineId(), selectionId: identity,
       closeFocusId: `${this.configFocusId}:close`,
       recoveryView: this.configurationRecovery,
@@ -1360,6 +1411,9 @@ export struct ReaderControlTtsContent {
       onClose: (selectedIdentity: string): void => {
         if (this.managerCurrent(selectedIdentity)) this.dismissConfiguration(this.fixedIsland);
       },
+      onDismissed: (selectedIdentity: string): void => {
+        this.finishConfigurationDismiss(selectedIdentity);
+      },
     }).onAppear((): void => {
       if (this.fixedIsland && this.managerCurrent(identity)) this.scheduleConfigurationFocus(identity, this.configGeneration);
     });
@@ -1372,6 +1426,7 @@ export struct ReaderControlTtsContent {
         ReaderTtsConfigOverlay({ title: this.fieldLabel(this.configField as ReaderControlTtsField),
           choices: this.configurationChoices(), selectedId: this.configurationSelectedId(),
           message: this.configurationMessage(), manager: false, windowModal: this.fixedIsland,
+          overlayVisible: this.configOverlayVisible,
           showManage: this.configField === 'engine' || this.configurationMessage().length > 0,
           availableWidth: this.availableWidth, availableHeight: this.availableHeight,
           inlineHost: this.inlineConfigurationGeometry?.host, inlineAnchor: this.inlineConfigurationGeometry?.anchor,
@@ -1391,6 +1446,7 @@ export struct ReaderControlTtsContent {
             if (this.configField !== '' && identity === this.configIdentity) this.openConfiguration('manage');
           },
           onClose: (identity: string): void => { if (identity === this.configIdentity) this.dismissConfiguration(true); },
+          onDismissed: (identity: string): void => { this.finishConfigurationDismiss(identity); },
         }).onAppear((): void => {
           if (this.fixedIsland && this.configIdentity === opening) this.scheduleConfigurationFocus(opening, this.configGeneration);
         });

@@ -4,6 +4,7 @@ import { DEBUG } from '../../../../../../build/default/generated/profile/default
 import { readerReadingTopBarHeight } from '../../../ui/chrome/ReaderReadingTopBar';
 import { prepareReaderFontFamily, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import {
   TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE, TYPE_READER_CONTROL_SOURCE_ACTION,
   TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROL_HEADER_UI, TYPE_READER_CONTROL_HEADER_INTER,
@@ -40,7 +41,7 @@ import { readerControlSettingsMinimumFacts } from './ReaderControlSettingsMinimu
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { readerControlTtsMinimumFacts } from './ReaderControlTtsMinimum';
 import {
-  READER_FULL_PANEL_TOP, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
+  READER_FULL_PANEL_TOP, resolveReaderControlLayout, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
   type ReaderControlCandidateWidths, type ReaderControlContentModule, type ReaderControlModuleMeasurer,
 } from './ReaderLayoutGeometry';
 
@@ -89,10 +90,14 @@ export class ReaderControlPanelMinimumHost {
   private preparedInputSource: ReaderControlPreparedModuleProfile | undefined = undefined;
   private preparedInputScope: string = '';
   private preparedInputProfile: ReaderControlPreparedModuleProfile | undefined = undefined;
+  private basePreparedInputSource: ReaderControlPreparedModuleProfile | undefined = undefined;
+  private basePreparedInputScope: string = '';
+  private basePreparedInputProfile: ReaderControlPreparedModuleProfile | undefined = undefined;
   private directoryMinimumFactsCache: ReaderControlModuleFacts | undefined = undefined;
   private directoryMinimumEntries: LocalReadingTocEntry[] | undefined = undefined;
   private directoryMinimumBook: ReaderBookIdentity | undefined = undefined;
   private directoryMinimumInputs: string = '';
+  private baseControlReceipt: ReaderControlPresentationReceipt | undefined = undefined;
   private directSheetReceipt: ReaderControlPresentationReceipt | undefined = undefined;
   private diagnosticMinimumIdentity: string = '';
   private diagnosticMinimumModule: string = '';
@@ -130,6 +135,11 @@ export class ReaderControlPanelMinimumHost {
     this.view.onIntent({ kind: 'minimumMeasurerReady', identity: this.view.facts().geometry.minimum.identity, measurer: undefined });
     this.minimumFontsReady = false;
     this.minimumProfiles.clear();
+    this.basePreparedInputSource = undefined;
+    this.basePreparedInputScope = '';
+    this.basePreparedInputProfile = undefined;
+    this.baseControlReceipt = undefined;
+    this.directSheetReceipt = undefined;
   }
 
   retireDirectSheetReceipt(): void { this.directSheetReceipt = undefined; }
@@ -195,11 +205,93 @@ export class ReaderControlPanelMinimumHost {
   }
 
   presentedHomeChapterTitle(): string {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.view.facts().geometry.minimum.receipt?.facts?.home?.chapterTitle ?? '' : this.view.facts().document.chapterTitle;
+    if (!this.view.facts().geometry.minimum.preparedRequired) return this.view.facts().document.chapterTitle;
+    return this.baseReceipt()?.facts?.home?.chapterTitle ?? this.view.facts().geometry.minimum.receipt?.facts?.home?.chapterTitle ?? '';
   }
 
   presentedHomeTotalChapters(): number {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.view.facts().geometry.minimum.receipt?.facts?.home?.totalChapters ?? 0 : this.view.facts().document.totalChapters;
+    if (!this.view.facts().geometry.minimum.preparedRequired) return this.view.facts().document.totalChapters;
+    return this.baseReceipt()?.facts?.home?.totalChapters ?? this.view.facts().geometry.minimum.receipt?.facts?.home?.totalChapters ?? 0;
+  }
+
+  private isDirectSheetReceipt(receipt: ReaderControlPresentationReceipt | undefined): boolean {
+    return receipt !== undefined && this.view.facts().geometry.directSheet &&
+      receipt.location.level === 'secondary' && readerControlIsDirectSheet(receipt.location.module);
+  }
+
+  private isReceiptValid(receipt: ReaderControlPresentationReceipt | undefined): boolean {
+    return receipt !== undefined && receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey &&
+      receipt.key === receipt.layout.minimumKey &&
+      receipt.profile.identity === receipt.identity && (receipt.profile.module === 'home' ||
+        (receipt.prepared !== undefined && receipt.prepared.identity === receipt.identity && receipt.prepared.key === receipt.key));
+  }
+
+  private baseReceipt(): ReaderControlPresentationReceipt | undefined {
+    const ownerKey = this.view.facts().geometry.minimum.ownerKey;
+    if (this.baseControlReceipt !== undefined && this.baseControlReceipt.ownerKey === ownerKey) {
+      return this.baseControlReceipt;
+    }
+    const current = this.view.facts().geometry.minimum.receipt;
+    if (current !== undefined && current.ownerKey === ownerKey && !this.isDirectSheetReceipt(current)) {
+      return current;
+    }
+    return undefined;
+  }
+
+  hasBasePresentation(): boolean {
+    if (!this.view.facts().geometry.minimum.preparedRequired) return true;
+    return this.isReceiptValid(this.baseReceipt());
+  }
+
+  baseLayout(): ReaderControlLayoutSnapshot {
+    const receipt = this.baseReceipt();
+    if (this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined &&
+      receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey) {
+      if (receipt.environmentKey === this.view.facts().geometry.minimum.environmentKey) {
+        return receipt.layout;
+      }
+      const current = this.view.facts().geometry.layout;
+      return resolveReaderControlLayout(current.viewportWidth, current.viewportHeight,
+        current.isExpanded(), readerWindowMetrics(), 0, undefined, false);
+    }
+    return this.view.facts().geometry.layout;
+  }
+
+  baseSelectedMinimumProfile(): ReaderControlMeasuredProfile | undefined {
+    if (this.view.facts().geometry.minimum.preparedRequired) {
+      return this.hasBasePresentation() ? this.baseReceipt()?.profile : undefined;
+    }
+    return this.selectedMinimumProfile();
+  }
+
+  baseMinimumKey(): string {
+    return this.view.facts().geometry.minimum.preparedRequired ? this.baseReceipt()?.key ?? '' : this.view.facts().geometry.minimum.key;
+  }
+
+  baseMinimumIdentity(): string {
+    return this.view.facts().geometry.minimum.preparedRequired ? this.baseReceipt()?.identity ?? '' : this.view.facts().geometry.minimum.identity;
+  }
+
+  basePreparedMinimum(): ReaderControlPreparedModuleProfile | undefined {
+    const prepared = this.hasBasePresentation() ? this.baseReceipt()?.prepared : undefined;
+    if (prepared === undefined) return undefined;
+    const scope = `${this.view.facts().geometry.minimum.ownerKey}|${this.baseMinimumIdentity()}|${this.view.currentOwnerScope()}`;
+    if (this.basePreparedInputSource !== prepared || this.basePreparedInputScope !== scope || this.basePreparedInputProfile === undefined) {
+      this.basePreparedInputSource = prepared;
+      this.basePreparedInputScope = scope;
+      this.basePreparedInputProfile = { identity: prepared.identity, key: prepared.key, moduleData: prepared.moduleData,
+        facts: prepared.facts, ownerCurrent: this.view.captureControlGuard() };
+    }
+    return this.basePreparedInputProfile;
+  }
+
+  directSheetLayout(): ReaderControlLayoutSnapshot {
+    const receipt = this.directSheetReceipt;
+    if (this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined &&
+      receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey) {
+      return receipt.layout;
+    }
+    return this.currentLayout();
   }
 
   currentLayout(): ReaderControlLayoutSnapshot {
@@ -238,11 +330,7 @@ export class ReaderControlPanelMinimumHost {
 
   minimumPresentationAvailable(): boolean {
     if (!this.view.facts().geometry.minimum.preparedRequired) return true;
-    const receipt = this.paintedPresentationReceipt();
-    return receipt !== undefined && receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey &&
-      receipt.key === receipt.layout.minimumKey &&
-      receipt.profile.identity === receipt.identity && (receipt.profile.module === 'home' ||
-        (receipt.prepared !== undefined && receipt.prepared.identity === receipt.identity && receipt.prepared.key === receipt.key));
+    return this.isReceiptValid(this.paintedPresentationReceipt());
   }
 
   onPresentationReceiptChanged(): void {
@@ -253,6 +341,8 @@ export class ReaderControlPanelMinimumHost {
     const previous = this.view.contentLocation();
     if (this.view.facts().geometry.directSheet && location.level === 'secondary' && readerControlIsDirectSheet(location.module)) {
       this.directSheetReceipt = receipt;
+    } else if (location.level !== 'hidden') {
+      this.baseControlReceipt = receipt;
     }
     if (this.view.facts().geometry.directSheet && location.level === 'home' && previous.level === 'secondary' &&
       readerControlIsDirectSheet(previous.module)) {
