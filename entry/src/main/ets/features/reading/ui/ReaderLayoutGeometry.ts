@@ -104,8 +104,8 @@ class ReaderDesignProfile {
     this.contentTop = 72;
     this.contentHorizontal = 32;
     this.topBarTop = 19;
-    this.topBarSideGap = 15;
-    this.topBarMaxWidth = 360;
+    this.topBarSideGap = 13;
+    this.topBarMaxWidth = 560;
     this.dockBottomGap = 19;
     this.dockLeftGap = 13;
     this.dockRightGap = 13;
