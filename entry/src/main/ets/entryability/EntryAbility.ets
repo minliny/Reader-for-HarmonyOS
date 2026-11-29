@@ -1,4 +1,4 @@
-import { prepareReaderShelfFonts, prepareReaderFontFamily } from '../ui/foundation/ReaderFonts';
+import { configureReaderFontsRoot, prepareReaderShelfFonts, prepareReaderFontFamily } from '../ui/foundation/ReaderFonts';
 import { BookCoverFailureCache } from '../app/library/BookCoverFailureCache';
 import { readerAppearanceSnapshotFontFamily } from '../features/reading/ui/ReaderAppearanceRenderStyle';
 import { setReaderAppearanceFont, type ReaderAppearanceSnapshot } from '../features/reading/application/ReaderAppearanceState';
@@ -143,6 +143,7 @@ export default class EntryAbility extends UIAbility {
           AppStorage.setOrCreate('readerBookshelfViewMode', mode);
         }
       }).catch((): void => {});
+    configureReaderFontsRoot(this.context.filesDir);
     this.shelfFontsReady = trace.measure('startup.shelf-fonts', (): Promise<void> => prepareReaderShelfFonts());
     const coverFailureCacheReady = BookCoverFailureCache.attachCacheDir(this.context.cacheDir).catch((): void => {});
     void this.shelfFontsReady.catch((error: Error): void => {

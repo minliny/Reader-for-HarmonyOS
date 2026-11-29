@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { canonicalServerKey, withHdcCommandSession, hdcDirectEnvironment, parseTargetState } from '../../tools/reader-hdc-lease.mjs';
@@ -12,7 +13,7 @@ import { APP_IDENTITY_SCHEMA, assertAppVersion, createAppBuildIdentity, installe
 import { verifyAppContentEvidence } from '../lib/app-build-context.mjs';
 import { archivedContractSelection, HISTORICAL_CONTRACT_TIMEOUT_MS } from '../lib/archived-hap-contract-selection.mjs';
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
-import { BUNDLE_NAME, inspectHap, measureBuildStep, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, run } from './build-and-sign.mjs';
+import { BUNDLE_NAME, inspectHap, inspectHapAsync, measureBuildStep, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, run } from './build-and-sign.mjs';
 import { LOCK_ROOT, acquireLock, timestampId, writeJson } from './locks-and-retention.mjs';
 import { HAP_PIPELINE_INPUTS, REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
   controllerRequiresContractEvidence, fail, fileRecord, sha256Bytes, verifySnapshotIdentity } from './workspace-fingerprint.mjs';
@@ -27,6 +28,9 @@ export const REMOTE_VM_HDC_SERVER = '192.168.1.10:8710';
 // existing signing and preserve-data gates.  The lease wrapper never starts,
 // kills, or rediscovers HDC; it only serializes the already-authorized argv.
 let activeHdcSession;
+let activePreflightRoute;
+const preverifiedManifests = new Map();
+
 export function runTargetHdc(hdc, target, serverKey, args, options = {}, runner = run) {
   if (activeHdcSession) {
     if (activeHdcSession.hdc !== hdc || activeHdcSession.target !== target || activeHdcSession.serverKey !== serverKey) fail('HDC deployment session identity mismatch');
@@ -40,19 +44,31 @@ export function runTargetHdc(hdc, target, serverKey, args, options = {}, runner 
     timeoutMs: options.timeoutMs === undefined ? undefined : (options.waitMs ?? 30000) + options.timeoutMs + 2000 });
 }
 
-export async function withDeploymentHdcSession(options, action, { preflight = false } = {}) {
+export async function withDeploymentHdcSession(options, action, { preflight = false, verifyManifest = true } = {}) {
   if (activeHdcSession) fail('nested HDC deployment session');
   const targetKind = requiredOption(options, '--target-kind');
   const route = resolveHdcServer({ targetKind, vmLocation: option(options, '--vm-location'), configuredServer: process.env.READER_HDC_SERVER_KEY });
   const hdc = hdcBinary();
   const target = requiredOption(options, '--target');
-  // The read-only preflight acquires the server lease for its own commands.
-  // Complete it before opening the bounded deployment session on that server.
-  if (preflight) assertHdcPreflight(hdc, target, route.serverKey);
+  const manifestPath = verifyManifest ? option(options, '--manifest') : undefined;
+  // Run the read-only HDC preflight and async manifest/JVM verification in
+  // parallel before opening the bounded deployment session on that server.
+  const preflightActive = preflight && process.env.READER_HDC_PREFLIGHT !== 'off';
+  if (preflightActive || manifestPath) {
+    await Promise.all([
+      preflightActive ? assertHdcPreflightAsync(hdc, target, route.serverKey) : Promise.resolve(),
+      manifestPath ? preverifyManifestAsync(manifestPath) : Promise.resolve(),
+    ]);
+  }
   return withHdcCommandSession({ hdc, target, serverKey: route.serverKey }, async session => {
     if (activeHdcSession) fail('nested HDC deployment session');
     activeHdcSession = session;
-    try { return await action(session); } finally { activeHdcSession = undefined; }
+    activePreflightRoute = preflightActive ? { target, serverKey: route.serverKey } : undefined;
+    try { return await action(session); } finally {
+      activeHdcSession = undefined;
+      activePreflightRoute = undefined;
+      if (manifestPath) preverifiedManifests.delete(resolve(manifestPath));
+    }
   });
 }
 
@@ -285,12 +301,34 @@ export function verifyAppIdentityEvidence(directory, manifest) {
   return 'PASS';
 }
 
+function statToken(path) {
+  const stat = lstatSync(path);
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+}
+
+async function preverifyManifestAsync(path) {
+  const absolute = resolve(path);
+  const manifestStat = statToken(absolute);
+  const verified = await verifyManifestWithInspectorAsync(absolute, inspectHapAsync);
+  const artifactStats = verified.artifacts.map(item => [resolve(verified.directory, item.path), statToken(resolve(verified.directory, item.path))]);
+  preverifiedManifests.set(absolute, { verified, manifestStat, artifactStats });
+  return verified;
+}
+
 export function verifyManifest(path) {
+  const absolute = resolve(path);
+  const cached = preverifiedManifests.get(absolute);
+  if (cached) {
+    preverifiedManifests.delete(absolute);
+    if (statToken(absolute) === cached.manifestStat &&
+        cached.artifactStats.every(([artifactPath, token]) => statToken(artifactPath) === token)) {
+      return cached.verified;
+    }
+  }
   return verifyManifestWithInspector(path, inspectHap);
 }
 
-export function verifyManifestWithInspector(path, inspector) {
-  const loaded = loadManifest(path);
+function validateManifestEnvelope(loaded) {
   const { manifest } = loaded;
   if (manifest.buildClass === 'acceptance' &&
       (manifest.source?.harmony?.mainCommit !== undefined || manifest.source?.core?.mainCommit !== undefined)) {
@@ -362,33 +400,65 @@ export function verifyManifestWithInspector(path, inspector) {
     }
   }
   verifyAppIdentityEvidence(loaded.directory, loaded.manifest);
-  const seenKinds = new Set();
-  const verified = [];
-  for (const artifact of loaded.manifest.artifacts) {
-    const expectedName = artifact.kind === 'signed' ? 'entry-default-signed.hap' :
-      artifact.kind === 'unsigned' ? 'entry-default-unsigned.hap' : null;
-    if (expectedName === null || artifact.path !== expectedName || seenKinds.has(artifact.kind)) {
-      fail('manifest artifact identity is invalid');
-    }
-    seenKinds.add(artifact.kind);
-    const artifactPath = resolve(loaded.directory, artifact.path);
-    if (!existsSync(artifactPath)) fail(`manifest artifact is missing: ${artifactPath}`);
-    if (loaded.manifest.deliveryEvidenceVersion === 1 && !artifact.requiredResources?.length) fail('Required HAP resource inventory is missing');
-    const current = measureBuildStep('inspectHap', () =>
-      inspector(artifactPath, artifact.kind, artifact.path, artifact.requiredResources, abi, loaded.manifest.expectedVersion));
-    if (current.sha256 !== artifact.sha256 || current.bytes !== artifact.bytes ||
-        current.embeddedCoreNapi.sha256 !== artifact.embeddedCoreNapi.sha256) {
-      fail(`manifest artifact identity mismatch: ${artifactPath}`);
-    }
-    if (loaded.manifest.storageEvidenceVersion === 1 && !artifact.storageContract) fail('Current manifest requires storage capability binding');
-    current.storageContract = artifact.storageContract;
-    current.storageCapability = verifyStorageDeliveryContract(loaded.directory, current, loaded.manifest.source.vendoredCoreNapi);
-    verified.push(current);
+  return abi;
+}
+
+function finalizeVerifiedArtifact(loaded, artifact, current) {
+  if (current.sha256 !== artifact.sha256 || current.bytes !== artifact.bytes ||
+      current.embeddedCoreNapi.sha256 !== artifact.embeddedCoreNapi.sha256) {
+    fail(`manifest artifact identity mismatch: ${resolve(loaded.directory, artifact.path)}`);
   }
+  if (loaded.manifest.storageEvidenceVersion === 1 && !artifact.storageContract) fail('Current manifest requires storage capability binding');
+  current.storageContract = artifact.storageContract;
+  current.storageCapability = verifyStorageDeliveryContract(loaded.directory, current, loaded.manifest.source.vendoredCoreNapi);
+  return current;
+}
+
+function finalizeVerifiedManifest(loaded, verified) {
   if (loaded.manifest.expectedVersion && ['RC', 'REL'].includes(loaded.manifest.expectedVersion.channel) &&
       !verified.some(artifact => artifact.kind === 'signed')) fail('RC/REL has no signed artifact');
   verifyAbiEvidence(loaded.directory, loaded.manifest, verified);
   return { ...loaded, artifacts: verified };
+}
+
+function checkedArtifactDescriptor(loaded, artifact, seenKinds) {
+  const expectedName = artifact.kind === 'signed' ? 'entry-default-signed.hap' :
+    artifact.kind === 'unsigned' ? 'entry-default-unsigned.hap' : null;
+  if (expectedName === null || artifact.path !== expectedName || seenKinds.has(artifact.kind)) {
+    fail('manifest artifact identity is invalid');
+  }
+  seenKinds.add(artifact.kind);
+  const artifactPath = resolve(loaded.directory, artifact.path);
+  if (!existsSync(artifactPath)) fail(`manifest artifact is missing: ${artifactPath}`);
+  if (loaded.manifest.deliveryEvidenceVersion === 1 && !artifact.requiredResources?.length) fail('Required HAP resource inventory is missing');
+  return artifactPath;
+}
+
+export function verifyManifestWithInspector(path, inspector) {
+  const loaded = loadManifest(path);
+  const abi = validateManifestEnvelope(loaded);
+  const seenKinds = new Set();
+  const verified = [];
+  for (const artifact of loaded.manifest.artifacts) {
+    const artifactPath = checkedArtifactDescriptor(loaded, artifact, seenKinds);
+    const current = measureBuildStep('inspectHap', () =>
+      inspector(artifactPath, artifact.kind, artifact.path, artifact.requiredResources, abi, loaded.manifest.expectedVersion));
+    verified.push(finalizeVerifiedArtifact(loaded, artifact, current));
+  }
+  return finalizeVerifiedManifest(loaded, verified);
+}
+
+export async function verifyManifestWithInspectorAsync(path, inspector) {
+  const loaded = loadManifest(path);
+  const abi = validateManifestEnvelope(loaded);
+  const seenKinds = new Set();
+  const verified = [];
+  for (const artifact of loaded.manifest.artifacts) {
+    const artifactPath = checkedArtifactDescriptor(loaded, artifact, seenKinds);
+    const current = await inspector(artifactPath, artifact.kind, artifact.path, artifact.requiredResources, abi, loaded.manifest.expectedVersion);
+    verified.push(finalizeVerifiedArtifact(loaded, artifact, current));
+  }
+  return finalizeVerifiedManifest(loaded, verified);
 }
 
 const BUNDLE_LOOKUP_UNAVAILABLE = 'error: failed to get information and the parameters may be wrong.';
@@ -481,11 +551,24 @@ function targetReference(target) {
 }
 
 function assertTargetConnected(hdc, target, serverKey) {
+  if (activePreflightRoute?.target === target && activePreflightRoute?.serverKey === serverKey) return;
   const output = runTargetHdc(hdc, target, serverKey, ['list', 'targets', '-v']).stdout ?? '';
   const state = parseTargetState(output, target);
   if (state !== 'connected') {
     fail(`The exact HDC target is not connected on server ${serverKey} (state: ${state}). Refresh the target on that server with reader-hdc-lease.mjs list targets -v.`);
   }
+}
+
+function handlePreflightResult(result) {
+  if (result.status === 0) return;
+  let report;
+  try { report = JSON.parse(result.stdout); } catch { report = undefined; }
+  const notable = (report?.steps ?? []).filter((step) => step.severity === 'block' || step.severity === 'warn');
+  const detail = notable.length
+    ? notable.map((step) => `${step.id}: ${step.detail}`).join('; ')
+    : `${result.stderr ?? result.stdout ?? `exit ${result.status}`}`.trim();
+  const next = report?.next?.length ? ` Next: ${report.next.join(' | ')}` : '';
+  fail(`HDC preflight ${report?.result ?? 'FAILED'} before install: ${detail}.${next}`, 3);
 }
 
 // Read-only readiness gate before a real install. It reports and stops only:
@@ -500,15 +583,21 @@ export function assertHdcPreflight(hdc, target, serverKey, runner = run) {
   const result = runner(process.execPath, [HDC_PREFLIGHT_SCRIPT,
     '--hdc', hdc, '--target', target, '--server-key', serverKey, '--json'],
     { allowFailure: true, timeoutMs: 120_000 });
-  if (result.status === 0) return;
-  let report;
-  try { report = JSON.parse(result.stdout); } catch { report = undefined; }
-  const notable = (report?.steps ?? []).filter((step) => step.severity === 'block' || step.severity === 'warn');
-  const detail = notable.length
-    ? notable.map((step) => `${step.id}: ${step.detail}`).join('; ')
-    : `${result.stderr ?? result.stdout ?? `exit ${result.status}`}`.trim();
-  const next = report?.next?.length ? ` Next: ${report.next.join(' | ')}` : '';
-  fail(`HDC preflight ${report?.result ?? 'FAILED'} before install: ${detail}.${next}`, 3);
+  handlePreflightResult(result);
+}
+
+async function assertHdcPreflightAsync(hdc, target, serverKey) {
+  if (process.env.READER_HDC_PREFLIGHT === 'off') return;
+  const result = await new Promise((resolveResult, reject) => {
+    execFile(process.execPath, [HDC_PREFLIGHT_SCRIPT,
+      '--hdc', hdc, '--target', target, '--server-key', serverKey, '--json'],
+      { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL' },
+      (error, stdout, stderr) => {
+        if (error && typeof error.code !== 'number') reject(error);
+        else resolveResult({ status: error?.code ?? 0, stdout, stderr });
+      });
+  });
+  handlePreflightResult(result);
 }
 
 function installedMetadata(hdc, target, serverKey, settings = {}) {
@@ -596,7 +685,7 @@ function resolveDeployment(options, mode = 'inspect') {
   assertTargetConnected(hdc, target, hdcRoute.serverKey);
   const runHdc = (args, settings = {}) => runTargetHdc(hdc, target, hdcRoute.serverKey, args, settings);
   const query = (command, settings = {}) => runHdc(['-t', target, 'shell', command], settings);
-  const observeReadiness = () => targetReadiness({ targetKind, targetEndpoint: target, vmLog,
+  const observeReadiness = prior => targetReadiness({ targetKind, targetEndpoint: target, vmLog, prior,
     query: command => readinessQueryOutput(command,
       query(command, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true })) });
   const observeInstalled = () => installedMetadata(hdc, target, hdcRoute.serverKey);

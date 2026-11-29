@@ -257,6 +257,7 @@ export function copySourceSandbox(source, destination, sandboxRoot = tmpdir(), {
     '.worktrees',
     'docs',
     'evidence',
+    'fonts-pack',
     'tests',
   ];
   const excludes = [
@@ -545,6 +546,10 @@ function verifySignature(hapPath) {
 
 export function inspectHap(hapPath, kind, publicPath = basename(hapPath), requiredResources, abi = 'arm64-v8a', expectedVersion) {
   return inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion).artifact;
+}
+
+export async function inspectHapAsync(hapPath, kind, publicPath = basename(hapPath), requiredResources, abi = 'arm64-v8a', expectedVersion) {
+  return (await inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion)).artifact;
 }
 
 const bundledSourceEntry = 'resources/rawfile/reader-tested-book-source-collection.json';

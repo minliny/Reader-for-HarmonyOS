@@ -1,5 +1,6 @@
 import { Font } from '@ohos.arkui.UIContext';
-import { loadReaderFontChecked, readerFontLoadReady } from '../platform/ReaderFontLoadHost';
+import { fileIo } from '@kit.CoreFileKit';
+import { loadReaderFontChecked, markReaderFontFallbackReady, readerFontLoadReady } from '../platform/ReaderFontLoadHost';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   READER_FONT_INTER,
@@ -20,30 +21,68 @@ import {
   READER_FONT_ZHUQUE_FANGSONG,
 } from './ReaderFontFamilies.ts';
 
+let sandboxFontsDir: string | undefined;
+let userImportedFontsDir: string | undefined;
+
+export function configureReaderFontsRoot(filesDir: string): void {
+  if (!filesDir) return;
+  const trimmed = filesDir.endsWith('/') ? filesDir.slice(0, -1) : filesDir;
+  sandboxFontsDir = `${trimmed}/fonts`;
+  userImportedFontsDir = `${trimmed}/user-fonts`;
+}
+
 function bundledFontSource(family: string): Resource | undefined {
   if (family === READER_FONT_INTER) return $rawfile('InterVariable.ttf');
-  if (family === READER_FONT_NOTO_SERIF_SC_BOLD) return $rawfile('NotoSerifSC-Bold.ttf');
-  if (family === READER_FONT_NOTO_SERIF_SC_REGULAR) return $rawfile('NotoSerifSC-Regular.ttf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_REGULAR) return $rawfile('NotoSansSC-UIRegular.otf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_550) return $rawfile('ReaderMangaSans550.otf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_600) return $rawfile('ReaderMangaSans600.otf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_650) return $rawfile('ReaderMangaSans650.otf');
   if (family === READER_FONT_NOTO_SANS_SC_UI_900) return $rawfile('ReaderMangaSans900.otf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_MEDIUM) return $rawfile('NotoSansSC-UIMedium.otf');
-  if (family === READER_FONT_NOTO_SANS_SC_UI_BOLD) return $rawfile('NotoSansSC-UIBold.otf');
-  if (family === READER_FONT_NOTO_SANS_SC) return $rawfile('NotoSansSC-VF.otf');
-  if (family === READER_FONT_LXGW_WENKAI_LITE) return $rawfile('LXGWWenKaiLite-Regular.ttf');
-  if (family === READER_FONT_LXGW_WENKAI_GB_LITE) return $rawfile('LXGWWenKaiGBLite-Regular.ttf');
-  if (family === READER_FONT_ZHUQUE_FANGSONG) return $rawfile('ZhuqueFangsong-Regular.ttf');
-  if (family === READER_FONT_SARASA_MONO_SC) return $rawfile('SarasaMonoSC-Regular.ttf');
+  return undefined;
+}
+
+function externalFontFileName(family: string): string | undefined {
+  if (family === READER_FONT_NOTO_SERIF_SC_BOLD) return 'NotoSerifSC-Bold.ttf';
+  if (family === READER_FONT_NOTO_SERIF_SC_REGULAR) return 'NotoSerifSC-Regular.ttf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_REGULAR) return 'NotoSansSC-UIRegular.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_550) return 'ReaderMangaSans550.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_600) return 'ReaderMangaSans600.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_650) return 'ReaderMangaSans650.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_MEDIUM) return 'NotoSansSC-UIMedium.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_BOLD) return 'NotoSansSC-UIBold.otf';
+  if (family === READER_FONT_NOTO_SANS_SC) return 'NotoSansSC-VF.otf';
+  if (family === READER_FONT_LXGW_WENKAI_LITE) return 'LXGWWenKaiLite-Regular.ttf';
+  if (family === READER_FONT_LXGW_WENKAI_GB_LITE) return 'LXGWWenKaiGBLite-Regular.ttf';
+  if (family === READER_FONT_ZHUQUE_FANGSONG) return 'ZhuqueFangsong-Regular.ttf';
+  if (family === READER_FONT_SARASA_MONO_SC) return 'SarasaMonoSC-Regular.ttf';
+  return undefined;
+}
+
+function resolveSandboxFontUri(fileName: string): string | undefined {
+  const candidates: string[] = [];
+  if (sandboxFontsDir !== undefined) candidates.push(`${sandboxFontsDir}/${fileName}`);
+  if (userImportedFontsDir !== undefined) candidates.push(`${userImportedFontsDir}/${fileName}`);
+  for (const path of candidates) {
+    try {
+      if (fileIo.accessSync(path)) return `file://${path}`;
+    } catch { /* Probe next directory or fall back to system HarmonyOS Sans. */ }
+  }
   return undefined;
 }
 
 /** Called by startup/configuration before admitting a new layout. System
- * families need no file load; custom faces are prepared by their file owner. */
+ * families need no file load; bundled faces load from rawfile and optional CJK
+ * faces load from sandbox files/fonts/ with graceful fallback to HarmonyOS Sans. */
 export function prepareReaderFontFamily(family: string): Promise<void> {
-  const source = bundledFontSource(family);
-  return source === undefined ? Promise.resolve() : loadReaderFontChecked(family, source);
+  const bundled = bundledFontSource(family);
+  if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
+  const externalFile = externalFontFileName(family);
+  if (externalFile === undefined) return Promise.resolve();
+  const uri = resolveSandboxFontUri(externalFile);
+  if (uri === undefined) {
+    markReaderFontFallbackReady(family);
+    return Promise.resolve();
+  }
+  return loadReaderFontChecked(family, uri).catch((error: Error): void => {
+    reportFontFailure(error);
+    markReaderFontFallbackReady(family);
+  });
 }
 
 /** First-build admission must not mistake a submitted/custom font for ready.
