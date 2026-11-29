@@ -1016,7 +1016,7 @@ export function SourceManagementList($$: SourceManagementListOwnerSlot, surfaces
         SourceManagementCategoryFilter({ owner: surfaces.filters });
       }.id('reader-source-filter-block').width('100%').padding({ bottom: TOK_SPACE_CONTROL_INLINE });
     }
-    if (!$$.owner.paint().hasReadableSources && !$$.owner.hasPendingReadRecovery()) {
+    if (!$$.owner.paint().hasReadableSources && !$$.owner.hasPendingReadRecovery() && surfaces.recovery.shouldShowEmptyReadState()) {
       ListItem() {
         SourceManagementReadState({ owner: surfaces.recovery });
       }.id('reader-source-empty-state');

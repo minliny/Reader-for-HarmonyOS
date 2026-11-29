@@ -33,7 +33,7 @@ import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeom
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { SourceManagementFiltersOwner, SourceManagementFilterPaint, SourceManagementGroupSheet, SourceManagementMoreMenu, SourceManagementGroupSearch, SourceManagementGroupFooter, type SourceManagementFiltersHost } from './SourceManagementFiltersAndGroupSheet';
 import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, SourceManagementBatchFooter, SourceManagementBatchHeaderAction, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
-import { SourceManagementRecoveryOwner, SourceManagementRecoveryBanner, type SourceManagementRecoveryHost } from './SourceManagementRecoveryBanner';
+import { SourceManagementRecoveryOwner, SourceManagementRecoveryPaint, SourceManagementRecoveryBanner, type SourceManagementRecoveryHost } from './SourceManagementRecoveryBanner';
 
 let sourceTemporaryGeneration: number = 0;
 
@@ -42,6 +42,7 @@ export struct SourceManagementPage {
 
   @State private filterPaint: SourceManagementFilterPaint = new SourceManagementFilterPaint();
   @State private listPaint: SourceManagementListPaint = new SourceManagementListPaint();
+  @State private recoveryPaint: SourceManagementRecoveryPaint = new SourceManagementRecoveryPaint();
 
   // Read native state at use time so nested callbacks see the current opening and input gates.
   private readonly filtersHost: SourceManagementFiltersHost = {
@@ -260,6 +261,7 @@ export struct SourceManagementPage {
 
   private readonly recovery: SourceManagementRecoveryOwner = new SourceManagementRecoveryOwner({
     host: this.recoveryHost,
+    paint: (): SourceManagementRecoveryPaint => this.recoveryPaint,
     readback: {
       listReadPending: () => this.list.sourceAnchorReadPending(),
       filterHeight: () => this.list.filterHeight(),
@@ -813,6 +815,7 @@ export struct SourceManagementPage {
   private onSourcesChanged(): void {
     this.filters.invalidateGroupChoices();
     this.list.scheduleProjectionRefresh();
+    this.recovery.syncLoadingVisibility();
     this.recovery.scheduleImportStatusReadyObservation();
   }
 

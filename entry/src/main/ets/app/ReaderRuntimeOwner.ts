@@ -6,6 +6,7 @@ import { requireStorageProbeIdentity, requireCoreBuildIdentity, requireCoreStora
   requireSourceSwitchRecoveryCount, type CoreBuildIdentity } from './ReaderCoreStartupAdmission';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
 import { readerRuleMutationEffects } from './ReaderRuleMutationEffects';
+import { isSourceManagementMutation } from '../features/source/application/SourceReadPolicy';
 import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
@@ -116,6 +117,30 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
   private downloadProtectionRevision: number = 0;
   private readingRecordGateway: ReadingRecordGateway | undefined;
   private readingProgressJournal: ReadingProgressJournal | undefined;
+  private sourceManagementRevision: number = 0;
+  private readonly sourceManagementObservers: Set<() => void> = new Set();
+
+  sourceManagementCatalogRevision(): number {
+    return this.sourceManagementRevision;
+  }
+
+  observeSourceManagementChanges(listener: () => void): () => void {
+    this.sourceManagementObservers.add(listener);
+    return (): void => {
+      this.sourceManagementObservers.delete(listener);
+    };
+  }
+
+  private notifySourceManagementChanged(): void {
+    this.sourceManagementRevision += 1;
+    for (const listener of Array.from(this.sourceManagementObservers)) {
+      try {
+        listener();
+      } catch (_) {
+        // Source management UI refreshes must never break Core command completion.
+      }
+    }
+  }
 
   /** One application-owned duration outbox, independent of reading routes. */
   getReadingRecordGateway(): ReadingRecordGateway {
@@ -648,6 +673,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     // Content mutation revokes aliases before physical cache maintenance or
     // restore can wait for live display files. Ordinary progress stays valid.
     this.images.retireInvalidDisplaySessions();
+    let dispatched = false;
     try {
       await this.start();
       const runtime = this.runtime;
@@ -663,6 +689,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
         options.canContinue?.() === false || options.canDispatch?.() === false) {
         throw new ReaderCoreNotDispatchedError('Reader Core request was not dispatched');
       }
+      dispatched = true;
       options.onDispatch?.();
       if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
         // Content validity was invalidated before startup/request admission.
@@ -752,10 +779,14 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
       throw error;
     } finally {
       if (invalidatesPreparation) preparations.finishRequest(method, params);
-      const effectMethod = readerRuleMutationEffects(method, params).method;
+      const effect = readerRuleMutationEffects(method, params);
+      const effectMethod = effect.method;
       if (effectMethod === 'reading.progress.update' || effectMethod === 'bookshelf.add' || effectMethod === 'source.update' ||
         effectMethod === 'source.supply' || effectMethod === 'replace.persist' || effectMethod === 'replace.undo' ||
         effectMethod === 'reader.chinese-conversion.put') this.wakeReadingPreparations();
+      if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {
+        this.notifySourceManagementChanged();
+      }
     }
   }
 
@@ -1049,6 +1080,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     this.preparationWakeTimer = -1;
     this.entryPreparations?.close();
     this.bookCoordinator?.close();
+    this.sourceManagementObservers.clear();
     if (this.closeTask !== undefined) {
       return this.closeTask;
     }
