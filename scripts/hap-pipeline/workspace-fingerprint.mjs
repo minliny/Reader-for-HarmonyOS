@@ -13,6 +13,15 @@ export const REPO_ROOT = resolve(dirname(SCRIPT_PATH), '..');
 export const WORKSPACE_ROOT = resolve(REPO_ROOT, '..');
 export const CORE_ROOT = resolve(WORKSPACE_ROOT, 'Reader-Core');
 
+const FOUNDATION_CONTRACT_INPUTS = [
+  'foundation-contracts/src',
+  'foundation-contracts/Index.ts',
+  'foundation-contracts/build-profile.json5',
+  'foundation-contracts/hvigorfile.ts',
+  'foundation-contracts/oh-package.json5',
+  'foundation-contracts/oh-package-lock.json5',
+].filter(path => path !== 'foundation-contracts/oh-package-lock.json5' || existsSync(resolve(REPO_ROOT, path)));
+
 export const BUILD_INPUTS = [
   'AppScope',
   APP_RELEASE_LEDGER,
@@ -20,7 +29,7 @@ export const BUILD_INPUTS = [
   'entry/libs',
   'entry/vendor/core-harmony',
   // The contract HAR is a first-party build input and must be sealed with the HAP.
-  'foundation-contracts',
+  ...FOUNDATION_CONTRACT_INPUTS,
   'build-profile.json5',
   'entry/build-profile.json5',
   'hvigor-config.json5',
@@ -33,7 +42,7 @@ export const BUILD_INPUTS = [
   'entry/oh-package-lock.json5',
 ];
 export const DEPENDENCY_INPUTS = BUILD_INPUTS.filter(path => /(?:^|\/)oh-package(?:-lock)?\.json5$/.test(path) ||
-  path === 'entry/vendor/core-harmony' || path === 'foundation-contracts');
+  path === 'entry/vendor/core-harmony' || FOUNDATION_CONTRACT_INPUTS.includes(path));
 // App identity, controller snapshots and storage proofs bind the same implementation files.
 export const HAP_PIPELINE_INPUTS = [
   'scripts/hap-pipeline.mjs',
