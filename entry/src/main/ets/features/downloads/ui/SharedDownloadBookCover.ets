@@ -45,7 +45,10 @@ export struct SharedDownloadBookCover {
       } else {
         ForEach([this.requestIdentity()], (identity: string): void => {
           Image(this.coverUrl.trim()).width(this.coverWidth).height(this.coverHeight).objectFit(ImageFit.Cover)
-            .autoResize(true).sourceSize({ width: this.coverWidth, height: this.coverHeight })
+            .autoResize(true).sourceSize({
+              width: Math.max(1, Math.round(this.getUIContext().vp2px(this.coverWidth))),
+              height: Math.max(1, Math.round(this.getUIContext().vp2px(this.coverHeight))),
+            })
             .onError((): void => this.rejectImage(identity));
         }, (identity: string): string => identity);
       }

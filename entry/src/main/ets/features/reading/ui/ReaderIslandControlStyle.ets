@@ -16,7 +16,7 @@ import { readerIslandPlaybackLayout, READER_ISLAND_TARGET_VP, READER_ISLAND_TRAN
 import { ReaderTextStyle, TYPE_READER_APPEARANCE_RETAINED_STEP_BUTTON_VALUE,
   TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE, TYPE_READER_PANEL_LABEL,
   TYPE_APP_ROW_DETAIL } from '../../../ui/foundation/ReaderTypography';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 
 type ReaderIslandActionKind = 'step' | 'transport' | 'font';
 
@@ -173,10 +173,16 @@ export struct ReaderIslandSwitchRow {
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
           .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
           .fontColor(readerAppColor(readerIslandControlPaint(this.actionReady).ink, this.scheme));
-        ReaderControlSwitchTrack({ value: this.value,
-          activeColor: readerAppColor(this.actionReady ? 'TOK_READ_PRIMARY' :
+        ReaderToggle({
+          value: this.value,
+          trackWidth: 38,
+          trackHeight: 22,
+          passiveDisplay: true,
+          actionEnabled: this.actionReady,
+          inputIdentity: this.nativeId || `island-switch:${this.label}`,
+          checkedColor: readerAppColor(this.actionReady ? 'TOK_READ_PRIMARY' :
             'app.readerIsland.controlDisabledInk', this.scheme),
-          inactiveColor: readerAppColor(this.actionReady ? 'app.toggle.inactiveTrack' :
+          uncheckedColor: readerAppColor(this.actionReady ? 'app.toggle.inactiveTrack' :
             'app.readerIsland.controlDisabledBorder', this.scheme),
         }).flexShrink(0);
       }.width('100%').alignItems(VerticalAlign.Center)

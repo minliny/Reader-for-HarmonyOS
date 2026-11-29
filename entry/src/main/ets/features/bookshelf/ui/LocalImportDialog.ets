@@ -30,6 +30,7 @@ import { localImportPanelHeight } from './LocalImportLayout';
 import type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
 import type { LocalImportBatch, LocalImportItem } from '../application/LocalBookImportGateway';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {
   SurfaceHorizontalFrame,
   SurfaceWidthSpec,
@@ -121,6 +122,14 @@ export struct LocalImportDialog {
     this.wasImporting = false;
     this.selectionFocusPending = true;
     registerReaderFonts(this.getUIContext().getFont());
+    if (!this.embeddedPreview) {
+      ReaderWindowCoordinator.claimAppOverlayChrome('local-import',
+        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
+          owner: 'local-import',
+          mountId: 'local-import',
+          accepts: (): boolean => this.mounted && !this.embeddedPreview,
+        });
+    }
     this.onPresentationChanged();
     this.onRecoveryChanged();
   }
@@ -128,6 +137,7 @@ export struct LocalImportDialog {
   aboutToDisappear(): void {
     this.transientFeedback.reset();
     this.mounted = false; this.motionGeneration += 1;
+    if (!this.embeddedPreview) ReaderWindowCoordinator.releaseAppOverlayChrome('local-import');
     this.pickerAdmissionRevision += 1;
     this.selectionFocusRevision += 1;
   }

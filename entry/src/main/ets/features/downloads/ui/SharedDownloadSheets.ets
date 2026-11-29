@@ -430,13 +430,19 @@ export class SharedDownloadSheetsOwner {
 
   ownsOverlayChrome(): boolean { return this.overlayChromeClaimed; }
 
+  private overlayChromeToken(identity: string = this.view.frame.mount.mountedIdentity()): string {
+    return `download-sheets:${identity}`;
+  }
+
   releaseUnmountedChrome(restore: boolean): void {
+    const token = this.overlayChromeToken();
     this.overlayChromeClaimed = false;
-    if (restore) ReaderWindowCoordinator.requestAppChrome();
+    if (restore) ReaderWindowCoordinator.releaseAppOverlayChrome(token);
   }
 
   releaseReplacedChrome(): void {
-    if (this.overlayChromeClaimed) ReaderWindowCoordinator.requestAppChrome();
+    const token = this.overlayChromeToken();
+    if (this.overlayChromeClaimed) ReaderWindowCoordinator.releaseAppOverlayChrome(token);
     this.overlayChromeClaimed = false;
   }
 
@@ -514,12 +520,20 @@ export class SharedDownloadSheetsOwner {
       if (!this.view.frame.presentationIsCurrent(generation) || this.view.frame.mount.mountedIdentity() !== identity ||
         requestGeneration !== this.overlayChromeRequestGeneration) return;
       if (this.paint().sheetExitPending && this.view.modal.sheet().length === 0 && this.view.modal.confirmation().length === 0) return;
+      const token = this.overlayChromeToken(identity);
       if (this.view.modal.sheet().length > 0 || this.view.modal.confirmation().length > 0) {
-        ReaderWindowCoordinator.requestOverlayChrome(this.overlayWindowChrome());
+        ReaderWindowCoordinator.claimAppOverlayChrome(token, this.overlayWindowChrome(), {
+          owner: 'download-sheets',
+          routeGeneration: generation,
+          mountId: identity,
+          accepts: (): boolean => this.view.frame.presentationIsCurrent(generation) &&
+            this.view.frame.mount.mountedIdentity() === identity &&
+            requestGeneration === this.overlayChromeRequestGeneration,
+        });
         this.overlayChromeClaimed = true;
       } else if (this.overlayChromeClaimed) {
-        ReaderWindowCoordinator.requestAppChrome();
         this.overlayChromeClaimed = false;
+        ReaderWindowCoordinator.releaseAppOverlayChrome(token);
       }
     });
   }
@@ -543,7 +557,7 @@ export class SharedDownloadSheetsOwner {
       navigationPaper = readerAppColor(operationsSheet ? operationsRole : 'app.surface.menuSolid', scheme);
       navigationInk = operationsSheet ? readerAppColor(drawer.inkRole, scheme) : pageInk;
     }
-    const style = new ReaderWindowChromeStyle(statusPaper, scheme === 'night' ? 'light' : 'dark', statusInk);
+    const style = new ReaderWindowChromeStyle(statusPaper, scheme === 'night' ? 'light' : 'dark', statusInk, '', true);
     style.navigationUnderlayColor = sheetVisible ? '#00000000' : navigationPaper;
     style.navigationContentColor = navigationInk;
     return style;
@@ -1445,7 +1459,7 @@ function DownloadRangeBoundInput(owner: SharedDownloadSheetsOwner, input: Downlo
     .onDisAppear((): void => (input.start ? owner.rangeStartTarget : owner.rangeEndTarget).unmount(owner.rangeInputId(input.start, input.opening, input.revision)))
     .layoutWeight(1).type(InputType.Number)
     .enabled(owner.paint().rangeDraft.catalog !== undefined && !owner.paint().rangeDraft.catalogChanged)
-    .constraintSize({ minHeight: readerScaledControlHeight(40, DOWNLOAD_VISUAL.controlLineHeight, owner.view.frame.fontScale()) })
+    .constraintSize({ minHeight: readerScaledControlHeight(44, DOWNLOAD_VISUAL.controlLineHeight, owner.view.frame.fontScale()) })
     .borderRadius(10)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) })
     .padding({ left: 12, right: 12 })

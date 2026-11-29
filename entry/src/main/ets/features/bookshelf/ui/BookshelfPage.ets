@@ -458,7 +458,9 @@ export struct BookshelfPage {
     this.modeReconcileBusy = false;
     this.bookActionSheetVisible = false;
     this.pendingBookAction = undefined;
-    if (this.actionSheetChromeId.length > 0 && this.isCurrentChromeHost(this.navigationGeneration)) ReaderWindowCoordinator.requestAppChrome();
+    if (this.actionSheetChromeId.length > 0) {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-action:${this.actionSheetChromeId}`);
+    }
     this.actionSheetChromeId = '';
     this.actionBook = undefined;
     this.actionSheetId = '';
@@ -562,7 +564,13 @@ export struct BookshelfPage {
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.actionSheetChromeId = presentationId;
-    ReaderWindowCoordinator.requestOverlayChrome(style);
+    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-action:${presentationId}`, style, {
+      owner: 'bookshelf-action',
+      routeGeneration: this.navigationGeneration,
+      mountId: presentationId,
+      accepts: (): boolean => this.isCurrentChromeHost(this.actionSheetNavigation) &&
+        this.isCurrentBookActionSheet(presentationId, book),
+    });
   }
 
   private bookActionSheetSpec(): SheetSurfaceSpec {
@@ -1301,7 +1309,10 @@ export struct BookshelfPage {
         Image(this.coverUrl(book) as string)
           .width(metrics.gridCardWidth)
           .height(metrics.gridCoverHeight)
-          .autoResize(true).sourceSize({ width: metrics.gridCardWidth, height: metrics.gridCoverHeight })
+          .autoResize(true).sourceSize({
+            width: Math.max(1, Math.round(this.getUIContext().vp2px(metrics.gridCardWidth))),
+            height: Math.max(1, Math.round(this.getUIContext().vp2px(metrics.gridCoverHeight))),
+          })
           .objectFit(ImageFit.Cover)
           .borderRadius(this.projectionCoverRadius(expandedLayout))
           .onError(this.coverErrorHandler(this.coverUrl(book)));
@@ -1479,7 +1490,7 @@ export struct BookshelfPage {
     this.actionSheetFocusTarget = undefined;
     if (this.actionSheetChromeId === presentationId) {
       this.actionSheetChromeId = '';
-      if (this.isCurrentChromeHost(this.navigationGeneration)) ReaderWindowCoordinator.requestAppChrome();
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-action:${presentationId}`);
     }
     if (navigation !== this.navigationGeneration) return;
     if (action !== undefined) action();

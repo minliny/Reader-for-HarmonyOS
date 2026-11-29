@@ -267,8 +267,10 @@ export struct SourceV9CheckDialog {
         if (this.mode === 'search') {
           TextInput({ text: this.keyword, placeholder: '自定义测试词' })
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13)
-            .fontColor(readerAppColor('TOK_INK', this.scheme)).backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
-            .width('100%').constraintSize({ minHeight: readerScaledControlHeight(40, 18, this.fontScale()) }).borderRadius(10)
+            .fontColor(readerAppColor('TOK_INK', this.scheme))
+            .placeholderColor(readerAppColor('TOK_MUTED', this.scheme))
+            .backgroundColor(readerAppColor('app.sourceUi.field', this.scheme))
+            .width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(10)
             .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
             .cancelButton({ style: CancelButtonStyle.INPUT })
             .enabled(!this.running && this.inputEnabled)

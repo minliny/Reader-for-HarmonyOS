@@ -94,7 +94,7 @@ export struct LocalBookDetail {
   @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageLink('readerAppForeground') @Watch('onShareForegroundChanged') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences') private navigationAppearance: ReaderNavigationPreferences =
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('invalidateFrame') private navigationAppearance: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageLink('readerWindowMetricsRevision') @Watch('onMangaGeometryChanged') readerWindowMetricsRevision: number = 0;
   @Prop @Watch('onBookChanged') book: ReadingBookDetail;
@@ -780,7 +780,10 @@ export struct LocalBookDetail {
   private detailCover(width: number, height: number) {
     if (this.hasCover()) {
       Image(this.displayCoverUrl() as string).width(width).height(height).objectFit(ImageFit.Cover).borderRadius(8)
-        .autoResize(true).sourceSize({ width: width, height: height })
+        .autoResize(true).sourceSize({
+          width: Math.max(1, Math.round(this.getUIContext().vp2px(width))),
+          height: Math.max(1, Math.round(this.getUIContext().vp2px(height))),
+        })
         .onError(this.coverErrorHandler(this.displayCoverUrl()));
     } else {
       NoCoverCover({ coverWidth: width, coverHeight: height, glyph: this.book.title,
@@ -1280,7 +1283,7 @@ export struct LocalBookDetail {
     if (!this.mounted || this.book === undefined) return;
     const metrics = ReaderWindowCoordinator.metrics();
     const headerInputs = JSON.stringify([this.liveWidth(), this.safeLeft(), this.safeRight(),
-      metrics.systemFontScale, metrics.densityPixels, metrics.ready,
+      metrics.systemFontScale, metrics.densityPixels, metrics.ready, isReaderNativeChromeStyle(this.navigationAppearance),
       this.book.sourceId, this.book.bookId, this.book.contentKind, this.book.contentKind === 'manga' && this.mangaFontsReady]);
     const footerInputs = JSON.stringify([headerInputs, this.detailKindConfirmed(), this.readingActionLabel(), this.shelfActionLabel()]);
     if (headerInputs !== this.headerInputs) {

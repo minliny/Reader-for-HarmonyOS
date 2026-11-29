@@ -42,6 +42,11 @@ export struct ReaderToggle {
   @Prop specId: ReaderToggleSpecId = 'standard-toggle';
   @Prop value: boolean = false;
   @Prop checkedColor: string | undefined = undefined;
+  @Prop uncheckedColor: string | undefined = undefined;
+  @Prop thumbColor: string | undefined = undefined;
+  @Prop trackWidth: number = 44;
+  @Prop trackHeight: number = 26;
+  @Prop passiveDisplay: boolean = false;
   @Prop @Watch('onAvailabilityChanged') actionEnabled: boolean = true;
   @Prop @Watch('onAvailabilityChanged') isBusy: boolean = false;
   @Prop @Watch('clearFocusContinuation') inputIdentity: string = '';
@@ -91,14 +96,21 @@ export struct ReaderToggle {
         ForEach([this.nativeRevision], (revision: number): void => {
           Toggle({ type: ToggleType.Switch, isOn: this.value })
             .attributeModifier(new ReaderPaperMaterial())
-            .width(44).height(26)
+            .width(this.trackWidth).height(this.trackHeight)
             .selectedColor(this.checkedColor ?? readerAppColor(resolveReaderToggleSpec(this.specId).checkedColor, this.appThemeScheme))
-            .switchStyle({ pointRadius: 10, trackBorderRadius: 13,
-              pointColor: readerAppColor(resolveReaderToggleSpec(this.specId).thumbColor, this.appThemeScheme),
-              unselectedColor: readerAppColor(resolveReaderToggleSpec(this.specId).uncheckedColor, this.appThemeScheme) })
-            .responseRegion({ x: 0, y: -9, width: 44, height: 44 })
-            .enabled(this.canAct(identity)).focusable(this.canAct(identity))
-            .accessibilityText(this.accessibilityLabel)
+            .switchStyle({
+              pointRadius: Math.max(6, Math.round(this.trackHeight * 10 / 26)),
+              trackBorderRadius: this.trackHeight / 2,
+              pointColor: this.thumbColor ?? readerAppColor(resolveReaderToggleSpec(this.specId).thumbColor, this.appThemeScheme),
+              unselectedColor: (this.uncheckedColor !== undefined && this.uncheckedColor.length > 0 ?
+                this.uncheckedColor : readerAppColor(resolveReaderToggleSpec(this.specId).uncheckedColor, this.appThemeScheme)),
+            })
+            .responseRegion({ x: 0, y: -(Math.max(0, 44 - this.trackHeight) / 2), width: Math.max(44, this.trackWidth), height: Math.max(44, this.trackHeight) })
+            .enabled(this.passiveDisplay ? (this.actionEnabled && !this.isBusy) : this.canAct(identity))
+            .focusable(!this.passiveDisplay && this.canAct(identity))
+            .hitTestBehavior(this.passiveDisplay ? HitTestMode.None : HitTestMode.Default)
+            .accessibilityLevel(this.passiveDisplay ? 'no' : 'auto')
+            .accessibilityText(this.passiveDisplay ? '' : this.accessibilityLabel)
             .id(this.nativeFocusId(identity, revision))
             .onFocus((): void => {
               this.diagnosticFocus('keyboard-focus', revision);
@@ -123,10 +135,10 @@ export struct ReaderToggle {
                 this.pendingKeyboardAfterAccessibilityRevision = -1;
               }
             })
-            .onAppear((): void => this.restoreNativeFocus(identity, revision))
-            .onChange((next: boolean): void => this.toggle(identity, revision, next));
+            .onAppear((): void => { if (!this.passiveDisplay) this.restoreNativeFocus(identity, revision); })
+            .onChange((next: boolean): void => { if (!this.passiveDisplay) this.toggle(identity, revision, next); });
         }, (revision: number): string => revision.toString());
-      }.width(44).height(26).clip(false);
+      }.width(this.trackWidth).height(this.trackHeight).clip(false);
     }, (identity: string): string => identity);
   }
   private canAct(identity: string): boolean {

@@ -33,7 +33,7 @@ import {
 import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type { ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import {
   readerControlTtsEngineLabel,
   readerControlTtsVoiceLabel,
@@ -261,11 +261,15 @@ export struct ReaderControlTtsConfigSection {
           .fontSize(TYPE_READER_TTS_RETAINED_TOGGLE_ROW_VALUE.fontSizeFp)
           .fontColor(readerAppColor('TOK_TTS_INK', this.appScheme))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityLevel('no');
-        ReaderControlSwitchTrack({
+        ReaderToggle({
           value: this.toggleValue(kind),
           trackWidth: 42,
-          activeColor: readerAppColor('TOK_TTS_TEAL', this.appScheme),
-          inactiveColor: readerAppColor('app.control.paint.C6BFB2', this.appScheme),
+          trackHeight: 24,
+          passiveDisplay: true,
+          actionEnabled: this.fullInputEnabled,
+          inputIdentity: `tts-detail:${kind}`,
+          checkedColor: readerAppColor('TOK_TTS_TEAL', this.appScheme),
+          uncheckedColor: readerAppColor('app.control.paint.C6BFB2', this.appScheme),
           thumbColor: readerAppColor('app.toggle.thumb', this.appScheme),
         }).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.width('100%').height('100%').padding({ left: 14, right: 15 }).alignItems(VerticalAlign.Center)

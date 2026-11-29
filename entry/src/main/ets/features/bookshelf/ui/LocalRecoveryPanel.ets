@@ -16,6 +16,8 @@ import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/Read
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { CategorySection } from '../../settings/ui/CategorySection';
 import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../platform/backup/LocalRecoveryFormat';
 import { LocalRecoveryGateway, type LocalRecoveryOutcome } from '../application/LocalRecoveryGateway';
@@ -135,6 +137,9 @@ export struct LocalRecoveryPanel {
   }
 
   private retireDialog(): void {
+    if (this.dialogTicket > 0) {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`local-recovery:${this.dialogTicket}`);
+    }
     this.confirmedDialogTicket = 0;
     this.dialogTicket = 0;
     this.coverVisible = false;
@@ -376,6 +381,20 @@ export struct LocalRecoveryPanel {
       .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
         [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
       .accessibilityLevel('no')
+      .onAppear((): void => {
+        if (ticket > 0 && ticket === this.dialogTicket) {
+          ReaderWindowCoordinator.claimAppOverlayChrome(`local-recovery:${ticket}`,
+            readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)), {
+              owner: 'local-recovery',
+              routeGeneration: this.navigationGeneration,
+              mountId: `local-recovery:${ticket}`,
+              accepts: (): boolean => this.mounted && ticket === this.dialogTicket,
+            });
+        }
+      })
+      .onDisAppear((): void => {
+        if (ticket > 0) ReaderWindowCoordinator.releaseAppOverlayChrome(`local-recovery:${ticket}`);
+      })
       .onClick((): void => this.dismissDialog(ticket));
     ReaderDialogViewport({ scroller: this.dialogScroller, nativeId: this.dialogScrollBinding.id,
       onScrollAppeared: (): void => this.dialogScrollBinding.mount(this.getUIContext(), this.dialogEditing, this.dialogScroller),

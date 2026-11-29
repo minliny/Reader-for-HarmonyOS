@@ -930,42 +930,44 @@ export struct MangaReadingSurface {
   }
   build() {
     Column() {
-      Row() {
-        if (this.directory.persistentDirectory() && this.panel !== 'directory') { MangaTabletDirectory({host: this.directory }); }
-        Stack({ alignContent: Alignment.Center }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Row() {
+          if (this.directory.persistentDirectory() && this.panel !== 'directory') { MangaTabletDirectory({host: this.directory }); }
           Stack({ alignContent: Alignment.Center }) {
-            MangaBoundaryViewport({host: this.viewport });
-            if (!this.opened) { this.chapterLoadState(); }
-            if (this.opened && this.chrome.showsPageNumbers && !this.chapterEnd && !this.boundary.busy) MangaPageBadge({host: this.chrome });
-            if (this.chrome.controlsPresentedForWindow() && !this.boundary.busy) {
-              MangaReaderChromeContent({ host: this.chrome });
-            }
-            MangaRefreshProgress({host: this.chrome });
-            MangaRecoveryOverlay({host: this.chrome });
-          }.width('100%').height('100%')
-            .id(`reader-manga-stage:${this.sourceId}:${this.bookId}`)
-            .focusable(true)
-            .defaultFocus(true)
-            .onKeyEvent((event: KeyEvent): boolean => this.viewport.onReaderKeyEvent(event))
-            .attributeModifier(new ReaderSmartGestureShortcut(this.smartGestureSettings.enabled))
-            .onAppear((): void => this.syncSmartGestureMonitor())
-            .enabled(this.chrome.phonePanelBackgroundEnabled())
-            .accessibilityLevel(this.chrome.phonePanelBackgroundEnabled() ? 'auto' : 'no-hide-descendants');
-          // The chapter-end actions remain operable while the covered phone
-          // viewport releases touch, gesture and accessibility input.
-          if (this.chapterEnd) { MangaChapterEndContent({host: this.chrome }); }
-          if (this.panel.length > 0) {
-            ForEach([this.chrome.actionPanelPresentationGeneration], (opening: number): void => {
-              MangaPanelOverlay(this.chrome, this.directory, this.directory.directoryOuterIdentity(), opening);
-            }, (opening: number): string => opening.toString());
-          }
-        }.layoutWeight(1).height('100%');
-      }.width('100%').height('100%').onAreaChange((_old: Area, area: Area): void => {
-        const width = Number(area.width), height = Number(area.height);
-        if (Number.isFinite(width) && width > 0) this.stageWidth = width;
-        if (Number.isFinite(height) && height > 0) this.stageHeight = height;
-        this.onWindowChromeChanged();
-      });
+            Stack({ alignContent: Alignment.Center }) {
+              MangaBoundaryViewport({host: this.viewport });
+              if (!this.opened) { this.chapterLoadState(); }
+              if (this.opened && this.chrome.showsPageNumbers && !this.chapterEnd && !this.boundary.busy) MangaPageBadge({host: this.chrome });
+              if (this.chrome.controlsPresentedForWindow() && !this.boundary.busy) {
+                MangaReaderChromeContent({ host: this.chrome });
+              }
+              MangaRefreshProgress({host: this.chrome });
+              MangaRecoveryOverlay({host: this.chrome });
+            }.width('100%').height('100%')
+              .id(`reader-manga-stage:${this.sourceId}:${this.bookId}`)
+              .focusable(true)
+              .defaultFocus(true)
+              .onKeyEvent((event: KeyEvent): boolean => this.viewport.onReaderKeyEvent(event))
+              .attributeModifier(new ReaderSmartGestureShortcut(this.smartGestureSettings.enabled))
+              .onAppear((): void => this.syncSmartGestureMonitor())
+              .enabled(this.chrome.phonePanelBackgroundEnabled())
+              .accessibilityLevel(this.chrome.phonePanelBackgroundEnabled() ? 'auto' : 'no-hide-descendants');
+            // The chapter-end actions remain operable while the covered phone
+            // viewport releases touch, gesture and accessibility input.
+            if (this.chapterEnd) { MangaChapterEndContent({host: this.chrome }); }
+          }.layoutWeight(1).height('100%');
+        }.width('100%').height('100%').onAreaChange((_old: Area, area: Area): void => {
+          const width = Number(area.width), height = Number(area.height);
+          if (Number.isFinite(width) && width > 0) this.stageWidth = width;
+          if (Number.isFinite(height) && height > 0) this.stageHeight = height;
+          this.onWindowChromeChanged();
+        });
+        if (this.panel.length > 0) {
+          ForEach([this.chrome.actionPanelPresentationGeneration], (opening: number): void => {
+            MangaPanelOverlay(this.chrome, this.directory, this.directory.directoryOuterIdentity(), opening);
+          }, (opening: number): string => opening.toString());
+        }
+      }.width('100%').height('100%');
     }.width('100%').height('100%').backgroundColor(this.chrome.paperColor())
       // Both drawing and child layout fill the window. System-bar visibility
       // changes only overlay insets, never image fit, row geometry or scroll.

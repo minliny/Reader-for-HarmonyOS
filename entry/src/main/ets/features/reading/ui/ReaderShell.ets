@@ -572,7 +572,8 @@ export struct ReaderShell {
     // Sibling directory and source-switch surfaces can paint over the band's
     // child in ReadingExperience. Repaint above those surfaces with the same
     // owner-requested color; do not derive an independent application tone.
-    if (this.contentKind !== 'manga' && this.visible && this.ownsWindowChrome && (this.route === 'directory' || this.sourceSwitchPresented)) {
+    if (this.contentKind !== 'manga' && this.visible && this.ownsWindowChrome && this.route === 'directory' &&
+      !this.sourceSwitchPresented) {
       ReaderStatusBarPaper({
         theme: this.chromePaperThemeId,
         fallbackColor: this.chromeUnderlayColor,

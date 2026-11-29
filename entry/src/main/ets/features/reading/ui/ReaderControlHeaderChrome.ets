@@ -24,6 +24,7 @@ export interface ReaderControlHeaderRead {
   readonly location: () => ReaderControlLocation;
   readonly headerPaint: () => ReaderControlHeaderPaintProfile | undefined;
   readonly scheme: () => string;
+  readonly frostedInner?: () => boolean;
   readonly fixedIsland: () => boolean;
   readonly surfaceHeight: () => number;
   readonly directSheetVisible: () => boolean;
@@ -199,8 +200,10 @@ export function ReaderControlHeaderChrome($$: ReaderControlHeaderInput) {
   }
 }
 
-function headerActionFill(kind: 'soft' | 'elevated' | 'emphasis', scheme: string): string {
-  if (isReaderFrostedInnerSurfaceActive()) return readerFrostedInnerSurfaceColor(kind, scheme);
+function headerActionFill(kind: 'soft' | 'elevated' | 'emphasis', scene: ReaderControlHeaderScene): string {
+  const scheme = scene.read().scheme();
+  const frosted = scene.read().frostedInner?.() ?? isReaderFrostedInnerSurfaceActive();
+  if (frosted) return readerFrostedInnerSurfaceColor(kind, scheme);
   if (kind === 'soft') return readerAppColor('TOK_SURFACE_FIELD', scheme);
   if (kind === 'elevated') return readerAppColor('app.readerIsland.controlSurface', scheme);
   return readerAppColor('TOK_READ_ACTIVE_SOFT', scheme);
@@ -212,7 +215,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
     Stack({ alignContent: Alignment.Center }) {
       Image(readerPaperActionIcon('close', $$.scene.read().scheme())).width(16).height(16);
     }.width(32).height(32).borderRadius(16)
-      .backgroundColor(headerActionFill('soft', $$.scene.read().scheme()))
+      .backgroundColor(headerActionFill('soft', $$.scene))
       .position({ x: headerPaintLayout($$.scene).actionPaint.x + Math.max(0, (headerPaintLayout($$.scene).actionPaint.width - 32) / 2),
         y: headerPaintLayout($$.scene).actionPaint.y }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   } else if ($$.scene.read().fixedIsland()) {
@@ -222,7 +225,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
         .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read().scheme()));
     }.width(headerPaintLayout($$.scene).actionPaint.width).height(headerPaintLayout($$.scene).actionPaint.height)
       .position({ x: headerPaintLayout($$.scene).actionPaint.x, y: headerPaintLayout($$.scene).actionPaint.y })
-      .backgroundColor(headerActionFill('elevated', $$.scene.read().scheme()))
+      .backgroundColor(headerActionFill('elevated', $$.scene))
       .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read().scheme()) }).borderRadius(8)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   } else {
@@ -245,7 +248,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
     }.width(headerPaintLayout($$.scene).actionPaint.width).height(headerPaintLayout($$.scene).actionPaint.height)
       .position({ x: headerPaintLayout($$.scene).actionPaint.x, y: headerPaintLayout($$.scene).actionPaint.y })
       .opacity(headerPaintLayout($$.scene).actionPaint.opacity)
-      .backgroundColor(headerActionFill('emphasis', $$.scene.read().scheme())).borderRadius(8)
+      .backgroundColor(headerActionFill('emphasis', $$.scene)).borderRadius(8)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   }
 }

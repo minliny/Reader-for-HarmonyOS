@@ -39,7 +39,7 @@ import { createReaderControlReplaceDraft, createReaderControlReplaceState,
   type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { readerControlUnit } from './ReaderControlActorGeometry';
 import { sampleReaderControlReplace, readerControlReplaceEndpoint, type ReaderControlReplaceFrame, type ReaderControlReplaceMinimumProfile } from './ReaderControlReplaceGeometry';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 
 import { readerControlExtentFits, type ReaderControlCandidateWidths, type ReaderControlModuleMeasurer, type ReaderControlModuleMinimum } from './ReaderLayoutGeometry';
 
@@ -665,9 +665,16 @@ export struct ReaderControlReplaceContent {
       Stack({ alignContent: Alignment.TopStart }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row() {
-        ReaderControlSwitchTrack({ value: rule().isEnabled, trackWidth: this.frame().toggleWidth,
-          trackHeight: this.frame().toggleHeight, thumbSize: this.frame().thumbSize,
-          thumbColor: readerAppColor('app.toggle.thumb', this.appThemeScheme), inactiveColor: readerAppColor('app.replace.inactiveRule', this.appThemeScheme) });
+        ReaderToggle({
+          value: rule().isEnabled,
+          trackWidth: this.frame().toggleWidth,
+          trackHeight: this.frame().toggleHeight,
+          passiveDisplay: true,
+          actionEnabled: this.layer === '' && this.readyInput() && index() >= 0 && (this.fullInput() || index() < 3),
+          inputIdentity: `replace-rule:${index()}:${rule().name}`,
+          thumbColor: readerAppColor('app.toggle.thumb', this.appThemeScheme),
+          uncheckedColor: readerAppColor('app.replace.inactiveRule', this.appThemeScheme),
+        });
       }.width(this.frame().toggleWidth).height(this.frame().rowInnerHeight).alignItems(VerticalAlign.Center);
       }.width(this.frame().toggleWidth).height(this.frame().rowInnerHeight).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6))
@@ -916,7 +923,12 @@ export struct ReaderControlReplaceContent {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 10 }) {
       Text(label).fontFamily(TYPE_READER_REPLACE_RETAINED_EDITOR_FLAG_LABEL.fontFamily as string).fontSize(TYPE_READER_REPLACE_RETAINED_EDITOR_FLAG_LABEL.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1);
-      ReaderControlSwitchTrack({ value: value() });
+      ReaderToggle({
+        value: value(),
+        passiveDisplay: true,
+        actionEnabled: this.temporaryInputCurrent(opening) && this.readyInput(),
+        inputIdentity: `replace-flag:${opening}:${label}`,
+      });
     }.width('100%').height(this.frame().editorFlagHeight);
     }.width('100%').height(this.frame().editorFlagHeight).padding(0)
       .attributeModifier(new ReaderActionAccessibility(`${label}，${value() ? '开启' : '关闭'}`,

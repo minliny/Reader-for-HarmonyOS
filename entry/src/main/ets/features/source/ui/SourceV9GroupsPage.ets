@@ -975,7 +975,7 @@ export struct SourceV9GroupsPage {
   @Builder
   private field(value: string, placeholder: string, emit: (value: string) => void) {
     TextInput({ text: value, placeholder }).width('100%')
-      .constraintSize({ minHeight: readerScaledControlHeight(40, 18, this.fontScale()) }).borderRadius(10)
+      .constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(10)
       .border({ width: 1, color: this.color('TOK_LINE_STRONG') })
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(this.color('TOK_INK'))
       .placeholderColor(this.color('app.sourceUi.muted')).backgroundColor(this.color('app.sourceUi.field'))

@@ -17,6 +17,8 @@ import type { ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
 import { readerImportCardTransition, readerImportOverlayTransition } from '../../ui/surfaces/ReaderImportDialogStyle';
 import { MESSAGE_BODY, MESSAGE_META } from '../../ui/foundation/ReaderMessageStyle';
 import { FrameCallback } from '@kit.ArkUI';
+import { readerAppScrimmedStatusChrome } from '../ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import type { JsonImportFocusReturn } from './JsonImportPresentation';
 
 class JsonImportFocusFrame extends FrameCallback {
@@ -70,15 +72,24 @@ export struct JsonImportDialog {
     this.mounted = true;
     this.focusRevision += 1;
     registerReaderFonts(this.getUIContext().getFont());
+    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken(),
+      readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
+        owner: 'json-import',
+        mountId: this.focusScopeKey(),
+        accepts: (): boolean => this.mounted,
+      });
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken());
     this.focusRevision += 1;
     this.urlInputRevision += 1;
     this.retireClipboardPaste();
     this.transientFeedback.reset();
   }
+
+  private chromeClaimToken(): string { return `json-import:${this.openingId}`; }
 
   private inputIsCurrent(): boolean { return this.mounted && (this.isInputAllowed?.() ?? true); }
 

@@ -3,7 +3,7 @@ import type { Configuration } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { deviceInfo, type BusinessError } from '@kit.BasicServicesKit';
 import { ReaderBrightnessWriter, type ReaderBrightnessWindow } from './ReaderBrightnessWriter';
-import { ReaderOverlayChromeStack } from './ReaderOverlayChromeStack';
+import { ReaderOverlayChromeStack, type ReaderOverlayChromeMeta } from './ReaderOverlayChromeStack';
 import { ReaderStatusBarMeasurement } from './ReaderStatusBarMeasurement';
 import { ReaderTopSafeAreaMeasurement, type ReaderTopAvoidAreas, type ReaderTopSafeAreaPhase }
   from './ReaderTopSafeAreaMeasurement';
@@ -32,6 +32,35 @@ export class ReaderWindowPolicyOwner {
   private readonly current: () => boolean;
   constructor(current: () => boolean) { this.current = current; }
   accepts(): boolean { try { return this.current(); } catch (_error) { return false; } }
+}
+
+export interface ReaderOverlayChromeLeaseContext {
+  owner?: string;
+  routeGeneration?: number;
+  mountId?: string;
+  accepts?: () => boolean;
+}
+
+/** Opaque handle for one app overlay chrome lease; idempotent on repeated release or stale epoch. */
+export class ReaderOverlayChromeLease {
+  readonly token: string;
+  readonly leaseId: number;
+  readonly installEpoch: number;
+  readonly claimed: boolean;
+  private released: boolean = false;
+
+  constructor(token: string, leaseId: number, installEpoch: number, claimed: boolean) {
+    this.token = token;
+    this.leaseId = leaseId;
+    this.installEpoch = installEpoch;
+    this.claimed = claimed;
+  }
+
+  release(): void {
+    if (!this.claimed || this.released) return;
+    this.released = true;
+    ReaderWindowCoordinator.releaseOverlayLeaseIfCurrent(this.token, this.leaseId, this.installEpoch);
+  }
 }
 
 class ReaderWindowKeyboardOverride {
@@ -177,6 +206,7 @@ export class ReaderWindowCoordinator {
     new ReaderWindowChromeRequest('app', APP_CHROME_STYLE);
   private static readonly overlayChromeStack: ReaderOverlayChromeStack<ReaderWindowChromeStyle> =
     new ReaderOverlayChromeStack<ReaderWindowChromeStyle>();
+  private static nextOverlayChromeLeaseId: number = 1;
   private static desiredChromeRevision: number = 0;
   private static appliedChromeRevision: number = -1;
   private static limitedChromeRevision: number = -1;
@@ -337,6 +367,11 @@ export class ReaderWindowCoordinator {
   }
 
   static requestAppChrome(): void {
+    const activeOverlay = ReaderWindowCoordinator.overlayChromeStack.active();
+    if (activeOverlay !== undefined) {
+      ReaderWindowCoordinator.requestOverlayChrome(activeOverlay);
+      return;
+    }
     ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('app', ReaderWindowCoordinator.appChromeStyle));
   }
 
@@ -356,19 +391,48 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('overlay', inheritedReaderStyle));
   }
 
-  static claimAppOverlayChrome(token: string, style: ReaderWindowChromeStyle): void {
-    const active = ReaderWindowCoordinator.overlayChromeStack.upsert(token, style);
-    ReaderWindowCoordinator.requestOverlayChrome(active);
+  static acquireAppOverlayChrome(token: string, style: ReaderWindowChromeStyle,
+    context?: ReaderOverlayChromeLeaseContext): ReaderOverlayChromeLease {
+    if (context?.accepts !== undefined && !context.accepts()) {
+      return new ReaderOverlayChromeLease(token, 0, ReaderWindowCoordinator.installEpoch, false);
+    }
+    const leaseId = ReaderWindowCoordinator.nextOverlayChromeLeaseId++;
+    const meta: ReaderOverlayChromeMeta = {
+      owner: context?.owner ?? '',
+      routeGeneration: context?.routeGeneration,
+      mountId: context?.mountId ?? '',
+    };
+    const entry = ReaderWindowCoordinator.overlayChromeStack.upsertLease(token, style, leaseId, meta);
+    ReaderWindowCoordinator.requestOverlayChrome(entry.style);
+    return new ReaderOverlayChromeLease(token, leaseId, ReaderWindowCoordinator.installEpoch, true);
   }
 
-  static releaseAppOverlayChrome(token: string): void {
-    const result = ReaderWindowCoordinator.overlayChromeStack.remove(token);
+  static claimAppOverlayChrome(token: string, style: ReaderWindowChromeStyle,
+    context?: ReaderOverlayChromeLeaseContext): void {
+    if (context?.accepts !== undefined && !context.accepts()) return;
+    const leaseId = ReaderWindowCoordinator.nextOverlayChromeLeaseId++;
+    const meta: ReaderOverlayChromeMeta = {
+      owner: context?.owner ?? '',
+      routeGeneration: context?.routeGeneration,
+      mountId: context?.mountId ?? '',
+    };
+    const entry = ReaderWindowCoordinator.overlayChromeStack.upsertLease(token, style, leaseId, meta);
+    ReaderWindowCoordinator.requestOverlayChrome(entry.style);
+  }
+
+  static releaseAppOverlayChrome(token: string, expectedLeaseId?: number): void {
+    const result = ReaderWindowCoordinator.overlayChromeStack.removeLease(token, expectedLeaseId);
     if (!result.changed || ReaderWindowCoordinator.desiredChrome.owner !== 'overlay') return;
     if (result.active !== undefined) {
       ReaderWindowCoordinator.requestOverlayChrome(result.active);
     } else {
-      ReaderWindowCoordinator.requestAppChrome();
+      ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('app', ReaderWindowCoordinator.appChromeStyle));
     }
+  }
+
+  static releaseOverlayLeaseIfCurrent(token: string, leaseId: number, installEpoch: number): void {
+    if (installEpoch !== ReaderWindowCoordinator.installEpoch) return;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(token, leaseId);
   }
 
   /**

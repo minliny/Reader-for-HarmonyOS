@@ -251,7 +251,9 @@ export struct ReaderControlPanel {
     frame: (): ReaderControlMotionFrame => this.motion.layoutFrame(),
     location: (): ReaderControlLocation => this.motion.contentLocation(),
     headerPaint: (): ReaderControlHeaderPaintProfile | undefined => this.minimumHost.selectedMinimumProfile()?.headerPaint,
-    scheme: (): string => this.appScheme, fixedIsland: (): boolean => this.currentFacts().geometry.fixedIsland,
+    scheme: (): string => this.appScheme,
+    frostedInner: (): boolean => this.surfaceMaterial('controlPanel').frosted,
+    fixedIsland: (): boolean => this.currentFacts().geometry.fixedIsland,
     surfaceHeight: (): number => this.motion.controlPanelHeight(), directSheetVisible: (): boolean => this.motion.directSheetVisible(),
     directSheetClosing: (): boolean => this.motionPaint.directSheetClosing,
     actionInputEnabled: (): boolean => this.motion.controlActionInputEnabled(),
@@ -467,7 +469,8 @@ export struct ReaderControlPanel {
           .position({ x: 0, y: this.motion.layoutFrame().shell.y })
           .backgroundColor(this.appScheme === 'night' ? '#FF222824' : '#FFF7F4EE')
           .borderRadius(TOK_RADIUS_XL)
-          .opacity(!this.motion.directSheetVisible() && this.motion.contentLocation().level === 'secondary' ?
+          .opacity(!this.surfaceMaterial('controlPanel').frosted &&
+            !this.motion.directSheetVisible() && this.motion.contentLocation().level === 'secondary' ?
             this.motion.layoutFrame().progress : 0)
           .hitTestBehavior(HitTestMode.None);
         Stack()

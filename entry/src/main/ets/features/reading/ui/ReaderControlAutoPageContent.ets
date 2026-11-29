@@ -43,7 +43,7 @@ import {
   sampleReaderControlAutoPage, readerControlPlaybackSourceKind, readerControlPlaybackMeasuredSource,
   type ReaderControlAutoPageFrame, type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlPlaybackGeometry';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderControlTimerWheel } from './ReaderControlTimerWheel';
 import { FrameCallback } from '@kit.ArkUI';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
@@ -1226,9 +1226,13 @@ export struct ReaderControlAutoPageContent {
         .maxLines(this.minimumProfile() === undefined ? 1 : undefined);
       // The soft Night surface shares the thumb's RGB. Use the shared off-track
       // palette at Night while retaining this control's authored Day surface.
-      ReaderControlSwitchTrack({ value: this.followHighlight,
-        inactiveColor: this.appScheme === 'night' ? '' : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme) })
-        .margin({ left: 8 }).accessibilityText(`跟随高亮，${this.followHighlight ? '已开启' : '已关闭'}`);
+      ReaderToggle({
+        value: this.followHighlight,
+        passiveDisplay: true,
+        actionEnabled: this.fullInput() && this.status === 'stopped',
+        inputIdentity: 'auto-page:follow-highlight',
+        uncheckedColor: this.appScheme === 'night' ? '' : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
+      }).margin({ left: 8 }).accessibilityText(`跟随高亮，${this.followHighlight ? '已开启' : '已关闭'}`);
     }.width('100%').height('100%').alignItems(VerticalAlign.Center).accessibilityLevel('no-hide-descendants');
     }
     .width(this.sectionInnerWidth())

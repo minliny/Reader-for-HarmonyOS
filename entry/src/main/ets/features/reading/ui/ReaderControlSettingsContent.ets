@@ -23,7 +23,7 @@ import {
 } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderControlSettingsOptionModifier } from './ReaderControlSettingsOptionModifier';
 import { createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable,
   isReaderScreenDirectionAvailable, isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable,
@@ -589,7 +589,12 @@ export struct ReaderControlSettingsContent {
       Row({ space: 20 }) {
         Text(label).layoutWeight(1).height(this.geometry().toggleLabelHeight).fontFamily(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontFamily)
           .fontWeight(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        ReaderControlSwitchTrack({ value: this.toggleValue(key) });
+        ReaderToggle({
+          value: this.toggleValue(key),
+          passiveDisplay: true,
+          actionEnabled: isReaderSettingsToggleAvailable(key),
+          inputIdentity: `control-settings:${key}`,
+        });
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }
@@ -608,7 +613,12 @@ export struct ReaderControlSettingsContent {
       Row({ space: 20 }) {
         Text('文字两端对齐').layoutWeight(1).height(this.geometry().toggleLabelHeight).fontFamily(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontFamily)
           .fontWeight(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        ReaderControlSwitchTrack({ value: this.justifyText });
+        ReaderToggle({
+          value: this.justifyText,
+          passiveDisplay: true,
+          actionEnabled: true,
+          inputIdentity: 'control-settings:justify',
+        });
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }

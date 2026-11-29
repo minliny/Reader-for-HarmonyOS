@@ -89,7 +89,6 @@ import {
   readerControlTtsTimerVisibleRects,
   type ReaderControlTtsFrame, type ReaderControlTransportKind, type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlPlaybackGeometry';
-import { ReaderControlSwitchTrack } from './ReaderControlSwitchTrack';
 import { readerTtsPlayGradientStart } from './ReaderControlTtsStyle';
 import { ReaderIslandAction, ReaderIslandControlFrame, ReaderIslandSwitchRow, readerIslandTransportLayout }
   from './ReaderIslandControlStyle';

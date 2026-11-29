@@ -1,4 +1,10 @@
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { TOK_SPACE_CONTROL_INLINE } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
@@ -13,6 +19,8 @@ import { sampleReaderControlBookmark } from './ReaderControlBookmarkGeometry';
 @Component
 export struct ReaderBookmarkList {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @Prop rows: ReaderBookmarkRowModel[] = [];
   @Prop listPaddingX: number = TOK_SPACE_CONTROL_INLINE;
   @Prop listPaddingY: number = 4;
@@ -143,7 +151,9 @@ export struct ReaderBookmarkList {
           ListItem() {
             Stack({ alignContent: Alignment.TopStart }) {
               Row().width('100%').height(Math.max(0, this.rowHeight() - 3))
-                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme)).hitTestBehavior(HitTestMode.None);
+                .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined,
+                  isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences)))
+                .hitTestBehavior(HitTestMode.None);
               ReaderBookmarkRow({
               row: repeatItem.item,
               onSelectBookmark: this.onSelectBookmark,

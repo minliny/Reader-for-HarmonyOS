@@ -24,6 +24,8 @@ import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClas
 import { ReaderAppearanceSaveUnconfirmedError, type ReaderAppearanceSaveState } from '../../reading/application/ReaderAppearanceStore';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { SettingsShell } from './SettingsShell';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderMessagePreviewPage } from './ReaderMessagePreviewPage';
@@ -1499,6 +1501,9 @@ export struct SettingsPage {
   }
 
   private retireResetDialog(): void {
+    if (this.resetDialogTicket > 0) {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`settings-reset-dialog:${this.resetDialogTicket}`);
+    }
     this.resetDialogTicket = 0;
     this.resetDialogWanted = false;
     this.resetFrameAttached = false;
@@ -1532,7 +1537,21 @@ export struct SettingsPage {
         this.resetDialogSurface(widthVp, ticket, identity);
       } });
     }.width('100%').height('100%')
-      .onAppear((): void => { if (ticket === this.resetDialogTicket) this.resetFrameAttached = true; })
+      .onAppear((): void => {
+        if (ticket === this.resetDialogTicket) {
+          this.resetFrameAttached = true;
+          ReaderWindowCoordinator.claimAppOverlayChrome(`settings-reset-dialog:${ticket}`,
+            readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.warmModal', this.appThemeScheme)), {
+              owner: 'settings-reset-dialog',
+              routeGeneration: this.navigationGeneration,
+              mountId: identity,
+              accepts: (): boolean => this.mounted && ticket === this.resetDialogTicket && identity === this.temporaryBackIdentity,
+            });
+        }
+      })
+      .onDisAppear((): void => {
+        if (ticket > 0) ReaderWindowCoordinator.releaseAppOverlayChrome(`settings-reset-dialog:${ticket}`);
+      })
       .transition(this.appReduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) :
         TransitionEffect.asymmetric(
           TransitionEffect.OPACITY.animation({ duration: 220, curve: readerMotionStandardCurve() }),

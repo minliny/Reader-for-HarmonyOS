@@ -88,8 +88,8 @@ export struct BookshelfContinueCard {
           .height(this.continueCardFrame().coverHeight)
           .autoResize(true)
           .sourceSize({
-            width: this.continueCardFrame().coverWidth,
-            height: this.continueCardFrame().coverHeight,
+            width: Math.max(1, Math.round(this.getUIContext().vp2px(this.continueCardFrame().coverWidth))),
+            height: Math.max(1, Math.round(this.getUIContext().vp2px(this.continueCardFrame().coverHeight))),
           })
           .objectFit(ImageFit.Cover)
           .borderRadius(6)

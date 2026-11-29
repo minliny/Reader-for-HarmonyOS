@@ -1,32 +1,87 @@
+export interface ReaderOverlayChromeMeta {
+  readonly owner?: string;
+  readonly routeGeneration?: number;
+  readonly mountId?: string;
+}
+
 export interface ReaderOverlayChromeEntry<T> {
   readonly token: string;
   readonly style: T;
+  readonly leaseId: number;
+  readonly owner: string;
+  readonly routeGeneration?: number;
+  readonly mountId: string;
 }
 
 /**
- * Tracks active app-level overlay chrome claims in LIFO order so nested
+ * Tracks active app-level overlay chrome leases in LIFO order so nested
  * padded-route modals restore the prior overlay claim rather than clearing it.
  */
 export class ReaderOverlayChromeStack<T> {
   private entries: ReaderOverlayChromeEntry<T>[] = [];
+  private nextLeaseId: number = 1;
 
   upsert(token: string, style: T): T {
+    return this.upsertLease(token, style, this.nextLeaseId++).style;
+  }
+
+  upsertLease(token: string, style: T, leaseId?: number, meta?: ReaderOverlayChromeMeta): ReaderOverlayChromeEntry<T> {
+    const resolvedLeaseId = leaseId ?? this.nextLeaseId++;
     const index = this.entries.findIndex((entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token);
     if (index >= 0) {
       this.entries.splice(index, 1);
     }
-    this.entries.push({ token, style });
-    return style;
+    const entry: ReaderOverlayChromeEntry<T> = {
+      token,
+      style,
+      leaseId: resolvedLeaseId,
+      owner: meta?.owner ?? '',
+      routeGeneration: meta?.routeGeneration,
+      mountId: meta?.mountId ?? '',
+    };
+    this.entries.push(entry);
+    return entry;
   }
 
   remove(token: string): { changed: boolean; active: T | undefined } {
+    return this.removeLease(token);
+  }
+
+  removeLease(token: string, expectedLeaseId?: number): { changed: boolean; active: T | undefined } {
     const index = this.entries.findIndex((entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token);
     if (index < 0) {
+      return { changed: false, active: this.active() };
+    }
+    if (expectedLeaseId !== undefined && this.entries[index].leaseId !== expectedLeaseId) {
       return { changed: false, active: this.active() };
     }
     const wasTop = index === this.entries.length - 1;
     this.entries.splice(index, 1);
     return { changed: wasTop, active: this.active() };
+  }
+
+  removeWhere(predicate: (entry: ReaderOverlayChromeEntry<T>) => boolean): { changed: boolean; active: T | undefined } {
+    const previousTop = this.activeEntry();
+    const kept = this.entries.filter((entry: ReaderOverlayChromeEntry<T>): boolean => !predicate(entry));
+    if (kept.length === this.entries.length) {
+      return { changed: false, active: this.active() };
+    }
+    this.entries = kept;
+    const nextTop = this.activeEntry();
+    const changed = previousTop?.leaseId !== nextTop?.leaseId;
+    return { changed, active: nextTop?.style };
+  }
+
+  activeEntry(): ReaderOverlayChromeEntry<T> | undefined {
+    return this.entries.length === 0 ? undefined : this.entries[this.entries.length - 1];
+  }
+
+  has(token: string): boolean {
+    return this.entries.some((entry: ReaderOverlayChromeEntry<T>): boolean => entry.token === token);
+  }
+
+  size(): number {
+    return this.entries.length;
   }
 
   active(): T | undefined {

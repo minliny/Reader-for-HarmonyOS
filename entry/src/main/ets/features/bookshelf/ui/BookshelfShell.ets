@@ -11,7 +11,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerScrimmedOpaqueColor } from '../../../ui/surfaces/ReaderScrimColor';
 import { SheetSurfaceSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerStableInteractiveSafeBottom, readerVisualSafeLeft, readerVisualSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerSurfaceMaxHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
@@ -173,9 +173,9 @@ export struct BookshelfShell {
   }
 
   private releaseMoreSheetChrome(presentationId: string): void {
-    if (!this.mounted || presentationId.length === 0 || presentationId !== this.moreSheetChromeId) return;
+    if (presentationId.length === 0 || presentationId !== this.moreSheetChromeId) return;
     this.moreSheetChromeId = '';
-    ReaderWindowCoordinator.requestAppChrome();
+    ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-more:${presentationId}`);
   }
 
   private claimMoreSheetChrome(presentationId: string): void {
@@ -188,7 +188,12 @@ export struct BookshelfShell {
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.moreSheetChromeId = presentationId;
-    ReaderWindowCoordinator.requestOverlayChrome(style);
+    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-more:${presentationId}`, style, {
+      owner: 'bookshelf-more',
+      routeGeneration: this.navigationGeneration,
+      mountId: presentationId,
+      accepts: (): boolean => this.isCurrentMoreSheet(presentationId) && this.moreMenuVisible,
+    });
   }
 
   private moreSheetSpec(): SheetSurfaceSpec { return resolveSheetSpec('bookshelf-book-action'); }
@@ -263,7 +268,11 @@ export struct BookshelfShell {
         Column() { this.recoveryNoticeContent(this.recovery, false); }.width('100%')
           .onAreaChange(this.noticeHeightHandler());
       }.width('100%')
-        .padding({ left: 17, right: 17, top: this.headerBottom + bookshelfHeaderSpec().contentGap })
+        .padding({
+          left: Math.max(17, readerVisualSafeLeft(ReaderWindowCoordinator.metrics())),
+          right: Math.max(17, readerVisualSafeRight(ReaderWindowCoordinator.metrics())),
+          top: this.headerBottom + bookshelfHeaderSpec().contentGap,
+        })
         .hitTestBehavior(HitTestMode.Transparent);
     }
   }

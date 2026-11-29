@@ -684,14 +684,19 @@ export struct SearchPage {
     const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink, '', true);
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
-    ReaderWindowCoordinator.requestOverlayChrome(style);
+    ReaderWindowCoordinator.claimAppOverlayChrome(`search-panel:${kind}:${identity}`, style, {
+      owner: 'search-panel',
+      routeGeneration: this.pageEpoch,
+      mountId: identity,
+      accepts: (): boolean => this.ownsList() && this.nativePanel?.kind === kind && this.nativePanel?.identity === identity,
+    });
   }
 
   private releaseNativePanelChrome(kind: SearchPanelKind, identity: string): void {
     const panel = this.nativePanel;
     if (panel === undefined || panel.kind !== kind || panel.identity !== identity || !panel.chromeClaimed) return;
     panel.chromeClaimed = false;
-    ReaderWindowCoordinator.requestAppChrome();
+    ReaderWindowCoordinator.releaseAppOverlayChrome(`search-panel:${kind}:${identity}`);
   }
 
   private finishNativePanel(kind: SearchPanelKind, identity: string): void {

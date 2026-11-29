@@ -1644,6 +1644,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       // ordinary reading and while controls are presented. Cover any retained
       // page-owned information text before painting native system chrome.
       if ($$.view.windowChromeActive() &&
+        !$$.view.sourceSwitchVisible() && !$$.view.controlObscured() &&
         ($$.chrome.windowControlsPresented || $$.chrome.readerSettingsSnapshot.hideStatusBar !== true)) {
         // Read the observed revision inside the child update function: a static
         // metrics getter alone never subscribes this paint node to later measures.

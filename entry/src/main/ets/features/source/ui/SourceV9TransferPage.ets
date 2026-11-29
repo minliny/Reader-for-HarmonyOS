@@ -671,7 +671,7 @@ export struct SourceV9TransferPage {
     Column({ space: 5 }) {
       this.label(title, 12, 'TOK_MUTED', true);
       TextInput({ text: value, placeholder })
-        .constraintSize({ minHeight: this.scaledHeight(40, 18) }).width('100%').borderRadius(10)
+        .constraintSize({ minHeight: this.scaledHeight(44, 18) }).width('100%').borderRadius(10)
         .border({ width: 1, color: this.color('TOK_LINE_STRONG') })
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13)
         .fontColor(this.color('TOK_INK')).placeholderColor(this.color('TOK_MUTED'))

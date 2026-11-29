@@ -1,4 +1,6 @@
 import { FrameCallback } from '@kit.ArkUI';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfGroupPresentation } from '../presentation/BookshelfGroupPresentation';
 import { BookshelfGroupSelector } from './BookshelfGroupSelector';
 import { ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -103,6 +105,12 @@ export struct BookshelfGroupDialog {
   }
 
   private mountLayoutOverlay(identity: string): void {
+    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-group:${identity}`,
+      readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
+        owner: 'bookshelf-group',
+        mountId: identity,
+        accepts: (): boolean => this.presentation.identity === identity,
+      });
     if (this.layoutOverlay === undefined || this.presentation.identity !== identity) return;
     this.layoutOverlayIdentity = identity;
     this.layoutOverlay.mount(this.getUIContext(), this.focusScopeKey(identity));
@@ -159,9 +167,19 @@ export struct BookshelfGroupDialog {
 
   private selectorFocusKey(identity: string): string { return `${this.focusScopeKey(identity)}:default`; }
 
+  aboutToDisappear(): void {
+    if (this.layoutOverlayIdentity.length > 0) {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${this.layoutOverlayIdentity}`);
+    }
+    if (this.presentation.identity.length > 0) {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${this.presentation.identity}`);
+    }
+  }
+
   private surfaceDisappearAction(identity: string): () => void {
     const restore = this.presentation.captureFocusReturn(identity);
     return (): void => {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${identity}`);
       if (this.layoutOverlayIdentity === identity) {
         this.layoutOverlay?.unmount();
         this.layoutOverlayIdentity = '';

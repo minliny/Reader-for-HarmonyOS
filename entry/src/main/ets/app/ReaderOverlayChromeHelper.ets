@@ -9,7 +9,7 @@ import { readerScrimmedOpaqueColor } from '../ui/surfaces/ReaderScrimColor';
 export function readerAppScrimmedStatusChrome(scheme: string, scrimColor: ResourceColor): ReaderWindowChromeStyle {
   const paper = readerScrimmedOpaqueColor(readerAppColor('app.window.background', scheme), scrimColor);
   const ink = readerScrimmedOpaqueColor(readerAppColor('app.window.foreground', scheme), scrimColor);
-  const style = new ReaderWindowChromeStyle(paper, scheme === 'night' ? 'light' : 'dark', ink);
+  const style = new ReaderWindowChromeStyle(paper, scheme === 'night' ? 'light' : 'dark', ink, '', true);
   style.navigationUnderlayColor = '#00000000';
   style.navigationContentColor = readerAppColor('app.window.foreground', scheme);
   return style;

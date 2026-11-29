@@ -7,7 +7,7 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import type { ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
-import { readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderReadingTopBar, readerReadingTopBarHeight, readerReadingTopBarFontsReady } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
@@ -246,6 +246,7 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
   releasePanel(): void {
     this.invalidatePanelMotion();
     this.scene.window.setPanel(''); this.state.panelPhase = 'closed'; this.state.panelOffset = 0; this.state.panelScrimOpacity = 0;
+    this.state.actionHeaderMeasuredHeight = 0;
     this.panelReturnFocusTarget = '';
     this.panelFontGeneration++; this.state.panelFontsReady = false;
     this.state.panelFontsLoading = false; this.state.panelFontsFailed = false;
@@ -295,6 +296,7 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
     const focusTarget = returnFocusTarget || (this.scene.window.panel.length > 0 ? this.panelReturnFocusTarget : '') ||
       this.panelTriggerFocusId(panel === 'downloads' ? 'directory' : panel);
     this.invalidatePanelMotion();
+    this.state.actionHeaderMeasuredHeight = 0;
     this.panelReturnFocusTarget = focusTarget;
     const generation = this.panelGeneration;
     this.state.panelPhase = 'preparing';
@@ -889,6 +891,7 @@ export function MangaReaderChromeContent($$: MangaReaderChromeContentInput) {
         .position($$.host.bottomControlsPosition())
         .hitTestBehavior(HitTestMode.Default)
         .enableScrollInteraction($$.host.bottomControlViewportHeight() < $$.host.dockHeight() + 12)
+        .clip($$.host.bottomControlViewportHeight() < $$.host.dockHeight() + 12)
         .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None);
     }
   }
@@ -995,7 +998,7 @@ export function MangaTopBarActionsContent($$: MangaTopBarActionsContentInput) {
         Column({ space: 2 }) {
           Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.reader_directory_switch_theme_night') :
             $r('app.media.reader_directory_switch')).width(13).height(13);
-          Text('换源').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(10).lineHeight(15).halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar'))).maxLines(1);
+          Text('换源').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(10).lineHeight(15).halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants');
       }.width(44).height(Math.max(44, 20 + 15 * $$.host.controlFontScale())).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 10, 10, $$.host.readerPanelInputEnabled()))
@@ -1090,7 +1093,7 @@ function MangaFooterAction(host: MangaReaderChrome, icon: () => Resource, label:
       Column() {
         Stack({ alignContent: Alignment.Center }) { Image(icon()).width(18).height(18); }
           .width(30).height(28).accessibilityLevel('no');
-        Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(12).lineHeight(18).halfLeading(true).fontColor(host.inkColor(host.floatingChromeScheme('floatingDock'))).maxLines(1);
+        Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(12).lineHeight(18).halfLeading(true).fontColor(host.inkColor(host.floatingChromeScheme('floatingDock'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
     }.id(host.panelTriggerFocusId(panel)).enabled(host.readerPanelInputEnabled())
       .layoutWeight(1).height(host.dockActionHeight()).padding(0)
@@ -1102,9 +1105,17 @@ function MangaFooterAction(host: MangaReaderChrome, icon: () => Resource, label:
 export function MangaPanelOverlay(host: MangaReaderChrome, directory: MangaDirectoryDrawer, directoryIdentity: string, opening: number) {
     Stack({ alignContent: host.widePanel() ? Alignment.End : Alignment.Bottom }) {
       Column().width('100%').height('100%')
-        .backgroundColor(host.widePanel() && host.scene.window.panel !== 'directory' ? Color.Transparent : host.scene.window.panel === 'directory' ?
-          mangaDirectoryColor('scrim', host.chromeScheme()) :
-          readerAppColor(resolveDrawerSpec('reader-action-sheet').scrimRole, host.chromeScheme()))
+        .attributeModifier(new ReaderModalScrimModifier(
+          host.scene.window.navigationPreferences,
+          host.chromeScheme(),
+          host.widePanel() && host.scene.window.panel !== 'directory' ? Color.Transparent :
+            host.scene.window.panel === 'directory' ? mangaDirectoryColor('scrim', host.chromeScheme()) :
+              readerAppColor(resolveDrawerSpec('reader-action-sheet').scrimRole, host.chromeScheme()),
+          host.surfaceMaterial('modalSheet').native,
+          false,
+        ))
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .opacity(host.widePanel() && host.scene.window.panel !== 'directory' ? 1 : host.state.panelScrimOpacity)
         .accessibilityLevel('no')
         .onClick((): void => {
@@ -1115,6 +1126,8 @@ export function MangaPanelOverlay(host: MangaReaderChrome, directory: MangaDirec
       if (host.scene.window.panel === 'directory') { MangaDirectorySheet(directory, directoryIdentity, opening); }
       else { MangaActionPanelSurface(host, opening); }
     }.width('100%').height('100%')
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
       .accessibilityLevel((host.widePanel() && host.scene.window.panel !== 'directory') || host.state.panelPhase === 'open' || host.state.panelPhase === 'dragging' ?
         'auto' : 'no-hide-descendants');
   }
@@ -1131,9 +1144,10 @@ function MangaActionPanelSurface(host: MangaReaderChrome, opening: number) {
         body: (): void => { host.scene.slots.actionPanelBody(opening); },
       }).enabled(host.state.panelPhase === 'open' || host.state.panelPhase === 'dragging');
     }.width(host.panelWidth())
+      .clip(false)
       .translate({ x: host.widePanel() ? host.state.panelOffset : 0, y: host.widePanel() ? 0 : host.state.panelOffset })
       .opacity(host.state.panelOpacity)
-      .hitTestBehavior(host.widePanel() ? HitTestMode.Block : HitTestMode.Default);
+      .hitTestBehavior(HitTestMode.Default);
   }
 
 @Builder
@@ -1306,7 +1320,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
             }
           } });
       }.width('100%').height(host.sheetActionHeight()).border({ width: { bottom: 1 }, color: host.lineColor(host.sheetScheme()) })
-        .hitTestBehavior(host.widePanel() ? HitTestMode.Block : HitTestMode.Default);
+        .hitTestBehavior(HitTestMode.Default);
     }.width('100%');
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text('恢复默认').fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400)
@@ -1328,6 +1342,7 @@ function MangaMorePanel(host: MangaReaderChrome, opening: number) {
     ReaderActionMenuSurface({
       variant: host.scene.book.moreMenuVariant, actions: host.moreActions(),
       scheme: host.sheetScheme(),
+      reduceMotion: host.scene.window.reduceMotion,
       onAction: (id: string): void => host.performMoreAction(id, opening),
     });
   }
@@ -1345,7 +1360,7 @@ export function MangaChapterEndContent($$: MangaChapterEndContentInput) {
             Image($$.host.chromeScheme() === 'night' ? $r('app.media.reader_chevron_down_primary_theme_night') :
               $r('app.media.reader_chevron_down_primary')).rotate({ angle: $$.host.scene.navigation().adjacentChapter(1) === undefined ? 90 : 270 })
               .width(16).height(16).flexShrink(0).accessibilityLevel('no');
-            Text($$.host.chapterEndActionLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight(20).halfLeading(true).fontWeight(500).maxLines(3)
+            Text($$.host.chapterEndActionLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight(20).halfLeading(true).fontWeight(500).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor($$.host.greenColor()).textAlign(TextAlign.Center);
           }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
         }.width('100%').constraintSize({ minHeight: 56 }).padding({ top: 8, bottom: 8, left: 16, right: 16 })

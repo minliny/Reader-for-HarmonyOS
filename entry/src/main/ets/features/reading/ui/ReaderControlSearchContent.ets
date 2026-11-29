@@ -8,6 +8,12 @@ import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import hilog from '@ohos.hilog';
 import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { ReaderControlQuickBack } from './ReaderControlQuickBack';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
@@ -62,6 +68,8 @@ class ReaderSearchMeasuredMessageFrame implements AttributeModifier<TextAttribut
 export struct ReaderControlSearchContent {
   editingHost: ReaderEditingVisibility | undefined = undefined;
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @StorageLink('readerWindowMetricsRevision') @Watch('publishMinimumMeasurer') private minimumMetricsRevision: number = 0;
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
@@ -674,7 +682,8 @@ export struct ReaderControlSearchContent {
     }
     .width(this.availableWidth).height(this.availableHeight)
     .id('reader-control-module-search')
-    .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appThemeScheme))
+    .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appThemeScheme, false, undefined, undefined,
+      isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences)))
     .clip(true).enabled(this.currentInputEnabled() || this.currentEditorInputEnabled());
 
     }

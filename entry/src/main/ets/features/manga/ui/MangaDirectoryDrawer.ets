@@ -460,8 +460,8 @@ export function MangaDirectorySheet(host: MangaDirectoryDrawer, directoryIdentit
     }.width(host.scene.sheet().panelWidth()).height(host.scene.sheet().widePanel() ? host.scene.sheet().panelHeight() : undefined)
       .translate({ x: host.scene.sheet().widePanel() ? host.scene.sheet().panelOffset : 0, y: host.scene.sheet().widePanel() ? 0 : host.scene.sheet().panelOffset })
       .opacity(host.scene.sheet().panelOpacity)
-      // The sheet must admit its chapter rows while masking the scrim below.
-      .hitTestBehavior(host.scene.sheet().widePanel() ? HitTestMode.Block : HitTestMode.Default);
+      // Keep hit-testing enabled on sheet children across wide and narrow viewports.
+      .hitTestBehavior(HitTestMode.Default);
   }
 
 @Builder
