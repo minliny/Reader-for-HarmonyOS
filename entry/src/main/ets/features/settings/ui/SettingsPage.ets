@@ -168,6 +168,7 @@ export struct SettingsPage {
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop homeScrollTopRequest: number = 0;
   private readonly homeScroller: Scroller = new Scroller();
+  private readonly backupScroller: Scroller = new Scroller();
   onBack: () => void = (): void => {};
   onHomeScrollDeparture: (y: number) => void = (_y: number): void => {};
   onOpenSourceManagement: () => void = (): void => {};
@@ -265,7 +266,7 @@ export struct SettingsPage {
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
       .onAreaChange((_old: Area, next: Area): void => {
         const width = readerPageAreaLength(next.width);
-        if (width > 0 && width !== this.paneWidth) this.paneWidth = width;
+        if (width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
       });
   }
 
@@ -398,6 +399,7 @@ export struct SettingsPage {
   @Builder
   private backupPage() {
     ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral',
+      scroller: this.backupScroller,
       editingHost: this.backupEditingHost,
       header: (): void => { this.backupPageHeader(); },
       content: (): void => { this.backupPageContent(); },
@@ -653,6 +655,9 @@ export struct SettingsPage {
   private onActiveSectionChanged(): void {
     this.backupBusy = false;
     this.webdavBackupBusy = false;
+    if (this.activeSection === 'backup') {
+      try { this.backupScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+    }
     this.onAppearanceSaveHostChanged();
     this.appThemeControlGeneration += 1;
     this.resetSectionRevision += 1;
@@ -1273,7 +1278,7 @@ export struct SettingsPage {
         actionEnabled: this.canClearTextCache(capturedIdentity), isBusy: this.cacheCleanup?.busy === true,
         onLabelAction: (): void => this.requestClearTextCache(capturedIdentity),
       }) {
-        ReaderButton({ scheme: this.appThemeScheme, variant: 'tonal', visualSize: 'small', controlHeight: 32,
+        ReaderButton({ scheme: this.appThemeScheme, variant: 'tonal', visualSize: 'small',
           label: this.cacheActionLabel(),
           actionAccessibilityLabel: this.cacheActionLabel() === '清理' ? '清理文字缓存' : this.cacheActionLabel(),
           actionEnabled: this.canClearTextCache(capturedIdentity), isBusy: this.cacheCleanup?.busy === true,
@@ -1360,6 +1365,11 @@ export struct SettingsPage {
   }
 
   private recordSelectAnchor(field: SettingsSelectField, anchor: ReaderRectVp): void {
+    const prev = this.selectAnchors.get(field);
+    if (prev !== undefined && Math.abs(prev.left - anchor.left) <= 0.5 && Math.abs(prev.top - anchor.top) <= 0.5 &&
+      Math.abs(prev.width - anchor.width) <= 0.5 && Math.abs(prev.height - anchor.height) <= 0.5) {
+      return;
+    }
     this.selectAnchors.set(field, anchor);
     if (this.openSelect === field) this.selectAnchor = anchor;
   }

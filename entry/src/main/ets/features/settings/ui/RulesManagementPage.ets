@@ -17,6 +17,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { READER_FEEDBACK_BRIEF_MS, READER_FEEDBACK_EXTENDED_MS, ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
 import { TOK_BORDER_W, TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import {
@@ -89,12 +90,60 @@ const SUBSCRIPTION_EXTENDED_CHOICES: ReaderOptionChoice[] = [
   { id: '2', label: '替换' },
 ];
 
+class RulesListDataSource<T> implements IDataSource {
+  private rows: T[] = [];
+  private listeners: DataChangeListener[] = [];
+  private readonly keyOf: (item: T) => string;
+
+  constructor(keyOf: (item: T) => string) {
+    this.keyOf = keyOf;
+  }
+
+  totalCount(): number { return this.rows.length; }
+
+  getData(index: number): T { return this.rows[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
+  }
+
+  replace(next: T[]): void {
+    const previous = this.rows;
+    if (previous === next) return;
+    this.rows = next;
+    const structureChanged = next.length !== previous.length || next.some(
+      (row: T, index: number): boolean => this.keyOf(row) !== this.keyOf(previous[index]));
+    for (const listener of this.listeners) {
+      if (structureChanged) {
+        listener.onDataReloaded();
+        continue;
+      }
+      for (let index = 0; index < next.length; index += 1) {
+        if (next[index] !== previous[index]) listener.onDataChange(index);
+      }
+    }
+  }
+}
+
 @Component
 export struct RulesManagementPage {
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly dialogEditingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly dialogScrollBinding: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
+  private readonly pageScroller: Scroller = new Scroller();
   private readonly dialogScroller: Scroller = new Scroller();
+  private readonly replaceDataSource = new RulesListDataSource<ManagedReplaceRule>(
+    (rule: ManagedReplaceRule): string => `managed-replace-${rule.id}`);
+  private readonly txtDataSource = new RulesListDataSource<ManagedTxtTocRule>(
+    (rule: ManagedTxtTocRule): string => `managed-txt-${rule.id}`);
+  private readonly dictDataSource = new RulesListDataSource<ManagedDictRule>(
+    (rule: ManagedDictRule): string => `managed-dict-${rule.name}`);
+  private readonly subscriptionDataSource = new RulesListDataSource<ManagedRuleSubscription>(
+    (rule: ManagedRuleSubscription): string => `managed-sub-${rule.id}`);
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly nativeAlertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly overlayChromeToken: string = `rules-management:${++nextRulesOverlayChromeSeq}`;
@@ -114,8 +163,8 @@ export struct RulesManagementPage {
   private mounted: boolean = false;
 
   @State private draftOpening: number = 0;
-  @State private activeTab: RulesTabKind = 'replace';
-  @State private searchQuery: string = '';
+  @State @Watch('onActiveTabOrSearchChanged') private activeTab: RulesTabKind = 'replace';
+  @State @Watch('onActiveTabOrSearchChanged') private searchQuery: string = '';
   @State @Watch('syncOverlayChrome') private editorOpen: boolean = false;
   @State private editorKind: RulesTabKind = 'replace';
   @State private editorError: string = '';
@@ -198,6 +247,7 @@ export struct RulesManagementPage {
     this.lastCompletedMutationRevision = this.snapshot.completedMutation?.revision ?? 0;
     this.syncPreviewSelection();
     this.syncOverlayChrome();
+    this.syncRuleDataSources();
     if (this.presentationIdentity.length > 0) {
       this.onTemporaryBackBridge((): boolean => this.consumeModalBack(), this.presentationIdentity,
         (): boolean => this.modalVisible());
@@ -253,10 +303,23 @@ export struct RulesManagementPage {
     }
   }
 
+  private syncRuleDataSources(): void {
+    this.replaceDataSource.replace(this.filteredReplaceRules());
+    this.txtDataSource.replace(this.filteredTxtRules());
+    this.dictDataSource.replace(this.filteredDictRules());
+    this.subscriptionDataSource.replace(this.filteredSubscriptions());
+  }
+
+  private onActiveTabOrSearchChanged(): void {
+    if (!this.mounted) return;
+    this.syncRuleDataSources();
+  }
+
   private onSnapshotChanged(): void {
     if (!this.mounted) return;
     this.syncPreviewSelection();
     this.syncOverlayChrome();
+    this.syncRuleDataSources();
     const feedback = this.snapshot.feedback;
     if (feedback !== undefined && feedback.revision !== this.lastFeedbackRevision) {
       this.lastFeedbackRevision = feedback.revision;
@@ -341,6 +404,7 @@ export struct RulesManagementPage {
       ReaderStandardPage({
         floatingHeader: true,
         editingHost: this.editingHost,
+        scroller: this.pageScroller,
         variant: 'management',
         embeddedWide: this.embeddedWide,
         scrollOwner: 'native-list',
@@ -381,7 +445,7 @@ export struct RulesManagementPage {
       title: '规则与订阅',
       showBack: !this.embeddedWide,
       balancedCenteredSlots: !this.embeddedWide,
-      trailingWidthVp: 64,
+      trailingWidthVp: 44,
       backFocusId: this.backFocusId,
       onBack: (): void => {
         if (this.inputAllowed()) this.onBack();
@@ -462,25 +526,25 @@ export struct RulesManagementPage {
         });
       }
     } else if (this.activeTab === 'replace') {
-      ForEach(this.filteredReplaceRules(), (rule: ManagedReplaceRule) => {
+      LazyForEach(this.replaceDataSource, (rule: ManagedReplaceRule) => {
         ListItem() {
           this.replaceRow(rule);
         }.margin({ bottom: TOK_SPACE_XS });
       }, (rule: ManagedReplaceRule): string => `managed-replace-${rule.id}`);
     } else if (this.activeTab === 'txt') {
-      ForEach(this.filteredTxtRules(), (rule: ManagedTxtTocRule) => {
+      LazyForEach(this.txtDataSource, (rule: ManagedTxtTocRule) => {
         ListItem() {
           this.txtRow(rule);
         }.margin({ bottom: TOK_SPACE_XS });
       }, (rule: ManagedTxtTocRule): string => `managed-txt-${rule.id}`);
     } else if (this.activeTab === 'dict') {
-      ForEach(this.filteredDictRules(), (rule: ManagedDictRule) => {
+      LazyForEach(this.dictDataSource, (rule: ManagedDictRule) => {
         ListItem() {
           this.dictRow(rule);
         }.margin({ bottom: TOK_SPACE_XS });
       }, (rule: ManagedDictRule): string => `managed-dict-${rule.name}`);
     } else {
-      ForEach(this.filteredSubscriptions(), (rule: ManagedRuleSubscription) => {
+      LazyForEach(this.subscriptionDataSource, (rule: ManagedRuleSubscription) => {
         ListItem() {
           this.subscriptionRow(rule);
         }.margin({ bottom: TOK_SPACE_XS });
@@ -503,6 +567,7 @@ export struct RulesManagementPage {
           if (!this.inputAllowed()) return;
           if (id === 'replace' || id === 'txt' || id === 'dict' || id === 'subscription') {
             this.activeTab = id;
+            try { this.pageScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
           }
         },
       });
@@ -798,7 +863,8 @@ export struct RulesManagementPage {
           this.editorDialogSurface(widthVp);
         },
       });
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
+      .transition(readerDialogScrimTransition(this.appReduceMotion));
   }
 
   @Builder
@@ -827,9 +893,15 @@ export struct RulesManagementPage {
       .transition(readerDialogCardTransition(this.appReduceMotion));
   }
 
+  private modalBodyMaxHeight(): number {
+    const height = this.paneHeight > 0 ? this.paneHeight : readerWindowMetrics().windowRect.height;
+    return Math.max(180, height * 0.55);
+  }
+
   @Builder
   private editorBody() {
-    Column({ space: TOK_SPACE_XS }) {
+    Scroll() {
+      Column({ space: TOK_SPACE_XS }) {
       if (this.editorError.length > 0) {
         Text(this.editorError)
           .width('100%').fontFamily(TYPE_FORM_HINT.fontFamily).fontWeight(TYPE_FORM_HINT.fontWeight)
@@ -928,7 +1000,10 @@ export struct RulesManagementPage {
             (value: string): void => { this.subOrder = value; this.editorError = ''; }, draftKey, 'rules-input');
         }, (key: string): string => key);
       }
-    }.width('100%').alignItems(HorizontalAlign.Start);
+      }.width('100%').alignItems(HorizontalAlign.Start);
+    }.width('100%').constraintSize({ maxHeight: this.modalBodyMaxHeight() })
+      .scrollBar(BarState.Auto)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   @Builder
@@ -950,7 +1025,8 @@ export struct RulesManagementPage {
           this.subscriptionPreviewDialog(widthVp, previewState);
         },
       });
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
+      .transition(readerDialogScrimTransition(this.appReduceMotion));
   }
 
   @Builder
@@ -990,7 +1066,8 @@ export struct RulesManagementPage {
 
   @Builder
   private subscriptionPreviewBody(previewState: RuleSubscriptionPreviewState) {
-    Column({ space: TOK_SPACE_XS }) {
+    Scroll() {
+      Column({ space: TOK_SPACE_XS }) {
       Text(this.previewSummaryLine(previewState))
         .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
         .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
@@ -1029,6 +1106,7 @@ export struct RulesManagementPage {
               .select(this.selectedPreviewIds.includes(change.sourceId))
               .width(18)
               .height(18)
+              .responseRegion({ x: -13, y: -13, width: 44, height: 44 })
               .selectedColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
               .unselectedColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
               .onChange((checked: boolean): void => {
@@ -1051,7 +1129,10 @@ export struct RulesManagementPage {
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         }.width('100%').alignItems(VerticalAlign.Center);
       }, (change: RuleSourceChange): string => `${change.kind}:${change.sourceId}`);
-    }.width('100%').alignItems(HorizontalAlign.Start);
+      }.width('100%').alignItems(HorizontalAlign.Start);
+    }.width('100%').constraintSize({ maxHeight: this.modalBodyMaxHeight() })
+      .scrollBar(BarState.Auto)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
   }
 
   private previewSummaryLine(previewState: RuleSubscriptionPreviewState): string {

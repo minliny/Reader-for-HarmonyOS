@@ -122,6 +122,7 @@ export struct SyncPage {
     if (isReaderProductSurfaceEnabled('sync')) {
       ReaderWebDavLibraryPanel({
         configurationId: this.snapshot.configSaveOperationId ?? '',
+        editingHost: this.editingHost,
         isInputAllowed: (): boolean => this.isOpeningCurrent() && !this.localRecoveryBusy &&
           this.snapshot.facts?.busy !== true && this.snapshot.restoreConflict === undefined && this.canMutate(),
         onBusyChange: (busy: boolean): void => {
@@ -515,17 +516,18 @@ export struct SyncPage {
     }) {
       Column() {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
           Stack({ alignContent: Alignment.Center }) {
             Text(this.snapshot.history[index]?.destination ?? '')
               .fontFamily(TYPE_APP_SMALL_LABEL.fontFamily)
               .fontWeight(TYPE_APP_SMALL_LABEL.fontWeight)
               .fontSize(TYPE_APP_SMALL_LABEL.fontSizeFp)
+              .lineHeight(`${TYPE_APP_SMALL_LABEL.lineHeightFp ?? 15}fp`)
               .fontColor(readerAppColor('app.text.syncBadge', this.appThemeScheme))
-              .maxLines(1);
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-          .constraintSize({ minWidth: 64, minHeight: 24 })
-          .padding({ left: 8, right: 8 })
+          .constraintSize({ minWidth: 64, minHeight: 24, maxWidth: '100%' })
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
           .borderRadius(8)
           .backgroundColor(readerAppColor('app.sync.badgeSurface', this.appThemeScheme));
 
@@ -533,36 +535,38 @@ export struct SyncPage {
             .fontFamily(TYPE_SYNC_INPUT.fontFamily)
             .fontWeight(TYPE_SYNC_INPUT.fontWeight)
             .fontSize(TYPE_SYNC_INPUT.fontSizeFp)
+            .lineHeight(`${TYPE_SYNC_INPUT.lineHeightFp ?? 18}fp`)
             .fontColor(readerAppColor('app.text.syncMeta', this.appThemeScheme))
-            .maxLines(1)
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: '100%' });
         }
         .width('100%');
 
-        Row() {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
           // Figma's scope line (e.g. "书架、分组、设置") has no backing field on
           // SyncHistoryEntry; the entry's ok flag is shown as a real status.
           Text(this.snapshot.history[index] === undefined ? '' : this.snapshot.history[index]?.ok ? '成功' : '失败')
-            .layoutWeight(1)
             .fontFamily(TYPE_SYNC_HISTORY_STATUS.fontFamily)
             .fontWeight(TYPE_SYNC_HISTORY_STATUS.fontWeight)
             .fontSize(TYPE_SYNC_HISTORY_STATUS.fontSizeFp)
+            .lineHeight(`${TYPE_SYNC_HISTORY_STATUS.lineHeightFp ?? 18}fp`)
             .fontColor(readerAppColor('app.text.syncMeta', this.appThemeScheme))
-            .maxLines(1);
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
           Text(`${((this.snapshot.history[index]?.size ?? 0) / 1048576).toFixed(1)} MB`)
             .fontFamily(TYPE_SYNC_INPUT.fontFamily)
             .fontWeight(TYPE_SYNC_INPUT.fontWeight)
             .fontSize(TYPE_SYNC_INPUT.fontSizeFp)
+            .lineHeight(`${TYPE_SYNC_INPUT.lineHeightFp ?? 18}fp`)
             .fontColor(readerAppColor('app.text.syncHint', this.appThemeScheme))
-            .maxLines(1);
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         .width('100%')
-        .margin({ top: 15 })
-        .alignItems(VerticalAlign.Center);
+        .margin({ top: 12 });
       }
       .width('100%')
       .constraintSize({ minHeight: 85 })
-      .padding({ left: TOK_SPACE_CARD_PADDING, right: TOK_SPACE_CARD_PADDING, top: TOK_SPACE_SM })
+      .padding({ left: TOK_SPACE_CARD_PADDING, right: TOK_SPACE_CARD_PADDING, top: TOK_SPACE_SM, bottom: TOK_SPACE_SM })
       .alignItems(HorizontalAlign.Start);
     }
   }

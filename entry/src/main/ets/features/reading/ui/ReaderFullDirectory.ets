@@ -17,12 +17,14 @@ import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAcce
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
+  resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
@@ -31,7 +33,7 @@ import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { currentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import {
-  readerInteractiveSafeBottom, readerStableInteractiveSafeBottom,
+  readerInteractiveSafeBottom, readerStableContentSafeTop, readerStableInteractiveSafeBottom,
   readerVisualSafeLeft,
   readerVisualSafeRight,
   readerVisualSafeTop,
@@ -421,6 +423,7 @@ export struct ReaderFullDirectory {
   private directoryRulesForm(identity: string, bookId: string) {
     Column() {
       ReaderDirectoryRules({ reduceMotion: this.reduceMotion, bookId,
+        transparentBackground: true,
         previewActive: this.directoryRulesVisible && this.interactive,
         availableWidthVp: this.panelWidth(), availableHeightVp: this.panelViewportHeight(),
         interactionEnabled: this.directoryRulesVisible && this.interactive,
@@ -443,6 +446,7 @@ export struct ReaderFullDirectory {
     if (this.catalogContext === 'detail') {
       PageBackBar({ title: '章节目录', floating: true, centered: true,
         elevation: 'floating', material: 'veil',
+        topSafeInset: this.detailTopSafeInset(),
         onBack: (): void => { this.consumeBack(identity); },
         trailing: (): void => {
           if (this.directoryRulesAvailable() || !this.isLocalBook()) {
@@ -793,9 +797,28 @@ export struct ReaderFullDirectory {
     return this.fullPanelTop();
   }
 
+  private detailTopSafeInset(): number {
+    if (this.catalogContext !== 'detail' || !isReaderNativeChromeStyle(this.navigationPreferences)) return 0;
+    return this.readerWindowMetricsRevision < 0 ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = this.catalogContext === 'detail' ?
       readerAppColor('app.window.background', this.appThemeScheme) : this.chromeUnderlayColor;
+    if (this.catalogContext === 'detail') {
+      return resolveReaderPageChromeFrameStyle({
+        appThemeScheme: this.appThemeScheme,
+        navigationPreferences: this.navigationPreferences,
+        backgroundColor: pageBackground,
+        floatingHeader: true,
+        embeddedWide: false,
+        scrolled: false,
+        topSafeInset: this.detailTopSafeInset(),
+        edgeToEdgeNativeTop: isReaderNativeChromeStyle(this.navigationPreferences),
+        headerTransparent: true,
+        footerBackground: pageBackground,
+      });
+    }
     return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: pageBackground,
       headerTransparent: true, footerBackground: pageBackground });
   }
@@ -890,11 +913,27 @@ export struct ReaderFullDirectory {
     input.viewportWidth = this.liveContainerWidth();
     input.viewportHeight = this.liveContainerHeight();
     input.measurementRevision = this.measurementKey;
-    input.headerTop = this.topBarTop();
-    input.headerHeight = this.headerMeasurements.readForGeneration('fullDirectory:header', this.measurementKey,
+    const measuredHeader = this.headerMeasurements.readForGeneration('fullDirectory:header', this.measurementKey,
       this.headerBarHeight());
-    input.headerInsetLeft = this.topBarLeft();
-    input.headerInsetRight = this.topBarRight();
+    if (this.catalogContext === 'detail') {
+      input.headerHeight = measuredHeader;
+      applyReaderPageChromeHeader(input, {
+        floatingHeader: true,
+        navigationPreferences: this.navigationPreferences,
+        topSafeInset: this.detailTopSafeInset(),
+        measuredHeaderHeight: measuredHeader,
+      });
+      if (!isReaderPageNativeChromeActive(true, this.navigationPreferences)) {
+        input.headerTop = this.topBarTop();
+        input.headerInsetLeft = this.topBarLeft();
+        input.headerInsetRight = this.topBarRight();
+      }
+    } else {
+      input.headerTop = this.topBarTop();
+      input.headerHeight = measuredHeader;
+      input.headerInsetLeft = this.topBarLeft();
+      input.headerInsetRight = this.topBarRight();
+    }
     input.contentGap = this.headerSpec.panelGap;
     const expanded = this.usesExpandedLayout();
     if (this.catalogContext === 'detail') {

@@ -8,6 +8,7 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -583,20 +584,21 @@ export struct ReaderWebDavLibraryPanel {
                   Text(this.archiveDate(row))
                     .width('100%').textAlign(TextAlign.Start)
                     .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-                    .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp)
+                    .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_LABEL.lineHeightFp ?? 21}fp`)
                     .fontFeature('"tnum" on')
+                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontColor(readerAppColor('TOK_INK', this.scheme));
                 }
-                  .layoutWeight(1).height(52).padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM })
-                  .backgroundColor(Color.Transparent)
+                  .layoutWeight(1).constraintSize({ minHeight: 52 }).padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM, top: 6, bottom: 6 })
+                  .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
                   .onClick((): void => {
                     this.closeArchiveSheet();
                     void this.run('inspect', row);
                   });
                 if (row.canDelete && this.removal === undefined && !this.readOnly && !this.deletionUnavailable && !this.retirementUnavailable) {
                   Button('删除', { type: ButtonType.Normal, stateEffect: false })
-                    .height(52).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_MD })
-                    .backgroundColor(Color.Transparent)
+                    .constraintSize({ minHeight: 52 }).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_MD })
+                    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
                     .fontSize(14).fontColor(readerAppColor('TOK_DANGER', this.scheme))
                     .onClick((): void => { this.requestArchiveRemoval(row); });
                 }
@@ -649,32 +651,38 @@ export struct ReaderWebDavLibraryPanel {
       Row() {
         Text('自动备份')
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(17).lineHeight(22)
+          .fontSize(17).lineHeight('22fp')
           .fontColor(readerAppColor('TOK_INK', this.scheme));
         Blank();
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '关闭',
           onAction: (): void => { this.closeAutoBackupSheet(); } });
       }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM });
-      ForEach(['off', 'daily', 'onBackground'] as WebDavAutoBackupFrequency[],
-        (option: WebDavAutoBackupFrequency, index: number): void => {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Row() {
-              Text(webDavAutoBackupLabel(option))
-                .layoutWeight(1).textAlign(TextAlign.Start)
-                .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-                .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp)
-                .fontColor(readerAppColor('TOK_INK', this.scheme));
-              if (this.autoBackupFrequency === option) {
-                Text('✓')
-                  .fontSize(16).fontWeight(FontWeight.Medium)
-                  .fontColor(readerAppColor('app.action.fill', this.scheme));
+      Scroll() {
+        Column() {
+          ForEach(['off', 'daily', 'onBackground'] as WebDavAutoBackupFrequency[],
+            (option: WebDavAutoBackupFrequency, index: number): void => {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row() {
+                  Text(webDavAutoBackupLabel(option))
+                    .layoutWeight(1).textAlign(TextAlign.Start)
+                    .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
+                    .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_LABEL.lineHeightFp ?? 21}fp`)
+                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontColor(readerAppColor('TOK_INK', this.scheme));
+                  if (this.autoBackupFrequency === option) {
+                    Text('✓')
+                      .fontSize(16).fontWeight(FontWeight.Medium)
+                      .fontColor(readerAppColor('app.action.fill', this.scheme));
+                  }
+                }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, top: 6, bottom: 6 });
               }
-            }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD });
-          }
-            .width('100%').height(52).backgroundColor(Color.Transparent)
-            .border({ width: { top: index === 0 ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) })
-            .onClick((): void => { void this.chooseAutoBackupFrequency(option); });
-        }, (option: WebDavAutoBackupFrequency): string => option);
+                .width('100%').constraintSize({ minHeight: 52 })
+                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
+                .border({ width: { top: index === 0 ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) })
+                .onClick((): void => { void this.chooseAutoBackupFrequency(option); });
+            }, (option: WebDavAutoBackupFrequency): string => option);
+        }.width('100%');
+      }.width('100%').constraintSize({ maxHeight: 360 }).scrollBar(BarState.Auto);
     }.width('100%').padding({ top: TOK_SPACE_SM });
   }
 
@@ -774,6 +782,7 @@ export struct ReaderWebDavLibraryPanel {
         surfaceWidth: Math.min(420, readerWindowMetrics().windowRect.width > 0 ? readerWindowMetrics().windowRect.width : 390),
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
+        scrollable: false,
         nativeId: 'reader-webdav-archive-sheet',
         drainPendingClose: true,
         content: (): void => { this.archiveSheetContent(); },
@@ -785,6 +794,7 @@ export struct ReaderWebDavLibraryPanel {
         surfaceWidth: Math.min(420, readerWindowMetrics().windowRect.width > 0 ? readerWindowMetrics().windowRect.width : 390),
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
+        scrollable: false,
         nativeId: 'reader-webdav-auto-backup-sheet',
         drainPendingClose: true,
         content: (): void => { this.autoBackupSheetContent(); },

@@ -337,11 +337,13 @@ export struct BookDirectoryPage {
           (height: number, key: number): void => this.recordMangaHeight('tools', height, key)))
         .onDisAppear((): void => measurement.unmount())
         .onAreaChange(this.mangaHeightHandler('tools', this.mangaMeasurementKey));
-    }.width(this.geometry.content.frame.width).alignItems(HorizontalAlign.Start)
+    }.width(inline ? this.geometry.content.frame.width : '100%')
+      .padding(inline ? undefined : { left: this.geometry.content.frame.left, right: this.geometry.content.frame.right })
+      .alignItems(HorizontalAlign.Start)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme))
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {})
-      .position(inline ? undefined : { x: this.geometry.content.frame.left,
+      .position(inline ? undefined : { x: 0,
         y: this.geometry.content.startInset - this.mangaToolsHeight });
   }
 

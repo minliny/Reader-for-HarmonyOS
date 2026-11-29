@@ -218,7 +218,17 @@ export struct RssSubscriptionEditorPage {
         .fontWeight(TYPE_FORM_LABEL_ACTION.fontWeight)
         .fontSize(TYPE_FORM_LABEL_ACTION.fontSizeFp)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'form-body', text: value(), placeholder, onTextChange: onChange });
+      ReaderFormField({
+        editingHost: this.editingHost,
+        scheme: this.appThemeScheme,
+        specId: 'form-body',
+        text: value(),
+        placeholder,
+        inputIdentity: `rss-sub:${this.snapshot.mode}:${this.snapshot.subscriptionId ?? 'new'}:${label}`,
+        isEditable: !this.snapshot.busy &&
+          !rssOriginalMatchesScope(this.snapshot.original, 'editor', this.snapshot.subscriptionId ?? ''),
+        onTextChange: onChange,
+      });
     }
     .width('100%')
     .constraintSize({ minHeight: 60 });

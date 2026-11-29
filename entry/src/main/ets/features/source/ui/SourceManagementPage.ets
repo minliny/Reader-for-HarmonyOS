@@ -3,14 +3,16 @@ import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeome
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerStableInteractiveSafeTop, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerStableInteractiveSafeTop, readerStableContentSafeTop,
+  readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { consumeReaderControlKeyboardBack, readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, readerStandardPageSpec, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { type SourceManagementScrollState } from '../presentation/SourceManagementScrollState';
 import { type SourceV9Counts, type SourceV9ListAction, type SourceV9View } from '../presentation/SourceManagementV9';
@@ -18,7 +20,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { type BookSource } from '../application/SourceGateway';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
@@ -27,6 +29,7 @@ import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVeri
 import { sourceVerificationOpening, type SourceGeometryObservation, type SourceOverlayObservation, type SourceProjectionTrigger, type SourceV9ListReturnView, type SourceV9ListTransitionObservation } from './SourceManagementVerification';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
@@ -125,6 +128,9 @@ export struct SourceManagementPage {
         if (this.batchMode === active) return;
         this.batchMode = active;
         this.list.notifyBatchModeChanged();
+      },
+      setHeaderScrolled: (scrolled: boolean): void => {
+        if (this.mounted && this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
       },
     },
     opening: {
@@ -369,6 +375,8 @@ export struct SourceManagementPage {
   @State @Watch('publishBackPreviewBlock') private batchMode: boolean = false;
 
   @State @Watch('publishBackPreviewBlock') private groupOpen: boolean = false;
+
+  @State private headerScrolled: boolean = false;
 
   private mounted: boolean = false;
 
@@ -667,11 +675,23 @@ export struct SourceManagementPage {
     } catch (_unmounted) { this.cancelToolsReturnFocus('schedule-error'); }
   }
 
+  private headerTopSafeInset(): number {
+    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
-    return readerFrameStyle({ backgroundColor: pageBackground,
-      headerBackground: pageBackground, headerTransparent: true,
-      footerBackground: pageBackground });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.appThemeScheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: pageBackground,
+      floatingHeader: true,
+      embeddedWide: this.embeddedWide,
+      scrolled: this.headerScrolled,
+      topSafeInset: this.headerTopSafeInset(),
+      footerBackground: pageBackground,
+      footerSolid: !this.batchMode,
+    });
   }
 
   build() {
@@ -740,6 +760,9 @@ export struct SourceManagementPage {
   private backBar(identity: string = this.temporaryBackIdentity) {
     if (this.batchMode) {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: false,
+        balancedCenteredSlots: true,
+        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
+        paneOriginX: this.embeddedWide ? this.originX : -1, paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
         trailingWidthVp: 76, title: `已选 ${this.list.batchSelectionCount()} 项`,
         leadingActionLabel: '取消', onLeadingAction: (): void => this.list.endBatch(),
         trailing: (): void => {
@@ -750,6 +773,8 @@ export struct SourceManagementPage {
       PageBackBar({
         floating: true, centered: true, elevation: 'floating',
         showBack: !this.embeddedWide, balancedCenteredSlots: this.embeddedWide,
+        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
+        paneOriginX: this.embeddedWide ? this.originX : -1, paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
         title: '书源管理',
         backFocusId: 'reader-source-back',
         onBack: (): void => {
@@ -880,7 +905,12 @@ export struct SourceManagementPage {
     input.viewportHeight = this.viewportHeight;
     input.measurementRevision = ++this.measurementRevision;
     input.headerHeight = this.measurements.readForGeneration('source:header', this.measurementKey, APP_FLOATING_HEADER_BAR_HEIGHT);
-    applyReaderStandardFloatingHeader(input);
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: true,
+      navigationPreferences: this.appearancePreferences,
+      topSafeInset: this.headerTopSafeInset(),
+      measuredHeaderHeight: input.headerHeight,
+    });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
     input.footerHeight = this.measurements.readForGeneration('source:footer', this.footerMeasurementKey, this.list.footerFallbackHeight());
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;

@@ -401,6 +401,14 @@ export struct SourceJourneySurface {
       generation === this.listDialogGeneration;
   }
 
+  private overlayAbovePane(): boolean {
+    return this.listDialogVisible() || this.checkSourceIds.length > 0;
+  }
+
+  private managementCovered(): boolean {
+    return this.paneOpening !== undefined || (this.pane === 'list' && this.moveSourceIds.length > 0) || this.overlayAbovePane();
+  }
+
   private groupsInputCurrent(opening: SourceJourneyPaneOpening | undefined, moveGeneration: number): boolean {
     return opening === undefined ? this.moveInputCurrent(moveGeneration) : this.paneInputCurrent(opening);
   }
@@ -416,7 +424,11 @@ export struct SourceJourneySurface {
   @Builder
   private managementJourney() {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.managementPage();
+      Column() {
+        this.managementPage();
+      }.width('100%').height('100%')
+        .hitTestBehavior(this.managementCovered() ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.managementCovered() ? 'no-hide-descendants' : 'auto');
       ForEach(this.paneOpening === undefined ? [] : [this.paneOpening], (opening: SourceJourneyPaneOpening): void => {
         Stack({ alignContent: Alignment.TopStart }) {
           if (opening.pane === 'groups') this.groupsPage(opening, -1);
@@ -424,7 +436,9 @@ export struct SourceJourneySurface {
         }.id(readerTransitionsEnabled() ? `reader-source-v9-${opening.pane}-motion` : undefined).width('100%').height('100%')
           .renderGroup(this.paneMotion?.actor === opening.pane)
           .translate({ x: this.paneTranslation(opening.pane) }).opacity(this.paneOpacity(opening.pane))
-          .enabled(this.paneMotion?.popping !== true);
+          .enabled(this.paneMotion?.popping !== true)
+          .hitTestBehavior(this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
+          .accessibilityLevel(this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
       }, (opening: SourceJourneyPaneOpening): string => `${opening.pane}:${opening.generation}`);
       if (this.pane === 'list' && this.moveSourceIds.length > 0 && !this.moveCatalogDialogVisible()) {
         ForEach([this.listDialogGeneration], (generation: number): void => {

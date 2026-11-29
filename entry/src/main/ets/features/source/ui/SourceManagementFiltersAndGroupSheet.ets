@@ -678,7 +678,8 @@ export function SourceManagementGroupFooter($$: SourceManagementFiltersOwnerSlot
     Row({ space: 7 }) {
       Image($r('app.media.bookshelf_more_settings')).width(15).height(15)
         .fillColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme())).accessibilityLevel('no');
-      Text('管理分组').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).maxLines(1)
+      Text('管理分组').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('18fp')
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()));
     }.width('100%').padding({ left: 14, right: 14 });
   }.id('reader-source-v9-manage-groups').width('100%').height(44).padding(0).borderRadius(0)

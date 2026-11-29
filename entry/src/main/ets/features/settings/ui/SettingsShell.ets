@@ -13,7 +13,7 @@ import { AppTopBar } from '../../../ui/chrome/AppTopBar';
 // onOverlayOriginChange 上报宿主全局坐标，供业务浮层换算触发条相对位置。
 @Component
 export struct SettingsShell {
-  @Prop activeSection: 'home' | 'general' = 'home';
+  @Prop @Watch('onActiveSectionChanged') activeSection: 'home' | 'general' = 'home';
   @Prop routeCurrent: boolean = true;
   @Prop embeddedWide: boolean = false;
   @Prop navigationGeneration: number = 0;
@@ -124,6 +124,12 @@ export struct SettingsShell {
       this.onRssRequested();
     }
     // 'settings' is this page; MainTabBar suppresses the current tab.
+  }
+
+  private onActiveSectionChanged(): void {
+    if (this.activeSection === 'general') {
+      try { this.generalScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+    }
   }
 
   private scrollHomeToTop(): void {

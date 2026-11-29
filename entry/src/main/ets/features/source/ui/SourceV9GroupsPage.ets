@@ -21,10 +21,11 @@ import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import type { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader,
+import { readerStableContentSafeTop, type ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageSpec,
   READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
@@ -132,8 +133,12 @@ export struct SourceV9GroupsPage {
   @State private paneHeight: number = 0;
   @State private paneLeft: number = 0;
   @State private headerHeight: number = APP_FLOATING_HEADER_BAR_HEIGHT;
+  @State private headerScrolled: boolean = false;
   @State private mutationProblem: string = '';
   private mounted: boolean = false;
+  private lastDetailGroupId: string | undefined = undefined;
+  private readonly groupListScroller: Scroller = new Scroller();
+  private readonly groupDetailScroller: Scroller = new Scroller();
   private externalMove: boolean = false;
   private externalIds: string[] = [];
   private movingIds: string[] = [];
@@ -170,6 +175,10 @@ export struct SourceV9GroupsPage {
 
   private refreshGroups(): void {
     if (!this.mounted) return;
+    if (this.detailGroupId !== this.lastDetailGroupId) {
+      this.lastDetailGroupId = this.detailGroupId;
+      this.headerScrolled = false;
+    }
     this.groupBySource = new Map<string, string>();
     this.groupNames = new Map<string, string>();
     this.supported = this.sources.filter(sourceV9Supports);
@@ -557,6 +566,20 @@ export struct SourceV9GroupsPage {
     return readerReadableFontScale(readerWindowMetrics().systemFontScale);
   }
 
+  private headerTopSafeInset(): number {
+    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
+  private updateGroupScroll(active: boolean, scroller: Scroller): void {
+    if (!this.mounted || !active) return;
+    let offset = 0;
+    try {
+      offset = scroller.currentOffset()?.yOffset ?? 0;
+    } catch (_unbound) {}
+    const scrolled = offset > 4;
+    if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
+  }
+
   private pageGeometry(): ReaderPageGeometry {
     this.windowRevision;
     const metrics = ReaderWindowCoordinator.metrics();
@@ -566,7 +589,12 @@ export struct SourceV9GroupsPage {
     input.originX = this.embeddedWide ? this.paneLeft : undefined;
     input.headerHeight = this.headerHeight;
     // Index has already applied the interactive top inset for this route.
-    applyReaderStandardFloatingHeader(input);
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: true,
+      navigationPreferences: this.appearancePreferences,
+      topSafeInset: this.headerTopSafeInset(),
+      measuredHeaderHeight: this.headerHeight,
+    });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
@@ -577,8 +605,16 @@ export struct SourceV9GroupsPage {
 
   private frameStyle(): ReaderFrameStyle {
     const background = this.color('TOK_PAPER');
-    return readerFrameStyle({ backgroundColor: background, headerBackground: background,
-      headerTransparent: true, footerBackground: background });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.scheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: background,
+      floatingHeader: true,
+      embeddedWide: this.embeddedWide,
+      scrolled: this.headerScrolled,
+      topSafeInset: this.headerTopSafeInset(),
+      footerBackground: background,
+    });
   }
 
   @Builder
@@ -670,7 +706,9 @@ export struct SourceV9GroupsPage {
   @Builder
   private header() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating',
-      balancedCenteredSlots: this.detailGroupId === undefined,
+      balancedCenteredSlots: true,
+      scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
+      paneOriginX: this.embeddedWide ? this.paneLeft : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       trailingWidthVp: this.detailGroupId === '' ? 24 + Math.ceil(48 * this.fontScale()) :
         36 + Math.ceil(24 * this.fontScale()),
       title: this.detailGroupId === undefined ? '分组管理' : this.detailName,
@@ -715,13 +753,14 @@ export struct SourceV9GroupsPage {
 
   @Builder
   private groupList() {
-    Scroll() {
+    Scroll(this.groupListScroller) {
       Column({ space: 10 }) {
         ForEach(this.groups, (group: GroupRow): void => {
           this.groupRow(group);
         }, (group: GroupRow): string => JSON.stringify([group.id, group.name, group.members, group.enabled]));
       }.width('100%').padding({ bottom: 4 });
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top);
+    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
+      .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId === undefined, this.groupListScroller));
   }
 
   @Builder
@@ -782,13 +821,14 @@ export struct SourceV9GroupsPage {
           .width('100%').borderRadius(14).border({ width: 1, color: this.color('TOK_LINE') })
           .backgroundColor(this.color('TOK_CARD_BG'));
       } else {
-        List() {
+        List({ scroller: this.groupDetailScroller }) {
           LazyForEach(this.detailData, (source: BookSource): void => {
             ListItem() {
               this.sourceRow(source);
             }
           }, (source: BookSource): string => this.rowKey(source));
         }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Off).cachedCount(4)
+          .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId !== undefined, this.groupDetailScroller))
           .divider({ strokeWidth: 1, color: this.color('TOK_LINE') })
           .borderRadius(14).clip(true).border({ width: 1, color: this.color('TOK_LINE') })
           .backgroundColor(this.color('TOK_CARD_BG'));

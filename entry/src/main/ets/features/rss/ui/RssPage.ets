@@ -107,6 +107,8 @@ export struct RssPage {
   onModeRequested: (mode: RssMode) => void = (_mode: RssMode): void => {};
   onSettingsRequested: () => void = (): void => {};
   onDiscoverRequested: () => void = (): void => {};
+  @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private headerScrolled: boolean = false;
   @State private filterValue: string = '全部';
   @State private filterOpen: boolean = false;
   @State private query: string = '';
@@ -115,6 +117,7 @@ export struct RssPage {
   @State private refreshPillShape: ReaderRaisedShape | undefined = undefined;
   @State private pillAppearanceRevision: number = 0;
   private pillMounted: boolean = false;
+  private readonly rssScroller: Scroller = new Scroller();
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
 
   aboutToAppear(): void {
@@ -139,9 +142,17 @@ export struct RssPage {
     this.editingHost.unmount();
   }
 
+  private updateRssScroll(): void {
+    try {
+      const next = (this.rssScroller.currentOffset()?.yOffset ?? 0) > 4;
+      if (this.headerScrolled !== next) this.headerScrolled = next;
+    } catch (_detached) {}
+  }
+
   build() {
     MainTabShell({
       activeTab: 'rss', headerKind: 'rss',
+      headerScrolled: this.headerScrolled,
       onMainTab: (key: string): void => this.onMainTab(key),
       header: (): void => { this.rssHeader(); },
       content: (): void => { this.rssContent(); },
@@ -253,12 +264,12 @@ export struct RssPage {
         Text(this.refreshStatusText())
           .fontFamily(TYPE_APP_COMPACT_PRIMARY_ACTION.fontFamily)
           .fontWeight(TYPE_APP_COMPACT_PRIMARY_ACTION.fontWeight)
-          .fontSize(TYPE_APP_COMPACT_PRIMARY_ACTION.fontSizeFp).lineHeight(18).halfLeading(true)
+          .fontSize(TYPE_APP_COMPACT_PRIMARY_ACTION.fontSizeFp).lineHeight('18fp').halfLeading(true)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
           .maxLines(1);
       } else {
         Marquee({
-          start: true,
+          start: !this.reduceMotion,
           step: 4,
           loop: -1,
           fromStart: true,
@@ -440,7 +451,7 @@ export struct RssPage {
 
   @Builder
   private articleModeContent() {
-    Scroll() {
+    Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
         this.readFeedback();
         if (this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length > 0) {
@@ -456,12 +467,13 @@ export struct RssPage {
       }.width(this.contentFrame().width)
         .padding({ top: this.pageGeometry().content.startInset, bottom: this.pageGeometry().content.endInset });
     }.width('100%').height('100%').align(Alignment.Top)
-      .padding({ left: this.contentFrame().left, right: this.contentFrame().right }).scrollBar(BarState.Off);
+      .padding({ left: this.contentFrame().left, right: this.contentFrame().right }).scrollBar(BarState.Off)
+      .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll());
   }
 
   @Builder
   private feedScroll(subscriptions: () => RssSubscription[], recentUnread: () => RssItem[], refreshing: boolean) {
-    Scroll() {
+    Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
         this.readFeedback();
         if (refreshing) {
@@ -477,17 +489,26 @@ export struct RssPage {
     .height('100%')
     .align(Alignment.Top)
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
-    .scrollBar(BarState.Off);
+    .scrollBar(BarState.Off)
+    .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll());
   }
 
   @Builder
   private refreshingRow() {
     Row({ space: TOK_SPACE_XS }) {
-      Text('')
-        .width(14)
-        .height(14)
-        .border({ width: 2, color: readerAppColor('app.feed.refreshBorder', this.appThemeScheme) })
-        .borderRadius(7);
+      if (this.reduceMotion) {
+        Text('')
+          .width(14)
+          .height(14)
+          .border({ width: 2, color: readerAppColor('app.feed.refreshBorder', this.appThemeScheme) })
+          .borderRadius(7);
+      } else {
+        LoadingProgress()
+          .width(14)
+          .height(14)
+          .color(readerAppColor('app.action.fill', this.appThemeScheme))
+          .enableLoading(true);
+      }
       Text('正在刷新启用订阅源')
         .fontFamily(TYPE_RSS_REFRESH_STATUS.fontFamily)
         .fontWeight(TYPE_RSS_REFRESH_STATUS.fontWeight)
@@ -797,7 +818,7 @@ export struct RssPage {
 
   @Builder
   private emptyUnreadScroll(subscriptions: () => RssSubscription[]) {
-    Scroll() {
+    Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
         this.readFeedback();
         this.subscriptionSection(subscriptions);
@@ -809,6 +830,7 @@ export struct RssPage {
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
+    .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll())
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
     .scrollBar(BarState.Off);
   }

@@ -197,6 +197,7 @@ export struct BookshelfMultiSelectPage {
     .contentEndOffset(readerScrollEndOffset(this.scrollLayout()))
     .alignListItem(ListItemAlign.Center)
     .scrollBar(BarState.Off)
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
     .onScrollStart((): void => this.delayedPress.cancel());
     }
   }
@@ -239,7 +240,7 @@ export struct BookshelfMultiSelectPage {
       .fontFamily(TYPE_SHELF_SELECTION_HEADING.fontFamily)
       .fontWeight(TYPE_SHELF_SELECTION_HEADING.fontWeight)
       .fontSize(TYPE_SHELF_SELECTION_HEADING.fontSizeFp)
-      .lineHeight(TYPE_SHELF_SELECTION_HEADING.lineHeightFp as number)
+      .lineHeight(`${TYPE_SHELF_SELECTION_HEADING.lineHeightFp}fp`)
       .fontColor(readerAppColor('app.text.heading', this.appThemeScheme))
       .textAlign(TextAlign.Center).maxLines(this.selectionHeaderInline() ? 1 : undefined)
       .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -286,7 +287,7 @@ export struct BookshelfMultiSelectPage {
         .fontFamily(TYPE_SHELF_SELECTION_ACTION.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_ACTION.fontWeight)
         .fontSize(TYPE_SHELF_SELECTION_ACTION.fontSizeFp)
-        .lineHeight(TYPE_SHELF_SELECTION_ACTION.lineHeightFp as number)
+        .lineHeight(`${TYPE_SHELF_SELECTION_ACTION.lineHeightFp}fp`)
         .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
         .textAlign(TextAlign.Center).padding({ left: 8, right: 8 })
         .accessibilityLevel('no');
@@ -335,7 +336,7 @@ export struct BookshelfMultiSelectPage {
         .fontFamily(TYPE_SHELF_SELECTION_TITLE.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_TITLE.fontWeight)
         .fontSize(this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.fontSizeFp : TYPE_SHELF_SELECTION_TITLE.fontSizeFp)
-        .lineHeight(this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.lineHeightFp as number : TYPE_SHELF_SELECTION_TITLE.lineHeightFp as number)
+        .lineHeight(`${this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.lineHeightFp : TYPE_SHELF_SELECTION_TITLE.lineHeightFp}fp`)
         .fontColor(readerAppColor('app.text.heading', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -345,7 +346,7 @@ export struct BookshelfMultiSelectPage {
         .fontFamily(TYPE_SHELF_SELECTION_AUTHOR.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_AUTHOR.fontWeight)
         .fontSize(this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.fontSizeFp : TYPE_SHELF_SELECTION_AUTHOR.fontSizeFp)
-        .lineHeight(this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.lineHeightFp as number : TYPE_SHELF_SELECTION_AUTHOR.lineHeightFp as number)
+        .lineHeight(`${this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.lineHeightFp : TYPE_SHELF_SELECTION_AUTHOR.lineHeightFp}fp`)
         .fontColor(readerAppColor('app.text.secondary', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });

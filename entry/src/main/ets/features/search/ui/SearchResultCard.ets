@@ -253,7 +253,7 @@ export struct SearchResultCard {
               .fontFamily(TYPE_SEARCH_RESULT_TITLE.fontFamily)
               .fontWeight(TYPE_SEARCH_RESULT_TITLE.fontWeight)
               .fontSize(TYPE_SEARCH_RESULT_TITLE.fontSizeFp)
-              .lineHeight(TYPE_SEARCH_RESULT_TITLE.lineHeightFp as number)
+              .lineHeight(`${TYPE_SEARCH_RESULT_TITLE.lineHeightFp}fp`)
               .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -263,7 +263,7 @@ export struct SearchResultCard {
               .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
               .fontWeight(TYPE_SEARCH_RESULT_AUTHOR.fontWeight)
               .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
-              .lineHeight(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp as number)
+              .lineHeight(`${TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp}fp`)
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -275,7 +275,7 @@ export struct SearchResultCard {
                 .fontFamily(TYPE_SEARCH_RESULT_CHAPTER.fontFamily)
                 .fontWeight(TYPE_SEARCH_RESULT_CHAPTER.fontWeight)
                 .fontSize(TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp)
-                .lineHeight(TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp as number)
+                .lineHeight(`${TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp}fp`)
                 .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -287,7 +287,7 @@ export struct SearchResultCard {
                 .fontFamily(TYPE_SEARCH_RESULT_INTRO.fontFamily)
                 .fontWeight(TYPE_SEARCH_RESULT_INTRO.fontWeight)
                 .fontSize(TYPE_SEARCH_RESULT_INTRO.fontSizeFp)
-                .lineHeight(TYPE_SEARCH_RESULT_INTRO.lineHeightFp as number)
+                .lineHeight(`${TYPE_SEARCH_RESULT_INTRO.lineHeightFp}fp`)
                 .fontColor(readerAppColor('app.search.resultHint', this.appThemeScheme))
                 .maxLines(this.showLatestChapter() ? 1 : 2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -304,13 +304,13 @@ export struct SearchResultCard {
           }) {
             if (this.displayBook().sourceId === 'local') {
               Text('本地书籍').fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily).fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
-                .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(TYPE_SEARCH_RESULT_TAG.lineHeightFp as number)
+                .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(`${TYPE_SEARCH_RESULT_TAG.lineHeightFp}fp`)
                 .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1);
             } else {
               if (this.displayPrimarySource().length > 0) {
                 Text(this.displayPrimarySource())
                   .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily).fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
-                  .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(TYPE_SEARCH_RESULT_TAG.lineHeightFp as number)
+                  .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(`${TYPE_SEARCH_RESULT_TAG.lineHeightFp}fp`)
                   .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
                   .constraintSize({ maxWidth: '100%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }
@@ -321,7 +321,7 @@ export struct SearchResultCard {
               if (this.displayMultiSourceLabel().length > 0) {
                 Text(this.displayMultiSourceLabel())
                   .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily).fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
-                  .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(TYPE_SEARCH_RESULT_TAG.lineHeightFp as number)
+                  .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(`${TYPE_SEARCH_RESULT_TAG.lineHeightFp}fp`)
                   .fontColor(readerAppColor('app.search.discoveredSource', this.appThemeScheme))
                   .constraintSize({ maxWidth: '100%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }
@@ -329,7 +329,7 @@ export struct SearchResultCard {
             if (this.displayInBookshelf()) {
               Text('已在书架').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
                 .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
-                .lineHeight(TYPE_SEARCH_RESULT_TAG.lineHeightFp as number)
+                .lineHeight(`${TYPE_SEARCH_RESULT_TAG.lineHeightFp}fp`)
                 .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme)).maxLines(1)
                 .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme))
                 .borderRadius(6).padding({ left: 8, right: 8, top: 2, bottom: 2 })
@@ -351,6 +351,7 @@ export struct SearchResultCard {
       .border({ width: { bottom: TOK_BORDER_W }, color: { bottom: readerAppColor('app.search.listRule', this.appThemeScheme) } });
     }
     .width(this.cardWidth).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+    .clip(false)
     .id(this.focusId)
     .onVisibleAreaChange([0], this.displayVisibilityHandler())
     .onTouch((event: TouchEvent): void => {

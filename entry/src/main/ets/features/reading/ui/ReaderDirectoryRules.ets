@@ -51,6 +51,7 @@ export struct ReaderDirectoryRules {
   @Prop focusTargetId: string = '';
   @Prop availableWidthVp: number = -1;
   @Prop availableHeightVp: number = -1;
+  @Prop transparentBackground: boolean = false;
   @StorageLink('readerAppScheme') private scheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @State private rules: DirectoryRuleDraft[] = [];
@@ -349,6 +350,8 @@ export struct ReaderDirectoryRules {
             readerScaledControlHeight(240, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.rules.length * readerScaledControlHeight(94, 36, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)),
             this.availableHeightVp >= 0 ? this.availableHeightVp : 240)).width('100%')
+          .scrollBar(BarState.Auto)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
           .id(this.editingScroll.id)
           .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller))
           .onDisAppear((): void => this.editingScroll.unmount())
@@ -389,6 +392,7 @@ export struct ReaderDirectoryRules {
             }
           },(item: ReaderDirectoryRulesPreviewItem): string=>item.key);
         }.height(120).width('100%').cachedCount(2).maintainVisibleContentPosition(true)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
           .onScrollIndex((_start: number,end: number): void=>this.prefetchPreview(end));
       }
       if(this.previewReadFailed) {
@@ -397,6 +401,6 @@ export struct ReaderDirectoryRules {
           onReconcile:(expected: number): void=>{if(expected===this.generation && this.previewActive && this.interactionEnabled)this.previewSource.retry();}});
       }
     }.width('100%').padding(10).foregroundColor(readerAppColor('TOK_INK', this.scheme))
-      .backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+      .backgroundColor(this.transparentBackground ? Color.Transparent : readerAppColor('TOK_PAPER', this.scheme));
   }
 }

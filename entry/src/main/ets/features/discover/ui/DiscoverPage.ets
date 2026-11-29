@@ -77,6 +77,8 @@ export struct DiscoverPage {
   private lastReadFeedback: string = '';
   @State private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
   @State private failedCoverGeneration: number = -1;
+  @State private headerScrolled: boolean = false;
+  private readonly discoverScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -128,6 +130,7 @@ export struct DiscoverPage {
   build() {
     MainTabShell({
       activeTab: 'discover', headerKind: 'floating',
+      headerScrolled: this.headerScrolled,
       headerMeasurementKey: this.measurementKey,
       onMainTab: (key: string): void => this.onMainTab(key),
       header: (): void => { this.homeTopBar(); },
@@ -157,7 +160,7 @@ export struct DiscoverPage {
 
   @Builder
   private discoverContent() {
-    Scroll() {
+    Scroll(this.discoverScroller) {
       Column({ space: 7 }) {
         this.operationFeedback();
         this.currentSourceCard();
@@ -176,7 +179,13 @@ export struct DiscoverPage {
     .width('100%')
     .align(Alignment.Top)
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
-    .scrollBar(BarState.Off);
+    .scrollBar(BarState.Off)
+    .onDidScroll((_dx: number, _dy: number): void => {
+      try {
+        const next = (this.discoverScroller.currentOffset()?.yOffset ?? 0) > 4;
+        if (this.headerScrolled !== next) this.headerScrolled = next;
+      } catch (_detached) {}
+    });
   }
 
   private recovery(): ReaderRecoveryView {

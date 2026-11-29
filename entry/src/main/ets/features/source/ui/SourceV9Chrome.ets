@@ -121,8 +121,9 @@ export struct SourceV9DetectButton {
 
   private waveColorFilter(): drawing.ColorFilter {
     const color = sourceV9ReportFill(this.tone, this.scheme) ?? readerAppColor('app.sourceUi.muted', this.scheme);
-    return drawing.ColorFilter.createBlendModeColorFilter(Number.parseInt(color.slice(1), 16),
-      drawing.BlendMode.SRC_IN);
+    const hex = color.startsWith('#') ? color.slice(1) : color;
+    const argb = hex.length === 6 ? (0xFF000000 | Number.parseInt(hex, 16)) >>> 0 : Number.parseInt(hex, 16);
+    return drawing.ColorFilter.createBlendModeColorFilter(argb, drawing.BlendMode.SRC_IN);
   }
 
   build() {

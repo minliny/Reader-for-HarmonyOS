@@ -1,5 +1,7 @@
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier,
+  ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -23,12 +25,13 @@ import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { OPTION_STACK_FONT_SCALE, optionGroupMinRowWidth } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import type { ReaderRectVp, ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerStableContentSafeTop, type ReaderRectVp, type ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
-import { readerFrameStyle, type ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { type ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeometry';
-import { applyReaderStandardFloatingHeader, ReaderPageGeometry, ReaderPageGeometryInput,
+import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { DialogActionView, readerDialogCardTransition, readerDialogScrimTransition,
@@ -115,6 +118,7 @@ export struct SourceV9TransferPage {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
+  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerAppForeground') @Watch('retireClipboardPaste') private foreground: boolean = true;
   @StorageLink('readerWindowMetricsRevision') @Watch('refreshLayout') private windowRevision: number = 0;
@@ -157,7 +161,11 @@ export struct SourceV9TransferPage {
   @State private paneHeight: number = 0;
   @State private paneX: number = 0;
   @State private paneY: number = 0;
+  @State private headerScrolled: boolean = false;
+  @State private measuredFooterHeight: number = -1;
   private headerHeight: number = APP_FLOATING_HEADER_BAR_HEIGHT;
+  private readonly importScroller: Scroller = new Scroller();
+  private readonly subscriptionsScroller: Scroller = new Scroller();
   private flow: SourceV9TransferOwner | undefined = undefined;
   private mounted: boolean = false;
   private readonly importRows = new ImportReviewRows();
@@ -231,6 +239,7 @@ export struct SourceV9TransferPage {
 
   private changePane(): void {
     this.retireClipboardPaste();
+    this.headerScrolled = false;
     this.refreshLayout();
   }
 
@@ -477,6 +486,20 @@ export struct SourceV9TransferPage {
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${hours}:${minutes}`;
   }
 
+  private headerTopSafeInset(): number {
+    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
+  private updateTransferScroll(active: boolean, scroller: Scroller): void {
+    if (!this.mounted || !active) return;
+    let offset = 0;
+    try {
+      offset = scroller.currentOffset()?.yOffset ?? 0;
+    } catch (_unbound) {}
+    const scrolled = offset > 4;
+    if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
+  }
+
   private refreshLayout(): void {
     if (!this.mounted) return;
     const metrics = readerWindowMetrics();
@@ -485,7 +508,12 @@ export struct SourceV9TransferPage {
     input.viewportWidth = this.paneWidth;
     input.viewportHeight = this.paneHeight;
     input.headerHeight = this.headerHeight;
-    applyReaderStandardFloatingHeader(input);
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: true,
+      navigationPreferences: this.appearancePreferences,
+      topSafeInset: this.headerTopSafeInset(),
+      measuredHeaderHeight: this.headerHeight,
+    });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
     input.contentMaxWidth = TRANSFER_MAX_WIDTH;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
@@ -494,15 +522,26 @@ export struct SourceV9TransferPage {
     if (this.paneHeight > 0) {
       input.footerBottom = Math.max(input.footerBottom, this.paneHeight - this.visiblePaneHeight(metrics));
     }
-    input.footerHeight = this.pane === 'import' ? this.footerButtonHeight() + TRANSFER_FOOTER_TOP + 1 : 0;
+    const fallbackFooter = this.footerButtonHeight() + TRANSFER_FOOTER_TOP + 1;
+    input.footerHeight = this.pane === 'import' ?
+      (this.measuredFooterHeight > 0 ? this.measuredFooterHeight : fallbackFooter) : 0;
     input.contentEndInset = input.footerHeight + input.footerBottom;
     this.geometry = resolveReaderPageGeometry(input);
   }
 
   private frameStyle(): ReaderFrameStyle {
     const background = this.color('TOK_PAPER');
-    return readerFrameStyle({ backgroundColor: background, headerTransparent: true,
-      headerBackground: background, footerBackground: background });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.scheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: background,
+      floatingHeader: true,
+      embeddedWide: this.embeddedWide,
+      scrolled: this.headerScrolled,
+      topSafeInset: this.headerTopSafeInset(),
+      footerBackground: background,
+      footerSolid: this.pane === 'import',
+    });
   }
 
   private footerButtonHeight(): number {
@@ -549,6 +588,12 @@ export struct SourceV9TransferPage {
             this.headerHeight = height;
             this.refreshLayout();
           },
+          onFooterHeightChange: (height: number): void => {
+            if (this.mounted && height > 0 && Math.abs(height - this.measuredFooterHeight) > 0.5) {
+              this.measuredFooterHeight = height;
+              this.refreshLayout();
+            }
+          },
         });
       }.width('100%').height('100%')
         .accessibilityLevel(this.dialog !== 'none' || this.showsReview() || this.visibleReport !== undefined ?
@@ -566,12 +611,16 @@ export struct SourceV9TransferPage {
   private header() {
     if (this.pane === 'subscriptions') {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '书源订阅',
+        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
+        paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
         trailingWidthVp: readerScaledWidth(TRANSFER_HEADER_ACTION_WIDTH, this.fontScale(), 120), balancedCenteredSlots: true,
         backFocusId: 'reader-source-v9-transfer-back', onBack: (): void => this.back(),
         trailing: (): void => { this.subscriptionsCreateAction(); },
       });
     } else {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '导入书源',
+        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
+        paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
         backFocusId: 'reader-source-v9-transfer-back', onBack: (): void => this.back() });
     }
   }
@@ -660,7 +709,7 @@ export struct SourceV9TransferPage {
   @Builder
   private importPage() {
     this.importStepper();
-    List({ space: 10 }) {
+    List({ space: 10, scroller: this.importScroller }) {
       ListItem() {
         Column({ space: 10 }) {
           if (!this.state.writePending && this.state.error.length > 0 && this.state.importStep < 3) {
@@ -687,7 +736,8 @@ export struct SourceV9TransferPage {
         }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
           .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
       }
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).cachedCount(4).contentEndOffset(18);
+    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).cachedCount(4).contentEndOffset(18)
+      .onDidScroll((_dx: number, _dy: number): void => this.updateTransferScroll(this.pane === 'import', this.importScroller));
   }
 
   @Builder
@@ -1090,6 +1140,10 @@ export struct SourceV9TransferPage {
     }.layoutWeight(1).padding(8).borderRadius(10).backgroundColor(this.color('app.sourceUi.field'));
   }
 
+  private footerMaterial(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme);
+  }
+
   @Builder
   private importFooter() {
     Row({ space: 8 }) {
@@ -1110,21 +1164,25 @@ export struct SourceV9TransferPage {
         this.action((this.checkEnabled && this.state.completedChecks > 0 ? '导入已选 (' : '跳过检测并导入 (') +
           this.selectedImportCount() + ')', 'primary',
           this.editable() && this.selectedImportCount() > 0 && this.targetReady(),
-          (): void => this.importSelected(), this.footerButtonHeight(), undefined, 1, 'reader-source-v9-import-commit');
+          (): void => this.importSelected(), 44, undefined, 1, 'reader-source-v9-import-commit');
       } else {
-        this.action('继续导入', 'neutral', this.editable(), (): void => this.resetImport(), this.footerButtonHeight(), undefined, 1);
+        this.action('继续导入', 'neutral', this.editable(), (): void => this.resetImport(), 44, undefined, 1);
         this.action('返回书源列表', 'primary', !this.state.busy, (): void => this.back(),
-          this.footerButtonHeight(), undefined, 1, 'reader-source-v9-import-return');
+          44, undefined, 1, 'reader-source-v9-import-return');
       }
     }.width('100%').padding({ left: this.geometry.content.frame.left,
       right: this.geometry.content.frame.right, top: TRANSFER_FOOTER_TOP })
-      .backgroundColor(this.color('TOK_PAPER'))
-      .border({ width: { top: 1 }, color: this.color('TOK_LINE') });
+      .backgroundColor(this.footerMaterial().native || this.footerMaterial().frosted ?
+        Color.Transparent : this.color('TOK_PAPER'))
+      .backgroundEffect(this.footerMaterial().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
+      .border({ width: { top: 1 }, color: this.color('TOK_LINE') })
+      .shadow(READER_NO_SHADOW)
+      .attributeModifier(new ReaderImmersiveMaterialModifier(this.footerMaterial()));
   }
 
   @Builder
   private subscriptionsPage() {
-    Scroll() {
+    Scroll(this.subscriptionsScroller) {
       Column({ space: 10 }) {
         Row({ space: 8 }) {
           this.label('共 ' + this.state.subscriptions.length + ' 个订阅', 13, 'TOK_MUTED');
@@ -1157,7 +1215,9 @@ export struct SourceV9TransferPage {
             .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
         }
       }.width('100%').padding({ bottom: 18 });
-    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off);
+    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      .onDidScroll((_dx: number, _dy: number): void =>
+        this.updateTransferScroll(this.pane === 'subscriptions', this.subscriptionsScroller));
   }
 
   @Builder

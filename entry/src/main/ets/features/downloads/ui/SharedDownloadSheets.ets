@@ -813,7 +813,12 @@ export class SharedDownloadSheetsOwner {
     return readerPageSafeRight(this.view.frame.metrics(), this.view.frame.mount.pageOriginX(), this.view.frame.layout.pageViewportWidth(), true);
   }
 
-  sheetMaxHeight(): number { return sharedDownloadSheetMaxHeight(this.view.frame.layout.availableHeight(), 0, 0); }
+  sheetMaxHeight(): number {
+    const available = this.view.frame.layout.availableHeight();
+    const keyboardBottom = this.view.frame.mount.pageHeight() > 0 ?
+      0 : Math.max(0, this.view.frame.metrics().keyboardInsets.bottom);
+    return sharedDownloadSheetMaxHeight(available, 0, keyboardBottom);
+  }
 
   sheetHasFooter(): boolean { return ['filter', 'sort', 'range', 'settings'].includes(this.view.modal.sheet()); }
 
@@ -962,12 +967,15 @@ interface DownloadSheetSurfaceInput {
 @Builder
 function DownloadSheetSurface(owner: SharedDownloadSheetsOwner, input: DownloadSheetSurfaceInput) {
   Column({ space: 0 }) {
-    DownloadSheetContent(owner, { opening: input.opening });
+    Column({ space: 0 }) {
+      DownloadSheetContent(owner, { opening: input.opening });
+    }.width('100%').constraintSize({ maxWidth: TOK_CONTENT_MAX_W_TABLET, maxHeight: owner.sheetMaxHeight() })
+      .padding({ left: owner.sheetSafeLeft(), right: owner.sheetSafeRight() })
+      .backgroundColor(readerAppColor('app.surface.menuSolid', owner.view.frame.scheme()))
+      .borderRadius({ topLeft: DOWNLOAD_VISUAL.sheetRadius, topRight: DOWNLOAD_VISUAL.sheetRadius }).clip(true)
+      .border({ width: { top: DOWNLOAD_VISUAL.borderWidth }, color: readerAppColor('app.border.modalHighlight', owner.view.frame.scheme()) });
   }.width('100%').constraintSize({ maxWidth: TOK_CONTENT_MAX_W_TABLET, maxHeight: owner.sheetMaxHeight() })
-    .padding({ left: owner.sheetSafeLeft(), right: owner.sheetSafeRight() })
-    .backgroundColor(readerAppColor('app.surface.menuSolid', owner.view.frame.scheme()))
-    .borderRadius({ topLeft: DOWNLOAD_VISUAL.sheetRadius, topRight: DOWNLOAD_VISUAL.sheetRadius }).clip(true)
-    .border({ width: { top: DOWNLOAD_VISUAL.borderWidth }, color: readerAppColor('app.border.modalHighlight', owner.view.frame.scheme()) })
+    .borderRadius({ topLeft: DOWNLOAD_VISUAL.sheetRadius, topRight: DOWNLOAD_VISUAL.sheetRadius }).clip(false)
     .shadow(readerSurfaceElevation('sheet', owner.view.frame.scheme()))
     .hitTestBehavior(HitTestMode.Default)
     .onAppear((): void => owner.onSheetActorAppeared(input.attachment, input.ownerGeneration, 'sheet:' + input.opening, input.opening))
@@ -1482,7 +1490,7 @@ export function DownloadConfirmationSurface(owner: SharedDownloadSheetsOwner, in
   ReaderDialogSurface({ specId: 'download-confirmation',
     containerWidthVp: Math.max(0, input.width - 2 * DOWNLOAD_VISUAL.dialogOuterSide),
     body: (): void => owner.view.sheetSlots.confirmationBody(input.opening, input.height),
-  }).clip(true);
+  });
 }
 
 interface DownloadConfirmationSurfaceBodyInput {

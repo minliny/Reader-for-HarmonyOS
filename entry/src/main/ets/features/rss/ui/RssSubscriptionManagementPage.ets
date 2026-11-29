@@ -124,7 +124,7 @@ export struct RssSubscriptionManagementPage {
         Text('添加')
           .fontFamily(TYPE_FORM_COMPACT_ACTION.fontFamily)
           .fontWeight(TYPE_FORM_COMPACT_ACTION.fontWeight)
-          .fontSize(TYPE_FORM_COMPACT_ACTION.fontSizeFp).lineHeight(17).halfLeading(true)
+          .fontSize(TYPE_FORM_COMPACT_ACTION.fontSizeFp).lineHeight('17fp').halfLeading(true)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
           .maxLines(1);
       }

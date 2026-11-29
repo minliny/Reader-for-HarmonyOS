@@ -58,6 +58,41 @@ export class SharedDownloadChapterListPaint {
   @Track selectedChapters: Map<number, string> = new Map<number, string>();
 }
 
+class DownloadChapterDataSource implements IDataSource {
+  private rows: DownloadChapterView[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.rows.length; }
+
+  getData(index: number): DownloadChapterView { return this.rows[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
+  }
+
+  replace(next: DownloadChapterView[]): void {
+    const previous = this.rows;
+    if (previous === next) return;
+    this.rows = next;
+    const structureChanged = next.length !== previous.length || next.some(
+      (chapter: DownloadChapterView, index: number): boolean =>
+        chapter.key !== previous[index]?.key || chapter.chapterId !== previous[index]?.chapterId);
+    for (const listener of this.listeners) {
+      if (structureChanged) {
+        listener.onDataReloaded();
+        continue;
+      }
+      for (let index = 0; index < next.length; index += 1) {
+        if (next[index] !== previous[index]) listener.onDataChange(index);
+      }
+    }
+  }
+}
+
 /** Owns the chapter scroller and exact chapter input, return focus and reading handoff proofs. */
 export class SharedDownloadChapterListOwner {
   readonly view: SharedDownloadChapterListView;
@@ -69,6 +104,11 @@ export class SharedDownloadChapterListOwner {
   }
 
   readonly chapterScroller: Scroller = new Scroller();
+  readonly chapterDataSource: DownloadChapterDataSource = new DownloadChapterDataSource();
+
+  syncChapterDataSource(chapters: DownloadChapterView[]): void {
+    this.chapterDataSource.replace(chapters);
+  }
 
   chapterOffset: number = 0;
 
@@ -466,7 +506,7 @@ export function SharedDownloadChapterList(owner: SharedDownloadChapterListOwner,
         }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() });
       }
     }
-    ForEach(input.book().chapters, (chapter: DownloadChapterView) => {
+    LazyForEach(owner.chapterDataSource, (chapter: DownloadChapterView) => {
       ListItem() {
         Column() {
           if (owner.currentChapterView(input.book(), chapter).navigable) { DownloadChapterRow(owner, { book: input.book, chapter: owner.chapterGetter(input.book, chapter), ownerGeneration: input.ownerGeneration }); }
@@ -474,11 +514,11 @@ export function SharedDownloadChapterList(owner: SharedDownloadChapterListOwner,
         }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() });
       }
     }, (chapter: DownloadChapterView): string => JSON.stringify([chapter.key, chapter.chapterId]));
-    if (!owner.view.frame.layout.fixedSelectionDockVisible() &&
+    if (!owner.view.frame.layout.fixedFooterVisible() &&
       !(input.book().sourceId === 'local' && owner.currentChapter() === undefined)) {
       ListItem() { SharedDownloadCompactDock({ owner: input.chromeOwner }); }
     }
-  }.width('100%').height('100%').scrollBar(BarState.Auto)
+  }.width('100%').height('100%').scrollBar(BarState.Auto).cachedCount(6)
     .onScrollStop((): void => { owner.captureChapterOffset(); owner.view.publishViewState(); })
     .onDidScroll((): void => {
       try {

@@ -35,8 +35,8 @@ import {
   resolveHorizontalFrame,
 } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import {
-  readerVisualSafeLeft,
-  readerVisualSafeRight,
+  readerInteractiveSafeLeft,
+  readerInteractiveSafeRight,
 } from '../../../ui/foundation/ReaderWindowMetrics';
 import {
   TOK_BORDER_W,
@@ -1367,7 +1367,8 @@ export struct SearchPage {
         .width('100%')
         .height('100%')
         .id(this.resultViewportId())
-        .padding({ left: this.searchOuterInset(), right: this.searchOuterInset() })
+        .padding({ left: this.contentFrame().left + this.searchOuterInset(),
+          right: this.contentFrame().right + this.searchOuterInset() })
         .contentStartOffset(readerScrollStartOffset(this.scrollLayout()))
         .contentEndOffset(readerScrollEndOffset(this.scrollLayout()))
         .scrollBar(BarState.Off)
@@ -1906,8 +1907,8 @@ export struct SearchPage {
     const metrics = ReaderWindowCoordinator.metrics();
     return resolveHorizontalFrame(
       metrics.windowRect.width,
-      readerVisualSafeLeft(metrics),
-      readerVisualSafeRight(metrics),
+      readerInteractiveSafeLeft(metrics),
+      readerInteractiveSafeRight(metrics),
       new SurfaceWidthSpec(TOK_CONTENT_RAIL_W_TABLET),
     );
   }

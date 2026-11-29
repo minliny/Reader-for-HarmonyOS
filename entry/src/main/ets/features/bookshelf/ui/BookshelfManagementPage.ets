@@ -172,8 +172,8 @@ export struct BookshelfManagementPage {
   private groupEditorCard() {
     ReaderCard({ specId: 'editor-section' }) {
       this.heading((): string => this.snapshot.selectedGroupId === 0 ? '新建分组' : '编辑分组');
-      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-native', text: this.snapshot.groupNameDraft, inputIdentity: `shelf-group:${this.snapshot.selectedGroupId}:groupNameDraft`, placeholder: '分组名', onTextChange: this.onGroupNameChanged });
-      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-order', text: this.snapshot.groupOrderDraft, inputIdentity: `shelf-group:${this.snapshot.selectedGroupId}:groupOrderDraft`, placeholder: '顺序整数', onTextChange: this.onGroupOrderChanged });
+      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-native', text: this.snapshot.groupNameDraft, inputIdentity: `shelf-group:${this.snapshot.selectedGroupId}:groupNameDraft`, isEditable: !this.originalPending() && !this.snapshot.busy, placeholder: '分组名', onTextChange: this.onGroupNameChanged });
+      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-order', text: this.snapshot.groupOrderDraft, inputIdentity: `shelf-group:${this.snapshot.selectedGroupId}:groupOrderDraft`, isEditable: !this.originalPending() && !this.snapshot.busy, placeholder: '顺序整数', onTextChange: this.onGroupOrderChanged });
       Row({ space: TOK_SPACE_SM }) {
         Column() {
           this.actionButton((): string => this.snapshot.selectedGroupId === 0 ? '创建' : '保存', true,
@@ -208,7 +208,8 @@ export struct BookshelfManagementPage {
         }
         .width('100%')
         .height(Math.min(320, this.snapshot.data.groups.length * (this.managementTextRowHeight() + 60)))
-        .scrollBar(BarState.Off);
+        .scrollBar(BarState.Off)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
       }
     }
   }
@@ -226,12 +227,14 @@ export struct BookshelfManagementPage {
                   .fontFamily(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontFamily)
                   .fontWeight(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontWeight)
                   .fontSize(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontSizeFp)
-                  .lineHeight(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.lineHeightFp as number).width('100%')
+                  .lineHeight(`${TYPE_SHELF_MANAGEMENT_GROUP_TITLE.lineHeightFp ?? 21}fp`).width('100%')
+                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
                 Text(`顺序 ${this.currentGroup(group).order} · ${this.currentGroup(group).show ? '显示' : '隐藏'}`)
                   .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
                   .fontWeight(TYPE_SHELF_MANAGEMENT_META.fontWeight)
-                  .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(TYPE_SHELF_MANAGEMENT_META.lineHeightFp as number).width('100%')
+                  .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(`${TYPE_SHELF_MANAGEMENT_META.lineHeightFp ?? 18}fp`).width('100%')
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
               }
               .layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
@@ -251,7 +254,7 @@ export struct BookshelfManagementPage {
   private assignmentCard() {
     ReaderCard({ specId: 'editor-section' }) {
       this.heading((): string => '书籍分组');
-      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-native', text: this.snapshot.assignmentGroupDraft, placeholder: '分组名；留空清除', onTextChange: this.onAssignmentGroupChanged });
+      ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'shelf-native', text: this.snapshot.assignmentGroupDraft, inputIdentity: `shelf-assign:${this.snapshot.selectedGroupId}`, isEditable: !this.originalPending() && !this.snapshot.busy, placeholder: '分组名；留空清除', onTextChange: this.onAssignmentGroupChanged });
       Scroll() {
         Row({ space: TOK_SPACE_XS }) {
           ForEach(this.snapshot.data.groups, (group: BookGroup) => {
@@ -275,7 +278,8 @@ export struct BookshelfManagementPage {
       }
       .width('100%')
       .height(Math.min(360, Math.max(this.managementTextRowHeight(), this.snapshot.data.books.length * this.managementTextRowHeight())))
-      .scrollBar(BarState.Off);
+      .scrollBar(BarState.Off)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
       this.actionButton((): string => '应用到所选书籍', true, (): void => this.onAssignBook());
     }
   }
@@ -325,7 +329,8 @@ export struct BookshelfManagementPage {
         }
         .width('100%')
         .height(Math.min(320, this.snapshot.data.records.length * this.managementTextRowHeight()))
-        .scrollBar(BarState.Off);
+        .scrollBar(BarState.Off)
+        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
       }
     }
   }
@@ -338,13 +343,13 @@ export struct BookshelfManagementPage {
         .fontFamily(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontFamily)
         .fontWeight(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontWeight)
         .fontSize(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)
-        .lineHeight(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp ?? 18)
+        .lineHeight(`${TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp ?? 18}fp`)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       Text(`${this.formatDuration(record.readTime)} · ${this.formatTimestamp(record.lastRead)}`).width('100%')
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
         .fontWeight(TYPE_SHELF_MANAGEMENT_META.fontWeight)
-        .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(TYPE_SHELF_MANAGEMENT_META.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(`${TYPE_SHELF_MANAGEMENT_META.lineHeightFp ?? 18}fp`)
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
     }.width('100%').constraintSize({ minHeight: 44 }).padding({ top: 8, bottom: 8 })
       .alignItems(HorizontalAlign.Start);

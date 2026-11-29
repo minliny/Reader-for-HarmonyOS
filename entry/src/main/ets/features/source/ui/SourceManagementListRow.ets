@@ -164,6 +164,7 @@ interface SourceManagementListPresentationPort {
   readonly groupOpen: () => boolean;
   readonly batchMode: () => boolean;
   readonly setBatchMode: (active: boolean) => void;
+  readonly setHeaderScrolled: (scrolled: boolean) => void;
 }
 
 interface SourceManagementListOpeningPort {
@@ -361,6 +362,16 @@ export class SourceManagementListOwner {
     if (!this.listMounted || this.pendingScroll !== undefined || this.pendingSourceAnchor.length > 0) return;
     // The permanent filter header is the first native ListItem.
     this.firstVisibleListIndex = Math.max(0, start);
+    this.updateHeaderScrolled();
+  }
+
+  updateHeaderScrolled(): void {
+    if (!this.listMounted) return;
+    let offset = 0;
+    try {
+      offset = this.sourceScroller.currentOffset()?.yOffset ?? 0;
+    } catch (_unbound) {}
+    this.host.presentation.setHeaderScrolled(this.firstVisibleListIndex > 0 || offset > 4);
   }
 
   publicToggleFixtureId(sourceId: string): string {
@@ -1048,6 +1059,7 @@ export function SourceManagementList($$: SourceManagementListOwnerSlot, surfaces
   .onAreaChange((): void => $$.owner.updateListLayout())
   .onDisAppear((): void => $$.owner.detachList())
   .onScrollIndex((start: number): void => $$.owner.updateVisibleIndex(start))
+  .onDidScroll((_dx: number, _dy: number): void => $$.owner.updateHeaderScrolled())
   .onScrollStart((): void => $$.owner.cancelRowPress())
   .onScrollStop((): void => $$.owner.captureScroll('settled'))
   .onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) $$.owner.cancelScrollRestore(); })
@@ -1131,19 +1143,20 @@ function SourceListSourceLeading($$: SourceManagementListOwnerSlot, source: Book
   if ($$.owner.host.presentation.batchMode()) {
     Stack({ alignContent: Alignment.Center }) {
       SourceV9CircleCheck({ selected: $$.owner.paint().batchSourceIds.includes(source.sourceId), interactive: false });
-    }.width(SOURCE_ROW_ICON_WIDTH).height(34);
+    }.width(Math.max(44, SOURCE_ROW_ICON_WIDTH)).height(44);
   } else {
     Stack({ alignContent: Alignment.Center }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         SourceV9TypeSeal({ category: source.category, paintSurface: false });
-      }.width('100%').height('100%').padding(0)
+      }.width(SOURCE_ROW_ICON_WIDTH).height(34).padding(0)
+        .responseRegion(readerUnionTouchRegion(SOURCE_ROW_ICON_WIDTH, 34))
         .attributeModifier(new ReaderPressFeedback(readerAppColor(source.category === 'comic' ? 'app.status.warningSoft' :
           'app.sourceUi.selected', $$.owner.host.presentation.appThemeScheme()), $$.owner.host.presentation.appThemeScheme(), 10, 10, $$.owner.sourceDetectEnabled(source.sourceId),
           $$.owner.rowPressed(source, 'leading'), false))
         .onTouch((event: TouchEvent): void => $$.owner.rowPressTouch(source, 'leading', event))
         .enabled($$.owner.sourceDetectEnabled(source.sourceId))
         .onClick($$.owner.sourceRowCommand($$.owner.currentSourceRow(source), 'check'));
-    }.width(SOURCE_ROW_ICON_WIDTH).height(34).accessibilityLevel('no-hide-descendants');
+    }.width(Math.max(44, SOURCE_ROW_ICON_WIDTH)).height(44).accessibilityLevel('no-hide-descendants');
   }
 }
 
@@ -1346,10 +1359,11 @@ function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource
 export function SourceManagementBatchHeaderAction($$: SourceManagementListOwnerSlot, label: string, run: () => void) {
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
-      .lineHeight('18fp').maxLines(1).minFontScale(1).maxFontScale(1.6)
+      .lineHeight('18fp').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .minFontScale(0.85).maxFontScale(1.4).textAlign(TextAlign.Center)
       .fontColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()))
       .accessibilityLevel('no');
-  }.width('100%').height(44).padding(0)
+  }.constraintSize({ minWidth: 44, minHeight: 44 }).padding({ left: 6, right: 6 })
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 22))
     .onClick(run);
 }

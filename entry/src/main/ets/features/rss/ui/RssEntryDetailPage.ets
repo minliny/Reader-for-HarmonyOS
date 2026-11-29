@@ -171,7 +171,7 @@ export struct RssEntryDetailPage {
   @Builder
   private backBar() {
     PageBackBar({
-      floating: true, elevation: 'floating',
+      floating: true, centered: true, balancedCenteredSlots: true, elevation: 'floating',
       title: 'RSS 阅读', trailingWidthVp: this.trailingBarWidth(),
       onBack: (): void => this.onBack(),
     }) {

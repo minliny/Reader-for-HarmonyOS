@@ -6,14 +6,15 @@ import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/f
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { readerPageAreaLength, readerPresentedHeaderBottom, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader, readerPageSafeLeft, readerPageSafeRight, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft, readerPageSafeRight, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { prepareSharedDownloadFonts, sharedDownloadFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
@@ -22,14 +23,14 @@ import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWN
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderWindowMetricsSnapshot, readerStableContentSafeTop, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters, DownloadReadingTarget, DownloadStorageSummary, DownloadStoragePolicyView } from '../presentation/SharedDownloadProjection';
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerNativeScrolledHeaderDivider, readerNativeScrolledHeaderMaterial, readerNativeScrolledHeaderSolid, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerAvailableWindowHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiAction, SharedDownloadUiIntent, SharedDownloadViewState } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 import { SharedDownloadBookList, SharedDownloadBookListOwner, SharedDownloadBookListPaint, SharedDownloadIdleFrame,
-  SharedDownloadHeader, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock,
+  SharedDownloadHeader, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock, SharedDownloadStorageDock,
   sharedDownloadChapterUnit, sharedDownloadFocusKey, sharedDownloadFontScale, sharedDownloadControlHeight,
   type SharedDownloadFrameView, type SharedDownloadBookListView, type SharedDownloadFilterField, type DownloadChoice } from './SharedDownloadBookList';
 import { SharedDownloadChapterList, SharedDownloadChapterListOwner, SharedDownloadChapterListPaint,
@@ -136,11 +137,14 @@ export struct SharedDownloadPage {
       bottomInset: (): number => this.bottomInset(),
       scrollLayout: (): ReaderScrollLayout => this.scrollLayout(),
       fixedSelectionDockVisible: (): boolean => this.fixedSelectionDockVisible(),
+      fixedFooterVisible: (): boolean => this.fixedFooterDockVisible(),
       dockMaterialRadius: (selection: boolean): number => this.dockMaterialRadius(selection),
       raisedDockAreaChangeHandler: (selection: boolean): ((_old: Area, area: Area) => void) =>
         this.raisedDockAreaChangeHandler(selection),
     },
     scheme: (): string => this.appThemeScheme,
+    systemScheme: (): string => this.systemScheme,
+    appearancePreferences: (): ReaderNavigationPreferences => this.appearancePreferences,
     getUIContext: (): UIContext => this.getUIContext(),
     metrics: (): ReaderWindowMetricsSnapshot => this.currentMetrics(),
     fontScale: (): number => sharedDownloadFontScale(this.currentMetrics()),
@@ -165,6 +169,8 @@ export struct SharedDownloadPage {
       dockRightInset: (): number => this.dockRightInset(),
       canEnterManaging: (): boolean => this.canEnterManaging(),
       nativeChrome: (): boolean => this.nativeChrome(),
+      headerScrolled: (): boolean => this.headerScrolled,
+      headerTopSafeInset: (): number => this.headerTopSafeInset(),
       setHeaderScrolled: (scrolled: boolean): void => this.setHeaderScrolled(scrolled),
       back: (): void => this.back(),
       selectionLabel: (): string => this.selectionLabel(),
@@ -333,6 +339,7 @@ export struct SharedDownloadPage {
     this.detailKey = this.initialViewState.detailKey ?? '';
     this.bookList.beginOpening(this.initialViewState.listScroll ?? 0);
     this.chapterList.initializePosition(this.initialViewState.chapterScroll ?? 0, this.detailKey.length > 0);
+    this.chapterList.syncChapterDataSource(this.bookList.detail()?.chapters ?? []);
     this.mounted = true;
     this.sheets.onSheetChanged();
     this.chapterList.acceptReturnFocus(this.takeReadingFocus());
@@ -379,6 +386,9 @@ export struct SharedDownloadPage {
         if (this.presentationIsCurrent() && presentedKey === this.headerMeasurementGeneration()) {
           this.recordHeaderHeight(height);
         }
+      },
+      onFooterHeightChange: (height: number): void => {
+        if (this.presentationIsCurrent() && height > 0) this.recordDockHeight(height);
       },
     }).onAreaChange((_old: Area, area: Area): void => {
       const width = readerPageAreaLength(area.width);
@@ -450,8 +460,14 @@ export struct SharedDownloadPage {
 
   @Builder
   private fixedDock() {
-    if (this.fixedSelectionDockVisible()) {
-      Column() { SharedDownloadSelectionDock({ owner: this.bookList }); }.width('100%').enabled(!this.sheets.modalBlocking())
+    if (this.fixedFooterDockVisible()) {
+      Column() {
+        if (this.managing || this.bookList.detail() !== undefined) {
+          SharedDownloadSelectionDock({ owner: this.bookList });
+        } else {
+          SharedDownloadStorageDock({ owner: this.bookList });
+        }
+      }.width('100%').enabled(!this.sheets.modalBlocking())
         .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default)
         .responseRegion(readerLayoutCarrierResponseRegion());
@@ -484,6 +500,7 @@ export struct SharedDownloadPage {
     this.sheets.syncRangeCatalog();
     this.chapterList.restoreChapterOffset();
     const book = this.bookList.detail();
+    this.chapterList.syncChapterDataSource(book?.chapters ?? []);
     this.chapterList.retainSelection(book);
     if (book?.projectionStatus !== 'unavailable') { this.lastChapterFeedback = ''; return; }
     if (!this.mounted || !this.presentationIsCurrent() || book.chapters.length === 0) return;
@@ -734,6 +751,7 @@ export struct SharedDownloadPage {
     this.chapterList.cancelChapterScrollRestore();
     this.bookList.retireSearchInput();
     this.chapterList.invalidateReadingHandoff();
+    this.chapterList.syncChapterDataSource(this.bookList.detail()?.chapters ?? []);
     this.headerScrolled = this.detailKey.length === 0 && this.bookList.listOffset > 4;
     this.publishViewState();
   }
@@ -797,37 +815,17 @@ export struct SharedDownloadPage {
 
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
-    if (this.nativeChrome()) {
-      const topSafeInset = this.headerTopSafeInset();
-      const safeArea = this.edgeToEdgeNativeTop() ? 'systemVertical' : 'none';
-      if (!this.headerScrolled) {
-        return readerFrameStyle({
-          backgroundColor: pageBackground,
-          safeArea,
-          headerTransparent: true,
-          headerBackground: pageBackground,
-          headerTopSafeInset: topSafeInset,
-          footerBackground: pageBackground,
-        });
-      }
-      const blur = isReaderRealtimeBlurEnabled(this.appearancePreferences);
-      const veil = readerNativeScrolledHeaderMaterial(this.appThemeScheme);
-      return readerFrameStyle({
-        backgroundColor: pageBackground,
-        safeArea,
-        headerTransparent: false,
-        headerBackground: readerNativeScrolledHeaderSolid(this.appThemeScheme),
-        headerBlurRadius: blur ? veil.radius : 0,
-        headerBlurSaturation: blur ? (veil.saturation ?? 1) : 1,
-        headerBlurBrightness: blur ? (veil.brightness ?? 1) : 1,
-        headerBlurColor: blur ? `${veil.color}` : '',
-        headerBottomDividerColor: readerNativeScrolledHeaderDivider(this.appThemeScheme),
-        headerTopSafeInset: topSafeInset,
-        footerBackground: pageBackground,
-      });
-    }
-    return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: pageBackground,
-      headerTransparent: true, footerBackground: pageBackground });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.appThemeScheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: pageBackground,
+      floatingHeader: true,
+      embeddedWide: this.embeddedWide,
+      scrolled: this.headerScrolled,
+      topSafeInset: this.headerTopSafeInset(),
+      edgeToEdgeNativeTop: this.edgeToEdgeNativeTop(),
+      footerBackground: pageBackground,
+    });
   }
 
   private currentMetrics(): ReaderWindowMetricsSnapshot {
@@ -883,7 +881,7 @@ export struct SharedDownloadPage {
 
   private pageGeometry(): ReaderPageGeometry {
     const metrics = this.currentMetrics();
-    const fixedDock = this.fixedSelectionDockVisible();
+    const fixedDock = this.fixedFooterDockVisible();
     const input = new ReaderPageGeometryInput(metrics);
     input.viewportWidth = this.pageViewportWidth();
     input.viewportHeight = this.availableHeight();
@@ -895,14 +893,17 @@ export struct SharedDownloadPage {
     input.chromeMode = 'overlay';
     input.headerHeight = this.resolvedHeaderHeight();
     input.contentGap = this.headerContentGap();
-    if (!this.nativeChrome()) {
-      applyReaderStandardFloatingHeader(input);
-    }
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: true,
+      navigationPreferences: this.appearancePreferences,
+      topSafeInset: this.headerTopSafeInset(),
+      measuredHeaderHeight: input.headerHeight,
+    });
     input.footerHeight = fixedDock ? this.resolvedDockHeight() : 0;
     input.footerBottom = fixedDock ? this.bottomInset() : 0;
     input.footerInsetLeft = fixedDock ? this.dockLeftInset() : 0;
     input.footerInsetRight = fixedDock ? this.dockRightInset() : 0;
-    input.contentEndInset = fixedDock ? this.contentBottom(0) : 0;
+    input.contentEndInset = fixedDock ? this.contentBottom(0) : this.bottomInset();
     return resolveReaderPageGeometry(input);
   }
 
@@ -956,8 +957,19 @@ export struct SharedDownloadPage {
       DOWNLOAD_VISUAL.bookPaddingY * 2 + DOWNLOAD_VISUAL.borderWidth;
   }
 
+  private compactDockVisible(): boolean {
+    if (this.managing) return false;
+    const detail = this.bookList.detail();
+    return detail === undefined || !(detail.sourceId === 'local' && this.chapterList.currentChapter() === undefined);
+  }
+
   private fixedSelectionDockVisible(): boolean {
     return this.fontsReady && this.managing &&
+      this.contentBottom(0) + this.selectionDockMinimumContentHeight() <= this.availableHeight();
+  }
+
+  private fixedFooterDockVisible(): boolean {
+    return this.fontsReady && (this.managing || this.compactDockVisible()) &&
       this.contentBottom(0) + this.selectionDockMinimumContentHeight() <= this.availableHeight();
   }
 

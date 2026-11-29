@@ -92,9 +92,7 @@ export struct ReaderStandardPage {
   }
 
   private edgeToEdgeNativeTop(): boolean {
-    return this.nativeChrome() && !this.embeddedWide &&
-      this.variant !== 'rssManagement' && this.variant !== 'rssEditor' &&
-      this.variant !== 'rssFeed' && this.variant !== 'rssDetail';
+    return this.nativeChrome() && !this.embeddedWide;
   }
 
   private headerTopSafeInset(): number {

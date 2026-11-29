@@ -117,7 +117,8 @@ export struct ReaderDirectoryChapterRow {
     Row({ space: 8 }) {
       Text(this.entry.title).layoutWeight(1).constraintSize({ minWidth: 0 })
         .fontFamily(this.entry.navigable === false ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontSize(14).lineHeight(22)
+        .fontSize(14).lineHeight('22fp')
+        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontWeight(this.entry.navigable === false ? FontWeight.Medium : FontWeight.Regular)
         .fontColor(readerAppColor(this.entry.navigable === false ? 'TOK_MUTED' : 'TOK_INK', this.appThemeScheme));
       if (this.entry.navigable === false) {
@@ -166,10 +167,12 @@ export struct ReaderDirectoryChapterRow {
         .backgroundColor(readerPressSurface(Color.Transparent, this.appThemeScheme, this.pressedKey === 'row', this.reduceMotion))
         .scale(readerPressScale(this.pressedKey === 'row', this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === 'row', this.reduceMotion));
-      }.layoutWeight(1).height(this.rowHeight).accessibilityText(readerDirectoryAccessibilityText(this.entry))
+      }.layoutWeight(1).constraintSize({ minHeight: Math.max(44, this.rowHeight) }).height(this.rowHeight)
+        .accessibilityText(readerDirectoryAccessibilityText(this.entry))
         .id(this.selectionFocusId)
         .enabled(this.entry.navigable !== false)
-        .responseRegion({ x: 0, y: 0, width: '100%', height: this.rowHeight })
+        .responseRegion({ x: 0, y: -(Math.max(44, this.rowHeight) - this.rowHeight) / 2,
+          width: '100%', height: Math.max(44, this.rowHeight) })
         .onTouch((event: TouchEvent): void => this.observeChapterPress(event, this.entry.navigable !== false))
         .onClick((): void => {
           if (this.entry.navigable !== false && this.canActOnEntry?.(this.entry) !== false) this.onSelectChapter(this.entry.index);

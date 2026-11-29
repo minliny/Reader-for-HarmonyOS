@@ -8,7 +8,7 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem,
   type SettingsPane } from '../presentation/SettingsNavigationItems';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { TYPE_APP_ROW_LABEL, TYPE_PAGE_TITLE } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 
@@ -39,7 +39,7 @@ export struct ReaderWideSettingsShell {
             if (width !== this.paneWidth) this.paneWidth = width;
           });
       }.layoutWeight(1).width('100%').alignItems(VerticalAlign.Top)
-        .padding({ left: this.safeLeft(this.metricsRevision), right: this.safeRight(this.metricsRevision), top: 12, bottom: 12 });
+        .padding({ left: this.safeLeft(this.metricsRevision), right: this.safeRight(this.metricsRevision), top: 12, bottom: this.safeBottom(this.metricsRevision) });
       if (this.sharedBottomNavigationHeight >= 0) {
         Row().height(this.sharedBottomNavigationHeight).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
       }
@@ -51,39 +51,45 @@ export struct ReaderWideSettingsShell {
 
   private safeLeft(_revision: number): number { return Math.max(14, readerInteractiveSafeLeft(readerWindowMetrics())); }
   private safeRight(_revision: number): number { return Math.max(14, readerInteractiveSafeRight(readerWindowMetrics())); }
+  private safeBottom(_revision: number): number {
+    return this.sharedBottomNavigationHeight >= 0 ? 12 : Math.max(12, readerInteractiveSafeBottom(readerWindowMetrics()));
+  }
 
   @Builder
   private rail() {
-    Scroll() {
-      Column() {
-        Row() {
-          if (!this.collapsed) {
-            Text('设置').fontFamily(TYPE_PAGE_TITLE.fontFamily).fontWeight(TYPE_PAGE_TITLE.fontWeight)
-              .fontSize(TYPE_PAGE_TITLE.fontSizeFp).lineHeight(TYPE_PAGE_TITLE.lineHeightFp as number).layoutWeight(1)
-              .fontColor(readerAppColor('TOK_INK', this.scheme));
-          }
+    Stack({ alignContent: Alignment.TopStart }) {
+      Scroll() {
+        Column() {
           Row() {
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
-              Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-                .width(14).height(14).rotate({ angle: this.collapsed ? 0 : 180 }).accessibilityLevel('no');
-            }.width(32).height(32).padding(0)
-              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-              .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
-                this.scheme, 999, 999, this.interactive))
-              .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏').enabled(this.interactive)
-              .onClick((): void => { if (this.interactive) this.onToggle(); });
-          }.width(44).height(44).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
-        }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 });
-        ForEach(settingsNavigationGroups(), (group: SettingsNavigationGroup, index: number): void => {
-          this.railGroup(group, index);
-        }, (group: SettingsNavigationGroup): string => group.id);
-      }.width('100%');
-    }.width(this.collapsed ? 56 : 208)
+            if (!this.collapsed) {
+              Text('设置').fontFamily(TYPE_PAGE_TITLE.fontFamily).fontWeight(TYPE_PAGE_TITLE.fontWeight)
+                .fontSize(TYPE_PAGE_TITLE.fontSizeFp).lineHeight(TYPE_PAGE_TITLE.lineHeightFp as number).layoutWeight(1)
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+            }
+            Row() {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
+                  .width(14).height(14).rotate({ angle: this.collapsed ? 0 : 180 }).accessibilityLevel('no');
+              }.width(32).height(32).padding(0)
+                .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+                .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
+                  this.scheme, 999, 999, this.interactive))
+                .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏').enabled(this.interactive)
+                .onClick((): void => { if (this.interactive) this.onToggle(); });
+            }.width(44).height(44).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
+          }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 });
+          ForEach(settingsNavigationGroups(), (group: SettingsNavigationGroup, index: number): void => {
+            this.railGroup(group, index);
+          }, (group: SettingsNavigationGroup): string => group.id);
+        }.width('100%');
+      }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Auto).borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+        .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
+        .clip(true);
+    }.width(this.collapsed ? 56 : Math.min(208, Math.max(168, Math.round(readerWindowMetrics().windowRect.width * 0.25))))
       .animation(this.reduceMotion ? { duration: 0 } : readerMotionAnimateParam('app.navigation.tab', false))
-      .constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Auto).borderRadius(14)
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-      .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
-      .shadow(readerSurfaceElevation('raised', this.scheme)).clip(true);
+      .constraintSize({ maxHeight: '100%' }).borderRadius(14)
+      .shadow(readerSurfaceElevation('raised', this.scheme)).clip(false);
   }
 
   @Builder

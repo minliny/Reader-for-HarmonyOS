@@ -51,7 +51,12 @@ export struct SyncSurface {
 
   @Builder
   private preparingContent() {
-    Column() { Text('正在读取安全配置…').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight); }
+    Column() {
+      Text('正在读取安全配置…')
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_DETAIL.lineHeightFp ?? 18}fp`)
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+    }
     .width('100%').height('100%').justifyContent(FlexAlign.Center);
   }
 }

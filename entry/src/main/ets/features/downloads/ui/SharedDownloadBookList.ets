@@ -23,7 +23,9 @@ import { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindow
 import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
 import { currentDownloadReadingChapterIndex, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
-import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation, readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 
@@ -85,6 +87,7 @@ export interface SharedDownloadViewport {
   readonly bottomInset: () => number;
   readonly scrollLayout: () => ReaderScrollLayout;
   readonly fixedSelectionDockVisible: () => boolean;
+  readonly fixedFooterVisible: () => boolean;
   readonly dockMaterialRadius: (selection: boolean) => number;
   readonly raisedDockAreaChangeHandler: (selection: boolean) => (_old: Area, area: Area) => void;
 }
@@ -96,6 +99,8 @@ export interface SharedDownloadChrome {
   readonly dockRightInset: () => number;
   readonly canEnterManaging: () => boolean;
   readonly nativeChrome: () => boolean;
+  readonly headerScrolled: () => boolean;
+  readonly headerTopSafeInset: () => number;
   readonly setHeaderScrolled: (scrolled: boolean) => void;
   readonly back: () => void;
   readonly selectionLabel: () => string;
@@ -111,6 +116,8 @@ export interface SharedDownloadFrameView {
   readonly mount: SharedDownloadMountFacts;
   readonly layout: SharedDownloadViewport;
   readonly scheme: () => string;
+  readonly systemScheme: () => string;
+  readonly appearancePreferences: () => ReaderNavigationPreferences;
   readonly getUIContext: () => UIContext;
   readonly metrics: () => ReaderWindowMetricsSnapshot;
   readonly fontScale: () => number;
@@ -807,7 +814,7 @@ export function SharedDownloadBookList(owner: SharedDownloadBookListOwner, input
     ForEach(owner.visibleBooks(), (book: DownloadBookView) => {
       ListItem() { Column() { SharedDownloadBookRow(owner, { book: owner.bookGetter(book), secondary: false, ownerGeneration: owner.view.frame.mount.presentationGeneration() }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
     }, (book: DownloadBookView): string => book.key);
-    if (!owner.view.frame.layout.fixedSelectionDockVisible()) { ListItem() { SharedDownloadCompactDock({ owner: owner }); } }
+    if (!owner.view.frame.layout.fixedFooterVisible()) { ListItem() { SharedDownloadCompactDock({ owner: owner }); } }
   }.width('100%').height('100%').scrollBar(BarState.Auto).onScrollStop((): void => owner.view.publishViewState())
     .onDidScroll((): void => {
       try {
@@ -1187,11 +1194,23 @@ export function SharedDownloadStorageDock($$: SharedDownloadBookListOwnerSlot) {
       });
   }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 14, right: 10, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
-    .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) }).borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false)).clip(false)
-    .shadow(readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native ||
+      sharedDownloadDockMaterial($$.owner.view.frame).frosted ? Color.Transparent :
+      readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
+    .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      readerFrostedBarMaterial($$.owner.view.frame.scheme()) : undefined)
+    .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
+    .borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false)).clip(true)
+    .attributeModifier(new ReaderImmersiveMaterialModifier(sharedDownloadDockMaterial($$.owner.view.frame)))
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(false));
-  }.width('100%').clip(false);
+  }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false))
+    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
+      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+    .clip(false);
+}
+
+function sharedDownloadDockMaterial(frame: SharedDownloadFrameView): ReaderSurfaceMaterialDecision {
+  return readerSurfaceMaterialDecision('chromeBar', frame.appearancePreferences(), frame.scheme(), frame.systemScheme());
 }
 
 interface SharedDownloadActionButtonInput {
@@ -1222,6 +1241,10 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
     layoutExpectedTopGapVp: $$.owner.view.chrome.nativeChrome() ? 0 : $$.owner.view.chrome.headerTop(),
     centered: true,
     balancedCenteredSlots: true,
+    scrolled: $$.owner.view.chrome.headerScrolled(),
+    topSafeInset: $$.owner.view.chrome.headerTopSafeInset(),
+    paneOriginX: $$.owner.view.input.embeddedWide() ? $$.owner.view.frame.mount.pageOriginX() : -1,
+    paneWidthVp: $$.owner.view.input.embeddedWide() ? $$.owner.view.frame.layout.pageViewportWidth() : -1,
     elevation: $$.owner.view.chrome.nativeChrome() ? 'fixed' : 'floating',
     trailingWidthVp: $$.owner.manageHeaderActionWidth(),
     showBack: !$$.owner.view.input.embeddedWide() || $$.owner.view.frame.mount.detailKey().length > 0 || $$.owner.view.frame.mount.managing(),
@@ -1308,12 +1331,21 @@ export function SharedDownloadSelectionDock($$: SharedDownloadBookListOwnerSlot)
         }, focusTarget: 'selection-more', inSheet: false, ownerGeneration: $$.owner.view.frame.mount.presentationGeneration() });
       }
     }.width('100%');
-  }.width('100%').padding(DOWNLOAD_VISUAL.selectionPadding).backgroundColor(readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
-    .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) }).borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true)).clip(false)
-    .shadow(readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+  }.width('100%').padding(DOWNLOAD_VISUAL.selectionPadding)
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native ||
+      sharedDownloadDockMaterial($$.owner.view.frame).frosted ? Color.Transparent :
+      readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
+    .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      readerFrostedBarMaterial($$.owner.view.frame.scheme()) : undefined)
+    .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
+    .borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true)).clip(true)
+    .attributeModifier(new ReaderImmersiveMaterialModifier(sharedDownloadDockMaterial($$.owner.view.frame)))
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {})
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(true));
-  }.width('100%').clip(false).hitTestBehavior(HitTestMode.Default)
+  }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true))
+    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
+      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+    .clip(false).hitTestBehavior(HitTestMode.Default)
     .responseRegion(readerLayoutCarrierResponseRegion());
 }

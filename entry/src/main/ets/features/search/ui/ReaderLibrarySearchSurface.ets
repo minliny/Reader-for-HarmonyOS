@@ -1069,7 +1069,8 @@ export struct ReaderLibrarySearchSurface {
     const scale = this.getUIContext().vp2px(1);
     const width = ReaderWindowCoordinator.metrics().windowRect.width * scale;
     const top = this.headerBottom * scale;
-    const bottom = (this.mode === 'input' && this.model.sourceRecoveryVisible ?
+    const settled = this.mode === 'results' && this.transitionKind === 'none' && this.resultsProgress() >= 1;
+    const bottom = (settled || (this.mode === 'input' && this.model.sourceRecoveryVisible) ?
       this.surfaceHeight() :
       this.headerBottom + this.contentHeight() * this.resultsProgress()) * scale;
     return new PathShape().commands(`M0 ${top} H${width} V${Math.max(top, bottom)} H0 Z`);
@@ -1121,7 +1122,7 @@ export struct ReaderLibrarySearchSurface {
         Stack({ alignContent: Alignment.Center }) {
           Text('书架').width('100%').textAlign(TextAlign.Center)
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(bookshelfHeaderSpec().titleFontSize)
-            .lineHeight(bookshelfHeaderSpec().titleLineHeight).fontWeight(FontWeight.Bold)
+            .lineHeight(`${bookshelfHeaderSpec().titleLineHeight}fp`).fontWeight(FontWeight.Bold)
             .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
               this.mode === 'idle' && this.layoutInvariantHeaderStable()
           ? { role: 'header-content', id: 'bookshelf-title' } as LayoutInvariantTag : undefined)
