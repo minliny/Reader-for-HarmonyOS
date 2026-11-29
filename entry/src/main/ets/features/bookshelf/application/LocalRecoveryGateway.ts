@@ -8,13 +8,15 @@ import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFi
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import { isReaderLocalBookFileName } from '../../../app/ReaderLocalBookFormatAdmission';
 import {
-  LOCAL_RECOVERY_MAX_BYTES, LocalRecoveryFileError, openRecoveryFile, recoveryCopyBytes, recoveryDigest,
-  recoveryHashFile, recoveryOutput, recoveryRead, recoveryReserve, recoveryText, recoveryUtf8,
-  recoveryVisitFile, recoveryWithFile, sealRecoveryFile, selectRecoveryDocument,
+  detectRecoveryFileFormat, LOCAL_RECOVERY_MAX_BYTES, LocalRecoveryFileError, openPlainRecoveryFile,
+  openRecoveryFile, recoveryCopyBytes, recoveryDigest, recoveryHashFile, recoveryOutput, recoveryRead,
+  recoveryReserve, recoveryText, recoveryUtf8, recoveryVisitFile, recoveryWithFile, sealPlainRecoveryFile,
+  sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
+import { resolveCoreRecoveryPassphrase } from '../../../platform/backup/LocalRecoveryFormat';
 
 export interface LocalRecoveryOutcome {
-  state: 'cancelled' | 'preview' | 'exported' | 'restored' | 'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';
+  state: 'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';
   included?: number;
   missing?: number;
 }
@@ -30,6 +32,22 @@ export interface LocalRecoveryArchiveProof {
 }
 
 /** The system extension can build an archive from its isolated read-only source. */
+export interface WebDavCapturedBook {
+  sha256: string;
+  byteLength: number;
+  sourceFormat: string;
+  path: string;
+}
+
+export interface WebDavMetadataCapture {
+  kind: 'captured';
+  packageSha256: string;
+  content: string;
+  books: WebDavCapturedBook[];
+  libraryId?: string;
+  createdAt?: number;
+}
+
 export interface LocalRecoveryExportPort {
   readonly filesDir: string;
   capture(passphrase: string): Promise<LocalRecoveryExportCapture>;
@@ -78,6 +96,7 @@ interface Journal {
   rollbackSha256: string;
   rollbackRequested?: boolean;
   origin?: 'system';
+  unprotected?: true;
 }
 
 interface Preview {
@@ -106,6 +125,7 @@ function isSystemRecovery(journal: Journal): boolean {
 export class LocalRecoveryGateway {
   private static readonly active = new Set<string>();
   private preview: Preview | undefined;
+  private candidateSha256: string | undefined;
   private readonly runtime: ReaderRuntimeOwner | undefined;
   private readonly exportPort: LocalRecoveryExportPort | undefined;
   private readonly directory: string;
@@ -128,9 +148,23 @@ export class LocalRecoveryGateway {
     return journal.rollbackRequested === true ? 'rollback' : 'restore';
   }
 
+  async pendingNeedsPassphrase(): Promise<boolean> {
+    const journal = await this.readJournal();
+    if (journal === undefined || isSystemRecovery(journal)) return false;
+    return journal.unprotected !== true;
+  }
+
   clearPreview(): void {
     this.preview = undefined;
+    this.candidateSha256 = undefined;
     // Only the file owner under the operation lane may unlink a staged pack.
+  }
+
+  async discardCandidate(): Promise<void> {
+    this.candidateSha256 = undefined;
+    if (LocalRecoveryGateway.active.has(this.directory)) return;
+    try { await fileIo.unlink(this.candidatePath()); }
+    catch (error) { if (!this.isMissingFile(error)) throw error; }
   }
 
   exportPackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
@@ -145,15 +179,113 @@ export class LocalRecoveryGateway {
       });
       if (await recoveryHashFile(uri) !== sha256) this.reject();
       return true;
-    }, current);
+    }, current, true);
   }
 
-  exportStagedPackage(passphrase: string, includeOriginals: boolean, consume: LocalRecoveryArchiveConsumer,
-    current: () => boolean): Promise<LocalRecoveryOutcome> {
-    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+  async captureForWebDav(passphrase: string, includeOriginals: boolean,
+    current: () => boolean): Promise<WebDavMetadataCapture | LocalRecoveryOutcome> {
+    let capturedResult: WebDavMetadataCapture | undefined;
+    const outcome = await this.perform(passphrase, async (): Promise<LocalRecoveryOutcome> => {
       const pending = await this.pendingAction();
       if (pending !== undefined && pending !== 'system') return { state: 'interrupted' };
       const captured = await this.captureForExport(passphrase);
+      const inspection = await this.inspectCore(captured.content, captured.packageSha256, passphrase, true);
+      const booksBySha = new Map<string, WebDavCapturedBook>();
+      if (includeOriginals) {
+        const port = this.exportPort ?? this.requireRuntime();
+        for (const row of captured.rows) {
+          this.checkCurrent(current);
+          if (row.original === null || !this.canMaterialize(row.original)) continue;
+          const expected = row.original;
+          if (booksBySha.has(expected.sha256)) continue;
+          const path = await port.retainedLocalBookSourcePath(`local:${expected.sha256}`, current);
+          if (path === undefined || !(await fileIo.lstat(path)).isFile()) continue;
+          if ((await fileIo.stat(path)).size !== expected.byteLength || await recoveryHashFile(path) !== expected.sha256) continue;
+          booksBySha.set(expected.sha256, {
+            sha256: expected.sha256,
+            byteLength: expected.byteLength,
+            sourceFormat: expected.sourceFormat,
+            path,
+          });
+        }
+      }
+      capturedResult = {
+        kind: 'captured',
+        packageSha256: captured.packageSha256,
+        content: captured.content,
+        books: Array.from(booksBySha.values()),
+        libraryId: inspection.libraryId,
+        createdAt: inspection.createdAt,
+      };
+      return { state: 'preview' };
+    });
+    if (outcome.state === 'preview' && capturedResult !== undefined) return capturedResult;
+    return outcome;
+  }
+
+  stageWebDavBackup(passphrase: string, content: string, packageSha256: string,
+    availableOriginals: Map<string, string>, current: () => boolean): Promise<LocalRecoveryOutcome> {
+    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+      if (await this.pending()) return { state: 'interrupted' };
+      this.preview = undefined;
+      await this.clearUnaccepted();
+      this.checkCurrent(current);
+      const inspection = await this.inspectCore(content, packageSha256, passphrase, true);
+      const rows: Row[] = [];
+      const originals = new Map<string, string>();
+      let bytes = recoveryUtf8(content).length;
+      for (const expected of inspection.rows) {
+        this.checkCurrent(current);
+        let included = false;
+        if (expected.original !== null && this.canMaterialize(expected.original)) {
+          const localPath = availableOriginals.get(expected.original.sha256);
+          if (localPath !== undefined && (await fileIo.lstat(localPath)).isFile() &&
+            (await fileIo.stat(localPath)).size === expected.original.byteLength &&
+            await recoveryHashFile(localPath) === expected.original.sha256) {
+            included = true;
+            originals.set(expected.bookId, localPath);
+            bytes += expected.original.byteLength;
+          }
+        }
+        rows.push({ bookId: expected.bookId, original: expected.original, included });
+      }
+      if (bytes > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+      await recoveryReserve(this.directory, 2 * bytes);
+      const archive: Archive = { packageSha256, content, rows };
+      const header = recoveryUtf8(JSON.stringify(archive));
+      if (header.length > MAX_HEADER_BYTES) throw new LocalRecoveryFileError('tooLarge');
+      const size = new Uint8Array(4);
+      new DataView(size.buffer).setUint32(0, header.length);
+      const staged = `${work}/selected.readerbackup`;
+      await sealRecoveryFile(staged, passphrase, async (emit): Promise<void> => {
+        await emit(size);
+        await emit(header);
+        for (const row of rows) {
+          const path = originals.get(row.bookId);
+          if (path === undefined || row.original === null) continue;
+          const sha256 = await recoveryVisitFile(path, emit, current, row.original.byteLength);
+          if (sha256 !== row.original.sha256) this.reject();
+        }
+      });
+      this.checkCurrent(current);
+      const bundleSha256 = await recoveryHashFile(staged);
+      await fileIo.moveFile(staged, this.packagePath());
+      await this.syncDirectory();
+      if (!current()) {
+        await this.clearUnaccepted();
+        return { state: 'cancelled' };
+      }
+      this.preview = { packageSha256, bundleSha256 };
+      return this.outcome('preview', rows);
+    });
+  }
+
+  exportStagedPackage(passphrase: string, includeOriginals: boolean, consume: LocalRecoveryArchiveConsumer,
+    current: () => boolean, allowEmptyPassphrase: boolean = false): Promise<LocalRecoveryOutcome> {
+    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+      const pending = await this.pendingAction();
+      if (pending !== undefined && pending !== 'system') return { state: 'interrupted' };
+      const captured = await this.captureForExport(resolveCoreRecoveryPassphrase(passphrase));
       const content = captured.content, packageSha256 = captured.packageSha256;
       const rows = captured.rows;
       const originals = new Map<string, string>();
@@ -178,7 +310,7 @@ export class LocalRecoveryGateway {
       const size = new Uint8Array(4);
       new DataView(size.buffer).setUint32(0, header.length);
       const packagePath = `${work}/export.readerbackup`;
-      await sealRecoveryFile(packagePath, passphrase, async (emit): Promise<void> => {
+      const emitContents = async (emit: (bytes: Uint8Array) => Promise<void>): Promise<void> => {
         await emit(size);
         await emit(header);
         for (const row of rows) {
@@ -187,12 +319,87 @@ export class LocalRecoveryGateway {
           const sha256 = await recoveryVisitFile(path, emit, current, row.original.byteLength);
           if (sha256 !== row.original.sha256) this.reject();
         }
-      });
+      };
+      if (passphrase.length === 0) {
+        await sealPlainRecoveryFile(packagePath, emitContents);
+      } else {
+        await sealRecoveryFile(packagePath, passphrase, emitContents);
+      }
       this.checkCurrent(current);
       const expected = await recoveryHashFile(packagePath);
       const sizeBytes = (await fileIo.stat(packagePath)).size;
       if (!await consume(packagePath, expected, sizeBytes)) return { state: 'cancelled' };
       return this.outcome('exported', rows);
+    }, allowEmptyPassphrase);
+  }
+
+  inspectLocalFile(current: () => boolean): Promise<LocalRecoveryOutcome> {
+    this.requireRuntime();
+    return this.perform('', async (work): Promise<LocalRecoveryOutcome> => {
+      if (await this.pending()) return { state: 'interrupted' };
+      this.clearPreview();
+      await this.clearUnaccepted();
+      this.checkCurrent(current);
+      const uri = await selectRecoveryDocument(this.requireRuntime().getUIAbilityContext(), false);
+      if (uri === undefined) return { state: 'cancelled' };
+      this.checkCurrent(current);
+      const size = (await fileIo.stat(uri)).size;
+      if (size > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+      await recoveryReserve(this.directory, 3 * size);
+      const staged = `${work}/selected.readerbackup`;
+      await recoveryOutput(staged, async (emit): Promise<void> => { await recoveryVisitFile(uri, emit, current, size); });
+      this.checkCurrent(current);
+      const format = await detectRecoveryFileFormat(staged);
+      if (format === 'invalid') this.reject();
+      const bundleSha256 = await recoveryHashFile(staged);
+      if (format === 'encrypted') {
+        await fileIo.moveFile(staged, this.candidatePath());
+        await this.syncDirectory();
+        if (!current()) {
+          await this.clearUnaccepted();
+          return { state: 'cancelled' };
+        }
+        this.candidateSha256 = bundleSha256;
+        return { state: 'passphraseRequired' };
+      }
+      const archive = await this.open(staged, work, '', current);
+      this.checkCurrent(current);
+      await fileIo.moveFile(staged, this.packagePath());
+      await this.syncDirectory();
+      if (!current()) {
+        await this.clearUnaccepted();
+        return { state: 'cancelled' };
+      }
+      this.preview = { packageSha256: archive.packageSha256, bundleSha256 };
+      return this.outcome('preview', archive.rows);
+    }, true);
+  }
+
+  unlockCandidatePackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
+    this.requireRuntime();
+    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+      if (await this.pending()) return { state: 'interrupted' };
+      const expectedSha = this.candidateSha256;
+      this.candidateSha256 = undefined;
+      const candidate = this.candidatePath();
+      if (expectedSha === undefined || !(await fileIo.access(candidate))) this.reject();
+      const staged = `${work}/candidate.readerbackup`;
+      await fileIo.moveFile(candidate, staged);
+      await this.syncDirectory();
+      this.checkCurrent(current);
+      if (await recoveryHashFile(staged) !== expectedSha) this.reject();
+      const size = (await fileIo.stat(staged)).size;
+      await recoveryReserve(this.directory, 2 * size);
+      const archive = await this.open(staged, work, passphrase, current);
+      this.checkCurrent(current);
+      await fileIo.moveFile(staged, this.packagePath());
+      await this.syncDirectory();
+      if (!current()) {
+        await this.clearUnaccepted();
+        return { state: 'cancelled' };
+      }
+      this.preview = { packageSha256: archive.packageSha256, bundleSha256: expectedSha };
+      return this.outcome('preview', archive.rows);
     });
   }
 
@@ -320,7 +527,7 @@ export class LocalRecoveryGateway {
       await replaceReaderAtomicSnapshot(this.journalPath(), this.directory, JSON.stringify(journal));
       this.preview = undefined;
       return this.apply(work, archive, journal, passphrase);
-    });
+    }, true);
   }
 
   resumePackage(passphrase: string, admit?: () => Promise<void>): Promise<LocalRecoveryOutcome> {
@@ -329,6 +536,8 @@ export class LocalRecoveryGateway {
       const journal = await this.readJournal();
       if (journal === undefined) return { state: 'cancelled' };
       if (isSystemRecovery(journal)) return { state: 'interrupted' };
+      const isUnprotected = journal.unprotected === true;
+      if (isUnprotected !== (passphrase.length === 0)) this.reject();
       if (journal.rollbackRequested === true) return this.rollback(work, journal, passphrase, admit);
       if (journal.rollbackKind === 'portable' && await recoveryHashFile(this.rollbackPath()) !== journal.rollbackSha256) {
         throw new Error('Core rollback snapshot changed');
@@ -336,7 +545,7 @@ export class LocalRecoveryGateway {
       const archive = await this.openPending(work, passphrase, journal.bundleSha256);
       if (archive.packageSha256 !== journal.packageSha256) this.reject();
       return this.apply(work, archive, journal, passphrase, admit);
-    });
+    }, true);
   }
 
   rollbackPackage(passphrase: string, admit?: () => Promise<void>): Promise<LocalRecoveryOutcome> {
@@ -345,6 +554,8 @@ export class LocalRecoveryGateway {
       const journal = await this.readJournal();
       if (journal === undefined) return { state: 'cancelled' };
       if (isSystemRecovery(journal)) return { state: 'interrupted' };
+      const isUnprotected = journal.unprotected === true;
+      if (isUnprotected !== (passphrase.length === 0)) this.reject();
       if (journal.rollbackRequested === true) return this.rollback(work, journal, passphrase, admit);
       // Authenticate before committing the user's choice. For an older
       // physical checkpoint the still-authenticated pending package supplies
@@ -367,7 +578,7 @@ export class LocalRecoveryGateway {
     const target = this.rollbackPath();
     if (await recoveryHashFile(target) !== journal.rollbackSha256) this.reject();
     const content = await fileIo.readText(target);
-    const { rows } = await this.inspectCore(content, journal.rollbackSha256, passphrase);
+    const { rows } = await this.inspectCore(content, journal.rollbackSha256, resolveCoreRecoveryPassphrase(passphrase));
     return { content, packageSha256: journal.rollbackSha256, rows };
   }
 
@@ -389,7 +600,9 @@ export class LocalRecoveryGateway {
       let receipt = await this.request('library.package.restore.status', intent);
       if (receipt['status'] === 'missing') {
         if (admit !== undefined) await admit();
-        await this.request('library.package.restore.apply', { ...intent, content: archive.content, password: passphrase });
+        await this.request('library.package.restore.apply', {
+          ...intent, content: archive.content, password: resolveCoreRecoveryPassphrase(passphrase),
+        });
         admitRemaining = undefined;
         receipt = await this.request('library.package.restore.status', intent);
       }
@@ -433,8 +646,10 @@ export class LocalRecoveryGateway {
     let admitRemaining = admit;
     if (status['status'] === 'missing') {
       if (admit !== undefined) await admit();
-      await this.request('library.package.restore.apply', { ...intent, content: archive.content, password: passphrase,
-        quarantineRestoredRules: true });
+      await this.request('library.package.restore.apply', {
+        ...intent, content: archive.content, password: resolveCoreRecoveryPassphrase(passphrase),
+        quarantineRestoredRules: true,
+      });
       // Once dispatched, finish the admitted operation using its durable receipt.
       admitRemaining = undefined;
       status = await this.request('library.package.restore.status', intent);
@@ -475,21 +690,30 @@ export class LocalRecoveryGateway {
         typeof rollbackSha256 !== 'string' || !HASH.test(rollbackSha256)) {
         throw new Error('Core physical rollback point is unconfirmed');
       }
-      return { schemaVersion: 1, operationId, packageSha256, bundleSha256,
-        rollbackKind: 'physical', rollbackId, rollbackSha256 };
+      const journal: Journal = {
+        schemaVersion: 1, operationId, packageSha256, bundleSha256,
+        rollbackKind: 'physical', rollbackId, rollbackSha256,
+      };
+      if (passphrase.length === 0) journal.unprotected = true;
+      return journal;
     }
     if (capabilities['physicalBackup'] !== false) throw new Error('Core rollback capabilities are unavailable');
     // Fresh/legacy SQLite supports a consistent encrypted portable snapshot.
     // Existing originals stay in the immutable Host archive across a restore.
-    const snapshot = await this.request('library.package.export', { password: passphrase });
+    const corePassphrase = resolveCoreRecoveryPassphrase(passphrase);
+    const snapshot = await this.request('library.package.export', { password: corePassphrase });
     const content = snapshot['content'], rollbackSha256 = snapshot['packageSha256'];
     if (typeof content !== 'string' || typeof rollbackSha256 !== 'string') throw new Error('Core rollback snapshot is invalid');
-    await this.inspectCore(content, rollbackSha256, passphrase);
+    await this.inspectCore(content, rollbackSha256, corePassphrase);
     const target = this.rollbackPath();
     await replaceReaderAtomicSnapshot(target, this.directory, content);
     if (await recoveryHashFile(target) !== rollbackSha256) throw new Error('Core rollback snapshot is unconfirmed');
-    return { schemaVersion: 1, operationId, packageSha256, bundleSha256,
-      rollbackKind: 'portable', rollbackSha256 };
+    const journal: Journal = {
+      schemaVersion: 1, operationId, packageSha256, bundleSha256,
+      rollbackKind: 'portable', rollbackSha256,
+    };
+    if (passphrase.length === 0) journal.unprotected = true;
+    return journal;
   }
 
   private async checkOriginalsReadable(work: string, archive: Archive,
@@ -583,7 +807,14 @@ export class LocalRecoveryGateway {
     const plaintext = `${work}/quarantine`;
     let completed = false;
     try {
-      await openRecoveryFile(path, plaintext, passphrase, current);
+      const format = await detectRecoveryFileFormat(path);
+      if (passphrase.length === 0) {
+        if (format !== 'plain') this.reject();
+        await openPlainRecoveryFile(path, plaintext, current);
+      } else {
+        if (format !== 'encrypted') this.reject();
+        await openRecoveryFile(path, plaintext, passphrase, current);
+      }
       const archive = await recoveryWithFile(plaintext, fileIo.OpenMode.READ_ONLY, async (file): Promise<Archive> => {
         const prefix = await recoveryRead(file.fd, 4);
         const length = new DataView(prefix.buffer).getUint32(0);
@@ -595,7 +826,8 @@ export class LocalRecoveryGateway {
         const packageSha256 = decoded['packageSha256'];
         if (typeof content !== 'string' || typeof packageSha256 !== 'string') this.reject();
         const rows = this.decodeRows(decoded['rows'], false);
-        const inspection = await this.inspectCore(content, packageSha256, passphrase, includeLibraryId);
+        const inspection = await this.inspectCore(
+          content, packageSha256, resolveCoreRecoveryPassphrase(passphrase), includeLibraryId);
         const expected = inspection.rows;
         if (expected.length !== rows.length) this.reject();
         for (let index = 0; index < rows.length; index++) {
@@ -696,9 +928,10 @@ export class LocalRecoveryGateway {
     return `${work}/book-${index}.${original.sourceFormat}`;
   }
 
-  private async perform(passphrase: string, action: (work: string) => Promise<LocalRecoveryOutcome>): Promise<LocalRecoveryOutcome> {
+  private async perform(passphrase: string, action: (work: string) => Promise<LocalRecoveryOutcome>,
+    allowEmptyPassphrase: boolean = false): Promise<LocalRecoveryOutcome> {
     const bytes = recoveryUtf8(passphrase).length;
-    if (bytes === 0 || bytes > 1024) return { state: 'rejected' };
+    if ((!allowEmptyPassphrase && bytes === 0) || bytes > 1024) return { state: 'rejected' };
     if (LocalRecoveryGateway.active.has(this.directory)) return { state: 'failed' };
     LocalRecoveryGateway.active.add(this.directory);
     let work: string | undefined;
@@ -738,6 +971,7 @@ export class LocalRecoveryGateway {
       (journal.origin !== undefined && (journal.origin !== 'system' ||
         journal.operationId !== systemRecoveryOperationId(journal.bundleSha256))) ||
       (journal.rollbackRequested !== undefined && journal.rollbackRequested !== true) ||
+      (journal.unprotected !== undefined && journal.unprotected !== true) ||
       !HASH.test(journal.packageSha256) || !HASH.test(journal.bundleSha256) ||
       !HASH.test(journal.rollbackSha256) || (journal.rollbackKind !== 'portable' &&
         (journal.rollbackKind !== 'physical' || typeof journal.rollbackId !== 'string' ||
@@ -753,6 +987,12 @@ export class LocalRecoveryGateway {
 
   private async clearUnaccepted(): Promise<void> {
     if (await this.pending()) return;
+    const candidate = this.candidatePath();
+    if (await fileIo.access(candidate)) {
+      await this.syncDirectory();
+      try { await fileIo.unlink(candidate); }
+      catch (error) { if (!this.isMissingFile(error)) throw error; }
+    }
     const path = this.packagePath();
     if (!(await fileIo.access(path))) return;
     // Persist the journal's absence before deleting the archive it needs
@@ -787,6 +1027,7 @@ export class LocalRecoveryGateway {
     if (!current()) throw new LocalRecoveryFileError('cancelled');
   }
 
+  private candidatePath(): string { return `${this.directory}/candidate.readerbackup`; }
   private packagePath(): string { return `${this.directory}/pending.readerbackup`; }
   private journalPath(): string { return `${this.directory}/restore.json`; }
   private rollbackPath(): string { return `${this.directory}/rollback.metadata`; }

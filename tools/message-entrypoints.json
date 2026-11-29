@@ -1914,6 +1914,28 @@
       "status": "registered-source-entry"
     },
     {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets#ReaderWebDavConfigPage.loadingState::shared.page-state",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets",
+      "owner": "ReaderWebDavConfigPage",
+      "member": "loadingState",
+      "family": "shared.page-state",
+      "category": "WebDAV 配置读取与保存测试中",
+      "effectiveHost": "L0 设置「备份与恢复」Push 进入的 WebDAV 配置二级页，当前页面与请求代次。",
+      "retireRule": "离开配置页、完成保存/测试或面板退役即撤下。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets#ReaderWebDavConfigPage.showMessage::shared.transient",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavConfigPage.ets",
+      "owner": "ReaderWebDavConfigPage",
+      "member": "showMessage",
+      "family": "shared.transient",
+      "category": "WebDAV 配置连接测试与保存反馈",
+      "effectiveHost": "当前挂载并处于前景的 WebDAV 配置二级页代次。",
+      "retireRule": "新动作、返回上级或前景变化阻止旧反馈。",
+      "status": "registered-source-entry"
+    },
+    {
       "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets#ReaderWebDavLibraryPanel.configNotice::shared.recovery-notice",
       "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets",
       "owner": "ReaderWebDavLibraryPanel",
@@ -2056,6 +2078,17 @@
       "category": "WebDAV 安全配置暂时无法读取",
       "effectiveHost": "L0 设置「备份与恢复」页及扩展备份与同步页的 WebDAV 面板，在没有可确认配置时展示读取失败。",
       "retireRule": "重新读取或面板退役清除，重试仍只读取配置。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets#ReaderWebDavLibraryPanel.archiveSheetContent::shared.page-state",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets",
+      "owner": "ReaderWebDavLibraryPanel",
+      "member": "archiveSheetContent",
+      "family": "shared.page-state",
+      "category": "读取 WebDAV 远端备份列表",
+      "effectiveHost": "L0 设置「备份与恢复」页 WebDAV 二级弹窗列表加载状态，绑定当次弹窗打开与列表读取代次。",
+      "retireRule": "关闭弹窗、面板退役或读取结束即撤下。",
       "status": "registered-source-entry"
     },
     {

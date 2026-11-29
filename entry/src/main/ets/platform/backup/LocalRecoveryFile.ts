@@ -4,15 +4,22 @@ import picker from '@ohos.file.picker';
 import statvfs from '@ohos.file.statvfs';
 import crypto from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
+import zlib from '@ohos.zlib';
 import { ReaderDocumentPickerActivity } from '../ReaderDocumentPickerActivity';
 import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from '../../app/diagnostics/ReaderVmJourneyDocuments';
+import {
+  classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC,
+  type LocalRecoveryFileFormat,
+} from './LocalRecoveryFormat';
 
 export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
-const MAGIC = 'ReaderLocalRecovery/1\n';
+const MAGIC = LOCAL_RECOVERY_ENCRYPTED_MAGIC;
+const PLAIN_MAGIC = LOCAL_RECOVERY_PLAIN_MAGIC;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+const PLAIN_DIGEST_BYTES = 32;
 const FILTER = 'Reader 本地恢复包|.readerbackup';
 
 type ChunkSink = (bytes: Uint8Array) => Promise<void>;
@@ -144,6 +151,7 @@ async function cipher(passphrase: string, header: Uint8Array, tag?: Uint8Array):
 
 export async function sealRecoveryFile(path: string, passphrase: string,
   contents: (emit: ChunkSink) => Promise<void>): Promise<void> {
+  if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const header = new Uint8Array(MAGIC.length + SALT_BYTES + IV_BYTES);
   header.set(recoveryUtf8(MAGIC));
   header.set((await crypto.createRandom().generateRandom(SALT_BYTES + IV_BYTES)).data, MAGIC.length);
@@ -167,6 +175,7 @@ export async function sealRecoveryFile(path: string, passphrase: string,
 /** Decryption writes only into private quarantine. No caller can read it until the tag verifies. */
 export async function openRecoveryFile(path: string, plaintext: string, passphrase: string,
   current: () => boolean): Promise<void> {
+  if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const headerBytes = MAGIC.length + SALT_BYTES + IV_BYTES;
   const size = (await fileIo.stat(path)).size;
   if (size <= headerBytes + TAG_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
@@ -190,6 +199,87 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
       if (final !== null) await emit(final.data);
     });
   });
+}
+
+export async function detectRecoveryFileFormat(path: string): Promise<LocalRecoveryFileFormat> {
+  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (file): Promise<LocalRecoveryFileFormat> => {
+    const size = (await fileIo.stat(file.fd)).size;
+    if (!Number.isSafeInteger(size) || size < MAGIC.length) return 'invalid';
+    const raw = await recoveryRead(file.fd, Math.min(size, PLAIN_MAGIC.length));
+    try {
+      return classifyRecoveryFileHeader(recoveryText(raw));
+    } catch (_) {
+      return 'invalid';
+    }
+  });
+}
+
+export async function sealPlainRecoveryFile(path: string,
+  contents: (emit: ChunkSink) => Promise<void>): Promise<void> {
+  const header = recoveryUtf8(PLAIN_MAGIC);
+  const md = crypto.createMd('SHA256');
+  await md.update({ data: header });
+  await recoveryOutput(path, async (emit): Promise<void> => {
+    await emit(header);
+    let total = header.length + PLAIN_DIGEST_BYTES;
+    await contents(async (bytes): Promise<void> => {
+      total += bytes.length;
+      if (total > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+        const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
+        await md.update({ data: chunk });
+        await emit(chunk);
+      }
+    });
+    await emit((await md.digest()).data);
+  });
+}
+
+export async function openPlainRecoveryFile(path: string, plaintext: string,
+  current: () => boolean): Promise<void> {
+  const headerBytes = PLAIN_MAGIC.length;
+  const size = (await fileIo.stat(path)).size;
+  if (!Number.isSafeInteger(size) || size <= headerBytes + PLAIN_DIGEST_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
+    throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
+  }
+  await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
+    const header = await recoveryRead(source.fd, headerBytes);
+    try {
+      if (recoveryText(header) !== PLAIN_MAGIC) throw new LocalRecoveryFileError('rejected');
+    } catch (_) {
+      throw new LocalRecoveryFileError('rejected');
+    }
+    await fileIo.lseek(source.fd, -PLAIN_DIGEST_BYTES, fileIo.WhenceType.SEEK_END);
+    const expectedDigest = await recoveryRead(source.fd, PLAIN_DIGEST_BYTES);
+    await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
+    const md = crypto.createMd('SHA256');
+    await md.update({ data: header });
+    await recoveryOutput(plaintext, async (emit): Promise<void> => {
+      await recoveryCopyBytes(source.fd, size - headerBytes - PLAIN_DIGEST_BYTES, async (bytes): Promise<void> => {
+        await md.update({ data: bytes });
+        await emit(bytes);
+      }, current);
+    });
+    const actualDigest = (await md.digest()).data;
+    if (actualDigest.length !== expectedDigest.length) throw new LocalRecoveryFileError('rejected');
+    for (let index = 0; index < actualDigest.length; index++) {
+      if (actualDigest[index] !== expectedDigest[index]) throw new LocalRecoveryFileError('rejected');
+    }
+  });
+}
+
+export async function compressToZip(sourcePath: string, zipPath: string): Promise<void> {
+  await zlib.compressFile(sourcePath, zipPath, {
+    level: zlib.CompressLevel.COMPRESS_LEVEL_BEST_COMPRESSION,
+  });
+}
+
+export async function zipOriginalSize(zipPath: string): Promise<number> {
+  return zlib.getOriginalSize(zipPath);
+}
+
+export async function decompressFromZip(zipPath: string, targetDir: string): Promise<void> {
+  await zlib.decompressFile(zipPath, targetDir);
 }
 
 export async function selectRecoveryDocument(context: common.UIAbilityContext, save: boolean):
