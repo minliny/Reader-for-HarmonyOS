@@ -4,6 +4,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -11,7 +12,7 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -45,6 +46,7 @@ const GROUP_MEMBER_GAP = 6;
 const GROUP_TITLE_GAP = 8;
 const GROUP_TITLE_BUDGET = 132;
 const GROUP_MEMBER_CHROME_WIDTH = 34 + GROUP_TITLE_GAP + 28 + 44 + 2 * GROUP_MEMBER_GAP;
+let sourceV9GroupsChromeSeq: number = 0;
 
 interface GroupRow {
   id: string;
@@ -85,7 +87,7 @@ class GroupSourceData implements IDataSource {
 export struct SourceV9GroupsPage {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
   @Prop @Watch('refreshGroups') catalog: SourceGroupCatalogData | undefined = undefined;
@@ -120,7 +122,7 @@ export struct SourceV9GroupsPage {
   @State private detailName: string = '';
   @State private detailCount: number = 0;
   @State private candidateCount: number = 0;
-  @State private dialog: GroupDialog = 'none';
+  @State @Watch('syncOverlayChrome') private dialog: GroupDialog = 'none';
   @State private pending: boolean = false;
   @State private name: string = '';
   @State private query: string = '';
@@ -141,17 +143,29 @@ export struct SourceV9GroupsPage {
   private groupNames: Map<string, string> = new Map();
   private detailData: GroupSourceData = new GroupSourceData();
   private candidateData: GroupSourceData = new GroupSourceData();
+  private readonly chromeClaimToken: string = `source-v9-groups:${++sourceV9GroupsChromeSeq}`;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.refreshGroups();
     this.externalMoveChanged();
+    this.syncOverlayChrome();
     this.onTemporaryBackBridge((): boolean => this.consumeBack());
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
     this.onTemporaryBackBridge(undefined);
+  }
+
+  private syncOverlayChrome(): void {
+    if (this.mounted && this.dialog !== 'none') {
+      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')));
+    } else {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    }
   }
 
   private refreshGroups(): void {
@@ -684,9 +698,9 @@ export struct SourceV9GroupsPage {
     height: number = 32, size: number = 12, controlId: string = '') {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor(this.actionInk(tone))
-        .fontSize(size).minFontSize(10).maxFontSize(size).maxLines(1)
-        .heightAdaptivePolicy(TextHeightAdaptivePolicy.LAYOUT_CONSTRAINT_FIRST)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
+        .fontSize(size).lineHeight(`${Math.round(size * 1.35)}fp`).minFontScale(1).maxFontScale(this.fontScale()).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .accessibilityLevel('no');
     }.constraintSize({ minHeight: readerScaledControlHeight(height, 16, this.fontScale()) })
       .padding({ left: height < 30 ? 7 : 12, right: height < 30 ? 7 : 12, top: 2, bottom: 2 })
       .id(controlId).accessibilityText(label)
@@ -861,7 +875,8 @@ export struct SourceV9GroupsPage {
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
           this.color('app.scrim.warmModal')))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .accessibilityLevel('no').onClick((): void => { this.consumeBack(); });
       ReaderDialogViewport({ host: this.modalHost,
         content: (width: number, height: number): void => { this.groupDialogCard(width, height); },

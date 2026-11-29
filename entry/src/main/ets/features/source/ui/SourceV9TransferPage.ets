@@ -2,6 +2,8 @@ import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapability
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
@@ -17,7 +19,9 @@ import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth }
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPasteButton } from '../../../ui/controls/ReaderPasteButton';
-import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
+import { OPTION_STACK_FONT_SCALE, optionGroupMinRowWidth } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import type { ReaderRectVp, ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
@@ -104,12 +108,13 @@ const IMPORT_DEPTHS: SourceV9SegmentChoice[] = [
 const SUBSCRIPTION_DEPTHS: SourceV9SegmentChoice[] = [{ id: 'L2', label: 'L2 快速' }, { id: 'L5', label: 'L5 正文' }];
 const SUBSCRIPTION_TYPES: SourceV9SegmentChoice[] = [{ id: '0', label: '书源' }, { id: '2', label: '净化规则' }];
 const KEYWORDS: string[] = ['我的', '斗破', '海贼'];
+let sourceV9TransferChromeSeq: number = 0;
 
 @Component
 export struct SourceV9TransferPage {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerAppForeground') @Watch('retireClipboardPaste') private foreground: boolean = true;
   @StorageLink('readerWindowMetricsRevision') @Watch('refreshLayout') private windowRevision: number = 0;
@@ -124,7 +129,7 @@ export struct SourceV9TransferPage {
     (_reports: SourceV9ImportedReport[], _imported?: SourceV9ConfirmedImport): void => {};
   onTemporaryBackBridge?: (handler: (() => boolean) | undefined) => void;
   isInputAllowed?: () => boolean;
-  @State private state: SourceV9TransferSnapshot = EMPTY_SOURCE_V9_TRANSFER;
+  @State @Watch('syncOverlayChrome') private state: SourceV9TransferSnapshot = EMPTY_SOURCE_V9_TRANSFER;
   @State private origin: SourceV9ImportOrigin = 'file';
   @State private url: string = '';
   @State private paste: string = '';
@@ -139,13 +144,13 @@ export struct SourceV9TransferPage {
   @State private groupId: string = '';
   @State private createGroup: boolean = false;
   @State private groupName: string = '';
-  @State private dialog: TransferDialog = 'none';
+  @State @Watch('syncOverlayChrome') private dialog: TransferDialog = 'none';
   @State private edited: ManagedRuleSubscription | undefined = undefined;
   @State private formName: string = '';
   @State private formUrl: string = '';
   @State private formType: RuleSubscriptionType = 0;
   @State private formEnabled: boolean = true;
-  @State private visibleReport: SourceCheckOutcome | undefined = undefined;
+  @State @Watch('syncOverlayChrome') private visibleReport: SourceCheckOutcome | undefined = undefined;
   @State private reportName: string = '';
   @State private geometry: ReaderPageGeometry = new ReaderPageGeometry();
   @State private paneWidth: number = 0;
@@ -159,6 +164,7 @@ export struct SourceV9TransferPage {
   private knownSourceIds = new Set<string>();
   private readonly draftPaste: ReaderClipboardDraftPaste = new ReaderClipboardDraftPaste();
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
+  private readonly chromeClaimToken: string = `source-v9-transfer:${++sourceV9TransferChromeSeq}`;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -175,16 +181,27 @@ export struct SourceV9TransferPage {
         });
       if (this.pane === 'subscriptions') void this.flow.loadSubscriptions();
     }
+    this.syncOverlayChrome();
     this.onTemporaryBackBridge?.((): boolean => this.consumeBack());
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
     this.retireClipboardPaste();
     this.transientFeedback.reset();
     this.flow?.retire();
     this.flow = undefined;
     this.onTemporaryBackBridge?.(undefined);
+  }
+
+  private syncOverlayChrome(): void {
+    if (this.mounted && (this.showsReview() || this.dialog !== 'none' || this.visibleReport !== undefined)) {
+      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')));
+    } else {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    }
   }
 
   private acceptState(next: SourceV9TransferSnapshot): void {
@@ -595,9 +612,9 @@ export struct SourceV9TransferPage {
 
   @Builder
   private segments(choices: SourceV9SegmentChoice[], active: string, emit: (id: string) => void,
-    accessibilityLabel: string, idPrefix: string) {
+    accessibilityLabel: string, idPrefix: string, availableWidth: number = 0) {
     SourceV9SegmentedTrack({ choices: choices, selected: active, idPrefix, accessibilityLabel,
-      actionEnabled: this.editable(), onSelect: (id: string): void => { if (this.editable()) emit(id); } });
+      actionEnabled: this.editable(), availableWidth, onSelect: (id: string): void => { if (this.editable()) emit(id); } });
   }
 
   @Builder
@@ -773,15 +790,47 @@ export struct SourceV9TransferPage {
     }
   }
 
+  private checkSettingsContentWidth(): number {
+    const viewportW = this.paneWidth > 0 ? this.paneWidth : readerWindowMetrics().windowRect.width;
+    return this.geometry.content.frame.width > 0
+      ? this.geometry.content.frame.width
+      : Math.min(TRANSFER_MAX_WIDTH, Math.max(0, viewportW - TOK_SCREEN_INSET * 2));
+  }
+
+  private useTwoColCheckSettings(): boolean {
+    const viewportW = this.paneWidth > 0 ? this.paneWidth : readerWindowMetrics().windowRect.width;
+    const scale = this.fontScale();
+    if (!readerIsExpandedWidth(viewportW) || scale > 1.25 || scale >= OPTION_STACK_FONT_SCALE) {
+      return false;
+    }
+    const usableW = Math.max(0, this.checkSettingsContentWidth() - 14);
+    return usableW * 0.4 >= optionGroupMinRowWidth(CHECK_MODES, scale, false) &&
+      usableW * 0.6 >= optionGroupMinRowWidth(IMPORT_DEPTHS, scale, false);
+  }
+
   @Builder
   private checkSettings(subscription: boolean) {
-    if (!subscription) {
-      this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
-        '检测模式', 'reader-source-v9-import-mode');
+    if (!subscription && this.useTwoColCheckSettings()) {
+      Row({ space: 14 }) {
+        Column() {
+          this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
+            '检测模式', 'reader-source-v9-import-mode', Math.max(0, this.checkSettingsContentWidth() - 14) * 0.4);
+        }.layoutWeight(2);
+        Column() {
+          this.segments(IMPORT_DEPTHS, this.checkDepth,
+            (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
+            'reader-source-v9-import-depth', Math.max(0, this.checkSettingsContentWidth() - 14) * 0.6);
+        }.layoutWeight(3);
+      }.width('100%').alignItems(VerticalAlign.Center);
+    } else {
+      if (!subscription) {
+        this.segments(CHECK_MODES, this.checkMode, (id: string): void => { this.checkMode = id as SourceV9Mode; },
+          '检测模式', 'reader-source-v9-import-mode');
+      }
+      this.segments(subscription ? SUBSCRIPTION_DEPTHS : IMPORT_DEPTHS, this.checkDepth,
+        (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
+        subscription ? 'reader-source-v9-subscription-depth' : 'reader-source-v9-import-depth');
     }
-    this.segments(subscription ? SUBSCRIPTION_DEPTHS : IMPORT_DEPTHS, this.checkDepth,
-      (id: string): void => { this.checkDepth = id as SourceV9Depth; }, '检测深度',
-      subscription ? 'reader-source-v9-subscription-depth' : 'reader-source-v9-import-depth');
     if (this.checkMode === 'search') {
       this.field('自定义测试词', this.checkKeyword, '默认使用书源自带测试词或“我的”',
         (value: string): void => { this.checkKeyword = value; });
@@ -1347,7 +1396,8 @@ export struct SourceV9TransferPage {
     Stack().width('100%').height('100%')
       .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
         this.color('app.scrim.warmModal')))
-      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
       .accessibilityLevel('no').onClick((): void => { if (this.inputCurrent()) this.consumeBack(); });
   }
 

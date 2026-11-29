@@ -9,22 +9,23 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
-import { DOWNLOAD_HEADER_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
-import { readerPageAreaLength, readerPresentedHeaderBottom } from '../../../ui/layout/ReaderPageShell';
+import { readerPageAreaLength, readerPresentedHeaderBottom, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader, readerPageSafeLeft, readerPageSafeRight, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { prepareSharedDownloadFonts } from '../../../ui/foundation/ReaderFonts';
+import { prepareSharedDownloadFonts, sharedDownloadFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
-import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_CHAPTER_TITLE } from './DownloadTypography';
+import { TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE } from './DownloadTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { ReaderWindowMetricsSnapshot, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderWindowMetricsSnapshot, readerStableContentSafeTop, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters, DownloadReadingTarget, DownloadStorageSummary, DownloadStoragePolicyView } from '../presentation/SharedDownloadProjection';
-import { type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerAvailableWindowHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { readerNativeScrolledHeaderDivider, readerNativeScrolledHeaderMaterial, readerNativeScrolledHeaderSolid, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerAvailableWindowHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiAction, SharedDownloadUiIntent, SharedDownloadViewState } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 import { SharedDownloadBookList, SharedDownloadBookListOwner, SharedDownloadBookListPaint, SharedDownloadIdleFrame,
@@ -87,9 +88,10 @@ export struct SharedDownloadPage {
   @State @Watch('onDetailChanged') private detailKey: string = '';
   @State private managing: boolean = false;
   @State private managementGeneration: number = 0;
+  @State private headerScrolled: boolean = false;
   @State @Watch('onSheetChanged') private sheet: string = '';
   @State @Watch('onConfirmationChanged') private confirmation: string = '';
-  @State private fontsReady: boolean = false;
+  @State private fontsReady: boolean = sharedDownloadFontsReady();
   @State private fontsFailed: boolean = false;
   @State @Watch('onListGeometryChanged') private pageWidth: number = 0;
   @State private pageOriginX: number = 0;
@@ -162,7 +164,8 @@ export struct SharedDownloadPage {
       dockLeftInset: (): number => this.dockLeftInset(),
       dockRightInset: (): number => this.dockRightInset(),
       canEnterManaging: (): boolean => this.canEnterManaging(),
-      headerHeightChangeHandler: (): ((height: number) => void) => this.headerHeightChangeHandler(),
+      nativeChrome: (): boolean => this.nativeChrome(),
+      setHeaderScrolled: (scrolled: boolean): void => this.setHeaderScrolled(scrolled),
       back: (): void => this.back(),
       selectionLabel: (): string => this.selectionLabel(),
       allSelected: (): boolean => this.allSelected(),
@@ -366,11 +369,17 @@ export struct SharedDownloadPage {
     ReaderPageScaffold({
       frameStyle: this.frameStyle(),
       geometry: this.pageGeometry(),
-      headerVisible: this.embeddedWide,
+      headerVisible: true,
+      headerMeasurementKey: this.headerMeasurementGeneration(),
       content: (): void => { this.pageContent(); },
       header: (): void => { this.topBar(); },
       footer: (): void => { this.fixedDock(); },
       overlayContent: (): void => { this.pageOverlays(); },
+      onHeaderHeightChange: (height: number, presentedKey: number): void => {
+        if (this.presentationIsCurrent() && presentedKey === this.headerMeasurementGeneration()) {
+          this.recordHeaderHeight(height);
+        }
+      },
     }).onAreaChange((_old: Area, area: Area): void => {
       const width = readerPageAreaLength(area.width);
       if (Number.isFinite(width) && width > 0 && Math.abs(width - this.pageWidth) > 0.5) this.pageWidth = width;
@@ -586,6 +595,7 @@ export struct SharedDownloadPage {
     this.chapterList.discardMeasuredPosition();
     this.chapterList.releaseOldFontFrame();
     this.sheets.releaseReplacedChrome();
+    this.headerScrolled = false;
   }
 
   private openBook(snapshot: DownloadBookView, generation: number = this.presentationGeneration): void {
@@ -593,7 +603,10 @@ export struct SharedDownloadPage {
     if (book === undefined) return;
     this.bookList.cancelListScrollRestore();
     this.chapterList.cancelChapterScrollRestore();
-    if (this.managing) { this.bookList.toggleBookSelection(book.key); return; }
+    if (this.managing) {
+      if (book.sourceId !== 'local') this.bookList.toggleBookSelection(book.key);
+      return;
+    }
     this.bookList.captureListOffset();
     this.bookList.cancelManagingScroll();
     this.chapterList.initializePosition(0);
@@ -637,9 +650,9 @@ export struct SharedDownloadPage {
 
   private canEnterManaging(): boolean {
     const book = this.bookList.detail();
-    return book === undefined ? this.books.length > 0 :
-      book.projectionStatus === 'ready' && book.chapters.some((chapter: DownloadChapterView): boolean =>
-        chapter.navigable && chapter.chapterId.length > 0);
+    return book === undefined ? this.books.some((item: DownloadBookView): boolean => item.sourceId !== 'local') :
+      book.sourceId !== 'local' && book.projectionStatus === 'ready' &&
+      book.chapters.some((chapter: DownloadChapterView): boolean => chapter.navigable && chapter.chapterId.length > 0);
   }
 
   private setManaging(managing: boolean, triggerKey: string = 'manage'): void {
@@ -672,8 +685,8 @@ export struct SharedDownloadPage {
   private allSelected(): boolean {
     const book = this.bookList.detail();
     if (book === undefined) {
-      const visible = this.bookList.visibleBooks().length;
-      return visible > 0 && this.bookList.visibleSelectedBooks().length === visible;
+      const selectable = this.bookList.visibleBooks().filter((item: DownloadBookView): boolean => item.sourceId !== 'local');
+      return selectable.length > 0 && this.bookList.visibleSelectedBooks().length === selectable.length;
     }
     const chapters = book.chapters.filter((chapter: DownloadChapterView): boolean => chapter.navigable && chapter.chapterId.length > 0);
     return chapters.length > 0 && chapters.every((chapter: DownloadChapterView): boolean => this.chapterList.chapterSelected(chapter));
@@ -697,8 +710,15 @@ export struct SharedDownloadPage {
 
   private selectionLabel(): string {
     const book = this.bookList.detail();
-    if (book !== undefined) return this.managing ? `已选 ${this.chapterList.selectedCount()}${sharedDownloadChapterUnit(book)}` : this.bookList.downloadCount(book, false);
-    return `已选 ${this.bookList.visibleSelectedBooks().length} / ${this.bookList.visibleBooks().length} 本书`;
+    if (book !== undefined) {
+      if (book.sourceId === 'local') {
+        return book.totalChapters === undefined ? '本地导入' :
+          `本地导入 · 共 ${book.totalChapters}${sharedDownloadChapterUnit(book)}`;
+      }
+      return this.managing ? `已选 ${this.chapterList.selectedCount()}${sharedDownloadChapterUnit(book)}` : this.bookList.downloadCount(book, false);
+    }
+    const selectableCount = this.bookList.visibleBooks().filter((item: DownloadBookView): boolean => item.sourceId !== 'local').length;
+    return `已选 ${this.bookList.visibleSelectedBooks().length} / ${selectableCount} 本书`;
   }
 
   private onInputEligibilityChanged(): void {
@@ -714,6 +734,7 @@ export struct SharedDownloadPage {
     this.chapterList.cancelChapterScrollRestore();
     this.bookList.retireSearchInput();
     this.chapterList.invalidateReadingHandoff();
+    this.headerScrolled = this.detailKey.length === 0 && this.bookList.listOffset > 4;
     this.publishViewState();
   }
 
@@ -733,6 +754,12 @@ export struct SharedDownloadPage {
     const generation = ++this.fontPreparationGeneration;
     this.chapterList.releaseOldFontFrame();
     this.fontsFailed = false;
+    if (sharedDownloadFontsReady()) {
+      this.fontsReady = true;
+      if (this.detailKey.length > 0) this.chapterList.restoreChapterOffset();
+      else this.bookList.restoreListOffset();
+      return;
+    }
     prepareSharedDownloadFonts().then((ready: boolean): void => {
       if (!this.mounted || this.mountedIdentity !== identity || generation !== this.fontPreparationGeneration) return;
       this.fontsReady = ready; this.fontsFailed = !ready;
@@ -745,10 +772,62 @@ export struct SharedDownloadPage {
     });
   }
 
+  private nativeChrome(): boolean {
+    return isReaderNativeChromeStyle(this.appearancePreferences);
+  }
+
+  private edgeToEdgeNativeTop(): boolean {
+    return this.nativeChrome() && !this.embeddedWide;
+  }
+
+  private headerTopSafeInset(): number {
+    return this.edgeToEdgeNativeTop() ? readerStableContentSafeTop(this.currentMetrics()) : 0;
+  }
+
+  private setHeaderScrolled(scrolled: boolean): void {
+    if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
+  }
+
+  private headerMeasurementGeneration(): number {
+    return this.measurementGeneration() * 8 +
+      (this.nativeChrome() ? 4 : 0) +
+      (this.edgeToEdgeNativeTop() ? 2 : 0) +
+      (this.embeddedWide ? 1 : 0);
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
+    if (this.nativeChrome()) {
+      const topSafeInset = this.headerTopSafeInset();
+      const safeArea = this.edgeToEdgeNativeTop() ? 'systemVertical' : 'none';
+      if (!this.headerScrolled) {
+        return readerFrameStyle({
+          backgroundColor: pageBackground,
+          safeArea,
+          headerTransparent: true,
+          headerBackground: pageBackground,
+          headerTopSafeInset: topSafeInset,
+          footerBackground: pageBackground,
+        });
+      }
+      const blur = isReaderRealtimeBlurEnabled(this.appearancePreferences);
+      const veil = readerNativeScrolledHeaderMaterial(this.appThemeScheme);
+      return readerFrameStyle({
+        backgroundColor: pageBackground,
+        safeArea,
+        headerTransparent: false,
+        headerBackground: readerNativeScrolledHeaderSolid(this.appThemeScheme),
+        headerBlurRadius: blur ? veil.radius : 0,
+        headerBlurSaturation: blur ? (veil.saturation ?? 1) : 1,
+        headerBlurBrightness: blur ? (veil.brightness ?? 1) : 1,
+        headerBlurColor: blur ? `${veil.color}` : '',
+        headerBottomDividerColor: readerNativeScrolledHeaderDivider(this.appThemeScheme),
+        headerTopSafeInset: topSafeInset,
+        footerBackground: pageBackground,
+      });
+    }
     return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: pageBackground,
-      headerTransparent: this.embeddedWide, footerBackground: pageBackground });
+      headerTransparent: true, footerBackground: pageBackground });
   }
 
   private currentMetrics(): ReaderWindowMetricsSnapshot {
@@ -759,13 +838,14 @@ export struct SharedDownloadPage {
   }
 
   private headerTop(): number {
-    // Index already applies readerContentSafeTop to App routes. Add only the
-    // approved gap inside that content frame; never count the status bar twice.
-    return this.embeddedWide ? this.pageGeometry().header.top : DOWNLOAD_VISUAL.headerTopGap;
+    if (this.nativeChrome()) return 0;
+    return this.pageGeometry().header.top;
   }
 
   private resolvedHeaderHeight(): number {
-    return this.measurements.readForGeneration('download:header', this.measurementGeneration(), DOWNLOAD_HEADER_HEIGHT);
+    const fallback = this.nativeChrome() ?
+      (APP_HEADER_BAR_HEIGHT + this.headerTopSafeInset()) : APP_FLOATING_HEADER_BAR_HEIGHT;
+    return this.measurements.readForGeneration('download:header', this.headerMeasurementGeneration(), fallback);
   }
 
   private resolvedDockHeight(): number {
@@ -774,32 +854,27 @@ export struct SharedDownloadPage {
   }
 
   private dockFallbackHeight(): number {
-    if (!this.managing && this.bookList.detail() === undefined)
-      return DOWNLOAD_VISUAL.dockPaddingY * 2 + DOWNLOAD_VISUAL.headerIconHeight + DOWNLOAD_VISUAL.borderWidth * 2;
+    if (!this.managing && this.bookList.detail() === undefined) {
+      return 54;
+    }
     const scale = this.frameView.fontScale();
-    // Both summary text and its management controls may occupy their own line.
-    // The actual inner dock Area replaces this conservative first-frame budget.
-    const summaryText = (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number) * scale * 2;
-    const summaryControls = this.managing ? sharedDownloadControlHeight(this.frameView.fontScale(), DOWNLOAD_VISUAL.touchTarget,
-      (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number), DOWNLOAD_VISUAL.textActionPaddingY * 2) : 0;
-    const summary = summaryText + summaryControls;
-    const actions = sharedDownloadControlHeight(this.frameView.fontScale(), DOWNLOAD_VISUAL.buttonHeight,
-      DOWNLOAD_VISUAL.controlLineHeight, DOWNLOAD_VISUAL.buttonPaddingY * 2);
-    return DOWNLOAD_VISUAL.selectionPadding * 2 + summary + DOWNLOAD_VISUAL.selectionSummaryBottom +
-      actions + DOWNLOAD_VISUAL.borderWidth * 2;
+    const summaryLine = (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number) * scale;
+    const summary = this.managing ? Math.max(30, summaryLine) : summaryLine;
+    const actions = readerScaledControlHeight(38, 20, scale);
+    return DOWNLOAD_VISUAL.selectionPadding * 2 + summary + 10 + actions + DOWNLOAD_VISUAL.borderWidth * 2;
   }
 
   private headerContentGap(): number {
-    return DOWNLOAD_VISUAL.contentTop - DOWNLOAD_VISUAL.headerTopGap - DOWNLOAD_HEADER_HEIGHT;
+    return READER_STANDARD_PAGE_CONTENT_GAP;
   }
 
   private contentTop(): number {
     return readerPresentedHeaderBottom(this.headerTop(),
-      Math.max(DOWNLOAD_HEADER_HEIGHT, this.resolvedHeaderHeight())) + this.headerContentGap();
+      this.resolvedHeaderHeight()) + this.headerContentGap();
   }
 
   private contentBottom(minimum: number): number {
-    return Math.max(minimum, this.resolvedDockHeight() + this.bottomInset() + DOWNLOAD_VISUAL.dockBottom);
+    return Math.max(minimum, this.resolvedDockHeight() + this.bottomInset() + 12);
   }
 
   private scrollLayout(): ReaderScrollLayout {
@@ -816,12 +891,11 @@ export struct SharedDownloadPage {
     input.measurementRevision = this.measurementRevision;
     input.contentMaxWidth = TOK_CONTENT_MAX_W_TABLET;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
-    // Compact lists retain their in-flow header. An embedded pane shares the
-    // floating header geometry of the other settings destinations.
-    input.chromeMode = fixedDock || this.embeddedWide ? 'overlay' : 'inline';
-    if (this.embeddedWide) {
-      input.headerHeight = this.resolvedHeaderHeight();
-      input.contentGap = this.headerContentGap();
+    // Both compact and wide modes host their fixed header inside ReaderPageScaffold.
+    input.chromeMode = 'overlay';
+    input.headerHeight = this.resolvedHeaderHeight();
+    input.contentGap = this.headerContentGap();
+    if (!this.nativeChrome()) {
       applyReaderStandardFloatingHeader(input);
     }
     input.footerHeight = fixedDock ? this.resolvedDockHeight() : 0;
@@ -875,15 +949,9 @@ export struct SharedDownloadPage {
   private selectionDockMinimumContentHeight(): number {
     const scale = this.frameView.fontScale();
     if (this.bookList.detail() !== undefined) {
-      return Math.max(DOWNLOAD_VISUAL.chapterHeight,
-        Math.max(DOWNLOAD_VISUAL.touchTarget, (TYPE_DOWNLOAD_CHAPTER_TITLE.lineHeightFp as number) * scale) +
-        (TYPE_DOWNLOAD_TAG.lineHeightFp as number) * scale + DOWNLOAD_VISUAL.sourceLineHeight * scale +
-        DOWNLOAD_VISUAL.chapterPaddingY * 2 + DOWNLOAD_VISUAL.borderWidth);
+      return Math.max(52, Math.ceil(20 * scale + 2 + 15 * scale + 20));
     }
-    const copy = Math.max(DOWNLOAD_VISUAL.bookTopHeight, (TYPE_DOWNLOAD_BOOK_TITLE.lineHeightFp as number) * scale) + DOWNLOAD_VISUAL.sourceTop +
-      DOWNLOAD_VISUAL.sourceLineHeight * scale + Math.max(DOWNLOAD_VISUAL.statusHeight,
-        (TYPE_DOWNLOAD_META.lineHeightFp as number) * scale) +
-      DOWNLOAD_VISUAL.progressTop + DOWNLOAD_VISUAL.progressHeight;
+    const copy = Math.ceil(Math.max(22, 20 * scale) + 3 + 16 * scale + 6 + Math.max(26, 15 * scale));
     return Math.max(DOWNLOAD_VISUAL.coverHeight, DOWNLOAD_VISUAL.bookMinHeight, copy) +
       DOWNLOAD_VISUAL.bookPaddingY * 2 + DOWNLOAD_VISUAL.borderWidth;
   }
@@ -897,21 +965,9 @@ export struct SharedDownloadPage {
     return Math.max(0, this.readerWindowMetricsRevision);
   }
 
-  private headerHeightChangeHandler(): (height: number) => void {
-    const presentation = this.presentationGeneration;
-    const layout = this.measurementGeneration();
-    const detail = this.detailKey;
-    const managing = this.managing;
-    return (height: number): void => {
-      if (!this.presentationIsCurrent(presentation) || layout !== this.measurementGeneration() ||
-        detail !== this.detailKey || managing !== this.managing) return;
-      this.recordHeaderHeight(height);
-    };
-  }
-
   private recordHeaderHeight(height: number): void {
     if (!Number.isFinite(height) || height <= 0) return;
-    if (this.measurements.record('download:header', height, this.measurementGeneration(), 0.5))
+    if (this.measurements.record('download:header', height, this.headerMeasurementGeneration(), 0.5))
       this.measurementRevision += 1;
   }
 

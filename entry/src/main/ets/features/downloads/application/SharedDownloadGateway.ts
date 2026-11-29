@@ -112,16 +112,17 @@ export class SharedDownloadGateway {
         for (const chapter of chapters) known.set(chapter.index, chapter);
         chapters = toc.entries.map(entry => {
           const cached = known.get(entry.index);
-          // Local body facts retain their Core index/URL, joined to the local
-          // catalog. A missing row is missing content, never a whole-book proof.
-          const localComplete = cached?.localComplete === true;
-          const queueState: LocalReadingDownloadState = cached?.queueState ?? 'missing';
+          const navigable = entry.navigable !== false;
+          // Local imported books already reside on device; treat navigable entries as
+          // ready to read locally without displaying remote missing/undownloaded progress.
+          const localComplete = navigable ? true : cached?.localComplete === true;
+          const queueState: LocalReadingDownloadState = navigable ? 'completed' : (cached?.queueState ?? 'missing');
           return { key: JSON.stringify([book.sourceId, book.bookId, entry.index]),
             sourceId: book.sourceId, bookId: book.bookId, index: entry.index,
             title: entry.title, chapterId: cached?.chapterId ?? '', level: entry.level,
-            navigable: entry.navigable !== false, localComplete, queueState,
+            navigable, localComplete, queueState,
             cachedBytes: cached?.cachedBytes,
-            stateLabel: downloadChapterStateLabel(queueState, localComplete) };
+            stateLabel: navigable ? '本地导入' : '' };
         });
         totalChapters = chapters.filter(chapter => chapter.navigable).length;
       }

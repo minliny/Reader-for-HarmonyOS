@@ -1,5 +1,6 @@
 import type { SourceManagementStatusKind } from '../application/SourceOrchestrator';
 import type { SourceManagementProjection } from '../application/SourceOrchestrator';
+import { SourceLoadingDelayGate } from '../application/SourceReadPolicy';
 import type { BookSource } from '../application/SourceGateway';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -109,8 +110,14 @@ export interface SourceManagementRecoveryHost {
   readonly actions: SourceManagementRecoveryActionsPort;
 }
 
+@Observed
+export class SourceManagementRecoveryPaint {
+  @Track loadingIndicatorVisible: boolean = false;
+}
+
 export interface SourceManagementRecoveryView {
   readonly host: SourceManagementRecoveryHost;
+  readonly paint: () => SourceManagementRecoveryPaint;
   readonly readback: SourceManagementRecoveryReadback;
   readonly diagnostics: SourceManagementRecoveryDiagnostics;
 }
@@ -118,6 +125,7 @@ export interface SourceManagementRecoveryView {
 /** Owns local readback and operation recovery presentation for the current source opening. */
 export class SourceManagementRecoveryOwner {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
+  private readonly loadingDelay: SourceLoadingDelayGate;
   private lastFeedbackIdentity: string = '';
   private lastToastMessage: string = '';
   private verificationImportStatusPending: string = '';
@@ -142,13 +150,45 @@ export class SourceManagementRecoveryOwner {
     this.view = view;
     this.host = view.host;
     this.diagnostics = view.diagnostics;
+    this.loadingDelay = new SourceLoadingDelayGate((visible: boolean): void => {
+      if (this.host.opening.mounted()) this.paint().loadingIndicatorVisible = visible;
+    });
   }
+
+  paint(): SourceManagementRecoveryPaint { return this.view.paint(); }
 
   startReadTypography(): void { this.verificationReadTextMetrics = new ReaderSourceTextMetrics(''); }
 
-  captureInitialFeedback(): void { this.lastFeedbackIdentity = this.feedbackIdentity(); }
+  captureInitialFeedback(): void {
+    this.lastFeedbackIdentity = this.feedbackIdentity();
+    this.syncLoadingVisibility();
+  }
 
-  retireTransientFeedback(): void { this.transientFeedback.reset(); }
+  retireTransientFeedback(): void {
+    this.retireLoadingDelay();
+    this.transientFeedback.reset();
+  }
+
+  syncLoadingVisibility(): void {
+    const emptyLoading = this.host.opening.mounted() && this.host.view.sources().length === 0 &&
+      this.sourceListLoading() && !this.hasPendingSourceRecovery();
+    if (emptyLoading) {
+      const immediate = ReaderUIVerificationProbe.enabled() || this.host.view.operation().explicitLoading === true;
+      this.loadingDelay.begin(immediate);
+    } else {
+      this.loadingDelay.end();
+    }
+  }
+
+  retireLoadingDelay(): void {
+    this.loadingDelay.dispose();
+    this.paint().loadingIndicatorVisible = false;
+  }
+
+  shouldShowEmptyReadState(): boolean {
+    if (this.sourceListLoading()) return this.paint().loadingIndicatorVisible;
+    return true;
+  }
 
   retireDiagnosticFacts(): void {
     this.verificationOperationTextKey = '';
@@ -679,6 +719,7 @@ export class SourceManagementRecoveryOwner {
 
   onMessageChanged(): void {
     this.scheduleImportStatusReadyObservation();
+    this.syncLoadingVisibility();
     const identity = this.feedbackIdentity();
     if (!this.host.opening.mounted() || identity === this.lastFeedbackIdentity) return;
     this.lastFeedbackIdentity = identity;
@@ -789,13 +830,6 @@ export function SourceManagementRetainedReadFeedback($$: SourceManagementRecover
       textLayoutOptions: $$.owner.verificationReadTextScope() === 'retained-read-failed' ?
         $$.owner.verificationSurfaceTextOptions('retained-read-failed', 'read/retained-retry', '刷新列表') : undefined,
       onReconcile: $$.owner.retryRetainedListAction($$.owner.host.opening.temporaryBackIdentity()) });
-  }
-  if ($$.owner.sourceListLoading() && $$.owner.host.view.sources().length > 0 && !$$.owner.hasPendingSourceRecovery()) {
-    ReaderPageState({ variant: 'inline', padded: false, loading: true,
-      loadingProgressId: 'reader-source-loading-progress',
-      onLoadingProgressVisible: $$.owner.verificationLoadingObserver(),
-      loadingActive: !$$.owner.host.presentation.reduceMotion(), message: $$.owner.host.view.statusMessage() || '正在读取书源' })
-      .padding({ top: 12, bottom: 12 });
   }
 }
 

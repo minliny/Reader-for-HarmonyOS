@@ -173,6 +173,33 @@ export class SharedDownloadPresentation {
     this.refresh(identity);
   }
 
+  async reconcileBatchRecovery(identity: string, generation: number, feedback: (message: string) => void): Promise<void> {
+    if (!this.batchRecovery.visible || generation !== this.batchRecovery.generation || this.snapshot.loading ||
+      !this.isCurrent(identity)) return;
+    const host = this.host;
+    if (host === undefined) return;
+    const current = (): boolean => this.isCurrent(identity) && this.host === host;
+    await host.reload(current);
+    if (!current() || !this.batchRecovery.visible || generation !== this.batchRecovery.generation) return;
+    if (this.snapshot.error.length > 0) {
+      feedback('核对失败，请重试');
+      return;
+    }
+    const allSettled = this.batchObservations.every(batch =>
+      batch.targets.every(target => {
+        if (!host.isOperationSettled(target.sourceId, target.bookId)) return false;
+        const book = this.snapshot.books.find(row => row.sourceId === target.sourceId && row.bookId === target.bookId);
+        return book === undefined || book.projectionStatus === 'ready';
+      }));
+    if (allSettled) {
+      this.batchObservations = [];
+      this.batchRecovery = { message: '', visible: false, canRetry: false, generation };
+      feedback('已核对下载状态');
+    } else {
+      feedback('仍有下载操作正在处理或读取未完成，请稍后再核对');
+    }
+  }
+
   refreshBook(identity: string, book: DownloadBookView): void {
     if (this.isCurrent(identity)) void this.host?.refreshBook(book, (): boolean => this.isCurrent(identity));
   }
@@ -208,7 +235,10 @@ export class SharedDownloadPresentation {
           ({ chapterIndex: chapter.chapterIndex, chapterId: chapter.chapterId }))));
     const action = intent.action;
     if (this.batchObservations.some(batch => batch.action === action && batch.targets.some(previous =>
-      targets.some(target => this.overlapsBatchTarget(previous, target))))) return;
+      targets.some(target => this.overlapsBatchTarget(previous, target))))) {
+      feedback('上次下载操作结果未确认，请先在顶部提示中核对');
+      return;
+    }
     const batch: DownloadBatchObservation = { action, targets };
     this.batchObservations.push(batch);
     let receipt: SharedDownloadBatchReceipt | undefined;
@@ -232,7 +262,7 @@ export class SharedDownloadPresentation {
       const generation = this.batchRecovery.generation + 1;
       const other = generation > 1 ? `。另有 ${generation - 1} 批操作结果未确认` : '';
       this.batchRecovery = { message: this.batchFeedback(action, receipt) + other +
-        '。刷新仅查看当前列表，原操作结果仍未确认。', visible: true, canRetry: true, generation };
+        '。点击「核对状态」刷新列表并确认当前结果。', visible: true, canRetry: true, generation };
       if (current()) await host.reload(current);
       return;
     }

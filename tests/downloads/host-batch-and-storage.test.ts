@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { test } from 'node:test';
+import * as projection from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadProjection.ts';
+
+class SharedDownloadAdmissionError extends Error {}
+class SharedDownloadProjectionRefreshError extends Error {}
+
+const sourceRoot = new URL('../../entry/src/main/ets/', import.meta.url);
+const stripped = (relPath: string): string => {
+  const raw = readFileSync(new URL(relPath, sourceRoot), 'utf8');
+  return stripTypeScriptTypes(raw.replace(/^import[^;]*;\s*/gm, '')).replace(/^export /gm, '');
+};
+
+const { MangaSessionGateway } = new Function(
+  stripped('features/manga/application/MangaSessionGateway.ts') + '; return { MangaSessionGateway };',
+)() as { MangaSessionGateway: new (runtime: unknown) => unknown };
+
+class UnusedLocalReadingFlowGateway {
+  loadToc(): never {
+    throw new Error('unexpected local TOC read in test fixture');
+  }
+}
+
+const { SharedDownloadGateway } = new Function(
+  'LocalReadingFlowGateway',
+  'MangaSessionGateway',
+  ...Object.keys(projection),
+  stripped('features/downloads/application/SharedDownloadGateway.ts') + '; return { SharedDownloadGateway };',
+)(UnusedLocalReadingFlowGateway, MangaSessionGateway, ...Object.values(projection)) as {
+  SharedDownloadGateway: new (runtime: unknown) => unknown;
+};
+
+function loadHostClass(shelfBooks: Array<Record<string, unknown>>) {
+  class StubBookshelfFlowGateway {
+    async loadAll() {
+      return { books: shelfBooks.map(book => ({ ...book })) };
+    }
+  }
+  class StubReaderCoreGateway {
+    loadShelfBook(): never {
+      throw new Error('unused loadShelfBook');
+    }
+  }
+  return new Function(
+    'BookshelfFlowGateway',
+    'SharedDownloadGateway',
+    'ReaderCoreGateway',
+    'SharedDownloadAdmissionError',
+    'SharedDownloadProjectionRefreshError',
+    ...Object.keys(projection),
+    stripped('features/downloads/application/SharedDownloadHost.ts') + '; return SharedDownloadHost;',
+  )(
+    StubBookshelfFlowGateway,
+    SharedDownloadGateway,
+    StubReaderCoreGateway,
+    SharedDownloadAdmissionError,
+    SharedDownloadProjectionRefreshError,
+    ...Object.values(projection),
+  ) as new (owner: Record<string, unknown>, publish: (snapshot: {
+    books: projection.DownloadBookView[];
+    loading: boolean;
+    error: string;
+    storageSummary: projection.DownloadStorageSummary;
+  }) => void) => {
+    reload(current: () => boolean): Promise<void>;
+    retire(): void;
+  };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('reload publishes first batch atomically, keeps background priority, and retains measured manga bytes after summary race', async () => {
+  const shelfBooks = [
+    { sourceId: 'src-a', bookId: 'novel-1', contentKind: 'text', title: '小说一', author: '甲', addedAt: 1 },
+    { sourceId: 'src-a', bookId: 'manga-1', contentKind: 'manga', title: '漫画一', author: '乙', addedAt: 2 },
+    { sourceId: 'src-a', bookId: 'novel-2', contentKind: 'text', title: '小说二', author: '丙', addedAt: 3 },
+    { sourceId: 'src-a', bookId: 'novel-3', contentKind: 'text', title: '小说三', author: '丁', addedAt: 4 },
+  ];
+  const Host = loadHostClass(shelfBooks);
+  const mangaGate = deferred();
+  const priorities: string[] = [];
+  let revision = 1;
+  const imageBytesByBook = new Map<string, number>([
+    [JSON.stringify(['src-a', 'novel-1']), 0],
+    [JSON.stringify(['src-a', 'manga-1']), 4096],
+    [JSON.stringify(['src-a', 'novel-2']), 0],
+    [JSON.stringify(['src-a', 'novel-3']), 0],
+  ]);
+
+  const owner = {
+    supportsCoreCapability: (cap: string) => cap === 'manga.entry.v1',
+    captureReadingContentValidity: () => () => true,
+    bookAcquisitions: () => ({
+      downloadStatusRevision: () => revision,
+      subscribeDownloadStatus: () => () => {},
+    }),
+    getDownloadStorageGateway: () => ({
+      bookImageBytes: (sourceId: string, bookId: string) => imageBytesByBook.get(JSON.stringify([sourceId, bookId])),
+    }),
+    async mangaStorageSummary() {
+      // Finish immediately before the slow manga row completes hydration.
+      return { totalBytes: 8192, retainedBytes: 4096, automaticBytes: 4096, cleanableBytes: 1024 };
+    },
+    async requestBook(method: string, params: Record<string, unknown>, _options: unknown, priority: string) {
+      priorities.push(priority);
+      if (method === 'cache.book.status') {
+        const bookId = String(params['bookId']);
+        if (bookId === 'manga-1') {
+          await mangaGate.promise;
+          return {
+            data: {
+              sourceId: 'src-a',
+              bookId,
+              tocAvailable: true,
+              chapters: [
+                { chapterIndex: 0, title: '第1话', url: 'ch:0', navigable: true, state: 'completed', cachedBytes: 0, mangaManifestVersion: 'v1' },
+              ],
+            },
+          };
+        }
+        return {
+          data: {
+            sourceId: 'src-a',
+            bookId,
+            tocAvailable: true,
+            chapters: [
+              { chapterIndex: 0, title: '第一章', url: 'ch:0', navigable: true, state: 'cached', cachedBytes: 512 },
+            ],
+          },
+        };
+      }
+      assert.equal(method, 'manga.entry.get');
+      const pageId = 'mp1:' + '0'.repeat(64);
+      return {
+        data: {
+          entry: {
+            chapter: {
+              chapterIndex: 0,
+              totalPages: 5,
+              pageStart: 0,
+              cached: true,
+              resources: [],
+              manifest: {
+                chapter: { sourceId: 'src-a', bookId: 'manga-1', chapterId: 'ch:0' },
+                manifestVersion: 'v1',
+                sourceRuleVersion: 'rule-v1',
+                decodeRevision: 'identity-v1',
+                pages: [{ pageId, ordinal: 0, resourceRef: 'manga:' + pageId }],
+              },
+            },
+            targetOrdinal: 0,
+            recoveryRequired: false,
+            progress: { token: { epoch: 1, revision: 0 }, location: null },
+          },
+        },
+      };
+    },
+    async isOfflineImageChapterComplete() {
+      return true;
+    },
+  };
+
+  const snapshots: Array<{ books: projection.DownloadBookView[]; loading: boolean }> = [];
+  const host = new Host(owner, snapshot => snapshots.push({ books: snapshot.books, loading: snapshot.loading }));
+  const reloadPromise = host.reload(() => true);
+
+  // Let fast novels and mangaStorageSummary settle while manga-1 is still held.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(snapshots.every(snap => snap.books.length === 0), 'must not publish partial unloaded/ready mix before first batch finishes');
+
+  mangaGate.resolve();
+  await reloadPromise;
+
+  const final = snapshots.at(-1)!;
+  assert.equal(final.loading, false);
+  assert.equal(final.books.length, 4);
+  assert.ok(final.books.every(book => book.projectionStatus === 'ready'), 'all first-batch books must be ready together');
+  const manga = final.books.find(book => book.bookId === 'manga-1')!;
+  assert.equal(manga.bytes, 4096, 'manga bytes must be merged even when summary finished before manga hydration');
+  assert.ok(priorities.every(p => p === 'background'), 'download page reads should keep background request priority');
+
+  // Remount with matching revision: all rows hit index and publish ready immediately.
+  host.retire();
+  const remountSnapshots: Array<{ books: projection.DownloadBookView[]; loading: boolean }> = [];
+  const host2 = new Host(owner, snapshot => remountSnapshots.push({ books: snapshot.books, loading: snapshot.loading }));
+  await host2.reload(() => true);
+  const readySnap = remountSnapshots.find(snap => snap.books.length === 4)!;
+  assert.equal(readySnap.loading, false);
+  assert.ok(readySnap.books.every(book => book.projectionStatus === 'ready'));
+  host2.retire();
+});
+
+test('reload exceeding initial batch publishes first 12 ready books before tail completes', async () => {
+  const shelfBooks = Array.from({ length: 15 }, (_, index) => ({
+    sourceId: 'src-b',
+    bookId: `book-${index}`,
+    contentKind: 'text',
+    title: `书 ${index}`,
+    author: '作者',
+    addedAt: index,
+  }));
+  const Host = loadHostClass(shelfBooks);
+  const tailGate = deferred();
+  const owner = {
+    supportsCoreCapability: () => true,
+    captureReadingContentValidity: () => () => true,
+    bookAcquisitions: () => ({ downloadStatusRevision: () => 1, subscribeDownloadStatus: () => () => {} }),
+    async mangaStorageSummary() { return {}; },
+    async requestBook(_method: string, params: Record<string, unknown>) {
+      const bookId = String(params['bookId']);
+      const ordinal = Number(bookId.replace('book-', ''));
+      if (ordinal >= 12) await tailGate.promise;
+      return {
+        data: {
+          sourceId: 'src-b',
+          bookId,
+          tocAvailable: true,
+          chapters: [
+            { chapterIndex: 0, title: '第一章', url: 'ch:0', navigable: true, state: 'cached', cachedBytes: 100 },
+          ],
+        },
+      };
+    },
+  };
+
+  const snapshots: Array<{ books: projection.DownloadBookView[]; loading: boolean }> = [];
+  const host = new Host(owner, snapshot => snapshots.push({ books: snapshot.books, loading: snapshot.loading }));
+  const reloadPromise = host.reload(() => true);
+  await new Promise(resolve => setTimeout(resolve, 25));
+
+  const firstViewport = snapshots.find(snap => snap.books.length === 15);
+  assert.ok(firstViewport !== undefined, 'first viewport batch should publish once initial 12 are ready');
+  assert.equal(firstViewport.loading, true);
+  assert.ok(firstViewport.books.slice(0, 12).every(book => book.projectionStatus === 'ready'));
+  assert.ok(firstViewport.books.slice(12).every(book => book.projectionStatus === 'unloaded'));
+
+  tailGate.resolve();
+  await reloadPromise;
+  const final = snapshots.at(-1)!;
+  assert.equal(final.loading, false);
+  assert.ok(final.books.every(book => book.projectionStatus === 'ready'));
+  host.retire();
+});

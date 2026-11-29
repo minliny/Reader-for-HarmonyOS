@@ -43,6 +43,10 @@ type IndexedDownloadBook = {
 // without treating a download/clear/source mutation as a fresh fact.
 const DOWNLOAD_STATUS_INDEX = new WeakMap<object, Map<string, IndexedDownloadBook>>();
 
+const INITIAL_BATCH_SIZE = 12;
+const TAIL_FLUSH_SIZE = 8;
+const INITIAL_SUMMARY_WAIT_MS = 250;
+
 /** Incremental page projection over bookshelf/cache authorities. Mutations
  * delegate to the durable Runtime coordinator and storage owner. */
 export class SharedDownloadHost {
@@ -50,6 +54,7 @@ export class SharedDownloadHost {
   private storagePolicyReadRevision: number = 0;
   private storagePolicyRead: Promise<boolean> | undefined;
   private storageSummaryRevision: number = 0;
+  private storageSummaryMeasured: boolean = false;
   private snapshot: SharedDownloadSnapshot = { books: [], loading: false, error: '', storageSummary: {} };
   private readonly gateway: SharedDownloadGateway;
   private readonly shelfGateway: ReaderCoreGateway;
@@ -95,6 +100,7 @@ export class SharedDownloadHost {
   resume(snapshot: SharedDownloadSnapshot, current: () => boolean): void {
     const generation = ++this.generation;
     this.refreshes.clear(); this.stopProgress();
+    this.storageSummaryMeasured = snapshot.storageSummary.totalBytes !== undefined;
     const active = (): boolean => generation === this.generation && current();
     if (!active()) return;
     this.rowPositions.clear();
@@ -140,6 +146,7 @@ export class SharedDownloadHost {
   async reload(current: () => boolean): Promise<void> {
     const generation = ++this.generation;
     this.refreshes.clear(); this.stopProgress();
+    this.storageSummaryMeasured = false;
     const active = (): boolean => generation === this.generation && current();
     if (!active()) return;
     this.update({ ...this.snapshot, loading: true, error: '' }, active);
@@ -161,26 +168,70 @@ export class SharedDownloadHost {
         const fresh = createDownloadBookView(book);
         return this.reuseIndexedRow(fresh, this.currentStatusRevision(fresh)) ?? fresh;
       });
-      // Publish the real shelf rows before the advisory storage walk. On a
-      // large library the summary may require bounded classification batches;
-      // it must never delay the first usable frame or make a failed summary
-      // look like a failed download projection.
-      this.update({ ...this.snapshot, books: rows, loading: rows.length > 0, error: '' }, active);
+      if (rows.length === 0) {
+        this.update({ ...this.snapshot, books: [], loading: false, error: '' }, active);
+        this.bindProgress(active);
+        this.bindAcceptedIntents(active);
+        void this.refreshStorageSummary(active);
+        return;
+      }
+      const working: DownloadBookView[] = rows.slice();
+      const summaryWork = this.refreshStorageSummary(active);
+      if (working.every((row: DownloadBookView): boolean => row.projectionStatus !== 'unloaded')) {
+        this.publishWorkingBooks(working, false, active);
+        this.bindProgress(active);
+        this.bindAcceptedIntents(active);
+        this.scheduleProgress(active);
+        return;
+      }
+      const hydrateRange = async (start: number, end: number, flushEvery: number): Promise<void> => {
+        let next = start;
+        let completedSinceFlush = 0;
+        const hydrate = async (): Promise<void> => {
+          while (active() && next < end) {
+            const index = next++;
+            const row = working[index];
+            if (row.projectionStatus !== 'unloaded') continue;
+            const loaded = await this.loadRow(row, active, false, this.currentStatusRevision(row));
+            if (!active()) return;
+            working[index] = this.withMeasuredStorageBytes(this.withShelfMetadata(loaded, row.shelfBook));
+            completedSinceFlush += 1;
+            if (flushEvery > 0 && completedSinceFlush >= flushEvery) {
+              completedSinceFlush = 0;
+              this.publishWorkingBooks(working, true, active);
+            }
+          }
+        };
+        const workers: Promise<void>[] = [];
+        for (let i = 0; i < 4; i += 1) workers.push(hydrate());
+        await Promise.all(workers);
+      };
+      const initialEnd = Math.min(working.length, INITIAL_BATCH_SIZE);
+      await hydrateRange(0, initialEnd, 0);
+      if (!active()) return;
+      if (initialEnd >= working.length) {
+        let summaryTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          summaryWork,
+          new Promise<void>((resolve): void => { summaryTimer = setTimeout(resolve, INITIAL_SUMMARY_WAIT_MS); }),
+        ]);
+        if (summaryTimer !== undefined) clearTimeout(summaryTimer);
+        if (!active()) return;
+        this.publishWorkingBooks(working, false, active);
+        this.bindProgress(active);
+        this.bindAcceptedIntents(active);
+        this.scheduleProgress(active);
+        return;
+      }
+      // Publish the first viewport batch atomically so visible cards render
+      // together without per-row pop-in while tail rows continue hydrating.
+      this.publishWorkingBooks(working, true, active);
       this.bindProgress(active);
       this.bindAcceptedIntents(active);
-      void this.refreshStorageSummary(active);
-      let next = 0;
-      const hydrate = async (): Promise<void> => {
-        while (active() && next < rows.length) {
-          const row = rows[next++];
-          const loaded = await this.loadRow(row, active, false, this.currentStatusRevision(row));
-          if (!active()) return;
-          this.replace(loaded, active);
-        }
-      };
-      await Promise.all([hydrate(), hydrate(), hydrate()]);
-      if (active()) this.scheduleProgress(active);
-      if (active()) this.update({ ...this.snapshot, loading: false, error: '' }, active);
+      await hydrateRange(initialEnd, working.length, TAIL_FLUSH_SIZE);
+      if (!active()) return;
+      this.publishWorkingBooks(working, false, active);
+      this.scheduleProgress(active);
     } catch (_) {
       if (active()) this.update({ ...this.snapshot, loading: false,
         error: '书架下载信息暂时无法读取，请重试' }, active);
@@ -224,7 +275,27 @@ export class SharedDownloadHost {
   invalidateStorageSummary(current: () => boolean): void {
     if (!current()) return;
     this.storageSummaryRevision += 1;
+    this.storageSummaryMeasured = false;
     this.update(withoutDownloadStorageSummary(this.snapshot), current);
+  }
+
+  private withMeasuredStorageBytes(book: DownloadBookView): DownloadBookView {
+    if (!this.storageSummaryMeasured || book.projectionStatus !== 'ready') return book;
+    const storage = this.owner.getDownloadStorageGateway?.();
+    if (storage === undefined) return book;
+    const images = storage.bookImageBytes(book.sourceId, book.bookId);
+    // A previous summary may already have put body and image bytes in
+    // book.bytes. Rebuild from the raw Core chapter facts each time.
+    const bodyBytes = book.contentKind === 'novel' ? book.chapters.reduce((total, chapter) =>
+      chapter.navigable ? total + (chapter.cachedBytes ?? 0) : total, 0) : undefined;
+    const bytes = images === undefined ? undefined : book.contentKind === 'manga' ? images :
+      bodyBytes === undefined ? undefined : bodyBytes + images;
+    return bytes === book.bytes ? book : { ...book, bytes };
+  }
+
+  private publishWorkingBooks(working: DownloadBookView[], loading: boolean, current: () => boolean): void {
+    const books = working.map((book: DownloadBookView): DownloadBookView => this.withMeasuredStorageBytes(book));
+    this.update({ ...this.snapshot, books, loading, error: '' }, current);
   }
 
   async refreshStorageSummary(current: () => boolean): Promise<void> {
@@ -234,18 +305,8 @@ export class SharedDownloadHost {
     try {
       const measured = await this.owner.mangaStorageSummary();
       if (active()) {
-        const storage = this.owner.getDownloadStorageGateway?.();
-        const books = this.snapshot.books.map(book => {
-          if (storage === undefined || book.projectionStatus !== 'ready') return book;
-          const images = storage.bookImageBytes(book.sourceId, book.bookId);
-          // A previous summary may already have put body and image bytes in
-          // book.bytes. Rebuild from the raw Core chapter facts each time.
-          const bodyBytes = book.contentKind === 'novel' ? book.chapters.reduce((total, chapter) =>
-            chapter.navigable ? total + (chapter.cachedBytes ?? 0) : total, 0) : undefined;
-          const bytes = images === undefined ? undefined : book.contentKind === 'manga' ? images :
-            bodyBytes === undefined ? undefined : bodyBytes + images;
-          return bytes === book.bytes ? book : { ...book, bytes };
-        });
+        this.storageSummaryMeasured = true;
+        const books = this.snapshot.books.map(book => this.withMeasuredStorageBytes(book));
         this.update({ ...this.snapshot, books, storageSummary: measured }, active);
       }
     } catch (_) {
@@ -360,12 +421,12 @@ export class SharedDownloadHost {
     statusRevision: string | undefined): Promise<DownloadBookView> {
     if (!force) {
       const indexed = this.reuseIndexedRow(book, statusRevision);
-      if (indexed !== undefined) return this.withAcceptedIntent(indexed);
+      if (indexed !== undefined) return this.withMeasuredStorageBytes(this.withAcceptedIntent(indexed));
     }
     try {
       const loaded = await this.gateway.load(book, current);
       this.indexLoadedRow(loaded, statusRevision);
-      return this.withAcceptedIntent(loaded);
+      return this.withMeasuredStorageBytes(this.withAcceptedIntent(loaded));
     }
     catch (_) {
       const unavailable = createDownloadBookView(book.shelfBook);
@@ -376,13 +437,16 @@ export class SharedDownloadHost {
   }
 
   private withAcceptedIntent(view: DownloadBookView): DownloadBookView {
+    if (view.sourceId === 'local') return view;
     const job = this.owner.getDownloadCoordinator?.().job(view.sourceId, view.bookId);
     if (job === undefined || view.projectionStatus !== 'ready') return view;
     const requested = new Set(job.requestedIndexes), paused = new Set(job.pausedIndexes);
     const running = job.status === 'queued' || job.status === 'downloading';
     const chapters = view.chapters.map(chapter => chapter.localComplete || !requested.has(chapter.index) ? chapter :
       paused.has(chapter.index) ? { ...chapter, queueState: 'paused' as const, stateLabel: '已暂停' } :
-        running && chapter.queueState === 'missing' ? { ...chapter, queueState: 'queued' as const, stateLabel: '等待下载' } : chapter);
+        job.status === 'failed' && chapter.queueState === 'missing' ?
+          { ...chapter, queueState: 'failed' as const, stateLabel: '下载失败' } :
+          running && chapter.queueState === 'missing' ? { ...chapter, queueState: 'queued' as const, stateLabel: '等待下载' } : chapter);
     const projected = projectDownloadBookAvailability(view, chapters, view.totalChapters, view.bytes);
     // A failed accepted range can later be completed through the reader's
     // existing download path. Preserve that historical Runtime failure, but
@@ -395,6 +459,11 @@ export class SharedDownloadHost {
       stateLabel: running ? '下载中' : failed ? '下载失败' : projected.stateLabel,
       statusAction: running || projected.statusAction === 'pause' ? 'pause' : failed ? 'retry' : projected.statusAction,
       downloadError: failed ? (job.error || '下载任务已停止，请重试') : undefined };
+  }
+
+  isOperationSettled(sourceId: string, bookId: string): boolean {
+    const pending = this.owner.getDownloadCoordinator?.().hasPendingOperation?.(sourceId, bookId);
+    return pending !== true;
   }
 
   private currentStatusRevision(book: DownloadBookView): string | undefined {

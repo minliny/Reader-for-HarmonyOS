@@ -85,7 +85,7 @@ export struct SharedDownloadScene {
           if (this.active !== false && this.isPaintCurrent?.() !== false) this.presentation.refresh(identity);
         },
         onRefreshBatchRecovery: (generation: number): void => {
-          if (this.inputIsCurrent(identity)) this.presentation.refreshBatchRecovery(identity, generation);
+          if (this.inputIsCurrent(identity)) void this.presentation.reconcileBatchRecovery(identity, generation, this.onFeedback);
         },
         onRefreshStorage: (): void => {
           if (this.inputIsCurrent(identity)) this.presentation.refreshStorage(identity);

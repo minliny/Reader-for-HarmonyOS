@@ -11,12 +11,12 @@ import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport'
 import { MESSAGE_TITLE, MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerPageSafeLeft, readerPageSafeRight } from '../../../ui/layout/ReaderPageGeometry';
 import { DOWNLOAD_VISUAL, downloadVisualColor, sharedDownloadSheetMaxHeight } from './SharedDownloadVisualSpec';
-import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_SHEET_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_STORAGE_TOTAL, TYPE_DOWNLOAD_STORAGE_VALUE } from './DownloadTypography';
+import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_SHEET_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_RANGE_HINT, TYPE_DOWNLOAD_STORAGE_TOTAL, TYPE_DOWNLOAD_STORAGE_VALUE } from './DownloadTypography';
 import { TYPE_APP_ROW_LABEL, TYPE_DOWNLOAD_BODY } from '../../../ui/foundation/ReaderTypography';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
 import { ReaderInsetsVp, ReaderRectVp, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -188,7 +188,8 @@ export class SharedDownloadSheetsOwner {
 
   operationsBottomInset(): number {
     const safe = readerStableInteractiveSafeBottom(this.view.frame.metrics());
-    return this.view.modal.sheet() === 'book-actions' ? Math.max(20, safe) : safe;
+    const visual = this.view.modal.sheet() === 'book-actions' ? 20 : resolveDrawerSpec('reader-action-sheet').contentInset;
+    return Math.max(visual, safe);
   }
 
   operationsHeaderHeight(): number {
@@ -215,11 +216,27 @@ export class SharedDownloadSheetsOwner {
         book.chapters.filter((chapter: DownloadChapterView): boolean => chapter.navigable).length === book.totalChapters &&
         book.chapters.filter((chapter: DownloadChapterView): boolean => chapter.navigable).every((chapter: DownloadChapterView): boolean => chapter.localComplete));
       const cancel = !complete && this.actionAvailable('cancel');
-      return [
-        new ReaderMenuActionView(cancel ? 'cancel' : 'download', complete ? '已下载' : cancel ? '取消下载' : '下载',
-          !complete && this.actionAvailable(cancel ? 'cancel' : 'download'), readerActionIcon(complete ? 'check' : cancel ? 'close' : 'download', this.view.frame.scheme())),
-        ...deletion,
-      ];
+      const resumeOrDownload = !complete && this.actionAvailable('download');
+      const actions: ReaderMenuActionView[] = [];
+      if (complete) {
+        actions.push(new ReaderMenuActionView('download', '已下载', false,
+          readerActionIcon('check', this.view.frame.scheme())));
+      } else {
+        if (books.length === 1 && books[0].statusAction === 'pause' && this.actionAvailable('pause')) {
+          actions.push(new ReaderMenuActionView('pause', '暂停', true,
+            readerActionIcon('pause', this.view.frame.scheme())));
+        } else if (resumeOrDownload) {
+          const actionLabel = books.length === 1 && books[0].statusAction === 'resume' ? '继续下载' :
+            books.length === 1 && books[0].statusAction === 'retry' ? '重试下载' : '选择章节下载';
+          actions.push(new ReaderMenuActionView('download', actionLabel, true,
+            readerActionIcon('download', this.view.frame.scheme())));
+        }
+        if (cancel) {
+          actions.push(new ReaderMenuActionView('cancel', '取消下载任务', true,
+            readerActionIcon('close', this.view.frame.scheme())));
+        }
+      }
+      return actions.concat(deletion);
     }
     // Chapter actions retain their established download/pause/cancel entries.
     const running = this.selectedIsRunning();
@@ -238,7 +255,13 @@ export class SharedDownloadSheetsOwner {
     if (id === 'pause') this.sendAction('pause');
     else if (id === 'download') {
       if (this.view.modal.sheet() === 'book-actions') {
-        this.prepareRange(this.paint().actionBookKeys[0] ?? ''); this.view.setSheet('range');
+        const books = this.actionBooks();
+        if (books.length === 1 && (books[0].statusAction === 'resume' || books[0].statusAction === 'retry')) {
+          this.activateBookStatus(books[0]);
+        } else {
+          this.prepareRange(this.paint().actionBookKeys[0] ?? '');
+          this.view.setSheet('range');
+        }
       } else this.sendAction('download');
     } else if (id === 'cancel' || id === 'deleteLocal') {
       this.view.setConfirmation(id);
@@ -423,12 +446,27 @@ export class SharedDownloadSheetsOwner {
   }
 
   activateBookStatus(book: DownloadBookView): void {
-    this.stageAction(book.key, []);
-    if (book.statusAction === 'pause') this.sendAction('pause');
-    else {
-      this.prepareRange(book.key);
-      this.openSheet('range', 'book-status:' + book.key);
+    if (book.sourceId === 'local' || book.statusAction === 'local' || book.statusAction === 'completed') return;
+    if (book.statusAction === 'pause') {
+      this.stageAction(book.key, []);
+      this.sendAction('pause');
+      return;
     }
+    if (book.statusAction === 'retry' || book.statusAction === 'resume') {
+      const proofs = book.chapters
+        .filter((chapter: DownloadChapterView): boolean =>
+          chapter.navigable && chapter.chapterId.length > 0 && !chapter.localComplete &&
+          (chapter.queueState === 'failed' || chapter.queueState === 'paused'))
+        .map((chapter: DownloadChapterView): SharedDownloadExpectedChapter => sharedDownloadChapterProof(chapter));
+      if (proofs.length > 0) {
+        this.stageAction(book.key, proofs);
+        this.sendAction('download');
+        return;
+      }
+    }
+    this.stageAction(book.key, []);
+    this.prepareRange(book.key);
+    this.openSheet('range', 'book-status:' + book.key);
   }
 
   runChapterAction(bookKey: string, proof: SharedDownloadExpectedChapter, action: 'download' | 'pause'): void {
@@ -506,14 +544,13 @@ export class SharedDownloadSheetsOwner {
       navigationInk = operationsSheet ? readerAppColor(drawer.inkRole, scheme) : pageInk;
     }
     const style = new ReaderWindowChromeStyle(statusPaper, scheme === 'night' ? 'light' : 'dark', statusInk);
-    style.navigationUnderlayColor = navigationPaper;
+    style.navigationUnderlayColor = sheetVisible ? '#00000000' : navigationPaper;
     style.navigationContentColor = navigationInk;
     return style;
   }
 
   private removalActionBooks(action: 'cancel' | 'deleteLocal'): DownloadBookView[] {
-    const books = this.actionBooks().filter((book: DownloadBookView): boolean =>
-      action !== 'deleteLocal' || book.sourceId !== 'local');
+    const books = this.actionBooks().filter((book: DownloadBookView): boolean => book.sourceId !== 'local');
     if (!this.view.frame.mount.managing() || this.view.frame.mount.detailKey().length > 0) return books;
     return books.filter((book: DownloadBookView): boolean => this.actionAvailable(action, [book], []));
   }
@@ -553,7 +590,7 @@ export class SharedDownloadSheetsOwner {
   actionAvailable(action: SharedDownloadUiAction, books: DownloadBookView[] = this.actionBooks(),
     proofs: SharedDownloadExpectedChapter[] = this.paint().actionChapters): boolean {
     return books.some((book: DownloadBookView): boolean => {
-      if (book.projectionStatus !== 'ready' || (action === 'deleteLocal' && book.sourceId === 'local')) return false;
+      if (book.sourceId === 'local' || book.projectionStatus !== 'ready') return false;
       const chapters = this.actionChapterRows(book, proofs);
       if (proofs.length > 0 && chapters.length !== proofs.length) return false;
       if (action === 'download') return chapters.some((chapter: DownloadChapterView): boolean => !chapter.localComplete && chapter.queueState !== 'unknown');
@@ -637,6 +674,38 @@ export class SharedDownloadSheetsOwner {
     if (book === undefined) return false;
     if (draft.choice === 'forward') return sharedDownloadCurrentChapter(book) !== undefined;
     return sharedDownloadCustomRangeProof(draft, book) !== undefined;
+  }
+
+  rangeHintMessage(): string {
+    const draft = this.paint().rangeDraft;
+    const book = this.rangeBook();
+    if (draft.choice === 'forward') {
+      if (book !== undefined && sharedDownloadCurrentChapter(book) === undefined) {
+        return '当前尚未开始阅读本书，请选择「全部章节」或「选择章节范围」';
+      }
+      return '';
+    }
+    if (draft.choice !== 'custom' || draft.catalogChanged) return '';
+    if (book?.projectionStatus === 'ready' && (draft.catalog === undefined || draft.catalog.length === 0)) {
+      return '本书暂无可下载章节';
+    }
+    if (draft.catalog === undefined || draft.catalog.length === 0) return '';
+    const unit = sharedDownloadChapterUnit(book) || '章';
+    return `有效范围：第 1 ~ ${draft.catalog.length} ${unit}`;
+  }
+
+  rangeValidationError(): string {
+    const draft = this.paint().rangeDraft;
+    const catalog = draft.catalog;
+    if (draft.choice !== 'custom' || draft.catalogChanged || catalog === undefined || catalog.length === 0) return '';
+    if (draft.start.length === 0 && draft.end.length === 0) return '';
+    if (draft.start.length === 0 || draft.end.length === 0) return '请填写完整的起止序号';
+    const start = Number(draft.start);
+    const end = Number(draft.end);
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return '请输入有效整数序号';
+    if (start < 1 || end > catalog.length) return `序号须在 1 ~ ${catalog.length} 之间`;
+    if (end < start) return '结束序号不能小于起始序号';
+    return '';
   }
 
   sendRange(): void {
@@ -828,7 +897,7 @@ interface SharedDownloadSheetsOwnerSlot {
 export function SharedDownloadSheets($$: SharedDownloadSheetsOwnerSlot) {
   if ($$.owner.view.input.batchRecovery().visible && $$.owner.view.input.appForeground() && !$$.owner.view.input.covered() && !$$.owner.modalBlocking()) {
     Column() {
-      ReaderRecoveryNotice({ view: $$.owner.view.input.batchRecovery(), layoutWidthVp: Math.max(0, $$.owner.view.frame.layout.pageViewportWidth() - $$.owner.view.frame.layout.leftInset() - $$.owner.view.frame.layout.rightInset()), maxHeightVp: Math.max(0, $$.owner.view.frame.layout.availableHeight() - $$.owner.view.frame.layout.contentTop() - $$.owner.view.frame.layout.bottomInset()), tag: '下载待处理', actionLabel: '刷新列表', busy: $$.owner.view.input.loading(),
+      ReaderRecoveryNotice({ view: $$.owner.view.input.batchRecovery(), layoutWidthVp: Math.max(0, $$.owner.view.frame.layout.pageViewportWidth() - $$.owner.view.frame.layout.leftInset() - $$.owner.view.frame.layout.rightInset()), maxHeightVp: Math.max(0, $$.owner.view.frame.layout.availableHeight() - $$.owner.view.frame.layout.contentTop() - $$.owner.view.frame.layout.bottomInset()), tag: '下载待处理', actionLabel: '核对状态', busy: $$.owner.view.input.loading(),
         onReconcile: (generation: number): void => {
           if ($$.owner.view.frame.uiInputIsCurrent() && !$$.owner.modalBlocking() &&
             $$.owner.view.input.batchRecovery().visible && generation === $$.owner.view.input.batchRecovery().generation) $$.owner.view.onRefreshBatchRecovery(generation);
@@ -864,7 +933,8 @@ function DownloadSheetOverlay(owner: SharedDownloadSheetsOwner, input: DownloadS
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
           owner.sheetScrimColor(), owner.operationsSheetUsesNativeMaterial()))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .accessibilityLevel('no')
         .onClick((): void => {
           if (owner.view.frame.uiInputIsCurrent() && owner.sheetActorIsCurrent(input.attachment, input.ownerGeneration) &&
@@ -957,7 +1027,7 @@ export function DownloadOperationsBody(owner: SharedDownloadSheetsOwner, input: 
     Column() { DownloadOperationsSheet(owner, { ownerGeneration: owner.view.frame.mount.presentationGeneration(), opening: input.opening }); }.width('100%')
       .padding({ left: resolveDrawerSpec('reader-action-sheet').contentInset,
         right: resolveDrawerSpec('reader-action-sheet').contentInset,
-        bottom: owner.view.modal.sheet() === 'book-actions' ? 0 : resolveDrawerSpec('reader-action-sheet').contentInset })
+        bottom: 0 })
   }.width('100%')
     .constraintSize({ maxHeight: Math.max(1,
       owner.sheetMaxHeight() - owner.operationsHeaderHeight() - owner.operationsBottomInset()) }).scrollBar(BarState.Auto);
@@ -1284,10 +1354,43 @@ function DownloadRangeSheet(owner: SharedDownloadSheetsOwner, input: DownloadRan
   }
   DownloadChoiceRow(owner, { optionId: 'all', label: '全部章节', selected: (): boolean => owner.paint().rangeDraft.choice === 'all', action: (): void => owner.selectRangeChoice('all'), ownerGeneration: owner.view.frame.mount.presentationGeneration(), sheetId: owner.view.modal.sheet(), sheetGeneration: owner.paint().sheetOpeningGeneration });
   DownloadChoiceRow(owner, { optionId: 'forward', label: '从当前章节往后', selected: (): boolean => owner.paint().rangeDraft.choice === 'forward', action: (): void => owner.selectRangeChoice('forward'), ownerGeneration: owner.view.frame.mount.presentationGeneration(), sheetId: owner.view.modal.sheet(), sheetGeneration: owner.paint().sheetOpeningGeneration });
+  if (owner.paint().rangeDraft.choice === 'forward' && owner.rangeHintMessage().length > 0) {
+    Text(owner.rangeHintMessage())
+      .fontFamily(TYPE_DOWNLOAD_RANGE_HINT.fontFamily)
+      .fontWeight(TYPE_DOWNLOAD_RANGE_HINT.fontWeight)
+      .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
+      .lineHeight(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp as number)
+      .halfLeading(true)
+      .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()))
+      .width('100%')
+      .margin({ top: 4, bottom: 4 });
+  }
   DownloadChoiceRow(owner, { optionId: 'custom', label: '选择章节范围', selected: (): boolean => owner.paint().rangeDraft.choice === 'custom', action: (): void => owner.selectRangeChoice('custom'), ownerGeneration: owner.view.frame.mount.presentationGeneration(), sheetId: owner.view.modal.sheet(), sheetGeneration: owner.paint().sheetOpeningGeneration });
   if (owner.paint().rangeDraft.choice === 'custom') {
     ForEach([owner.paint().rangeDraft.revision], (revision: number): void => { DownloadRangeInputs(owner, { opening: input.opening, revision: revision }); },
       (revision: number): string => revision.toString());
+    if (owner.rangeHintMessage().length > 0) {
+      Text(owner.rangeHintMessage())
+        .fontFamily(TYPE_DOWNLOAD_RANGE_HINT.fontFamily)
+        .fontWeight(TYPE_DOWNLOAD_RANGE_HINT.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
+        .lineHeight(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp as number)
+        .halfLeading(true)
+        .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()))
+        .width('100%')
+        .margin({ top: 6 });
+    }
+    if (owner.rangeValidationError().length > 0) {
+      Text(owner.rangeValidationError())
+        .fontFamily(TYPE_DOWNLOAD_RANGE_HINT.fontFamily)
+        .fontWeight(TYPE_DOWNLOAD_RANGE_HINT.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
+        .lineHeight(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp as number)
+        .halfLeading(true)
+        .fontColor(downloadVisualColor('danger', owner.view.frame.scheme()))
+        .width('100%')
+        .margin({ top: 4 });
+    }
     if (owner.paint().rangeDraft.catalogChanged) {
       ForEach([owner.paint().rangeDraft.revision], (revision: number): void => {
       ReaderPageState({ title: '目录已更新', message: '目录已变化，请按当前目录重新填写下载范围。',
@@ -1357,7 +1460,8 @@ function DownloadConfirmationOverlay(owner: SharedDownloadSheetsOwner, input: Do
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
           downloadVisualColor('scrim', owner.view.frame.scheme())))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .accessibilityLevel('no');
     }
     ReaderDialogViewport({ host: owner.confirmationHost(), edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,

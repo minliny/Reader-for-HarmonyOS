@@ -130,6 +130,14 @@ export class SharedDownloadCoordinator {
     const intent = this.intents.get(this.key(sourceId, bookId));
     return intent === undefined ? undefined : this.projectJob(intent);
   }
+
+  hasPendingOperation(sourceId: string, bookId: string): boolean {
+    return this.operations.has(this.key(sourceId, bookId));
+  }
+
+  hasDurableJob(sourceId: string, bookId: string): boolean {
+    return this.intents.has(this.key(sourceId, bookId));
+  }
   projectionRevision(sourceId: string, bookId: string): string {
     const key = this.key(sourceId, bookId), intent = this.intents.get(key);
     return JSON.stringify(intent === undefined ? [] : [this.revisions.get(key) ?? 0, intent.status, intent.updatedAt,
@@ -216,6 +224,7 @@ export class SharedDownloadCoordinator {
     await this.runtime.waitForDownloadStorageIdle?.();
     await this.restore(); this.assertCurrent();
     const key = this.key(book.sourceId, book.bookId);
+    let enteredPersist = false;
     return this.serialized(key, async (): Promise<SharedDownloadAcceptance> => {
       const existing = this.intents.get(key);
       // Whole-book content deletion can remove Core's cached catalog. Re-read
@@ -223,8 +232,12 @@ export class SharedDownloadCoordinator {
       // a missing/new directory just because presentation metadata survived.
       const session = await this.resolve(book, existing?.session);
       this.assertExpectedChapters(session, indexes, expectedChapters);
-      return this.accept(session, indexes, book);
-    }).catch((error): Promise<never> => this.failSubmission(key, error as Error));
+      return this.accept(session, indexes, book, (): void => { enteredPersist = true; });
+    }).catch((error): Promise<never> => {
+      if (error instanceof SharedDownloadAdmissionError) throw error;
+      if (!enteredPersist) throw new SharedDownloadAdmissionError(this.publicFailure(error as Error));
+      return this.failSubmission(key, error as Error);
+    });
   }
 
   async operate(action: SharedDownloadAction, target: SharedDownloadTarget): Promise<SharedDownloadAcceptance | undefined> {
@@ -235,11 +248,13 @@ export class SharedDownloadCoordinator {
     const key = this.key(target.book.sourceId, target.book.bookId);
     let stage: DownloadOperationStage = 'intent-resolve';
     let lastConfirmed: DownloadOperationConfirmation = 'none';
+    let createdTransientIntent = false;
     return this.serialized(key, async (): Promise<SharedDownloadAcceptance | undefined> => {
       let intent = this.intents.get(key);
       if (intent === undefined) {
         const session = await this.resolve(target.book);
         intent = this.createIntent(session, target.book, []);
+        createdTransientIntent = true;
         this.intents.set(key, intent);
       }
       if (action === 'resume') {
@@ -330,6 +345,11 @@ export class SharedDownloadCoordinator {
     }).catch(async (error): Promise<SharedDownloadAcceptance | undefined> => {
       if (error instanceof SharedDownloadAdmissionError) throw error;
       this.controlDiagnostic(action, stage, lastConfirmed, error);
+      if (lastConfirmed === 'none' &&
+        (stage === 'intent-resolve' || stage === 'resume-rebind' || stage === 'target-admission')) {
+        if (createdTransientIntent) this.intents.delete(key);
+        throw new SharedDownloadAdmissionError(this.publicFailure(error as Error));
+      }
       const intent = this.intents.get(key);
       if (lastConfirmed === 'state-persisted' && stage === 'projection-refresh') {
         // The committed queue/content transaction is independent of this
@@ -366,7 +386,8 @@ export class SharedDownloadCoordinator {
     this.listeners.clear();
   }
 
-  private async accept(session: RemoteReadingSession, indexes?: number[], suppliedBook?: ShelfBook): Promise<SharedDownloadAcceptance> {
+  private async accept(session: RemoteReadingSession, indexes?: number[], suppliedBook?: ShelfBook,
+    onPersisting?: () => void): Promise<SharedDownloadAcceptance> {
     this.assertCurrent();
     if (session.identity.sourceId === 'local') throw new Error('本地书籍无需网络下载');
     if (session.contentKind !== 'text' && session.contentKind !== 'manga') throw new Error(UNCONFIRMED_DOWNLOAD_KIND_MESSAGE);
@@ -386,6 +407,7 @@ export class SharedDownloadCoordinator {
     intent.pausedIndexes = intent.pausedIndexes.filter(index => !requestedSet.has(index));
     intent.status = running ? 'downloading' : 'queued'; intent.error = ''; intent.updatedAt = Date.now();
     this.intents.set(key, intent);
+    onPersisting?.();
     // Full intent is flushed before ACK or first Core chunk is dispatched.
     await this.persist(); this.assertCurrent();
     await this.control(intent, 'resume', requested);

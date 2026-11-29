@@ -17,7 +17,7 @@ export class SharedDownloadActionTarget {
   }
 }
 export type DownloadBookState = 'downloading' | 'downloaded' | 'none';
-export type DownloadBookStatusAction = 'pause' | 'retry' | 'range' | 'completed';
+export type DownloadBookStatusAction = 'pause' | 'retry' | 'resume' | 'range' | 'completed' | 'local';
 export type DownloadProjectionStatus = 'unloaded' | 'ready' | 'unavailable';
 
 /** Verified storage-owner measurements; unknown is never a bookshelf estimate. */
@@ -169,7 +169,7 @@ export function downloadChapterBookTitle(book: DownloadBookView): string {
 
 export function downloadsProvenEmpty(books: DownloadBookView[]): boolean {
   return books.every((book: DownloadBookView): boolean => book.contentKind === undefined ||
-    (book.projectionStatus === 'ready' && book.state === 'none'));
+    book.sourceId === 'local' || (book.projectionStatus === 'ready' && book.state === 'none'));
 }
 
 export interface DownloadReadingTarget {
@@ -192,6 +192,7 @@ export function sharedDownloadBookKey(book: { sourceId: string; bookId: string }
 
 /** Immediately show every real shelf row while availability is being read. */
 export function createDownloadBookView(book: ShelfBook): DownloadBookView {
+  const local = book.sourceId === 'local';
   const contentKind = book.contentKind === 'manga' ? 'manga' :
     book.contentKind === 'audio' ? undefined : 'novel';
   return {
@@ -199,8 +200,11 @@ export function createDownloadBookView(book: ShelfBook): DownloadBookView {
     shelfBook: { ...book, readingPosition: book.readingPosition === undefined ? undefined : { ...book.readingPosition } },
     sourceId: book.sourceId, bookId: book.bookId, coverUrl: book.coverUrl,
     title: book.title, author: book.author,
-    sourceLabel: book.sourceName ?? (book.sourceId === 'local' ? '本地' : ''),
-    contentKind, recentRead: book.lastReadAt, chapters: [], stateLabel: '', statusAction: 'range',
+    sourceLabel: book.sourceName ?? (local ? '本地' : ''),
+    contentKind, recentRead: book.lastReadAt, chapters: [],
+    state: local ? 'downloaded' : undefined,
+    stateLabel: local ? '本地导入' : '',
+    statusAction: local ? 'local' : 'range',
     projectionStatus: contentKind === undefined ? 'unavailable' : 'unloaded',
     projectionError: contentKind === undefined ? '当前下载页尚未支持音频内容' : undefined,
   };
@@ -234,6 +238,13 @@ export function projectDownloadBookAvailability(view: DownloadBookView,
   chapters: DownloadChapterView[], totalChapters: number | undefined, bytes?: number): DownloadBookView {
   const readable = chapters.filter(chapter => chapter.navigable);
   const downloadedChapters = readable.filter(chapter => chapter.localComplete).length;
+  const progressPercent = totalChapters === undefined || totalChapters === 0 ? undefined :
+    Math.min(100, Math.round(downloadedChapters / totalChapters * 100));
+  if (view.sourceId === 'local') {
+    return { ...view, chapters, totalChapters, downloadedChapters, state: 'downloaded',
+      stateLabel: '本地导入', statusAction: 'local', bytes, progressPercent,
+      projectionStatus: 'ready', projectionError: undefined };
+  }
   const pendingRows = readable.filter(chapter => !chapter.localComplete);
   const active = pendingRows.some(chapter => chapter.queueState === 'queued' || chapter.queueState === 'inProgress');
   const failed = pendingRows.some(chapter => chapter.queueState === 'failed');
@@ -245,13 +256,13 @@ export function projectDownloadBookAvailability(view: DownloadBookView,
   const state: DownloadBookState | undefined = pending ? 'downloading' :
     downloadedChapters > 0 ? 'downloaded' : totalChapters !== undefined ? 'none' : undefined;
   const stateLabel = failed ? '下载失败' : active ? '下载中' : paused ? '已暂停' :
-    downloadedChapters > 0 ? '已下载' : state === 'none' ? '未下载' : '';
-  const statusAction: DownloadBookStatusAction = active ? 'pause' : failed ? 'retry' :
-    state === 'downloaded' ? 'completed' : 'range';
+    downloadedChapters > 0 ? (totalChapters !== undefined && downloadedChapters < totalChapters ? '部分已下' : '已下载') :
+      state === 'none' ? '未下载' : '';
+  const statusAction: DownloadBookStatusAction = active ? 'pause' : failed ? 'retry' : paused ? 'resume' :
+    downloadedChapters > 0 && totalChapters !== undefined && downloadedChapters < totalChapters ? 'range' :
+      state === 'downloaded' ? 'completed' : 'range';
   return { ...view, chapters, totalChapters, downloadedChapters, state, stateLabel, statusAction, bytes,
-    progressPercent: totalChapters === undefined || totalChapters === 0 ? undefined :
-      Math.min(100, Math.round(downloadedChapters / totalChapters * 100)),
-    projectionStatus: 'ready', projectionError: undefined };
+    progressPercent, projectionStatus: 'ready', projectionError: undefined };
 }
 
 function compareKnownNumber(left: number | undefined, right: number | undefined,

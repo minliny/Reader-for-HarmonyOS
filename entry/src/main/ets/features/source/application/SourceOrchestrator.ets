@@ -8,6 +8,7 @@ import {
   type SourceDefinitionSnapshot,
 } from './SourceGateway';
 import { SourceInitialMembershipUnconfirmed } from './SourceInitialMembershipUnconfirmed';
+import { decideSourceOpenRead, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS } from './SourceReadPolicy';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
 import { projectSourceV9Check, retainSourceV9Check, sourceV9AuthenticationDenied, sourceV9Supports } from '../presentation/SourceManagementV9';
 import { SourceListIndex, SourceListPublication, SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
@@ -80,6 +81,7 @@ export interface SourceManagementProjection {
   confirmedParts?: number;
   importIdentity?: number;
   original?: RulesMutationSnapshot;
+  explicitLoading?: boolean;
 }
 
 export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
@@ -136,18 +138,26 @@ export class SourceOrchestrator {
     const session = this.session;
     this.presentationIdentity = identity;
     this.emit = emit; this.isCurrent = current; this.emitStatus = status; this.emitProjection = projection;
+    this.unsubscribeSourceChanges?.();
+    this.unsubscribeSourceChanges = this.owner.observeSourceManagementChanges((): void => this.onExternalSourceChange());
     if (this.hasRead) { try { emit(this.sources); } catch (_) {} }
     if (!this.isCurrentSession(session)) return true;
     try { projection(this.latestProjection); } catch (_) {}
     const receipt = this.latestProjection.receipt;
     if (receipt !== undefined && this.isCurrentSession(session)) {
-      this.publishStatus(receipt.receipt.fact === 'confirmedCurrent' ? 'idle' : 'warning', receipt.receipt.message);
+      this.publishStatus(
+        receipt.receipt.fact === 'confirmedCurrent' ? 'idle' : 'warning',
+        receipt.receipt.fact === 'confirmedCurrent' ? '' : receipt.receipt.message,
+      );
     }
     return true;
   }
   detachPresentation(identity: string): void {
     if (this.presentationIdentity !== identity) return;
     this.presentationIdentity = undefined; this.session += 1;
+    this.cancelExternalRefreshTimer();
+    this.unsubscribeSourceChanges?.();
+    this.unsubscribeSourceChanges = undefined;
     this.sourcePublication.cancelDeferred();
     this.isCurrent = (): boolean => false;
     this.emit = (): void => {}; this.emitStatus = (): void => {}; this.emitProjection = (): void => {};
@@ -187,21 +197,93 @@ export class SourceOrchestrator {
   private emitProjection: (projection: SourceManagementProjection) => void = (_projection: SourceManagementProjection): void => {};
   private latestProjection: SourceManagementProjection = { action: 'load', sourceId: '' };
   private hasRead: boolean = false;
+  private lastReadRevision: number = -1;
+  private inFlightOperations: number = 0;
+  private internalMutationDepth: number = 0;
+  private unsubscribeSourceChanges: (() => void) | undefined = undefined;
+  private externalRefreshTimer: number | undefined = undefined;
 
   private constructor(owner: ReaderRuntimeOwner) {
     this.owner = owner;
     this.gateway = new SourceGateway(owner);
   }
 
-  /** Enter Source Management: wait for in-flight toggles, then load the list. */
-  open(): void {
+  private cancelExternalRefreshTimer(): void {
+    if (this.externalRefreshTimer !== undefined) {
+      clearTimeout(this.externalRefreshTimer);
+      this.externalRefreshTimer = undefined;
+    }
+  }
+
+  private enqueueOperation<T>(task: () => Promise<T>): Promise<T> {
+    this.inFlightOperations += 1;
+    const next = this.operationChain.then(task).finally((): void => {
+      this.inFlightOperations = Math.max(0, this.inFlightOperations - 1);
+    });
+    this.operationChain = next.then((): void => {}, (): void => {});
+    return next;
+  }
+
+  private async withInternalMutation<T>(run: () => Promise<T>): Promise<T> {
+    this.internalMutationDepth += 1;
+    try {
+      return await run();
+    } finally {
+      this.internalMutationDepth = Math.max(0, this.internalMutationDepth - 1);
+    }
+  }
+
+  private onExternalSourceChange(): void {
+    if (!this.hasRead || !this.isCurrentSession(this.session) || this.internalMutationDepth > 0) return;
+    this.scheduleExternalSilentRefresh();
+  }
+
+  private scheduleExternalSilentRefresh(): void {
+    if (!this.hasRead || !this.isCurrentSession(this.session)) return;
+    this.cancelExternalRefreshTimer();
+    const session = this.session;
+    this.externalRefreshTimer = setTimeout((): void => {
+      this.externalRefreshTimer = undefined;
+      if (!this.hasRead || !this.isCurrentSession(session) || this.internalMutationDepth > 0) return;
+      if (this.inFlightOperations > 0) {
+        this.scheduleExternalSilentRefresh();
+        return;
+      }
+      if (this.owner.sourceManagementCatalogRevision() === this.lastReadRevision) return;
+      void this.enqueueOperation((): Promise<void> => this.loadList(session, false, true));
+    }, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS);
+  }
+
+  /** Enter Source Management: reuse an up-to-date snapshot, or refresh quietly when dirty. */
+  open(forceReload: boolean = false, explicitLoading: boolean = false): void {
     if (!this.isCurrentSession(this.session)) return;
+    const readFact = this.latestProjection.readFacts?.fact;
+    const decision = forceReload ? (this.hasRead ? 'silent-refresh' : 'initial-read') : decideSourceOpenRead({
+      hasRead: this.hasRead,
+      lastReadRevision: this.lastReadRevision,
+      currentRevision: this.owner.sourceManagementCatalogRevision(),
+      hasPendingImportReadback: this.pendingImportReadback !== undefined,
+      hasUnresolvedReceipt: this.latestProjection.receipt !== undefined &&
+        this.latestProjection.receipt.receipt.fact !== 'confirmedCurrent',
+      originalBlocked: this.originalBlocked(),
+      lastReadFailed: readFact === 'failed' || readFact === 'refreshFailed',
+      hasQueuedOperations: this.inFlightOperations > 0,
+    });
+    if (decision === 'reuse-snapshot') {
+      this.publishStatus('idle', '');
+      return;
+    }
+    this.cancelExternalRefreshTimer();
     this.session += 1;
     const session = this.session;
-    this.checkResults.clear();
-    this.publishStatus('loading', '正在读取书源…');
-    this.publishRead(session, 'loading');
-    this.operationChain = this.operationChain.then((): Promise<void> => this.loadList(session));
+    if (decision === 'initial-read') {
+      this.checkResults.clear();
+      this.publishStatus('loading', '正在读取书源…');
+      this.publishRead(session, 'loading', undefined, explicitLoading);
+      void this.enqueueOperation((): Promise<void> => this.loadList(session, true, false));
+      return;
+    }
+    void this.enqueueOperation((): Promise<void> => this.loadList(session, true, true));
   }
 
   owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
@@ -210,7 +292,7 @@ export class SourceOrchestrator {
     const session = this.session;
     const original = this.latestProjection.original;
     this.observeRecoveryControl('reconcile', generation);
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
+    void this.enqueueOperation(async (): Promise<void> => {
       if (!this.isCurrentSession(session)) return;
       if (original?.blocked && original.generation === generation) {
         await this.recoverProjectedOriginal(session, original, false);
@@ -222,12 +304,12 @@ export class SourceOrchestrator {
         const importIdentity = this.latestProjection.importIdentity;
         this.publishReceipt(session, this.latestProjection.action, this.latestProjection.sourceId,
           receipt.receipt.confirmation, 'reading', undefined, undefined, importIdentity);
-        await this.loadList(session, importIdentity === undefined);
+        await this.loadList(session, importIdentity === undefined, this.hasRead);
       } else if (read?.generation === generation && read.canRetry) {
-        this.publishRead(session, 'loading');
+        this.publishRead(session, 'loading', undefined, !this.hasRead);
         const started = this.latestProjection.readFacts?.generation;
         if (started !== undefined) this.observeReadRetry(session, 'started', generation, started);
-        await this.loadList(session, this.pendingImportReadback === undefined);
+        await this.loadList(session, this.pendingImportReadback === undefined, this.hasRead);
         if (started !== undefined) this.observeReadRetry(session, 'settled', generation, started);
       }
     });
@@ -249,7 +331,7 @@ export class SourceOrchestrator {
     if (!this.isCurrentSession(session) || original?.generation !== generation || original.operationId === undefined ||
       !original.blocked || !original.canRetryOriginal || original.busy) return;
     this.observeRecoveryControl('continue', generation);
-    this.operationChain = this.operationChain.then((): Promise<void> => this.recoverProjectedOriginal(session, original, true));
+    void this.enqueueOperation((): Promise<void> => this.recoverProjectedOriginal(session, original, true));
   }
 
   private observeRecoveryControl(control: 'reconcile' | 'continue', generation: number): void {
@@ -297,7 +379,7 @@ export class SourceOrchestrator {
       return;
     }
     await this.recoverOriginal(session, retry, expected.operationId);
-    await this.loadList(session, false);
+    await this.loadList(session, false, this.hasRead);
   }
 
   private async recoverOriginal(session: number, retry: boolean, expectedOperationId?: string): Promise<void> {
@@ -312,17 +394,17 @@ export class SourceOrchestrator {
     const previous = this.latestProjection;
     this.latestProjection = { action: previous.action, sourceId: previous.sourceId, receipt: previous.receipt,
       readFacts: previous.readFacts, confirmedParts: previous.confirmedParts, importIdentity: previous.importIdentity,
-      original: this.gateway.originalMutationSnapshot() };
+      original: this.gateway.originalMutationSnapshot(), explicitLoading: previous.explicitLoading };
     try {this.emitProjection(this.latestProjection);} catch (_) {}
   }
   private originalBlocked(): boolean { return this.gateway.originalMutationSnapshot()?.blocked===true; }
   retryLoad(): void {
     if (this.isCurrentSession(this.session)) {
-      this.open();
+      this.open(true, true);
     }
   }
 
-  private async loadList(session: number, recover: boolean = true): Promise<void> {
+  private async loadList(session: number, recover: boolean = true, silent: boolean = false): Promise<void> {
     // A toggle tapped just before leaving the page may still be awaiting Host
     // durability; Core rejects `source.list` while that persistence transaction
     // is pending. The same serial chain drains admitted toggles before this
@@ -332,6 +414,7 @@ export class SourceOrchestrator {
     if (recover) await this.recoverOriginal(session,false);
     if (!this.isCurrentSession(session)) return;
     const importIdentity = this.latestProjection.importIdentity;
+    const readRevision = this.owner.sourceManagementCatalogRevision();
     let sources: BookSource[];
     try {
       sources = await this.loadSourcesWithRetry(session);
@@ -348,7 +431,7 @@ export class SourceOrchestrator {
         this.publishReceipt(session, this.latestProjection.action,
           this.latestProjection.sourceId, receipt.receipt.confirmation, 'failed', message);
       } else {
-        this.publishStatus('error', `书源列表读取失败：${message}`);
+        this.publishStatus(silent && this.hasRead ? 'warning' : 'error', `书源列表读取失败：${message}`);
       }
       hilog.error(DOMAIN, 'Reader', 'Source management load failed: %{private}s', message);
       return;
@@ -356,6 +439,7 @@ export class SourceOrchestrator {
     if (!this.isCurrentSession(session) || this.latestProjection.importIdentity !== importIdentity) return;
     this.presentSources(sources);
     this.hasRead = true;
+    this.lastReadRevision = readRevision;
     this.publishRead(session, 'succeeded');
     if (!this.isCurrentSession(session) || this.latestProjection.importIdentity !== importIdentity) return;
     const pending = this.pendingImportReadback;
@@ -373,13 +457,15 @@ export class SourceOrchestrator {
         this.publishReceipt(session, 'import', '', 'confirmed', 'failed', '列表中未能核对全部已导入书源',
           pending.confirmedParts, pending.identity);
       }
-      return;
-    }
-    if (receipt !== undefined && importIdentity === undefined) {
+    } else if (receipt !== undefined && importIdentity === undefined) {
       this.publishReceipt(session, this.latestProjection.action,
         this.latestProjection.sourceId, receipt.receipt.confirmation, 'succeeded');
     } else if (receipt === undefined || receipt.receipt.fact === 'confirmedCurrent') {
       this.publishStatus('idle', '');
+    }
+    if (this.isCurrentSession(session) && this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision &&
+      this.internalMutationDepth === 0) {
+      this.scheduleExternalSilentRefresh();
     }
   }
 
@@ -408,8 +494,7 @@ export class SourceOrchestrator {
     if (tickets.length === 0) return;
     const seq = ++this.toggleSeq;
     const observation = ids.length === 1 ? this.observeToggleAdmission(tickets[0].id, enabled, seq) : undefined;
-    this.operationChain = this.operationChain
-      .then((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation))
+    void this.enqueueOperation((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation))
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
           this.publishStatus('error', `书源启停失败：${error.message}`);
@@ -426,9 +511,10 @@ export class SourceOrchestrator {
     const selected = this.selectedSourceIds(ids);
     if (selected.length === 0 || this.originalBlocked()) return;
     const session = this.session;
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
+    void this.enqueueOperation(async (): Promise<void> => {
       if (!this.isCurrentSession(session) || this.originalBlocked()) return;
-      const result = await this.gateway.deleteSources(selected).finally((): void => this.publishOriginal(session));
+      const result = await this.withInternalMutation(() => this.gateway.deleteSources(selected))
+        .finally((): void => this.publishOriginal(session));
       const pending = this.pendingImportReadback;
       if (pending !== undefined) {
         // A confirmed, idempotent delete leaves all selected IDs absent.
@@ -445,7 +531,7 @@ export class SourceOrchestrator {
         }
       }
       const readGeneration = this.latestProjection.readFacts?.generation;
-      await this.loadList(session, false);
+      await this.loadList(session, false, this.hasRead);
       if (!this.isCurrentSession(session)) return;
       if (this.pendingImportReadback !== undefined &&
         this.latestProjection.receipt?.receipt.fact === 'confirmedRefreshFailed') return;
@@ -467,7 +553,7 @@ export class SourceOrchestrator {
     this.exportInFlight = true;
     const session = this.session;
     const current = (): boolean => this.isCurrentSession(session);
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
+    void this.enqueueOperation(async (): Promise<void> => {
       if (!current() || AppStorage.get<boolean>('readerAppForeground') === false) return;
       const exported = await this.gateway.exportBookSources(undefined, current);
       if (!current() || AppStorage.get<boolean>('readerAppForeground') === false) return;
@@ -487,7 +573,7 @@ export class SourceOrchestrator {
     const session = this.session;
     const current = (): boolean => this.isCurrentSession(session);
     const selected = this.selectedSourceIds(params.sourceIds ?? []);
-    const run = this.operationChain.then(async (): Promise<SourceGroupCatalogData> => {
+    return this.enqueueOperation(async (): Promise<SourceGroupCatalogData> => {
       if (!current() || this.originalBlocked()) throw new Error('书源操作暂不可用');
       const input: SourceGroupMutateParams = { action: params.action, expectedRevision: params.expectedRevision,
         groupId: params.groupId, name: params.name, targetGroupId: params.targetGroupId };
@@ -501,29 +587,27 @@ export class SourceOrchestrator {
         input.sourceIds = selected;
       }
       try {
-        const result = await this.gateway.mutateSourceGroup(input, current);
+        const result = await this.withInternalMutation(() => this.gateway.mutateSourceGroup(input, current));
         if (params.action === 'create' && selected.length > 0) {
           try {
-            await this.gateway.mutateSourceGroup({ expectedRevision: result.revision, action: 'assign',
-              targetGroupId: result.groupId, sourceIds: selected }, current);
+            await this.withInternalMutation(() => this.gateway.mutateSourceGroup({ expectedRevision: result.revision, action: 'assign',
+              targetGroupId: result.groupId, sourceIds: selected }, current));
           } catch (_) {
             throw new SourceInitialMembershipUnconfirmed(result.groupId);
           }
         }
       } finally {
-        if (current()) await this.loadList(session, false);
+        if (current()) await this.loadList(session, false, this.hasRead);
       }
       return this.gateway.loadSourceGroupCatalog(current);
     });
-    this.operationChain = run.then((): void => {}, (): void => {});
-    return run;
   }
 
   acceptTransferredReports(reports: SourceV9ImportedReport[], confirmedSourceIds: string[],
     onImportAdmitted?: (importIdentity: number) => void): Promise<boolean> {
     const session = this.session;
     const ids = confirmedSourceIds.slice();
-    const readback = this.operationChain.then(async (): Promise<boolean> => {
+    return this.enqueueOperation(async (): Promise<boolean> => {
       if (ids.length === 0 && !this.isCurrentSession(session)) return false;
       for (const item of reports) {
         if (item.sourceVersion !== undefined && item.report.sourceId === item.sourceId &&
@@ -532,7 +616,7 @@ export class SourceOrchestrator {
         }
       }
       if (ids.length === 0) {
-        await this.loadList(session);
+        await this.loadList(session, true, this.hasRead);
         return false;
       }
       const sourceIds = Array.from(new Set(ids));
@@ -547,12 +631,10 @@ export class SourceOrchestrator {
         return false;
       }
       this.publishReceipt(session, 'import', '', 'confirmed', 'reading', undefined, pending.confirmedParts, pending.identity);
-      await this.loadList(session);
+      await this.loadList(session, true, this.hasRead);
       return this.isCurrentSession(session) && this.latestProjection.importIdentity === pending.identity &&
         this.latestProjection.receipt?.receipt.fact === 'confirmedCurrent';
     });
-    this.operationChain = readback.then((): void => {}, (): void => {});
-    return readback;
   }
 
   /** Uses the same exact-definition and Core receipt checks as a row diagnostic. */
@@ -571,8 +653,8 @@ export class SourceOrchestrator {
       const definition = await this.validateSourceCheck(capture);
       if (!current() || definition === undefined) return undefined;
       const observedAt = Date.now();
-      const outcome = await this.gateway.checkSource(id, current, options.keyword, options.mode,
-        options.levels, 180000, (stage: string): void => { if (current()) onStage(stage); });
+      const outcome = await this.withInternalMutation(() => this.gateway.checkSource(id, current, options.keyword, options.mode,
+        options.levels, 180000, (stage: string): void => { if (current()) onStage(stage); }));
       if (!current() || await this.validateSourceCheck(capture, definition) === undefined || !current()) return undefined;
       return this.applySourceCheckOutcome(outcome, capture, observedAt) ? outcome : undefined;
     }).finally((): void => {
@@ -612,8 +694,7 @@ export class SourceOrchestrator {
     if (capture === undefined) return;
     this.observeOfflineDetectAdmission(capture);
     this.setCheckProjection(id, 'checking', [], '检测中');
-    this.operationChain = this.operationChain
-      .then((): Promise<void> => this.applySourceCheck(capture))
+    void this.enqueueOperation((): Promise<void> => this.applySourceCheck(capture))
       .catch(async (error: Error): Promise<void> => {
         await this.publishSourceCheckFailure(capture, 'failed', error.message);
         hilog.error(DOMAIN, 'Reader',
@@ -680,8 +761,7 @@ export class SourceOrchestrator {
     const capture = this.captureSourceCheck(id);
     if (capture === undefined) return;
     this.setCheckProjection(id, 'checking', [], '等待登录 / 验证');
-    this.operationChain = this.operationChain
-      .then(async (): Promise<void> => {
+    void this.enqueueOperation(async (): Promise<void> => {
         const definition = await this.validateSourceCheck(capture);
         if (definition === undefined) return;
         this.observeRowLoginControl(source, loginUrl);
@@ -689,11 +769,11 @@ export class SourceOrchestrator {
           (): boolean => this.isCurrentSourceCheck(capture),
           (): Promise<boolean> => this.clearLoginReport(capture));
         if (await this.validateSourceCheck(capture, definition) === undefined) return;
-        const outcome = await this.gateway.checkSource(
+        const outcome = await this.withInternalMutation(() => this.gateway.checkSource(
           source.sourceId,
           (): boolean => this.isCurrentSourceCheck(capture),
           undefined, 'search', ['L1', 'L2'],
-        );
+        ));
         if (await this.validateSourceCheck(capture, definition) !== undefined) {
           this.applySourceCheckOutcome(outcome, capture, Date.now(), true);
         }
@@ -720,7 +800,7 @@ export class SourceOrchestrator {
     if (!current()) throw new Error('书源登录已结束');
     this.resetLoginProjection(capture.sourceId);
     this.presentSources(this.sources);
-    const cleared = await this.gateway.clearSourceCheckReports([capture.sourceId], current);
+    const cleared = await this.withInternalMutation(() => this.gateway.clearSourceCheckReports([capture.sourceId], current));
     return cleared.supported;
   }
 
@@ -765,8 +845,7 @@ export class SourceOrchestrator {
     this.importActive = true;
     const session = this.session;
     this.publishStatus('loading', onlineUrl === undefined ? '正在导入本地书源…' : '正在导入在线书源…');
-    this.operationChain = this.operationChain
-      .then(async (): Promise<void> => {
+    void this.enqueueOperation(async (): Promise<void> => {
         const completion = await this.applyBookSourceImport(session, onlineUrl);
         if (completion !== undefined && this.isCurrentSession(session)) {
           try { onComplete(completion); } catch (_) { /* A view cannot undo an accepted import. */ }
@@ -809,15 +888,16 @@ export class SourceOrchestrator {
       this.publishStatus('idle', '');
       return;
     }
+    const selected = selection;
     let importedCount = 0;
     const evidence = new ReaderWriteEvidence();
     this.gateway.observeWrites(evidence);
     let failureSummary: string | undefined = undefined;
     try {
-      const summary = await this.gateway.importBookSourceDocument(
-        selection.text,
+      const summary = await this.withInternalMutation(() => this.gateway.importBookSourceDocument(
+        selected.text,
         (): boolean => this.isCurrentSession(session),
-      );
+      ));
       importedCount = summary.importedCount;
       // Item failures never abort the document (non-abort admission); they are
       // logged individually and summarized so the user sees exact counts.
@@ -838,7 +918,7 @@ export class SourceOrchestrator {
       // Earlier items in a multi-source document may already be durable. A
       // best-effort authoritative reload reflects that truth without hiding
       // the original item-level Core failure.
-      await this.reloadAfterImportFailure(session, selection.fileName);
+      await this.reloadAfterImportFailure(session, selected.fileName);
       if (!this.isCurrentSession(session)) {
         return;
       }
@@ -849,6 +929,7 @@ export class SourceOrchestrator {
       this.isCurrentSession(session) ? 'reading' : 'failed',
       this.isCurrentSession(session) ? undefined : '列表尚未刷新', evidence.confirmedCount);
     if (!this.isCurrentSession(session)) return;
+    const readRevision = this.owner.sourceManagementCatalogRevision();
     let sources: BookSource[];
     try {
       sources = await this.gateway.loadSources(undefined, true, (): boolean => this.isCurrentSession(session));
@@ -858,7 +939,7 @@ export class SourceOrchestrator {
       }
       hilog.warn(DOMAIN, 'Reader',
         'Book-source import persisted but source.list refresh failed: file=%{private}s count=%{public}d err=%{private}s',
-        selection.fileName, importedCount, (error as Error).message);
+        selected.fileName, importedCount, (error as Error).message);
       const refreshWarning = `已导入 ${importedCount} 个书源，列表刷新失败：${(error as Error).message}`;
       this.publishReceipt(session, 'import', '', evidence.confirmation(), 'failed', (error as Error).message, evidence.confirmedCount);
       this.publishStatus('warning', refreshWarning);
@@ -869,14 +950,18 @@ export class SourceOrchestrator {
     }
     this.presentSources(sources);
     this.hasRead = true;
+    this.lastReadRevision = readRevision;
     this.publishReceipt(session, 'import', '', evidence.confirmation(), 'succeeded', undefined, evidence.confirmedCount);
     hilog.info(DOMAIN, 'Reader',
       'Book-source import completed: file=%{private}s count=%{public}d',
-      selection.fileName, importedCount);
+      selected.fileName, importedCount);
     if (failureSummary !== undefined) {
       this.publishStatus('warning', `已导入 ${importedCount} 个书源，${failureSummary}`);
     } else {
       this.publishStatus('success', `已导入 ${importedCount} 个书源`);
+    }
+    if (this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0) {
+      this.scheduleExternalSilentRefresh();
     }
     return { importedCount, failureSummary };
   }
@@ -930,6 +1015,7 @@ export class SourceOrchestrator {
     if (tickets.length > 1) this.presentToggledSources(changed, enabled);
     // Do not overwrite an unconfirmed original write with a later read.
     if (seq !== this.toggleSeq || blocked) return;
+    const readRevision = this.owner.sourceManagementCatalogRevision();
     let sources: BookSource[];
     try {
       sources = await this.gateway.loadSources(undefined, true, (): boolean => this.isCurrentSession(session));
@@ -944,9 +1030,13 @@ export class SourceOrchestrator {
     if (this.isCurrentSession(session) && seq === this.toggleSeq) {
       this.presentSources(sources);
       this.hasRead = true;
+      this.lastReadRevision = readRevision;
       this.publishToggleReceipt(session, confirmed.id, confirmed.confirmation, 'succeeded', observation, undefined, sources);
       if (cleanupWarning.length > 0) this.publishStatus('warning', cleanupWarning);
       else if (incomplete) this.publishStatus('warning', '部分书源未完成启停');
+      if (this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0) {
+        this.scheduleExternalSilentRefresh();
+      }
     }
   }
 
@@ -988,7 +1078,7 @@ export class SourceOrchestrator {
     let reportCleanupWarning = '';
     if (clearLoginReport && ReaderRuntimeOwner.isCurrent(this.owner)) {
       try {
-        const cleared = await this.gateway.clearSourceCheckReports([id], (): boolean => ReaderRuntimeOwner.isCurrent(this.owner));
+        const cleared = await this.withInternalMutation(() => this.gateway.clearSourceCheckReports([id], (): boolean => ReaderRuntimeOwner.isCurrent(this.owner)));
         if (!cleared.supported) reportCleanupWarning = '书源已停用，旧检测报告暂无法清除';
       } catch (error) {
         reportCleanupWarning = '书源已停用，未能确认旧检测报告已清除';
@@ -1031,12 +1121,14 @@ export class SourceOrchestrator {
     }
   }
 
-  private publishRead(session: number, phase: 'loading' | 'failed' | 'succeeded', message?: string): void {
+  private publishRead(session: number, phase: 'loading' | 'failed' | 'succeeded', message?: string,
+    explicitLoading?: boolean): void {
     if (!this.isCurrentSession(session)) return;
     this.latestProjection = { action: this.latestProjection.action, sourceId: this.latestProjection.sourceId,
       receipt: this.latestProjection.receipt, confirmedParts: this.latestProjection.confirmedParts,
       importIdentity: this.latestProjection.importIdentity,
       original: this.gateway.originalMutationSnapshot(),
+      explicitLoading: phase === 'loading' ? explicitLoading === true : false,
       readFacts: projectOperationFacts({ phase,
       value: this.hasRead ? this.sources : undefined, canRetry: phase === 'failed',
       generation: ++sourceProjectionGeneration, message }) };
@@ -1055,7 +1147,8 @@ export class SourceOrchestrator {
     const previous = this.latestProjection;
     const retainedParts = previous.importIdentity === importIdentity ? previous.confirmedParts : undefined;
     this.latestProjection = { action, sourceId, receipt, readFacts: previous.readFacts,
-      confirmedParts: confirmedParts ?? retainedParts, importIdentity, original };
+      confirmedParts: confirmedParts ?? retainedParts, importIdentity, original,
+      explicitLoading: previous.explicitLoading };
     if (this.isCurrentSession(session)) {
       try { this.emitProjection(this.latestProjection); } catch (_) {}
     }
@@ -1136,10 +1229,10 @@ export class SourceOrchestrator {
   private async applySourceCheck(capture: SourceCheckCapture): Promise<void> {
     const definition = await this.validateSourceCheck(capture);
     if (definition === undefined) return;
-    const outcome = await this.gateway.checkSource(
+    const outcome = await this.withInternalMutation(() => this.gateway.checkSource(
       capture.sourceId,
       (): boolean => this.isCurrentSourceCheck(capture),
-    );
+    ));
     if (await this.validateSourceCheck(capture, definition) === undefined) return;
     this.applySourceCheckOutcome(outcome, capture);
     hilog.info(DOMAIN, 'Reader',
@@ -1197,7 +1290,7 @@ export class SourceOrchestrator {
 
   private async updateSourceWithRetry(id: string, enabled: boolean, current: () => boolean): Promise<void> {
     try {
-      await this.gateway.updateSource(id, { enabled }, current);
+      await this.withInternalMutation(() => this.gateway.updateSource(id, { enabled }, current));
       return;
     } catch (error) {
       const err = error as Error;
@@ -1209,7 +1302,7 @@ export class SourceOrchestrator {
       // above and never retried.
       await this.waitForCoreIdle(5000, current);
       if (!current()) throw new Error('书源启停意图已退役');
-      await this.gateway.updateSource(id, { enabled }, current);
+      await this.withInternalMutation(() => this.gateway.updateSource(id, { enabled }, current));
     }
   }
 

@@ -44,7 +44,7 @@ export struct SharedDownloadBookCover {
         NoCoverCover({ coverWidth: this.coverWidth, coverHeight: this.coverHeight, glyph: this.bookTitle, kindLabel: this.kindLabel });
       } else {
         ForEach([this.requestIdentity()], (identity: string): void => {
-          Image(this.coverUrl.trim()).width(this.coverWidth).height(this.coverHeight).objectFit(ImageFit.Contain)
+          Image(this.coverUrl.trim()).width(this.coverWidth).height(this.coverHeight).objectFit(ImageFit.Cover)
             .autoResize(true).sourceSize({ width: this.coverWidth, height: this.coverHeight })
             .onError((): void => this.rejectImage(identity));
         }, (identity: string): string => identity);

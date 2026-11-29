@@ -2,7 +2,7 @@ import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapability
 import type { AnimatorResult } from '@ohos.animator';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
@@ -19,6 +19,8 @@ import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
 import { readerDetailSceneOpacity, readerRouteMotionPose } from '../../../app/navigation/ReaderRouteMotionModel';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData,
   SourceGroupMutateParams, SourceGroupRecord } from '../application/SourceGateway';
@@ -45,11 +47,13 @@ interface SourceJourneyPaneMotion {
   readonly reduced: boolean;
 }
 
+let sourceJourneySurfaceChromeSeq: number = 0;
+
 @Component
 export struct SourceJourneySurface {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop reduceMotion: boolean = false;
@@ -76,8 +80,8 @@ export struct SourceJourneySurface {
   @State private projectedRows: BookSource[] = [];
   @State private detailGroupId: string | undefined = undefined;
   @State @Watch('publishBackPreviewOwnership') private moveSourceIds: string[] = [];
-  @State private moveCatalogLoading: boolean = false;
-  @State private moveCatalogError: boolean = false;
+  @State @Watch('syncOverlayChrome') private moveCatalogLoading: boolean = false;
+  @State @Watch('syncOverlayChrome') private moveCatalogError: boolean = false;
   @State @Watch('publishBackPreviewOwnership') private deleteSourceIds: string[] = [];
   @State private listDialogGeneration: number = 0;
   @State private paneRect: ReaderRectVp | undefined = undefined;
@@ -98,6 +102,7 @@ export struct SourceJourneySurface {
   private checkBack: (() => boolean) | undefined = undefined;
   private unsubscribe: (() => void) | undefined;
   private mounted: boolean = false;
+  private readonly chromeClaimToken: string = `source-journey-surface:${++sourceJourneySurfaceChromeSeq}`;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -119,6 +124,7 @@ export struct SourceJourneySurface {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
     this.stopPaneAnimation();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
@@ -128,8 +134,18 @@ export struct SourceJourneySurface {
     }
   }
 
+  private syncOverlayChrome(): void {
+    if (this.mounted && !this.showingTools && this.listDialogVisible()) {
+      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.warmModal', this.scheme)));
+    } else {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    }
+  }
+
   private publishBackPreviewOwnership(): void {
     if (!this.mounted || this.showingTools) return;
+    this.syncOverlayChrome();
     this.onBackPreviewBlocked(sourceV9BlocksOuterBackPreview(this.pane,
       this.listOwnsBackPreview || this.checkSourceIds.length > 0 || this.moveSourceIds.length > 0 || this.deleteSourceIds.length > 0));
   }
@@ -421,7 +437,8 @@ export struct SourceJourneySurface {
             Stack().width('100%').height('100%')
               .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
                 readerAppColor('app.scrim.warmModal', this.scheme)))
-              .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+              .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+                [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
               .accessibilityLevel('no').onClick((): void => this.chooseListDialog(generation, 'cancel'));
             ReaderDialogViewport({ host: this.paneRect,
               content: (width: number): void => { this.listDialogCard(width, generation); },

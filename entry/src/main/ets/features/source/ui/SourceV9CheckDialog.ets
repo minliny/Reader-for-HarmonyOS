@@ -1,11 +1,13 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -43,12 +45,13 @@ const STAGES: SourceV9CheckChoice[] = [
   { value: 'L4', title: '目录' }, { value: 'L5', title: '正文' },
 ];
 const QUICK_WORDS: string[] = ['我的', '斗破', '海贼'];
+let sourceV9CheckDialogChromeSeq: number = 0;
 
 @Component
 export struct SourceV9CheckDialog {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
   @Prop sources: BookSource[] = [];
@@ -75,17 +78,26 @@ export struct SourceV9CheckDialog {
   private batchReturn: SourceV9BatchReturn | undefined = undefined;
   private generation: number = 0;
   private mounted: boolean = false;
+  private readonly chromeClaimToken: string = `source-v9-check-dialog:${++sourceV9CheckDialogChromeSeq}`;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.restoreOptions(this.singleSource());
+    this.syncOverlayChrome();
     this.onTemporaryBackBridge((): boolean => this.consumeBack());
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.generation += 1;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
     this.onTemporaryBackBridge(undefined);
+  }
+
+  private syncOverlayChrome(): void {
+    if (!this.mounted) return;
+    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+      readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)));
   }
 
   private singleSource(): BookSource | undefined {
@@ -193,7 +205,8 @@ export struct SourceV9CheckDialog {
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
           readerAppColor('app.scrim.modal', this.scheme)))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .accessibilityLevel('no').onClick((): void => this.close());
       ReaderDialogViewport({ host: this.modalHost,
         content: (width: number, height: number): void => { this.checkCard(width, height); },

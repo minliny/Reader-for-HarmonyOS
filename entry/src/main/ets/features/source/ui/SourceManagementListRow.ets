@@ -1016,7 +1016,7 @@ export function SourceManagementList($$: SourceManagementListOwnerSlot, surfaces
         SourceManagementCategoryFilter({ owner: surfaces.filters });
       }.id('reader-source-filter-block').width('100%').padding({ bottom: TOK_SPACE_CONTROL_INLINE });
     }
-    if (!$$.owner.paint().hasReadableSources && !$$.owner.hasPendingReadRecovery()) {
+    if (!$$.owner.paint().hasReadableSources && !$$.owner.hasPendingReadRecovery() && surfaces.recovery.shouldShowEmptyReadState()) {
       ListItem() {
         SourceManagementReadState({ owner: surfaces.recovery });
       }.id('reader-source-empty-state');
@@ -1327,9 +1327,10 @@ function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource
   Button({ type: ButtonType.Capsule, stateEffect: false }) {
     Column({ space: 2 }) {
       Image(icon).width(16).height(16).fillColor($$.owner.batchActionInk(action)).accessibilityLevel('no');
-      Text(label).fontSize(10).maxLines(1).textAlign(TextAlign.Center)
-        .minFontSize(10).maxFontSize(11).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor($$.owner.batchActionInk(action));
+      Text(label).fontSize(10).lineHeight('14fp').maxLines(1).textAlign(TextAlign.Center)
+        .minFontScale(1).maxFontScale(1.4).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor($$.owner.batchActionInk(action))
+        .accessibilityLevel('no');
     }
   }.layoutWeight(1).height('100%').padding(2)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 24, 24, $$.owner.host.view.inputEnabled() && $$.owner.paint().batchSourceIds.length > 0))
@@ -1345,8 +1346,9 @@ function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource
 export function SourceManagementBatchHeaderAction($$: SourceManagementListOwnerSlot, label: string, run: () => void) {
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
-      .maxLines(1).minFontSize(10).maxFontSize(13)
-      .fontColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()));
+      .lineHeight('18fp').maxLines(1).minFontScale(1).maxFontScale(1.6)
+      .fontColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()))
+      .accessibilityLevel('no');
   }.width('100%').height(44).padding(0)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 22))
     .onClick(run);
