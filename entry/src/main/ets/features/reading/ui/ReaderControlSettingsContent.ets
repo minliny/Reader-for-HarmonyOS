@@ -7,6 +7,8 @@ import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_SETTINGS_SEGM
 } from '../../../ui/foundation/ReaderTypography';
 
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { PathShape, RectShape } from '@ohos.arkui.shape';
 import { sampleReaderControlMotionPresentation, ReaderControlMotionClipCache, readerControlMotionSourceFullyVisible,
   type ReaderControlMotionPresentation, type ReaderControlMotionClipRect } from './ReaderControlMotionPresentation';
@@ -24,6 +26,7 @@ import {
   type ReaderNavigationPreferences,
 } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderControlSettingsOptionModifier } from './ReaderControlSettingsOptionModifier';
@@ -54,6 +57,9 @@ export struct ReaderControlSettingsContent {
     return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
   }
 
+  @Prop moreSheetMode: boolean = false;
+  @Prop fontScale: number = 1;
+  onOpenMore: () => void = (): void => {};
   @Prop fixedIsland: boolean = false;
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
@@ -352,7 +358,9 @@ export struct ReaderControlSettingsContent {
   }
 
   build() {
-    if (this.fixedIsland && (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined)) {
+    if (this.moreSheetMode) {
+      this.moreSheetContent();
+    } else if (this.fixedIsland && (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined)) {
       this.islandContent();
     } else if (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined) {
     Scroll(this.scroller) {
@@ -389,39 +397,201 @@ export struct ReaderControlSettingsContent {
     }.width(this.availableWidth).height(this.scrollContentHeight());
   }
 
+  private shouldScrollSettingsIsland(): boolean {
+    return this.availableHeight < 200 || this.fontScale >= 1.3;
+  }
+
+  private flipIconAsset(option: string): string {
+    const night = this.appThemeScheme === 'night';
+    const base = option === 'slide' ? 'reader_flip_slide' :
+      option === 'simulation' ? 'reader_flip_curl' :
+      option === 'scroll' ? 'reader_flip_scroll' :
+      option === 'none' ? 'reader_flip_none' : 'reader_flip_cover';
+    return night ? `${base}_theme_night` : base;
+  }
+
+  private settingsSummaryText(): string {
+    return `${this.optionLabel('direction', this.snapshot.screenDirection)} · 熄屏 ${this.optionLabel('timeout', this.snapshot.screenTimeout)}`;
+  }
+
+  @Builder
+  private compactIslandRows() {
+    Column({ space: 6 }) {
+      // Row 1: 5-column flip-mode icon cards
+      Row({ space: 6 }) {
+        ForEach(SETTINGS_PAGE_OPTIONS, (option: string) => {
+          Button({ type: ButtonType.Normal, stateEffect: true }) {
+            Column({ space: 4 }) {
+              Image($r(`app.media.${this.flipIconAsset(option)}`))
+                .width(22)
+                .height(18)
+                .attributeModifier(readerSvgTint(readerAppColor(
+                  this.isSegmentActive('pageTurn', option) ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
+                  this.appThemeScheme,
+                )))
+                .accessibilityLevel('no');
+              Text(this.optionLabel('pageTurn', option))
+                .fontSize(11)
+                .fontWeight(this.isSegmentActive('pageTurn', option) ? FontWeight.Medium : FontWeight.Regular)
+                .fontColor(readerAppColor(
+                  this.isSegmentActive('pageTurn', option) ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
+                  this.appThemeScheme,
+                ))
+                .lineHeight('14fp')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis });
+            }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+              .accessibilityLevel('no-hide-descendants');
+          }
+          .id(`reader-control-settings-pageTurn-${option}`)
+          .layoutWeight(1)
+          .height(52)
+          .padding({ left: 2, right: 2, top: 6, bottom: 6 })
+          .borderRadius(12)
+          .backgroundColor(this.isSegmentActive('pageTurn', option) ?
+            readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) :
+            this.isFrostedInner() ?
+              readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+              readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+          .border({
+            width: TOK_BORDER_W,
+            color: readerAppColor(
+              this.isSegmentActive('pageTurn', option) ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE',
+              this.appThemeScheme,
+            ),
+          })
+          .opacity(this.isSegmentAvailable('pageTurn', option) ? 1 : 0.42)
+          .enabled(this.currentInputEnabled() && this.isSegmentAvailable('pageTurn', option))
+          .accessibilitySelected(this.isSegmentActive('pageTurn', option))
+          .accessibilityText(this.segmentAccessibilityText('pageTurn', option))
+          .onClick((): void => this.handleSegment('pageTurn', option));
+        }, (option: string): string => option);
+      }.width('100%');
+
+      // Row 2: Compact 2-row warm ceramic toggle box
+      Column() {
+        this.islandToggle('隐藏底部导航栏', 'hideNavigationBar');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('音量键翻页', 'volumeKeysTurnPage');
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 4, bottom: 4 })
+      .borderRadius(14)
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+        readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+
+      // Row 3: 42vp summary + More pill row
+      Row({ space: 8 }) {
+        Text(this.settingsSummaryText())
+          .layoutWeight(1)
+          .fontSize(12)
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+          .lineHeight('16fp')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+        Button({ type: ButtonType.Normal, stateEffect: true }) {
+          Row({ space: 2 }) {
+            Text('更多设置')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+              .lineHeight('16fp');
+            Text('›')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+              .lineHeight('16fp');
+          }
+        }
+        .id('reader-control-settings-more')
+        .height(30)
+        .padding({ left: 10, right: 8 })
+        .borderRadius(15)
+        .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .enabled(this.currentInputEnabled())
+        .accessibilityText('更多阅读设置')
+        .onClick((): void => { if (this.currentInputEnabled()) this.onOpenMore(); });
+      }
+      .width('100%')
+      .height(42)
+      .padding({ left: 12, right: 8 })
+      .borderRadius(14)
+      .backgroundColor(this.isFrostedInner() ?
+        readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+        readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+      .alignItems(VerticalAlign.Center);
+    }.width('100%');
+  }
+
   @Builder
   private islandContent() {
-    Scroll() {
-      Column({ space: 7 }) {
-        Column({ space: 5 }) {
-          this.islandHeading('屏幕样式');
-          this.islandOptions('direction');
-          this.islandOptions('pageTurn');
-          this.islandOptions('timeout');
-          if (this.widePageLayoutAvailable) {
-            this.widePageLayoutRow();
-          }
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 5 }) {
-          this.islandHeading('状态栏与显示');
-          this.islandToggle('隐藏状态栏', 'hideStatusBar');
-          this.islandToggle('隐藏底部导航栏', 'hideNavigationBar');
-          this.islandToggle('拓展到刘海（灵动岛）', 'extendIntoCutout');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 5 }) {
-          this.islandHeading('正文排版');
-          this.islandToggle('文字两端对齐', 'justifyText');
-          this.islandToggle('底部对齐', 'alignPageBottom');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 5 }) {
-          this.islandHeading('阅读操作');
-          this.islandToggle('音量键翻页', 'volumeKeysTurnPage');
-          this.islandToggle('息屏终止朗读', 'stopTtsOnScreenOff');
-          this.islandToggle('长按选择文本', 'longPressSelectText');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-      }.width('100%').padding({ bottom: 10 });
-    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
-      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true).enabled(this.currentInputEnabled());
+    Column() {
+      if (this.shouldScrollSettingsIsland()) {
+        Scroll() {
+          this.compactIslandRows();
+        }.width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.None);
+      } else {
+        Column() {
+          this.compactIslandRows();
+        }.width('100%').height('100%').justifyContent(FlexAlign.Start);
+      }
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).enabled(this.currentInputEnabled());
+  }
+
+  @Builder
+  private moreSheetContent() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        this.islandHeading('屏幕与翻页');
+        this.islandOptions('direction');
+        this.islandOptions('timeout');
+        this.islandOptions('pageTurn');
+        if (this.widePageLayoutAvailable) {
+          this.widePageLayoutRow();
+        }
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+
+      Column({ space: 6 }) {
+        this.islandHeading('状态栏与显示');
+        this.islandToggle('隐藏状态栏', 'hideStatusBar');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('隐藏底部导航栏', 'hideNavigationBar');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('拓展到刘海（灵动岛）', 'extendIntoCutout');
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+
+      Column({ space: 6 }) {
+        this.islandHeading('正文排版与阅读操作');
+        this.islandToggle('文字两端对齐', 'justifyText');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('底部对齐', 'alignPageBottom');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('音量键翻页', 'volumeKeysTurnPage');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('息屏终止朗读', 'stopTtsOnScreenOff');
+        Divider().color(readerAppColor('TOK_LINE', this.appThemeScheme)).strokeWidth(TOK_BORDER_W);
+        this.islandToggle('长按选择文本', 'longPressSelectText');
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+    }.width('100%');
   }
 
   private moduleRootId(): string {

@@ -142,11 +142,11 @@ export struct ReaderControlModuleNavigation {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 3 }) {
         Image($r(`app.media.${this.moduleIcon(icon, module)}`))
-          .width(22)
-          .height(22)
+          .width(20)
+          .height(20)
           .attributeModifier(readerSvgTint(this.isActiveModule(module) ?
             readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
-            readerAppColor('TOK_READ_MUTED', this.appScheme)))
+            readerAppColor('TOK_READ_INK', this.appScheme)))
           .accessibilityLevel('no');
 
         Text(label)
@@ -164,7 +164,7 @@ export struct ReaderControlModuleNavigation {
           .halfLeading(true)
           .fontColor(this.isActiveModule(module) ?
             readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
-            readerAppColor('TOK_READ_MUTED', this.appScheme))
+            readerAppColor('TOK_READ_INK', this.appScheme))
           .textAlign(TextAlign.Center)
           .maxLines(!this.hasMeasuredProfile ? 1 : undefined)
           .textOverflow({ overflow: TextOverflow.Ellipsis })

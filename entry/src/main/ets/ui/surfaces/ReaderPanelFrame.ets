@@ -88,8 +88,9 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         const paint = readerIslandCardPaint(this.scheme, emphasis);
         instance.backgroundColor(this.frostedInner ?
           readerFrostedInnerSurfaceColor(emphasis ? 'emphasis' : 'elevated', this.scheme) : paint.surface)
-          .border({ width: TOK_BORDER_W, color: paint.border })
-          .borderRadius(12);
+          .border({ width: TOK_BORDER_W,
+            color: this.frostedInner ? readerAppColor('TOK_READ_STRIP_LINE', this.scheme) : paint.border })
+          .borderRadius(14);
         return;
       }
       case 'reader-soft-control':

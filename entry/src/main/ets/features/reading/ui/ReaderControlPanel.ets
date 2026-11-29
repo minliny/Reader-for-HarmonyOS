@@ -17,6 +17,7 @@ import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } fro
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { type ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
 import hilog from '@ohos.hilog';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
@@ -192,6 +193,63 @@ export struct ReaderControlPanel {
   private readonly ttsScene = this.createIslandModuleScene('tts');
   private readonly appearanceScene = this.createIslandModuleScene('appearance');
   private readonly settingsScene = this.createIslandModuleScene('settings');
+  private readonly moreAutoPageScene = this.createMoreSheetModuleScene('autoPage');
+  private readonly moreTtsScene = this.createMoreSheetModuleScene('tts');
+  private readonly moreAppearanceScene = this.createMoreSheetModuleScene('appearance');
+  private readonly moreSettingsScene = this.createMoreSheetModuleScene('settings');
+
+  private createMoreSheetSceneFor(module: string): ReaderControlPanelModuleScene {
+    if (module === 'autoPage') return this.moreAutoPageScene;
+    if (module === 'tts') return this.moreTtsScene;
+    if (module === 'appearance') return this.moreAppearanceScene;
+    return this.moreSettingsScene;
+  }
+
+  private createMoreSheetModuleScene(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): ReaderControlPanelModuleScene {
+    return new ReaderControlPanelModuleScene(
+      (): ReaderControlPanelFacts => this.currentFacts(),
+      (): ReaderControlIntentHandler => this.onIntent,
+      {
+        location: (): ReaderControlLocation => ({ level: 'secondary', module, directoryTab: 'directory', form: 'full' }),
+        frame: (): ReaderControlMotionFrame => this.motion.baseLayoutFrame(),
+        expanded: (): boolean => this.minimumHost.baseLayout().isExpanded(),
+        width: (): number => this.moreSheetSurfaceWidth(),
+        height: (): number => this.moreSheetMaxHeight(),
+        progress: (): number => 1,
+        endpointHeight: (_full: boolean): number => this.moreSheetMaxHeight(),
+      },
+      {
+        identity: (): string => this.minimumHost.basePreparedMinimumFor(module)?.identity ?? this.minimumHost.baseMinimumIdentity(),
+        key: (): string => this.minimumHost.basePreparedMinimumFor(module)?.key ?? this.minimumHost.baseMinimumKey(),
+        prepared: (): ReaderControlPreparedModuleProfile | undefined => this.minimumHost.basePreparedMinimumFor(module),
+        bind: (_boundModule: ReaderControlContentModule, _identity: string, _measurer: ReaderControlModuleMeasurer | undefined,
+          _profileReader?: ReaderControlPlaybackProfileReader): void => {},
+        factsChanged: (_identity: string, _facts: ReaderControlModuleFacts): void => {},
+      },
+      {
+        active: (target: string): boolean => !this.motion.directSheetVisible() && !this.currentFacts().geometry.obscured &&
+          this.moreSheetVisible && this.moreSheetModule === module && target === module,
+        editorCurrent: (target: 'search' | 'directory' | 'tts'): boolean => !this.motion.directSheetVisible() &&
+          target === 'tts' && this.moreSheetVisible && this.moreSheetModule === 'tts',
+        temporaryLayer: (_target: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
+          (_active: boolean): void => {},
+        editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
+        listSessionKey: (): string => this.listSessionKey(),
+        canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
+        requestHome: (): void => this.dismissModuleMoreSheet(),
+        directoryTab: (tab: string): void => this.motion.requestDirectoryTab(tab),
+        expandReplace: (): void => this.motion.expandReplace(),
+        fontReorder: (active: boolean): void => this.motion.setAppearanceFontReorderActivity(active),
+        mounted: (): boolean => this.motion.mounted(),
+        visualEpoch: (): number => this.motion.visualState().epoch,
+        openMore: (): void => {},
+      },
+      {
+        visible: (): void => {},
+        measured: (): void => {},
+      },
+    );
+  }
 
   private createIslandModuleScene(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): ReaderControlPanelModuleScene {
     return new ReaderControlPanelModuleScene(
@@ -235,6 +293,7 @@ export struct ReaderControlPanel {
         fontReorder: (active: boolean): void => this.motion.setAppearanceFontReorderActivity(active),
         mounted: (): boolean => this.motion.mounted(),
         visualEpoch: (): number => this.motion.visualState().epoch,
+        openMore: (target: 'autoPage' | 'tts' | 'appearance' | 'settings'): void => { this.openModuleMoreSheet(target); },
       },
       {
         visible: (kind: ReaderSessionMorphSourceKind): void => this.motion.onLaunchSourceVisible(kind),
@@ -443,6 +502,11 @@ export struct ReaderControlPanel {
     if (previous.document.source.id !== next.document.source.id ||
       previous.document.bookTitle !== next.document.bookTitle) {
       this.resetMountedIslandSlots();
+      this.dismissModuleMoreSheet();
+    } else if (previous.geometry.openRevision !== next.geometry.openRevision ||
+      previous.geometry.temporary.dismissRevision !== next.geometry.temporary.dismissRevision ||
+      previous.geometry.temporary.retireRevision !== next.geometry.temporary.retireRevision) {
+      this.dismissModuleMoreSheet();
     }
     this.factDelivery.deliver(previous, next, (event: ReaderControlFactWatch): void => {
       switch (event) {
@@ -491,6 +555,13 @@ export struct ReaderControlPanel {
   @State private mountedTts: boolean = false;
   @State private mountedAppearance: boolean = false;
   @State private mountedSettings: boolean = false;
+  @State private moreSheetModule: 'autoPage' | 'tts' | 'appearance' | 'settings' | '' = '';
+  @State private moreSheetVisible: boolean = false;
+  @State private moreSheetPresentationId: string = '';
+  private moreSheetGeneration: number = 0;
+  private moreSheetLayerActive: boolean = false;
+  private grabberTouchStartY: number = 0;
+  private grabberTriggered: boolean = false;
 
   private isIslandModule(module: string): boolean {
     return module === 'autoPage' || module === 'tts' || module === 'appearance' || module === 'settings';
@@ -531,10 +602,128 @@ export struct ReaderControlPanel {
 
   aboutToDisappear(): void {
     this.resetMountedIslandSlots();
+    this.moreSheetVisible = false;
+    this.moreSheetPresentationId = '';
+    this.moreSheetModule = '';
+    if (this.moreSheetLayerActive) {
+      this.moreSheetLayerActive = false;
+      this.onIntent({ kind: 'temporaryLayerChange', active: false, layer: 'moreMenu' });
+    }
     this.motion.unmount();
   }
 
-  private onControlSessionChanged(): void { this.motion.onControlSessionChanged(); }
+  private moreSheetSurfaceWidth(): number {
+    const viewportWidth = this.minimumHost.currentLayout().viewportWidth;
+    const specMax = resolveSheetSpec('download-sheet').maxWidth;
+    if (this.minimumHost.baseLayout().isExpanded()) {
+      return Math.min(420, specMax, Math.max(280, viewportWidth - 32));
+    }
+    return Math.min(specMax, viewportWidth);
+  }
+
+  private moreSheetMaxHeight(): number {
+    const viewportHeight = this.minimumHost.currentLayout().viewportHeight;
+    const ratio = this.minimumHost.baseLayout().isExpanded() ? 0.86 : 0.78;
+    return Math.max(320, Math.round(viewportHeight * ratio));
+  }
+
+  private moreSheetModuleName(presentationId: string): 'autoPage' | 'tts' | 'appearance' | 'settings' {
+    const module = presentationId.split(':')[0];
+    if (module === 'autoPage' || module === 'tts' || module === 'appearance') return module;
+    return 'settings';
+  }
+
+  private moduleMoreSheetTitle(module: string): string {
+    if (module === 'autoPage') return '更多翻页选项';
+    if (module === 'tts') return '听书详细设置';
+    if (module === 'appearance') return '阅读外观设置';
+    return '更多阅读设置';
+  }
+
+  private openModuleMoreSheet(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): void {
+    if (!this.motion.mounted() || this.motion.directSheetVisible() || !this.motionPaint.controlPresented) return;
+    if (this.moreSheetVisible && this.moreSheetModule === module) return;
+    const generation = ++this.moreSheetGeneration;
+    this.moreSheetModule = module;
+    this.moreSheetPresentationId = `${module}:${generation}`;
+    this.moreSheetVisible = true;
+    if (!this.moreSheetLayerActive) {
+      this.moreSheetLayerActive = true;
+      this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'moreMenu' });
+    }
+  }
+
+  private dismissModuleMoreSheet(): void {
+    if (!this.moreSheetVisible && this.moreSheetPresentationId.length === 0) return;
+    this.moreSheetVisible = false;
+  }
+
+  private requestCloseMoreModuleSheet(presentationId: string): void {
+    if (presentationId.length === 0 || presentationId !== this.moreSheetPresentationId) return;
+    this.moreSheetVisible = false;
+  }
+
+  private finishMoreModuleSheet(presentationId: string): void {
+    if (presentationId.length === 0 || presentationId !== this.moreSheetPresentationId) return;
+    this.moreSheetVisible = false;
+    this.moreSheetPresentationId = '';
+    this.moreSheetModule = '';
+    if (this.moreSheetLayerActive) {
+      this.moreSheetLayerActive = false;
+      this.onIntent({ kind: 'temporaryLayerChange', active: false, layer: 'moreMenu' });
+    }
+  }
+
+  @Builder
+  private moduleMoreSheetHeader(presentationId: string) {
+    Row() {
+      Text(this.moduleMoreSheetTitle(this.moreSheetModuleName(presentationId)))
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+        .lineHeight('24fp')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
+      Button({ type: ButtonType.Circle, stateEffect: true }) {
+        Image(readerPaperActionIcon('close', this.appScheme))
+          .width(16)
+          .height(16);
+      }
+      .width(32)
+      .height(32)
+      .backgroundColor(readerAppColor('TOK_READ_PILL', this.appScheme))
+      .accessibilityText('关闭')
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .onClick((): void => { this.requestCloseMoreModuleSheet(presentationId); });
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+    .alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
+  private moduleMoreSheetContent(presentationId: string) {
+    Column() {
+      ReaderControlPanelSingleModule({
+        scene: this.createMoreSheetSceneFor(this.moreSheetModuleName(presentationId)),
+        launch: this.panelFrame.launch,
+        module: this.moreSheetModuleName(presentationId),
+        moreSheetMode: true,
+      });
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, bottom: 20 });
+  }
+
+  private onControlSessionChanged(): void {
+    this.motion.onControlSessionChanged();
+    if (this.moreSheetModule.length > 0 &&
+      (this.controlSession.location.level !== 'secondary' ||
+        this.controlSession.location.module !== this.moreSheetModule)) {
+      this.dismissModuleMoreSheet();
+    }
+  }
 
   @Builder
   private accessibleControlActions() {
@@ -734,6 +923,38 @@ export struct ReaderControlPanel {
               y: this.motion.baseLayoutFrame().shell.y + 11 })
             .id('reader-control-island-grabber')
             .zIndex(3).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+          if (this.motion.baseContentLocation().level === 'secondary' &&
+            this.isIslandModule(this.motion.baseContentLocation().module) && !this.motion.directSheetVisible()) {
+            Row()
+              .width(72)
+              .height(26)
+              .position({ x: (this.minimumHost.baseLayout().fullPanelWidth - 72) / 2,
+                y: this.motion.baseLayoutFrame().shell.y })
+              .id('reader-control-island-grabber-hit')
+              .zIndex(4)
+              .accessibilityRole(AccessibilityRoleType.BUTTON)
+              .accessibilityText(`${this.moduleMoreSheetTitle(this.motion.baseContentLocation().module)}，点击打开更多选项`)
+              .onClick((): void => {
+                const mod = this.motion.baseContentLocation().module;
+                if (mod === 'autoPage' || mod === 'tts' || mod === 'appearance' || mod === 'settings') {
+                  this.openModuleMoreSheet(mod);
+                }
+              })
+              .onTouch((event: TouchEvent): void => {
+                if (event.touches.length === 0) return;
+                const y = event.touches[0].y;
+                if (event.type === TouchType.Down) {
+                  this.grabberTouchStartY = y;
+                  this.grabberTriggered = false;
+                } else if (event.type === TouchType.Move && !this.grabberTriggered && this.grabberTouchStartY - y >= 16) {
+                  this.grabberTriggered = true;
+                  const mod = this.motion.baseContentLocation().module;
+                  if (mod === 'autoPage' || mod === 'tts' || mod === 'appearance' || mod === 'settings') {
+                    this.openModuleMoreSheet(mod);
+                  }
+                }
+              });
+          }
         } else {
         ReaderControlHeaderGrabCap({ scene: this.headerScene });
 
@@ -876,6 +1097,26 @@ export struct ReaderControlPanel {
             content: (): void => { this.controlMoreMenu(id); },
             onRequestClose: (): void => { this.topBarOwner.requestCloseMoreSheet(id); },
             onClosed: (): void => { this.topBarOwner.finishMoreSheet(id); },
+          });
+        }, (id: string): string => id);
+      }
+      if (this.moreSheetPresentationId.length > 0) {
+        ForEach([this.moreSheetPresentationId], (id: string): void => {
+          ReaderBottomSheet({
+            visible: this.moreSheetVisible,
+            specId: 'download-sheet',
+            surfaceWidth: this.moreSheetSurfaceWidth(),
+            maxSurfaceHeight: this.moreSheetMaxHeight(),
+            scheme: this.appScheme === 'night' ? 'night' : 'day',
+            reduceMotion: this.currentFacts().geometry.reduceMotion,
+            nativeId: `reader-control-more-sheet-${this.moreSheetModuleName(id)}`,
+            drainPendingClose: true,
+            hasHeader: true,
+            scrollable: true,
+            header: (): void => { this.moduleMoreSheetHeader(id); },
+            content: (): void => { this.moduleMoreSheetContent(id); },
+            onRequestClose: (): void => { this.requestCloseMoreModuleSheet(id); },
+            onClosed: (): void => { this.finishMoreModuleSheet(id); },
           });
         }, (id: string): string => id);
       }

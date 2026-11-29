@@ -11,6 +11,9 @@ import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderIslandAction, ReaderIslandControlFrame, ReaderIslandSwitchRow, readerIslandTransportLayout }
   from './ReaderIslandControlStyle';
+import { READER_ISLAND_C1_STRIP_HEIGHT, ReaderIslandC1PlaybackStrip, ReaderIslandCapsuleStepper, ReaderIslandTealSliderRow,
+  ReaderIslandTimerMoreRow } from './ReaderIslandRefinedControls';
+import type { ReaderPageTurnStyle } from '../application/ReaderSettingsState';
 import { READER_ISLAND_PLAYBACK_INSET_X, READER_ISLAND_PLAYBACK_INSET_Y, READER_ISLAND_PLAYBACK_ACTION_GAP,
   READER_ISLAND_PLAYBACK_STATUS_GAP, type ReaderIslandPlaybackLayout } from './ReaderIslandPlaybackLayout';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
@@ -157,6 +160,11 @@ export struct ReaderControlAutoPageContent {
     this.reportMorphActor();
     this.onMorphActorVisible(readerControlPlaybackSourceKind('autoPage', this.form));
   }
+  @Prop moreSheetMode: boolean = false;
+  @Prop fontScale: number = 1;
+  @Prop chapterTitle: string = '';
+  @Prop pageTurnStyle: ReaderPageTurnStyle = 'cover';
+  onOpenMore: () => void = (): void => {};
   @Prop @Watch('onMotionChanged') motionProgress: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
@@ -549,7 +557,9 @@ export struct ReaderControlAutoPageContent {
   }
 
   build() {
-    if (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined) {
+    if (this.moreSheetMode) {
+      this.moreSheetContent();
+    } else if (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined) {
     if (this.fixedIsland && this.sourceOnly === 'none') {
       this.islandContent();
     } else if (this.fixedIsland && this.sourceOnly === 'quick') {
@@ -569,68 +579,312 @@ export struct ReaderControlAutoPageContent {
     return readerIslandTransportLayout(this.availableWidth, ReaderWindowCoordinator.metrics().systemFontScale, 3);
   }
 
-  private islandPlaybackHeight(): number { return this.islandPlaybackLayout().height; }
+  private islandPlaybackHeight(): number { return READER_ISLAND_C1_STRIP_HEIGHT; }
+
+  private shouldScrollIsland(): boolean {
+    return this.availableHeight < 188 || this.fontScale >= 1.3;
+  }
+
+  private autoPageStripProgress(): number {
+    const span = Math.max(1, READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS);
+    return Math.min(100, Math.max(0, Math.round(((this.effectiveSpeedSeconds() - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) / span) * 100)));
+  }
+
+  private autoPageStripStatus(): string {
+    if (this.status === 'running') return `自动翻页中 · ${this.effectiveSpeedSeconds()}s`;
+    if (this.status === 'paused') return `已暂停 · ${this.effectiveSpeedSeconds()}s`;
+    return `${this.effectiveSpeedSeconds()}秒/页 · 待机`;
+  }
+
+  private autoPageTimerShortLabel(): string {
+    const minutes = this.currentTimerValue(true);
+    const seconds = this.currentTimerValue(false);
+    if (minutes === 0 && seconds === 0) return '定时：不限';
+    if (seconds === 0) return `定时：${minutes}分`;
+    return `定时：${this.timerSummaryText}`;
+  }
+
+  private cycleIslandTimerPreset(): void {
+    if (!this.currentInputEnabled()) return;
+    const presets = [0, 15, 30, 45, 60];
+    const currentMin = this.currentTimerValue(true);
+    const currentSec = this.currentTimerValue(false);
+    const currentIdx = currentSec === 0 ? presets.indexOf(currentMin) : -1;
+    const nextMin = currentIdx >= 0 ? presets[(currentIdx + 1) % presets.length] : 15;
+    this.onTimerChange(nextMin, 0);
+  }
+
+  private pageTurnStyleName(style: ReaderPageTurnStyle): string {
+    if (style === 'slide') return '平移翻页';
+    if (style === 'simulation') return '拟真翻页';
+    if (style === 'scroll') return '上下滚动';
+    if (style === 'none') return '无动画';
+    return '覆盖翻页';
+  }
+
+  @Builder
+  private islandRows() {
+    Column({ space: 6 }) {
+      if (!this.sourceDetached) {
+        this.islandPlayback();
+      } else if (this.sourceHandoffPending) {
+        Blank().width(this.availableWidth).height(this.islandPlaybackHeight())
+          .onVisibleAreaChange([0, .01, 1], (visible: boolean, ratio: number): void => {
+            if (visible && ratio > 0) this.onMorphActorVisible(readerControlPlaybackSourceKind('autoPage', this.form));
+          });
+      } else {
+        Blank().height(this.islandPlaybackHeight());
+      }
+      ReaderIslandTealSliderRow({
+        scheme: this.appScheme,
+        frosted: this.isFrostedInner(),
+        label: '翻页间隔',
+        readout: `${this.effectiveSpeedSeconds()}秒`,
+        readoutWidth: 44,
+        value: this.effectiveSpeedSeconds(),
+        min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+        max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
+        step: 1,
+        enabledInput: this.sharedInput(),
+        sliderId: this.speedActorId('slider'),
+        accessibleLabel: '自动翻页间隔',
+        onSliderChange: (value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode),
+      });
+      ReaderIslandTimerMoreRow({
+        scheme: this.appScheme,
+        frosted: this.isFrostedInner(),
+        timerText: this.autoPageTimerShortLabel(),
+        moreText: '更多',
+        enabledInput: this.currentInputEnabled(),
+        reduceMotion: this.reducedMotion,
+        timerButtonId: 'reader-control-auto-page-timer-cycle',
+        moreButtonId: 'reader-control-auto-page-more',
+        onCycleTimer: (): void => this.cycleIslandTimerPreset(),
+        onOpenMore: (): void => { if (this.currentInputEnabled()) this.onOpenMore(); },
+      });
+    }.width('100%');
+  }
 
   @Builder
   private islandContent() {
     Column() {
-      Scroll(this.scroller) {
-        Column({ space: 6 }) {
-          if (!this.sourceDetached) {
-            this.islandPlayback();
-          } else if (this.sourceHandoffPending) {
-            Blank().width(this.availableWidth).height(this.islandPlaybackHeight())
-              .onVisibleAreaChange([0, .01, 1], (visible: boolean, ratio: number): void => {
-                if (visible && ratio > 0) this.onMorphActorVisible(readerControlPlaybackSourceKind('autoPage', this.form));
-              });
-          } else {
-            Blank().height(this.islandPlaybackHeight());
-          }
-          Column({ space: 2 }) {
-            Row({ space: 4 }) {
-              Text('每页停留').layoutWeight(1).fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-                .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-              this.islandStep('speed', -1);
-              Text(`${this.effectiveSpeedSeconds()} 秒`).id(this.speedActorId('current'))
-                .constraintSize({ minWidth: readerScaledWidth(52, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : ReaderWindowCoordinator.metrics().systemFontScale), 96) })
-                .textAlign(TextAlign.Center)
-                .fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
-              this.islandStep('speed', 1);
-            }.width('100%');
-            Row() {
-              Slider({ value: this.effectiveSpeedSeconds(), min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
-                max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS, step: 1 })
-                .id(this.speedActorId('slider'))
-                .attributeModifier(new ReaderPaperMaterial())
-                .width('100%').height(34)
-                .responseRegion(readerUnionTouchRegion('100%', 34))
-                .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-                .trackColor(readerAppColor('TOK_TTS_TRACK', this.appScheme))
-                .enabled(this.sharedInput()).accessibilityText('自动翻页间隔')
-                .onChange((value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode));
-            }.width('100%');
-          }.width('100%').padding({ left: 10, right: 10, bottom: 8 })
-            .attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
-          Column() {
-            Row() {
-              Text('定时停止').layoutWeight(1).fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-                .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-              Text(this.timerSummaryText).fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
-            }.width('100%').padding({ top: 8 });
-            this.islandTimerRow(true);
-            this.islandTimerRow(false);
-          }.width('100%').padding({ left: 10, right: 10 }).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
-          Column() {
-            ReaderIslandSwitchRow({ scheme: this.appScheme, label: '跟随高亮', value: this.followHighlight,
-              actionReady: this.currentInputEnabled(),
-              onChange: (value: boolean): void => { if (this.currentInputEnabled()) this.onFollowHighlightChange(value); },
-            });
-          }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appScheme, false, undefined, undefined, this.isFrostedInner()));
-        }.width('100%').padding({ bottom: 10 });
-      }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+      if (this.shouldScrollIsland()) {
+        Scroll(this.scroller) {
+          this.islandRows();
+        }.width('100%').height('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
           .onDidScroll((): void => this.reportMorphActor());
+      } else {
+        Column() {
+          this.islandRows();
+        }.width('100%').height('100%').justifyContent(FlexAlign.Start);
+      }
     }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
       .enabled(this.currentInputEnabled()).clip(true);
+  }
+
+  @Builder
+  private moreSheetContent() {
+    Column({ space: 12 }) {
+      Column({ space: 10 }) {
+        Row() {
+          Text('每页停留时间')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .lineHeight('20fp')
+            .layoutWeight(1);
+          Text(`${this.effectiveSpeedSeconds()} 秒/页`)
+            .id(this.speedActorId('current'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+            .fontFeature('"tnum" 1')
+            .lineHeight('20fp');
+        }.width('100%');
+        Row({ space: 8 }) {
+          Slider({
+            value: this.effectiveSpeedSeconds(),
+            min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+            max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
+            step: 1,
+          })
+            .layoutWeight(1)
+            .height(34)
+            .attributeModifier(new ReaderPaperMaterial())
+            .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+            .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
+            .enabled(this.currentInputEnabled())
+            .accessibilityText('自动翻页间隔')
+            .onChange((value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode));
+          ReaderIslandCapsuleStepper({
+            scheme: this.appScheme,
+            valueLabel: `${this.effectiveSpeedSeconds()}s`,
+            minusLabel: '−',
+            plusLabel: '+',
+            minusAvailable: this.islandStepAvailable('speed', -1),
+            plusAvailable: this.islandStepAvailable('speed', 1),
+            enabledInput: this.currentInputEnabled(),
+            reduceMotion: this.reducedMotion,
+            minusId: 'reader-auto-page-more-speed-minus',
+            valueId: 'reader-auto-page-more-speed-value',
+            plusId: 'reader-auto-page-more-speed-plus',
+            minusAccessibleLabel: '减少翻页间隔',
+            plusAccessibleLabel: '增加翻页间隔',
+            onMinus: (): void => { if (this.currentInputEnabled()) this.stepIslandSpeed(-1); },
+            onPlus: (): void => { if (this.currentInputEnabled()) this.stepIslandSpeed(1); },
+          });
+        }.width('100%').alignItems(VerticalAlign.Center);
+        Row({ space: 6 }) {
+          ForEach([3, 5, 8, 12, 20], (preset: number): void => {
+            Button(`${preset}秒`, { stateEffect: true })
+              .layoutWeight(1)
+              .height(32)
+              .borderRadius(10)
+              .backgroundColor(readerAppColor(this.effectiveSpeedSeconds() === preset ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_PILL', this.appScheme))
+              .border({
+                width: TOK_BORDER_W,
+                color: readerAppColor(this.effectiveSpeedSeconds() === preset ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE', this.appScheme),
+              })
+              .fontSize(12)
+              .fontWeight(this.effectiveSpeedSeconds() === preset ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(readerAppColor(this.effectiveSpeedSeconds() === preset ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
+              .enabled(this.currentInputEnabled())
+              .onClick((): void => { if (this.currentInputEnabled()) this.commitSpeedSeconds(preset); });
+          }, (preset: number): string => preset.toString());
+        }.width('100%');
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+
+      Column({ space: 10 }) {
+        Row() {
+          Text('定时停止')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .lineHeight('20fp')
+            .layoutWeight(1);
+          Text(this.timerSummaryText)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+            .fontFeature('"tnum" 1')
+            .lineHeight('18fp');
+        }.width('100%');
+        Row({ space: 6 }) {
+          ForEach([0, 15, 30, 45, 60], (minutes: number): void => {
+            Button(minutes === 0 ? '关闭' : `${minutes}分`, { stateEffect: true })
+              .layoutWeight(1)
+              .height(32)
+              .borderRadius(10)
+              .backgroundColor(readerAppColor(
+                this.currentTimerValue(true) === minutes && this.currentTimerValue(false) === 0 ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_PILL',
+                this.appScheme,
+              ))
+              .border({
+                width: TOK_BORDER_W,
+                color: readerAppColor(
+                  this.currentTimerValue(true) === minutes && this.currentTimerValue(false) === 0 ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE',
+                  this.appScheme,
+                ),
+              })
+              .fontSize(12)
+              .fontWeight(this.currentTimerValue(true) === minutes && this.currentTimerValue(false) === 0 ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(readerAppColor(
+                this.currentTimerValue(true) === minutes && this.currentTimerValue(false) === 0 ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
+                this.appScheme,
+              ))
+              .enabled(this.currentInputEnabled())
+              .onClick((): void => { if (this.currentInputEnabled()) this.onTimerChange(minutes, 0); });
+          }, (minutes: number): string => minutes.toString());
+        }.width('100%');
+        Row() {
+          Text('定时分钟')
+            .fontSize(13)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .lineHeight('18fp')
+            .layoutWeight(1);
+          ReaderIslandCapsuleStepper({
+            scheme: this.appScheme,
+            valueLabel: `${this.currentTimerValue(true)}分`,
+            minusLabel: '−',
+            plusLabel: '+',
+            minusAvailable: this.hasAdjacentTimerValue(true, -1),
+            plusAvailable: this.hasAdjacentTimerValue(true, 1),
+            enabledInput: this.currentInputEnabled(),
+            reduceMotion: this.reducedMotion,
+            minusId: 'reader-auto-page-more-min-minus',
+            valueId: 'reader-auto-page-more-min-value',
+            plusId: 'reader-auto-page-more-min-plus',
+            minusAccessibleLabel: '减少定时分钟',
+            plusAccessibleLabel: '增加定时分钟',
+            onMinus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(true, -1)) this.onTimerChange(this.adjacentTimerValue(true, -1), this.currentTimerValue(false)); },
+            onPlus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(true, 1)) this.onTimerChange(this.adjacentTimerValue(true, 1), this.currentTimerValue(false)); },
+          });
+        }.width('100%').alignItems(VerticalAlign.Center);
+        Row() {
+          Text('定时秒数')
+            .fontSize(13)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .lineHeight('18fp')
+            .layoutWeight(1);
+          ReaderIslandCapsuleStepper({
+            scheme: this.appScheme,
+            valueLabel: `${this.currentTimerValue(false)}秒`,
+            minusLabel: '−',
+            plusLabel: '+',
+            minusAvailable: this.hasAdjacentTimerValue(false, -1),
+            plusAvailable: this.hasAdjacentTimerValue(false, 1),
+            enabledInput: this.currentInputEnabled(),
+            reduceMotion: this.reducedMotion,
+            minusId: 'reader-auto-page-more-sec-minus',
+            valueId: 'reader-auto-page-more-sec-value',
+            plusId: 'reader-auto-page-more-sec-plus',
+            minusAccessibleLabel: '减少定时秒钟',
+            plusAccessibleLabel: '增加定时秒钟',
+            onMinus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(false, -1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, -1)); },
+            onPlus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(false, 1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, 1)); },
+          });
+        }.width('100%').alignItems(VerticalAlign.Center);
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+
+      Column({ space: 10 }) {
+        ReaderIslandSwitchRow({
+          scheme: this.appScheme,
+          label: this.status === 'stopped' ? '跟随当前高亮位置翻页' : '跟随高亮（暂停或停止后可切换）',
+          value: this.followHighlight,
+          actionReady: this.currentInputEnabled() && this.status === 'stopped',
+          onChange: (value: boolean): void => {
+            if (this.currentInputEnabled() && this.status === 'stopped') this.onFollowHighlightChange(value);
+          },
+        });
+        Divider().color(readerAppColor('TOK_LINE', this.appScheme)).strokeWidth(TOK_BORDER_W);
+        Row() {
+          Text('当前翻页方式')
+            .fontSize(13)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .lineHeight('18fp')
+            .layoutWeight(1);
+          Text(`${this.pageTurnStyleName(this.pageTurnStyle)} · 随阅读设置`)
+            .fontSize(12)
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+            .lineHeight('18fp');
+        }.width('100%').alignItems(VerticalAlign.Center);
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+    }.width('100%');
   }
 
   private moduleRootId(): string {
@@ -641,7 +895,6 @@ export struct ReaderControlAutoPageContent {
   private islandPlayback() {
     Stack() { this.islandPlaybackContents(); }
       .id(this.actorId(false)).width(this.availableWidth).height(this.islandPlaybackHeight())
-      .attributeModifier(new ReaderPanelFrame('reader-island-emphasis', this.appScheme, false, undefined, undefined, this.isFrostedInner()))
       .onDisAppear((): void => {
         if (this.sourceDetached && this.sourceTransferGeneration > 0)
           this.onMorphActorRetired(this.sourceTransferGeneration, this.actorId(false));
@@ -652,37 +905,52 @@ export struct ReaderControlAutoPageContent {
 
   @Builder
   private islandPlaybackContents() {
-    Column({ space: READER_ISLAND_PLAYBACK_STATUS_GAP }) {
-      Row({ space: 6 }) {
-        Text('自动翻页').layoutWeight(1).fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+    ReaderIslandC1PlaybackStrip({
+      scheme: this.appScheme,
+      frosted: this.isFrostedInner(),
+      mode: 'autoPage',
+      chapterTitle: this.chapterTitle.length > 0 ? this.chapterTitle : '自动翻页',
+      statusLabel: this.autoPageStripStatus(),
+      playing: this.status === 'running',
+      idle: this.status === 'stopped',
+      progressPercent: this.autoPageStripProgress(),
+      reduceMotion: this.reducedMotion,
+      actionEnabled: this.sourceOnly === 'none' && this.currentInputEnabled(),
+      previousAvailable: this.canPreviousChapter,
+      toggleAvailable: true,
+      stopAvailable: this.status !== 'stopped',
+      nextAvailable: this.canNextChapter,
+      previousId: this.sourceOnly === 'none' ? 'reader-control-auto-page-transport-previous' : '',
+      toggleId: this.sourceOnly === 'none' ? 'reader-control-auto-page-transport-toggle' : '',
+      stopId: this.sourceOnly === 'none' ? 'reader-control-auto-page-transport-stop' : '',
+      nextId: this.sourceOnly === 'none' ? 'reader-control-auto-page-transport-next' : '',
+      previousAccessibleLabel: '上一章',
+      toggleAccessibleLabel: this.status === 'running' ? '暂停' : this.status === 'paused' ? '继续' : '开始',
+      stopAccessibleLabel: '停止',
+      nextAccessibleLabel: '下一章',
+      pulseHigh: this.runningPulseHigh,
+      onPulseVisibleChange: (visible: boolean): void => {
         if (this.sourceOnly === 'none') {
-          Row().width(6).height(6).borderRadius(3).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            .scale({ x: this.runningPulseHigh ? 1.05 : .9, y: this.runningPulseHigh ? 1.05 : .9 })
-            .opacity(this.status === 'running' ? this.runningPulseHigh || this.reducedMotion ? 1 : .6 : 0)
-            .accessibilityLevel('no').onVisibleAreaChange([0, .01, 1], (visible: boolean, ratio: number): void => {
-              this.runningPulseVisible = visible && ratio > 0;
-              this.syncRunningPulse();
-            });
+          this.runningPulseVisible = visible;
+          this.syncRunningPulse();
         }
-        Text(this.headerMeta('control')).fontFamily(TYPE_READER_PANEL_META.fontFamily).fontWeight(TYPE_READER_PANEL_META.fontWeight).fontSize(TYPE_READER_PANEL_META.fontSizeFp).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme));
-      }.width('100%').height(this.islandPlaybackLayout().statusHeight);
-      Column({ space: READER_ISLAND_PLAYBACK_ACTION_GAP }) {
-        if (this.islandPlaybackLayout().columns === 4) {
-          this.islandTransportRow(['previous', 'toggle', 'stop', 'next']);
-        } else if (this.islandPlaybackLayout().columns === 2) {
-          this.islandTransportRow(['previous', 'toggle']);
-          this.islandTransportRow(['stop', 'next']);
-        } else {
-          this.islandTransportRow(['previous']);
-          this.islandTransportRow(['toggle']);
-          this.islandTransportRow(['stop']);
-          this.islandTransportRow(['next']);
+      },
+      onPrevious: (): void => {
+        if (this.sourceOnly === 'none' && this.currentInputEnabled() && this.canPreviousChapter) this.onPreviousChapter();
+      },
+      onToggle: (): void => {
+        if (this.sourceOnly === 'none' && this.currentInputEnabled()) {
+          this.reportMorphActor();
+          this.onToggleRunning();
         }
-      }.width('100%');
-    }.width('100%').height('100%')
-      .padding({ left: READER_ISLAND_PLAYBACK_INSET_X, right: READER_ISLAND_PLAYBACK_INSET_X,
-        top: READER_ISLAND_PLAYBACK_INSET_Y, bottom: READER_ISLAND_PLAYBACK_INSET_Y });
+      },
+      onStop: (): void => {
+        if (this.sourceOnly === 'none' && this.currentInputEnabled() && this.status !== 'stopped') this.onStop();
+      },
+      onNext: (): void => {
+        if (this.sourceOnly === 'none' && this.currentInputEnabled() && this.canNextChapter) this.onNextChapter();
+      },
+    });
   }
 
   @Builder

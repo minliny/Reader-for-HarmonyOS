@@ -448,6 +448,29 @@ const sourceManagementIcons = [
   file, authoredPaintId, sourceCommit, sourceSha256, semanticRole, themeColorRole, originType: 'reader-theme-svg',
   sourceFile: 'docs/ui-design/svg-provenance/source-management-v9/' + file + '.svg',
 }));
+const readerControlIcons = [
+  ['reader_c1_autopage', '1F3D31', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    '2dda4ba96269aca0caac219520dedcb5fdb929a5934d3d52af9bbcce8c006ef8', 'reader C1 auto page badge', 'TOK_READ_PRIMARY'],
+  ['reader_c1_waveline', '1F3D31', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    '11fbbf5e6568b94f9b6900dd98eba8565a7d09828dec40f0190a060c96703bc7', 'reader C1 slider wave badge', 'TOK_READ_PRIMARY'],
+  ['reader_c1_play', 'FAF7F0', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    'c868013b2f037cf65f9031d6c9c061deb778b1c54d1095c1583052eefe693ae8', 'reader C1 play orb glyph', 'TOK_ON_PRIMARY'],
+  ['reader_c1_pause', 'FAF7F0', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    'd129b2a56d4817220ed1b5de638be579b5a2688cf948afa0779fff353fdf7e96', 'reader C1 pause orb glyph', 'TOK_ON_PRIMARY'],
+  ['reader_flip_cover', '332C25', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    '6700bce776cf46ec0657dc189d20892495ae8d31b4a8112e6442cf9c50e55a84', 'reader settings flip cover', 'TOK_READ_INK'],
+  ['reader_flip_slide', '332C25', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    'd9bbed729debdb7e6a559f22219922454c407e8a159bb020f8112a7421a4e0a0', 'reader settings flip slide', 'TOK_READ_INK'],
+  ['reader_flip_curl', '332C25', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    '0bad88d571164400bc81a52754eec53711e39358756732b98180c59052f42213', 'reader settings flip curl', 'TOK_READ_INK'],
+  ['reader_flip_scroll', '332C25', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    '543ee88189df8a155e932666c82942f9c6b48bf1da5da390fe69b5c3746fa6ea', 'reader settings flip scroll', 'TOK_READ_INK'],
+  ['reader_flip_none', '332C25', '4a94a8cfdebec98284f18b1d03b4d52dba2b38af',
+    'ab262f3f2d089a9a643927c3c5d390d18441d8c84bc81a42d99dfa081cd4bc4c', 'reader settings flip none', 'TOK_READ_INK'],
+].map(([file, authoredPaintId, sourceCommit, sourceSha256, semanticRole, themeColorRole]) => ({
+  file, authoredPaintId, sourceCommit, sourceSha256, semanticRole, themeColorRole, originType: 'reader-theme-svg',
+  sourceFile: 'docs/ui-design/svg-provenance/reader-control/' + file + '.svg',
+}));
 export const SVG_TTS_SELECTED_C = Object.freeze({
   selectionId: 'TTS-TRANSPORT-C',
   sourceSha256: '301b61aeb0b2bd833b761388d9bef401ede3e79af08269fa1af0d443c043be01',
@@ -519,5 +542,5 @@ export const svgControlForegroundRecipes = [
     semanticRole: `reader selected auto page module ${scheme} on primary control surface`,
   })),
 ].map(recipe => ({ ...recipe, originType: 'theme-palette-derived' }));
-export const svgAssetRecipes = [...icons, ...exactExports, ...makeExports, ...makeSourceExports, ...appearanceMakeExports, ...adaptedExports, ...paperPrimitives, ...readerThemeSources, ...sourceManagementIcons, ...themeVariants, ...svgRadixSheetRecipes, ...svgDownloadLucideRecipes, ...svgMessageLucideRecipes, ...svgActionForegroundRecipes, ...svgControlForegroundRecipes, ...svgTtsSelectedCRecipes]
+export const svgAssetRecipes = [...icons, ...exactExports, ...makeExports, ...makeSourceExports, ...appearanceMakeExports, ...adaptedExports, ...paperPrimitives, ...readerThemeSources, ...sourceManagementIcons, ...readerControlIcons, ...themeVariants, ...svgRadixSheetRecipes, ...svgDownloadLucideRecipes, ...svgMessageLucideRecipes, ...svgActionForegroundRecipes, ...svgControlForegroundRecipes, ...svgTtsSelectedCRecipes]
   .sort((left, right) => left.file.localeCompare(right.file));

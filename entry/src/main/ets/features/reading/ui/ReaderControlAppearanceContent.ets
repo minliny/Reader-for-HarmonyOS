@@ -50,6 +50,7 @@ import { APPEARANCE_LAYOUT_SURFACE, APPEARANCE_LAYOUT_BORDER, APPEARANCE_LAYOUT_
   readerControlAppearanceThemeScheme } from './ReaderControlAppearanceStyle';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderIslandAction, ReaderIslandControlFrame, ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
+import { ReaderIslandCapsuleStepper } from './ReaderIslandRefinedControls';
 import { readerControlSettingsOptionLabel } from './ReaderControlSettingsMinimum';
 import {
   createDefaultReaderAppearanceSnapshot, isReaderAppearanceFont, moveReaderAppearanceFontSlot,
@@ -183,6 +184,9 @@ export struct ReaderControlAppearanceContent {
     return isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences);
   }
 
+  @Prop moreSheetMode: boolean = false;
+  @Prop fontScale: number = 1;
+  onOpenMore: () => void = (): void => {};
   @Prop fixedIsland: boolean = false;
   @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
@@ -769,7 +773,9 @@ export struct ReaderControlAppearanceContent {
   }
 
   build() {
-    if (this.fixedIsland && (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined)) {
+    if (this.moreSheetMode) {
+      this.moreSheetContent();
+    } else if (this.fixedIsland && (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined)) {
       this.islandContent();
     } else if (!this.preparedMinimumRequired || this.presentationPrepared() !== undefined) {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -818,70 +824,221 @@ export struct ReaderControlAppearanceContent {
     }
   }
 
+  private shouldScrollAppearanceIsland(): boolean {
+    return this.availableHeight < 180 || this.fontScale >= 1.3;
+  }
+
+  private quickIslandFonts(): ReaderAppearanceFontSlot[] {
+    return this.fontIds().filter((slot: ReaderAppearanceFontSlot): boolean => slot !== 'import').slice(0, 4);
+  }
+
+  @Builder
+  private compactIslandCard(fillHeight: boolean) {
+    Column({ space: fillHeight ? 0 : 10 }) {
+      // Row 1: Font size A- [size] A+ + More pill
+      Row({ space: 6 }) {
+        Text('字号')
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+          .lineHeight('16fp');
+        ReaderIslandCapsuleStepper({
+          scheme: this.appThemeScheme,
+          valueLabel: this.metricValue('fontSize'),
+          minusLabel: 'A−',
+          plusLabel: 'A+',
+          minusAvailable: readerAppearanceCanStep(this.displaySnapshot(), 'fontSize', -1),
+          plusAvailable: readerAppearanceCanStep(this.displaySnapshot(), 'fontSize', 1),
+          enabledInput: this.currentInputEnabled(),
+          reduceMotion: this.reduceMotion,
+          minusId: this.metricStepNativeId('fontSize', -1),
+          valueId: this.metricValueNativeId('fontSize') ?? 'reader-control-appearance-metric-value-fontSize',
+          plusId: this.metricStepNativeId('fontSize', 1),
+          minusAccessibleLabel: '减小字号',
+          plusAccessibleLabel: '增大字号',
+          onMinus: (): void => {
+            if (this.currentInputEnabled() && readerAppearanceCanStep(this.displaySnapshot(), 'fontSize', -1)) {
+              this.onMetricStep('fontSize', -1);
+            }
+          },
+          onPlus: (): void => {
+            if (this.currentInputEnabled() && readerAppearanceCanStep(this.displaySnapshot(), 'fontSize', 1)) {
+              this.onMetricStep('fontSize', 1);
+            }
+          },
+        });
+        Blank().layoutWeight(1);
+        Button({ type: ButtonType.Normal, stateEffect: true }) {
+          Row({ space: 2 }) {
+            Text('更多')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+              .lineHeight('16fp');
+            Text('›')
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+              .lineHeight('16fp');
+          }
+        }
+        .id('reader-control-appearance-more')
+        .height(32)
+        .padding({ left: 11, right: 9 })
+        .borderRadius(16)
+        .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+        .enabled(this.currentInputEnabled())
+        .accessibilityText('更多外观与排版设置')
+        .onClick((): void => { if (this.currentInputEnabled()) this.onOpenMore(); });
+      }.width('100%').alignItems(VerticalAlign.Center);
+
+      // Row 2: Active scheme 4 paper swatches
+      this.islandThemeRow(this.appThemeScheme === 'night' ? 'night' : 'day');
+
+      // Row 3: Quick 4 fonts
+      Row({ space: 6 }) {
+        ForEach(this.quickIslandFonts(), (font: ReaderAppearanceFontSlot) => {
+          Button({ type: ButtonType.Normal, stateEffect: true }) {
+            Text(readerAppearanceFontSlotLabel(this.displaySnapshot(), font))
+              .fontFamily(this.visiblePreviewFamily(font))
+              .fontSize(12)
+              .fontWeight(this.activeFont(font) ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(readerAppColor(this.activeFont(font) ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appThemeScheme))
+              .lineHeight('16fp')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          .id('reader-control-font-' + font)
+          .layoutWeight(1)
+          .height(34)
+          .padding({ left: 6, right: 6 })
+          .borderRadius(10)
+          .backgroundColor(readerAppColor(this.activeFont(font) ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_PILL', this.appThemeScheme))
+          .border({
+            width: TOK_BORDER_W,
+            color: readerAppColor(this.activeFont(font) ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE', this.appThemeScheme),
+          })
+          .enabled(this.currentInputEnabled())
+          .accessibilityText(readerAppearanceFontSlotLabel(this.displaySnapshot(), font))
+          .accessibilitySelected(this.activeFont(font))
+          .onVisibleAreaChange([0, 0.25], (visible: boolean, ratio: number): void => {
+            if (visible && ratio >= 0.25) this.requestVisibleFontPreview(font);
+          })
+          .onClick((): void => {
+            if (this.currentInputEnabled() && isReaderAppearanceFont(font)) this.onFontChange(font);
+          });
+        }, (font: ReaderAppearanceFontSlot): string => font);
+      }.width('100%');
+    }
+    .width('100%')
+    .height(fillHeight ? '100%' : undefined)
+    .justifyContent(fillHeight ? FlexAlign.SpaceBetween : FlexAlign.Start)
+    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+    .borderRadius(14)
+    .backgroundColor(this.isFrostedInner() ?
+      readerFrostedInnerSurfaceColor('card', this.appThemeScheme) :
+      readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+  }
+
   @Builder
   private islandContent() {
-    Scroll(this.islandScroller) {
+    Column() {
+      if (this.shouldScrollAppearanceIsland()) {
+        Scroll(this.islandScroller) {
+          this.compactIslandCard(false);
+        }
+        .width('100%').height('100%')
+        .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None);
+      } else {
+        this.compactIslandCard(true);
+      }
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).enabled(this.currentInputEnabled());
+  }
+
+  @Builder
+  private moreSheetContent() {
+    Column({ space: 12 }) {
+      Column({ space: 8 }) {
+        Row() {
+          Text('阅读纸底')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+            .lineHeight('20fp')
+            .layoutWeight(1);
+          Text(this.themeSummary())
+            .fontSize(12)
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+            .lineHeight('18fp')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+        }.width('100%');
+        this.islandThemeRow('day');
+        this.islandThemeRow('night');
+        Row({ space: 8 }) {
+          this.islandDefaultTheme(true);
+          this.islandDefaultTheme(false);
+        }.width('100%');
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+
+      Column({ space: 8 }) {
+        Text('字体与排序（长按拖拽顺序）')
+          .width('100%')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+          .lineHeight('20fp');
+        Stack({ alignContent: Alignment.TopStart }) {
+          ForEach(this.fontIds(), (font: ReaderAppearanceFontSlot) => {
+            this.islandFont(font);
+          }, (font: ReaderAppearanceFontSlot): string => font);
+        }.width('100%').height(this.islandFontGridHeight());
+      }
+      .id(this.fontGridId())
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+
       Column({ space: 6 }) {
-        Column({ space: 5 }) {
-          Text('阅读纸底').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-          this.islandThemeRow('day');
-          this.islandThemeRow('night');
-          Row({ space: 5 }) {
-            this.islandDefaultTheme(true);
-            this.islandDefaultTheme(false);
-          }.width('100%');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 5 }) {
-          Text('字体').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-          Stack({ alignContent: Alignment.TopStart }) {
-            ForEach(this.fontIds(), (font: ReaderAppearanceFontSlot) => {
-              this.islandFont(font);
-            }, (font: ReaderAppearanceFontSlot): string => font);
-          }.width('100%').height(this.islandFontGridHeight());
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 4 }) {
-          Text('排版').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-          this.islandMetric('fontSize');
-          this.islandMetric('lineHeightMultiplier');
-          this.islandMetric('paragraphSpacing');
-          this.islandMetric('letterSpacing');
-          this.islandMetric('pageMarginOffset');
-          this.islandSelect('indent');
-          this.islandSelect('language');
-          ReaderIslandSwitchRow({ scheme: this.appThemeScheme, label: '两端对齐',
-            value: this.displaySnapshot().alignment === 'justify', actionReady: this.currentInputEnabled(),
-            onChange: (): void => {
-              if (this.currentInputEnabled()) this.onAlignmentRequest(this.displaySnapshot().alignment);
-            },
-          });
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-        Column({ space: 4 }) {
-          Text('翻页方式').width('100%').fontFamily(TYPE_READER_PANEL_LABEL.fontFamily).fontWeight(TYPE_READER_PANEL_LABEL.fontWeight).fontSize(TYPE_READER_PANEL_LABEL.fontSizeFp)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-          Row({ space: 4 }) {
-            this.islandTurn('cover');
-            this.islandTurn('slide');
-            this.islandTurn('simulation');
-          }.width('100%');
-          Row({ space: 4 }) {
-            this.islandTurn('scroll');
-            this.islandTurn('none');
-          }.width('100%');
-        }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-      }.id(this.fontGridId()).width('100%').padding({ bottom: 10 });
-    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
-      .enabled(this.currentInputEnabled()).enableScrollInteraction(this.draggedFontId === '')
-      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true)
-      .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
-        ({ xOffset: 0, yOffset: this.draggedFontId === '' || source === ScrollSource.SCROLLER ? y : 0 }))
-      .onDidScroll((): void => this.syncIslandFontDrag())
-      .onAreaChange((_old: Area, area: Area): void => {
-        this.islandScrollTop = Number(area.globalPosition.y);
-        this.islandScrollHeight = Number(area.height);
-      });
+        Text('精细排版')
+          .width('100%')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+          .lineHeight('20fp');
+        this.islandMetric('fontSize');
+        this.islandMetric('lineHeightMultiplier');
+        this.islandMetric('paragraphSpacing');
+        this.islandMetric('letterSpacing');
+        this.islandMetric('pageMarginOffset');
+        this.islandSelect('indent');
+        this.islandSelect('language');
+        Row().height(2);
+        ReaderIslandSwitchRow({
+          scheme: this.appThemeScheme,
+          label: '两端对齐',
+          value: this.displaySnapshot().alignment === 'justify',
+          actionReady: this.currentInputEnabled(),
+          onChange: (): void => {
+            if (this.currentInputEnabled()) this.onAlignmentRequest(this.displaySnapshot().alignment);
+          },
+        });
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) });
+    }.width('100%');
   }
 
   private moduleRootId(): string {
@@ -919,7 +1076,8 @@ export struct ReaderControlAppearanceContent {
   }
 
   private islandFontGrid(): ReaderControlIslandFontGrid {
-    return readerControlIslandFontGrid(Math.max(0, this.availableWidth - 16 - TOK_BORDER_W * 2));
+    const inset = this.moreSheetMode ? 60 : 16;
+    return readerControlIslandFontGrid(Math.max(0, this.availableWidth - inset - TOK_BORDER_W * 2));
   }
 
   private islandFontGridHeight(): number {

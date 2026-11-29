@@ -65,6 +65,7 @@ export interface ReaderControlPanelModuleInput {
   readonly fontReorder: (active: boolean) => void;
   readonly mounted: () => boolean;
   readonly visualEpoch: () => number;
+  readonly openMore?: (module: 'autoPage' | 'tts' | 'appearance' | 'settings') => void;
 }
 
 export interface ReaderControlPanelModuleLaunch {
@@ -119,6 +120,7 @@ export class ReaderControlPanelModuleScene {
 
 export interface ReaderControlPanelModuleProps {
   readonly scene: ReaderControlPanelModuleScene;
+  readonly moreSheetMode?: boolean;
 }
 
 export interface ReaderControlPlaybackModuleProps extends ReaderControlPanelModuleProps {
@@ -136,13 +138,13 @@ function sourceDetached(launch: ReaderControlLaunchSnapshot, module: 'tts' | 'au
 @Builder
 export function ReaderControlPanelSingleModule($$: ReaderControlSingleModuleProps) {
   if ($$.module === 'settings') {
-    ReaderControlModuleSettings({ scene: $$.scene });
+    ReaderControlModuleSettings({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
   } else if ($$.module === 'tts') {
-    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch });
+    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
   } else if ($$.module === 'autoPage') {
-    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch });
+    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
   } else {
-    ReaderControlModuleAppearance({ scene: $$.scene });
+    ReaderControlModuleAppearance({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
   }
 }
 
@@ -251,6 +253,9 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
 function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
   ReaderControlSettingsContent({
     fixedIsland: $$.scene.facts().geometry.fixedIsland,
+    moreSheetMode: $$.moreSheetMode ?? false,
+    fontScale: $$.scene.facts().geometry.fontScale,
+    onOpenMore: (): void => { $$.scene.input.openMore?.('settings'); },
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
@@ -291,6 +296,10 @@ function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
 function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
   ReaderControlTtsContent({
     fixedIsland: $$.scene.facts().geometry.fixedIsland,
+    moreSheetMode: $$.moreSheetMode ?? false,
+    fontScale: $$.scene.facts().geometry.fontScale,
+    chapterTitle: $$.scene.facts().document.chapterTitle,
+    onOpenMore: (): void => { $$.scene.input.openMore?.('tts'); },
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
@@ -368,6 +377,11 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
 function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
   ReaderControlAutoPageContent({
     fixedIsland: $$.scene.facts().geometry.fixedIsland,
+    moreSheetMode: $$.moreSheetMode ?? false,
+    fontScale: $$.scene.facts().geometry.fontScale,
+    chapterTitle: $$.scene.facts().document.chapterTitle,
+    pageTurnStyle: readerPageTurnStyle($$.scene.facts().preferences.settings),
+    onOpenMore: (): void => { $$.scene.input.openMore?.('autoPage'); },
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
@@ -448,6 +462,9 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
 function ReaderControlModuleAppearance($$: ReaderControlPanelModuleProps) {
   ReaderControlAppearanceContent({
     fixedIsland: $$.scene.facts().geometry.fixedIsland,
+    moreSheetMode: $$.moreSheetMode ?? false,
+    fontScale: $$.scene.facts().geometry.fontScale,
+    onOpenMore: (): void => { $$.scene.input.openMore?.('appearance'); },
     verificationSession: $$.scene.facts().geometry.verification,
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
