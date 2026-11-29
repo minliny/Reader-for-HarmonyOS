@@ -82,7 +82,8 @@ export struct ReaderBoundedSurfaceHeader {
           .fontColor(readerAppColor('TOK_READ_INK', this.drawerScheme())).layoutWeight(1);
         this.accessory();
       }.width('100%').height(this.naturalHeaderHeightVp > 0 ? Math.max(28, this.naturalHeaderHeightVp) : 28);
-    } else if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' || this.specId === 'search-task-status') {
+    } else if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' ||
+      this.specId === 'search-task-status' || this.specId === 'download-sheet' || this.specId === 'settings-select') {
       this.sheetHeader();
     } else if (this.specId === 'source-switch-window') {
       Column({ space: 0 }) {
@@ -150,7 +151,7 @@ export struct ReaderBoundedSurfaceHeader {
       } else {
         Text(this.title).fontFamily(TYPE_FILE_IMPORT_TITLE.fontFamily).fontWeight(TYPE_FILE_IMPORT_TITLE.fontWeight)
           .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_TITLE.lineHeightFp, TYPE_FILE_IMPORT_TITLE.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1).width('100%')
+          .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 17 });
       }
       Blank().width('100%').height(1).backgroundColor(readerAppColor('app.import.separator', this.drawerScheme()));
@@ -160,12 +161,13 @@ export struct ReaderBoundedSurfaceHeader {
   @Builder private importTitle() {
     Text(this.title).fontFamily(TYPE_FILE_IMPORT_TITLE.fontFamily).fontWeight(TYPE_FILE_IMPORT_TITLE.fontWeight)
       .fontSize(TYPE_FILE_IMPORT_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_TITLE.lineHeightFp, TYPE_FILE_IMPORT_TITLE.fontSizeFp))
-      .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1);
+      .fontColor(readerAppColor('TOK_INK', this.drawerScheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 
   private sheetSpec(): SheetSurfaceSpec {
     const id = this.specId;
-    return resolveSheetSpec(id === 'search-result-filter' || id === 'search-task-status' ? id : 'bookshelf-book-action');
+    return resolveSheetSpec(id === 'search-result-filter' || id === 'search-task-status' ||
+      id === 'download-sheet' || id === 'settings-select' ? id : 'bookshelf-book-action');
   }
 
   @Builder private sheetHeader() {

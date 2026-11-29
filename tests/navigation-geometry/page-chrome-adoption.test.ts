@@ -18,6 +18,8 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
     'features/source/ui/SourceV9TransferPage.ets',
     'features/downloads/ui/SharedDownloadPage.ets',
     'features/reading/ui/ReaderFullDirectory.ets',
+    'features/reading/ui/BookDirectoryPage.ets',
+    'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -87,7 +89,6 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
     'features/settings/ui/SettingsPage.ets',
     'features/settings/ui/RulesManagementPage.ets',
-    'features/settings/ui/SettingsSelectOverlay.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/source/ui/SourceV9TransferPage.ets',
     'features/source/ui/SourceV9CheckDialog.ets',
@@ -343,4 +344,43 @@ test('Batch A: fallback systemMaterial clear, clip/shadow split, and Rules heade
     /trailingWidthVp:\s*56\b/,
     'RulesManagementPage must match its 56vp trailing minWidth with trailingWidthVp: 56',
   );
+});
+
+test('UI foundation hygiene: no inverted feature visual imports, retired hex colors, or charCodeAt width math', () => {
+  const surfaceSpecs = readEts('ui/surfaces/ReaderSurfaceSpecs.ets');
+  for (const forbidden of [
+    'ReaderSourceChromeVisual',
+    'SourceSwitchVisual',
+    'MangaDirectoryVisual',
+    'SharedDownloadVisualSpec',
+  ]) {
+    assert.equal(
+      surfaceSpecs.includes(forbidden),
+      false,
+      `ui/surfaces/ReaderSurfaceSpecs.ets must not depend on feature-domain visual spec ${forbidden}`,
+    );
+  }
+
+  const settingsOverlay = readEts('features/settings/ui/SettingsSelectOverlay.ets');
+  assert.match(settingsOverlay, /ReaderBottomSheet\s*\(/, 'SettingsSelectOverlay must delegate phone modal sheet to ReaderBottomSheet');
+
+  for (const [rel, retiredHex] of [
+    ['features/settings/ui/SettingsSelectOverlay.ets', ['#FF222824', '#FFF7F4EE', '#24FFFFFF', '#1A1E2421']],
+    ['features/reading/ui/ReaderControlPanel.ets', ['#FF222824', '#FFF7F4EE', '#2EFFFFFF', '#E6FFFFFF', '#24FFFFFF', '#161E2421']],
+    ['features/source/presentation/SourceManagementV9.ts', ['#3FA374', '#247551', '#98BA52', '#7C9C35', '#E0655B', '#C24136', '#E09F46', '#C97A22']],
+  ] as const) {
+    const src = readEts(rel);
+    for (const hex of retiredHex) {
+      assert.equal(src.includes(hex), false, `${rel} must use ReaderThemeRegistry token instead of hardcoded ${hex}`);
+    }
+  }
+
+  const multiSelect = readEts('features/bookshelf/ui/BookshelfMultiSelectPage.ets');
+  assert.equal(multiSelect.includes('TOK_DOWNLOAD_DANGER'), false, 'BookshelfMultiSelectPage must use app.action.destructive instead of TOK_DOWNLOAD_DANGER');
+  assert.equal(/\.length\s*\)/.test(multiSelect) && /移除书架/.test(multiSelect) && /fontSizeFp\s*\*\s*this\.fontScale\(\)\s*\*\s*'移除书架'\.length/.test(multiSelect),
+    false, 'BookshelfMultiSelectPage must not compute button width by multiplying string length');
+  assert.match(multiSelect, /ReaderBottomActionDock\s*\(/, 'BookshelfMultiSelectPage must use shared ReaderBottomActionDock');
+
+  const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
+  assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');
 });

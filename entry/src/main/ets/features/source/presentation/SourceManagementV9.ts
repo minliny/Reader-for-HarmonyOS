@@ -1,5 +1,6 @@
 import type { BookSource, SourceCheckHistoryEntry, SourceCheckOutcome, SourceCheckReport, SourceCheckReportStep, SourceDebugLog, SourceGroupCatalogData } from '../application/SourceGateway';
 import { httpUrlHostname } from '../../../platform/network/HttpTransportPolicy.ts';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors.ts';
 
 
 export type SourceV9View = 'list' | 'import' | 'subscriptions' | 'groups' | 'group-detail' | 'login';
@@ -10,12 +11,11 @@ export type SourceV9ListAction =
 
 /** The four mineral tones are specific to the v9 diagnostic stages. */
 export function sourceV9ReportFill(tone: SourceV9ReportTone, scheme: string): string | undefined {
-  const night = scheme === 'night';
   switch (tone) {
-    case 'content': return scheme === 'night' ? '#3FA374' : '#247551';
-    case 'partial': return night ? '#98BA52' : '#7C9C35';
-    case 'earlyFailure': return night ? '#E0655B' : '#C24136';
-    case 'deepFailure': return night ? '#E09F46' : '#C97A22';
+    case 'content': return readerAppColor('app.sourceUi.statusContent', scheme);
+    case 'partial': return readerAppColor('app.sourceUi.statusPartial', scheme);
+    case 'earlyFailure': return readerAppColor('app.sourceUi.statusEarlyFailure', scheme);
+    case 'deepFailure': return readerAppColor('app.sourceUi.statusDeepFailure', scheme);
     default: return undefined;
   }
 }

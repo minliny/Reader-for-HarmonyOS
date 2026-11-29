@@ -448,14 +448,14 @@ export struct ReaderControlPanel {
           .width(this.motion.layoutFrame().shell.width).height(this.motion.layoutFrame().shell.height)
           .position({ x: 0, y: this.motion.layoutFrame().shell.y })
           .backgroundColor(this.motion.directSheetVisible() ?
-            (this.appScheme === 'night' ? '#FF222824' : '#FFF7F4EE') :
+            readerAppColor('app.surface.sheetBacking', this.appScheme) :
             (this.motionPaint.visualVisibilityProgress > 0 && this.surfaceMaterial('controlPanel').frosted ?
               Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.appScheme)))
           .backgroundEffect(!this.motion.directSheetVisible() && this.motionPaint.visualVisibilityProgress > 0 &&
             this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
           .borderRadius(TOK_RADIUS_XL)
-          .border({ width: 1, color: this.appScheme === 'night' ? '#2EFFFFFF' : '#E6FFFFFF' })
-          .outline({ width: 1, color: this.appScheme === 'night' ? '#24FFFFFF' : '#161E2421', radius: TOK_RADIUS_XL })
+          .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) })
+          .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
           .shadow(this.surfaceMaterial('controlPanel').native ?
             READER_NO_SHADOW : readerFloatingHudShadow(this.appScheme, 'bottom'))
           .opacity(this.motion.layoutFrame().shell.opacity)
@@ -467,7 +467,7 @@ export struct ReaderControlPanel {
           .id('reader-control-full-sheet-backing')
           .width(this.motion.layoutFrame().shell.width).height(this.motion.layoutFrame().shell.height)
           .position({ x: 0, y: this.motion.layoutFrame().shell.y })
-          .backgroundColor(this.appScheme === 'night' ? '#FF222824' : '#FFF7F4EE')
+          .backgroundColor(readerAppColor('app.surface.sheetBacking', this.appScheme))
           .borderRadius(TOK_RADIUS_XL)
           .opacity(!this.surfaceMaterial('controlPanel').frosted &&
             !this.motion.directSheetVisible() && this.motion.contentLocation().level === 'secondary' ?

@@ -1,7 +1,8 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerSurfaceElevation,
-  resolvePopupSpec, resolveDialogSpec, resolveDrawerSpec,
+import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
+  readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,
+  resolvePopupSpec, resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec,
   type SheetSpecId } from './ReaderSurfaceSpecs';
 import { ReaderInsetsVp } from '../foundation/ReaderWindowMetrics';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
@@ -68,6 +69,20 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'), READER_NO_SHADOW);
       instance.borderRadius(corners)
         .hitTestBehavior(HitTestMode.Default).clip(true);
+      return;
+    }
+    if (this.id === 'download-sheet') {
+      const spec = resolveSheetSpec('download-sheet');
+      const frosted = this.material?.native !== true && this.material?.frosted === true;
+      const corners: OutlineRadiuses = { topLeft: spec.borderRadius, topRight: spec.borderRadius };
+      instance.width(this.width).constraintSize({ maxWidth: spec.maxWidth, maxHeight });
+      this.applyMaterialFrame(instance, readerFrostedSheetMaterial(this.scheme),
+        { width: { top: spec.hostBorderWidth },
+          color: frosted ? readerFrostedSheetBorder(this.scheme) : readerAppColor(spec.hostBorderRole, this.scheme) },
+        readerNativeSurfaceOutline(this.scheme, corners, 'top'),
+        readerSurfaceElevation(spec.hostElevation, this.scheme),
+        readerAppColor(spec.hostBackgroundRole, this.scheme));
+      instance.borderRadius(corners).hitTestBehavior(HitTestMode.Default).clip(true);
       return;
     }
     if (this.id === 'source-switch-window') {
@@ -204,7 +219,8 @@ export struct ReaderBoundedSurface {
 
   private frameModifier(): AttributeModifier<CommonAttribute> {
     const role = this.specId === 'source-switch-window' || this.specId === 'tts-config-picker' ? 'popoverMenu' :
-      this.specId === 'source-switch-drawer' || this.specId === 'reader-action-sheet' || this.specId === 'tts-config-manager' ?
+      this.specId === 'source-switch-drawer' || this.specId === 'reader-action-sheet' ||
+      this.specId === 'download-sheet' || this.specId === 'tts-config-manager' ?
         'modalSheet' : undefined;
     const effectiveScheme = this.scheme === 'auto' ? this.appThemeScheme : this.scheme;
     return new ReaderBoundedFrameModifier(this.specId, this.surfaceWidth, this.surfaceHeight,

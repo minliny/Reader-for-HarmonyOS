@@ -33,7 +33,13 @@ export struct ReaderBottomSheet {
   @Prop nativeId: string = '';
   @Prop drainPendingClose: boolean = false;
   @Prop scrollable: boolean = true;
+  @Prop hasHeader: boolean = false;
+  @Prop hasFooter: boolean = false;
+  @Prop maxSurfaceHeight: number = 0;
+  contentScroller: Scroller = new Scroller();
+  @BuilderParam header: () => void = this.emptyContent;
   @BuilderParam content: () => void = this.emptyContent;
+  @BuilderParam footer: () => void = this.emptyContent;
   onRequestClose: () => void = (): void => {};
   onOpening: () => void = (): void => {};
   onOpened: () => void = (): void => {};
@@ -41,6 +47,8 @@ export struct ReaderBottomSheet {
 
   @State private coverVisible: boolean = false;
   @State private frameVisible: boolean = false;
+  @State private measuredHeaderHeight: number = 0;
+  @State private measuredFooterHeight: number = 0;
   private mounted: boolean = false;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('bottom-sheet');
   private coverReady: boolean = false;
@@ -229,11 +237,29 @@ export struct ReaderBottomSheet {
   private frame(generation: number) {
     Column() {
       Column() {
+        if (this.hasHeader) {
+          Column() { this.header(); }.width('100%')
+            .onAreaChange((_old: Area, next: Area): void => {
+              const h = Number(next.height);
+              if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
+                this.measuredHeaderHeight = h;
+              }
+            });
+        }
         if (this.scrollable) {
-          Scroll() { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
-            .constraintSize({ maxHeight: Math.max(0, this.frameViewport().height - this.frameBottomPadding()) });
+          Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+            .constraintSize({ maxHeight: this.scrollableMaxHeight() });
         } else {
           this.content();
+        }
+        if (this.hasFooter) {
+          Column() { this.footer(); }.width('100%')
+            .onAreaChange((_old: Area, next: Area): void => {
+              const h = Number(next.height);
+              if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredFooterHeight) > 0.1) {
+                this.measuredFooterHeight = h;
+              }
+            });
         }
       }.width('100%')
         .padding({ bottom: this.frameBottomPadding() })
@@ -247,7 +273,7 @@ export struct ReaderBottomSheet {
         .clip(true);
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
       .renderGroup(!(this.frameMaterial().native || this.frameMaterial().frosted) && (!this.opened || !this.visible))
-      .constraintSize({ maxHeight: this.frameViewport().height })
+      .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
       .shadow(this.frameShadow())
       .clip(false)
@@ -312,6 +338,17 @@ export struct ReaderBottomSheet {
 
   private frameBottomPadding(): number {
     return readerBottomSheetBottomPadding(this.frameBottomSafeInset(), this.spec().contentBottom);
+  }
+
+  private maxSurfaceCapHeight(): number {
+    const viewportHeight = this.frameViewport().height;
+    return this.maxSurfaceHeight > 0 ? Math.min(viewportHeight, this.maxSurfaceHeight) : viewportHeight;
+  }
+
+  private scrollableMaxHeight(): number {
+    const headerReserve = this.hasHeader ? this.measuredHeaderHeight : 0;
+    const footerReserve = this.hasFooter ? this.measuredFooterHeight : 0;
+    return Math.max(0, this.maxSurfaceCapHeight() - this.frameBottomPadding() - headerReserve - footerReserve);
   }
 
   private frameShadow(): ShadowOptions {

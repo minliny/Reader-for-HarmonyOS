@@ -18,7 +18,7 @@ import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHea
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_CONTENT_MAX_W_TABLET, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SCREEN_INSET, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPasteButton } from '../../../ui/controls/ReaderPasteButton';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
@@ -1087,7 +1087,7 @@ export struct SourceV9TransferPage {
 
   @Builder
   private badge(label: string, ink: ReaderAppColorRole, surface: ReaderAppColorRole) {
-    Text(label).fontSize(10).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).flexShrink(0).maxLines(1)
+    Text(label).fontSize(10).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(5)
       .fontColor(this.color(ink)).backgroundColor(this.color(surface));
   }
@@ -1219,15 +1219,15 @@ export struct SourceV9TransferPage {
         if (this.state.subscriptions.length === 0 && !this.state.busy && !this.state.error && !this.state.writePending) {
           Column() {
             ReaderPageState({ variant: 'inline', message: '暂无订阅' });
-          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
-            .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
+          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
+            .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
         } else {
           Column() {
             ForEach(this.state.subscriptions, (sub: ManagedRuleSubscription, index: number): void => {
               this.subscriptionRow(sub, index);
             }, (sub: ManagedRuleSubscription): string => [sub.id, sub.name, sub.url, sub.type, sub.update, sub.autoUpdate].join(':'));
-          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
-            .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
+          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
+            .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
         }
       }.width('100%').padding({ bottom: 18 });
     }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
@@ -1237,14 +1237,14 @@ export struct SourceV9TransferPage {
 
   @Builder
   private partialSubscriptionApply(result: SourceV9PartialSubscriptionApply) {
-    Column({ space: 8 }) {
+    Column({ space: TOK_SPACE_XS }) {
       this.label('本次应用已确认 ' + result.confirmedCount + ' / ' + result.selectedCount + ' 项', 13, 'TOK_INK', true);
       if (result.message.length > 0) this.label(result.message, 12, 'TOK_DANGER');
       ForEach(result.details, (detail: SourceV9PartialApplyDetail): void => {
         Column({ space: 5 }) {
           this.label(detail.name + ' · 已确认 ' + detail.confirmedCount + ' / ' + detail.items.length, 12, 'TOK_INK', true);
           ForEach(detail.items, (item: SourceV9PartialApplyItem): void => {
-            Row({ space: 8 }) {
+            Row({ space: TOK_SPACE_XS }) {
               Column({ space: 2 }) {
                 this.label(item.name, 12, 'TOK_INK');
                 if (item.sourceId !== undefined) this.label(sourceV9DisplayUrl(item.sourceId), 10, 'TOK_MUTED');
@@ -1252,12 +1252,12 @@ export struct SourceV9TransferPage {
               this.label(item.confirmed ? '已确认' : '待核对', 11, item.confirmed ? 'app.status.good' : 'TOK_MUTED');
             }.width('100%');
           }, (item: SourceV9PartialApplyItem): string => item.key);
-        }.width('100%').alignItems(HorizontalAlign.Start).padding(8).borderRadius(10)
+        }.width('100%').alignItems(HorizontalAlign.Start).padding(TOK_SPACE_XS).borderRadius(TOK_RADIUS_MD + 2)
           .backgroundColor(this.color('app.sourceUi.field'));
       }, (detail: SourceV9PartialApplyDetail): string => String(detail.subscriptionId));
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(14)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(TOK_SPACE_SM).borderRadius(TOK_RADIUS_LG + 2)
       .backgroundColor(this.color('TOK_CARD_BG'))
-      .border({ width: 1, color: this.color('TOK_LINE') });
+      .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') });
   }
 
   @Builder

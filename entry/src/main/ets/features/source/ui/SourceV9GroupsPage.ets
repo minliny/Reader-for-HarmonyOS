@@ -18,7 +18,7 @@ import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHea
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_RADIUS_MD, TOK_SCREEN_INSET, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { type ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -899,10 +899,10 @@ export struct SourceV9GroupsPage {
         SourceV9TypeSeal({ category: source.category });
         Column({ space: 1 }) {
           Text(source.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14).lineHeight(20).maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14).lineHeight('20fp').maxFontScale(this.fontScale())
             .fontColor(this.color('TOK_INK'));
           Text(this.displayUrl(source)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight(16).maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight('16fp').maxFontScale(this.fontScale())
             .fontColor(this.color('app.sourceUi.muted'));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
       }.width('100%');
@@ -983,15 +983,15 @@ export struct SourceV9GroupsPage {
     this.field(this.name, placeholder, (input: string): void => this.setName(input));
     if (this.nameError(excludedId).length > 0) {
       Text(this.nameError(excludedId)).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontSize(12).lineHeight(17).maxFontScale(this.fontScale()).fontColor(this.color('app.sourceUi.danger'));
+        .fontSize(12).lineHeight('17fp').maxFontScale(this.fontScale()).fontColor(this.color('app.sourceUi.danger'));
     }
   }
 
   @Builder
   private field(value: string, placeholder: string, emit: (value: string) => void) {
     TextInput({ text: value, placeholder }).width('100%')
-      .constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(10)
-      .border({ width: 1, color: this.color('TOK_LINE_STRONG') })
+      .constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(TOK_RADIUS_MD + 2)
+      .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE_STRONG') })
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(this.color('TOK_INK'))
       .placeholderColor(this.color('app.sourceUi.muted')).backgroundColor(this.color('app.sourceUi.field'))
       .accessibilityText(placeholder).enabled(this.dialogEditable())
@@ -1023,10 +1023,10 @@ export struct SourceV9GroupsPage {
         SourceV9CircleCheck({ selected: this.selection.includes(source.sourceId), actionEnabled: this.dialogEditable(), interactive: false });
         Column({ space: 1 }) {
           Text(source.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight(18).maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('18fp').maxFontScale(this.fontScale())
             .fontColor(this.color('TOK_INK'));
           Text(this.displayUrl(source)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight(16).maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight('16fp').maxFontScale(this.fontScale())
             .fontColor(this.color('app.sourceUi.muted'));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         if (this.sourceGroup(source) !== '') {

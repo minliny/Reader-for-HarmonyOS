@@ -56,7 +56,7 @@ export function mangaDirectoryDisplay(source: MangaDirectoryDisplaySource): Mang
  * add a status; a VIP decoration does not imply that it has been purchased. */
 export function mangaDirectoryStatusWidth(statusText: string, fontScale: number = 1): number {
   if (statusText.length === 0) return 0;
-  const em = Array.from(statusText).reduce((sum: number, character: string): number =>
-    sum + (character.charCodeAt(0) < 128 ? MANGA_DIRECTORY_VISUAL.numericDigitWidthEm : 1), 0);
+  const ascii = statusText.match(/[\x00-\x7f]/g)?.length ?? 0;
+  const em = ascii * MANGA_DIRECTORY_VISUAL.numericDigitWidthEm + (statusText.length - ascii);
   return em * MANGA_DIRECTORY_VISUAL.metaFontSize * mangaDirectoryScale(fontScale) + MANGA_DIRECTORY_VISUAL.contentGap;
 }

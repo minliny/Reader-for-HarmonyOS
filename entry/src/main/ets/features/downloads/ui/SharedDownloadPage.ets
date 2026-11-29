@@ -36,7 +36,7 @@ import { SharedDownloadBookList, SharedDownloadBookListOwner, SharedDownloadBook
 import { SharedDownloadChapterList, SharedDownloadChapterListOwner, SharedDownloadChapterListPaint,
   type SharedDownloadChapterListView } from './SharedDownloadChapterList';
 import { SharedDownloadSheets, SharedDownloadSheetsOwner, SharedDownloadSheetsPaint, DownloadOperationsHeader,
-  DownloadOperationsBody, DownloadStorageCleanupIcon, DownloadConfirmationSurface, DownloadConfirmationSurfaceBody,
+  DownloadOperationsBody, DownloadSheetContent, DownloadStorageCleanupIcon, DownloadConfirmationSurface, DownloadConfirmationSurfaceBody,
   type SharedDownloadSheetsView } from './SharedDownloadSheets';
 
 /** Native implementation of the user-approved shared-download-demo.html layout. */
@@ -277,6 +277,7 @@ export struct SharedDownloadPage {
     sheetSlots: {
       operationsHeader: (opening: number): void => this.renderOperationsHeader(opening),
       operationsBody: (opening: number): void => this.renderOperationsBody(opening),
+      editingSheetContent: (opening: number): void => this.renderEditingSheetContent(opening),
       storageCleanupIcon: (): void => this.renderStorageCleanupIcon(),
       confirmationSurface: (opening: number, width: number, height: number): void =>
         this.renderConfirmationSurface(opening, width, height),
@@ -418,6 +419,11 @@ export struct SharedDownloadPage {
   @Builder
   private renderOperationsBody(opening: number) {
     DownloadOperationsBody(this.sheets, { opening });
+  }
+
+  @Builder
+  private renderEditingSheetContent(opening: number) {
+    DownloadSheetContent(this.sheets, { opening });
   }
 
   @Builder

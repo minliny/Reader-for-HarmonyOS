@@ -19,8 +19,11 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { registerReaderFonts, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
-import { readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerInteractiveSafeTop, readerStableInteractiveSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerStableContentSafeTop, readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerInteractiveSafeTop, readerStableInteractiveSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
@@ -65,6 +68,9 @@ export struct BookDirectoryPage {
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') @Watch('onMangaMetricsChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onMangaMetricsChanged')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @State private headerScrolled: boolean = false;
   @Prop @Watch('onIdentityChanged') sourceId: string = '';
   @Prop @Watch('onIdentityChanged') bookId: string = '';
   @Prop @Watch('onMangaMetricsChanged') catalogContext: 'detail' | 'reader' = 'reader';
@@ -351,11 +357,11 @@ export struct BookDirectoryPage {
   private mangaSummary() {
     Column({ space: visual.summaryGap }) {
       Text(this.bookTitle || '漫画目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
-        .fontWeight(visual.summaryFontWeight).fontSize(visual.summaryFontSize).lineHeight(visual.summaryLineHeight)
+        .fontWeight(visual.summaryFontWeight).fontSize(visual.summaryFontSize).lineHeight(`${visual.summaryLineHeight}fp`)
         .halfLeading(true).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
         .fontColor(mangaDirectoryColor('ink', this.appThemeScheme)).width('100%').wordBreak(WordBreak.BREAK_WORD);
       Text(this.mangaSummaryLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontWeight(visual.bodyFontWeight).fontSize(visual.countFontSize).lineHeight(visual.countLineHeight)
+        .fontWeight(visual.bodyFontWeight).fontSize(visual.countFontSize).lineHeight(`${visual.countLineHeight}fp`)
         .halfLeading(true).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
         .fontColor(mangaDirectoryColor('muted', this.appThemeScheme)).width('100%');
     }.width('100%').alignItems(HorizontalAlign.Start).margin({ bottom: visual.summaryBottom });
@@ -1009,8 +1015,27 @@ export struct BookDirectoryPage {
     return readerScrollLayout(this.geometry, { mode: 'contentOffset' });
   }
 
+  private detailTopSafeInset(): number {
+    if (this.catalogContext !== 'detail' || !isReaderNativeChromeStyle(this.navigationPreferences)) return 0;
+    return this.readerWindowMetricsRevision < 0 ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
   private mangaFrameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
+    if (this.catalogContext === 'detail') {
+      return resolveReaderPageChromeFrameStyle({
+        appThemeScheme: this.appThemeScheme,
+        navigationPreferences: this.navigationPreferences,
+        backgroundColor: pageBackground,
+        floatingHeader: true,
+        embeddedWide: false,
+        scrolled: this.headerScrolled,
+        topSafeInset: this.detailTopSafeInset(),
+        edgeToEdgeNativeTop: isReaderNativeChromeStyle(this.navigationPreferences),
+        headerTransparent: true,
+        footerBackground: pageBackground,
+      });
+    }
     return readerFrameStyle({ backgroundColor: pageBackground, alignment: 'top',
       headerBackground: pageBackground, headerTransparent: true, footerBackground: pageBackground });
   }
@@ -1026,10 +1051,28 @@ export struct BookDirectoryPage {
     const minimumHeaderHeight = mangaDirectoryHeaderHeight(this.mangaFontScale());
     const header = this.headerFrame();
     const footer = this.mangaFooterFrame();
-    input.headerTop = this.topInset() + visual.headerSafeGap;
-    input.headerHeight = Math.max(minimumHeaderHeight, this.measurements.readForGeneration('bookDirectory:mangaHeader', this.measurementKey, minimumHeaderHeight));
-    input.headerInsetLeft = header.left;
-    input.headerInsetRight = header.right;
+    const measuredHeader = Math.max(minimumHeaderHeight,
+      this.measurements.readForGeneration('bookDirectory:mangaHeader', this.measurementKey, minimumHeaderHeight));
+    if (this.catalogContext === 'detail') {
+      applyReaderPageChromeHeader(input, {
+        floatingHeader: true,
+        navigationPreferences: this.navigationPreferences,
+        topSafeInset: this.detailTopSafeInset(),
+        measuredHeaderHeight: measuredHeader,
+        fallbackFloatingHeight: minimumHeaderHeight,
+        fallbackNativeHeight: minimumHeaderHeight,
+      });
+      if (!isReaderNativeChromeStyle(this.navigationPreferences)) {
+        input.headerTop = this.topInset() + visual.headerSafeGap;
+        input.headerInsetLeft = header.left;
+        input.headerInsetRight = header.right;
+      }
+    } else {
+      input.headerTop = this.topInset() + visual.headerSafeGap;
+      input.headerHeight = measuredHeader;
+      input.headerInsetLeft = header.left;
+      input.headerInsetRight = header.right;
+    }
     input.footerInsetLeft = footer.left;
     input.footerInsetRight = footer.right;
     input.footerBottom = this.mangaBottomInset() + this.mangaFooterBottomOffset();

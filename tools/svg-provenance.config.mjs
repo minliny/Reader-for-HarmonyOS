@@ -1,6 +1,25 @@
 import { readFileSync } from 'node:fs';
-import { downloadVisualColor } from '../entry/src/main/ets/features/downloads/ui/SharedDownloadVisualSpec.ts';
-import { mangaDirectoryColor } from '../entry/src/main/ets/features/manga/ui/MangaDirectoryVisual.ts';
+import { readerAppColor } from '../entry/src/main/ets/ui/foundation/ReaderAppColors.ts';
+
+function downloadVisualColor(role, scheme) {
+  switch (role) {
+    case 'ink': return readerAppColor('TOK_DOWNLOAD_INK', scheme);
+    case 'muted': return readerAppColor('TOK_DOWNLOAD_MUTED', scheme);
+    case 'green': return readerAppColor('TOK_DOWNLOAD_GREEN', scheme);
+    case 'greenInk': return readerAppColor('TOK_DOWNLOAD_GREEN_INK', scheme);
+    case 'danger': return readerAppColor('TOK_DOWNLOAD_DANGER', scheme);
+    default: return readerAppColor('TOK_DOWNLOAD_INK', scheme);
+  }
+}
+
+function mangaDirectoryColor(role, scheme) {
+  const theme = scheme === 'night' || scheme === 'theme-dark' ? 'night' : 'day';
+  switch (role) {
+    case 'ink': return readerAppColor('TOK_INK', theme);
+    case 'accent': return readerAppColor('TOK_PRIMARY_TEXT', theme);
+    default: return readerAppColor('TOK_INK', theme);
+  }
+}
 export const SVG_PROVENANCE_SCHEMA_VERSION = 1;
 export const SVG_FIGMA_FILE_KEY = 'klhs2jMM4MncaJFqZMfqEK';
 export const SVG_FIGMA_ICON_PAGE_NODE_ID = '259:4';

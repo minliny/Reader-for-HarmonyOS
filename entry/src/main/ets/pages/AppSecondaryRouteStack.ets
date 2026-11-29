@@ -148,6 +148,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         books: $$.presentations.selection.selection.books,
         ready: $$.presentations.selection.selection.ready,
         initialSelectedKey: $$.presentations.selection.selection.initialKey,
+        headerTopSafeInset: $$.headerTopSafeInset,
         busy: $$.presentations.selection.snapshot.batchRemovalBusy || $$.presentations.selection.selectionVerifying,
         isInputAllowed: (): boolean => {
           const current = $$.actions.current();

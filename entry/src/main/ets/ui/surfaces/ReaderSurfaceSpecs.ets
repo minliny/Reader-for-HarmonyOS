@@ -1,7 +1,7 @@
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderAppColorRole } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
-import { SOURCE_CHROME_VISUAL as SOURCE_SWITCH_VISUAL } from '../foundation/ReaderSourceChromeVisual';
+import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 
 export type ReaderSurfaceElevationKind = 'embedded' | 'fixed' | 'floating' | 'raised' | 'popover' | 'sheet' | 'card' | 'cover' | 'control' | 'dialog';
 class ReaderSurfaceElevationSpec {
@@ -264,12 +264,32 @@ export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKi
   return '#0A1E2421';
 }
 const READER_BOTTOM_SHEET_RADIUS_VP = 24;
+const READER_BOTTOM_SHEET_MAX_WIDTH = 390;
+const READER_BOTTOM_SHEET_COMPACT_VIEWPORT_WIDTH = 380;
+const READER_BOTTOM_SHEET_SIDE_INSET = 20;
+const READER_BOTTOM_SHEET_COMPACT_SIDE_INSET = TOK_SCREEN_INSET;
+const READER_DRAWER_GRIP_WIDTH = 40;
+const READER_DRAWER_GRIP_HEIGHT = 5;
+const READER_DRAWER_GRIP_TOP = 12;
+const READER_DRAWER_GRIP_BOTTOM = 8;
+const READER_DRAWER_HEADING_HEIGHT = 44;
+const READER_DRAWER_CLOSE_ICON_SIZE = 22;
+const READER_DRAWER_TITLE_FONT_WEIGHT = 700;
+const READER_DRAWER_TITLE_FONT_SIZE = 24;
+const READER_DRAWER_TITLE_LINE_HEIGHT = 32;
+const READER_ACTION_ROW_HEIGHT = 50;
+const READER_ACTION_ROW_PADDING_Y = 4;
+const READER_ACTION_ROW_GAP = 12;
+const READER_ACTION_LABEL_FONT_SIZE = 14;
+const READER_ACTION_LABEL_LINE_HEIGHT = 20;
+const READER_ACTION_SECONDARY_FONT_SIZE = 12;
+const READER_ACTION_SECONDARY_LINE_HEIGHT = 18;
 
 /** Actual drawer frames, including the selected source drawer. Owners supply
  * measured geometry and safe insets; the existing bounded surface paints it. */
 export type DrawerSpecId = 'reader-action-sheet' | 'source-switch-drawer';
 export class DrawerSurfaceSpec {
-  readonly maxWidth: number = SOURCE_SWITCH_VISUAL.drawerMaxWidth;
+  readonly maxWidth: number = READER_BOTTOM_SHEET_MAX_WIDTH;
   readonly cornerRadius: number = READER_BOTTOM_SHEET_RADIUS_VP;
   readonly surfaceRole: ReaderAppColorRole = 'app.surface.glassHeavy';
   readonly lineRole: ReaderAppColorRole = 'app.border.menu';
@@ -279,35 +299,35 @@ export class DrawerSurfaceSpec {
   readonly scrimRole: ReaderAppColorRole = 'TOK_SS_DRAWER_SCRIM';
   readonly inkRole: ReaderAppColorRole = 'TOK_INK';
   readonly minimumContentHeight: number = 0;
-  readonly contentInset: number = SOURCE_SWITCH_VISUAL.normalSideInset;
-  readonly sideContentInset: number = SOURCE_SWITCH_VISUAL.normalSideInset;
-  readonly compactSideContentInset: number = SOURCE_SWITCH_VISUAL.narrowSideInset;
-  readonly compactViewportWidth: number = SOURCE_SWITCH_VISUAL.narrowWidthThreshold;
-  readonly handleWidth: number = SOURCE_SWITCH_VISUAL.gripWidth;
-  readonly handleHeight: number = SOURCE_SWITCH_VISUAL.gripHeight;
-  readonly handleTop: number = SOURCE_SWITCH_VISUAL.gripMarginTop;
-  readonly handleBottom: number = SOURCE_SWITCH_VISUAL.gripMarginBottom;
-  readonly handleZone: number = SOURCE_SWITCH_VISUAL.gripMarginTop + SOURCE_SWITCH_VISUAL.gripHeight + SOURCE_SWITCH_VISUAL.gripMarginBottom;
+  readonly contentInset: number = READER_BOTTOM_SHEET_SIDE_INSET;
+  readonly sideContentInset: number = READER_BOTTOM_SHEET_SIDE_INSET;
+  readonly compactSideContentInset: number = READER_BOTTOM_SHEET_COMPACT_SIDE_INSET;
+  readonly compactViewportWidth: number = READER_BOTTOM_SHEET_COMPACT_VIEWPORT_WIDTH;
+  readonly handleWidth: number = READER_DRAWER_GRIP_WIDTH;
+  readonly handleHeight: number = READER_DRAWER_GRIP_HEIGHT;
+  readonly handleTop: number = READER_DRAWER_GRIP_TOP;
+  readonly handleBottom: number = READER_DRAWER_GRIP_BOTTOM;
+  readonly handleZone: number = READER_DRAWER_GRIP_TOP + READER_DRAWER_GRIP_HEIGHT + READER_DRAWER_GRIP_BOTTOM;
   readonly closeSize: number = 44;
-  readonly closeIcon: number = SOURCE_SWITCH_VISUAL.closeIconSize;
+  readonly closeIcon: number = READER_DRAWER_CLOSE_ICON_SIZE;
   readonly closeTop: number = 0;
   readonly closeRight: number = 0;
   readonly titleFontFamily: string = 'ReaderNotoSansSCUIBold';
-  readonly titleFontWeight: number = SOURCE_SWITCH_VISUAL.titleFontWeight;
-  readonly titleFontSize: number = SOURCE_SWITCH_VISUAL.titleFontSize;
-  readonly titleLineHeight: number = SOURCE_SWITCH_VISUAL.titleLineHeight;
+  readonly titleFontWeight: number = READER_DRAWER_TITLE_FONT_WEIGHT;
+  readonly titleFontSize: number = READER_DRAWER_TITLE_FONT_SIZE;
+  readonly titleLineHeight: number = READER_DRAWER_TITLE_LINE_HEIGHT;
   readonly titleMinFontScale: number = 0;
   get titleMaxFontScale(): number {
     const scale = readerWindowMetrics().systemFontScale;
     return Number.isFinite(scale) && scale > 1 ? scale : 1;
   }
-  readonly titleHeight: number = SOURCE_SWITCH_VISUAL.headingHeight;
+  readonly titleHeight: number = READER_DRAWER_HEADING_HEIGHT;
   readonly titleBottom: number = 0;
   readonly sideTitleFontFamily: string = 'ReaderNotoSansSCUIBold';
-  readonly sideTitleFontWeight: number = SOURCE_SWITCH_VISUAL.titleFontWeight;
-  readonly sideTitleFontSize: number = SOURCE_SWITCH_VISUAL.titleFontSize;
-  readonly sideTitleLineHeight: number = SOURCE_SWITCH_VISUAL.titleLineHeight;
-  readonly sideHeaderHeight: number = SOURCE_SWITCH_VISUAL.headingHeight + SOURCE_SWITCH_VISUAL.gripMarginTop + SOURCE_SWITCH_VISUAL.gripMarginBottom;
+  readonly sideTitleFontWeight: number = READER_DRAWER_TITLE_FONT_WEIGHT;
+  readonly sideTitleFontSize: number = READER_DRAWER_TITLE_FONT_SIZE;
+  readonly sideTitleLineHeight: number = READER_DRAWER_TITLE_LINE_HEIGHT;
+  readonly sideHeaderHeight: number = READER_DRAWER_HEADING_HEIGHT + READER_DRAWER_GRIP_TOP + READER_DRAWER_GRIP_BOTTOM;
   readonly sideHeaderBottom: number = 0;
   readonly handleRole: ReaderAppColorRole = 'TOK_SS_DRAWER_HANDLE';
   constructor(_id: DrawerSpecId) {}
@@ -507,24 +527,34 @@ export function resolveDialogSpec(id: DialogSpecId): DialogSurfaceSpec {
  * and width; the sheet content reads one shared contract for its measured
  * frame, handle, title and action rows.
  */
-export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status';
+export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet' | 'settings-select';
+
+export interface SheetSurfaceSpecOptions {
+  readonly compactHeader?: boolean;
+  readonly maxWidth?: number;
+  readonly horizontalInset?: number;
+  readonly titleInset?: number;
+  readonly contentBottom?: number;
+  readonly hostBackgroundRole?: ReaderAppColorRole;
+  readonly hostBorderRole?: ReaderAppColorRole;
+}
 
 /** One opaque frame and safe bottom, with naturally measured content. */
 export class SheetSurfaceSpec {
-  readonly maxWidth: number = SOURCE_SWITCH_VISUAL.drawerMaxWidth;
-  readonly horizontalInset: number = SOURCE_SWITCH_VISUAL.normalSideInset;
-  readonly handleWidth: number = SOURCE_SWITCH_VISUAL.gripWidth;
-  readonly handleHeight: number = SOURCE_SWITCH_VISUAL.gripHeight;
-  readonly handleTop: number = SOURCE_SWITCH_VISUAL.gripMarginTop;
-  readonly handleBottom: number = SOURCE_SWITCH_VISUAL.gripMarginBottom;
-  readonly titleInset: number = SOURCE_SWITCH_VISUAL.normalSideInset;
-  readonly titleHeight: number = SOURCE_SWITCH_VISUAL.headingHeight;
+  readonly maxWidth: number = READER_BOTTOM_SHEET_MAX_WIDTH;
+  readonly horizontalInset: number = READER_BOTTOM_SHEET_SIDE_INSET;
+  readonly handleWidth: number = READER_DRAWER_GRIP_WIDTH;
+  readonly handleHeight: number = READER_DRAWER_GRIP_HEIGHT;
+  readonly handleTop: number = READER_DRAWER_GRIP_TOP;
+  readonly handleBottom: number = READER_DRAWER_GRIP_BOTTOM;
+  readonly titleInset: number = READER_BOTTOM_SHEET_SIDE_INSET;
+  readonly titleHeight: number = READER_DRAWER_HEADING_HEIGHT;
   readonly titleBottom: number = 0;
   readonly titleFontFamily: string = 'ReaderNotoSansSCUIBold';
-  readonly titleFontWeight: number = SOURCE_SWITCH_VISUAL.titleFontWeight;
-  readonly titleFontSize: number = SOURCE_SWITCH_VISUAL.titleFontSize;
-  readonly titleLineHeight: number = SOURCE_SWITCH_VISUAL.titleLineHeight;
-  readonly contentBottom: number = SOURCE_SWITCH_VISUAL.normalSideInset;
+  readonly titleFontWeight: number = READER_DRAWER_TITLE_FONT_WEIGHT;
+  readonly titleFontSize: number = READER_DRAWER_TITLE_FONT_SIZE;
+  readonly titleLineHeight: number = READER_DRAWER_TITLE_LINE_HEIGHT;
+  readonly contentBottom: number = READER_BOTTOM_SHEET_SIDE_INSET;
   readonly borderRadius: number = READER_BOTTOM_SHEET_RADIUS_VP;
   readonly handleRole: ReaderAppColorRole = 'TOK_SS_DRAWER_HANDLE';
   readonly titleRole: ReaderAppColorRole = 'TOK_INK';
@@ -538,15 +568,22 @@ export class SheetSurfaceSpec {
   readonly closeIcon: number = 18;
   readonly titleGap: number = 8;
 
-  constructor(compactHeader: boolean = false) {
-    this.compactHeader = compactHeader;
-    if (compactHeader) {
+  constructor(compactHeader: boolean = false, options?: SheetSurfaceSpecOptions) {
+    this.compactHeader = options?.compactHeader ?? compactHeader;
+    if (this.compactHeader) {
       this.handleWidth = 34; this.handleHeight = 4;
       this.handleTop = 10; this.handleBottom = 7;
       this.titleHeight = 44; this.titleBottom = 12;
       this.titleFontFamily = 'ReaderNotoSansSCUIMedium';
       this.titleFontWeight = 500; this.titleFontSize = 16; this.titleLineHeight = 24;
     }
+    if (options?.maxWidth !== undefined) this.maxWidth = options.maxWidth;
+    if (options?.horizontalInset !== undefined) this.horizontalInset = options.horizontalInset;
+    if (options?.titleInset !== undefined) this.titleInset = options.titleInset;
+    else if (options?.horizontalInset !== undefined) this.titleInset = options.horizontalInset;
+    if (options?.contentBottom !== undefined) this.contentBottom = options.contentBottom;
+    if (options?.hostBackgroundRole !== undefined) this.hostBackgroundRole = options.hostBackgroundRole;
+    if (options?.hostBorderRole !== undefined) this.hostBorderRole = options.hostBorderRole;
   }
 }
 
@@ -554,6 +591,19 @@ const SHEET_SPECS: Record<SheetSpecId, SheetSurfaceSpec> = {
   'bookshelf-book-action': new SheetSurfaceSpec(),
   'search-result-filter': new SheetSurfaceSpec(true),
   'search-task-status': new SheetSurfaceSpec(true),
+  'download-sheet': new SheetSurfaceSpec(true, {
+    maxWidth: TOK_CONTENT_MAX_W_TABLET,
+    horizontalInset: TOK_SCREEN_INSET,
+    contentBottom: TOK_SCREEN_INSET,
+    hostBackgroundRole: 'app.surface.menuSolid',
+  }),
+  'settings-select': new SheetSurfaceSpec(true, {
+    maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
+    horizontalInset: 14,
+    contentBottom: 20,
+    hostBackgroundRole: 'app.surface.sheetBacking',
+    hostBorderRole: 'app.border.sheetTopSubtle',
+  }),
 };
 
 export function resolveSheetSpec(id: SheetSpecId): SheetSurfaceSpec {
@@ -574,22 +624,22 @@ export class ActionSheetSurfaceSpec {
   readonly labelFontWeight: number = 500;
   readonly inkRole: ReaderAppColorRole = 'TOK_INK';
   readonly mutedRole: ReaderAppColorRole = 'TOK_MUTED';
-  readonly dangerRole: ReaderAppColorRole = 'TOK_DOWNLOAD_DANGER';
+  readonly dangerRole: ReaderAppColorRole = 'app.action.destructive';
   readonly lineRole: ReaderAppColorRole = 'TOK_ROW_DIVIDER';
   readonly groupRole: ReaderAppColorRole = 'TOK_SS_WINDOW_BG';
   readonly iconContainer: number = 36;
   readonly iconRadius: number = 14;
-  readonly rowHeight: number = SOURCE_SWITCH_VISUAL.rowHeight;
-  readonly rowPaddingY: number = SOURCE_SWITCH_VISUAL.rowPaddingY;
-  readonly rowGap: number = SOURCE_SWITCH_VISUAL.rowGap;
+  readonly rowHeight: number = READER_ACTION_ROW_HEIGHT;
+  readonly rowPaddingY: number = READER_ACTION_ROW_PADDING_Y;
+  readonly rowGap: number = READER_ACTION_ROW_GAP;
   readonly rowInsetLeft: number = 0;
   readonly rowInsetRight: number = 0;
-  readonly labelFontSize: number = SOURCE_SWITCH_VISUAL.sourceNameFontSize;
-  readonly labelLineHeight: number = SOURCE_SWITCH_VISUAL.sourceNameLineHeight;
-  readonly secondaryFontSize: number = SOURCE_SWITCH_VISUAL.latestChapterFontSize;
-  readonly secondaryLineHeight: number = SOURCE_SWITCH_VISUAL.latestChapterLineHeight;
-  readonly trailingFontSize: number = SOURCE_SWITCH_VISUAL.latestChapterFontSize;
-  readonly trailingLineHeight: number = SOURCE_SWITCH_VISUAL.latestChapterLineHeight;
+  readonly labelFontSize: number = READER_ACTION_LABEL_FONT_SIZE;
+  readonly labelLineHeight: number = READER_ACTION_LABEL_LINE_HEIGHT;
+  readonly secondaryFontSize: number = READER_ACTION_SECONDARY_FONT_SIZE;
+  readonly secondaryLineHeight: number = READER_ACTION_SECONDARY_LINE_HEIGHT;
+  readonly trailingFontSize: number = READER_ACTION_SECONDARY_FONT_SIZE;
+  readonly trailingLineHeight: number = READER_ACTION_SECONDARY_LINE_HEIGHT;
   readonly iconSize: number = 22;
   readonly chevronSize: number = 14;
   readonly dividerHeight: number = 0.5;

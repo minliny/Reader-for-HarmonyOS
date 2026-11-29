@@ -31,7 +31,7 @@ import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
 import { ReaderSelectPanel } from '../../../ui/controls/ReaderSelectPanel';
-import { TOK_BORDER_W, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import type { SourceTextLayoutScope } from './SourceManagementListRow';
 import type { SourceProjectionTrigger } from './SourceManagementVerification';
 
@@ -797,9 +797,9 @@ export function SourceManagementCategoryFilter($$: SourceManagementFiltersOwnerS
           .fontColor(readerAppColor($$.owner.paint().categoryValue === category ? 'app.sourceUi.primary' : 'app.sourceUi.muted', $$.owner.host.presentation.appThemeScheme()));
       }.layoutWeight(1)
         .constraintSize({ minHeight: readerScaledControlHeight(28, 16, $$.owner.host.native.fontScale()) })
-        .padding(2).borderRadius(8)
+        .padding(2).borderRadius(TOK_RADIUS_MD)
         .attributeModifier(new ReaderPressFeedback($$.owner.paint().categoryValue === category ?
-          readerAppColor('TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()) : Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 8))
+          readerAppColor('TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()) : Color.Transparent, $$.owner.host.presentation.appThemeScheme(), TOK_RADIUS_MD))
         .shadow(readerSurfaceElevation($$.owner.paint().categoryValue === category ? 'card' : 'embedded', $$.owner.host.presentation.appThemeScheme()))
         .animation($$.owner.host.presentation.reduceMotion() ? undefined : readerMotionAnimateParam('app.control.press', false))
         .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(28, 16, $$.owner.host.native.fontScale())))
@@ -815,7 +815,7 @@ export function SourceManagementCategoryFilter($$: SourceManagementFiltersOwnerS
     }, (category: string): string => category);
   }.id('reader-source-category-filter').width($$.owner.host.native.contentFrame().width)
     .constraintSize({ minHeight: readerScaledControlHeight(32, 16, $$.owner.host.native.fontScale()) })
-    .padding(2).borderRadius(10).margin({ top: 12 })
+    .padding(2).borderRadius(TOK_RADIUS_MD + 2).margin({ top: TOK_SPACE_SM })
     .backgroundColor(readerAppColor('app.sourceUi.field', $$.owner.host.presentation.appThemeScheme()));
 }
 
@@ -826,7 +826,7 @@ function SourceFilterStatusFilter($$: SourceManagementFiltersOwnerSlot) {
     SourceFilterChip({ owner: $$.owner }, '已启用', 'enabled');
     SourceFilterChip({ owner: $$.owner }, '已停用', 'disabled');
     SourceFilterChip({ owner: $$.owner }, '异常', 'error');
-  }.id('reader-source-status-filter').width($$.owner.host.native.contentFrame().width).margin({ top: 8 });
+  }.id('reader-source-status-filter').width($$.owner.host.native.contentFrame().width).margin({ top: TOK_SPACE_XS });
 }
 
 @Builder

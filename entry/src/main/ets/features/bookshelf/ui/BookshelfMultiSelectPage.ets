@@ -4,12 +4,16 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
@@ -47,6 +51,8 @@ export struct BookshelfMultiSelectPage {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerAppForeground') private appForeground: boolean = true;
   @StorageLink('readerReduceMotion') private appReduceMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onGeometryInputsChanged')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @StorageLink('readerWindowMetricsRevision') @Watch('onGeometryInputsChanged') private readerWindowMetricsRevision: number = 0;
   @StorageLink('readerBookshelfViewMode') private storedViewMode: string = DEFAULT_BOOKSHELF_VIEW;
@@ -54,6 +60,7 @@ export struct BookshelfMultiSelectPage {
   @StorageLink('readerBookshelfContentFilter') @Watch('reconcileSelection') private contentFilter: string = 'all';
   @Prop @Watch('reconcileSelection') books: ShelfBook[] = [];
   @Prop initialSelectedKey: string = '';
+  @Prop @Watch('onGeometryInputsChanged') headerTopSafeInset: number = 0;
   @Prop busy: boolean = false;
   @Prop ready: boolean = true;
   isInputAllowed: (() => boolean) | undefined = undefined;
@@ -61,7 +68,9 @@ export struct BookshelfMultiSelectPage {
   onRemoveSelected: (keys: string[]) => void = (_keys: string[]): void => {};
   @State private viewportWidth: number = 0;
   @State private selectedKeys: string[] = [];
+  @State private headerScrolled: boolean = false;
   @State private pressedBookKey: string = '';
+  private readonly listScroller: Scroller = new Scroller();
   private readonly delayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
     this.pressedBookKey = key;
   });
@@ -103,10 +112,22 @@ export struct BookshelfMultiSelectPage {
     this.footerInputs = '';
   }
 
+  private resolvedHeaderTopSafeInset(): number {
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
-    return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: pageBackground,
-      footerBackground: pageBackground });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.appThemeScheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: pageBackground,
+      floatingHeader: true,
+      scrolled: this.headerScrolled,
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
+      edgeToEdgeNativeTop: false,
+      footerBackground: pageBackground,
+    });
   }
 
   build() {
@@ -151,7 +172,7 @@ export struct BookshelfMultiSelectPage {
         .padding({ top: this.geometry.content.startInset, bottom: this.geometry.content.endInset })
         .justifyContent(FlexAlign.Center);
     } else {
-    List({ space: GRID_ROW_GAP }) {
+    List({ space: GRID_ROW_GAP, scroller: this.listScroller }) {
       if (hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter)) {
         ListItem() {
           Row() {
@@ -198,8 +219,19 @@ export struct BookshelfMultiSelectPage {
     .alignListItem(ListItemAlign.Center)
     .scrollBar(BarState.Off)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+    .onDidScroll((_dx: number, _dy: number): void => { this.updateListScroll(); })
     .onScrollStart((): void => this.delayedPress.cancel());
     }
+  }
+
+  private updateListScroll(): void {
+    if (!this.mounted) return;
+    let offset = 0;
+    try {
+      offset = this.listScroller.currentOffset()?.yOffset ?? 0;
+    } catch (_unbound) {}
+    const scrolled = offset > 4;
+    if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
   }
 
   @Builder
@@ -283,7 +315,7 @@ export struct BookshelfMultiSelectPage {
     available: () => boolean = (): boolean => true) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(label())
-        .constraintSize({ minWidth: 84 }).maxLines(1)
+        .constraintSize({ minWidth: 84 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(TYPE_SHELF_SELECTION_ACTION.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_ACTION.fontWeight)
         .fontSize(TYPE_SHELF_SELECTION_ACTION.fontSizeFp)
@@ -363,49 +395,51 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private removeBar() {
-    Column({ space: 0 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        // The native button owns input. The sibling keeps the authored
-        // disabled opacity separate from the platform button's disabled tint.
-        Column({ space: 6 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_danger_trash_theme_night') : $r('app.media.reader_danger_trash'))
-              .width(22).height(22).opacity(!this.ready || this.busy ? 0 : 1);
-            if (!this.ready || this.busy) {
-              LoadingProgress().width(18).height(18).color(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme))
-                .enableLoading(this.appForeground && !this.appReduceMotion);
-            }
-          }.width(22).height(22);
-          Text('移除书架')
-            .fontFamily(TYPE_SHELF_SELECTION_REMOVE.fontFamily)
-            .fontWeight(TYPE_SHELF_SELECTION_REMOVE.fontWeight)
-            .fontSize(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp)
-            .lineHeight(this.removeLabelHeight())
-            .maxLines(1)
-            .fontColor(readerAppColor('TOK_DOWNLOAD_DANGER', this.appThemeScheme));
-        }.width('100%').alignItems(HorizontalAlign.Center)
-          .opacity(this.canRemoveSelection() ? 1 : 0.38)
-          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-        Button({ type: ButtonType.Normal, stateEffect: false }) {}
-          .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
-          .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999,
-            this.canRemoveSelection()))
-          .accessibilityText('移除书架')
-          .enabled(this.canRemoveSelection())
-          .onClick((): void => this.removeVisibleSelection());
-      }.width(Math.max(74, Math.ceil(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp * this.fontScale() * '移除书架'.length) + 8))
-        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'primary-dock', id: 'bookshelf-multi-select-remove' } as LayoutInvariantTag : undefined)
-        .constraintSize({ minHeight: this.removeActionHeight() });
-    }
-    .width('100%')
-    .padding({ top: 12, bottom: this.bottomInset(), left: this.leftSafeInset(), right: this.rightSafeInset() })
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor(readerAppColor('app.surface.dock', this.appThemeScheme))
-    .border({ width: { top: 1 }, color: readerAppColor('app.border.control', this.appThemeScheme) })
-    .borderRadius({ topLeft: 24, topRight: 24 })
-    .hitTestBehavior(HitTestMode.Default)
-    .onTouch((): void => {});
+    ReaderBottomActionDock({
+      scheme: this.appThemeScheme,
+      topRadius: 24,
+      paddingTop: 12,
+      paddingBottom: this.bottomInset(),
+      paddingLeft: this.leftSafeInset(),
+      paddingRight: this.rightSafeInset(),
+      content: (): void => { this.removeDockContent(); },
+    });
+  }
+
+  @Builder
+  private removeDockContent() {
+    Stack({ alignContent: Alignment.Center }) {
+      // The native button owns input. The sibling keeps the authored
+      // disabled opacity separate from the platform button's disabled tint.
+      Column({ space: 6 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_danger_trash_theme_night') : $r('app.media.reader_danger_trash'))
+            .width(22).height(22).opacity(!this.ready || this.busy ? 0 : 1);
+          if (!this.ready || this.busy) {
+            LoadingProgress().width(18).height(18).color(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme))
+              .enableLoading(this.appForeground && !this.appReduceMotion);
+          }
+        }.width(22).height(22);
+        Text('移除书架')
+          .fontFamily(TYPE_SHELF_SELECTION_REMOVE.fontFamily)
+          .fontWeight(TYPE_SHELF_SELECTION_REMOVE.fontWeight)
+          .fontSize(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp)
+          .lineHeight(`${this.removeLabelHeight()}vp`)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor('app.action.destructive', this.appThemeScheme));
+      }.padding({ left: 16, right: 16 }).alignItems(HorizontalAlign.Center)
+        .opacity(this.canRemoveSelection() ? 1 : 0.38)
+        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+      Button({ type: ButtonType.Normal, stateEffect: false }) {}
+        .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
+        .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999,
+          this.canRemoveSelection()))
+        .accessibilityText('移除书架')
+        .enabled(this.canRemoveSelection())
+        .onClick((): void => this.removeVisibleSelection());
+    }.constraintSize({ minWidth: 74, minHeight: this.removeActionHeight() })
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'primary-dock', id: 'bookshelf-multi-select-remove' } as LayoutInvariantTag : undefined);
   }
 
   private onGeometryInputsChanged(): void {
@@ -441,9 +475,14 @@ export struct BookshelfMultiSelectPage {
     input.viewportWidth = this.liveWidth();
     input.viewportHeight = this.viewportHeight;
     input.measurementRevision = ++this.measurementRevision;
-    input.headerHeight = this.measurements.readForGeneration('selection:header', this.measurementKey, this.selectionHeaderMinimumHeight());
-    input.headerInsetLeft = readerInteractiveSafeLeft(input.metrics);
-    input.headerInsetRight = readerInteractiveSafeRight(input.metrics);
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: true,
+      navigationPreferences: this.appearancePreferences,
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
+      measuredHeaderHeight: this.measurements.readForGeneration('selection:header', this.measurementKey, this.selectionHeaderMinimumHeight()),
+      fallbackFloatingHeight: this.selectionHeaderMinimumHeight(),
+      fallbackNativeHeight: this.selectionHeaderMinimumHeight(),
+    });
     input.footerInsetLeft = 0;
     input.footerInsetRight = 0;
     input.footerHeight = this.removeBarClearance();
