@@ -214,22 +214,22 @@ export const TYPE_SOURCE_SWITCH_CHAPTER = new ReaderTextStyle(
 
 // Selected 2026-10-06 novel source drawer.
 // Generated from Reader-UI/design/source-switch/source-switch.visual.json. Do not edit.
-// SHA256 205de7f89121243e6ef4490f4863c6f4874e928a7eb5a66f52b41f0275c8d977
+// SHA256 15fcb934931e2715e7aa71f978ad4aed3787af578504b4d71b20da9323f8e3d7
 // HarmonyOS uses the shared static UI faces with the reference line boxes.
 export const TYPE_SOURCE_SWITCH_NOVEL_HEADING = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 24, 32.4, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 18, 25.2, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 16, 21, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_METADATA = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 19.5, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 17, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_CAPTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 19.2, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 16.5, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_CURRENT_SOURCE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 12, 19.2, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_COLUMN = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11, 16.5, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 13, 20, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 12, 17, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 20, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT = new ReaderTextStyle(
@@ -259,7 +259,7 @@ export const TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS = new ReaderTextStyle(
 export const TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 20.4, undefined, 'system', 'appBaseline');
 export const TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 12, 20, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 12, 17, undefined, 'system', 'appBaseline');
 
 export const TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11, 20, undefined, 'system', 'appBaseline');

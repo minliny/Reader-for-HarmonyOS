@@ -10,22 +10,24 @@ export { sourceSwitchSearchLatency };
 export const SOURCE_SWITCH_DISCOVERY_ACTION = {
   refreshLabel: '重查',
   stopLabel: '停止',
-  minimumWidth: 64,
-  compactMinimumWidth: 58,
+  minimumWidth: 58,
+  compactMinimumWidth: 52,
   labelReserve: 4,
 };
 
 export const SOURCE_SWITCH_FILTER_GAP = 4;
 
 export function sourceSwitchNovelFilterRowHeight(fontScale: number): number {
-  return readerCompactSearchHeight(36, visual.discoveryActionLineHeight, fontScale);
+  return readerCompactSearchHeight(32, visual.discoveryActionLineHeight, fontScale);
 }
 
-export function sourceSwitchNovelFilterHeight(fontScale: number, sweepProgressVisible: boolean): number {
+export function sourceSwitchNovelToolbarHeight(fontScale: number): number {
   const scale = sourceSwitchNovelScale(fontScale);
-  const sortingHeight = Math.max(SEARCH_CONTROL_MIN_TARGET, Math.ceil(visual.discoveryActionLineHeight * scale + 12)) + 2;
-  const sweepHeight = sweepProgressVisible ? Math.ceil(11 * 1.5 * scale) + 7 + SOURCE_SWITCH_FILTER_GAP : 0;
-  return sourceSwitchNovelFilterRowHeight(scale) + sortingHeight + 2 * SOURCE_SWITCH_FILTER_GAP + sweepHeight;
+  return Math.max(36, Math.ceil(Math.max(visual.discoveryStatusLineHeight, visual.discoveryActionLineHeight) * scale + 12));
+}
+
+export function sourceSwitchNovelFilterHeight(fontScale: number, _sweepProgressVisible: boolean): number {
+  return sourceSwitchNovelToolbarHeight(fontScale) + 2;
 }
 
 export function sourceSwitchNovelChapter(candidate: SourceSwitchCandidate): string {
@@ -95,7 +97,9 @@ export function sourceSwitchNovelRowHeight(fontScale: number): number {
 }
 export function sourceSwitchNovelBookHeight(fontScale: number): number {
   const scale = sourceSwitchNovelScale(fontScale);
-  return scale === 1 ? visual.bookHeight : Math.max(visual.bookHeight, visual.bookPaddingY * 2 + visual.bookMetadataLineBoxes * scale);
+  return scale === 1 ? visual.bookHeight : Math.max(visual.bookHeight,
+    visual.bookPaddingY * 2 + (visual.bookTitleLineHeight + visual.authorLineHeight + visual.metadataLineHeight + 6) * scale +
+    sourceSwitchNovelFilterRowHeight(scale) + 8);
 }
 export function sourceSwitchNovelHeadingHeight(fontScale: number): number {
   return Math.max(visual.headingHeight, visual.titleLineHeight * sourceSwitchNovelScale(fontScale));
@@ -118,8 +122,8 @@ export function sourceSwitchNovelDiscoveryActionWidth(width: number, fontScale: 
     labelWidth + visual.discoveryActionIconSize + visual.discoveryActionGap + 2 * paddingX + action.labelReserve));
 }
 export function sourceSwitchNovelDiscoveryActionVisibleHeight(fontScale: number): number {
-  return Math.max(visual.discoveryActionVisibleHeight,
-    visual.discoveryActionLineHeight * sourceSwitchNovelScale(fontScale) + visual.discoveryActionPaddingY * 2);
+  const scale = sourceSwitchNovelScale(fontScale);
+  return Math.max(visual.discoveryActionVisibleHeight, Math.ceil(visual.discoveryActionLineHeight * scale + 8));
 }
 export function sourceSwitchNovelDiscoveryActionHitHeight(fontScale: number): number {
   return Math.max(visual.discoveryActionMinHeight,
