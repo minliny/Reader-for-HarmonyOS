@@ -163,7 +163,7 @@ export class SharedDownloadChapterListOwner {
       return downloadVisualColor('danger', scheme);
     }
     if (chapter.localComplete || sharedDownloadChapterIsRunning(chapter) || chapter.queueState === 'paused') {
-      return readerAppColor('TOK_LINE_STRONG', scheme);
+      return readerAppColor('TOK_PRIMARY_BORDER', scheme);
     }
     return readerAppColor('app.border.control', scheme);
   }
@@ -570,7 +570,7 @@ function DownloadChapterGroup(owner: SharedDownloadChapterListOwner, input: Down
   }.width('100%').alignItems(VerticalAlign.Center).constraintSize({ minHeight: 34 }).padding({ left: 12, right: 12, top: 7, bottom: 7 })
     .margin({ top: 10, bottom: 6 })
     .backgroundColor(readerAppColor('app.segment.surface', owner.view.frame.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.contentCard', owner.view.frame.scheme()) })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) })
     .borderRadius(10);
 }
 
@@ -676,11 +676,11 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
         bottom: TOK_BORDER_W,
       },
       color: {
-        left: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
-        right: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
-        top: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
+        left: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()),
+        right: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()),
+        top: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()),
         bottom: readerAppColor(
-          owner.chapterGroupEnd(input.book(), input.chapter()) ? 'app.border.contentCard' : 'TOK_LINE_STRONG',
+          owner.chapterGroupEnd(input.book(), input.chapter()) ? 'TOK_LINE_STRONG' : 'TOK_LINE',
           owner.view.frame.scheme(),
         ),
       },

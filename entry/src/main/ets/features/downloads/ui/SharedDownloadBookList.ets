@@ -313,13 +313,19 @@ export class SharedDownloadBookListOwner {
     const avail = this.listToolsAvailableWidth();
     const labelWidth = this.measureToolLabelVp(this.sortLabel(), TYPE_DOWNLOAD_LIST_TOOLS.fontSizeFp,
       TYPE_DOWNLOAD_LIST_TOOLS.fontFamily, TYPE_DOWNLOAD_LIST_TOOLS.fontWeight);
-    return Math.min(Math.max(0, avail - 8 - 24 - 4 - 18), Math.max(36, labelWidth + 4));
+    return Math.min(Math.max(0, avail - 8 - 24 - 4 - 20), Math.max(36, labelWidth + 4));
   }
 
-  listSortWidth(): number { return 24 + 4 + this.listSortLabelWidth() + 18; }
+  listSortWidth(): number { return 24 + 4 + this.listSortLabelWidth() + 20; }
+
+  listToolCountLabel(): string {
+    if (this.view.input.loading() && this.view.input.books().length === 0) return '';
+    return `${this.visibleBooks().length} / ${this.view.input.books().length} 本书`;
+  }
 
   listToolCountWidth(): number {
-    const countLabel = `${this.visibleBooks().length} / ${this.view.input.books().length} 本书`;
+    const countLabel = this.listToolCountLabel();
+    if (countLabel.length === 0) return 0;
     const labelWidth = this.measureToolLabelVp(countLabel, TYPE_DOWNLOAD_META.fontSizeFp,
       TYPE_DOWNLOAD_META.fontFamily, TYPE_DOWNLOAD_META.fontWeight);
     return Math.min(this.listToolsAvailableWidth(), labelWidth + 2);
@@ -381,7 +387,7 @@ export class SharedDownloadBookListOwner {
     if (book.statusAction === 'local') return readerAppColor('app.border.control', scheme);
     if (book.statusAction === 'completed' || book.statusAction === 'pause' || book.statusAction === 'resume' ||
       book.stateLabel === '已暂停') {
-      return readerAppColor('TOK_LINE_STRONG', scheme);
+      return readerAppColor('TOK_PRIMARY_BORDER', scheme);
     }
     return readerAppColor('app.border.control', scheme);
   }
@@ -456,6 +462,7 @@ export class SharedDownloadBookListOwner {
   }
 
   totalBytesLabel(): string {
+    if (this.view.input.loading() && this.view.input.books().length === 0) return '正在统计已下载内容…';
     const downloadable = this.view.input.books().filter((book: DownloadBookView): boolean =>
       book.sourceId !== 'local' && book.contentKind !== undefined);
     const known = downloadable.filter((book: DownloadBookView): boolean => book.bytes !== undefined);
@@ -851,6 +858,7 @@ function DownloadListControls($$: SharedDownloadBookListOwnerSlot) {
         surfaceContext: 'paper',
         choices: DOWNLOAD_TYPE_CHOICES,
         selectedId: $$.owner.view.filters().type,
+        controlWidth: $$.owner.listToolsAvailableWidth(),
         availableWidth: $$.owner.listToolsAvailableWidth(),
         idPrefix: 'reader-download:type',
         groupAccessibilityLabel: '内容类型筛选',
@@ -910,7 +918,7 @@ function DownloadListFilterControl(owner: SharedDownloadBookListOwner, input: Do
     .constraintSize({ minHeight: owner.listToolControlHeight() }).borderRadius(10)
     .responseRegion(readerUnionTouchRegion('100%', owner.listToolControlHeight()))
     .backgroundColor(readerAppColor('TOK_CARD_BG', owner.view.frame.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.filter', owner.view.frame.scheme()) })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) })
     .accessibilityText('筛选书籍').id(sharedDownloadFocusKey('filter')).onClick((): void => {
       if (owner.searchInputIsCurrent(input.identity)) owner.view.actions.openTool('filter', 'filter');
     });
@@ -946,12 +954,12 @@ function DownloadListSortControls(owner: SharedDownloadBookListOwner, input: Dow
   }.width(owner.listSortWidth()).constraintSize({ minHeight: owner.listToolControlHeight() }).alignItems(VerticalAlign.Center)
     .padding({ left: 8, right: 10 }).borderRadius(10)
     .backgroundColor(readerAppColor('TOK_CARD_BG', owner.view.frame.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.filter', owner.view.frame.scheme()) });
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) });
 }
 
 @Builder
 function DownloadListToolCount($$: SharedDownloadBookListOwnerSlot) {
-  Text(`${$$.owner.visibleBooks().length} / ${$$.owner.view.input.books().length} 本书`)
+  Text($$.owner.listToolCountLabel())
     .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
     .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
     .minFontScale(1).maxFontScale($$.owner.view.frame.fontScale()).width($$.owner.listToolCountWidth()).textAlign(TextAlign.End)
@@ -1007,7 +1015,8 @@ export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input:
     Stack() {
       SharedDownloadBookCover({ bookKey: input.book().key, coverUrl: input.book().coverUrl ?? '',
         presentationGeneration: input.ownerGeneration, coverWidth: DOWNLOAD_VISUAL.coverWidth,
-        coverHeight: DOWNLOAD_VISUAL.coverHeight, bookTitle: input.book().title,
+        coverHeight: DOWNLOAD_VISUAL.coverHeight, cornerRadius: DOWNLOAD_VISUAL.coverRadius,
+        bookTitle: input.book().title,
         kindLabel: input.book().contentKind === undefined ? '' : input.book().contentKind === 'manga' ? '漫画' : '小说' });
     }.width(DOWNLOAD_VISUAL.coverWidth).height(DOWNLOAD_VISUAL.coverHeight).borderRadius(DOWNLOAD_VISUAL.coverRadius).clip(true)
       .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.cover.border', owner.view.frame.scheme()) })
@@ -1089,9 +1098,8 @@ export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input:
     .opacity(!input.secondary && owner.view.frame.mount.managing() && input.book().sourceId === 'local' ? DOWNLOAD_VISUAL.disabledOpacity : 1)
     .onClick((): void => { if (!input.secondary && !(owner.view.frame.mount.managing() && input.book().sourceId === 'local')) owner.view.openBook(input.book(), input.ownerGeneration); })
     .backgroundColor(readerAppColor('TOK_CARD_BG', owner.view.frame.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.contentCard', owner.view.frame.scheme()) })
-    .borderRadius(14)
-    .shadow(readerSurfaceElevation('card', owner.view.frame.scheme()));
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) })
+    .borderRadius(14);
 }
 
 interface DownloadStatusButtonInput {
