@@ -6,6 +6,19 @@ import text from '@ohos.graphics.text';
 const fontLoads: Map<string, Promise<void>> = new Map();
 const readyFontFamilies: Set<string> = new Set();
 let collection: text.FontCollection | undefined;
+let verifiedFontPackUriResolver: ((family: string) => string | undefined) | undefined;
+
+/** Registers a verified on-demand font pack URI lookup backed by local storage. */
+export function registerVerifiedFontPackUriResolver(
+  resolver: ((family: string) => string | undefined) | undefined,
+): void {
+  verifiedFontPackUriResolver = resolver;
+}
+
+/** Resolves a verified local file URI for an on-demand font family if registered. */
+export function resolveVerifiedFontPackUri(family: string): string | undefined {
+  return verifiedFontPackUriResolver?.(family);
+}
 
 /** Synchronous observation of the checked native receipt, never a load. */
 export function readerFontLoadReady(family: string): boolean {
