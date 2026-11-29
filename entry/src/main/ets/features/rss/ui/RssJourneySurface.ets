@@ -17,6 +17,7 @@ import { RssJourneyPresentation, type RssRoute } from '../presentation/RssJourne
 export struct RssJourneySurface {
   @ObjectLink presentation: RssJourneyPresentation;
   @Prop expandedLayout: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   route: RssRoute = 'rss';
   generation: number = 0;
   owner: ReaderRuntimeOwner | undefined;
@@ -62,6 +63,7 @@ export struct RssJourneySurface {
         if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rss')) this.presentation.loadRss(generation, facts.generation);
       },
       expandedLayout: this.expandedLayout,
+      headerTopSafeInset: this.headerTopSafeInset,
       activeMode: this.presentation.rssMode,
       feedItems: this.presentation.rssFeedItems,
       onBack: (): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rss')) this.onBookshelf(); },
@@ -80,6 +82,7 @@ export struct RssJourneySurface {
     identity: string, host: RssSubscriptionEditorOrchestrator | undefined) {
     RssSubscriptionEditorPage({
       presentationIdentity: identity,
+      headerTopSafeInset: this.headerTopSafeInset,
       onReconcileOriginal: (expected: RssOriginalMutationIdentity): void => { if (this.presentation.isCurrentRssEditorPresentation(generation, owner, mounting, identity, host)) host?.reconcileOriginal(expected, identity); },
       onContinueOriginal: (expected: RssOriginalMutationIdentity): void => { if (this.presentation.isCurrentRssEditorPresentation(generation, owner, mounting, identity, host)) host?.continueOriginal(expected, identity); },
       snapshot: this.presentation.rssEditorSnapshot,
@@ -115,6 +118,7 @@ export struct RssJourneySurface {
         if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssSourceFeed', subscriptionId)) host?.retrySourceRead(subscriptionId, facts, this.presentation.rssSourceBinding(generation, subscriptionId, owner, host, identity, mounting));
       },
       expandedLayout: this.expandedLayout,
+      headerTopSafeInset: this.headerTopSafeInset,
       onBack: (): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssSourceFeed', subscriptionId)) this.presentation.returnFromRssSourceFeed(); },
       onSelectItem: (item: RssItem): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssSourceFeed', subscriptionId)) this.presentation.onRssSourceItemSelected(item); },
       onRefresh: (): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssSourceFeed', subscriptionId)) this.presentation.refreshRssSourceFeed(); },
@@ -143,6 +147,7 @@ export struct RssJourneySurface {
         if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssEntryDetail', subscriptionId, guid)) host?.retryEntryRead(subscriptionId, guid, facts, this.presentation.rssEntryBinding(generation, subscriptionId, guid, owner, host, identity, mounting));
       },
       expandedLayout: this.expandedLayout,
+      headerTopSafeInset: this.headerTopSafeInset,
       favoriteState: this.presentation.selectedRssFavoriteState,
       onBack: (): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssEntryDetail', subscriptionId, guid)) this.presentation.returnFromRssEntryDetail(); },
       onViewSource: (): void => { if (this.presentation.isCurrentRssHostPresentation(generation, owner, mounting, host, identity, 'rssEntryDetail', subscriptionId, guid)) this.presentation.returnToRssSourceFeed(); },
@@ -159,6 +164,7 @@ export struct RssJourneySurface {
     RssSubscriptionManagementPage({
       items: this.presentation.rssSubscriptionManagementItems(),
       expandedLayout: this.expandedLayout,
+      headerTopSafeInset: this.headerTopSafeInset,
       focusedSubscriptionId: this.presentation.rssManagementFocusSubscriptionId,
       resultMessage: this.presentation.rssOperationResultMessage,
       presentationIdentity: identity,

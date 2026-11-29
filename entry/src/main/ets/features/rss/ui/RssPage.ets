@@ -91,6 +91,7 @@ export struct RssPage {
   @StorageLink('readerWideNavigationRail') private wideNavigationRail: boolean = false;
   @Prop presentation: RssPresentation;
   @Prop expandedLayout: boolean;
+  @Prop headerTopSafeInset: number = 0;
   @Prop activeMode: RssMode = 'sources';
   @Prop feedItems: RssFeedItems = { all: [], favorites: [] };
   @Prop original: RssOriginalMutationProjection | undefined = undefined;
@@ -152,6 +153,7 @@ export struct RssPage {
   build() {
     MainTabShell({
       activeTab: 'rss', headerKind: 'rss',
+      headerTopSafeInset: this.headerTopSafeInset,
       headerScrolled: this.headerScrolled,
       onMainTab: (key: string): void => this.onMainTab(key),
       header: (): void => { this.rssHeader(); },

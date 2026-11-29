@@ -29,6 +29,7 @@ export struct RssSubscriptionEditorPage {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
 
   @Prop snapshot: RssSubscriptionEditorSnapshot = EMPTY_RSS_EDITOR_SNAPSHOT;
+  @Prop headerTopSafeInset: number = 0;
   onBack: () => void = (): void => {};
   onFeedUrlChanged: (value: string) => void = (_value: string): void => {};
   onTitleChanged: (value: string) => void = (_value: string): void => {};
@@ -48,7 +49,7 @@ export struct RssSubscriptionEditorPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, editingHost: this.editingHost,
+    ReaderStandardPage({ floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost,
       variant: 'rssEditor',
       header: (): void => { this.pageHeader(); },
       content: (): void => { this.pageContent(); },

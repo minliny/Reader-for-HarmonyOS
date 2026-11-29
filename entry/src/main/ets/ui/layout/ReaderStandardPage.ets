@@ -13,7 +13,6 @@ import { ReaderPageScrollHost } from './ReaderPageScrollHost';
 import { ReaderScrollLayout, readerScrollLayout } from './ReaderScrollLayout';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
-import { readerStableContentSafeTop } from '../foundation/ReaderWindowMetrics';
 import { ReaderEditingVisibility } from './ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
 import {
@@ -33,6 +32,7 @@ export struct ReaderStandardPage {
   @Prop @Watch('onLayoutInputsChanged') variant: ReaderStandardPageVariant = 'management';
   @Prop @Watch('onLayoutInputsChanged') floatingHeader: boolean = false;
   @Prop @Watch('onLayoutInputsChanged') embeddedWide: boolean = false;
+  @Prop @Watch('onLayoutInputsChanged') headerTopSafeInset: number = 0;
   @Prop @Watch('onLayoutInputsChanged') contentLeadingRail: number = 0;
   @Prop @Watch('onLayoutInputsChanged') contentEndInset: number = -1;
   @Prop @Watch('onLayoutInputsChanged') initialFooterHeight: number = 0;
@@ -95,8 +95,9 @@ export struct ReaderStandardPage {
     return this.nativeChrome() && !this.embeddedWide;
   }
 
-  private headerTopSafeInset(): number {
-    return this.edgeToEdgeNativeTop() ? readerStableContentSafeTop(readerWindowMetrics()) : 0;
+  private resolvedHeaderTopSafeInset(): number {
+    if (!this.edgeToEdgeNativeTop()) return 0;
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
   }
 
   private onLayoutInputsChanged(): void {
@@ -106,7 +107,7 @@ export struct ReaderStandardPage {
     const originX = this.embeddedWide ? this.viewportOriginX : undefined;
     const headerInputs = JSON.stringify([width, metrics.systemFontScale, metrics.densityPixels, metrics.ready,
       readerPageSafeLeft(metrics, originX, true), readerPageSafeRight(metrics, originX, this.viewportWidth, true),
-      this.variant, this.effectiveFloatingHeader(), this.headerTopSafeInset()]);
+      this.variant, this.effectiveFloatingHeader(), this.resolvedHeaderTopSafeInset()]);
     const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
       this.initialFooterHeight, readerStandardPageFooterBottom(this.variant, metrics)]);
     if (headerInputs !== this.headerInputs) {
@@ -128,7 +129,7 @@ export struct ReaderStandardPage {
 
   private headerHeight(): number {
     return this.measurements.readForGeneration('standard:header', this.measurementKey,
-      (this.effectiveFloatingHeader() ? APP_FLOATING_HEADER_BAR_HEIGHT : APP_HEADER_BAR_HEIGHT) + this.headerTopSafeInset());
+      (this.effectiveFloatingHeader() ? APP_FLOATING_HEADER_BAR_HEIGHT : APP_HEADER_BAR_HEIGHT) + this.resolvedHeaderTopSafeInset());
   }
 
   private footerHeight(): number {
@@ -165,7 +166,7 @@ export struct ReaderStandardPage {
       floatingHeader: this.floatingHeader,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       edgeToEdgeNativeTop: this.edgeToEdgeNativeTop(),
       headerTransparent: this.floatingHeader,
       headerBackground: this.variant === 'settingsHome' ? pageBackground :

@@ -53,6 +53,7 @@ export struct RssEntryDetailPage {
   @Prop item: RssItem | undefined = undefined;
   @Prop archivedFavorite: RssFavorite | undefined = undefined;
   @Prop expandedLayout: boolean;
+  @Prop headerTopSafeInset: number = 0;
   @Prop operation: RssRouteOperationProjection<RssEntrySnapshot> | undefined = undefined;
   @Prop readFacts: OperationFacts<RssEntrySnapshot> = projectOperationFacts<RssEntrySnapshot>({ phase: 'idle' });
   @Prop presentationIdentity: string = '';
@@ -90,6 +91,7 @@ export struct RssEntryDetailPage {
   build() {
     ReaderStandardPage({
       floatingHeader: true,
+      headerTopSafeInset: this.headerTopSafeInset,
       variant: 'rssDetail',
       initialFooterHeight: this.footerHeight(),
       header: (): void => { this.backBar(); },

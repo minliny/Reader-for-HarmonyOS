@@ -90,6 +90,7 @@ export interface AppSecondaryRouteInput {
   readonly paint: ReaderRoute;
   readonly embeddedWide: boolean;
   readonly paneSection?: 'general' | 'backup' | 'about';
+  readonly headerTopSafeInset: number;
   readonly scope: AppSecondaryScope;
   readonly presentations: AppSecondaryPresentations;
   readonly actions: AppSecondaryActions;
@@ -160,7 +161,11 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       });
     }, (identity: number): string => identity.toString());
   } else if ($$.paint === 'bookshelfManagement') {
-    BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, onBack: $$.actions.showBookshelf });
+    BookshelfManagementSurface({
+      presentation: $$.presentations.shelfManagement,
+      headerTopSafeInset: $$.headerTopSafeInset,
+      onBack: $$.actions.showBookshelf,
+    });
   } else if (isReaderProductSurfaceEnabled('rss') && ($$.paint === 'rss' || $$.paint === 'rssSubscriptionManagement' ||
     $$.paint === 'rssSubscriptionEditor' || $$.paint === 'rssSourceFeed' || $$.paint === 'rssEntryDetail')) {
     ForEach([$$.scope.generation], (generation: number): void => {
@@ -168,7 +173,8 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         mounting: $$.scope.mounting,
         identity: $$.paint === 'rssSubscriptionEditor' ? $$.presentations.rss.rssEditorPresentationIdentity :
           $$.presentations.rss.rssPresentationIdentity,
-        expandedLayout: $$.scope.expandedLayout, onBookshelf: $$.actions.showBookshelf,
+        expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
+        onBookshelf: $$.actions.showBookshelf,
         onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
         .enabled($$.presentations.json.opening === undefined)
         .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
@@ -178,7 +184,8 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       DiscoverSurface({
         presentation: $$.presentations.discover,
         identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, generation, 'discover'),
-        expandedLayout: $$.scope.expandedLayout, onBack: $$.actions.showBookshelf,
+        expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
+        onBack: $$.actions.showBookshelf,
         onRss: (): void => $$.presentations.rss.openRss(), onSettings: $$.actions.showSettings,
         onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook(generation, book),
       });
@@ -216,6 +223,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         presentation: $$.presentations.sync,
         identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, generation, 'sync'),
         expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
+        headerTopSafeInset: $$.headerTopSafeInset,
         onBack: $$.actions.returnToSettings,
       });
     }, (generation: number): string => generation.toString());
@@ -229,7 +237,9 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
     section: $$.paneSection ?? $$.scope.section,
     active: $$.actions.settingsPaintCurrent($$.paint as SettingsRoute, $$.paneSection),
     isPaintCurrent: (): boolean => $$.actions.settingsPaintCurrent($$.paint as SettingsRoute, $$.paneSection),
-    expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide, generation: $$.scope.generation,
+    expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
+    headerTopSafeInset: $$.headerTopSafeInset,
+    generation: $$.scope.generation,
     sharedBottomNavigationHeight: $$.scope.footerHeight, homeScrollTopRequest: $$.scope.settingsScrollTop,
     isInputAllowed: (): boolean => $$.actions.settingsInput($$.paint as SettingsRoute),
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
@@ -252,6 +262,7 @@ function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
     presentation: input.presentations.rules, identity,
     inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
     embeddedWide: input.embeddedWide,
+    headerTopSafeInset: input.headerTopSafeInset,
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
       blocksSettingsSwitch?: () => boolean): void => {
       const current = input.actions.current();
@@ -270,6 +281,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number,
   SourceJourneySurface({
     presentation: input.presentations.source, identity, showingTools,
     expandedLayout: input.scope.expandedLayout, embeddedWide: input.embeddedWide,
+    headerTopSafeInset: input.headerTopSafeInset,
     reduceMotion: input.scope.reduceMotion,
     inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
     isInputAllowed: (): boolean => {

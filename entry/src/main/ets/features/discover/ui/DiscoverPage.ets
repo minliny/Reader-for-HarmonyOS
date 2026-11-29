@@ -63,6 +63,7 @@ export struct DiscoverPage {
   private readonly measurements: ReaderMeasurementStore = new ReaderMeasurementStore();
   @Prop @Watch('onPresentationChanged') presentation: DiscoverPresentation = EMPTY_DISCOVER_PRESENTATION;
   @Prop @Watch('onGeometryInputsChanged') expandedLayout: boolean;
+  @Prop headerTopSafeInset: number = 0;
   onBack: () => void = (): void => {};
   onRssRequested: () => void = (): void => {};
   onSettingsRequested: () => void = (): void => {};
@@ -130,6 +131,7 @@ export struct DiscoverPage {
   build() {
     MainTabShell({
       activeTab: 'discover', headerKind: 'floating',
+      headerTopSafeInset: this.headerTopSafeInset,
       headerScrolled: this.headerScrolled,
       headerMeasurementKey: this.measurementKey,
       onMainTab: (key: string): void => this.onMainTab(key),

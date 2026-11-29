@@ -47,6 +47,7 @@ export struct BookshelfManagementPage {
   @StorageLink('readerReduceMotion') private appReduceMotion: boolean = false;
 
   @Prop @Watch('onSnapshotChanged') snapshot: BookshelfManagementSnapshot = EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT;
+  @Prop headerTopSafeInset: number = 0;
   onReconcile: (generation: number) => void = (_generation: number): void => {};
   onContinueOriginal: (generation: number) => void = (_generation: number): void => {};
   onBack: () => void = (): void => {};
@@ -69,7 +70,7 @@ export struct BookshelfManagementPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, editingHost: this.editingHost,
+    ReaderStandardPage({ floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost,
       variant: 'management',
       header: (): void => { this.pageHeader(); },
       content: (): void => { this.pageContent(); },

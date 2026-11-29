@@ -4,6 +4,7 @@ import { BookshelfManagementPresentation } from '../presentation/BookshelfManage
 @Component
 export struct BookshelfManagementSurface {
   @ObjectLink presentation: BookshelfManagementPresentation;
+  @Prop headerTopSafeInset: number = 0;
   onBack: () => void = (): void => {};
 
   build() {
@@ -16,6 +17,7 @@ export struct BookshelfManagementSurface {
   private managementPage(identity: string) {
     BookshelfManagementPage({
       snapshot: this.presentation.snapshot,
+      headerTopSafeInset: this.headerTopSafeInset,
       onBack: (): void => { if (this.presentation.host(identity) !== undefined) this.onBack(); },
       onGroupNameChanged: (value: string): void => this.presentation.host(identity)?.updateGroupName(value, identity),
       onGroupOrderChanged: (value: string): void => this.presentation.host(identity)?.updateGroupOrder(value, identity),

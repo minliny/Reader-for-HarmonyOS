@@ -72,6 +72,7 @@ let settingsSelectionGeneration: number = 0;
 @Component
 export struct SettingsPage {
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop wideWindow: boolean = false;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
@@ -317,6 +318,7 @@ export struct SettingsPage {
       ForEach([this.retainedMessagePreviewId], (identity: string): void => {
         ReaderMessagePreviewPage({
           embeddedWide: this.embeddedWide,
+          headerTopSafeInset: this.headerTopSafeInset,
           previewEnabled: this.messagePreviewCurrent(identity),
           onBack: (): void => this.closeMessagePreview(identity),
           onBackHandlerChange: (handler: (() => boolean) | undefined): void => {
@@ -333,6 +335,7 @@ export struct SettingsPage {
         SettingsLicensesPage({
           current: this.licensesPageCurrent(identity),
           embeddedWide: this.embeddedWide,
+          headerTopSafeInset: this.headerTopSafeInset,
           onBack: (): void => {
             if (this.licensesPageCurrent(identity)) this.closeLicensesPage();
           },
@@ -346,6 +349,7 @@ export struct SettingsPage {
         ReaderWebDavConfigPage({
           current: this.webdavConfigPageCurrent(identity),
           embeddedWide: this.embeddedWide,
+          headerTopSafeInset: this.headerTopSafeInset,
           editingHost: this.backupEditingHost,
           onBack: (): void => {
             if (this.webdavConfigPageCurrent(identity)) this.closeWebDavConfigPage();
@@ -366,6 +370,7 @@ export struct SettingsPage {
       activeSection: route === 'settings-home' ? 'home' : 'general',
       routeCurrent: route === this.settingsSubroute(),
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       homeScroller: this.homeScroller, homeScrollY: this.homeScrollY,
       navigationGeneration: this.navigationGeneration,
       sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
@@ -401,7 +406,8 @@ export struct SettingsPage {
 
   @Builder
   private backupPage() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral',
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral',
       scroller: this.backupScroller,
       editingHost: this.backupEditingHost,
       header: (): void => { this.backupPageHeader(); },
@@ -511,7 +517,8 @@ export struct SettingsPage {
 
   @Builder
   private aboutPage(identity: string) {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral',
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral',
       header: (): void => { this.aboutPageHeader(identity); },
       content: (): void => { this.aboutPageContent(identity); },
       boundedOverlayVisible: this.pendingFeedbackVisible(),
@@ -691,7 +698,8 @@ export struct SettingsPage {
 
   @Builder
   private developerPage(identity: string) {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral',
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral',
       header: (): void => { this.developerPageHeader(identity); },
       content: (): void => { this.developerPageContent(identity); },
       boundedOverlayVisible: this.pendingFeedbackVisible(),

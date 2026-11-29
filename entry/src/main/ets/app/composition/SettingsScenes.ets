@@ -32,6 +32,7 @@ export struct SettingsScenes {
   @Prop @Watch('capturePaint') section: SettingsSection = 'home';
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop homeScrollTopRequest: number = 0;
   @Prop @Watch('capturePaint') generation: number = 0;
@@ -82,6 +83,7 @@ export struct SettingsScenes {
   private bookshelf(identity: string, generation: number) {
     BookshelfSettingsPage({
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       navigationGeneration: generation,
       autoCheckUpdate: (this.painted?.snapshot ?? this.presentation.snapshot).autoCheckUpdate,
       operation: this.painted?.operation ?? this.presentation.operation,
@@ -111,7 +113,9 @@ export struct SettingsScenes {
       activeSection: this.painted?.section ?? this.section,
       snapshot: this.painted?.snapshot ?? this.presentation.snapshot, operation: this.painted?.operation ?? this.presentation.operation,
       cacheCleanup: this.painted === undefined ? this.presentation.cacheCleanup : this.painted.cacheCleanup,
-      expandedLayout: this.expandedLayout, embeddedWide: this.embeddedWide, wideWindow: this.expandedLayout,
+      expandedLayout: this.expandedLayout, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
+      wideWindow: this.expandedLayout,
       isOpeningCurrent: (): boolean => this.route === 'settings' && this.active !== false &&
         this.isPaintCurrent?.() !== false && this.presentation.isCurrent(identity),
       isInputAllowed: (): boolean => this.route === 'settings' && this.inputIsCurrent(identity),

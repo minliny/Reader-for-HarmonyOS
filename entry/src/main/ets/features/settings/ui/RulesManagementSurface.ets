@@ -14,6 +14,7 @@ export struct RulesManagementSurface {
   @ObjectLink presentation: RulesManagementPresentation;
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   identity: string = '';
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string): void => {};
@@ -24,6 +25,7 @@ export struct RulesManagementSurface {
     RulesManagementPage({
       snapshot: this.presentation.snapshot,
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       presentationIdentity: this.identity,
       importFocusId: rulesManagementImportFocus(this.identity, this.embeddedWide).preferred,
       backFocusId: rulesManagementImportFocus(this.identity, this.embeddedWide).fallback,

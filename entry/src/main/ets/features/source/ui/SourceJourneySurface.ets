@@ -56,6 +56,7 @@ export struct SourceJourneySurface {
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop reduceMotion: boolean = false;
   @Prop inputEnabled: boolean = true;
   presentation: SourceJourneyPresentation = new SourceJourneyPresentation();
@@ -672,6 +673,7 @@ export struct SourceJourneySurface {
   @Builder
   private toolsPage() {
     SourceToolsPage({ reduceMotion: this.reduceMotion, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       snapshot: this.view.tools,
       isOpeningCurrent: (): boolean => this.presentation.tools(this.identity) !== undefined,
       isInputAllowed: (): boolean => this.toolsInputIsCurrent(),

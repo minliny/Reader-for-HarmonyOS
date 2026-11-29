@@ -38,6 +38,7 @@ export struct SettingsLicensesPage {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop current: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @State private selected: SettingsLicenseDocument | undefined = undefined;
   @State private content: string = '';
   @State private loading: boolean = false;
@@ -55,7 +56,8 @@ export struct SettingsLicensesPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral',
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral',
       scroller: this.scroller,
       header: (): void => { this.pageHeader(); },
       content: (): void => { this.pageContent(); },

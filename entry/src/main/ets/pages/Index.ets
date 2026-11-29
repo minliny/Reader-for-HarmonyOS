@@ -457,13 +457,13 @@ struct Index {
     return this.routeViewport().width;
   }
 
-  private chromePolicy(route: ReaderRoute = this.route): ReaderRouteChromeDecision {
+  private chromePolicy(route: ReaderRoute = this.route, embeddedWide: boolean = false): ReaderRouteChromeDecision {
     return resolveReaderRouteChromePolicy({
       route,
       navigationAppearance: this.navigationPreferences,
       statusBarTopInset: this.appContentTopInset(),
       expandedLayout: this.expandedLayout(),
-      embeddedWide: false,
+      embeddedWide,
       bookPresent: this.readingEntry.book !== undefined,
       mangaOwnsEdges: this.mangaSourceSwitch.selectionVisible ||
         ((this.readingEntry.sessionActive || this.presentedReaderDetail() !== undefined) &&
@@ -662,6 +662,7 @@ struct Index {
   private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about') {
     AppSecondaryRouteStack({
       paint: route, embeddedWide, paneSection, scope: this.secondaryScope(), coordinator: this.routeCoordinator,
+      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       presentations: {
         selection: this.shelfMutations, shelfManagement: this.shelfManagement, rss: this.rssJourney, discover: this.discoverPresentation,
         settings: this.settingsPresentation, downloads: this.downloadPresentation, rules: this.rulesPresentation,

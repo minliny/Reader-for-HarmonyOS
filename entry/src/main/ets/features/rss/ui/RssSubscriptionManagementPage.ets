@@ -39,6 +39,7 @@ export struct RssSubscriptionManagementPage {
 
   @Prop items: RssSubscriptionManagementItem[];
   @Prop expandedLayout: boolean;
+  @Prop headerTopSafeInset: number = 0;
   /** Optional route identity: expands the matching row without mutating it. */
   @Prop focusedSubscriptionId: string = '';
   @Prop @Watch('notifyResult') resultMessage: string = '';
@@ -93,6 +94,7 @@ export struct RssSubscriptionManagementPage {
   build() {
     ReaderStandardPage({
       floatingHeader: true,
+      headerTopSafeInset: this.headerTopSafeInset,
       variant: 'rssManagement',
       scrollOwner: 'native-list',
       header: (): void => { this.backBar(); },

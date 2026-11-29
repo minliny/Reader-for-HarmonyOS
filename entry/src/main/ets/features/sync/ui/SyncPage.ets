@@ -41,6 +41,7 @@ import {
 @Component
 export struct SyncPage {
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
 
@@ -90,7 +91,8 @@ export struct SyncPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, editingHost: this.editingHost,
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost,
       variant: 'sync',
       header: (): void => { this.backBar(); },
       content: (): void => { this.pageContent(); },

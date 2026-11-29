@@ -39,6 +39,7 @@ function previewImportBatch(partial: boolean): LocalImportBatch {
 @Component
 export struct ReaderMessagePreviewPage {
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop @Watch('admissionChanged') previewEnabled: boolean = false;
   @StorageLink('readerAppForeground') @Watch('admissionChanged') private foreground: boolean = true;
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
@@ -161,7 +162,8 @@ export struct ReaderMessagePreviewPage {
   private taskActive(): boolean { return this.scene === 'task-running' || this.scene === 'task-success' || this.scene === 'task-partial'; }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, variant: 'settingsGeneral', scroller: this.scroller,
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral', scroller: this.scroller,
       header: (): void => { this.header(); }, content: (): void => { this.content(); },
       boundedOverlayVisible: this.admitted() && this.noticeActive(),
       boundedOverlayContent: (): void => { this.noticePreview(); },

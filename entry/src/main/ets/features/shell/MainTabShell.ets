@@ -37,6 +37,7 @@ export struct MainTabShell {
   @Prop standardPageVariant: ReaderStandardPageVariant = 'settingsHome';
   @Prop standardInitialScrollY: number = 0;
   @Prop floatingHeader: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   // A primary page receives the occupied extent of the app-owned capsule.
   @Prop sharedBottomNavigationHeight: number = -1;
   scroller: Scroller = new Scroller();
@@ -101,6 +102,10 @@ export struct MainTabShell {
       readerFloatingTabOccupiedHeight(readerWindowMetrics());
   }
 
+  private resolvedHeaderTopSafeInset(): number {
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
     const solidHeader = this.headerKind === 'standard' || this.headerKind === 'directoryTools' ?
@@ -117,7 +122,7 @@ export struct MainTabShell {
         floatingHeader: true,
         embeddedWide: false,
         scrolled: this.headerScrolled,
-        topSafeInset: readerStableContentSafeTop(readerWindowMetrics()),
+        topSafeInset: this.resolvedHeaderTopSafeInset(),
         edgeToEdgeNativeTop: true,
         headerTransparent: true,
         headerBackground: solidHeader,
@@ -142,6 +147,7 @@ export struct MainTabShell {
     if (this.standardScroll) {
       ReaderStandardPage({
         variant: this.standardPageVariant, scroller: this.scroller, floatingHeader: this.floatingHeader,
+        headerTopSafeInset: this.headerTopSafeInset,
         initialScrollY: this.standardInitialScrollY,
         onViewportChange: (width: number, height: number): void => {
           this.publishViewport(width, height);

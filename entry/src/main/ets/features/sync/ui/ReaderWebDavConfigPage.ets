@@ -19,6 +19,7 @@ type ConfigAction = 'test' | 'save';
 export struct ReaderWebDavConfigPage {
   @Prop @Watch('onCurrentChanged') current: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   editingHost: ReaderEditingVisibility | undefined = undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
@@ -250,6 +251,7 @@ export struct ReaderWebDavConfigPage {
     ReaderStandardPage({
       floatingHeader: true,
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       editingHost: this.editingHost,
       variant: 'settingsGeneral',
       header: (): void => { this.pageHeader(); },

@@ -16,6 +16,7 @@ export struct SettingsShell {
   @Prop @Watch('onActiveSectionChanged') activeSection: 'home' | 'general' = 'home';
   @Prop routeCurrent: boolean = true;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop navigationGeneration: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop @Watch('scrollHomeToTop') homeScrollTopRequest: number = 0;
@@ -45,6 +46,7 @@ export struct SettingsShell {
       ReaderStandardPage({
         floatingHeader: true,
         embeddedWide: true,
+        headerTopSafeInset: this.headerTopSafeInset,
         variant: this.activeSection === 'home' ? 'settingsHome' : 'settingsGeneral',
         scroller: this.activeSection === 'home' ? this.homeScroller : this.generalScroller,
         initialScrollY: this.activeSection === 'home' ? this.homeScrollY : 0,
@@ -61,6 +63,7 @@ export struct SettingsShell {
       MainTabShell({
         activeTab: 'settings', standardScroll: true, standardPageVariant: 'settingsHome', scroller: this.homeScroller,
         floatingHeader: true,
+        headerTopSafeInset: this.headerTopSafeInset,
         standardInitialScrollY: this.homeScrollY,
         navigationGeneration: this.navigationGeneration,
         sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
@@ -75,6 +78,7 @@ export struct SettingsShell {
     } else {
       ReaderStandardPage({
         floatingHeader: true,
+        headerTopSafeInset: this.headerTopSafeInset,
         variant: 'settingsGeneral',
         scroller: this.generalScroller,
         content: (): void => { this.generalContent(); },

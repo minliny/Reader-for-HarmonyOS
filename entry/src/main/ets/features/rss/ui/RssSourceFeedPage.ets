@@ -37,6 +37,7 @@ export struct RssSourceFeedPage {
   @Prop subscription: RssSubscription;
   @Prop items: RssItem[];
   @Prop expandedLayout: boolean;
+  @Prop headerTopSafeInset: number = 0;
   @Prop operation: RssRouteOperationProjection<RssSourceSnapshot> | undefined = undefined;
   @Prop readFacts: OperationFacts<RssSourceSnapshot> = projectOperationFacts<RssSourceSnapshot>({ phase: 'idle' });
   @Prop presentationIdentity: string = '';
@@ -58,6 +59,7 @@ export struct RssSourceFeedPage {
   build() {
     ReaderStandardPage({
       floatingHeader: true,
+      headerTopSafeInset: this.headerTopSafeInset,
       variant: 'rssFeed',
       scrollOwner: 'native-list',
       header: (): void => { this.pageHeader(); },

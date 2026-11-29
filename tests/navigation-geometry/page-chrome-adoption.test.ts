@@ -148,3 +148,100 @@ test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePol
     );
   }
 });
+
+function collectEtsFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectEtsFiles(full));
+    } else if (entry.name.endsWith('.ets')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function findMatchingBraceEnd(source: string, openBraceIndex: number): number {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    const prev = i > 0 ? source[i - 1] : '';
+    if (inSingle) {
+      if (ch === '\'' && prev !== '\\') inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && prev !== '\\') inDouble = false;
+      continue;
+    }
+    if (inTemplate) {
+      if (ch === '`' && prev !== '\\') inTemplate = false;
+      continue;
+    }
+    if (ch === '\'') {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === '`') {
+      inTemplate = true;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy instead of re-reading window metrics', () => {
+  const standardPage = readEts('ui/layout/ReaderStandardPage.ets');
+  assert.equal(
+    standardPage.includes('readerStableContentSafeTop'),
+    false,
+    'ReaderStandardPage.ets must not read readerStableContentSafeTop directly',
+  );
+  assert.match(
+    standardPage,
+    /@Prop(?:\s+@Watch\([^)]*\))?\s+headerTopSafeInset\s*:\s*number\b/,
+    'ReaderStandardPage.ets must declare @Prop headerTopSafeInset: number',
+  );
+
+  const indexSource = readEts('pages/Index.ets');
+  assert.match(
+    indexSource,
+    /headerTopSafeInset\s*:\s*this\.chromePolicy\(route,\s*embeddedWide\)\.headerTopSafeInset\b/,
+    'Index.ets must pass this.chromePolicy(route, embeddedWide).headerTopSafeInset into AppSecondaryRouteStack',
+  );
+
+  let standardPageCallCount = 0;
+  for (const file of collectEtsFiles(ETS_ROOT)) {
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    if (rel === 'ui/layout/ReaderStandardPage.ets') continue;
+    const source = fs.readFileSync(file, 'utf8');
+    const pattern = /\bReaderStandardPage\s*\(\s*\{/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source)) !== null) {
+      standardPageCallCount += 1;
+      const openBrace = source.indexOf('{', match.index);
+      const closeBrace = findMatchingBraceEnd(source, openBrace);
+      assert.ok(closeBrace > openBrace, `${rel} has unclosed ReaderStandardPage({ ... }) call`);
+      const callBody = source.slice(openBrace, closeBrace + 1);
+      assert.match(
+        callBody,
+        /\bheaderTopSafeInset\s*:/,
+        `${rel} ReaderStandardPage({ ... }) call site #${standardPageCallCount} must explicitly pass headerTopSafeInset`,
+      );
+    }
+  }
+  assert.equal(standardPageCallCount, 18, `Expected 18 ReaderStandardPage call sites, found ${standardPageCallCount}`);
+});

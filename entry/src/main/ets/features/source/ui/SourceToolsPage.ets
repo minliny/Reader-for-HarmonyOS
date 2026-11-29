@@ -208,6 +208,7 @@ class SourceDebugLogDataSource implements IDataSource {
 @Component
 export struct SourceToolsPage {
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly pageScroller: Scroller = new Scroller();
   @Prop reduceMotion: boolean = false;
@@ -317,7 +318,8 @@ export struct SourceToolsPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, editingHost: this.editingHost,
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost,
       scroller: this.pageScroller,
       variant: 'tools',
       scrollOwner: 'native-list',

@@ -157,6 +157,7 @@ export struct RulesManagementPage {
 
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop presentationIdentity: string = '';
   @Prop importFocusId: string = '';
   @Prop backFocusId: string = '';
@@ -421,6 +422,7 @@ export struct RulesManagementPage {
         scroller: this.pageScroller,
         variant: 'management',
         embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset,
         scrollOwner: 'native-list',
         boundedOverlayVisible: this.shouldShowRecovery() && this.recovery().visible && !this.modalVisible(),
         boundedOverlayContent: (): void => { this.recoveryNotice(); },

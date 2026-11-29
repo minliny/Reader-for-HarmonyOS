@@ -12,6 +12,7 @@ export struct SyncSurface {
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   identity: string = '';
   onBack: () => void = (): void => {};
 
@@ -21,6 +22,7 @@ export struct SyncSurface {
         snapshot: this.presentation.snapshot,
         expandedLayout: this.expandedLayout,
         embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset,
         isOpeningCurrent: (): boolean => this.presentation.operations(this.identity) !== undefined,
         onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },
         onReloadConfiguration: (): void => this.presentation.operations(this.identity)?.open(),

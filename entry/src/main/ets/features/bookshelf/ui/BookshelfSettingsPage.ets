@@ -26,6 +26,7 @@ const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
 @Component
 export struct BookshelfSettingsPage {
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @StorageLink('readerAppForeground') private appForeground: boolean = true;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
@@ -168,6 +169,7 @@ export struct BookshelfSettingsPage {
   build() {
     ReaderStandardPage({
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       floatingHeader: true,
       variant: 'settings',
       header: (): void => { this.pageHeader(); },
