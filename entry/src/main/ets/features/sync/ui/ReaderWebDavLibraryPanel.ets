@@ -47,6 +47,7 @@ export struct ReaderWebDavLibraryPanel {
   @State @Watch('publishBusy') private archiveSheetVisible: boolean = false;
   @State @Watch('publishBusy') private autoBackupSheetVisible: boolean = false;
   @State private includeOriginals: boolean = false;
+  @State private includeOriginalsSaving: boolean = false;
   @State private pending: boolean = false;
   @State private publicationUnavailable: boolean = false;
   @State private retirementUnavailable: boolean = false;
@@ -92,6 +93,7 @@ export struct ReaderWebDavLibraryPanel {
     this.readOnly = false;
     this.deletionUnavailable = false;
     this.localCleanupPending = false;
+    this.includeOriginalsSaving = false;
     this.archives = undefined;
     this.password = '';
     this.backupPassword = '';
@@ -149,6 +151,23 @@ export struct ReaderWebDavLibraryPanel {
     }
   }
 
+  private async toggleIncludeOriginals(enabled: boolean): Promise<void> {
+    if (this.externalBusy || !this.canAct() || this.includeOriginalsSaving) return;
+    const revision = this.revision;
+    this.includeOriginalsSaving = true;
+    try {
+      const ok = await this.gateway.setLibraryIncludeOriginals(enabled);
+      if (!this.current(revision)) return;
+      if (ok) {
+        this.includeOriginals = enabled;
+      } else {
+        this.showMessage('包含本地原书设置保存失败', (): boolean => this.current(revision) && this.isInputAllowed());
+      }
+    } finally {
+      if (this.current(revision)) this.includeOriginalsSaving = false;
+    }
+  }
+
   private openArchiveSheet(): void {
     if (!this.canAct() || this.editing || this.pendingConfigId.length > 0) return;
     if (!this.configured) { this.promptConfigRequired(); return; }
@@ -189,6 +208,7 @@ export struct ReaderWebDavLibraryPanel {
         this.allowInsecureTls = state.allowInsecureTls;
       }
       this.autoBackupFrequency = state.autoBackupFrequency;
+      this.includeOriginals = state.includeOriginals;
       this.configured = state.configured;
       if (this.providerIdentity !== state.providerIdentity) {
         this.archives = undefined;
@@ -445,8 +465,8 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   @Builder
-  private field(label: string, text: string, secret: boolean, change: (value: string) => void) {
-    ReaderFormRow({ kind: 'standard', label, contentMinWidth: 156 }) {
+  private field(label: string, text: string, secret: boolean, change: (value: string) => void, showTopDivider: boolean = true) {
+    ReaderFormRow({ kind: 'standard', label, showTopDivider, contentMinWidth: 156 }) {
       ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', text, password: secret,
         editingHost: this.editingHost,
         fieldAccessibilityLabel: label, isEditable: this.active === undefined, onTextChange: change });
@@ -455,7 +475,7 @@ export struct ReaderWebDavLibraryPanel {
 
   @Builder
   private configuration() {
-    this.field('服务器地址', this.url, false, (value: string): void => { if (this.canAct()) this.url = value; });
+    this.field('服务器地址', this.url, false, (value: string): void => { if (this.canAct()) this.url = value; }, false);
     this.field('账号', this.user, false, (value: string): void => { if (this.canAct()) this.user = value; });
     this.field('密码', this.password, true, (value: string): void => { if (this.canAct()) this.password = value; });
     this.field('备份密码', this.backupPassword, true, (value: string): void => { if (this.canAct()) this.backupPassword = value; });
@@ -553,7 +573,7 @@ export struct ReaderWebDavLibraryPanel {
           ReaderPageState({ variant: 'inline', padded: false, loading: true, title: '正在读取…' });
         }.width('100%').padding(TOK_SPACE_MD);
       } else if ((this.archives?.length ?? 0) === 0) {
-        ReaderFormRow({ label: '暂无备份' });
+        ReaderFormRow({ label: '暂无备份', showTopDivider: false });
       } else {
         Scroll() {
           Column() {
@@ -661,7 +681,7 @@ export struct ReaderWebDavLibraryPanel {
   @Builder
   private actions() {
     if (this.preview !== undefined) {
-      ReaderFormRow({ kind: 'standard',
+      ReaderFormRow({ kind: 'standard', showTopDivider: false,
         label: this.previewTimeLabel.length > 0 ? this.previewTimeLabel : '备份已校验',
         secondaryText: `包含原书 ${this.preview.included ?? 0} 本，缺少原书 ${this.preview.missing ?? 0} 本` });
       Row({ space: TOK_SPACE_SM }) {
@@ -671,7 +691,7 @@ export struct ReaderWebDavLibraryPanel {
           onAction: (): void => this.requestRestore() });
       }.width('100%').padding(TOK_SPACE_SM);
     } else {
-      ReaderFormRow({ label: '服务器配置', disclosure: true,
+      ReaderFormRow({ label: '服务器配置', disclosure: true, showTopDivider: false,
         actionEnabled: !this.externalBusy && this.canAct(),
         onAction: (): void => { this.openConfig(); } }) {
         Text(this.configuredHostLabel())
@@ -706,11 +726,12 @@ export struct ReaderWebDavLibraryPanel {
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
       ReaderFormRow({ label: '包含本地原书',
-        actionEnabled: !this.externalBusy && this.canAct(),
-        onLabelAction: (): void => { if (this.canAct()) this.includeOriginals = !this.includeOriginals; } }) {
+        actionEnabled: !this.externalBusy && this.canAct() && !this.includeOriginalsSaving,
+        onLabelAction: (): void => { void this.toggleIncludeOriginals(!this.includeOriginals); } }) {
         ReaderToggle({ value: this.includeOriginals, specId: 'standard-toggle', accessibilityLabel: '包含本地原书',
-          actionEnabled: !this.externalBusy && this.isInputAllowed(), onToggle: (value: boolean): void => {
-            if (this.canAct()) this.includeOriginals = value;
+          actionEnabled: !this.externalBusy && this.canAct() && !this.includeOriginalsSaving,
+          onToggle: (value: boolean): void => {
+            void this.toggleIncludeOriginals(value);
           } });
       }
       ReaderFormRow({ label: '恢复备份', disclosure: true,

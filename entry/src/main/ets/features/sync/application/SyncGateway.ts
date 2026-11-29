@@ -21,7 +21,8 @@ import {
   type WebDavAutoBackupFrequency, type WebDavAutoBackupState,
 } from './WebDavAutoBackupPolicy';
 import {
-  readWebDavAutoBackupState, recordWebDavAutoBackupAttempt, recordWebDavAutoBackupSuccess, setWebDavAutoBackupFrequency,
+  readWebDavAutoBackupState, readWebDavIncludeOriginals, recordWebDavAutoBackupAttempt, recordWebDavAutoBackupSuccess,
+  setWebDavAutoBackupFrequency, setWebDavIncludeOriginals,
 } from './WebDavAutoBackupPreferences';
 import {
   type StoredWebDavConfig,
@@ -156,6 +157,7 @@ export interface SyncLibraryBackupConfiguration {
   directory: string;
   allowInsecureTls: boolean;
   autoBackupFrequency: WebDavAutoBackupFrequency;
+  includeOriginals: boolean;
   configured: boolean;
   providerIdentity?: string;
   pendingPublication: boolean;
@@ -247,15 +249,18 @@ export class SyncGateway {
     const identity = this.libraryProviderIdentity(saved);
     const configNeedsOriginal = pendingConfig !== undefined && !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
     let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
+    let includeOriginals = false;
     try {
       const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
       autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
+      includeOriginals = await readWebDavIncludeOriginals(ctx);
     } catch (_) {}
     this.assertOwner();
     return { url: saved.config?.url ?? '', user: saved.config?.user ?? '',
       directory: saved.config?.directory ?? DEFAULT_WEBDAV_DIRECTORY,
       allowInsecureTls: saved.config?.allowInsecureTls === true,
       autoBackupFrequency,
+      includeOriginals,
       configured: identity !== undefined, providerIdentity: identity,
       pendingPublication: false,
       publicationUnavailable: false,
@@ -269,6 +274,17 @@ export class SyncGateway {
     try {
       const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
       await setWebDavAutoBackupFrequency(ctx, frequency);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async setLibraryIncludeOriginals(enabled: boolean): Promise<boolean> {
+    this.assertOwner();
+    try {
+      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+      await setWebDavIncludeOriginals(ctx, enabled);
       return true;
     } catch (_) {
       return false;

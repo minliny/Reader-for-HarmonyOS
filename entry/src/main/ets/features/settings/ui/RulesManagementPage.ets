@@ -196,10 +196,6 @@ export struct RulesManagementPage {
   private bundleCard() {
     ReaderCard({ specId: 'editor-section' }) {
       this.heading((): string => '可携带规则包');
-      Text('包含替换、字典、TXT 目录与规则订阅；导入默认合并。')
-        .width('100%').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
-        .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       Row({ space: TOK_SPACE_XS }) {
         this.actionButton('导入并合并', false, (): void => this.onImportBundle(), true, true, '', this.importFocusId);
         this.actionButton('导出全部', true, (): void => this.onExportBundle(), false, true);

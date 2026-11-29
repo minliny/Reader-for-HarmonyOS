@@ -74,8 +74,8 @@ export struct SettingsLicensesPage {
   private pageContent() {
     if (this.selected === undefined) {
       CategorySection({ title: '许可文件' }) {
-        ForEach(LICENSES, (entry: SettingsLicenseDocument): void => {
-          ReaderFormRow({ label: entry.label, disclosure: true, actionEnabled: this.current,
+        ForEach(LICENSES, (entry: SettingsLicenseDocument, index: number): void => {
+          ReaderFormRow({ label: entry.label, disclosure: true, showTopDivider: index > 0, actionEnabled: this.current,
             onAction: (): void => { void this.openDocument(entry); } });
         }, (entry: SettingsLicenseDocument): string => entry.path);
       }

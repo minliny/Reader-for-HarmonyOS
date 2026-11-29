@@ -125,7 +125,6 @@ export struct ReaderWebDavConfigPage {
         this.password = '';
         this.backupPassword = '';
         this.pendingConfigId = '';
-        this.showMessage('已保存', current);
         this.onSaved();
       } else {
         this.showMessage(recovering ? '原配置尚未恢复，请核对原服务器信息' : (saveError ?? '保存失败，请核对服务器信息与备份密码'), current);
@@ -144,7 +143,7 @@ export struct ReaderWebDavConfigPage {
       floating: true,
       centered: true,
       elevation: 'floating',
-      showBack: !this.embeddedWide,
+      showBack: true,
       title: 'WebDAV 配置',
       onBack: (): void => this.handleBack(),
     });

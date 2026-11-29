@@ -63,12 +63,12 @@ const enabled = normalizeReaderSmartGestureSettings(true, 'next');
 test('smart gestures default off and dispatch only the configured action in the current reading mode', () => {
   assert.deepEqual(DEFAULT_READER_SMART_GESTURES, { enabled: false, tapAction: 'next' });
   assert.deepEqual(normalizeReaderSmartGestureSettings(true, 'invalid'), enabled);
+  assert.deepEqual(normalizeReaderSmartGestureSettings(true, 'none'), enabled);
   assert.equal(readerSmartGestureAction('slideForward', DEFAULT_READER_SMART_GESTURES, gestureBoundary), 'pass');
   assert.equal(readerSmartGestureAction('slideForward', enabled, gestureBoundary), 'pageNext');
   assert.equal(readerSmartGestureAction('slideForward', enabled, { ...gestureBoundary, continuous: true }), 'scrollNext');
   assert.equal(readerSmartGestureAction('tap', enabled, { ...gestureBoundary, continuous: true }), 'scrollNext');
   assert.equal(readerSmartGestureAction('tap', { ...enabled, tapAction: 'toggleControls' }, gestureBoundary), 'toggleControls');
-  assert.equal(readerSmartGestureAction('tap', { ...enabled, tapAction: 'none' }, gestureBoundary), 'block');
   assert.equal(readerSmartGestureAction('backPress', enabled, gestureBoundary), 'back');
 });
 
