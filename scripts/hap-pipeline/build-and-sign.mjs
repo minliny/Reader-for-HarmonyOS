@@ -257,6 +257,7 @@ export function copySourceSandbox(source, destination, sandboxRoot = tmpdir(), {
     '.worktrees',
     'docs',
     'evidence',
+    'fonts-pack',
     'tests',
   ];
   const excludes = [

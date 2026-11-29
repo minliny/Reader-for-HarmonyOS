@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "scope": "Independent optional CJK font pack delivered to app sandbox files/fonts/; never bundled into entry.hap.",
+  "files": [
+    {
+      "file": "LXGWWenKaiGBLite-Regular.ttf",
+      "family": "ReaderLXGWWenKaiGBLite",
+      "license": "LXGWWenKaiGBLite-OFL.txt"
+    },
+    {
+      "file": "LXGWWenKaiLite-Regular.ttf",
+      "family": "ReaderLXGWWenKaiLite",
+      "license": "LXGWWenKaiLite-OFL.txt"
+    },
+    {
+      "file": "NotoSansSC-UIBold.otf",
+      "family": "ReaderNotoSansSCUIBold",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "NotoSansSC-UIMedium.otf",
+      "family": "ReaderNotoSansSCUIMedium",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "NotoSansSC-UIRegular.otf",
+      "family": "ReaderNotoSansSCUIRegular",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "NotoSansSC-VF.otf",
+      "family": "ReaderNotoSansSC",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "NotoSerifSC-Bold.ttf",
+      "family": "ReaderNotoSerifSCBold",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "NotoSerifSC-Regular.ttf",
+      "family": "ReaderNotoSerifSCRegular",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "ReaderMangaSans550.otf",
+      "family": "ReaderMangaSans550",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "ReaderMangaSans600.otf",
+      "family": "ReaderMangaSans600",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "ReaderMangaSans650.otf",
+      "family": "ReaderMangaSans650",
+      "license": "Noto-OFL.txt"
+    },
+    {
+      "file": "SarasaMonoSC-Regular.ttf",
+      "family": "ReaderSarasaMonoSC",
+      "license": "SarasaGothic-OFL.txt"
+    },
+    {
+      "file": "ZhuqueFangsong-Regular.ttf",
+      "family": "ReaderZhuqueFangsong",
+      "license": "ZhuqueFangsong-OFL.txt"
+    }
+  ]
+}

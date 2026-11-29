@@ -6,49 +6,14 @@ import { CORE_GATE_STAGES } from '../../../Reader-Core/scripts/lib/core-gate-sta
 
 const configPath = fileURLToPath(new URL('./hap-required-resources.json', import.meta.url));
 
-export const LEAN_OMITTED_FONT_FILES = Object.freeze([
-  'SarasaMonoSC-Regular.ttf',
-  'NotoSansSC-VF.otf',
-  'NotoSerifSC-Bold.ttf',
-  'LXGWWenKaiGBLite-Regular.ttf',
-  'LXGWWenKaiLite-Regular.ttf',
-  'ZhuqueFangsong-Regular.ttf',
-  'NotoSansSC-UIBold.otf',
-  'NotoSansSC-UIMedium.otf',
-  'ReaderMangaSans550.otf',
-  'ReaderMangaSans600.otf',
-  'ReaderMangaSans650.otf',
-]);
+// Large CJK fonts have been extracted to the independent fonts-pack/ module.
+// Retain these exports as empty/pass-through so legacy callers stay compatible.
+export const LEAN_OMITTED_FONT_FILES = Object.freeze([]);
 
-export const LEAN_FONT_FALLBACK_MAP = Object.freeze({
-  'NotoSerifSC-Bold.ttf': 'NotoSerifSC-Regular.ttf',
-  'LXGWWenKaiLite-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'LXGWWenKaiGBLite-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'ZhuqueFangsong-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'SarasaMonoSC-Regular.ttf': 'NotoSerifSC-Regular.ttf',
-  'NotoSansSC-VF.otf': 'NotoSansSC-UIRegular.otf',
-  'NotoSansSC-UIMedium.otf': 'NotoSansSC-UIRegular.otf',
-  'NotoSansSC-UIBold.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans550.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans600.otf': 'NotoSansSC-UIRegular.otf',
-  'ReaderMangaSans650.otf': 'NotoSansSC-UIRegular.otf',
-});
+export const LEAN_FONT_FALLBACK_MAP = Object.freeze({});
 
 export function leanReaderFontsSource(sourceText) {
-  let rewritten = String(sourceText);
-  for (const [omitted, fallback] of Object.entries(LEAN_FONT_FALLBACK_MAP)) {
-    const literal = `$rawfile('${omitted}')`;
-    if (!rewritten.includes(literal)) {
-      throw new Error(`leanReaderFontsSource expected ${literal} in ReaderFonts.ets`);
-    }
-    rewritten = rewritten.replaceAll(literal, `$rawfile('${fallback}')`);
-  }
-  for (const omitted of Object.keys(LEAN_FONT_FALLBACK_MAP)) {
-    if (rewritten.includes(`$rawfile('${omitted}')`)) {
-      throw new Error(`leanReaderFontsSource failed to replace $rawfile('${omitted}')`);
-    }
-  }
-  return rewritten;
+  return String(sourceText);
 }
 
 export function publishVerifiedHapRun(staging, published, assertInputs, recoveryMarker) {
