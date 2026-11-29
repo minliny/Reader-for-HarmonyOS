@@ -40,7 +40,9 @@ export interface BookshelfReadPorts {
 
 @Observed
 export class BookshelfReadPresentation {
-  snapshot: BookshelfProjectionSnapshot = { generation: 0, filter: { readingState: 'all', sourceKind: 'all' },
+  snapshot: BookshelfProjectionSnapshot = { generation: 0,
+    filter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    booksFilter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
     books: [], revision: '', matchedTotal: 0, offset: 0, hasOnlineBooks: false,
     pageLoading: false, visualAdmitted: false, coreEmpty: false };
   readonly viewState: BookshelfViewState = new BookshelfViewState();

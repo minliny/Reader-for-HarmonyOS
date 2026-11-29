@@ -7,6 +7,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { bookshelfFilterToggleAccessibilityLabel } from '../presentation/BookshelfFilterModel';
 
 const SHELF_SECTION_ACTION_SIZE = 30;
 const SHELF_SECTION_TRACK_HEIGHT = 34;
@@ -31,6 +32,8 @@ export struct BookshelfSectionHeader {
   @Prop @Watch('moveViewModePill') viewMode: 'cover' | 'list' = 'list';
   @Prop filterExpanded: boolean = false;
   @Prop hasActiveFilters: boolean = false;
+  @Prop contentFilter: string = 'all';
+  @Prop sourceFilter: string = 'all';
   @Prop bookCount: number = -1;
   onCover: () => void = (): void => {};
   onList: () => void = (): void => {};
@@ -91,15 +94,18 @@ export struct BookshelfSectionHeader {
         .backgroundColor(readerAppColor(this.appThemeScheme === 'night' ? 'TOK_LINE' : 'TOK_SURFACE_ELEVATED', this.appThemeScheme))
         .opacity(this.appThemeScheme === 'night' ? 1 : 0.85)
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      // Recessed groove track (darker than page canvas with subtle top inner shade).
+      // Solid recessed groove base (kept separate from linearGradient so ArkUI preserves background fill).
+      Row().width('100%').height(SHELF_SECTION_TRACK_HEIGHT).borderRadius(SHELF_SECTION_TRACK_HEIGHT / 2)
+        .backgroundColor(readerAppColor('app.segment.surface', this.appThemeScheme))
+        .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      // Top inner shade + rim border overlay on the recessed groove.
       Row().width('100%').height(SHELF_SECTION_TRACK_HEIGHT).borderRadius(SHELF_SECTION_TRACK_HEIGHT / 2)
         .clip(true)
-        .backgroundColor(readerAppColor('app.segment.surface', this.appThemeScheme))
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [
             [readerAppColor(this.appThemeScheme === 'night' ? 'app.segment.border' : 'app.chrome.raisedShadowAmbient', this.appThemeScheme), 0.0],
-            [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.36],
+            [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.42],
           ],
         })
         .border({ width: 0.75, color: readerAppColor('app.segment.border', this.appThemeScheme) })
@@ -169,10 +175,10 @@ export struct BookshelfSectionHeader {
 
   @Builder
   private filterButton() {
-    Stack({ alignContent: Alignment.TopStart }) {
+    Stack({ alignContent: Alignment.TopEnd }) {
       this.sectionAction('bookshelf_filter', 'reader-bookshelf-filter-toggle');
       Row().width(6).height(6).borderRadius(3)
-        .position({ x: 24, y: 6 })
+        .margin({ top: 5, right: 5 })
         .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
         .opacity(this.hasActiveFilters && !this.filterExpanded ? 1 : 0)
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
@@ -220,7 +226,11 @@ export struct BookshelfSectionHeader {
     if (assetName === 'bookshelf_list') {
       return '列表模式';
     }
-    return `${this.filterExpanded ? '收起筛选' : '展开筛选'}${this.hasActiveFilters ? '，已有筛选条件' : ''}`;
+    return bookshelfFilterToggleAccessibilityLabel(
+      this.filterExpanded,
+      this.contentFilter,
+      this.sourceFilter,
+    );
   }
 
   private activate(assetName: BookshelfSectionAction): void {

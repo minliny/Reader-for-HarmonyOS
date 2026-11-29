@@ -353,14 +353,14 @@ SEARCH_SCOPE.selectedWeight = TYPE_SEARCH_SCOPE_SELECTED.fontWeight; SEARCH_SCOP
 SEARCH_SCOPE.horizontalPadding = 10; SEARCH_SCOPE.verticalPadding = 5; SEARCH_SCOPE.hasSurface = true; SEARCH_SCOPE.hasBorder = true;
 SEARCH_SCOPE.primarySurface = 'app.action.fill'; SEARCH_SCOPE.secondarySurface = 'TOK_PAPER'; SEARCH_SCOPE.primaryBorder = 'TOK_GREEN';
 SEARCH_SCOPE.secondaryBorder = 'TOK_BORDER'; SEARCH_SCOPE.secondaryText = 'TOK_INK'; SEARCH_SCOPE.maxLines = 1;
-// Search filter choices use a quiet selected state inside the shared menu surface.
+// Search filter choices use Paper & Pine 2.0 independent solid capsule chips.
 const SEARCH_FILTER_OPTION: ReaderButtonSpec = bareReaderButton(SEARCH_SCOPE.text);
-SEARCH_FILTER_OPTION.selectedWeight = SEARCH_SCOPE.selectedWeight; SEARCH_FILTER_OPTION.radius = 8;
-SEARCH_FILTER_OPTION.horizontalPadding = 10; SEARCH_FILTER_OPTION.verticalPadding = 5;
+SEARCH_FILTER_OPTION.selectedWeight = SEARCH_SCOPE.selectedWeight; SEARCH_FILTER_OPTION.radius = 999;
+SEARCH_FILTER_OPTION.horizontalPadding = 8; SEARCH_FILTER_OPTION.verticalPadding = 4;
 SEARCH_FILTER_OPTION.hasSurface = true; SEARCH_FILTER_OPTION.hasBorder = true;
-SEARCH_FILTER_OPTION.primarySurface = 'TOK_PRIMARY_SOFT'; SEARCH_FILTER_OPTION.secondarySurface = 'app.surface.transparent';
-SEARCH_FILTER_OPTION.primaryBorder = 'TOK_GREEN'; SEARCH_FILTER_OPTION.secondaryBorder = 'app.border.filter';
-SEARCH_FILTER_OPTION.primaryText = 'TOK_GREEN'; SEARCH_FILTER_OPTION.secondaryText = 'TOK_INK'; SEARCH_FILTER_OPTION.maxLines = 1;
+SEARCH_FILTER_OPTION.primarySurface = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondarySurface = 'TOK_PAPER';
+SEARCH_FILTER_OPTION.primaryBorder = 'TOK_PRIMARY_DARK'; SEARCH_FILTER_OPTION.secondaryBorder = 'TOK_LINE';
+SEARCH_FILTER_OPTION.primaryText = 'TOK_ON_PRIMARY'; SEARCH_FILTER_OPTION.secondaryText = 'TOK_INK'; SEARCH_FILTER_OPTION.maxLines = 1;
 const SEARCH_RETRY_PROGRESS: ReaderButtonSpec = bareReaderButton(MESSAGE_ACTION);
 SEARCH_RETRY_PROGRESS.minWidth = 44; SEARCH_RETRY_PROGRESS.minHeight = 44;
 SEARCH_RETRY_PROGRESS.secondaryText = 'TOK_GREEN'; SEARCH_RETRY_PROGRESS.maxLines = 1;

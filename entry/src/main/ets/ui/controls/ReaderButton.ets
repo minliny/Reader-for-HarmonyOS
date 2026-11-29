@@ -36,11 +36,11 @@ class ReaderButtonLabelModifier implements AttributeModifier<TextAttribute> {
       instance.minFontScale(Math.min(1, this.fontScale));
       instance.maxFontScale(Math.max(1, this.fontScale));
     }
-    if (text.lineHeightFp !== undefined) instance.lineHeight(text.lineHeightFp);
+    if (text.lineHeightFp !== undefined) instance.lineHeight(`${text.lineHeightFp}fp`);
     // Split the line leading above/below the CJK glyphs inside compact actions.
     if (spec.leadingSlot || this.id === 'search-history-keyword') {
       instance.halfLeading(true);
-      if (text.lineHeightFp === undefined) instance.lineHeight(Math.round(text.fontSizeFp * 1.5));
+      if (text.lineHeightFp === undefined) instance.lineHeight(`${Math.round(text.fontSizeFp * 1.5)}fp`);
     }
     if (text.letterSpacingFp !== undefined) instance.letterSpacing(text.letterSpacingFp);
     instance.fontColor(readerAppColor(this.primary ? spec.primaryText : spec.secondaryText, this.scheme));

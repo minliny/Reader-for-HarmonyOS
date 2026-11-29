@@ -1,0 +1,441 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { motionAnimateParam } from '../foundation/MotionSpec';
+import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerAppColor } from '../foundation/ReaderThemeRegistry';
+import { TOK_BORDER_W } from '../foundation/ReaderTokens';
+import {
+  TYPE_APP_SEGMENT_LABEL,
+  TYPE_APP_SEGMENT_LABEL_SELECTED,
+  TYPE_SHELF_FILTER_LABEL,
+} from '../foundation/ReaderTypography';
+import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
+import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
+import { readerPageAreaLength } from '../layout/ReaderPageShell';
+import { ReaderActionAccessibility, readerUnionTouchRegion } from './ReaderActionAccessibility';
+import { triggerReaderTouchHaptic } from './ReaderTouchHaptic';
+import {
+  optionGroupMinRowWidth,
+  resolveSegmentThumbMetrics,
+  shouldStackOptionGroup,
+  type ReaderOptionChoice,
+  type SegmentThumbMetrics,
+} from './ReaderOptionGroupGeometry';
+
+export type { ReaderOptionChoice } from './ReaderOptionGroupGeometry';
+
+export type ReaderOptionGroupVariant = 'groove' | 'chips';
+export type ReaderOptionGroupRadiusKind = 'pill' | 'rect';
+export type ReaderOptionGroupSurfaceContext = 'card' | 'paper';
+
+const GROOVE_INSET_VP = 3;
+
+@Component
+export struct ReaderOptionGroup {
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerReduceMotion') @Watch('syncThumb') private reduceMotion: boolean = false;
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
+
+  @Prop variant: ReaderOptionGroupVariant = 'chips';
+  @Prop radiusKind: ReaderOptionGroupRadiusKind = 'pill';
+  @Prop surfaceContext: ReaderOptionGroupSurfaceContext = 'paper';
+  @Prop @Watch('syncThumb') choices: ReaderOptionChoice[] = [];
+  @Prop @Watch('moveThumb') selectedId: string = '';
+  @Prop idPrefix: string = '';
+  @Prop groupAccessibilityLabel: string = '';
+  @Prop actionEnabled: boolean = true;
+  @Prop controlWidth: number = 0;
+  @Prop availableWidth: number = 0;
+  onSelect: (id: string) => void = (_id: string): void => {};
+
+  @State private thumbLane: number = 0;
+  @State private thumbOpacity: number = 1;
+  @State private measuredTrackWidth: number = 0;
+  @State private measuredHostWidth: number = 0;
+  private thumbGeneration: number = 0;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.syncThumb();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.thumbGeneration += 1;
+  }
+
+  private systemFontScale(): number {
+    const scale = this.windowRevision < 0 ? 1 : readerWindowMetrics().systemFontScale;
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
+  private effectiveWidth(): number {
+    if (this.controlWidth > 0) return this.controlWidth;
+    if (this.availableWidth > 0) return this.availableWidth;
+    if (this.measuredHostWidth > 0) return this.measuredHostWidth;
+    return 0;
+  }
+
+  private minSingleRowWidth(): number {
+    return optionGroupMinRowWidth(this.choices, this.systemFontScale(), this.variant === 'chips');
+  }
+
+  private isStacked(): boolean {
+    return shouldStackOptionGroup(this.systemFontScale(), this.effectiveWidth(), this.minSingleRowWidth());
+  }
+
+  private chipHeight(stacked: boolean): number {
+    const scale = this.systemFontScale();
+    const lh = TYPE_SHELF_FILTER_LABEL.lineHeightFp ?? 18;
+    return readerScaledControlHeight(stacked ? 36 : 32, lh, scale);
+  }
+
+  private grooveHeight(): number {
+    const scale = this.systemFontScale();
+    const lh = TYPE_APP_SEGMENT_LABEL.lineHeightFp ?? 16;
+    return readerScaledControlHeight(34, lh, scale);
+  }
+
+  private selectedIndex(): number {
+    const index = this.choices.findIndex((item: ReaderOptionChoice): boolean => item.id === this.selectedId);
+    return index >= 0 ? index : 0;
+  }
+
+  private syncThumb(): void {
+    this.thumbGeneration += 1;
+    this.thumbLane = this.selectedIndex();
+    this.thumbOpacity = 1;
+  }
+
+  private moveThumb(): void {
+    if (!this.mounted) return;
+    const lane = this.selectedIndex();
+    if (lane === this.thumbLane) return;
+    if (this.variant !== 'groove' || this.isStacked()) {
+      this.syncThumb();
+      return;
+    }
+    try {
+      const context = this.getUIContext();
+      if (!this.reduceMotion) {
+        context.animateTo(motionAnimateParam('app.navigation.pill'), (): void => {
+          this.thumbLane = lane;
+        });
+        return;
+      }
+      const generation = ++this.thumbGeneration;
+      this.thumbOpacity = 0;
+      this.thumbLane = lane;
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.mounted || generation !== this.thumbGeneration) return;
+        try {
+          context.animateTo(readerMotionReducedFadeParam(), (): void => {
+            this.thumbOpacity = 1;
+          });
+        } catch (_) {
+          this.thumbOpacity = 1;
+        }
+      }));
+    } catch (_) {
+      this.syncThumb();
+    }
+  }
+
+  private thumbMetrics(): SegmentThumbMetrics {
+    const trackWidth = this.measuredTrackWidth > 0
+      ? this.measuredTrackWidth
+      : (this.controlWidth > 0 ? this.controlWidth : 0);
+    return resolveSegmentThumbMetrics(trackWidth, GROOVE_INSET_VP, this.choices.length, this.thumbLane);
+  }
+
+  private thumbShadow(): ShadowOptions {
+    const observed = this.windowRevision < 0 ? 1 : readerWindowMetrics().densityPixels;
+    const density = Number.isFinite(observed) && observed > 0 ? observed : 1;
+    return {
+      radius: 3.5 * density,
+      color: readerAppColor('app.shadow.cover', this.appThemeScheme),
+      offsetX: 0,
+      offsetY: 1.5 * density,
+    };
+  }
+
+  private choiceId(choice: ReaderOptionChoice): string {
+    if (choice.controlId !== undefined && choice.controlId.length > 0) {
+      return choice.controlId;
+    }
+    if (this.idPrefix.length > 0) {
+      return `${this.idPrefix}-${choice.id}`;
+    }
+    return '';
+  }
+
+  private choiceAccessibility(choice: ReaderOptionChoice): string {
+    if (choice.accessibilityLabel !== undefined && choice.accessibilityLabel.length > 0) {
+      return choice.accessibilityLabel;
+    }
+    return this.groupAccessibilityLabel.length > 0
+      ? `${this.groupAccessibilityLabel}：${choice.label}`
+      : choice.label;
+  }
+
+  private selectChoice(choice: ReaderOptionChoice): void {
+    if (!this.actionEnabled) return;
+    if (choice.id !== this.selectedId) {
+      triggerReaderTouchHaptic(this.reduceMotion);
+    }
+    this.onSelect(choice.id);
+  }
+
+  @Builder
+  private chipButton(choice: ReaderOptionChoice, stacked: boolean) {
+    Button({ type: this.radiusKind === 'pill' ? ButtonType.Capsule : ButtonType.Normal, stateEffect: false }) {
+      Text(choice.label)
+        .fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily)
+        .fontWeight(TYPE_SHELF_FILTER_LABEL.fontWeight)
+        .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
+        .lineHeight(`${TYPE_SHELF_FILTER_LABEL.lineHeightFp ?? 18}fp`)
+        .fontColor(readerAppColor(
+          choice.id === this.selectedId ? 'TOK_ON_PRIMARY' : 'TOK_INK',
+          this.appThemeScheme,
+        ))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.Center)
+        .accessibilityLevel('no');
+    }
+    .layoutWeight(stacked ? 0 : 1)
+    .padding({ left: stacked ? 12 : 8, right: stacked ? 12 : 8, top: 4, bottom: 4 })
+    .constraintSize(stacked
+      ? { minWidth: 44, minHeight: this.chipHeight(true), maxWidth: '100%' }
+      : { minWidth: 44, minHeight: this.chipHeight(false) })
+    .border({
+      width: TOK_BORDER_W,
+      color: readerAppColor(
+        choice.id === this.selectedId ? 'TOK_PRIMARY_DARK' : 'TOK_LINE',
+        this.appThemeScheme,
+      ),
+    })
+    .borderRadius(this.radiusKind === 'pill' ? 999 : 8)
+    .opacity(this.actionEnabled ? 1 : 0.45)
+    .enabled(this.actionEnabled)
+    .responseRegion(readerUnionTouchRegion(stacked ? '100%' : '100%', this.chipHeight(stacked)))
+    .id(this.choiceId(choice))
+    .attributeModifier(new ReaderActionAccessibility(
+      this.choiceAccessibility(choice),
+      this.actionEnabled,
+      choice.id === this.selectedId,
+      true,
+      new ReaderPressFeedback(
+        readerAppColor(
+          choice.id === this.selectedId
+            ? 'TOK_PRIMARY_DARK'
+            : (this.surfaceContext === 'card' ? 'TOK_PAPER' : 'TOK_CARD_BG'),
+          this.appThemeScheme,
+        ),
+        this.appThemeScheme,
+        this.radiusKind === 'pill' ? 999 : 8,
+        this.radiusKind === 'pill' ? 999 : 8,
+        this.actionEnabled,
+      ),
+      'nativeButton',
+    ))
+    .onClick((): void => this.selectChoice(choice));
+  }
+
+  @Builder
+  private chipsRow() {
+    if (this.isStacked()) {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        direction: FlexDirection.Row,
+        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) },
+      }) {
+        ForEach(this.choices, (choice: ReaderOptionChoice): void => {
+          this.chipButton(choice, true);
+        }, (choice: ReaderOptionChoice): string => choice.id);
+      }
+      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+      .accessibilityGroup(true)
+      .accessibilityText(this.groupAccessibilityLabel);
+    } else {
+      Row({ space: 6 }) {
+        ForEach(this.choices, (choice: ReaderOptionChoice): void => {
+          this.chipButton(choice, false);
+        }, (choice: ReaderOptionChoice): string => choice.id);
+      }
+      .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+      .alignItems(VerticalAlign.Center)
+      .accessibilityGroup(true)
+      .accessibilityText(this.groupAccessibilityLabel);
+    }
+  }
+
+  private grooveSlotHeight(): number {
+    return Math.max(16, this.grooveHeight() - GROOVE_INSET_VP * 2);
+  }
+
+  private grooveSlotRadius(): number {
+    return this.radiusKind === 'pill' ? this.grooveSlotHeight() / 2 : 8;
+  }
+
+  private grooveSlotSurface(choice: ReaderOptionChoice): ResourceColor {
+    return !this.thumbMetrics().visible && choice.id === this.selectedId
+      ? readerAppColor('app.segment.selected', this.appThemeScheme)
+      : Color.Transparent;
+  }
+
+  @Builder
+  private grooveControl() {
+    Stack({ alignContent: Alignment.Center }) {
+      // Layer 1: Subtle bottom catchlight under the recessed track.
+      Row()
+        .width('100%')
+        .height(this.grooveHeight())
+        .borderRadius(this.radiusKind === 'pill' ? this.grooveHeight() / 2 : 10)
+        .translate({ y: 0.75 })
+        .backgroundColor(readerAppColor(
+          this.appThemeScheme === 'night' ? 'TOK_LINE' : 'TOK_SURFACE_ELEVATED',
+          this.appThemeScheme,
+        ))
+        .opacity(this.appThemeScheme === 'night' ? 1 : 0.85)
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+
+      // Layer 2: Solid groove base (separate from linearGradient so backgroundColor is preserved).
+      Row()
+        .width('100%')
+        .height(this.grooveHeight())
+        .borderRadius(this.radiusKind === 'pill' ? this.grooveHeight() / 2 : 10)
+        .backgroundColor(readerAppColor('app.segment.surface', this.appThemeScheme))
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+
+      // Layer 3: Inner top depth shade + perimeter rim border.
+      Row()
+        .width('100%')
+        .height(this.grooveHeight())
+        .borderRadius(this.radiusKind === 'pill' ? this.grooveHeight() / 2 : 10)
+        .clip(true)
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: [
+            [readerAppColor(
+              this.appThemeScheme === 'night' ? 'app.segment.border' : 'app.chrome.raisedShadowAmbient',
+              this.appThemeScheme,
+            ), 0.0],
+            [readerAppColor('app.surface.transparent', this.appThemeScheme), 0.42],
+          ],
+        })
+        .border({ width: 0.75, color: readerAppColor('app.segment.border', this.appThemeScheme) })
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+
+      // Layer 4: Elevated sliding thumb.
+      if (this.thumbMetrics().visible) {
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width(this.thumbMetrics().width)
+            .height(this.grooveHeight() - GROOVE_INSET_VP * 2)
+            .borderRadius(this.radiusKind === 'pill' ? (this.grooveHeight() - GROOVE_INSET_VP * 2) / 2 : 8)
+            .backgroundColor(readerAppColor('app.segment.selected', this.appThemeScheme))
+            .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+            .shadow(this.thumbShadow())
+            .translate({ x: this.thumbMetrics().offsetX })
+            .opacity(this.thumbOpacity)
+            .accessibilityLevel('no')
+            .hitTestBehavior(HitTestMode.None);
+        }
+        .width('100%')
+        .height(this.grooveHeight() - GROOVE_INSET_VP * 2)
+        .padding({ left: GROOVE_INSET_VP, right: GROOVE_INSET_VP })
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None);
+      }
+
+      // Layer 5: Foreground option slots.
+      Row() {
+        ForEach(this.choices, (choice: ReaderOptionChoice): void => {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Text(choice.label)
+              .fontFamily(
+                choice.id === this.selectedId
+                  ? TYPE_APP_SEGMENT_LABEL_SELECTED.fontFamily
+                  : TYPE_APP_SEGMENT_LABEL.fontFamily,
+              )
+              .fontWeight(
+                choice.id === this.selectedId
+                  ? TYPE_APP_SEGMENT_LABEL_SELECTED.fontWeight
+                  : TYPE_APP_SEGMENT_LABEL.fontWeight,
+              )
+              .fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp)
+              .lineHeight(`${TYPE_APP_SEGMENT_LABEL.lineHeightFp ?? 16}fp`)
+              .fontColor(readerAppColor(
+                choice.id === this.selectedId ? 'app.segment.activeText' : 'app.segment.inactiveText',
+                this.appThemeScheme,
+              ))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+              .accessibilityLevel('no');
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .padding({ left: 6, right: 6 })
+          .attributeModifier(new ReaderPressFeedback(
+            this.grooveSlotSurface(choice),
+            this.appThemeScheme,
+            this.grooveSlotRadius(),
+            this.grooveSlotRadius(),
+            this.actionEnabled,
+          ))
+          .enabled(this.actionEnabled)
+          .responseRegion(readerUnionTouchRegion('100%', this.grooveSlotHeight()))
+          .id(this.choiceId(choice))
+          .accessibilityRole(AccessibilityRoleType.RADIO)
+          .accessibilitySelected(choice.id === this.selectedId)
+          .accessibilityText(this.choiceAccessibility(choice))
+          .onClick((): void => this.selectChoice(choice));
+        }, (choice: ReaderOptionChoice): string => choice.id);
+      }
+      .width('100%')
+      .height(this.grooveHeight())
+      .padding({
+        left: GROOVE_INSET_VP,
+        right: GROOVE_INSET_VP,
+        top: GROOVE_INSET_VP,
+        bottom: GROOVE_INSET_VP,
+      })
+      .alignItems(VerticalAlign.Center)
+      .accessibilityGroup(true)
+      .accessibilityText(this.groupAccessibilityLabel);
+    }
+    .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+    .height(this.grooveHeight())
+    .opacity(this.actionEnabled ? 1 : 0.45)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const w = readerPageAreaLength(newArea.width);
+      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.measuredTrackWidth) >= 0.1) {
+        this.measuredTrackWidth = w;
+      }
+    });
+  }
+
+  build() {
+    Column() {
+      if (this.variant === 'groove' && !this.isStacked()) {
+        this.grooveControl();
+      } else {
+        this.chipsRow();
+      }
+    }
+    .width(this.controlWidth > 0 ? this.controlWidth : '100%')
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const w = readerPageAreaLength(newArea.width);
+      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.measuredHostWidth) >= 0.5) {
+        this.measuredHostWidth = w;
+      }
+    });
+  }
+}
