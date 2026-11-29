@@ -85,6 +85,8 @@ type DeadlineState = {
   /** Do not carry credential-bearing URL query values to another origin. */
   sameOriginRedirectsOnly?: boolean;
   webDavOrigin?: boolean;
+  allowInsecureWebDavTls?: boolean;
+  rawBinaryPayload?: ArrayBuffer;
   cancelled: boolean;
   failureReason?: string;
   activeRequest: http.HttpRequest | null;
@@ -278,12 +280,19 @@ export class HttpExecuteHost {
 
   /** The saved endpoint is supplied by the WebDAV Host, never by source descriptors. */
   async executeWebDav(endpoint: string, params: JsonObject, maxBytes: number,
-    isCancelled?: () => boolean): Promise<HttpBytesResponse> {
+    isCancelled?: () => boolean, allowInsecureTls: boolean = false, binaryBody?: Uint8Array): Promise<HttpBytesResponse> {
     const request = params['url'];
     if (typeof request !== 'string' || typeof params['method'] !== 'string' ||
       !['GET', 'PUT', 'DELETE', 'MKCOL', 'PROPFIND'].includes(params['method']) ||
       !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_RESPONSE_BYTES) {
       throw new Error('http.execute: invalid WebDAV request');
+    }
+    let rawBinaryPayload: ArrayBuffer | undefined;
+    if (binaryBody !== undefined) {
+      if (binaryBody.byteLength > MAX_REQUEST_BODY_BYTES) {
+        throw new Error(`http.execute: binary body exceeds ${MAX_REQUEST_BODY_BYTES} byte limit`);
+      }
+      rawBinaryPayload = binaryBody.slice().buffer;
     }
     const base = url.URL.parseURL(endpoint);
     const target = url.URL.parseURL(request);
@@ -296,7 +305,7 @@ export class HttpExecuteHost {
     if (this.headerValue(headers, 'host') !== null) throw new Error('http.execute: WebDAV does not accept a Host override');
     const sink: BinaryResponseSink = { maxBytes, exactBytes: true };
     await this.executeRequest({ ...params, headers, httpsOnly: true, sameOriginRedirectsOnly: true, followRedirects: false },
-      undefined, isCancelled, false, sink, undefined, undefined, true);
+      undefined, isCancelled, false, sink, undefined, undefined, true, allowInsecureTls, rawBinaryPayload);
     if (sink.response === undefined) throw new Error('http.execute: missing WebDAV response');
     return sink.response;
   }
@@ -310,6 +319,8 @@ export class HttpExecuteHost {
     assetSink?: HttpAssetSink,
     responseMaxBytes?: number,
     webDavOrigin: boolean = false,
+    allowInsecureWebDavTls: boolean = false,
+    rawBinaryPayload?: ArrayBuffer,
   ): Promise<JsonObject> {
     const inputUrl = params['url'];
     if (typeof inputUrl !== 'string' || inputUrl.trim().length === 0) {
@@ -367,6 +378,8 @@ export class HttpExecuteHost {
     deadline.httpsOnly = httpsOnly === true;
     deadline.sameOriginRedirectsOnly = sameOriginRedirectsOnly === true;
     deadline.webDavOrigin = webDavOrigin;
+    deadline.allowInsecureWebDavTls = webDavOrigin && allowInsecureWebDavTls;
+    deadline.rawBinaryPayload = rawBinaryPayload;
     if (sessionId !== null) {
       deadline.cookieGeneration = CookieSessionStore.instance.sessionGeneration(sessionId);
     }
@@ -871,9 +884,8 @@ export class HttpExecuteHost {
       this.assertWithinDeadline(deadline);
       const effectiveHeaders = this.copyHeaders(headers);
       stage = 'request.payload';
-      const payload: string | ArrayBuffer | undefined = this.requestPayload(
-        body, requestCharset, effectiveHeaders,
-      );
+      const payload: string | ArrayBuffer | undefined = deadline.rawBinaryPayload !== undefined ?
+        deadline.rawBinaryPayload : this.requestPayload(body, requestCharset, effectiveHeaders);
       const remaining = deadline.deadlineAt - Date.now();
       if (remaining <= 0) {
         // The deadline may have elapsed while a (large) payload was built;
@@ -905,6 +917,9 @@ export class HttpExecuteHost {
       }
       if (payload !== undefined) {
         options.extraData = payload;
+      }
+      if (deadline.webDavOrigin === true && deadline.allowInsecureWebDavTls === true) {
+        options.remoteValidation = 'skip';
       }
       let response: http.HttpResponse;
       stage = 'request.dispatch';

@@ -46,6 +46,7 @@ import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNaviga
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../bookshelf/application/BookshelfViewMode';
 import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
+import { ReaderWebDavConfigPage } from '../../sync/ui/ReaderWebDavConfigPage';
 import { ReaderWebDavLibraryPanel } from '../../sync/ui/ReaderWebDavLibraryPanel';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { SettingsSelectOverlay, type SettingsSelectField } from './SettingsSelectOverlay';
@@ -142,6 +143,9 @@ export struct SettingsPage {
   @State private licensesPageId: string = '';
   private retainedLicensesId: string = '';
   private licensesBackHandler: (() => boolean) | undefined = undefined;
+  @State private webdavConfigPageId: string = '';
+  @State private webdavConfigRevision: number = 0;
+  private retainedWebdavConfigId: string = '';
   private developerTapCount: number = 0;
   private developerLastTap: number = 0;
   private readonly backupEditingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
@@ -214,6 +218,7 @@ export struct SettingsPage {
     this.appearanceSaveRecoveryBusy = false;
     this.aboutPageId = '';
     this.closeLicensesPage();
+    this.closeWebDavConfigPage();
     this.retireDeveloperPages();
     const identity = this.temporaryBackIdentity;
     this.mounted = false;
@@ -243,6 +248,10 @@ export struct SettingsPage {
     }
     if (this.licensesPageCurrent(this.licensesPageId)) {
       if (this.licensesBackHandler?.() !== true) this.closeLicensesPage();
+      return true;
+    }
+    if (this.webdavConfigPageCurrent(this.webdavConfigPageId)) {
+      this.closeWebDavConfigPage();
       return true;
     }
     if (!this.ownsSelection(this.selectionId)) return false;
@@ -285,6 +294,7 @@ export struct SettingsPage {
     if (this.messagePreviewId.length > 0) return 'settings-message-preview';
     if (this.developerPageId.length > 0) return 'settings-developer';
     if (this.licensesPageId.length > 0) return 'settings-licenses';
+    if (this.webdavConfigPageId.length > 0 && this.activeSection === 'backup') return 'settings-webdav-config';
     if (this.activeSection === 'about') return 'settings-about';
     if (this.activeSection === 'backup') return 'settings-backup';
     return this.activeSection === 'home' ? 'settings-home' : 'settings-general';
@@ -328,6 +338,24 @@ export struct SettingsPage {
           },
           onBackHandlerChange: (handler: (() => boolean) | undefined): void => {
             if (this.licensesPageCurrent(identity)) this.licensesBackHandler = handler;
+          },
+        });
+      }, (identity: string): string => identity);
+    } else if (route === 'settings-webdav-config') {
+      ForEach([this.retainedWebdavConfigId], (identity: string): void => {
+        ReaderWebDavConfigPage({
+          current: this.webdavConfigPageCurrent(identity),
+          embeddedWide: this.embeddedWide,
+          editingHost: this.backupEditingHost,
+          onBack: (): void => {
+            if (this.webdavConfigPageCurrent(identity)) this.closeWebDavConfigPage();
+          },
+          onSaved: (): void => {
+            if (this.webdavConfigPageCurrent(identity)) {
+              this.webdavConfigRevision += 1;
+              this.closeWebDavConfigPage();
+              this.showFeedbackToast('WebDAV 配置已保存', 'backup', this.navigationGeneration);
+            }
           },
         });
       }, (identity: string): string => identity);
@@ -390,6 +418,7 @@ export struct SettingsPage {
   private backupPageContent() {
     LocalRecoveryPanel({ navigationGeneration: this.navigationGeneration, showHeading: true, editingHost: this.backupEditingHost,
       externalRestoreRevision: this.backupRestoreRevision,
+      externalBusy: this.webdavBackupBusy || this.systemMigrationSaving,
       isOpeningCurrent: (): boolean => this.activeSection === 'backup' && this.isOpeningCurrent(),
       isInputAllowed: (): boolean => this.backupInputIsCurrent() && !this.webdavBackupBusy && !this.systemMigrationSaving,
       onBusyChange: (busy: boolean): void => {
@@ -397,8 +426,11 @@ export struct SettingsPage {
       } });
     ReaderWebDavLibraryPanel({
       navigationGeneration: this.navigationGeneration,
+      configurationId: String(this.webdavConfigRevision),
       editingHost: this.backupEditingHost,
+      externalBusy: this.backupBusy || this.systemMigrationSaving,
       isInputAllowed: (): boolean => this.backupInputIsCurrent() && !this.backupBusy && !this.systemMigrationSaving,
+      onOpenConfig: (): void => this.openWebDavConfigPage(),
       onBusyChange: (busy: boolean): void => {
         if (this.activeSection === 'backup') this.webdavBackupBusy = busy;
       },
@@ -412,12 +444,11 @@ export struct SettingsPage {
   @Builder
   private systemMigrationCard() {
     CategorySection({ title: '系统迁移' }) {
-      ReaderFormRow({ label: '系统备份包含本地原书',
-        secondaryText: this.systemMigrationState === 'interrupted' ? '迁移尚待完成，将在下次启动继续' :
-          '由系统发起备份或换机。默认迁移书库资料，开启后加入保留的原书',
+      ReaderFormRow({ label: '包含本地原书',
+        secondaryText: this.systemMigrationState === 'interrupted' ? '迁移待完成' : '',
         actionEnabled: this.backupInputIsCurrent() && !this.anyBackupBusy() && !this.systemMigrationSaving,
         onLabelAction: (): void => { void this.setSystemMigrationOriginals(!this.systemMigrationOriginals); } }) {
-        ReaderToggle({ value: this.systemMigrationOriginals, accessibilityLabel: '系统备份包含本地原书',
+        ReaderToggle({ value: this.systemMigrationOriginals, accessibilityLabel: '包含本地原书',
           actionEnabled: this.backupInputIsCurrent() && !this.anyBackupBusy() && !this.systemMigrationSaving,
           onToggle: (enabled: boolean): void => { void this.setSystemMigrationOriginals(enabled); } });
       }
@@ -556,6 +587,21 @@ export struct SettingsPage {
   private closeLicensesPage(): void {
     this.licensesPageId = '';
     this.licensesBackHandler = undefined;
+  }
+
+  private webdavConfigPageCurrent(identity: string): boolean {
+    return identity !== '' && identity === this.webdavConfigPageId && this.activeSection === 'backup' &&
+      this.settingsInputIsCurrent();
+  }
+
+  private openWebDavConfigPage(): void {
+    if (!this.backupInputIsCurrent() || this.anyBackupBusy()) return;
+    this.retainedWebdavConfigId = `webdav-config:${++settingsSelectionGeneration}`;
+    this.webdavConfigPageId = this.retainedWebdavConfigId;
+  }
+
+  private closeWebDavConfigPage(): void {
+    this.webdavConfigPageId = '';
   }
 
   private settingsNavigationCurrent(): boolean {

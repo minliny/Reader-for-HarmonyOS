@@ -545,6 +545,7 @@ export default class EntryAbility extends UIAbility {
     this.runtimeOwner?.setReadingPreparationContext(true, false);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
+    this.triggerWebDavAutoBackup('foreground');
   }
 
   onBackground(): void {
@@ -558,9 +559,17 @@ export default class EntryAbility extends UIAbility {
     this.runtimeOwner?.releaseMangaOfflineProbe();
     this.eventLoopProbe?.stop('background');
     this.capacityProbe?.stop();
+    this.triggerWebDavAutoBackup('background');
     this.runtimeOwner?.flush().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core storage flush failed: %{private}s', error.message);
     });
+  }
+
+  private triggerWebDavAutoBackup(trigger: 'foreground' | 'background'): void {
+    const owner = this.runtimeOwner;
+    if (owner === undefined || this.publicFixture !== undefined || !ReaderRuntimeOwner.isCurrent(owner)) return;
+    void new SyncGateway(owner).runAutoLibraryBackup(trigger, (): boolean => ReaderRuntimeOwner.isCurrent(owner))
+      .catch((): void => {});
   }
 
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {

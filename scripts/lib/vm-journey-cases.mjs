@@ -1074,28 +1074,28 @@ export const journeys = {
     await ui.key('离开详情返回书架', 'Back', bookshelfReady);
     await openSettings(ui);
     const backup = label('备份与恢复');
-    const exportAction = label('导出恢复包');
-    const restoreAction = label('导入恢复包');
+    const exportAction = label('立即备份');
+    const restoreAction = label('恢复备份');
     const passphrase = { type: 'TextInput', label: '恢复包口令' };
     const repeated = { type: 'TextInput', label: '再次输入恢复包口令' };
-    const exportConfirm = action('确认导出');
-    const inspectConfirm = action('选择恢复包');
+    const exportConfirm = action('确认备份');
+    const inspectConfirm = action('确认');
     const credentials = 'ReaderPublicJourney14';
     const openBackup = { route: 'settings', all: [exportAction, restoreAction] };
     await reveal(ui, backup, settingsScroll, '设置首页');
     await ui.tap('打开备份与恢复', backup, { route: 'settings', all: [exportAction, restoreAction] });
-    await ui.tap('核对加密导出要求双份口令且空口令不可提交', exportAction, {
-      route: 'settings', all: [passphrase, repeated, action('取消')], none: [exportConfirm],
+    await ui.tap('核对加密导出默认支持留空并可直接备份', exportAction, {
+      route: 'settings', all: [passphrase, action('取消'), exportConfirm], none: [repeated],
       requiredRules: ['R9', 'R10', 'R13'], transition: surface('dialog'), filmstrip: true,
     });
-    await ui.input('输入固定公开夹具口令', passphrase, credentials, {
+    await ui.input('输入固定公开夹具口令后要求复输确认', passphrase, credentials, {
       route: 'settings', all: [repeated], none: [exportConfirm],
     });
     await ui.input('复输口令后仅允许确认导出', repeated, credentials, { route: 'settings', all: [exportConfirm] });
     await ui.tap('导出真实加密归档，核对回读结果', exportConfirm, {
       ...openBackup, all: [restoreAction, text(/^恢复包已导出。/u)], screenCapture: true,
     });
-    await ui.tap('核对导入要求口令后才开放文件选择', restoreAction, {
+    await ui.tap('核对选择加密备份文件后才弹出解锁口令框', restoreAction, {
       route: 'settings', all: [passphrase, action('取消')], none: [inspectConfirm], requiredRules: ['R9', 'R10', 'R13'],
     });
     await ui.input('输入不同的公开口令用于校验失败', passphrase, 'ReaderPublicWrong14', { route: 'settings', all: [inspectConfirm] });

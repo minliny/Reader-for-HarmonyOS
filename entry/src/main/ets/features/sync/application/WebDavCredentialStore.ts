@@ -44,6 +44,7 @@ export type StoredWebDavConfig = {
   password: string;
   backupPassword: string;
   directory: string;
+  allowInsecureTls?: boolean;
   /** Legacy migration input only. New Asset records never contain this field. */
   bookshelfViewMode?: 'cover' | 'list';
 };
@@ -162,14 +163,18 @@ export class WebDavCredentialStore {
     if (envelope.saveOperationId !== undefined) this.validateSaveOperationId(envelope.saveOperationId);
     if (envelope.savePayloadHash !== undefined && (typeof envelope.savePayloadHash !== 'string' || !/^[0-9a-f]{64}$/.test(envelope.savePayloadHash) ||
       envelope.savePayloadHash !== await this.configHash(this.normalize(envelope.config)))) throw new Error('WebDAV secure payload binding is invalid');
-    return { saveOperationId: envelope.saveOperationId, savePayloadHash: envelope.savePayloadHash, config: {
+    const loadedConfig: StoredWebDavConfig = {
       url: envelope.config.url,
       user: envelope.config.user,
       password: envelope.config.password,
       backupPassword: envelope.config.backupPassword,
       directory: envelope.config.directory,
       bookshelfViewMode: envelope.config.bookshelfViewMode,
-    } };
+    };
+    if (envelope.config.allowInsecureTls === true) {
+      loadedConfig.allowInsecureTls = true;
+    }
+    return { saveOperationId: envelope.saveOperationId, savePayloadHash: envelope.savePayloadHash, config: loadedConfig };
   }
 
   /** Reuse the current context's acknowledged choice after startup/recovery.
@@ -718,6 +723,11 @@ export class WebDavCredentialStore {
       backupPassword: this.field(config.backupPassword, 'backup password', false, false),
       directory: this.field(config.directory, 'directory'),
     };
+    if (config.allowInsecureTls === true) {
+      normalized.allowInsecureTls = true;
+    } else if (config.allowInsecureTls !== undefined && typeof config.allowInsecureTls !== 'boolean') {
+      throw new Error('WebDAV allowInsecureTls must be a boolean');
+    }
     if ((normalized.user.length === 0) !== (normalized.password.length === 0)) {
       throw new Error('WebDAV user and password must either both be set or both be empty');
     }
