@@ -36,6 +36,13 @@ for (const [key, value] of Object.entries(n)) {
 const hash = crypto.createHash('sha256').update(raw).digest('hex');
 const generatedHeader = `Generated from Reader-UI/design/source-switch/source-switch.visual.json. Do not edit.\nSHA256 ${hash}`;
 if (!Array.isArray(definition.fontAssets) || definition.fontAssets.length !== 4) throw new Error('SOURCE_SWITCH_VISUAL_FONT_ASSETS_MISSING');
+const resolveFontAssetRel = file => {
+  for (const dir of ['entry/src/main/resources/rawfile', 'fonts-pack']) {
+    const rel = `${dir}/${file}`;
+    if (fs.existsSync(path.join(host, rel))) return rel;
+  }
+  throw new Error(`SOURCE_SWITCH_VISUAL_FONT_ASSET_MISSING ${file}`);
+};
 for (const asset of definition.fontAssets) {
   if (!/^[a-zA-Z0-9.-]+\.(otf|ttf)$/.test(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256) ||
       !/^[a-zA-Z0-9]+$/.test(asset.cssFamily) || !/^READER_FONT_[A-Z0-9_]+$/.test(asset.nativeFamilyConstant)) {
@@ -45,7 +52,7 @@ for (const asset of definition.fontAssets) {
       asset.supportedWeights.length !== 2 || asset.supportedWeights[0] !== 400 || asset.supportedWeights[1] !== 500)) {
     throw new Error('SOURCE_SWITCH_VISUAL_VARIABLE_WEIGHTS_INVALID');
   }
-  const bytes = fs.readFileSync(path.join(host, 'entry/src/main/resources/rawfile', asset.file));
+  const bytes = fs.readFileSync(path.join(host, resolveFontAssetRel(asset.file)));
   if (crypto.createHash('sha256').update(bytes).digest('hex') !== asset.sha256) throw new Error(`SOURCE_SWITCH_VISUAL_FONT_ASSET_CHANGED ${asset.file}`);
 }
 let code = generatedHeader.split('\n').map(line => `// ${line}`).join('\n') + '\n\n';
@@ -64,7 +71,7 @@ const font = (prefix, family = s.bodyFontFamilyCss) => `${n[`${prefix}FontWeight
 const role = key => `var(--${s[key]})`;
 const easing = `cubic-bezier(${n.easingX1},${n.easingY1},${n.easingX2},${n.easingY2})`;
 let css = `/* ${generatedHeader.replaceAll('\n', '\n * ')}\n * Normal profile: ${n.baseViewportWidth}x${n.baseViewportHeight}, font scale 1.\n * Put data-width-profile="narrow" on the modal when available drawer width < ${n.narrowWidthThreshold}.\n * data-content-profile="scrollable" means the markup adapter has moved book context into the results scroller.\n * Fonts below are the checked reference assets. Business state is supplied by the host.\n */\n`;
-for (const asset of definition.fontAssets) css += `@font-face{font-family:${asset.cssFamily};src:url('../../../entry/src/main/resources/rawfile/${asset.file}');font-weight:${asset.axis === 'wght' ? '100 900' : asset.weight};font-style:normal}\n`;
+for (const asset of definition.fontAssets) css += `@font-face{font-family:${asset.cssFamily};src:url('../../../${resolveFontAssetRel(asset.file)}');font-weight:${asset.axis === 'wght' ? '100 900' : asset.weight};font-style:normal}\n`;
 css += `.source-flow-modal,.source-flow-modal *,.source-flow-transition,.source-flow-transition *,.source-flow-toast{box-sizing:border-box}\n`;
 css += `.source-flow-modal{--source-switch-side-inset:${px('normalSideInset')};--source-switch-time-width:calc(${px('timingColumnWidth')} * max(1,var(--source-switch-font-scale,1)));--source-switch-status-line-height:${px('discoveryStatusLineHeight')};--source-switch-status-font-size:${px('discoveryStatusFontSize')};--source-switch-action-font-size:${px('discoveryActionFontSize')};--source-switch-action-padding-x:${px('discoveryActionPaddingX')};--source-switch-action-width:${px('discoveryActionWidth')};--source-switch-action-visible-height:${px('discoveryActionVisibleHeight')};--source-switch-action-hit-height:${px('discoveryActionMinHeight')};--source-switch-discovery-height:${px('discoveryHeight')};--source-switch-column-base-height:${px('columnHeight')};--source-switch-footer-base-height:${px('footerHeight')};position:absolute;inset:0;color:${role('inkRole')};font-family:${s.bodyFontFamilyCss},ReaderSans,sans-serif;--source-switch-easing:${easing};--source-switch-open-duration:${n.openDurationMs}ms;--source-switch-close-duration:${n.closeDurationMs}ms;--source-switch-row-enter-duration:${n.rowEnterDurationMs}ms}\n`;
 css += `.source-flow-modal[data-width-profile="narrow"]{--source-switch-side-inset:${px('narrowSideInset')};--source-switch-time-width:calc(${px('narrowTimingColumnWidth')} * max(1,var(--source-switch-font-scale,1)));--source-switch-status-line-height:${px('narrowDiscoveryStatusLineHeight')};--source-switch-status-font-size:${px('narrowDiscoveryStatusFontSize')}}\n`;

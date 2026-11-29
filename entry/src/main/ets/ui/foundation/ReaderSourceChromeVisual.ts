@@ -1,5 +1,5 @@
 // Generated from Reader-UI/design/source-switch/source-switch.visual.json. Do not edit.
-// SHA256 205de7f89121243e6ef4490f4863c6f4874e928a7eb5a66f52b41f0275c8d977
+// SHA256 15fcb934931e2715e7aa71f978ad4aed3787af578504b4d71b20da9323f8e3d7
 export interface ReaderSourceChromeVisual {
   readonly closeDurationMs: number;
   readonly closeIconSize: number;
@@ -40,16 +40,16 @@ export const SOURCE_CHROME_VISUAL: ReaderSourceChromeVisual = {
   "easingX2": 0.2,
   "easingY1": 0.7,
   "easingY2": 1,
-  "gripHeight": 5,
-  "gripMarginBottom": 8,
-  "gripMarginTop": 12,
-  "gripWidth": 40,
+  "gripHeight": 4,
+  "gripMarginBottom": 4,
+  "gripMarginTop": 8,
+  "gripWidth": 34,
   "headingHeight": 44,
   "latestChapterFontSize": 12,
   "latestChapterLineHeight": 18,
   "narrowSideInset": 16,
   "narrowWidthThreshold": 380,
-  "normalSideInset": 20,
+  "normalSideInset": 16,
   "openDurationMs": 320,
   "rowEnterDurationMs": 180,
   "rowGap": 12,
