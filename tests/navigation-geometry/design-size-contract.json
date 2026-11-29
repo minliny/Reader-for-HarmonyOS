@@ -47,6 +47,9 @@
     "sourceSwitchVisual": {
       "normalSideInset": 16,
       "bookPaddingY": 6,
+      "coverWidth": 70,
+      "coverHeight": 98,
+      "bookHeight": 110,
       "columnHeight": 32
     },
     "sourceManagement": {
