@@ -7,11 +7,9 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   normalizeReaderNavigationPreferences,
-  READER_MODAL_BLUR_RADIUS_VP,
   resolveReaderModalScrimColor,
   resolveReaderModalScrimSpec,
   resolveReaderSurfacePaintPolicy,
-  shouldBlurBackdrop,
   type ReaderImmersiveStyleName,
   type ReaderNavigationPreferences,
   type ReaderSurfaceContainerKind,
@@ -231,12 +229,4 @@ export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: 
     } catch (_) { /* Use the popup's regular background. */ }
   }
   return false;
-}
-
-export function readerSheetBackdropBlur(
-  preferences: ReaderNavigationPreferences,
-  overlayUsesNativeMaterial: boolean = false,
-): number {
-  return isReaderNativeChromeStyle(preferences) && shouldBlurBackdrop(preferences, overlayUsesNativeMaterial)
-    ? READER_MODAL_BLUR_RADIUS_VP : 0;
 }

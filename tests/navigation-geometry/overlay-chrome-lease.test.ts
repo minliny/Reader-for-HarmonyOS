@@ -90,25 +90,74 @@ test('ReaderWindowChromeCoordinator enforces lease isolation, reader/app interle
   assert.equal(coordinator.overlayStackSize(), 1);
   assert.equal(coordinator.desired().style, 'scrim-2');
 
-  // 3. Interleaving reader controls & reader-session overlay with an active app overlay lease:
-  //    late requestAppChrome() restores the active app overlay instead of bare app-default chrome.
+  // 3. Strict owner priority: when an app overlay lease is active, reader direct requests
+  //    (requestReaderChrome / requestOverlayChrome / requestAppChrome) update baseState
+  //    without overriding the active app overlay lease, then restore baseState once released.
   coordinator.requestReaderChrome('reader-paper');
-  assert.deepEqual(coordinator.desired(), { owner: 'reader', style: 'reader-paper' });
+  assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'scrim-2' });
   coordinator.requestOverlayChrome('reader-control-scrim');
-  assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'reader-control-scrim' });
-
-  coordinator.requestAppChrome();
   assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'scrim-2' });
 
-  // Releasing lease2 once restores bare app-default chrome; repeated calls are no-ops.
+  // Releasing lease2 while baseState is reader overlay restores reader-control-scrim.
   lease2.release();
   lease2.release();
   assert.equal(coordinator.overlayStackSize(), 0);
+  assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'reader-control-scrim' });
+
+  // Acquire another app overlay while reader is active, then issue requestAppChrome (reader exit) before release.
+  const lease3 = coordinator.acquireAppOverlayChrome('sheet:3', 'scrim-3', { owner: 'sheet' });
+  assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'scrim-3' });
+  coordinator.requestAppChrome();
+  assert.deepEqual(coordinator.desired(), { owner: 'overlay', style: 'scrim-3' });
+  lease3.release();
   assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-default' });
 
-  // 4. Epoch rollover via detach() invalidates any pre-detach lease handles so late teardown callbacks cannot mutate new windows.
+  // 4. Dynamic invalidation & exception safety:
+  //    - accepts throwing on acquire returns an inert lease and does not throw
+  const throwingLease = coordinator.acquireAppOverlayChrome('bad-acquire', 'scrim-bad', {
+    accepts: () => {
+      throw new Error('detached component');
+    },
+  });
+  assert.equal(throwingLease.claimed, false);
+  assert.equal(coordinator.overlayStackSize(), 0);
+
+  //    - dynamically invalidated or throwing accepts is pruned automatically
+  let alive = true;
+  let shouldThrow = false;
+  const baseLease = coordinator.acquireAppOverlayChrome('base-modal', 'scrim-base', { owner: 'base' });
+  coordinator.acquireAppOverlayChrome('dynamic-modal', 'scrim-dynamic', {
+    owner: 'dynamic',
+    accepts: () => {
+      if (shouldThrow) throw new Error('gone');
+      return alive;
+    },
+  });
+  assert.equal(coordinator.desired().style, 'scrim-dynamic');
+  alive = false;
+  assert.equal(coordinator.pruneStaleLeases(), true);
+  assert.equal(coordinator.desired().style, 'scrim-base');
+
+  // Re-add another entry whose accepts later throws; pruneStaleLeases catches and evicts safely.
+  let throwOnCheck = false;
+  coordinator.acquireAppOverlayChrome('throwing-top', 'scrim-throw', {
+    accepts: () => {
+      if (throwOnCheck) throw new Error('unmounted');
+      return true;
+    },
+  });
+  throwOnCheck = true;
+  assert.equal(coordinator.pruneStaleLeases(), true);
+  assert.equal(coordinator.desired().style, 'scrim-base');
+  baseLease.release();
+  assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-default' });
+
+  // 5. detach() immediately resets desired() & stack and invalidates pre-detach lease handles.
   const oldEpochLease = coordinator.acquireAppOverlayChrome('modal-epoch', 'scrim-old', { owner: 'old-win' });
   coordinator.detach();
+  assert.equal(coordinator.overlayStackSize(), 0);
+  assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-default' });
+
   coordinator.beginInstallEpoch(coordinator.installEpoch() + 1);
   const newEpochLease = coordinator.acquireAppOverlayChrome('modal-epoch', 'scrim-new', { owner: 'new-win' });
   assert.equal(coordinator.desired().style, 'scrim-new');

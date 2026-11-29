@@ -165,6 +165,7 @@ struct Index {
     const fromReader = transition.fromReader, toReader = transition.toReader;
     const incomingDetail = transition.incomingDetail, returningFromDetail = transition.returningFromDetail;
     if (routeChanged) {
+      ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
       const to = snapshot.route;
       if (to === 'source') this.sourceOpeningGeneration = snapshot.generation;
       else if (to === 'sourceTools') this.sourceToolsOpeningGeneration = snapshot.generation;

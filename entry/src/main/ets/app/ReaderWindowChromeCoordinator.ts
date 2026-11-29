@@ -50,11 +50,14 @@ export class ReaderOverlayChromeLease {
 
 /**
  * Pure TypeScript owner state machine for window system-bar chrome & app overlay
- * LIFO leases. Shared directly between ArkTS runtime and Node host unit tests.
+ * LIFO leases. Enforces strict owner priority:
+ *   1. Live top app overlay lease (pruning any dynamically invalidated entries)
+ *   2. Active underlying baseState ('app' | 'reader' | reader-session 'overlay')
  */
 export class ReaderWindowChromeCoordinator<T> {
   private readonly stack: ReaderOverlayChromeStack<T> = new ReaderOverlayChromeStack<T>();
   private appStyle: T;
+  private baseState: ReaderWindowChromeDesiredState<T>;
   private desiredState: ReaderWindowChromeDesiredState<T>;
   private epoch: number = 0;
   private nextLeaseId: number = 1;
@@ -65,6 +68,7 @@ export class ReaderWindowChromeCoordinator<T> {
     onDesiredChange: (desired: ReaderWindowChromeDesiredState<T>) => void = (): void => {},
   ) {
     this.appStyle = initialAppStyle;
+    this.baseState = { owner: 'app', style: initialAppStyle };
     this.desiredState = { owner: 'app', style: initialAppStyle };
     this.onDesiredChange = onDesiredChange;
   }
@@ -89,33 +93,66 @@ export class ReaderWindowChromeCoordinator<T> {
     this.epoch = epoch;
   }
 
+  private static safeAccepts(accepts?: () => boolean): boolean {
+    if (accepts === undefined) return true;
+    try {
+      return accepts();
+    } catch (_error) {
+      return false;
+    }
+  }
+
   private emitDesired(owner: ReaderWindowChromeOwner, style: T): void {
     this.desiredState = { owner, style };
     this.onDesiredChange(this.desiredState);
   }
 
-  requestAppChrome(): void {
+  private syncDesiredState(): void {
     const activeOverlay = this.stack.active();
     if (activeOverlay !== undefined) {
       this.emitDesired('overlay', activeOverlay);
       return;
     }
-    this.emitDesired('app', this.appStyle);
+    this.emitDesired(this.baseState.owner, this.baseState.style);
+  }
+
+  pruneStaleLeases(): boolean {
+    const sizeBefore = this.stack.size();
+    const pruned = this.stack.removeWhere(
+      (entry: ReaderOverlayChromeEntry<T>): boolean => !ReaderWindowChromeCoordinator.safeAccepts(entry.accepts),
+    );
+    const removedAny = this.stack.size() < sizeBefore;
+    if (pruned.changed || (removedAny && this.stack.size() === 0 && this.desiredState.owner === 'overlay')) {
+      this.syncDesiredState();
+    }
+    return removedAny;
+  }
+
+  requestAppChrome(): void {
+    this.baseState = { owner: 'app', style: this.appStyle };
+    this.pruneStaleLeases();
+    this.syncDesiredState();
   }
 
   updateAppChromeStyle(style: T): void {
     this.appStyle = style;
-    if (this.desiredState.owner === 'app') {
-      this.requestAppChrome();
+    if (this.baseState.owner === 'app') {
+      this.baseState = { owner: 'app', style };
+      this.pruneStaleLeases();
+      this.syncDesiredState();
     }
   }
 
   requestReaderChrome(style: T): void {
-    this.emitDesired('reader', style);
+    this.baseState = { owner: 'reader', style };
+    this.pruneStaleLeases();
+    this.syncDesiredState();
   }
 
   requestOverlayChrome(inheritedReaderStyle: T): void {
-    this.emitDesired('overlay', inheritedReaderStyle);
+    this.baseState = { owner: 'overlay', style: inheritedReaderStyle };
+    this.pruneStaleLeases();
+    this.syncDesiredState();
   }
 
   acquireAppOverlayChrome(
@@ -123,7 +160,7 @@ export class ReaderWindowChromeCoordinator<T> {
     style: T,
     context?: ReaderOverlayChromeLeaseContext,
   ): ReaderOverlayChromeLease {
-    if (context?.accepts !== undefined && !context.accepts()) {
+    if (!ReaderWindowChromeCoordinator.safeAccepts(context?.accepts)) {
       return new ReaderOverlayChromeLease(token, 0, this.epoch, false);
     }
     const leaseId = this.nextLeaseId++;
@@ -131,9 +168,11 @@ export class ReaderWindowChromeCoordinator<T> {
       owner: context?.owner ?? '',
       routeGeneration: context?.routeGeneration,
       mountId: context?.mountId ?? '',
+      accepts: context?.accepts,
     };
-    const entry = this.stack.upsertLease(token, style, leaseId, meta);
-    this.emitDesired('overlay', entry.style);
+    this.stack.upsertLease(token, style, leaseId, meta);
+    this.pruneStaleLeases();
+    this.syncDesiredState();
     return new ReaderOverlayChromeLease(
       token,
       leaseId,
@@ -148,16 +187,18 @@ export class ReaderWindowChromeCoordinator<T> {
   releaseOverlayLeaseIfCurrent(token: string, expectedLeaseId: number, expectedEpoch: number): void {
     if (expectedEpoch !== this.epoch) return;
     const result = this.stack.removeLease(token, expectedLeaseId);
-    if (!result.changed || this.desiredState.owner !== 'overlay') return;
-    if (result.active !== undefined) {
-      this.emitDesired('overlay', result.active);
-    } else {
-      this.emitDesired('app', this.appStyle);
+    const pruned = this.stack.removeWhere(
+      (entry: ReaderOverlayChromeEntry<T>): boolean => !ReaderWindowChromeCoordinator.safeAccepts(entry.accepts),
+    );
+    if (result.changed || pruned.changed || (this.stack.size() === 0 && this.desiredState.owner === 'overlay')) {
+      this.syncDesiredState();
     }
   }
 
   detach(nextEpoch: number = this.epoch + 1): void {
     this.epoch = nextEpoch;
     this.stack.clear();
+    this.baseState = { owner: 'app', style: this.appStyle };
+    this.desiredState = { owner: 'app', style: this.appStyle };
   }
 }

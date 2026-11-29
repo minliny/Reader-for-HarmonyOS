@@ -2,6 +2,7 @@ export interface ReaderOverlayChromeMeta {
   readonly owner?: string;
   readonly routeGeneration?: number;
   readonly mountId?: string;
+  readonly accepts?: () => boolean;
 }
 
 export interface ReaderOverlayChromeEntry<T> {
@@ -11,6 +12,7 @@ export interface ReaderOverlayChromeEntry<T> {
   readonly owner: string;
   readonly routeGeneration?: number;
   readonly mountId: string;
+  readonly accepts?: () => boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export class ReaderOverlayChromeStack<T> {
       owner: meta?.owner ?? '',
       routeGeneration: meta?.routeGeneration,
       mountId: meta?.mountId ?? '',
+      accepts: meta?.accepts,
     };
     this.entries.push(entry);
     return entry;

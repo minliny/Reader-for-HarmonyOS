@@ -369,6 +369,10 @@ export class ReaderWindowCoordinator {
     return ReaderWindowCoordinator.chromeCoordinator.acquireAppOverlayChrome(token, style, context);
   }
 
+  static pruneStaleAppOverlayChrome(): void {
+    ReaderWindowCoordinator.chromeCoordinator.pruneStaleLeases();
+  }
+
   /**
    * Serialize orientation, keep-screen and system-bar writes through the
    * Ability-owned main window. A superseded request never starts; an already

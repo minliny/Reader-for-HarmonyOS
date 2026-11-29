@@ -112,8 +112,39 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
   }
 });
 
-test('ReaderSurfaceMaterial wires real scrim backdropBlur policy without stubbing blur radius to zero', () => {
+test('ReaderSurfaceMaterial wires real scrim backdropBlur policy without dead helper duplicate', () => {
   const materialSource = readEts('ui/surfaces/ReaderSurfaceMaterial.ets');
   assert.match(materialSource, /\.backdropBlur\s*\(/);
-  assert.match(materialSource, /readerSheetBackdropBlur[\s\S]*READER_MODAL_BLUR_RADIUS_VP/);
+  assert.equal(/\breaderSheetBackdropBlur\b/.test(materialSource), false);
+});
+
+test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePolicy', () => {
+  const policySource = readEts('app/navigation/ReaderRouteChromePolicy.ts');
+  const routeByStandardPageFile = new Map<string, string>([
+    ['features/bookshelf/ui/BookshelfSettingsPage.ets', 'bookshelfSettings'],
+    ['features/bookshelf/ui/BookshelfManagementPage.ets', 'bookshelfManagement'],
+    ['features/settings/ui/RulesManagementPage.ets', 'rulesManagement'],
+    ['features/source/ui/SourceToolsPage.ets', 'sourceTools'],
+    ['features/sync/ui/SyncPage.ets', 'sync'],
+    ['features/sync/ui/ReaderWebDavConfigPage.ets', 'settings'],
+    ['features/settings/ui/SettingsPage.ets', 'settings'],
+    ['features/settings/ui/SettingsShell.ets', 'settings'],
+    ['features/settings/ui/SettingsLicensesPage.ets', 'settings'],
+    ['features/settings/ui/ReaderMessagePreviewPage.ets', 'settings'],
+    ['features/rss/ui/RssSourceFeedPage.ets', 'rssSourceFeed'],
+    ['features/rss/ui/RssEntryDetailPage.ets', 'rssEntryDetail'],
+    ['features/rss/ui/RssSubscriptionManagementPage.ets', 'rssSubscriptionManagement'],
+    ['features/rss/ui/RssSubscriptionEditorPage.ets', 'rssSubscriptionEditor'],
+    ['features/shell/MainTabShell.ets', 'rss'],
+  ]);
+
+  for (const [rel, route] of routeByStandardPageFile.entries()) {
+    const content = readEts(rel);
+    assert.match(content, /ReaderStandardPage\s*\(/, `${rel} should host ReaderStandardPage`);
+    assert.match(
+      policySource,
+      new RegExp(`'${route}'`),
+      `Route '${route}' hosted by ${rel} must be explicitly routed in ReaderRouteChromePolicy.ts`,
+    );
+  }
 });
