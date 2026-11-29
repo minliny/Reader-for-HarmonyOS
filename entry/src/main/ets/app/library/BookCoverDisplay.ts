@@ -1,5 +1,24 @@
 export const BOOK_COVER_FAILURE_TTL_MS: number = 24 * 60 * 60 * 1000;
 const MAX_FAILED_COVER_ENTRIES = 256;
+const MAX_LOADED_COVER_ENTRIES = 256;
+const loadedCoverUrls: Set<string> = new Set<string>();
+
+export function rememberLoadedBookCoverUrl(url: string | undefined): void {
+  const normalized = bookCoverDisplayUrl(url);
+  if (normalized === undefined) return;
+  if (loadedCoverUrls.has(normalized)) {
+    loadedCoverUrls.delete(normalized);
+  } else if (loadedCoverUrls.size >= MAX_LOADED_COVER_ENTRIES) {
+    const oldest = loadedCoverUrls.values().next();
+    if (!oldest.done) loadedCoverUrls.delete(oldest.value);
+  }
+  loadedCoverUrls.add(normalized);
+}
+
+export function isBookCoverLoaded(url: string | undefined): boolean {
+  const normalized = bookCoverDisplayUrl(url);
+  return normalized !== undefined && (normalized.startsWith('data:image/') || loadedCoverUrls.has(normalized));
+}
 
 export interface BookCoverFailureEntry {
   readonly url: string;

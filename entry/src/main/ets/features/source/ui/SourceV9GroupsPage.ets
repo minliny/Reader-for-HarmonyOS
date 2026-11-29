@@ -1,10 +1,11 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -12,20 +13,19 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { TOK_BORDER_W, TOK_RADIUS_MD, TOK_SCREEN_INSET, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { type ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { ReaderPageGeometry, ReaderPageGeometryInput,
+import type { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageSpec,
   READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
@@ -47,7 +47,6 @@ const GROUP_MEMBER_GAP = 6;
 const GROUP_TITLE_GAP = 8;
 const GROUP_TITLE_BUDGET = 132;
 const GROUP_MEMBER_CHROME_WIDTH = 34 + GROUP_TITLE_GAP + 28 + 44 + 2 * GROUP_MEMBER_GAP;
-let sourceV9GroupsChromeSeq: number = 0;
 
 interface GroupRow {
   id: string;
@@ -59,6 +58,11 @@ interface GroupRow {
 class GroupSourceData implements IDataSource {
   private rows: BookSource[] = [];
   private listeners: DataChangeListener[] = [];
+  private readonly keyOf: (source: BookSource) => string;
+
+  constructor(keyOf: (source: BookSource) => string = (source: BookSource): string => source.sourceId) {
+    this.keyOf = keyOf;
+  }
 
   totalCount(): number { return this.rows.length; }
   getData(index: number): BookSource { return this.rows[index]; }
@@ -72,8 +76,21 @@ class GroupSourceData implements IDataSource {
   }
 
   replace(rows: BookSource[]): void {
+    const previous = this.rows;
+    const oldKeys = previous.map((source: BookSource): string => this.keyOf(source));
+    const prevByKey = new Map<string, BookSource>();
+    for (const source of previous) prevByKey.set(this.keyOf(source), source);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const source of rows) {
+      const key = this.keyOf(source);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== source) changedKeys.add(key);
+    }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
-    for (const listener of this.listeners) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners, ops);
   }
 
   notifySelection(sourceId: string): void {
@@ -88,9 +105,9 @@ class GroupSourceData implements IDataSource {
 export struct SourceV9GroupsPage {
   @StorageProp('readerNavigationAppearancePreferences')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
-  @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
   @Prop @Watch('refreshGroups') catalog: SourceGroupCatalogData | undefined = undefined;
   @Prop catalogError: string = '';
   @Prop @Watch('refreshGroups') sources: BookSource[] = [];
@@ -102,7 +119,6 @@ export struct SourceV9GroupsPage {
   @Prop inputEnabled: boolean = true;
   @Prop moveOnly: boolean = false;
   @Prop embeddedWide: boolean = false;
-  @Prop headerTopSafeInset: number = 0;
   @Prop modalHost: ReaderRectVp | undefined = undefined;
   @Prop statusKind: SourceManagementStatusKind = 'idle';
   @Prop statusMessage: string = '';
@@ -124,7 +140,7 @@ export struct SourceV9GroupsPage {
   @State private detailName: string = '';
   @State private detailCount: number = 0;
   @State private candidateCount: number = 0;
-  @State @Watch('syncOverlayChrome') private dialog: GroupDialog = 'none';
+  @State private dialog: GroupDialog = 'none';
   @State private pending: boolean = false;
   @State private name: string = '';
   @State private query: string = '';
@@ -134,12 +150,8 @@ export struct SourceV9GroupsPage {
   @State private paneHeight: number = 0;
   @State private paneLeft: number = 0;
   @State private headerHeight: number = APP_FLOATING_HEADER_BAR_HEIGHT;
-  @State private headerScrolled: boolean = false;
   @State private mutationProblem: string = '';
   private mounted: boolean = false;
-  private lastDetailGroupId: string | undefined = undefined;
-  private readonly groupListScroller: Scroller = new Scroller();
-  private readonly groupDetailScroller: Scroller = new Scroller();
   private externalMove: boolean = false;
   private externalIds: string[] = [];
   private movingIds: string[] = [];
@@ -147,53 +159,23 @@ export struct SourceV9GroupsPage {
   private supported: BookSource[] = [];
   private groupBySource: Map<string, string> = new Map();
   private groupNames: Map<string, string> = new Map();
-  private detailData: GroupSourceData = new GroupSourceData();
-  private candidateData: GroupSourceData = new GroupSourceData();
-  private readonly chromeClaimToken: string = `source-v9-groups:${++sourceV9GroupsChromeSeq}`;
-  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+  private detailData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.rowKey(source));
+  private candidateData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.candidateKey(source));
 
   aboutToAppear(): void {
     this.mounted = true;
     this.refreshGroups();
     this.externalMoveChanged();
-    this.syncOverlayChrome();
     this.onTemporaryBackBridge((): boolean => this.consumeBack());
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    this.releaseOverlayLease();
     this.onTemporaryBackBridge(undefined);
-  }
-
-  private releaseOverlayLease(): void {
-    const lease = this.chromeClaimLease;
-    this.chromeClaimLease = undefined;
-    lease?.release();
-  }
-
-  private syncOverlayChrome(): void {
-    if (this.mounted && this.dialog !== 'none') {
-      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')), {
-          owner: 'source-v9-groups',
-          mountId: this.chromeClaimToken,
-          accepts: (): boolean => this.mounted && this.dialog !== 'none',
-        });
-      const previousLease = this.chromeClaimLease;
-      this.chromeClaimLease = nextLease;
-      previousLease?.release();
-    } else {
-      this.releaseOverlayLease();
-    }
   }
 
   private refreshGroups(): void {
     if (!this.mounted) return;
-    if (this.detailGroupId !== this.lastDetailGroupId) {
-      this.lastDetailGroupId = this.detailGroupId;
-      this.headerScrolled = false;
-    }
     this.groupBySource = new Map<string, string>();
     this.groupNames = new Map<string, string>();
     this.supported = this.sources.filter(sourceV9Supports);
@@ -534,6 +516,11 @@ export struct SourceV9GroupsPage {
       source.checkState, sourceV9ReportTone(source)]);
   }
 
+  private candidateKey(source: BookSource): string {
+    return JSON.stringify([source.sourceId, source.name, source.baseUrl,
+      this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]);
+  }
+
   private dialogTitle(): string {
     switch (this.dialog) {
       case 'create': return '新建分组';
@@ -581,21 +568,6 @@ export struct SourceV9GroupsPage {
     return readerReadableFontScale(readerWindowMetrics().systemFontScale);
   }
 
-  private resolvedHeaderTopSafeInset(): number {
-    if (this.embeddedWide) return 0;
-    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
-  }
-
-  private updateGroupScroll(active: boolean, scroller: Scroller): void {
-    if (!this.mounted || !active) return;
-    let offset = 0;
-    try {
-      offset = scroller.currentOffset()?.yOffset ?? 0;
-    } catch (_unbound) {}
-    const scrolled = offset > 4;
-    if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
-  }
-
   private pageGeometry(): ReaderPageGeometry {
     this.windowRevision;
     const metrics = ReaderWindowCoordinator.metrics();
@@ -605,12 +577,7 @@ export struct SourceV9GroupsPage {
     input.originX = this.embeddedWide ? this.paneLeft : undefined;
     input.headerHeight = this.headerHeight;
     // Index has already applied the interactive top inset for this route.
-    applyReaderPageChromeHeader(input, {
-      floatingHeader: true,
-      navigationPreferences: this.appearancePreferences,
-      topSafeInset: this.resolvedHeaderTopSafeInset(),
-      measuredHeaderHeight: this.headerHeight,
-    });
+    applyReaderStandardFloatingHeader(input);
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
@@ -621,16 +588,8 @@ export struct SourceV9GroupsPage {
 
   private frameStyle(): ReaderFrameStyle {
     const background = this.color('TOK_PAPER');
-    return resolveReaderPageChromeFrameStyle({
-      appThemeScheme: this.scheme,
-      navigationPreferences: this.appearancePreferences,
-      backgroundColor: background,
-      floatingHeader: true,
-      embeddedWide: this.embeddedWide,
-      scrolled: this.headerScrolled,
-      topSafeInset: this.resolvedHeaderTopSafeInset(),
-      footerBackground: background,
-    });
+    return readerFrameStyle({ backgroundColor: background, headerBackground: background,
+      headerTransparent: true, footerBackground: background });
   }
 
   @Builder
@@ -722,8 +681,7 @@ export struct SourceV9GroupsPage {
   @Builder
   private header() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating',
-      balancedCenteredSlots: true,
-      paneOriginX: this.embeddedWide ? this.paneLeft : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
+      balancedCenteredSlots: this.detailGroupId === undefined,
       trailingWidthVp: this.detailGroupId === '' ? 24 + Math.ceil(48 * this.fontScale()) :
         36 + Math.ceil(24 * this.fontScale()),
       title: this.detailGroupId === undefined ? '分组管理' : this.detailName,
@@ -768,14 +726,13 @@ export struct SourceV9GroupsPage {
 
   @Builder
   private groupList() {
-    Scroll(this.groupListScroller) {
+    Scroll() {
       Column({ space: 10 }) {
         ForEach(this.groups, (group: GroupRow): void => {
           this.groupRow(group);
         }, (group: GroupRow): string => JSON.stringify([group.id, group.name, group.members, group.enabled]));
       }.width('100%').padding({ bottom: 4 });
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top)
-      .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId === undefined, this.groupListScroller));
+    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).align(Alignment.Top);
   }
 
   @Builder
@@ -836,14 +793,13 @@ export struct SourceV9GroupsPage {
           .width('100%').borderRadius(14).border({ width: 1, color: this.color('TOK_LINE') })
           .backgroundColor(this.color('TOK_CARD_BG'));
       } else {
-        List({ scroller: this.groupDetailScroller }) {
+        List() {
           LazyForEach(this.detailData, (source: BookSource): void => {
             ListItem() {
               this.sourceRow(source);
             }
           }, (source: BookSource): string => this.rowKey(source));
         }.width('100%').constraintSize({ maxHeight: '100%' }).scrollBar(BarState.Off).cachedCount(4)
-          .onDidScroll((_dx: number, _dy: number): void => this.updateGroupScroll(this.detailGroupId !== undefined, this.groupDetailScroller))
           .divider({ strokeWidth: 1, color: this.color('TOK_LINE') })
           .borderRadius(14).clip(true).border({ width: 1, color: this.color('TOK_LINE') })
           .backgroundColor(this.color('TOK_CARD_BG'));
@@ -899,10 +855,10 @@ export struct SourceV9GroupsPage {
         SourceV9TypeSeal({ category: source.category });
         Column({ space: 1 }) {
           Text(source.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14).lineHeight('20fp').maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14).lineHeight(20).maxFontScale(this.fontScale())
             .fontColor(this.color('TOK_INK'));
           Text(this.displayUrl(source)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight('16fp').maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight(16).maxFontScale(this.fontScale())
             .fontColor(this.color('app.sourceUi.muted'));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
       }.width('100%');
@@ -930,8 +886,7 @@ export struct SourceV9GroupsPage {
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
           this.color('app.scrim.warmModal')))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .accessibilityLevel('no').onClick((): void => { this.consumeBack(); });
       ReaderDialogViewport({ host: this.modalHost,
         content: (width: number, height: number): void => { this.groupDialogCard(width, height); },
@@ -983,15 +938,15 @@ export struct SourceV9GroupsPage {
     this.field(this.name, placeholder, (input: string): void => this.setName(input));
     if (this.nameError(excludedId).length > 0) {
       Text(this.nameError(excludedId)).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontSize(12).lineHeight('17fp').maxFontScale(this.fontScale()).fontColor(this.color('app.sourceUi.danger'));
+        .fontSize(12).lineHeight(17).maxFontScale(this.fontScale()).fontColor(this.color('app.sourceUi.danger'));
     }
   }
 
   @Builder
   private field(value: string, placeholder: string, emit: (value: string) => void) {
     TextInput({ text: value, placeholder }).width('100%')
-      .constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(TOK_RADIUS_MD + 2)
-      .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE_STRONG') })
+      .constraintSize({ minHeight: readerScaledControlHeight(40, 18, this.fontScale()) }).borderRadius(10)
+      .border({ width: 1, color: this.color('TOK_LINE_STRONG') })
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(this.color('TOK_INK'))
       .placeholderColor(this.color('app.sourceUi.muted')).backgroundColor(this.color('app.sourceUi.field'))
       .accessibilityText(placeholder).enabled(this.dialogEditable())
@@ -1009,8 +964,7 @@ export struct SourceV9GroupsPage {
           ListItem() {
             this.candidateRow(source);
           }
-        }, (source: BookSource): string => JSON.stringify([source.sourceId, source.name, source.baseUrl,
-          this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]));
+        }, (source: BookSource): string => this.candidateKey(source));
       }.width('100%').constraintSize({ maxHeight: Math.min(208, bodyLimit) }).scrollBar(BarState.Auto).cachedCount(3)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     }
@@ -1023,10 +977,10 @@ export struct SourceV9GroupsPage {
         SourceV9CircleCheck({ selected: this.selection.includes(source.sourceId), actionEnabled: this.dialogEditable(), interactive: false });
         Column({ space: 1 }) {
           Text(source.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('18fp').maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight(18).maxFontScale(this.fontScale())
             .fontColor(this.color('TOK_INK'));
           Text(this.displayUrl(source)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight('16fp').maxFontScale(this.fontScale())
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).lineHeight(16).maxFontScale(this.fontScale())
             .fontColor(this.color('app.sourceUi.muted'));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         if (this.sourceGroup(source) !== '') {

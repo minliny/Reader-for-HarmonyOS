@@ -8,12 +8,11 @@ import { TYPE_APP_ROW_DETAIL } from '../../../ui/foundation/ReaderTypography';
 
 @Component
 export struct SyncSurface {
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
-  @Prop headerTopSafeInset: number = 0;
-  identity: string = '';
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
 
   build() {
@@ -22,7 +21,6 @@ export struct SyncSurface {
         snapshot: this.presentation.snapshot,
         expandedLayout: this.expandedLayout,
         embeddedWide: this.embeddedWide,
-        headerTopSafeInset: this.headerTopSafeInset,
         isOpeningCurrent: (): boolean => this.presentation.operations(this.identity) !== undefined,
         onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },
         onReloadConfiguration: (): void => this.presentation.operations(this.identity)?.open(),
@@ -53,12 +51,7 @@ export struct SyncSurface {
 
   @Builder
   private preparingContent() {
-    Column() {
-      Text('正在读取安全配置…')
-        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_DETAIL.lineHeightFp ?? 18}fp`)
-        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-    }
+    Column() { Text('正在读取安全配置…').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight); }
     .width('100%').height('100%').justifyContent(FlexAlign.Center);
   }
 }

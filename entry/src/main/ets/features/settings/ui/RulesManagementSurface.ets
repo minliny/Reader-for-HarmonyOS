@@ -14,10 +14,7 @@ export struct RulesManagementSurface {
   @ObjectLink presentation: RulesManagementPresentation;
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
-  @Prop headerTopSafeInset: number = 0;
-  identity: string = '';
-  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
-    (_handler: (() => boolean) | undefined, _identity: string): void => {};
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onImport: () => void = (): void => {};
 
@@ -25,18 +22,10 @@ export struct RulesManagementSurface {
     RulesManagementPage({
       snapshot: this.presentation.snapshot,
       embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      presentationIdentity: this.identity,
-      importFocusId: rulesManagementImportFocus(this.identity, this.embeddedWide).preferred,
-      backFocusId: rulesManagementImportFocus(this.identity, this.embeddedWide).fallback,
+      importFocusId: rulesManagementImportFocus(this.identity).preferred,
+      backFocusId: rulesManagementImportFocus(this.identity).fallback,
       inputEnabled: this.inputEnabled,
       inputCurrent: (): boolean => this.presentation.inputAllowed(this.identity),
-      onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
-        blocksSettingsSwitch?: () => boolean): void => {
-        if (this.presentation.inputAllowed(this.identity)) {
-          this.onTemporaryBackBridge(handler, bridgeIdentity, blocksSettingsSwitch);
-        }
-      },
       onReconcile: (expected: number): void => this.presentation.inputOperations(this.identity)?.reconcile(expected, this.identity),
       onBack: (): void => { if (this.presentation.inputOperations(this.identity) !== undefined) this.onBack(); },
       onSaveReplace: (draft: ReplaceRuleDraft): void => this.presentation.inputOperations(this.identity)?.saveReplaceRule(draft, this.identity),
@@ -49,10 +38,6 @@ export struct RulesManagementSurface {
       onDeleteSubscription: (id: number): void => this.presentation.inputOperations(this.identity)?.deleteRuleSubscription(id, this.identity),
       onRefreshSubscription: (subscription: ManagedRuleSubscription): void =>
         this.presentation.inputOperations(this.identity)?.refreshRuleSubscription(subscription, this.identity),
-      onApplySubscriptionPreview: (selectedSourceIds: string[]): void =>
-        this.presentation.inputOperations(this.identity)?.applySubscriptionPreview(selectedSourceIds, this.identity),
-      onDismissSubscriptionPreview: (): void =>
-        this.presentation.inputOperations(this.identity)?.dismissSubscriptionPreview(this.identity),
       onExportBundle: (): void => this.presentation.inputOperations(this.identity)?.exportBundle(this.identity),
       onImportBundle: (): void => { if (this.presentation.inputOperations(this.identity) !== undefined) this.onImport(); },
     });

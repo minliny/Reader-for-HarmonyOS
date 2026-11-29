@@ -32,7 +32,7 @@ export interface BookshelfReadPorts {
   projection: (owner: ReaderRuntimeOwner) => BookshelfProjectionOwner | undefined;
   sources: () => BookshelfNamedSource[][];
   membership: (books: ShelfBook[]) => void;
-  accepted: (state: BookshelfDataState, filterOnly?: boolean) => void;
+  accepted: (state: BookshelfDataState) => void;
   ready: () => void;
   beginRead: () => number;
   endRead: (startedAt: number, status: string) => void;
@@ -82,7 +82,7 @@ export class BookshelfReadPresentation {
     this.viewState.anchorKey = '';
     this.viewState.anchorOffset = 0;
     this.viewState.anchorCaptured = false;
-    this.refresh(true);
+    this.refresh();
   }
 
   attach(): void {
@@ -104,7 +104,7 @@ export class BookshelfReadPresentation {
         if (snapshot.filter.sourceKind !== filter.sourceKind ||
           (snapshot.filter.contentKind ?? 'all') !== (filter.contentKind ?? 'all')) return;
         const newlyAdmitted = !this.snapshot.visualAdmitted && snapshot.visualAdmitted;
-        this.snapshot = snapshot;
+        if (this.snapshot !== snapshot) this.snapshot = snapshot;
         this.deliveredIdentity = identity;
         this.failed = snapshot.facts?.fact === 'failed' || (snapshot.facts?.fact === 'partial' && !snapshot.visualAdmitted);
         if (newlyAdmitted) ports.ready();
@@ -124,21 +124,38 @@ export class BookshelfReadPresentation {
     this.deliveredIdentity = '';
   }
 
-  refresh(filterOnly: boolean = false): void {
+  refresh(): void {
+    void this.performRefresh(false);
+  }
+
+  async refreshAndWait(timeoutMs: number = 120): Promise<boolean> {
+    const refreshPromise = this.performRefresh(false);
+    if (timeoutMs <= 0) return refreshPromise;
+    return await Promise.race([
+      refreshPromise,
+      new Promise<boolean>((resolve): void => {
+        setTimeout((): void => resolve(false), timeoutMs);
+      }),
+    ]);
+  }
+
+  private performRefresh(filterOnly: boolean): Promise<boolean> {
     this.attach();
     const owner = this.owner, binding = this.binding, ports = this.ports;
-    if (owner === undefined || binding === undefined || !binding.current()) return;
+    if (owner === undefined || binding === undefined || !binding.current()) return Promise.resolve(false);
     let startedAt = -1;
     try { startedAt = ports.beginRead(); } catch (_) {}
-    void owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
+    return owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
       !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty, filterOnly)
-      .then((result): void => {
-        if (this.binding !== binding || !binding.current()) return;
+      .then((result): boolean => {
+        if (this.binding !== binding || !binding.current()) return false;
         try {
           if (result?.facts.fact === 'current' || result?.facts.fact === 'empty') ports.endRead(startedAt, 'ready');
           else if (result?.facts.fact === 'failed' || result?.facts.fact === 'refreshFailed') ports.endRead(startedAt, 'failed');
         } catch (_) {}
-      });
+        return result?.facts.fact === 'current' || result?.facts.fact === 'empty';
+      })
+      .catch((): boolean => false);
   }
 
   refreshMembership(): void {

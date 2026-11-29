@@ -21,6 +21,8 @@ export interface ReaderExitActionPorts {
   hydrateMangaPosition: (book: ReadingBookDetail) => void;
   refreshDetail: () => void;
   refreshShelf: () => void;
+  reattachShelf?: () => void;
+  prepareBookshelfReturn?: () => Promise<boolean>;
   returnToBookshelf: () => void;
   returnFromDetail: () => void;
   showDownloads: (intent: SharedDownloadOpeningIntent) => void;
@@ -43,6 +45,7 @@ interface PendingReaderBack {
 export class ReaderExitActions {
   private systemFile: ReaderSystemFileOpenNavigationHost | undefined;
   private pendingBack: PendingReaderBack | undefined;
+  private preReturnIdentity: string | undefined;
 
   private readonly navigation: ReaderNavigation;
   private readonly ports: ReaderExitActionPorts;
@@ -173,11 +176,29 @@ export class ReaderExitActions {
       openRules: this.ports.showRules,
       returnFromDetail: this.ports.returnFromDetail,
       returnFromBookshelfPreparation: (): void => { this.ports.returnToBookshelf(); this.navigationSettled(); },
-      returnToReadingOrigin: (): void => this.completeReturn(),
+      returnToReadingOrigin: (): void => { void this.returnToOriginAfterExit(identity); },
     });
   }
 
-  completeReturn(): void {
+  private async returnToOriginAfterExit(identity: string): Promise<void> {
+    if (this.preReturnIdentity === identity) return;
+    this.preReturnIdentity = identity;
+    const owner = this.ports.runtime(), mounting = this.ports.mounting();
+    const readingOrigin = this.navigation.returns.snapshot().readingOrigin;
+    const prepared = readingOrigin === 'bookshelf' && this.ports.prepareBookshelfReturn !== undefined
+      ? await this.ports.prepareBookshelfReturn().catch((): boolean => false)
+      : false;
+    if (this.preReturnIdentity !== identity) return;
+    this.preReturnIdentity = undefined;
+    const entry = this.ports.entry();
+    if (this.ports.runtime() !== owner || this.ports.mounting() !== mounting ||
+      entry.readerPresentationIdentity() !== identity) {
+      return;
+    }
+    this.completeReturn(prepared);
+  }
+
+  completeReturn(skipShelfRefresh: boolean = false): void {
     const entry = this.ports.entry();
     if (entry.book === undefined) {
       this.ports.returnToBookshelf();
@@ -192,7 +213,10 @@ export class ReaderExitActions {
     const book = entry.book;
     if (book?.contentKind === 'manga') this.ports.hydrateMangaPosition(book);
     this.ports.refreshDetail();
-    if (this.navigation.snapshot().route === 'bookshelf') this.ports.refreshShelf();
+    if (this.navigation.snapshot().route === 'bookshelf') {
+      if (skipShelfRefresh) this.ports.reattachShelf?.();
+      else this.ports.refreshShelf();
+    }
     this.navigationSettled();
   }
 
@@ -218,6 +242,7 @@ export class ReaderExitActions {
 
   dispose(): void {
     this.pendingBack = undefined;
+    this.preReturnIdentity = undefined;
     this.systemFile?.dispose();
     this.systemFile = undefined;
   }
