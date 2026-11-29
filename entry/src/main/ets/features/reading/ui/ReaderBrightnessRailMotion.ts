@@ -1,13 +1,21 @@
 import {
+  READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
   READER_CONTROL_BRIGHTNESS_MAX,
   READER_CONTROL_BRIGHTNESS_MIN,
+  READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_BRIGHTNESS_TRACK_WIDTH,
 } from './ReaderControlGeometry';
 
 export const READER_BRIGHTNESS_TRACK_ACTIVE_WIDTH = 14;
+export const READER_BRIGHTNESS_AUTO_PRESSED_SCALE = 0.88;
+export const READER_BRIGHTNESS_AUTO_POP_SCALE = 1.14;
+export const READER_BRIGHTNESS_AUTO_UNLOCK_SCALE = 0.86;
+export const READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER = 34;
+export const READER_BRIGHTNESS_AUTO_RING_START_OPACITY = 0.5;
 export const READER_BRIGHTNESS_SUN_RAY_ANGLES: number[] = [0, 45, 90, 135, 180, 225, 270, 315];
 
 export type ReaderBrightnessBoundaryEdge = 'none' | 'min' | 'max';
+export type ReaderBrightnessAutoTransition = 'none' | 'enabled' | 'disabled';
 
 export interface ReaderBrightnessOverscrollPose {
   readonly scaleX: number;
@@ -103,6 +111,44 @@ export function sampleBrightnessSunVisual(percent: number, reducedMotion: boolea
     rayRotationDeg: reducedMotion ? 0 : t * 90,
     warmMix: t,
   };
+}
+
+/** Classifies a confirmed automatic-brightness transition while ignoring initial admission. */
+export function detectBrightnessAutoTransition(
+  previous: boolean | undefined,
+  next: boolean,
+): ReaderBrightnessAutoTransition {
+  if (previous === undefined || previous === next) return 'none';
+  return next ? 'enabled' : 'disabled';
+}
+
+/** Resolves the visual pill scale for resting, pressed, or impulse states. */
+export function readerBrightnessAutoScale(
+  pressed: boolean,
+  impulseScale: number,
+  reducedMotion: boolean,
+): number {
+  if (reducedMotion) return 1;
+  if (pressed) return READER_BRIGHTNESS_AUTO_PRESSED_SCALE;
+  return Number.isFinite(impulseScale) && impulseScale > 0 ? impulseScale : 1;
+}
+
+/** Returns the transient impulse scale target when automatic mode toggles. */
+export function readerBrightnessAutoImpulsePeak(
+  transition: ReaderBrightnessAutoTransition,
+  reducedMotion: boolean,
+): number {
+  if (reducedMotion || transition === 'none') return 1;
+  return transition === 'enabled' ? READER_BRIGHTNESS_AUTO_POP_SCALE : READER_BRIGHTNESS_AUTO_UNLOCK_SCALE;
+}
+
+/** Clamps the concentric pulse ring expansion inside the 38vp brightness capsule. */
+export function readerBrightnessAutoRingTargetDiameter(visualDiameter: number): number {
+  const railInner = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 4;
+  const visual = Number.isFinite(visualDiameter)
+    ? Math.max(READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE, visualDiameter)
+    : READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE;
+  return Math.min(railInner, Math.max(visual, READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER));
 }
 
 function parseHexArgb(hex: string): number[] | undefined {

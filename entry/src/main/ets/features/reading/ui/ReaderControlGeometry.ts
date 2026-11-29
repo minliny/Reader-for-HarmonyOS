@@ -24,16 +24,39 @@ export const READER_CONTROL_BRIGHTNESS_ICON_TOP =
 export const READER_CONTROL_BRIGHTNESS_TRACK_WIDTH = 8;
 export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = 44;
 export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = 44;
-export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 14;
+export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = 44;
+export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 12;
 export const READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE = 20;
+export const READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT = 44;
 export const READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT = READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT -
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - READER_CONTROL_BRIGHTNESS_ICON_SIZE / 2 -
   READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 - 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP;
 
 export function readerControlBrightnessTrackHeight(railHeight: number,
-  automaticHeight: number = READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE): number {
+  visualAutomaticHeight: number = READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE): number {
   return Math.max(0, READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT - (READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT - railHeight) -
-    Math.max(0, automaticHeight - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2);
+    Math.max(0, visualAutomaticHeight - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2);
+}
+
+/** Top margin for the automatic button so its 44vp hit box stays clear without adding extra visual gap. */
+export function readerControlBrightnessAutoMarginTop(
+  visualAutomaticHeight: number = READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+  automaticHitHeight: number = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT, visualAutomaticHeight),
+): number {
+  const visual = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE, visualAutomaticHeight);
+  const hitInset = Math.max(0, (automaticHitHeight - visual) / 2);
+  return Math.max(0, READER_CONTROL_BRIGHTNESS_CONTROL_GAP - hitInset);
+}
+
+/** Minimum brightness rail height that preserves the 44vp track and cap-centered endpoints. */
+export function readerControlBrightnessMinRailHeight(
+  visualAutomaticHeight: number = READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+): number {
+  const visual = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE, visualAutomaticHeight);
+  return READER_CONTROL_BRIGHTNESS_RAIL_WIDTH + READER_CONTROL_BRIGHTNESS_ICON_SIZE / 2 +
+    READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 + 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP +
+    READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT +
+    Math.max(0, visual - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
 }
 export const READER_CONTROL_AUTO_PAGE_BRIGHTNESS_X = 312.44;
 export const READER_CONTROL_AUTO_PAGE_BRIGHTNESS_Y = 28;

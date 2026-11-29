@@ -2,15 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderAppColors.ts';
 import {
+  READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT,
+  READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+  READER_CONTROL_BRIGHTNESS_CONTROL_GAP,
+  READER_CONTROL_BRIGHTNESS_ICON_SIZE,
+  READER_CONTROL_BRIGHTNESS_ICON_TOP,
   READER_CONTROL_BRIGHTNESS_MAX,
   READER_CONTROL_BRIGHTNESS_MIN,
+  READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT,
+  READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT,
+  READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
+  READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT,
   READER_CONTROL_BRIGHTNESS_TRACK_WIDTH,
+  readerControlBrightnessAutoMarginTop,
+  readerControlBrightnessMinRailHeight,
+  readerControlBrightnessTrackHeight,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlGeometry.ts';
 import {
+  detectBrightnessAutoTransition,
   detectBrightnessBoundaryEdge,
   lerpReaderArgbColor,
+  READER_BRIGHTNESS_AUTO_POP_SCALE,
+  READER_BRIGHTNESS_AUTO_PRESSED_SCALE,
+  READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER,
+  READER_BRIGHTNESS_AUTO_UNLOCK_SCALE,
   READER_BRIGHTNESS_SUN_RAY_ANGLES,
   READER_BRIGHTNESS_TRACK_ACTIVE_WIDTH,
+  readerBrightnessAutoImpulsePeak,
+  readerBrightnessAutoRingTargetDiameter,
+  readerBrightnessAutoScale,
   readerBrightnessNormalized,
   readerBrightnessTrackWidth,
   sampleBrightnessOverscroll,
@@ -97,4 +117,88 @@ test('lerpReaderArgbColor interpolates theme tokens cleanly across day and night
   }
   assert.equal(lerpReaderArgbColor('#FF000000', '#FFFFFFFF', 0.5), '#FF808080');
   assert.equal(lerpReaderArgbColor('invalid', '#FF123456', 0.5), '#FF123456');
+});
+
+function assertBrightnessRailGeometry(railHeight: number, visualAutoHeight: number): {
+  trackHeight: number;
+  autoMarginTop: number;
+} {
+  const trackHeight = readerControlBrightnessTrackHeight(railHeight, visualAutoHeight);
+  const hitHeight = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT, visualAutoHeight);
+  const autoMarginTop = readerControlBrightnessAutoMarginTop(visualAutoHeight, hitHeight);
+  const sunBottom = READER_CONTROL_BRIGHTNESS_ICON_TOP + READER_CONTROL_BRIGHTNESS_ICON_SIZE;
+  const trackTop = sunBottom + READER_CONTROL_BRIGHTNESS_CONTROL_GAP;
+  const trackBottom = trackTop + trackHeight;
+  const buttonTop = trackBottom + autoMarginTop;
+  const visualATop = buttonTop + (hitHeight - visualAutoHeight) / 2;
+  const visualACenter = visualATop + visualAutoHeight / 2;
+
+  assert.equal(trackTop - sunBottom, READER_CONTROL_BRIGHTNESS_CONTROL_GAP);
+  assert.equal(visualATop - trackBottom, READER_CONTROL_BRIGHTNESS_CONTROL_GAP);
+  assert.ok(buttonTop >= trackBottom);
+  assert.equal(visualACenter, railHeight - READER_CONTROL_BRIGHTNESS_RAIL_WIDTH / 2);
+
+  return { trackHeight, autoMarginTop };
+}
+
+test('brightness rail keeps symmetric 12vp visual gaps, zero hit overlap, and cap-centered endpoints', () => {
+  assert.equal(READER_CONTROL_BRIGHTNESS_CONTROL_GAP, 12);
+  assert.equal(READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT, 116);
+
+  const regular = assertBrightnessRailGeometry(
+    READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT,
+    READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+  );
+  assert.deepEqual(regular, { trackHeight: 116, autoMarginTop: 0 });
+
+  const compact = assertBrightnessRailGeometry(194, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE);
+  assert.deepEqual(compact, { trackHeight: 112, autoMarginTop: 0 });
+
+  const scaledInsideHit = assertBrightnessRailGeometry(READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT, 24);
+  assert.deepEqual(scaledInsideHit, { trackHeight: 114, autoMarginTop: 2 });
+
+  const scaledPastHit = assertBrightnessRailGeometry(READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT, 48);
+  assert.deepEqual(scaledPastHit, { trackHeight: 102, autoMarginTop: 12 });
+});
+
+test('readerControlBrightnessMinRailHeight reserves the exact 44vp minimum track height', () => {
+  for (const visualAutoHeight of [20, 24, 36, 48]) {
+    const minRailHeight = readerControlBrightnessMinRailHeight(visualAutoHeight);
+    assert.equal(
+      readerControlBrightnessTrackHeight(minRailHeight, visualAutoHeight),
+      READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT,
+    );
+  }
+});
+
+test('detectBrightnessAutoTransition ignores initial admission and unchanged states', () => {
+  assert.equal(detectBrightnessAutoTransition(undefined, true), 'none');
+  assert.equal(detectBrightnessAutoTransition(undefined, false), 'none');
+  assert.equal(detectBrightnessAutoTransition(true, true), 'none');
+  assert.equal(detectBrightnessAutoTransition(false, false), 'none');
+  assert.equal(detectBrightnessAutoTransition(false, true), 'enabled');
+  assert.equal(detectBrightnessAutoTransition(true, false), 'disabled');
+});
+
+test('readerBrightnessAutoScale and impulse peak respect press, transition, and reduced motion', () => {
+  assert.equal(readerBrightnessAutoScale(false, 1, false), 1);
+  assert.equal(readerBrightnessAutoScale(true, 1.14, false), READER_BRIGHTNESS_AUTO_PRESSED_SCALE);
+  assert.equal(readerBrightnessAutoScale(false, 1.14, false), 1.14);
+  assert.equal(readerBrightnessAutoScale(false, 0.86, false), 0.86);
+  assert.equal(readerBrightnessAutoScale(false, Number.NaN, false), 1);
+  assert.equal(readerBrightnessAutoScale(false, 0, false), 1);
+  assert.equal(readerBrightnessAutoScale(true, 1.14, true), 1);
+
+  assert.equal(readerBrightnessAutoImpulsePeak('enabled', false), READER_BRIGHTNESS_AUTO_POP_SCALE);
+  assert.equal(readerBrightnessAutoImpulsePeak('disabled', false), READER_BRIGHTNESS_AUTO_UNLOCK_SCALE);
+  assert.equal(readerBrightnessAutoImpulsePeak('none', false), 1);
+  assert.equal(readerBrightnessAutoImpulsePeak('enabled', true), 1);
+  assert.equal(readerBrightnessAutoImpulsePeak('disabled', true), 1);
+});
+
+test('readerBrightnessAutoRingTargetDiameter stays within the 38vp brightness capsule', () => {
+  assert.equal(readerBrightnessAutoRingTargetDiameter(20), READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER);
+  assert.equal(readerBrightnessAutoRingTargetDiameter(28), READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER);
+  assert.equal(readerBrightnessAutoRingTargetDiameter(36), READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 4);
+  assert.equal(readerBrightnessAutoRingTargetDiameter(Number.NaN), READER_BRIGHTNESS_AUTO_RING_MAX_DIAMETER);
 });

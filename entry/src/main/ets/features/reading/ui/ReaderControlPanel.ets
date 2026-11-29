@@ -234,6 +234,7 @@ export struct ReaderControlPanel {
       pressed: (): string => this.quickOrModulePress, location: (): ReaderControlLocation => this.motion.contentLocation(),
     },
     effects: {
+      uiContext: (): UIContext => this.getUIContext(),
       observePress: (event: TouchEvent, action: string, enabled: boolean): void => this.observeQuickOrModulePress(event, action, enabled),
       captureAction: (): (() => boolean) => this.motion.controlCallbackGuard(),
       placementChanged: (): void => this.motion.refreshDockPlacement(),
