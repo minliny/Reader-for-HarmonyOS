@@ -25,7 +25,7 @@ import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { OPTION_STACK_FONT_SCALE, optionGroupMinRowWidth } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerStableContentSafeTop, type ReaderRectVp, type ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
+import { type ReaderRectVp, type ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { type ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeometry';
@@ -126,6 +126,7 @@ export struct SourceV9TransferPage {
   @Prop initialUrl: string = '';
   @Prop initialJson: string = '';
   @Prop @Watch('refreshLayout') embeddedWide: boolean = false;
+  @Prop @Watch('refreshLayout') headerTopSafeInset: number = 0;
   @Prop modalHost: ReaderRectVp | undefined = undefined;
   owner: ReaderRuntimeOwner | undefined = undefined;
   onBack: () => void = (): void => {};
@@ -501,8 +502,9 @@ export struct SourceV9TransferPage {
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${hours}:${minutes}`;
   }
 
-  private headerTopSafeInset(): number {
-    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  private resolvedHeaderTopSafeInset(): number {
+    if (this.embeddedWide) return 0;
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
   }
 
   private updateTransferScroll(active: boolean, scroller: Scroller): void {
@@ -526,7 +528,7 @@ export struct SourceV9TransferPage {
     applyReaderPageChromeHeader(input, {
       floatingHeader: true,
       navigationPreferences: this.appearancePreferences,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: this.headerHeight,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
@@ -553,7 +555,7 @@ export struct SourceV9TransferPage {
       floatingHeader: true,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: background,
       footerSolid: this.pane === 'import',
     });
@@ -626,7 +628,6 @@ export struct SourceV9TransferPage {
   private header() {
     if (this.pane === 'subscriptions') {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '书源订阅',
-        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
         paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
         trailingWidthVp: readerScaledWidth(TRANSFER_HEADER_ACTION_WIDTH, this.fontScale(), 120), balancedCenteredSlots: true,
         backFocusId: 'reader-source-v9-transfer-back', onBack: (): void => this.back(),
@@ -634,7 +635,6 @@ export struct SourceV9TransferPage {
       });
     } else {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '导入书源',
-        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
         paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
         backFocusId: 'reader-source-v9-transfer-back', onBack: (): void => this.back() });
     }

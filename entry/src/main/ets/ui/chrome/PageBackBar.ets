@@ -1,4 +1,4 @@
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled } from '../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle } from '../../app/HarmonyCapabilityPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
@@ -9,9 +9,6 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import {
   readerFrostedBarMaterial,
   readerHeaderVeilBorder,
-  readerNativeScrolledHeaderDivider,
-  readerNativeScrolledHeaderMaterial,
-  readerNativeScrolledHeaderSolid,
   readerSurfaceElevation,
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
@@ -66,8 +63,6 @@ export struct PageBackBar {
   /** Rounded fixed bars keep their geometry without inheriting lift. */
   @Prop elevation: 'fixed' | 'floating' | 'raised' = 'fixed';
   @Prop material: 'solid' | 'veil' = 'solid';
-  @Prop scrolled: boolean = false;
-  @Prop topSafeInset: number = 0;
   @State private raisedShape: ReaderRaisedShape | undefined = undefined;
   @State private measuredTrailingWidthVp: number = -1;
   private mounted: boolean = false;
@@ -192,23 +187,17 @@ export struct PageBackBar {
         ? { role: this.effectiveFloating() ? 'floating-header' : 'fixed-header', id: 'page-back-bar',
           expectedHeightVp: this.barHeight(), expectedTopGapVp: this.layoutExpectedTopGapVp >= 0
             ? this.layoutExpectedTopGapVp : this.effectiveFloating() ? APP_FLOATING_HEADER_TOP_GAP : 0 } as LayoutInvariantTag : undefined)
-    .constraintSize({ minHeight: this.barHeight() + (this.nativeChrome() ? this.topSafeInset : 0),
+    .constraintSize({ minHeight: this.barHeight(),
       maxWidth: this.effectiveFloating() ? 580 : undefined })
     .padding({ left: this.leftInset(), right: this.rightInset(),
-      top: this.nativeChrome() ? this.topSafeInset : this.verticalInset(),
-      bottom: this.nativeChrome() ? 0 : this.verticalInset() })
-    .expandSafeArea(this.nativeChrome() && this.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
-      this.nativeChrome() && this.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
+      top: this.verticalInset(),
+      bottom: this.verticalInset() })
     .alignItems(VerticalAlign.Center)
     .backgroundColor(this.panelBackground())
-    .backgroundEffect(this.nativeChrome() ?
-      (this.scrolled && isReaderRealtimeBlurEnabled(this.navigationAppearance) ?
-        readerNativeScrolledHeaderMaterial(this.appThemeScheme) : undefined) :
+    .backgroundEffect(this.nativeChrome() ? undefined :
       (this.surfaceMaterial()?.frosted === true ?
         readerFrostedBarMaterial(this.appThemeScheme) : undefined))
-    .border(this.nativeChrome() ?
-      (this.scrolled ? { width: { bottom: 1 }, color: readerNativeScrolledHeaderDivider(this.appThemeScheme) } :
-        { width: 0, color: Color.Transparent }) :
+    .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
       { width: this.surfaceMaterial()?.native || !this.framed() ? 0 :
         this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
         color: this.surfaceMaterial()?.native ? Color.Transparent : this.veil() ?
@@ -282,8 +271,7 @@ export struct PageBackBar {
 
   private panelBackground(): ResourceColor {
     if (this.nativeChrome()) {
-      return this.scrolled && !isReaderRealtimeBlurEnabled(this.navigationAppearance) ?
-        readerNativeScrolledHeaderSolid(this.appThemeScheme) : Color.Transparent;
+      return Color.Transparent;
     }
     if (this.veil()) {
       return this.surfaceMaterial()?.native !== true && this.surfaceMaterial()?.frosted !== true ?

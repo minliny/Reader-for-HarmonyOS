@@ -34,6 +34,7 @@ import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconAction';
 import type { ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import { common } from '@kit.AbilityKit';
@@ -586,7 +587,6 @@ export struct LocalBookDetail {
   @Builder
   private detailHeader() {
     PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
-      scrolled: this.headerScrolled, topSafeInset: this.nativeHeaderTopSafeInset(),
       centered: true, backFocusId: this.detailBackFocusKey(),
       trailing: (): void => { this.detailMoreTrigger(); },
       onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } });
@@ -1302,8 +1302,22 @@ export struct LocalBookDetail {
     const pageBackground = manga ? mangaDirectoryColor('paper', this.appThemeScheme) :
       readerAppColor('TOK_PAPER', this.appThemeScheme);
     const nativeEdgeTop = !manga && isReaderNativeChromeStyle(this.navigationAppearance);
+    if (nativeEdgeTop) {
+      return resolveReaderPageChromeFrameStyle({
+        appThemeScheme: this.appThemeScheme,
+        navigationPreferences: this.navigationAppearance,
+        backgroundColor: pageBackground,
+        floatingHeader: true,
+        embeddedWide: false,
+        scrolled: this.headerScrolled,
+        topSafeInset: this.nativeHeaderTopSafeInset(),
+        edgeToEdgeNativeTop: true,
+        alignment: 'top',
+        footerBackground: pageBackground,
+      });
+    }
     return readerFrameStyle({ backgroundColor: pageBackground, alignment: 'top',
-      safeArea: nativeEdgeTop ? 'systemVertical' : 'none',
+      safeArea: 'none',
       headerBackground: pageBackground, headerTransparent: true, footerBackground: pageBackground });
   }
 

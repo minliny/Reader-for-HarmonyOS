@@ -21,6 +21,7 @@ export struct SharedDownloadScene {
   @Prop reduceMotion: boolean = false;
   @Prop covered: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop @Watch('capturePaint') active: boolean = true;
   isPaintCurrent: (() => boolean) | undefined = undefined;
   onBack: () => void = (): void => {};
@@ -69,6 +70,7 @@ export struct SharedDownloadScene {
         reduceMotion: this.reduceMotion,
         covered: this.covered,
         embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset,
         presentationIdentity: identity,
         isOpeningCurrent: (): boolean => this.inputIsCurrent(identity),
         initialViewState: this.painted?.initialView ?? this.presentation.initialView(),

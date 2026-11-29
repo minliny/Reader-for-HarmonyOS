@@ -99,8 +99,6 @@ export interface SharedDownloadChrome {
   readonly dockRightInset: () => number;
   readonly canEnterManaging: () => boolean;
   readonly nativeChrome: () => boolean;
-  readonly headerScrolled: () => boolean;
-  readonly headerTopSafeInset: () => number;
   readonly setHeaderScrolled: (scrolled: boolean) => void;
   readonly back: () => void;
   readonly selectionLabel: () => string;
@@ -1241,8 +1239,6 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
     layoutExpectedTopGapVp: $$.owner.view.chrome.nativeChrome() ? 0 : $$.owner.view.chrome.headerTop(),
     centered: true,
     balancedCenteredSlots: true,
-    scrolled: $$.owner.view.chrome.headerScrolled(),
-    topSafeInset: $$.owner.view.chrome.headerTopSafeInset(),
     paneOriginX: $$.owner.view.input.embeddedWide() ? $$.owner.view.frame.mount.pageOriginX() : -1,
     paneWidthVp: $$.owner.view.input.embeddedWide() ? $$.owner.view.frame.layout.pageViewportWidth() : -1,
     elevation: $$.owner.view.chrome.nativeChrome() ? 'fixed' : 'floating',

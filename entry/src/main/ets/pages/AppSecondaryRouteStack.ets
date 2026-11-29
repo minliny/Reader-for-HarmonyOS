@@ -195,6 +195,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       presentation: $$.presentations.downloads, reduceMotion: $$.scope.reduceMotion,
       active: $$.scope.route === 'downloads', isPaintCurrent: (): boolean => $$.actions.current().route === 'downloads',
       covered: $$.scope.covered, embeddedWide: $$.embeddedWide,
+      headerTopSafeInset: $$.headerTopSafeInset,
       onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
         blocksSettingsSwitch?: () => boolean): void => {
         const current = $$.actions.current();

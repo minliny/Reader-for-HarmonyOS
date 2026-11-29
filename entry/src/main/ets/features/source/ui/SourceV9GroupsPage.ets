@@ -21,7 +21,7 @@ import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerStableContentSafeTop, type ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
+import { type ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -102,6 +102,7 @@ export struct SourceV9GroupsPage {
   @Prop inputEnabled: boolean = true;
   @Prop moveOnly: boolean = false;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop modalHost: ReaderRectVp | undefined = undefined;
   @Prop statusKind: SourceManagementStatusKind = 'idle';
   @Prop statusMessage: string = '';
@@ -580,8 +581,9 @@ export struct SourceV9GroupsPage {
     return readerReadableFontScale(readerWindowMetrics().systemFontScale);
   }
 
-  private headerTopSafeInset(): number {
-    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  private resolvedHeaderTopSafeInset(): number {
+    if (this.embeddedWide) return 0;
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
   }
 
   private updateGroupScroll(active: boolean, scroller: Scroller): void {
@@ -606,7 +608,7 @@ export struct SourceV9GroupsPage {
     applyReaderPageChromeHeader(input, {
       floatingHeader: true,
       navigationPreferences: this.appearancePreferences,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: this.headerHeight,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
@@ -626,7 +628,7 @@ export struct SourceV9GroupsPage {
       floatingHeader: true,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: background,
     });
   }
@@ -721,7 +723,6 @@ export struct SourceV9GroupsPage {
   private header() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating',
       balancedCenteredSlots: true,
-      scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
       paneOriginX: this.embeddedWide ? this.paneLeft : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       trailingWidthVp: this.detailGroupId === '' ? 24 + Math.ceil(48 * this.fontScale()) :
         36 + Math.ceil(24 * this.fontScale()),

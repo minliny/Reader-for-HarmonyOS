@@ -3,7 +3,7 @@ import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeome
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerStableInteractiveSafeTop, readerStableContentSafeTop,
+import { readerStableInteractiveSafeTop,
   readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
@@ -299,6 +299,7 @@ export struct SourceManagementPage {
 
 
   @Prop @Watch('onGeometryInputsChanged') embeddedWide: boolean = false;
+  @Prop @Watch('onGeometryInputsChanged') headerTopSafeInset: number = 0;
 
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
 
@@ -675,8 +676,9 @@ export struct SourceManagementPage {
     } catch (_unmounted) { this.cancelToolsReturnFocus('schedule-error'); }
   }
 
-  private headerTopSafeInset(): number {
-    return this.embeddedWide ? 0 : readerStableContentSafeTop(readerWindowMetrics());
+  private resolvedHeaderTopSafeInset(): number {
+    if (this.embeddedWide) return 0;
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
   }
 
   private frameStyle(): ReaderFrameStyle {
@@ -688,7 +690,7 @@ export struct SourceManagementPage {
       floatingHeader: true,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: pageBackground,
       footerSolid: !this.batchMode,
     });
@@ -761,7 +763,6 @@ export struct SourceManagementPage {
     if (this.batchMode) {
       PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: false,
         balancedCenteredSlots: true,
-        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
         paneOriginX: this.embeddedWide ? this.originX : -1, paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
         trailingWidthVp: 76, title: `已选 ${this.list.batchSelectionCount()} 项`,
         leadingActionLabel: '取消', onLeadingAction: (): void => this.list.endBatch(),
@@ -773,7 +774,6 @@ export struct SourceManagementPage {
       PageBackBar({
         floating: true, centered: true, elevation: 'floating',
         showBack: !this.embeddedWide, balancedCenteredSlots: this.embeddedWide,
-        scrolled: this.headerScrolled, topSafeInset: this.headerTopSafeInset(),
         paneOriginX: this.embeddedWide ? this.originX : -1, paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
         title: '书源管理',
         backFocusId: 'reader-source-back',
@@ -908,7 +908,7 @@ export struct SourceManagementPage {
     applyReaderPageChromeHeader(input, {
       floatingHeader: true,
       navigationPreferences: this.appearancePreferences,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: input.headerHeight,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;

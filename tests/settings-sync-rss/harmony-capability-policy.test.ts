@@ -282,8 +282,9 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(searchHeader, /nativeTopSafeInset/);
   assert.match(searchHeader, /\.expandSafeArea\(/);
   const backBar = readFileSync(join(etsRoot, 'ui/chrome/PageBackBar.ets'), 'utf8');
-  assert.match(backBar, /topSafeInset/);
-  assert.match(backBar, /\.expandSafeArea\(/);
+  assert.equal(/\btopSafeInset\b/.test(backBar), false, 'PageBackBar.ets must not own topSafeInset; ReaderFixedHeaderHost is the sole owner');
+  assert.equal(/@Prop[^\n]*\bscrolled\b/.test(backBar), false, 'PageBackBar.ets must not own scrolled surface state');
+  assert.equal(backBar.includes('.expandSafeArea('), false, 'PageBackBar.ets must not call expandSafeArea directly');
 
   const tabRoots = ['library', 'compass', 'rss', 'settings'];
   const outlineVariants = ['outline', 'outline_theme_night'];

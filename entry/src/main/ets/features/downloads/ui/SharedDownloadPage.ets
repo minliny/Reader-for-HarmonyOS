@@ -21,7 +21,7 @@ import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec
 import { TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE } from './DownloadTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { ReaderWindowMetricsSnapshot, readerStableContentSafeTop, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderWindowMetricsSnapshot, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters, DownloadReadingTarget, DownloadStorageSummary, DownloadStoragePolicyView } from '../presentation/SharedDownloadProjection';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -43,7 +43,8 @@ import { SharedDownloadSheets, SharedDownloadSheetsOwner, SharedDownloadSheetsPa
 @Component
 export struct SharedDownloadPage {
 
-  @Prop embeddedWide: boolean = false;
+  @Prop @Watch('onListGeometryChanged') embeddedWide: boolean = false;
+  @Prop @Watch('onListGeometryChanged') headerTopSafeInset: number = 0;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
   @StorageLink('readerSystemScheme') @Watch('syncOverlayChrome') private systemScheme: string = 'day';
@@ -169,8 +170,6 @@ export struct SharedDownloadPage {
       dockRightInset: (): number => this.dockRightInset(),
       canEnterManaging: (): boolean => this.canEnterManaging(),
       nativeChrome: (): boolean => this.nativeChrome(),
-      headerScrolled: (): boolean => this.headerScrolled,
-      headerTopSafeInset: (): number => this.headerTopSafeInset(),
       setHeaderScrolled: (scrolled: boolean): void => this.setHeaderScrolled(scrolled),
       back: (): void => this.back(),
       selectionLabel: (): string => this.selectionLabel(),
@@ -798,8 +797,9 @@ export struct SharedDownloadPage {
     return this.nativeChrome() && !this.embeddedWide;
   }
 
-  private headerTopSafeInset(): number {
-    return this.edgeToEdgeNativeTop() ? readerStableContentSafeTop(this.currentMetrics()) : 0;
+  private resolvedHeaderTopSafeInset(): number {
+    if (!this.edgeToEdgeNativeTop()) return 0;
+    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
   }
 
   private setHeaderScrolled(scrolled: boolean): void {
@@ -822,7 +822,7 @@ export struct SharedDownloadPage {
       floatingHeader: true,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       edgeToEdgeNativeTop: this.edgeToEdgeNativeTop(),
       footerBackground: pageBackground,
     });
@@ -842,7 +842,7 @@ export struct SharedDownloadPage {
 
   private resolvedHeaderHeight(): number {
     const fallback = this.nativeChrome() ?
-      (APP_HEADER_BAR_HEIGHT + this.headerTopSafeInset()) : APP_FLOATING_HEADER_BAR_HEIGHT;
+      (APP_HEADER_BAR_HEIGHT + this.resolvedHeaderTopSafeInset()) : APP_FLOATING_HEADER_BAR_HEIGHT;
     return this.measurements.readForGeneration('download:header', this.headerMeasurementGeneration(), fallback);
   }
 
@@ -896,7 +896,7 @@ export struct SharedDownloadPage {
     applyReaderPageChromeHeader(input, {
       floatingHeader: true,
       navigationPreferences: this.appearancePreferences,
-      topSafeInset: this.headerTopSafeInset(),
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: input.headerHeight,
     });
     input.footerHeight = fixedDock ? this.resolvedDockHeight() : 0;

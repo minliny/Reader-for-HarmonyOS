@@ -549,6 +549,7 @@ export struct SourceJourneySurface {
   private transferPage(opening: SourceJourneyPaneOpening) {
     SourceV9TransferPage({
       pane: opening.pane === 'import' ? 'import' : 'subscriptions', embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       modalHost: this.paneRect, owner: this.presentation.runtime(this.identity),
       isInputAllowed: (): boolean => this.paneInputCurrent(opening),
       onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => {
@@ -573,7 +574,9 @@ export struct SourceJourneySurface {
       catalogError: this.catalogError, onRetryCatalog: (): void => {
         if (this.groupsInputCurrent(opening, moveGeneration)) void this.refreshCatalog();
       },
-      embeddedWide: this.embeddedWide, moveOnly: opening === undefined,
+      embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
+      moveOnly: opening === undefined,
       moveSourceIds: opening === undefined ? this.moveSourceIds : [],
       // The group list can mount underneath the outgoing detail. Publish pop
       // completion as an observed prop so retained buttons regain input.
@@ -622,6 +625,7 @@ export struct SourceJourneySurface {
   private managementPage() {
     SourceManagementPage({
       embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
       v9Pane: this.pane,
       verificationOpening: this.identity,
       inputEnabled: this.inputEnabled && this.listIsInteractive(),

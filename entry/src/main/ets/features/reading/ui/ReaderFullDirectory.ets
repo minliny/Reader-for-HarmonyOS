@@ -446,7 +446,6 @@ export struct ReaderFullDirectory {
     if (this.catalogContext === 'detail') {
       PageBackBar({ title: '章节目录', floating: true, centered: true,
         elevation: 'floating', material: 'veil',
-        topSafeInset: this.detailTopSafeInset(),
         onBack: (): void => { this.consumeBack(identity); },
         trailing: (): void => {
           if (this.directoryRulesAvailable() || !this.isLocalBook()) {

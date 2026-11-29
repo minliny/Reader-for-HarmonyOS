@@ -245,3 +245,51 @@ test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy ins
   }
   assert.equal(standardPageCallCount, 18, `Expected 18 ReaderStandardPage call sites, found ${standardPageCallCount}`);
 });
+
+test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Download pages consume Index headerTopSafeInset', () => {
+  let pageBackBarCallCount = 0;
+  for (const file of collectEtsFiles(ETS_ROOT)) {
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    if (rel === 'ui/chrome/PageBackBar.ets') continue;
+    const source = fs.readFileSync(file, 'utf8');
+    const pattern = /\bPageBackBar\s*\(\s*\{/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source)) !== null) {
+      pageBackBarCallCount += 1;
+      const openBrace = source.indexOf('{', match.index);
+      const closeBrace = findMatchingBraceEnd(source, openBrace);
+      assert.ok(closeBrace > openBrace, `${rel} has unclosed PageBackBar({ ... }) call`);
+      const callBody = source.slice(openBrace, closeBrace + 1);
+      assert.equal(
+        /\btopSafeInset\s*:/.test(callBody),
+        false,
+        `${rel} PageBackBar({ ... }) call site #${pageBackBarCallCount} must not pass topSafeInset (owned by ReaderFixedHeaderHost)`,
+      );
+      assert.equal(
+        /\bscrolled\s*:/.test(callBody),
+        false,
+        `${rel} PageBackBar({ ... }) call site #${pageBackBarCallCount} must not pass scrolled (owned by ReaderFixedHeaderHost)`,
+      );
+    }
+  }
+  assert.ok(pageBackBarCallCount > 0, 'Expected PageBackBar call sites in ets');
+
+  for (const rel of [
+    'features/source/ui/SourceManagementPage.ets',
+    'features/source/ui/SourceV9GroupsPage.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+    'features/downloads/ui/SharedDownloadPage.ets',
+  ]) {
+    const content = readEts(rel);
+    assert.equal(
+      content.includes('readerStableContentSafeTop'),
+      false,
+      `${rel} must consume Index headerTopSafeInset instead of calling readerStableContentSafeTop`,
+    );
+    assert.match(
+      content,
+      /@Prop(?:\s+@Watch\([^)]*\))?\s+headerTopSafeInset\s*:\s*number\b/,
+      `${rel} must declare @Prop headerTopSafeInset: number`,
+    );
+  }
+});
