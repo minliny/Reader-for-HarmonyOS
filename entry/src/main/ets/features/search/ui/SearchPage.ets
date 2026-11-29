@@ -2,7 +2,9 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import type { SearchHistoryStatus, SearchOperationFacts } from '../presentation/SearchPresentation';
-import { TYPE_APP_FILTER_OPTION, TYPE_APP_INHERITED_BODY, TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_SEARCH_BOOK_INPUT, TYPE_SEARCH_FIELD_ACTION, TYPE_SEARCH_FIELD_ACTION_WIDE, TYPE_SEARCH_PROGRESS_META, TYPE_SEARCH_RESULT_COUNT, TYPE_SEARCH_RETRY_ACTION, TYPE_SEARCH_SCOPE_LABEL, TYPE_SEARCH_SCOPE_SELECTED, TYPE_SEARCH_SUGGESTION_BODY, TYPE_SEARCH_SUGGESTION_HEADING } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_FILTER_OPTION, TYPE_APP_INHERITED_BODY, TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_SEARCH_BOOK_INPUT, TYPE_SEARCH_FIELD_ACTION, TYPE_SEARCH_FIELD_ACTION_WIDE, TYPE_SEARCH_PROGRESS_META, TYPE_SEARCH_RESULT_COUNT, TYPE_SEARCH_RETRY_ACTION, TYPE_SEARCH_SCOPE_LABEL, TYPE_SEARCH_SCOPE_SELECTED, TYPE_SEARCH_SUGGESTION_BODY, TYPE_SEARCH_SUGGESTION_HEADING,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { SearchResultProjection } from '../presentation/SearchResultProjection';
 import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
@@ -1111,7 +1113,7 @@ export struct SearchPage {
           Span('搜索结果 · ');
           Span(`${this.presentation.kind === 'results' ? this.visibleGroups.length : 0}`).fontWeight(FontWeight.Medium);
         }.fontFamily(TYPE_SEARCH_RESULT_COUNT.fontFamily).fontWeight(TYPE_SEARCH_RESULT_COUNT.fontWeight)
-          .fontSize(TYPE_SEARCH_RESULT_COUNT.fontSizeFp).lineHeight(TYPE_SEARCH_RESULT_COUNT.lineHeightFp as number)
+          .fontSize(TYPE_SEARCH_RESULT_COUNT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_COUNT.lineHeightFp, TYPE_SEARCH_RESULT_COUNT.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .minFontScale(Math.min(1, this.searchFontScale())).maxFontScale(Math.max(1, this.searchFontScale()))
           .layoutWeight(this.searchSummaryStacked() ? 0 : 1);
@@ -1773,9 +1775,9 @@ export struct SearchPage {
           .fontFamily(TYPE_SEARCH_SUGGESTION_HEADING.fontFamily)
           .fontWeight(TYPE_SEARCH_SUGGESTION_HEADING.fontWeight)
           .fontSize(TYPE_SEARCH_SUGGESTION_HEADING.fontSizeFp)
-          .lineHeight(TYPE_SEARCH_SUGGESTION_HEADING.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_SEARCH_SUGGESTION_HEADING.lineHeightFp, TYPE_SEARCH_SUGGESTION_HEADING.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         this.suggestion('检查书名拼写是否正确');
         this.suggestion('尝试更短的关键词或作者名');
         this.suggestion('前往书源管理添加或启用更多书源');
@@ -1858,13 +1860,13 @@ export struct SearchPage {
         .fontFamily(TYPE_SEARCH_PROGRESS_META.fontFamily)
         .fontWeight(TYPE_SEARCH_PROGRESS_META.fontWeight)
         .fontSize(TYPE_SEARCH_PROGRESS_META.fontSizeFp)
-        .lineHeight(TYPE_SEARCH_PROGRESS_META.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SEARCH_PROGRESS_META.lineHeightFp, TYPE_SEARCH_PROGRESS_META.fontSizeFp))
         .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
       Text(text)
         .fontFamily(TYPE_SEARCH_SUGGESTION_BODY.fontFamily)
         .fontWeight(TYPE_SEARCH_SUGGESTION_BODY.fontWeight)
         .fontSize(TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp)
-        .lineHeight(TYPE_SEARCH_SUGGESTION_BODY.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SEARCH_SUGGESTION_BODY.lineHeightFp, TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });

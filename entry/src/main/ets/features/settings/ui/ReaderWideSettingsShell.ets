@@ -9,7 +9,9 @@ import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNa
   type SettingsPane } from '../presentation/SettingsNavigationItems';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
-import { TYPE_APP_ROW_LABEL, TYPE_PAGE_TITLE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_ROW_LABEL, TYPE_PAGE_TITLE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 
 @Component
@@ -63,7 +65,7 @@ export struct ReaderWideSettingsShell {
           Row() {
             if (!this.collapsed) {
               Text('设置').fontFamily(TYPE_PAGE_TITLE.fontFamily).fontWeight(TYPE_PAGE_TITLE.fontWeight)
-                .fontSize(TYPE_PAGE_TITLE.fontSizeFp).lineHeight(TYPE_PAGE_TITLE.lineHeightFp as number).layoutWeight(1)
+                .fontSize(TYPE_PAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_PAGE_TITLE.lineHeightFp, TYPE_PAGE_TITLE.fontSizeFp)).layoutWeight(1)
                 .fontColor(readerAppColor('TOK_INK', this.scheme));
             }
             Row() {
@@ -120,7 +122,7 @@ export struct ReaderWideSettingsShell {
         }.width(28).height(28).borderRadius(14).backgroundColor(readerAppColor('TOK_SETTING_ICON_BG', this.scheme));
         if (!this.collapsed) {
           Text(item.label).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
             .halfLeading(true).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor(this.pane === item.id ? 'TOK_GREEN' : 'TOK_INK', this.scheme));

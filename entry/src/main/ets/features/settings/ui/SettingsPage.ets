@@ -10,7 +10,9 @@ import type { CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import type { SettingsOperationProjection } from '../application/SettingsOrchestrator';
 import type { SettingsCacheCleanupSnapshot } from '../application/SettingsCacheCleanupOwner';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import { TYPE_APP_INHERITED_BODY, TYPE_SELECT_DEFAULT_VALUE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_INHERITED_BODY, TYPE_SELECT_DEFAULT_VALUE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor, type ReaderAppThemeMode } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../../../app/navigation/ReaderRouteStackSurface';
@@ -817,7 +819,7 @@ export struct SettingsPage {
           .enableLoading(this.appForeground && !this.appReduceMotion);
         Text(this.resetInFlight ? '正在恢复界面与阅读设置' : this.cacheCleanup?.operation.message ?? '正在清理文字缓存')
           .layoutWeight(1).fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
-          .lineHeight(MESSAGE_BODY.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+          .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       }.width('100%').padding(17);
     }
     if (!this.hasPendingSettings() && this.recovery().canRetry) {
@@ -1043,7 +1045,7 @@ export struct SettingsPage {
             .fontFamily(TYPE_SELECT_DEFAULT_VALUE.fontFamily)
             .fontWeight(TYPE_SELECT_DEFAULT_VALUE.fontWeight)
             .fontSize(TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)
-            .lineHeight(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp, TYPE_SELECT_DEFAULT_VALUE.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
             .flexShrink(0);
@@ -1599,7 +1601,7 @@ export struct SettingsPage {
     Text('将重置通用偏好、界面外观与渲染模式、书架视图与筛选、阅读及朗读设置。书籍、书源、阅读进度、书签、导入字体文件及服务凭据会完整保留。')
       .width('100%').textAlign(TextAlign.Center)
       .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
-      .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
       .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
   }
 

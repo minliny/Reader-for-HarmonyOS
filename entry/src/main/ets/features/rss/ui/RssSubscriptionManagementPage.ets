@@ -10,7 +10,9 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { rssOriginalMatchesScope } from '../application/RssMutationRecoveryContract';
-import { TYPE_FORM_COMPACT_ACTION, TYPE_SOURCE_MANAGEMENT_META, TYPE_SOURCE_MANAGEMENT_TITLE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_FORM_COMPACT_ACTION, TYPE_SOURCE_MANAGEMENT_META, TYPE_SOURCE_MANAGEMENT_TITLE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -128,7 +130,7 @@ export struct RssSubscriptionManagementPage {
           .fontWeight(TYPE_FORM_COMPACT_ACTION.fontWeight)
           .fontSize(TYPE_FORM_COMPACT_ACTION.fontSizeFp).lineHeight('17fp').halfLeading(true)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .width(this.addActionWidth())
       .constraintSize({ minHeight: 44 })
@@ -189,7 +191,7 @@ export struct RssSubscriptionManagementPage {
           .fontFamily(TYPE_SOURCE_MANAGEMENT_META.fontFamily)
           .fontWeight(TYPE_SOURCE_MANAGEMENT_META.fontWeight)
           .fontSize(TYPE_SOURCE_MANAGEMENT_META.fontSizeFp)
-          .lineHeight(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp, TYPE_SOURCE_MANAGEMENT_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         if (this.canRetryFeedback()) {
           ReaderRecoveryAction({
@@ -243,7 +245,7 @@ export struct RssSubscriptionManagementPage {
         .fontFamily(TYPE_SOURCE_MANAGEMENT_META.fontFamily)
         .fontWeight(TYPE_SOURCE_MANAGEMENT_META.fontWeight)
         .fontSize(TYPE_SOURCE_MANAGEMENT_META.fontSizeFp)
-        .lineHeight(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp, TYPE_SOURCE_MANAGEMENT_META.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -305,7 +307,7 @@ export struct RssSubscriptionManagementPage {
             .fontFamily(TYPE_SOURCE_MANAGEMENT_TITLE.fontFamily)
             .fontWeight(TYPE_SOURCE_MANAGEMENT_TITLE.fontWeight)
             .fontSize(TYPE_SOURCE_MANAGEMENT_TITLE.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_MANAGEMENT_TITLE.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_TITLE.lineHeightFp, TYPE_SOURCE_MANAGEMENT_TITLE.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -314,7 +316,7 @@ export struct RssSubscriptionManagementPage {
             .fontFamily(TYPE_SOURCE_MANAGEMENT_META.fontFamily)
             .fontWeight(TYPE_SOURCE_MANAGEMENT_META.fontWeight)
             .fontSize(TYPE_SOURCE_MANAGEMENT_META.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_META.lineHeightFp, TYPE_SOURCE_MANAGEMENT_META.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });

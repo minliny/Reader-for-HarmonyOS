@@ -11,7 +11,9 @@ import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { TYPE_APP_LOADING_BODY, TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL, TYPE_APP_SMALL_LABEL,
   TYPE_CARD_SECTION_HEADING, TYPE_FORM_STATUS, TYPE_SELECT_DEFAULT_VALUE, TYPE_SECTION_HEADING,
-  TYPE_SYNC_CONFLICT_META, TYPE_SYNC_HISTORY_STATUS, TYPE_SYNC_INPUT, TYPE_SYNC_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+  TYPE_SYNC_CONFLICT_META, TYPE_SYNC_HISTORY_STATUS, TYPE_SYNC_INPUT, TYPE_SYNC_ROW_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   type SyncHistoryEntry,
@@ -158,7 +160,7 @@ export struct SyncPage {
       .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
       .fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight)
       .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
-      .lineHeight(TYPE_CARD_SECTION_HEADING.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
       .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
   }
 
@@ -169,7 +171,7 @@ export struct SyncPage {
       .fontFamily(TYPE_SECTION_HEADING.fontFamily)
       .fontWeight(TYPE_SECTION_HEADING.fontWeight)
       .fontSize(TYPE_SECTION_HEADING.fontSizeFp)
-      .lineHeight(TYPE_SECTION_HEADING.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_SECTION_HEADING.lineHeightFp, TYPE_SECTION_HEADING.fontSizeFp))
       .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
       .padding({ left: 4, right: 4 });
   }
@@ -223,7 +225,7 @@ export struct SyncPage {
         .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
         .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
-        .lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'sync-credential', text: value(), placeholder, password: isPassword,
         isEditable: this.canEdit(), onTextChange: (newValue: string): void => onChange(newValue) });
@@ -270,7 +272,7 @@ export struct SyncPage {
               .fontFamily(TYPE_FORM_STATUS.fontFamily as string)
               .fontWeight(TYPE_FORM_STATUS.fontWeight as number)
               .fontSize(TYPE_FORM_STATUS.fontSizeFp)
-              .lineHeight(TYPE_FORM_STATUS.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(TYPE_FORM_STATUS.lineHeightFp, TYPE_FORM_STATUS.fontSizeFp))
               .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme));
           }
           Row({ space: TOK_SPACE_XS }) {
@@ -367,7 +369,7 @@ export struct SyncPage {
         .fontFamily(TYPE_SYNC_CONFLICT_META.fontFamily as string)
         .fontWeight(TYPE_SYNC_CONFLICT_META.fontWeight as number)
         .fontSize(TYPE_SYNC_CONFLICT_META.fontSizeFp)
-        .lineHeight(TYPE_SYNC_CONFLICT_META.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SYNC_CONFLICT_META.lineHeightFp, TYPE_SYNC_CONFLICT_META.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       Row({ space: TOK_SPACE_XS }) {
         this.manualActionButton('取消', false, (): void => this.onResolveRestore(false, conflict.transactionId));
@@ -409,13 +411,13 @@ export struct SyncPage {
         .fontFamily(TYPE_SYNC_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_SYNC_ROW_LABEL.fontWeight)
         .fontSize(TYPE_SYNC_ROW_LABEL.fontSizeFp)
-        .lineHeight(TYPE_SYNC_ROW_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SYNC_ROW_LABEL.lineHeightFp, TYPE_SYNC_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       Text(value())
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
         .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
         .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-        .lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
     }
     .width('100%')
@@ -435,18 +437,18 @@ export struct SyncPage {
         .fontFamily(TYPE_SYNC_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_SYNC_ROW_LABEL.fontWeight)
         .fontSize(TYPE_SYNC_ROW_LABEL.fontSizeFp)
-        .lineHeight(TYPE_SYNC_ROW_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SYNC_ROW_LABEL.lineHeightFp, TYPE_SYNC_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       Row({ space: 8 }) {
         Text(this.scopeSummary())
           .fontFamily(TYPE_SELECT_DEFAULT_VALUE.fontFamily)
           .fontWeight(TYPE_SELECT_DEFAULT_VALUE.fontWeight)
           .fontSize(TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)
-          .lineHeight(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp ?? Math.round(TYPE_SELECT_DEFAULT_VALUE.fontSizeFp * 1.5)).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp, TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
           .textAlign(TextAlign.Start)
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Image((this.appThemeScheme === 'night' ? $r('app.media.sync_scope_chevron_theme_night') : $r('app.media.sync_scope_chevron'))).width(12).height(8);
       }
       .constraintSize({ minWidth: 86, minHeight: 36 })
@@ -498,7 +500,7 @@ export struct SyncPage {
           .fontFamily(TYPE_APP_LOADING_BODY.fontFamily)
           .fontWeight(TYPE_APP_LOADING_BODY.fontWeight)
           .fontSize(TYPE_APP_LOADING_BODY.fontSizeFp)
-          .lineHeight(TYPE_APP_LOADING_BODY.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_APP_LOADING_BODY.lineHeightFp, TYPE_APP_LOADING_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .textAlign(TextAlign.Center)
           .padding({ top: TOK_SPACE_LG, bottom: TOK_SPACE_SM });

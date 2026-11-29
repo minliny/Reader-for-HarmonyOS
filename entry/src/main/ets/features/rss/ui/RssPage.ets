@@ -18,7 +18,9 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
-import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_ERROR_REASON, TYPE_RSS_HOME_TITLE, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_REFRESH_STATUS, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE, TYPE_RSS_STATE_ACTION, TYPE_RSS_STATE_BODY, TYPE_RSS_STATE_TITLE, TYPE_RSS_UNREAD_COUNT } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_ERROR_REASON, TYPE_RSS_HOME_TITLE, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_REFRESH_STATUS, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE, TYPE_RSS_STATE_ACTION, TYPE_RSS_STATE_BODY, TYPE_RSS_STATE_TITLE, TYPE_RSS_UNREAD_COUNT,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import {
@@ -221,9 +223,9 @@ export struct RssPage {
         .fontFamily(TYPE_RSS_HOME_TITLE.fontFamily)
         .fontWeight(TYPE_RSS_HOME_TITLE.fontWeight)
         .fontSize(TYPE_RSS_HOME_TITLE.fontSizeFp)
-        .lineHeight(TYPE_RSS_HOME_TITLE.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_RSS_HOME_TITLE.lineHeightFp, TYPE_RSS_HOME_TITLE.fontSizeFp))
         .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
-        .maxLines(1)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: this.headerLeftInset() });
 
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
@@ -268,7 +270,7 @@ export struct RssPage {
           .fontWeight(TYPE_APP_COMPACT_PRIMARY_ACTION.fontWeight)
           .fontSize(TYPE_APP_COMPACT_PRIMARY_ACTION.fontSizeFp).lineHeight('18fp').halfLeading(true)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       } else {
         Marquee({
           start: !this.reduceMotion,
@@ -516,7 +518,7 @@ export struct RssPage {
         .fontWeight(TYPE_RSS_REFRESH_STATUS.fontWeight)
         .fontSize(TYPE_RSS_REFRESH_STATUS.fontSizeFp)
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width(this.contentFrame().width)
     .constraintSize({ minHeight: 30 })
@@ -533,7 +535,7 @@ export struct RssPage {
           .fontWeight(TYPE_RSS_SECTION_HEADING.fontWeight)
           .fontSize(TYPE_RSS_SECTION_HEADING.fontSizeFp)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .width('100%')
       .constraintSize({ minHeight: 44 })
@@ -551,17 +553,17 @@ export struct RssPage {
         Text('筛选')
           .fontFamily(TYPE_APP_COMPACT_PRIMARY_ACTION.fontFamily)
           .fontWeight(TYPE_APP_COMPACT_PRIMARY_ACTION.fontWeight)
-          .fontSize(TYPE_APP_COMPACT_PRIMARY_ACTION.fontSizeFp).lineHeight(18).halfLeading(true)
+          .fontSize(TYPE_APP_COMPACT_PRIMARY_ACTION.fontSizeFp).lineHeight('18fp').halfLeading(true)
           .fontColor(readerAppColor('app.text.filter', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Blank();
         Row({ space: 7 }) {
           Text(this.filterValue)
             .fontFamily(TYPE_APP_SMALL_ACTION.fontFamily)
             .fontWeight(TYPE_APP_SMALL_ACTION.fontWeight)
-            .fontSize(TYPE_APP_SMALL_ACTION.fontSizeFp).lineHeight(17).halfLeading(true)
+            .fontSize(TYPE_APP_SMALL_ACTION.fontSizeFp).lineHeight('17fp').halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(1);
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           Image((this.appThemeScheme === 'night' ? $r('app.media.rss_filter_chevron_theme_night') : $r('app.media.rss_filter_chevron')))
             .width(20)
             .height(20)
@@ -665,7 +667,7 @@ export struct RssPage {
         .fontWeight(TYPE_RSS_UNREAD_COUNT.fontWeight)
         .fontSize(TYPE_RSS_UNREAD_COUNT.fontSizeFp)
         .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
 
       StatusBadge({
         status: this.sourceBadgeStatus(sub()),
@@ -733,7 +735,7 @@ export struct RssPage {
         .fontWeight(TYPE_RSS_SECTION_HEADING.fontWeight)
         .fontSize(TYPE_RSS_SECTION_HEADING.fontSizeFp)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       ReaderLabeledIconAction({ scheme: this.appThemeScheme, specId: 'rss-view-all', label: '查看全部',
         icon: this.appThemeScheme === 'night' ? $r('app.media.rss_view_all_theme_night') : $r('app.media.rss_view_all'),
         onAction: (): void => this.onModeRequested('all') });
@@ -767,7 +769,7 @@ export struct RssPage {
           .fontFamily(TYPE_RSS_ENTRY_TITLE.fontFamily)
           .fontWeight(TYPE_RSS_ENTRY_TITLE.fontWeight)
           .fontSize(TYPE_RSS_ENTRY_TITLE.fontSizeFp)
-          .lineHeight(TYPE_RSS_ENTRY_TITLE.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_RSS_ENTRY_TITLE.lineHeightFp, TYPE_RSS_ENTRY_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -787,7 +789,7 @@ export struct RssPage {
             .fontFamily(TYPE_RSS_ENTRY_DESCRIPTION.fontFamily)
             .fontWeight(TYPE_RSS_ENTRY_DESCRIPTION.fontWeight)
             .fontSize(TYPE_RSS_ENTRY_DESCRIPTION.fontSizeFp)
-            .lineHeight(TYPE_RSS_ENTRY_DESCRIPTION.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_RSS_ENTRY_DESCRIPTION.lineHeightFp, TYPE_RSS_ENTRY_DESCRIPTION.fontSizeFp))
             .fontColor(readerAppColor('app.text.feedMeta', this.appThemeScheme))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -901,7 +903,7 @@ export struct RssPage {
         .fontFamily(TYPE_RSS_STATE_TITLE.fontFamily)
         .fontWeight(TYPE_RSS_STATE_TITLE.fontWeight)
         .fontSize(TYPE_RSS_STATE_TITLE.fontSizeFp)
-        .lineHeight(TYPE_RSS_STATE_TITLE.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_RSS_STATE_TITLE.lineHeightFp, TYPE_RSS_STATE_TITLE.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
         .textAlign(TextAlign.Center);
 
@@ -912,7 +914,7 @@ export struct RssPage {
         .fontFamily(TYPE_RSS_STATE_BODY.fontFamily)
         .fontWeight(TYPE_RSS_STATE_BODY.fontWeight)
         .fontSize(TYPE_RSS_STATE_BODY.fontSizeFp)
-        .lineHeight(TYPE_RSS_STATE_BODY.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_RSS_STATE_BODY.lineHeightFp, TYPE_RSS_STATE_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .textAlign(TextAlign.Center);
 

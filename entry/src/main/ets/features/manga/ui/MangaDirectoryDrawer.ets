@@ -385,10 +385,10 @@ export function MangaTabletDirectory($$: MangaTabletDirectoryInput) {
         Column({ space: visual.sidebarHeaderGap }) {
           Text($$.host.scene.book.bookTitle).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700)
             .fontSize($$.host.scene.window.stageWidth <= 700 ? visual.sidebarNarrowTitleFontSize : visual.sidebarTitleFontSize)
-            .lineHeight(visual.sidebarTitleLineHeight).halfLeading(true)
+            .lineHeight(`${visual.sidebarTitleLineHeight}fp`).halfLeading(true)
             .minFontScale(Math.min(1, $$.host.directoryFontScale())).maxFontScale(Math.max(1, $$.host.directoryFontScale())).fontColor($$.host.scene.sheet().inkColor());
           Text('章节目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400)
-            .fontSize(visual.sidebarCaptionFontSize).lineHeight(visual.sidebarCaptionLineHeight).halfLeading(true)
+            .fontSize(visual.sidebarCaptionFontSize).lineHeight(`${visual.sidebarCaptionLineHeight}fp`).halfLeading(true)
             .minFontScale(Math.min(1, $$.host.directoryFontScale())).maxFontScale(Math.max(1, $$.host.directoryFontScale())).fontColor($$.host.scene.sheet().mutedColor());
         }.width('100%').constraintSize({ minHeight: visual.sidebarHeaderMinHeight }).alignItems(HorizontalAlign.Start)
           .padding({ top: visual.sidebarPaddingTop, left: $$.host.scene.window.stageWidth <= 700 ? visual.sidebarNarrowPaddingX : visual.sidebarPaddingX,
@@ -470,7 +470,7 @@ function MangaDirectorySideHeader(host: MangaDirectoryDrawer, opening: number) {
       Row({ space: 12 }) {
         Text(host.scene.sheet().panelTitle()).fontSize(visual.wideHeaderFontSize)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(visual.wideHeaderFontWeight)
-          .fontColor(host.scene.sheet().inkColor(host.scene.sheet().sheetScheme())).lineHeight(visual.wideHeaderLineHeight).halfLeading(true)
+          .fontColor(host.scene.sheet().inkColor(host.scene.sheet().sheetScheme())).lineHeight(`${visual.wideHeaderLineHeight}fp`).halfLeading(true)
           .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).layoutWeight(1);
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_sheet_close_theme_night') : $r('app.media.manga_sheet_close'))
@@ -501,7 +501,7 @@ function MangaDirectoryBottomHeader(host: MangaDirectoryDrawer, opening: number)
     Text(host.scene.sheet().panelTitle()).fontSize(visual.quickHeaderFontSize)
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).fontColor(host.scene.sheet().inkColor(host.scene.sheet().sheetScheme()))
       .width('100%').padding({ left: visual.quickPaddingX, right: Math.max(visual.quickHeaderPaddingRight, 44 + visual.closeRight + 8), bottom: visual.quickHeaderPaddingBottom })
-      .lineHeight(visual.quickHeaderLineHeight).halfLeading(true)
+      .lineHeight(`${visual.quickHeaderLineHeight}fp`).halfLeading(true)
       .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
       .onAreaChange((_old: Area, area: Area): void => {
         if (opening === host.scene.sheet().actionPanelPresentationGeneration) host.measureDirectorySheetHeader(Number(area.height));
@@ -537,7 +537,7 @@ function MangaDirectoryUtility(host: MangaDirectoryDrawer, identity: string) {
             Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_sheet_locate_theme_night') : $r('app.media.manga_sheet_locate'))
               .width(14).height(14).accessibilityLevel('no');
             Text('定位当前话').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(500).fontSize(12)
-              .lineHeight(MANGA_DIRECTORY_UTILITY_ACTION_LINE).halfLeading(true).maxLines(1)
+              .lineHeight(`${MANGA_DIRECTORY_UTILITY_ACTION_LINE}fp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
               .fontColor(host.scene.sheet().greenColor(host.scene.sheet().sheetScheme()));
           }.accessibilityLevel('no-hide-descendants');
@@ -556,7 +556,7 @@ function MangaDirectoryUtility(host: MangaDirectoryDrawer, identity: string) {
           Row({ space: 4 }) {
             Image(host.directorySortIcon()).width(14).height(14).accessibilityLevel('no');
             Text(host.state.directoryAscending ? '正序' : '倒序').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(500).fontSize(12)
-              .lineHeight(MANGA_DIRECTORY_UTILITY_ACTION_LINE).halfLeading(true).maxLines(1)
+              .lineHeight(`${MANGA_DIRECTORY_UTILITY_ACTION_LINE}fp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
               .fontColor(host.scene.sheet().greenColor(host.scene.sheet().sheetScheme()));
           }.accessibilityLevel('no-hide-descendants');
@@ -584,7 +584,7 @@ function MangaDirectoryTools(host: MangaDirectoryDrawer, directoryIdentity: stri
         Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: visual.toolGap }) {
           Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_previous_theme_night') : $r('app.media.manga_directory_previous')).width(visual.toolIcon).height(visual.toolIcon);
-          Text('上一章节').fontSize(visual.toolFontSize).lineHeight(visual.toolLineHeight).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
+          Text('上一章节').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
         }.accessibilityLevel('no-hide-descendants');
         }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
           .constraintSize({ minHeight: host.directoryToolHeight() }).enabled(host.scene.navigation().adjacentChapter(-1) !== undefined)
@@ -595,7 +595,7 @@ function MangaDirectoryTools(host: MangaDirectoryDrawer, directoryIdentity: stri
           }).accessibilityText('上一章节');
         Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: visual.toolGap }) {
-          Text('完整目录').fontSize(visual.toolFontSize).lineHeight(visual.toolLineHeight).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
+          Text('完整目录').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
           Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_chevron_right_accent_theme_night') : $r('app.media.manga_directory_chevron_right_accent')).width(visual.toolIcon).height(visual.toolIcon);
         }.accessibilityLevel('no-hide-descendants');
         }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
@@ -604,7 +604,7 @@ function MangaDirectoryTools(host: MangaDirectoryDrawer, directoryIdentity: stri
           .onClick((): void => host.openDirectoryDestination(false, directoryIdentity)).accessibilityText('完整目录');
         Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: visual.toolGap }) {
-          Text('下一章节').fontSize(visual.toolFontSize).lineHeight(visual.toolLineHeight).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
+          Text('下一章节').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
           Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_chevron_right_accent_theme_night') : $r('app.media.manga_directory_chevron_right_accent')).width(visual.toolIcon).height(visual.toolIcon);
         }.accessibilityLevel('no-hide-descendants');
         }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)

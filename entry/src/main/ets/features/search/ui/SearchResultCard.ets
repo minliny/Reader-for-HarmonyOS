@@ -305,7 +305,7 @@ export struct SearchResultCard {
             if (this.displayBook().sourceId === 'local') {
               Text('本地书籍').fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily).fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
                 .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp).lineHeight(`${TYPE_SEARCH_RESULT_TAG.lineHeightFp}fp`)
-                .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1);
+                .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             } else {
               if (this.displayPrimarySource().length > 0) {
                 Text(this.displayPrimarySource())

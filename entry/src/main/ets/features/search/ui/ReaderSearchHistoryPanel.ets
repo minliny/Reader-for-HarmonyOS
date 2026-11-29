@@ -9,6 +9,7 @@ import {
   TYPE_SEARCH_HISTORY_EMPTY,
   TYPE_SEARCH_HISTORY_HEADING,
   TYPE_SEARCH_HISTORY_KEYWORD,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { SearchHistoryStatus } from '../presentation/SearchPresentation';
@@ -61,9 +62,9 @@ export struct ReaderSearchHistoryPanel {
         this.clearHistoryIcon();
         Text('清空')
           .fontFamily(TYPE_SEARCH_HISTORY_EMPTY.fontFamily).fontWeight(TYPE_SEARCH_HISTORY_EMPTY.fontWeight)
-          .fontSize(TYPE_SEARCH_HISTORY_EMPTY.fontSizeFp).lineHeight(TYPE_SEARCH_HISTORY_EMPTY.lineHeightFp as number)
+          .fontSize(TYPE_SEARCH_HISTORY_EMPTY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_EMPTY.lineHeightFp, TYPE_SEARCH_HISTORY_EMPTY.fontSizeFp))
           .minFontScale(1).maxFontScale(this.layout.geometry.fontScale)
-          .halfLeading(true).maxLines(1)
+          .halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       }.height(this.layout.geometry.headingHeight)
         .alignItems(VerticalAlign.Center).justifyContent(FlexAlign.End)
@@ -96,7 +97,7 @@ export struct ReaderSearchHistoryPanel {
                   .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
                   .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
                   .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
-                  .lineHeight(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp as number)
+                  .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp, TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp))
                   .minFontScale(1).maxFontScale(this.layout.geometry.fontScale)
                   .halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
@@ -156,7 +157,7 @@ export struct ReaderSearchHistoryPanel {
         Text(this.emptyHint.length > 0 ? this.emptyHint : '暂无搜索历史').fontFamily(TYPE_SEARCH_HISTORY_EMPTY.fontFamily)
           .fontWeight(TYPE_SEARCH_HISTORY_EMPTY.fontWeight)
           .fontSize(TYPE_SEARCH_HISTORY_EMPTY.fontSizeFp)
-          .lineHeight(TYPE_SEARCH_HISTORY_EMPTY.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_EMPTY.lineHeightFp, TYPE_SEARCH_HISTORY_EMPTY.fontSizeFp)).halfLeading(true)
           .minFontScale(1).maxFontScale(this.layout.geometry.fontScale)
           .height(this.layout.geometry.emptyHeight)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -173,9 +174,9 @@ export struct ReaderSearchHistoryPanel {
           Text('最近搜索').fontFamily(TYPE_SEARCH_HISTORY_HEADING.fontFamily)
             .fontWeight(TYPE_SEARCH_HISTORY_HEADING.fontWeight)
             .fontSize(TYPE_SEARCH_HISTORY_HEADING.fontSizeFp)
-            .lineHeight(TYPE_SEARCH_HISTORY_HEADING.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_HEADING.lineHeightFp, TYPE_SEARCH_HISTORY_HEADING.fontSizeFp))
             .minFontScale(1).maxFontScale(this.layout.geometry.fontScale)
-            .halfLeading(true).maxLines(1)
+            .halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
           if (this.history.length > 0) {
             this.clearHistoryButton();

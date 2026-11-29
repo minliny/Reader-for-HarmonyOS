@@ -3,6 +3,7 @@ import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 /** A brief footer revealed by an upward boundary pull.
  * The reading owner supplies release/preparation copy and the current theme. */
 @Component
@@ -32,7 +33,7 @@ export struct MangaBoundaryTurnFeedback {
         .fontFamily(MESSAGE_META.fontFamily)
         .fontWeight(MESSAGE_META.fontWeight)
         .fontSize(MESSAGE_META.fontSizeFp)
-        .lineHeight(MESSAGE_META.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
         .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme)).maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
     }.width('100%').height(56).justifyContent(FlexAlign.Center)

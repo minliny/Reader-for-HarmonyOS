@@ -24,14 +24,14 @@ export struct MangaDirectoryCurrentFooter {
   @Builder
   private label() {
     Text('当前章节').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-      .fontSize(visual.footerMetaFontSize).lineHeight(visual.footerMetaLineHeight).halfLeading(true)
+      .fontSize(visual.footerMetaFontSize).lineHeight(`${visual.footerMetaLineHeight}fp`).halfLeading(true)
       .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
       .fontColor(readerAppColor('TOK_ACCENT', this.scheme)).flexShrink(0);
   }
   @Builder
   private chapter() {
     Text(this.title).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(visual.footerFontWeight)
-      .fontSize(visual.footerTitleFontSize).lineHeight(visual.footerTitleLineHeight).halfLeading(true)
+      .fontSize(visual.footerTitleFontSize).lineHeight(`${visual.footerTitleLineHeight}fp`).halfLeading(true)
       .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
       .fontColor(mangaDirectoryColor('ink', this.scheme)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
@@ -39,7 +39,7 @@ export struct MangaDirectoryCurrentFooter {
   private page() {
     if (this.pagePosition.length > 0) {
       Text(this.pagePosition).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-        .fontSize(visual.footerMetaFontSize).lineHeight(visual.footerMetaLineHeight).halfLeading(true).fontFeature("'tnum' 1")
+        .fontSize(visual.footerMetaFontSize).lineHeight(`${visual.footerMetaLineHeight}fp`).halfLeading(true).fontFeature("'tnum' 1")
         .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
         .fontColor(readerAppColor('TOK_ACCENT', this.scheme)).wordBreak(WordBreak.BREAK_WORD).flexShrink(0);
     }

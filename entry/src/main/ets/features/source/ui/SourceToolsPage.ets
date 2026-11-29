@@ -42,6 +42,7 @@ import {
   TYPE_SOURCE_TOOLS_HINT,
   TYPE_SOURCE_TOOLS_STATUS,
   TYPE_SOURCE_TOOLS_URL,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import {
   TOK_BORDER_W,
@@ -531,7 +532,7 @@ export struct SourceToolsPage {
           .layoutWeight(1)
           .fontFamily(MESSAGE_TITLE.fontFamily)
           .fontWeight(MESSAGE_TITLE.fontWeight)
-          .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(MESSAGE_TITLE.lineHeightFp as number)
+          .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_TITLE.lineHeightFp, MESSAGE_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme));
         Text(this.batchCheckPhaseLabel(this.snapshot.batchCheck))
           .fontFamily(TYPE_SOURCE_TOOLS_COMPACT_ACTION.fontFamily)
@@ -557,7 +558,7 @@ export struct SourceToolsPage {
           .width('100%')
           .fontFamily(MESSAGE_BODY.fontFamily as string)
           .fontSize(MESSAGE_BODY.fontSizeFp)
-          .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme))
           .wordBreak(WordBreak.BREAK_ALL);
       }
@@ -616,18 +617,18 @@ export struct SourceToolsPage {
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
           .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
           .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-          .lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme))
           .wordBreak(WordBreak.BREAK_ALL);
         Text(result.sourceId)
           .width('100%').fontFamily(MESSAGE_META.fontFamily as string)
-          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme))
           .wordBreak(WordBreak.BREAK_ALL);
         Text(result.message)
           .width('100%')
           .fontFamily(MESSAGE_BODY.fontFamily as string)
-          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme))
           .wordBreak(WordBreak.BREAK_ALL);
       }
@@ -807,7 +808,7 @@ export struct SourceToolsPage {
               .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
               .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
               .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-              .lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
               .maxFontScale(this.toolsFontScale())
               .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
               .maxLines(1)
@@ -816,7 +817,7 @@ export struct SourceToolsPage {
               .width('100%')
               .fontFamily(TYPE_SOURCE_TOOLS_URL.fontFamily as string)
               .fontSize(TYPE_SOURCE_TOOLS_URL.fontSizeFp)
-              .lineHeight(TYPE_SOURCE_TOOLS_URL.lineHeightFp ?? TYPE_SOURCE_TOOLS_URL.fontSizeFp * 1.5)
+              .lineHeight(readerLineHeightFp(TYPE_SOURCE_TOOLS_URL.lineHeightFp, TYPE_SOURCE_TOOLS_URL.fontSizeFp))
               .maxFontScale(this.toolsFontScale())
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
               .wordBreak(WordBreak.BREAK_ALL)
@@ -828,7 +829,7 @@ export struct SourceToolsPage {
                 .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
                 .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
                 .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-                .lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+                .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
                 .maxFontScale(this.toolsFontScale())
                 .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
                 .maxLines(1)
@@ -949,7 +950,7 @@ export struct SourceToolsPage {
         .width('100%')
         .fontFamily(TYPE_SOURCE_TOOLS_DESCRIPTION.fontFamily as string)
         .fontSize(TYPE_SOURCE_TOOLS_DESCRIPTION.fontSizeFp)
-        .lineHeight(TYPE_SOURCE_TOOLS_DESCRIPTION.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_SOURCE_TOOLS_DESCRIPTION.lineHeightFp, TYPE_SOURCE_TOOLS_DESCRIPTION.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       ForEach([this.editorInputRevision], (inputRevision: number): void => {
         ReaderFormField({ editingHost: this.editingHost, scheme: this.appThemeScheme, specId: 'source-code', text: this.snapshot.editorText,
@@ -986,7 +987,7 @@ export struct SourceToolsPage {
     Column({ space: TOK_SPACE_SM }) {
       Text(this.snapshot.debugSourceId.length > 0 ? '最近一次检测详情' : '书源调试')
         .width('100%').fontFamily(MESSAGE_TITLE.fontFamily).fontWeight(MESSAGE_TITLE.fontWeight)
-        .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(MESSAGE_TITLE.lineHeightFp as number)
+        .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_TITLE.lineHeightFp, MESSAGE_TITLE.fontSizeFp))
         .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme));
       // Retire the previous native edit and its open choices when a task
       // takes ownership. Keep the log actors and the accepted text intact.
@@ -1021,19 +1022,19 @@ export struct SourceToolsPage {
       if (this.snapshot.debugSourceId.length > 0) {
         Text('检测对象')
           .width('100%').fontFamily(MESSAGE_META.fontFamily as string)
-          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
         Text(this.snapshot.debugSourceId)
           .width('100%')
           .fontFamily(MESSAGE_META.fontFamily as string)
-          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme))
           .wordBreak(WordBreak.BREAK_ALL);
       }
       if (this.snapshot.debugLogs.length === 0) {
         Text('暂无检测记录').width('100%').padding({ top: 28, bottom: 28 }).textAlign(TextAlign.Center)
           .fontFamily(MESSAGE_BODY.fontFamily as string).fontSize(MESSAGE_BODY.fontSizeFp)
-          .lineHeight(MESSAGE_BODY.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+          .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       }
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
@@ -1044,18 +1045,18 @@ export struct SourceToolsPage {
       Text(`${index + 1}`)
         .constraintSize({ minWidth: readerScaledWidth(22, readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : ReaderWindowCoordinator.metrics().systemFontScale), 44) })
         .fontFamily(MESSAGE_META.fontFamily as string)
-        .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+        .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
         .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       Column({ space: 4 }) {
         if (log.state === -1) {
           Text('检测失败').fontFamily(MESSAGE_META.fontFamily as string).fontSize(MESSAGE_META.fontSizeFp)
-            .lineHeight(MESSAGE_META.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme));
+            .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme));
         }
         Text(log.message).width('100%').fontFamily(MESSAGE_BODY.fontFamily as string)
-          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme)).wordBreak(WordBreak.BREAK_ALL);
         Text(`状态码 ${log.state}`).width('100%').fontFamily(MESSAGE_META.fontFamily as string)
-          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
     }.width('100%').alignItems(VerticalAlign.Top).padding({ top: 13, bottom: 13 })

@@ -106,7 +106,7 @@ export struct PageBackBar {
       if (this.leadingActionLabel.length > 0) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
-            .maxLines(1).minFontSize(10).maxFontSize(13)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).minFontSize(10).maxFontSize(13)
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         }.width(this.trailingWidthVp).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22))

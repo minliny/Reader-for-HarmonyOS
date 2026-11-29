@@ -5,7 +5,9 @@ import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAcce
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_CONTROL_SOURCE_ACTION,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
@@ -369,8 +371,8 @@ function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
       .width(14).height(14).flexShrink(0).accessibilityLevel('no');
     Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
-      .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp).lineHeight(TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp)
-      .halfLeading(true).fontColor(readerAppColor('TOK_READ_INK', $$.owner.scheme())).maxLines(1);
+      .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp, TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp))
+      .halfLeading(true).fontColor(readerAppColor('TOK_READ_INK', $$.owner.scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }.justifyContent(FlexAlign.Center).opacity($$.owner.isLocalBook() ? 0.45 : 1).accessibilityLevel('no-hide-descendants');
 }
 

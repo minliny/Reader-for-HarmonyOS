@@ -32,7 +32,7 @@ class ReaderLabeledIconLabelModifier implements AttributeModifier<TextAttribute>
     if (text.letterSpacingFp !== undefined) instance.letterSpacing(text.letterSpacingFp);
     if (spec.labelMarginLeft !== undefined) instance.margin({ left: spec.labelMarginLeft });
     instance.fontColor(readerAppColor(this.danger && spec.dangerRole !== undefined ? spec.dangerRole : spec.textRole, this.scheme));
-    if (!spec.naturalHeight) instance.maxLines(1);
+    if (!spec.naturalHeight) instance.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 }
 class ReaderLabeledIconRowModifier implements AttributeModifier<RowAttribute> {

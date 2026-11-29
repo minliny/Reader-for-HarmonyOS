@@ -16,6 +16,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { MESSAGE_BODY, MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 type MessagePreviewScene = 'none' | 'toast' | 'notice' | 'notice-long' | 'notice-busy' |
   'page-loading' | 'page-empty' | 'page-failure' | 'dialog-normal' | 'dialog-danger' |
   'task-running' | 'task-success' | 'task-partial';
@@ -182,7 +183,7 @@ export struct ReaderMessagePreviewPage {
   private content() {
     Text('仅供开发预览，以下内容均为示例。不会修改书籍、设置或下载任务。')
       .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
-      .lineHeight(MESSAGE_BODY.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+      .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
     if (this.pageActive()) {
       this.pagePreview();
     } else {
@@ -235,7 +236,7 @@ export struct ReaderMessagePreviewPage {
     }
     Text('样式随当前日间 / 夜间主题显示。阅读手势、锁屏媒体和系统权限提醒不在此页触发。')
       .width('100%').fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight).fontSize(MESSAGE_META.fontSizeFp)
-      .lineHeight(MESSAGE_META.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+      .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
   }
 
   @Builder
@@ -284,7 +285,7 @@ export struct ReaderMessagePreviewPage {
           Row({ space: 8 }) {
             Text(this.taskActive() ? '任务消息示例 · 不会导入文件' : '确认弹窗示例 · 不会执行操作')
               .layoutWeight(1).fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight).fontSize(MESSAGE_META.fontSizeFp)
-              .lineHeight(MESSAGE_META.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+              .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
             ReaderButton({ variant: 'tonal', visualSize: 'small', label: '结束预览', scheme: this.appThemeScheme, actionEnabled: this.owns(expected),
               onAction: (): void => this.end(expected) });
           }.width('100%').padding({ left: 19, right: 19, top: 8, bottom: 8 })
@@ -328,7 +329,7 @@ export struct ReaderMessagePreviewPage {
       '这是危险操作样式示例。确认后仅显示预览反馈，不会删除书籍、缓存或其他数据。' :
       '这是普通确认样式示例。确认和取消仅结束本次预览，不会执行真实业务。')
       .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
-      .lineHeight(MESSAGE_BODY.lineHeightFp as number).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
+      .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
   }
 
   @Builder

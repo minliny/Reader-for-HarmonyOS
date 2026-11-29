@@ -7,7 +7,9 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import { TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_ROW_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { CategorySection } from '../../settings/ui/CategorySection';
@@ -159,7 +161,7 @@ export struct ReaderWebDavConfigPage {
         .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
         .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
-        .lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.scheme));
       ReaderFormField({
         scheme: this.scheme,

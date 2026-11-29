@@ -23,7 +23,9 @@ import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconA
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { type BookSource } from '../application/SourceGateway';
@@ -1170,7 +1172,7 @@ function SourceListSourceInfo($$: SourceManagementListOwnerSlot, source: BookSou
       .fontWeight(TYPE_SOURCE_MANAGEMENT_ROW_TITLE.fontWeight)
       .fontSize(TYPE_SOURCE_MANAGEMENT_ROW_TITLE.fontSizeFp)
       .maxFontScale($$.owner.host.native.fontScale())
-      .lineHeight(TYPE_SOURCE_MANAGEMENT_ROW_TITLE.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_ROW_TITLE.lineHeightFp, TYPE_SOURCE_MANAGEMENT_ROW_TITLE.fontSizeFp))
       .fontColor(readerAppColor('TOK_INK', $$.owner.host.presentation.appThemeScheme()))
       .maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1182,7 +1184,7 @@ function SourceListSourceInfo($$: SourceManagementListOwnerSlot, source: BookSou
       .fontWeight(TYPE_SOURCE_MANAGEMENT_ROW_URL.fontWeight ?? 400)
       .fontSize(TYPE_SOURCE_MANAGEMENT_ROW_URL.fontSizeFp)
       .maxFontScale($$.owner.host.native.fontScale())
-      .lineHeight(TYPE_SOURCE_MANAGEMENT_ROW_URL.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_SOURCE_MANAGEMENT_ROW_URL.lineHeightFp, TYPE_SOURCE_MANAGEMENT_ROW_URL.fontSizeFp))
       .fontColor(readerAppColor('app.sourceUi.muted', $$.owner.host.presentation.appThemeScheme()))
       .wordBreak(WordBreak.BREAK_ALL)
       .maxLines(1)
@@ -1207,7 +1209,7 @@ function SourceListSourceInfo($$: SourceManagementListOwnerSlot, source: BookSou
 @Builder
 function SourceListSourceActions($$: SourceManagementListOwnerSlot, source: BookSource) {
   if ($$.owner.host.presentation.batchMode()) {
-    Text($$.owner.currentSourceRow(source).enabled ? '已启用' : '已停用').fontSize(11).maxLines(1)
+    Text($$.owner.currentSourceRow(source).enabled ? '已启用' : '已停用').fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontFamily(TYPE_SOURCE_MANAGEMENT_ROW_TITLE.fontFamily)
       .fontColor(readerAppColor($$.owner.currentSourceRow(source).enabled ? 'app.sourceUi.primary' : 'app.sourceUi.muted',
         $$.owner.host.presentation.appThemeScheme()));
@@ -1244,7 +1246,7 @@ function SourceListLoginButton($$: SourceManagementListOwnerSlot, source: BookSo
         source.loginState === 'expired' ? readerActionIcon('close', $$.owner.host.presentation.appThemeScheme()) : $r('app.media.source_v9_question'))
         .width(12).height(12).fillColor($$.owner.loginInk(source)).accessibilityLevel('no');
       Text('登录', $$.owner.host.view.textLayoutOptions()?.('row/login', source.sourceId, '登录'))
-        .fontSize(11).maxLines(1)
+        .fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
         .fontColor($$.owner.loginInk(source));
     }.justifyContent(FlexAlign.Center);

@@ -1,4 +1,4 @@
-import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_BOOKMARK_EXCERPT_LEGACY, TYPE_READER_BOOKMARK_META, TYPE_READER_BOOKMARK_PENDING, TYPE_READER_BOOKMARK_PENDING_LEGACY } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_BOOKMARK_EXCERPT_LEGACY, TYPE_READER_BOOKMARK_META, TYPE_READER_BOOKMARK_PENDING, TYPE_READER_BOOKMARK_PENDING_LEGACY, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -76,7 +76,7 @@ export struct ReaderBookmarkRow {
     Stack({ alignContent: Alignment.TopStart }) {
       Row({ space: 4 }) {
         Text(this.row.chapterTitle).layoutWeight(1).constraintSize({ minWidth: 0 })
-          .fontFamily(TYPE_READER_BOOKMARK_CHAPTER.fontFamily).fontWeight(TYPE_READER_BOOKMARK_CHAPTER.fontWeight).fontSize(TYPE_READER_BOOKMARK_CHAPTER.fontSizeFp).lineHeight(TYPE_READER_BOOKMARK_CHAPTER.lineHeightFp as number)
+          .fontFamily(TYPE_READER_BOOKMARK_CHAPTER.fontFamily).fontWeight(TYPE_READER_BOOKMARK_CHAPTER.fontWeight).fontSize(TYPE_READER_BOOKMARK_CHAPTER.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_BOOKMARK_CHAPTER.lineHeightFp, TYPE_READER_BOOKMARK_CHAPTER.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.row.identityStatus === 'pendingConfirmation') {
           Text(BOOKMARK_PENDING_LABEL)
@@ -97,7 +97,7 @@ export struct ReaderBookmarkRow {
           .position({ x: this.frame().accent.x, y: this.frame().accent.y });
         Text(this.row.excerpt).width(this.frame().excerpt.width).height(this.frame().excerpt.height)
           .fontFamily(TYPE_READER_BOOKMARK_EXCERPT.fontFamily).fontWeight(TYPE_READER_BOOKMARK_EXCERPT.fontWeight)
-          .fontSize(TYPE_READER_BOOKMARK_EXCERPT.fontSizeFp).lineHeight(TYPE_READER_BOOKMARK_EXCERPT.lineHeightFp as number)
+          .fontSize(TYPE_READER_BOOKMARK_EXCERPT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_BOOKMARK_EXCERPT.lineHeightFp, TYPE_READER_BOOKMARK_EXCERPT.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: this.frame().excerpt.x, y: this.frame().excerpt.y });
@@ -123,7 +123,7 @@ export struct ReaderBookmarkRow {
           .fontFamily(TYPE_READER_BOOKMARK_CHAPTER.fontFamily)
           .fontWeight(TYPE_READER_BOOKMARK_CHAPTER.fontWeight)
           .fontSize(TYPE_READER_BOOKMARK_CHAPTER.fontSizeFp)
-          .lineHeight(TYPE_READER_BOOKMARK_CHAPTER.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_READER_BOOKMARK_CHAPTER.lineHeightFp, TYPE_READER_BOOKMARK_CHAPTER.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -145,7 +145,7 @@ export struct ReaderBookmarkRow {
           .fontFamily(TYPE_READER_BOOKMARK_META.fontFamily as string)
           .fontSize(TYPE_READER_BOOKMARK_META.fontSizeFp)
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .width('100%')
       .height(this.standaloneSize?.titleHeight ?? 16)
@@ -164,7 +164,7 @@ export struct ReaderBookmarkRow {
           .fontFamily(TYPE_READER_BOOKMARK_EXCERPT_LEGACY.fontFamily)
           .fontWeight(TYPE_READER_BOOKMARK_EXCERPT_LEGACY.fontWeight)
           .fontSize(TYPE_READER_BOOKMARK_EXCERPT_LEGACY.fontSizeFp)
-          .lineHeight(TYPE_READER_BOOKMARK_EXCERPT_LEGACY.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_READER_BOOKMARK_EXCERPT_LEGACY.lineHeightFp, TYPE_READER_BOOKMARK_EXCERPT_LEGACY.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis });

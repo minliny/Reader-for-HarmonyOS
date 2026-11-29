@@ -89,7 +89,7 @@ export struct BookshelfFilterContent {
       .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
       .lineHeight(`${TYPE_CARD_SECTION_HEADING.lineHeightFp ?? 20}fp`)
       .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-      .maxLines(1);
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
 
   @Builder
@@ -102,7 +102,7 @@ export struct BookshelfFilterContent {
         .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp)
         .lineHeight(`${TYPE_SHELF_FILTER_LABEL.lineHeightFp ?? 18}fp`)
         .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
-        .maxLines(1)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.End)
         .accessibilityLevel('no');
     }
@@ -137,7 +137,7 @@ export struct BookshelfFilterContent {
           .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
           .lineHeight(`${TYPE_CARD_SECTION_HEADING.lineHeightFp ?? 20}fp`)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Row().width(layout.groupGap).accessibilityLevel('no');
         this.sectionHeading('来源');
         Blank();

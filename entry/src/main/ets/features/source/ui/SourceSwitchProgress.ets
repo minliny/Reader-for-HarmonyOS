@@ -4,7 +4,9 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { registerReaderFonts, prepareSourceSwitchNovelFonts, sourceSwitchNovelFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE,
-  TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION } from '../../../ui/foundation/ReaderTypography';
+  TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { SourceSwitchSpinner } from './SourceSwitchSpinner';
 import { SOURCE_SWITCH_VISUAL } from './SourceSwitchVisual';
 
@@ -63,20 +65,20 @@ export struct SourceSwitchProgress {
             .justifyContent(FlexAlign.Center).margin({ bottom: SOURCE_SWITCH_VISUAL.switchSpinnerBottomGap });
           Text('正在切换书源').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.fontFamily)
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.lineHeightFp).halfLeading(true).textAlign(TextAlign.Center)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.fontSizeFp)).halfLeading(true).textAlign(TextAlign.Center)
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).margin({ bottom: SOURCE_SWITCH_VISUAL.switchTitleBottomGap });
           Text(this.sourceName).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.fontFamily)
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.lineHeightFp).halfLeading(true).textAlign(TextAlign.Center)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_SOURCE.fontSizeFp)).halfLeading(true).textAlign(TextAlign.Center)
             .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           Text(this.statusText).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.lineHeightFp).halfLeading(true).textAlign(TextAlign.Center)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontSizeFp)).halfLeading(true).textAlign(TextAlign.Center)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).constraintSize({ minHeight: SOURCE_SWITCH_VISUAL.switchStepMinHeight })
             .margin({ top: SOURCE_SWITCH_VISUAL.switchStepTopGap, bottom: SOURCE_SWITCH_VISUAL.switchStepBottomGap });
           Text(this.chapterTitle.length > 0 ? `定位对应章节 · ${this.chapterTitle}` : '正在定位对应章节')
             .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontFamily).fontWeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontWeight)
-            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontSizeFp).lineHeight(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.lineHeightFp).halfLeading(true)
+            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontSizeFp)).halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.width('100%').constraintSize({ maxWidth: SOURCE_SWITCH_VISUAL.switchContentMaxWidth })

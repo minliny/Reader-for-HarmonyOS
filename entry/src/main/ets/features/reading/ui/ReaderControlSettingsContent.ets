@@ -2,7 +2,9 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerControlActor, readerControlPaidResponses, readerControlLerp, readerControlUnit, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import { readerControlSettingsMinimumFacts, readerControlSettingsGroupLabel, readerControlSettingsOptionLabel, measureReaderControlSettingsMinimum } from './ReaderControlSettingsMinimum';
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
-import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL, TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK, TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL, TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE, TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL, TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK, TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL, TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE, TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { PathShape, RectShape } from '@ohos.arkui.shape';
@@ -468,7 +470,7 @@ export struct ReaderControlSettingsContent {
         .fontFamily(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontFamily)
         .fontWeight(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontWeight)
         .fontSize(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.lineHeightFp, TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
       ForEach([this.minimumIdentity], (identity: string): void => {
         ReaderSegmentedControl({ specId: 'app-theme-segment', options: ['双栏对开', '单栏居中'],
@@ -497,7 +499,7 @@ export struct ReaderControlSettingsContent {
   private screenGroup() {
     Stack({ alignContent: Alignment.TopStart }) {
       Text('屏幕样式').fontFamily(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontFamily).fontWeight(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontWeight)
-        .fontSize(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+        .fontSize(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.lineHeightFp, TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL.fontSizeFp)).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
         .width(this.geometry().title.width)
         .height(this.geometry().title.height)
         .position({ x: this.geometry().title.x,
@@ -517,9 +519,9 @@ export struct ReaderControlSettingsContent {
     Text(this.groupLabel(group)).width(this.label(row).width).height(this.label(row).height)
       .fontFamily(TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK.fontFamily).fontWeight(TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK.fontWeight)
       .fontSize(readerControlLerp(TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK.fontSizeFp, TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL.fontSizeFp, this.p()))
-      .lineHeight(readerControlLerp(TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK.lineHeightFp as number,
-        TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL.lineHeightFp as number, this.p()))
-      .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1)
+      .lineHeight(`${readerControlLerp(TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK.lineHeightFp as number,
+        TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL.lineHeightFp as number, this.p())}fp`)
+      .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .position({ x: this.label(row).x, y: this.label(row).y })
       .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
       .clipShape(this.sharedClip(row, false));
@@ -532,7 +534,7 @@ export struct ReaderControlSettingsContent {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Text(this.optionLabel(group, option))
               .fontFamily(TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE.fontFamily).fontWeight(TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE.fontWeight)
-              .fontSize(TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE.fontSizeFp).textAlign(TextAlign.Center).maxLines(1)
+              .fontSize(TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE.fontSizeFp).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor(this.optionModifier(group, row, index, option).labelColor())
               .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
           }.padding(0).accessibilitySelected(this.isSegmentActive(group, option))
@@ -556,7 +558,7 @@ export struct ReaderControlSettingsContent {
         .position({ x: this.child('divider', 0).x, y: this.child('divider', 0).y });
       Text(title).width(this.child('title', 0).width).height(this.child('title', 0).height)
         .fontFamily(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.fontFamily).fontWeight(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.fontWeight)
-        .fontSize(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+        .fontSize(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.lineHeightFp, TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL.fontSizeFp)).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
         .opacity(this.child('title', 0).opacity)
         .position({ x: this.child('title', 0).x, y: this.child('title', 0).y });
       if (group === 'status') {
@@ -588,7 +590,7 @@ export struct ReaderControlSettingsContent {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 20 }) {
         Text(label).layoutWeight(1).height(this.geometry().toggleLabelHeight).fontFamily(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontFamily)
-          .fontWeight(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+          .fontWeight(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.lineHeightFp, TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL.fontSizeFp)).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         ReaderToggle({
           value: this.toggleValue(key),
           passiveDisplay: true,
@@ -612,7 +614,7 @@ export struct ReaderControlSettingsContent {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 20 }) {
         Text('文字两端对齐').layoutWeight(1).height(this.geometry().toggleLabelHeight).fontFamily(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontFamily)
-          .fontWeight(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+          .fontWeight(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontWeight).fontSize(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.lineHeightFp, TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL.fontSizeFp)).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         ReaderToggle({
           value: this.justifyText,
           passiveDisplay: true,

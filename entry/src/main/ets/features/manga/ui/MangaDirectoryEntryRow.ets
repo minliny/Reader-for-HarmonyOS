@@ -180,19 +180,19 @@ export struct MangaDirectoryEntryRow {
         Row({ space: 0 }) {
           Text(this.liveLabel(entry)?.numberText ?? '').constraintSize({ minWidth: 0 }).flexShrink(1)
             .fontFamily(this.current(entry) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-            .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.namedLineHeight)
-            .fontWeight(this.current(entry) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight).maxLines(1)
+            .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
+            .fontWeight(this.current(entry) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(this.color(this.current(entry) ? 'accent' : 'ink'));
           if (this.liveLabel(entry)?.kind === 'parts') {
             Text(` · ${this.liveLabel(entry)?.part ?? ''}`).flexShrink(0).maxLines(1)
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.namedLineHeight).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
               .fontColor(this.color(this.current(entry) ? 'accent' : 'muted'));
           }
           if (this.status(entry).length > 0) {
-            Text(this.status(entry)).flexShrink(0).maxLines(1)
+            Text(this.status(entry)).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
               .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize)
-              .lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight).fontColor(this.color('muted'))
+              .lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`).fontColor(this.color('muted'))
               .margin({ left: MANGA_DIRECTORY_VISUAL.contentGap });
           }
         }.layoutWeight(1).constraintSize({ minWidth: 0 }).justifyContent(FlexAlign.Center)
@@ -263,13 +263,13 @@ export struct MangaDirectoryEntryRow {
             .fontFamily(this.facts(entry)?.group === true ? READER_FONT_NOTO_SANS_SC_UI_BOLD :
               this.current(entry) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
             .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize)
-            .lineHeight(this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupLineHeight : MANGA_DIRECTORY_VISUAL.namedLineHeight)
+            .lineHeight(`${this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupLineHeight : MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
             .fontWeight(this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupFontWeight :
               this.current(entry) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight)
             .fontColor(this.color(this.current(entry) ? 'accent' : 'ink'));
           if (this.facts(entry)?.group === true && this.facts(entry)?.countComplete === true) {
             Text(`${this.facts(entry)?.readableDescendantCount} 个可读条目`)
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
               .fontColor(this.color('muted')).margin({ left: MANGA_DIRECTORY_VISUAL.groupCountGap })
               .wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1);
           }
@@ -277,16 +277,16 @@ export struct MangaDirectoryEntryRow {
             Text(this.status(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
               .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
               .halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize)
-              .lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight).fontColor(this.color('muted'))
-              .margin({ left: MANGA_DIRECTORY_VISUAL.contentGap }).maxLines(1);
+              .lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`).fontColor(this.color('muted'))
+              .margin({ left: MANGA_DIRECTORY_VISUAL.contentGap }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
         }.width('100%');
         if (this.facts(entry)?.readableParent === true) {
-          Text('可阅读，含子目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+          Text('可阅读，含子目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
             .fontColor(this.color('muted')).width('100%');
         }
         if (this.query.trim().length > 0 && this.contextTitle(entry).length > 0) {
-          Text(this.contextTitle(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+          Text(this.contextTitle(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
             .fontColor(this.color('muted')).width('100%');
         }
       }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
@@ -294,13 +294,13 @@ export struct MangaDirectoryEntryRow {
       if (this.branchControlsEnabled && this.facts(entry)?.group === true && this.facts(entry)?.hasChildren === true) {
         this.branchToggle(entry);
       } else if (this.liveEntry(entry)?.navigable === false) {
-        Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.stateLineHeight)
+        Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
           .fontColor(this.color('muted')).flexShrink(0);
       } else if (this.liveEntry(entry)?.navigable === undefined) {
-        Text('状态待确认').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.stateLineHeight)
+        Text('状态待确认').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
           .fontColor(this.color('muted')).flexShrink(0);
       } else if (this.current(entry)) {
-        Text('正在读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.stateLineHeight)
+        Text('正在读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
           .fontColor(this.color('accent')).flexShrink(0);
       } else {
         Image(this.scheme === 'night' ? $r('app.media.manga_sheet_chevron_right_theme_night') :
@@ -341,7 +341,7 @@ export struct MangaDirectoryEntryRow {
     Column() {
       if (this.showContext && this.row.entries.length > 0 && this.contextTitle(this.row.entries[0]).length > 0) {
         Text(this.contextTitle(this.row.entries[0])).width('100%')
-          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
           .fontColor(this.color('muted')).padding({ left: MANGA_DIRECTORY_VISUAL.namedPaddingX, right: MANGA_DIRECTORY_VISUAL.namedPaddingX,
             top: MANGA_DIRECTORY_VISUAL.contextPaddingTop, bottom: MANGA_DIRECTORY_VISUAL.contextPaddingBottom })
           .border({ width: { bottom: 1 }, color: this.color('line') });

@@ -434,7 +434,7 @@ export struct ReadingSurface {
               readerAppearanceSnapshotFontFamily(this.appearance)))
             .fontWeight(FontWeight.Bold)
             .fontSize(READER_CHAPTER_TITLE_FONT_SIZE_FP)
-            .lineHeight(this.layout.titleLineHeightFp)
+            .lineHeight(`${this.layout.titleLineHeightFp}fp`)
             .fontColor(this.themeStyle().ink)
             .textAlign(TextAlign.Center)
             .wordBreak(WordBreak.BREAK_ALL);

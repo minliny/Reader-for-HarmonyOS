@@ -108,7 +108,7 @@ export struct ReaderIslandAction {
         Text(this.label)
           .fontFamily(this.previewFamily ?? this.labelStyle().fontFamily)
           .fontSize(this.labelStyle().fontSizeFp)
-          .lineHeight(this.labelStyle().lineHeightFp ?? 16).halfLeading(true)
+          .lineHeight(`${this.labelStyle().lineHeightFp ?? 16}fp`).halfLeading(true)
           .fontWeight(this.labelStyle().fontWeight)
           .fontColor(this.ink())
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })

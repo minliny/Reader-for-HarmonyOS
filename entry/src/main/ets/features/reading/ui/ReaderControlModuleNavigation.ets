@@ -4,7 +4,9 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_RADIUS_LG } from '../../../ui/foundation/ReaderTokens';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { TYPE_READER_CONTROL_SOURCE_ACTION, TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_CONTROL_SOURCE_ACTION, TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 export type ReaderControlNavigationModule = 'autoPage' | 'tts' | 'appearance' | 'settings';
 
@@ -77,11 +79,11 @@ export struct ReaderControlModuleNavigation {
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontFamily)
         .fontWeight(this.isActiveModule(module) ? FontWeight.Bold : FontWeight.Medium)
         .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
-        .lineHeight(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.lineHeightFp, TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontSizeFp))
         .halfLeading(true)
         .fontColor(this.isActiveModule(module) ? readerAppColor('TOK_READ_PRIMARY', this.appScheme) : readerAppColor('TOK_READ_INK', this.appScheme))
         .textAlign(TextAlign.Center)
-        .maxLines(!this.hasMeasuredProfile ? 1 : undefined)
+        .maxLines(!this.hasMeasuredProfile ? 1 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
         .accessibilityLevel('no')
         .margin({ top: 3 });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center);

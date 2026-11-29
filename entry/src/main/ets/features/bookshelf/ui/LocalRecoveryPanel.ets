@@ -22,6 +22,7 @@ import { CategorySection } from '../../settings/ui/CategorySection';
 import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../platform/backup/LocalRecoveryFormat';
 import { LocalRecoveryGateway, type LocalRecoveryOutcome } from '../application/LocalRecoveryGateway';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 type LocalRecoveryDialog = LocalRecoveryDialogKind;
 type LocalRecoveryAction = LocalRecoveryDialog | 'inspect' | 'resume';
 
@@ -453,7 +454,7 @@ export struct LocalRecoveryPanel {
   private dialogText(message: string, invalid: boolean = false) {
     Text(message).width('100%')
       .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-      .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+      .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
       .fontColor(readerAppColor(invalid ? 'TOK_DANGER' : 'TOK_MUTED', this.scheme));
   }
 

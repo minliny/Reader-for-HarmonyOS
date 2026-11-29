@@ -6,7 +6,9 @@ import { rssOriginalMatchesScope } from '../application/RssMutationRecoveryContr
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
-import { TYPE_FORM_HINT, TYPE_FORM_INPUT, TYPE_FORM_LABEL_ACTION, TYPE_FORM_NOTE, TYPE_FORM_SECTION_HEADING, TYPE_FORM_STATUS } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_FORM_HINT, TYPE_FORM_INPUT, TYPE_FORM_LABEL_ACTION, TYPE_FORM_NOTE, TYPE_FORM_SECTION_HEADING, TYPE_FORM_STATUS,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -69,7 +71,7 @@ export struct RssSubscriptionEditorPage {
       .width('100%')
       .fontFamily(TYPE_FORM_STATUS.fontFamily as string)
       .fontSize(TYPE_FORM_STATUS.fontSizeFp)
-      .lineHeight(TYPE_FORM_STATUS.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_FORM_STATUS.lineHeightFp, TYPE_FORM_STATUS.fontSizeFp))
       .fontColor(this.snapshot.busy ? readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme) : readerAppColor('TOK_MUTED', this.appThemeScheme))
       .padding(TOK_SPACE_SM)
       .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))

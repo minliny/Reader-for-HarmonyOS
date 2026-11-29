@@ -13,7 +13,9 @@ import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } fr
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
-  TYPE_READER_DIRECTORY_POSITION, TYPE_READER_DIRECTORY_TAB_COMPACT, TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';
+  TYPE_READER_DIRECTORY_POSITION, TYPE_READER_DIRECTORY_TAB_COMPACT, TYPE_SEARCH_DIRECTORY_INPUT,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -1112,7 +1114,7 @@ export struct ReaderControlDirectoryContent {
       Text(this.displaySnapshot().catalogState === 'failed' ? '目录加载失败，已保留当前条目' :
         this.displaySnapshot().catalogState === 'loading' ? '正在加载完整目录' : '目录尚未加载完整')
         .layoutWeight(1).fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
       if (this.displaySnapshot().catalogState !== 'loading') {
         ReaderRecoveryAction({ label: this.displaySnapshot().catalogState === 'failed' ? '重试加载目录' : '加载完整目录',

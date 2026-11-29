@@ -564,11 +564,11 @@ export struct ReaderFullDirectory {
       .margin({ top: 1.25 });
     Text('换源')
       .constraintSize({ minWidth: 24, minHeight: 15 * this.fontScale() })
-      .maxLines(1)
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontFamily(TYPE_READER_DIRECTORY_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_DIRECTORY_SOURCE_ACTION.fontWeight)
       .fontSize(TYPE_READER_DIRECTORY_SOURCE_ACTION.fontSizeFp)
-      .lineHeight(15).halfLeading(true)
+      .lineHeight('15fp').halfLeading(true)
       .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
       .textAlign(TextAlign.Center)
       .alignSelf(ItemAlign.Center);

@@ -2,7 +2,9 @@ import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
-import { TYPE_READER_SESSION_COUNTDOWN, TYPE_READER_SESSION_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_SESSION_COUNTDOWN, TYPE_READER_SESSION_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import type { ReaderSessionCapsuleState, ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import { readerSessionCapsuleColor } from './ReaderSessionCapsulePaint';
 import type { UIContext } from '@ohos.arkui.UIContext';
@@ -156,11 +158,11 @@ export struct ReaderSessionCapsuleLeading {
             .fontFamily(TYPE_READER_SESSION_COUNTDOWN.fontFamily)
             .fontWeight(TYPE_READER_SESSION_COUNTDOWN.fontWeight)
             .fontSize(TYPE_READER_SESSION_COUNTDOWN.fontSizeFp)
-            .lineHeight(TYPE_READER_SESSION_COUNTDOWN.lineHeightFp)
+            .lineHeight(readerLineHeightFp(TYPE_READER_SESSION_COUNTDOWN.lineHeightFp, TYPE_READER_SESSION_COUNTDOWN.fontSizeFp))
             // PH89: Noto Sans SC digits sit above the centred line box. Match
             // their ink centre to the circle; fp keeps the correction font-scaled.
             .baselineOffset('-0.65fp')
-            .fontColor(this.effectiveOnPrimaryColor()).textAlign(TextAlign.Center).maxLines(1);
+            .fontColor(this.effectiveOnPrimaryColor()).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.id(this.nativeIconId.length > 0 ? this.nativeIconId : undefined).width(this.countdownSize).height(this.countdownSize)
           .backgroundColor(this.effectivePrimaryColor()).borderRadius(this.countdownSize / 2);
       } else {
@@ -176,8 +178,8 @@ export struct ReaderSessionCapsuleLeading {
         .fontFamily(TYPE_READER_SESSION_LABEL.fontFamily)
         .fontWeight(TYPE_READER_SESSION_LABEL.fontWeight)
         .fontSize(TYPE_READER_SESSION_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_SESSION_LABEL.lineHeightFp).halfLeading(true)
-        .fontColor(this.effectiveTextColor()).textAlign(TextAlign.Center).maxLines(1);
+        .lineHeight(readerLineHeightFp(TYPE_READER_SESSION_LABEL.lineHeightFp, TYPE_READER_SESSION_LABEL.fontSizeFp)).halfLeading(true)
+        .fontColor(this.effectiveTextColor()).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width(this.capsuleWidth).height(this.capsuleHeight).padding({ left: 6, right: 6 })
     .justifyContent(FlexAlign.Start).alignItems(VerticalAlign.Center)

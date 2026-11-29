@@ -5,7 +5,9 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { TYPE_APP_SECTION_LABEL, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_LABEL, TYPE_DISCOVER_AUTHOR, TYPE_DISCOVER_CATEGORY, TYPE_DISCOVER_FILTER_LABEL, TYPE_DISCOVER_FILTER_VALUE, TYPE_DISCOVER_INTRO, TYPE_DISCOVER_RANK_TITLE, TYPE_DISCOVER_SOURCE_META, TYPE_DISCOVER_STATE_TITLE, TYPE_DISCOVER_STATUS } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_SECTION_LABEL, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_LABEL, TYPE_DISCOVER_AUTHOR, TYPE_DISCOVER_CATEGORY, TYPE_DISCOVER_FILTER_LABEL, TYPE_DISCOVER_FILTER_VALUE, TYPE_DISCOVER_INTRO, TYPE_DISCOVER_RANK_TITLE, TYPE_DISCOVER_SOURCE_META, TYPE_DISCOVER_STATE_TITLE, TYPE_DISCOVER_STATUS,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
@@ -245,7 +247,7 @@ export struct DiscoverPage {
           .fontFamily(TYPE_APP_SECTION_LABEL.fontFamily)
           .fontWeight(TYPE_APP_SECTION_LABEL.fontWeight)
           .fontSize(TYPE_APP_SECTION_LABEL.fontSizeFp)
-          .lineHeight(TYPE_APP_SECTION_LABEL.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_APP_SECTION_LABEL.lineHeightFp, TYPE_APP_SECTION_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -257,7 +259,7 @@ export struct DiscoverPage {
           .fontFamily(TYPE_DISCOVER_SOURCE_META.fontFamily)
           .fontWeight(TYPE_DISCOVER_SOURCE_META.fontWeight)
           .fontSize(TYPE_DISCOVER_SOURCE_META.fontSizeFp)
-          .lineHeight(TYPE_DISCOVER_SOURCE_META.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_SOURCE_META.lineHeightFp, TYPE_DISCOVER_SOURCE_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -310,16 +312,16 @@ export struct DiscoverPage {
           .fontFamily(TYPE_DISCOVER_FILTER_LABEL.fontFamily)
           .fontWeight(TYPE_DISCOVER_FILTER_LABEL.fontWeight)
           .fontSize(TYPE_DISCOVER_FILTER_LABEL.fontSizeFp)
-          .lineHeight(TYPE_DISCOVER_FILTER_LABEL.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_LABEL.lineHeightFp, TYPE_DISCOVER_FILTER_LABEL.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('app.text.filter', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .margin({ left: 3 });
         Text(this.currentFilterText())
           .layoutWeight(1)
           .fontFamily(TYPE_DISCOVER_FILTER_VALUE.fontFamily)
           .fontWeight(TYPE_DISCOVER_FILTER_VALUE.fontWeight)
           .fontSize(TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)
-          .lineHeight(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp, TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .textAlign(TextAlign.RIGHT)
           .maxLines(1)
@@ -350,9 +352,9 @@ export struct DiscoverPage {
       .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
       .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
       .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
-      .lineHeight(TYPE_DISCOVER_RANK_TITLE.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
       .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-      .maxLines(1)
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 2, right: 2 });
   }
 
@@ -468,7 +470,7 @@ export struct DiscoverPage {
           .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
           .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
           .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
-          .lineHeight(TYPE_DISCOVER_RANK_TITLE.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -478,7 +480,7 @@ export struct DiscoverPage {
             .fontFamily(TYPE_DISCOVER_AUTHOR.fontFamily)
             .fontWeight(TYPE_DISCOVER_AUTHOR.fontWeight)
             .fontSize(TYPE_DISCOVER_AUTHOR.fontSizeFp)
-            .lineHeight(TYPE_DISCOVER_AUTHOR.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_AUTHOR.lineHeightFp, TYPE_DISCOVER_AUTHOR.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -489,7 +491,7 @@ export struct DiscoverPage {
             .fontFamily(TYPE_DISCOVER_INTRO.fontFamily)
             .fontWeight(TYPE_DISCOVER_INTRO.fontWeight)
             .fontSize(TYPE_DISCOVER_INTRO.fontSizeFp)
-            .lineHeight(TYPE_DISCOVER_INTRO.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_INTRO.lineHeightFp, TYPE_DISCOVER_INTRO.fontSizeFp))
             .fontColor(readerAppColor('app.text.summary', this.appThemeScheme))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis });

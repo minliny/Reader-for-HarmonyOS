@@ -11,7 +11,9 @@ import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfa
 import { readerControlTtsPlaybackLabel, readerControlTtsStatusLabel, readerControlTtsTwoDigits, readerControlTtsTimerSummary, readerControlTtsTimerCaption, readerControlTtsEngineLabel, readerControlTtsVoiceLabel, readerControlTtsSessionLabel, readerControlTtsMinimumFacts, measureReaderTtsMinimum, sampleReaderTtsTextMinimum, readerTtsTimerCardLayout, type ReaderTtsTimerCardLayout, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile, type ReaderTtsTextMinimum } from './ReaderControlTtsMinimum';
 
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
-import { TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_NUMBER, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_META, TYPE_READER_TTS_QUICK_PLAYBACK_LABEL, TYPE_READER_TTS_QUICK_SETTING_LABEL, TYPE_READER_TTS_SECTION_META, TYPE_READER_TTS_SECTION_SPEED_META, TYPE_READER_TTS_RETAINED_MODULE_HEADER_VALUE, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_LABEL, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE, TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL, TYPE_READER_TTS_RETAINED_PLAYBACK_STATUS, TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE, TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE, TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL, TYPE_READER_TTS_RETAINED_SECTION_HEADER_LABEL, TYPE_READER_TTS_RETAINED_SECTION_HEADER_META, TYPE_READER_TTS_RETAINED_SPEED_VALUE, TYPE_READER_TTS_RETAINED_SPEED_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_TIMER_LABEL, TYPE_READER_TTS_RETAINED_TIMER_LABEL_SECONDARY, TYPE_READER_TTS_RETAINED_TIMER_META, TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE, TYPE_READER_TTS_RETAINED_TIMER_STEPPER_VALUE, TYPE_READER_TTS_RETAINED_TOGGLE_ROW_VALUE, TYPE_READER_TTS_RETAINED_TTS_CLOSED_CONFIG_ROW_VALUE, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE, TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_VOICE_SELECTOR_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_NUMBER, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_META, TYPE_READER_TTS_QUICK_PLAYBACK_LABEL, TYPE_READER_TTS_QUICK_SETTING_LABEL, TYPE_READER_TTS_SECTION_META, TYPE_READER_TTS_SECTION_SPEED_META, TYPE_READER_TTS_RETAINED_MODULE_HEADER_VALUE, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_LABEL, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE, TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL, TYPE_READER_TTS_RETAINED_PLAYBACK_STATUS, TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE, TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE, TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL, TYPE_READER_TTS_RETAINED_SECTION_HEADER_LABEL, TYPE_READER_TTS_RETAINED_SECTION_HEADER_META, TYPE_READER_TTS_RETAINED_SPEED_VALUE, TYPE_READER_TTS_RETAINED_SPEED_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_TIMER_LABEL, TYPE_READER_TTS_RETAINED_TIMER_LABEL_SECONDARY, TYPE_READER_TTS_RETAINED_TIMER_META, TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE, TYPE_READER_TTS_RETAINED_TIMER_STEPPER_VALUE, TYPE_READER_TTS_RETAINED_TOGGLE_ROW_VALUE, TYPE_READER_TTS_RETAINED_TTS_CLOSED_CONFIG_ROW_VALUE, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE, TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY, TYPE_READER_TTS_RETAINED_VOICE_SELECTOR_ROW_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 import { ReaderTtsWaveform } from './ReaderTtsWaveform';
 import hilog from '@ohos.hilog';
@@ -1431,7 +1433,10 @@ export struct ReaderControlTtsContent {
         }
         Text(this.headerMeta(kind)).fontFamily(kind === 'speed' ? TYPE_READER_TTS_SECTION_SPEED_META.fontFamily : TYPE_READER_TTS_SECTION_META.fontFamily)
           .fontWeight(kind === 'speed' ? TYPE_READER_TTS_SECTION_SPEED_META.fontWeight : TYPE_READER_TTS_SECTION_META.fontWeight, { enableVariableFontWeight: true }).fontSize(kind === 'speed' ? TYPE_READER_TTS_SECTION_SPEED_META.fontSizeFp : TYPE_READER_TTS_SECTION_META.fontSizeFp)
-          .lineHeight((kind === 'speed' ? TYPE_READER_TTS_SECTION_SPEED_META.lineHeightFp : TYPE_READER_TTS_SECTION_META.lineHeightFp) as number).fontColor(kind === 'timer' && this.displayTimerMode() === 'off' ? readerAppColor('TOK_TTS_MUTED', this.appScheme) :
+          .lineHeight(kind === 'speed'
+            ? readerLineHeightFp(TYPE_READER_TTS_SECTION_SPEED_META.lineHeightFp, TYPE_READER_TTS_SECTION_SPEED_META.fontSizeFp)
+            : readerLineHeightFp(TYPE_READER_TTS_SECTION_META.lineHeightFp, TYPE_READER_TTS_SECTION_META.fontSizeFp))
+          .fontColor(kind === 'timer' && this.displayTimerMode() === 'off' ? readerAppColor('TOK_TTS_MUTED', this.appScheme) :
             kind === 'playback' && !this.isActivelySpeaking() ? readerAppColor('TOK_TTS_MUTED', this.appScheme) : readerAppColor('TOK_TTS_TEAL', this.appScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.height(this.textMinimum()?.header ?? 18).padding({ left: kind === 'playback' ? 8 : 0, right: kind === 'playback' ? 8 : 0 })
@@ -1458,14 +1463,15 @@ export struct ReaderControlTtsContent {
         Text(kind === 'playback' ? '播放' : (kind === 'timer' ? '定时' : '语速'))
           .fontFamily(kind === 'playback' ? TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.fontFamily : TYPE_READER_TTS_QUICK_SETTING_LABEL.fontFamily).fontWeight(kind === 'playback' ? TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.fontWeight : TYPE_READER_TTS_QUICK_SETTING_LABEL.fontWeight).fontSize(kind === 'playback' ? TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.fontSizeFp : TYPE_READER_TTS_QUICK_SETTING_LABEL.fontSizeFp)
           .fontColor(readerAppColor('TOK_TTS_INK', this.appScheme))
-          .lineHeight(kind === 'playback' ? TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.lineHeightFp as number :
-            TYPE_READER_TTS_QUICK_SETTING_LABEL.lineHeightFp as number)
-          .height(kind === 'playback' ? this.textMinimum()?.quickPlaybackTitle ?? 16 : this.textMinimum()?.quickSettingTitle ?? 18).maxLines(1);
+          .lineHeight(kind === 'playback'
+            ? readerLineHeightFp(TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.lineHeightFp, TYPE_READER_TTS_QUICK_PLAYBACK_LABEL.fontSizeFp)
+            : readerLineHeightFp(TYPE_READER_TTS_QUICK_SETTING_LABEL.lineHeightFp, TYPE_READER_TTS_QUICK_SETTING_LABEL.fontSizeFp))
+          .height(kind === 'playback' ? this.textMinimum()?.quickPlaybackTitle ?? 16 : this.textMinimum()?.quickSettingTitle ?? 18).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (kind === 'playback') {
           Row({ space: 4 }) {
             Row().width(5).height(5).borderRadius(3)
               .backgroundColor(this.isActivelySpeaking() ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.B4A697', this.appScheme));
-            Text(this.playbackLabel()).fontFamily(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontSizeFp).lineHeight(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.lineHeightFp as number)
+            Text(this.playbackLabel()).fontFamily(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.lineHeightFp, TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontSizeFp))
               .fontColor(this.isActivelySpeaking() ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('TOK_TTS_MUTED', this.appScheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
           }.height(this.textMinimum()?.quickPlaybackStatus ?? 13).width('100%').alignItems(VerticalAlign.Center);
@@ -1525,7 +1531,7 @@ export struct ReaderControlTtsContent {
         Row({ space: 6 }) {
           Image($r(this.appScheme === 'night' ? 'app.media.reader_tts_header_theme_night' : 'app.media.reader_tts_header')).width(16).height(16);
           Text('当前音色 · ' + this.currentVoiceLabel()).fontFamily(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontFamily).fontSize(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontSizeFp).fontWeight(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontWeight)
-            .lineHeight(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.lineHeightFp as number).halfLeading(true)
+            .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.lineHeightFp, TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontSizeFp)).halfLeading(true)
             .fontColor(readerAppColor('app.control.paint.5B5046', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
         }.width(this.frame().voice.width).height(this.frame().voice.height).alignItems(VerticalAlign.Center)
           .position({ x: this.frame().voice.x, y: this.frame().voice.y })
@@ -1545,7 +1551,7 @@ export struct ReaderControlTtsContent {
         if (this.displayError().length > 0) {
           Text(this.displayError()).width(this.frame().playback.width - 32)
             .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_TTS_CLAY', this.appScheme)).wordBreak(WordBreak.BREAK_WORD)
             .position({ x: 16, y: this.textMinimum()?.errorY ?? (this.displayState().totalSlices > 1 ? 230 : 198) }).opacity(this.p())
             .onAreaChange((_old: Area, area: Area): void => {
@@ -1589,9 +1595,9 @@ export struct ReaderControlTtsContent {
           (kind === 'previous' ? (this.p() === 0 ? (this.appScheme === 'night' ? 'app.media.reader_tts_make_previous_quick_theme_night' : 'app.media.reader_tts_make_previous_quick') : (this.appScheme === 'night' ? 'app.media.reader_tts_make_previous_theme_night' : 'app.media.reader_tts_make_previous')) : (this.p() === 0 ? (this.appScheme === 'night' ? 'app.media.reader_tts_make_next_quick_theme_night' : 'app.media.reader_tts_make_next_quick') : (this.appScheme === 'night' ? 'app.media.reader_tts_make_next_theme_night' : 'app.media.reader_tts_make_next'))))))
           .width(this.transportGlyphSize(kind)).height(this.transportGlyphSize(kind));
         if (kind === 'stop') {
-          Text('停止').fontFamily(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontSizeFp).lineHeight(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.lineHeightFp as number).halfLeading(true).fontColor(readerAppColor('TOK_TTS_CLAY', this.appScheme))
+          Text('停止').fontFamily(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.lineHeightFp, TYPE_READER_TTS_RETAINED_ROUND_CONTROL_LABEL.fontSizeFp)).halfLeading(true).fontColor(readerAppColor('TOK_TTS_CLAY', this.appScheme))
             .width((this.textMinimum()?.stopLabelWidth ?? 24) * this.p())
-            .height(this.textMinimum()?.stopLabel ?? 14).opacity(this.p()).maxLines(1);
+            .height(this.textMinimum()?.stopLabel ?? 14).opacity(this.p()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
@@ -1645,8 +1651,8 @@ export struct ReaderControlTtsContent {
         Button({ type: ButtonType.Capsule, stateEffect: false }) {
           Stack({ alignContent: Alignment.Center }) {
           Row({ space: 4 }) {
-          Text(this.timerCaption()).fontFamily(TYPE_READER_TTS_RETAINED_TIMER_META.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_TIMER_META.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_TIMER_META.fontSizeFp).lineHeight(TYPE_READER_TTS_RETAINED_TIMER_META.lineHeightFp as number).halfLeading(true).fontColor(readerAppColor('TOK_TTS_TEAL', this.appScheme))
-            .layoutWeight(1).maxLines(1).textAlign(TextAlign.Center);
+          Text(this.timerCaption()).fontFamily(TYPE_READER_TTS_RETAINED_TIMER_META.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_TIMER_META.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_TIMER_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_TIMER_META.lineHeightFp, TYPE_READER_TTS_RETAINED_TIMER_META.fontSizeFp)).halfLeading(true).fontColor(readerAppColor('TOK_TTS_TEAL', this.appScheme))
+            .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
           Image(this.appScheme === 'night' ? $r('app.media.reader_tts_timer_cycle_theme_night') :
             $r('app.media.reader_tts_timer_cycle')).width(12).height(12).accessibilityLevel('no');
           }.width('100%').alignItems(VerticalAlign.Center)
@@ -1767,7 +1773,7 @@ export struct ReaderControlTtsContent {
   private ratePreset(rate: number) {
     Stack({ alignContent: Alignment.Center }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text(rate.toFixed(2) + 'x').fontFamily(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontSizeFp).lineHeight(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.lineHeightFp as number)
+      Text(rate.toFixed(2) + 'x').fontFamily(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontFamily).fontWeight(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontWeight).fontSize(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.lineHeightFp, TYPE_READER_TTS_RETAINED_RATE_PRESET_VALUE.fontSizeFp))
         .textAlign(TextAlign.Center).fontColor(readerTtsPresetLabelColor(this.effectiveRate() === rate, this.appScheme))
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       }.width('100%').height(this.textMinimum()?.ratePresetPaint ?? 32).padding(0)

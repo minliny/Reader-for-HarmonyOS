@@ -266,7 +266,7 @@ export struct ReaderDirectoryToolbar {
           Image(this.appThemeScheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') :
             $r('app.media.manga_sheet_locate')).width(manga.toolIcon).height(manga.toolIcon);
           Text('定位当前条目').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400)
-            .fontSize(manga.toolFontSize).lineHeight(manga.toolLineHeight).halfLeading(true)
+            .fontSize(manga.toolFontSize).lineHeight(`${manga.toolLineHeight}fp`).halfLeading(true)
             .minFontScale(Math.min(1, this.mangaFontScale)).maxFontScale(Math.max(1, this.mangaFontScale))
             .fontColor(mangaDirectoryColor('accent', this.appThemeScheme));
         }.accessibilityLevel('no-hide-descendants');

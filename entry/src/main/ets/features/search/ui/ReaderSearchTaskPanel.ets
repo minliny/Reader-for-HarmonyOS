@@ -9,6 +9,7 @@ import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 /** Bounded search task content. SearchPage owns the current presentation and input. */
 @Component
 export struct ReaderSearchTaskPanel {
@@ -71,7 +72,7 @@ export struct ReaderSearchTaskPanel {
   }
   @Builder private message(kind: string) {
     Text(this.messageText(kind)).width('100%').fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
-      .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+      .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
       .fontColor(readerAppColor('TOK_MUTED', this.scheme));
   }
   @Builder private details(identity: string) {

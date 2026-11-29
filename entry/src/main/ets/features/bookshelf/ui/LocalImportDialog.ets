@@ -14,7 +14,9 @@ import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapability
 import { readerImportCardTransition, readerImportCloseDurationMs, readerImportOverlayTransition } from '../../../ui/surfaces/ReaderImportDialogStyle';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import { TYPE_APP_INHERITED_HINT, TYPE_FILE_IMPORT_BADGE, TYPE_FILE_IMPORT_HINT, TYPE_FILE_IMPORT_LABEL, TYPE_FILE_IMPORT_NAME, TYPE_FILE_IMPORT_PROGRESS, TYPE_FILE_IMPORT_WAIT } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_INHERITED_HINT, TYPE_FILE_IMPORT_BADGE, TYPE_FILE_IMPORT_HINT, TYPE_FILE_IMPORT_LABEL, TYPE_FILE_IMPORT_NAME, TYPE_FILE_IMPORT_PROGRESS, TYPE_FILE_IMPORT_WAIT,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY, ReaderLayoutOverlayRoot }
   from '../../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -273,7 +275,7 @@ export struct LocalImportDialog {
   private fileSelectionHeader() {
     Row({ space: 6 }) {
       Text('导入本地书籍').layoutWeight(1).fontFamily(MESSAGE_TITLE.fontFamily).fontWeight(MESSAGE_TITLE.fontWeight)
-        .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(MESSAGE_TITLE.lineHeightFp as number)
+        .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_TITLE.lineHeightFp, MESSAGE_TITLE.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       ReaderIconButton({ specId: 'toolbar-standard', scheme: this.appThemeScheme,
         icon: readerPaperActionIcon('close', this.appThemeScheme), accessibilityLabel: '关闭',
@@ -322,7 +324,7 @@ export struct LocalImportDialog {
               .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
               .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
               .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
-              .lineHeight(TYPE_FILE_IMPORT_LABEL.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
               .letterSpacing(TYPE_FILE_IMPORT_LABEL.letterSpacingFp as number)
               .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
             Text('可多选文件', this.selectionHintTextOptions)
@@ -333,7 +335,7 @@ export struct LocalImportDialog {
               .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
               .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
               .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
-              .lineHeight(TYPE_FILE_IMPORT_HINT.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
               .letterSpacing(TYPE_FILE_IMPORT_HINT.letterSpacingFp as number)
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
               .margin({ top: 2 });
@@ -374,7 +376,7 @@ export struct LocalImportDialog {
               .fontFamily(MESSAGE_BODY.fontFamily)
               .fontWeight(MESSAGE_BODY.fontWeight)
               .fontSize(MESSAGE_BODY.fontSizeFp)
-              .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
               .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           }
           .width('100%')
@@ -418,7 +420,7 @@ export struct LocalImportDialog {
   @Builder
   private importHeader(title: () => string) {
     Text(title()).width('100%').fontFamily(MESSAGE_TITLE.fontFamily).fontWeight(MESSAGE_TITLE.fontWeight)
-      .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(MESSAGE_TITLE.lineHeightFp as number)
+      .fontSize(MESSAGE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_TITLE.lineHeightFp, MESSAGE_TITLE.fontSizeFp))
       .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme))
       .padding({ left: 17, right: 17, top: 17, bottom: 16 });
   }
@@ -464,7 +466,7 @@ export struct LocalImportDialog {
   @Builder
   private resultSummary() {
     Text(this.resultCountText()).width('100%').fontFamily(MESSAGE_BODY.fontFamily)
-      .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+      .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
       .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme))
       .padding({ left: 17, right: 17, bottom: 15 });
   }
@@ -477,7 +479,7 @@ export struct LocalImportDialog {
           .width(16).height(16).margin({ top: 3 });
         Column({ space: 4 }) {
           Text(item().fileName).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .ellipsisMode(readerHarmonyApi24() ? EllipsisMode.MULTILINE_CENTER : EllipsisMode.END)
             .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme));
@@ -485,12 +487,12 @@ export struct LocalImportDialog {
             item().disposition === 'existing' ? '已在书架' : '成功') :
             item().failure?.code === 'recoveryPending' ? '待确认' : '失败')
             .fontFamily(MESSAGE_META.fontFamily).fontSize(MESSAGE_META.fontSizeFp)
-            .lineHeight(MESSAGE_META.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
             .fontColor(readerAppColor(item().state === 'success' ? 'TOK_MESSAGE_SOFT_INK' :
               item().failure?.code === 'recoveryPending' ? 'TOK_MESSAGE_MUTED' : 'TOK_MESSAGE_DANGER', this.appThemeScheme));
           if (item().failure !== undefined || item().cleanupDeferred === true) {
             Text(item().failure?.message ?? '书籍已保存，导入清理尚未完成').width('100%').fontFamily(MESSAGE_META.fontFamily)
-              .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+              .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
               .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
@@ -505,7 +507,7 @@ export struct LocalImportDialog {
       .fontFamily(TYPE_FILE_IMPORT_BADGE.fontFamily)
       .fontWeight(TYPE_FILE_IMPORT_BADGE.fontWeight)
       .fontSize(TYPE_FILE_IMPORT_BADGE.fontSizeFp)
-      .lineHeight(TYPE_FILE_IMPORT_BADGE.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_BADGE.lineHeightFp, TYPE_FILE_IMPORT_BADGE.fontSizeFp))
       .letterSpacing(TYPE_FILE_IMPORT_BADGE.letterSpacingFp as number)
       .fontColor(readerAppColor(accent ? 'TOK_PRIMARY_TEXT' : 'TOK_MUTED', this.appThemeScheme))
       .padding({ left: 8, right: 8, top: 2, bottom: 2 })

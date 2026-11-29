@@ -7,6 +7,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery, type ReadingDirectoryMessageKind, type ReadingDirectoryRecoveryAction } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 /** The two finite directory recovery families use the existing notice/action
  * surfaces. Only the temporary action actors are keyed; the Reader tree stays. */
 @Component
@@ -139,7 +140,7 @@ export struct ReaderDirectoryRecoverySurface {
         Row({ space: 8 }) {
           Text(this.view(identity).message).layoutWeight(1)
             .fontFamily(MESSAGE_BODY.fontFamily).fontSize(MESSAGE_BODY.fontSizeFp)
-            .fontWeight(MESSAGE_BODY.fontWeight).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .fontWeight(MESSAGE_BODY.fontWeight).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           ReaderRecoveryAction({ variant: 'text', label: '知道了', onReconcile: (): void => {
             if (this.isCurrent(identity)) this.dismissedResults = this.dismissedResults.concat([identity]);

@@ -17,7 +17,9 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerSurfaceMaxHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
-import { TYPE_SHELF_UPDATE_BADGE, TYPE_APP_INHERITED_BODY, TYPE_APP_INHERITED_STATE, TYPE_SECTION_HEADING } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SHELF_UPDATE_BADGE, TYPE_APP_INHERITED_BODY, TYPE_APP_INHERITED_STATE, TYPE_SECTION_HEADING,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -908,7 +910,7 @@ export struct BookshelfPage {
           .fontSize(TYPE_APP_INHERITED_BODY.fontSizeFp)
           .lineHeight(`${TYPE_APP_INHERITED_BODY.lineHeightFp}fp`)
           .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
           .accessibilityLevel('no');
       }
@@ -1338,7 +1340,7 @@ export struct BookshelfPage {
             .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily)
             .fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
             .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
-            .lineHeight(TYPE_SHELF_UPDATE_BADGE.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_SHELF_UPDATE_BADGE.lineHeightFp, TYPE_SHELF_UPDATE_BADGE.fontSizeFp))
             .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
             .constraintSize({ maxWidth: Math.max(0, metrics.gridCardWidth - 28) });

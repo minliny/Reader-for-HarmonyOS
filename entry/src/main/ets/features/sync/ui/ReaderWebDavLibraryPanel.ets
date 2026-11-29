@@ -9,7 +9,9 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
@@ -563,7 +565,7 @@ export struct ReaderWebDavLibraryPanel {
       Row() {
         Text('恢复备份')
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(17).lineHeight(22)
+          .fontSize(17).lineHeight('22fp')
           .fontColor(readerAppColor('TOK_INK', this.scheme));
         Blank();
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '关闭',
@@ -704,7 +706,7 @@ export struct ReaderWebDavLibraryPanel {
         onAction: (): void => { this.openConfig(); } }) {
         Text(this.configuredHostLabel())
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 160 })
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
@@ -730,7 +732,7 @@ export struct ReaderWebDavLibraryPanel {
         onAction: (): void => { this.openAutoBackupSheet(); } }) {
         Text(webDavAutoBackupLabel(this.autoBackupFrequency))
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
       ReaderFormRow({ label: '包含本地原书',

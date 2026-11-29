@@ -29,7 +29,9 @@ import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale, mangaDirectoryColor, mangaDirectoryHeaderHeight } from '../../manga/ui/MangaDirectoryVisual';
-import { TYPE_APP_PRIMARY_ACTION, TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, TYPE_CARD_SECTION_HEADING, TYPE_BOOK_DETAIL_WIDE_TITLE, TYPE_BOOK_DETAIL_SUMMARY, TYPE_BOOK_DETAIL_TAG, TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_META, TYPE_APP_COMPACT_BADGE, TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_INHERITED_BODY, TYPE_BOOK_DETAIL_ACTION, TYPE_BOOK_DETAIL_AUTHOR, TYPE_BOOK_DETAIL_DESCRIPTION, TYPE_BOOK_DETAIL_EMPTY, TYPE_BOOK_DETAIL_META, TYPE_BOOK_DETAIL_SOURCE_ACTION, TYPE_BOOK_DETAIL_TITLE, TYPE_BOOK_DIRECTORY_ENTRY } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_PRIMARY_ACTION, TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, TYPE_CARD_SECTION_HEADING, TYPE_BOOK_DETAIL_WIDE_TITLE, TYPE_BOOK_DETAIL_SUMMARY, TYPE_BOOK_DETAIL_TAG, TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_META, TYPE_APP_COMPACT_BADGE, TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_INHERITED_BODY, TYPE_BOOK_DETAIL_ACTION, TYPE_BOOK_DETAIL_AUTHOR, TYPE_BOOK_DETAIL_DESCRIPTION, TYPE_BOOK_DETAIL_EMPTY, TYPE_BOOK_DETAIL_META, TYPE_BOOK_DETAIL_SOURCE_ACTION, TYPE_BOOK_DETAIL_TITLE, TYPE_BOOK_DIRECTORY_ENTRY,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
@@ -364,9 +366,9 @@ export struct LocalBookDetail {
         Column({ space: 8 }) {
           this.detailCover(104, 142);
           Text(this.book.title).width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(TYPE_BOOK_DETAIL_WIDE_TITLE.fontFamily).fontWeight(TYPE_BOOK_DETAIL_WIDE_TITLE.fontWeight).fontSize(TYPE_BOOK_DETAIL_WIDE_TITLE.fontSizeFp).lineHeight(TYPE_BOOK_DETAIL_WIDE_TITLE.lineHeightFp as number)
+            .fontFamily(TYPE_BOOK_DETAIL_WIDE_TITLE.fontFamily).fontWeight(TYPE_BOOK_DETAIL_WIDE_TITLE.fontWeight).fontSize(TYPE_BOOK_DETAIL_WIDE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_WIDE_TITLE.lineHeightFp, TYPE_BOOK_DETAIL_WIDE_TITLE.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).textAlign(TextAlign.Center);
-          Text(bookAuthorLabel(this.book.author)).width('100%').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+          Text(bookAuthorLabel(this.book.author)).width('100%').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           this.bookTags();
@@ -796,10 +798,10 @@ export struct LocalBookDetail {
     Row({ space: 16 }) {
       this.detailCover(86, 118);
       Column({ space: 8 }) {
-        Text(this.book.title).width('100%').fontFamily(TYPE_BOOK_DETAIL_TITLE.fontFamily).fontWeight(TYPE_BOOK_DETAIL_TITLE.fontWeight).fontSize(TYPE_BOOK_DETAIL_TITLE.fontSizeFp).lineHeight(TYPE_BOOK_DETAIL_TITLE.lineHeightFp as number)
+        Text(this.book.title).width('100%').fontFamily(TYPE_BOOK_DETAIL_TITLE.fontFamily).fontWeight(TYPE_BOOK_DETAIL_TITLE.fontWeight).fontSize(TYPE_BOOK_DETAIL_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_TITLE.lineHeightFp, TYPE_BOOK_DETAIL_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(bookAuthorLabel(this.book.author)).width('100%').fontFamily(TYPE_BOOK_DETAIL_AUTHOR.fontFamily).fontWeight(TYPE_BOOK_DETAIL_AUTHOR.fontWeight).fontSize(TYPE_BOOK_DETAIL_AUTHOR.fontSizeFp).lineHeight(TYPE_BOOK_DETAIL_AUTHOR.lineHeightFp as number).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+        Text(bookAuthorLabel(this.book.author)).width('100%').fontFamily(TYPE_BOOK_DETAIL_AUTHOR.fontFamily).fontWeight(TYPE_BOOK_DETAIL_AUTHOR.fontWeight).fontSize(TYPE_BOOK_DETAIL_AUTHOR.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_AUTHOR.lineHeightFp, TYPE_BOOK_DETAIL_AUTHOR.fontSizeFp)).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         this.bookTags();
       }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
@@ -819,7 +821,7 @@ export struct LocalBookDetail {
   @Builder
   private metadataTag(kind: 'content' | 'origin') {
     Text(kind === 'origin' ? (this.book.sourceId === 'local' ? '本地藏书' : '在线') : this.contentKindLabel())
-      .fontFamily(TYPE_BOOK_DETAIL_TAG.fontFamily).fontWeight(TYPE_BOOK_DETAIL_TAG.fontWeight).fontSize(TYPE_BOOK_DETAIL_TAG.fontSizeFp).lineHeight(TYPE_BOOK_DETAIL_TAG.lineHeightFp as number).padding({ left: 8, right: 8 })
+      .fontFamily(TYPE_BOOK_DETAIL_TAG.fontFamily).fontWeight(TYPE_BOOK_DETAIL_TAG.fontWeight).fontSize(TYPE_BOOK_DETAIL_TAG.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_BOOK_DETAIL_TAG.lineHeightFp, TYPE_BOOK_DETAIL_TAG.fontSizeFp)).padding({ left: 8, right: 8 })
       .fontColor(readerAppColor(kind === 'origin' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.appThemeScheme))
       .backgroundColor(readerAppColor(kind === 'origin' ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.appThemeScheme))
       .borderRadius(6);
@@ -839,7 +841,7 @@ export struct LocalBookDetail {
             Row({ space: 3 }) {
               Image(this.appThemeScheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal'))
                 .width(14).height(14).accessibilityLevel('no');
-              Text('换源').fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight).fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp).lineHeight(TYPE_APP_SEGMENT_LABEL.lineHeightFp as number).halfLeading(true)
+              Text('换源').fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight).fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp)).halfLeading(true)
                 .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
             }.constraintSize({ minHeight: 32 }).padding({ left: 8, right: 10 })
               .scale(readerPressScale(this.detailPressedAction === 'source', this.appReduceMotion))
@@ -864,7 +866,7 @@ export struct LocalBookDetail {
       }.width('100%').alignItems(VerticalAlign.Center);
       Text(`最新：${this.book.lastChapter?.trim() || '暂无最新章节'}`).width('100%')
         .padding({ top: 8 }).border({ width: { top: 1 }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp)).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
     }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
@@ -881,11 +883,11 @@ export struct LocalBookDetail {
   private mangaIntro() {
     Column({ space: 0 }) {
       Text('简介').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(visual.sectionFontWeight)
-        .fontSize(visual.sectionFontSize).lineHeight(visual.sectionLineHeight).halfLeading(true)
+        .fontSize(visual.sectionFontSize).lineHeight(`${visual.sectionLineHeight}fp`).halfLeading(true)
         .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
         .fontColor(mangaDirectoryColor('ink', this.appThemeScheme));
       Text(this.displayIntro() || '暂无简介').width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontWeight(visual.bodyFontWeight).fontSize(visual.introBodyFontSize).lineHeight(visual.introBodyLineHeight).halfLeading(false).wordBreak(WordBreak.BREAK_WORD)
+        .fontWeight(visual.bodyFontWeight).fontSize(visual.introBodyFontSize).lineHeight(`${visual.introBodyLineHeight}fp`).halfLeading(false).wordBreak(WordBreak.BREAK_WORD)
         .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
         .fontColor(mangaDirectoryColor('muted', this.appThemeScheme)).margin({ top: visual.introBodyTop })
         .maxLines(this.introExpanded || !this.introMeasured ? 10000 : 3).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -894,7 +896,7 @@ export struct LocalBookDetail {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: visual.sectionActionGap }) {
             Text(this.introExpanded ? '收起' : '展开').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-              .fontWeight(visual.bodyFontWeight).fontSize(visual.sectionActionFontSize).lineHeight(visual.sectionActionLineHeight)
+              .fontWeight(visual.bodyFontWeight).fontSize(visual.sectionActionFontSize).lineHeight(`${visual.sectionActionLineHeight}fp`)
               .halfLeading(true).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
               .fontColor(mangaDirectoryColor('accent', this.appThemeScheme));
             Image(this.appThemeScheme === 'night' ? $r('app.media.manga_directory_chevron_down_accent_theme_night') : $r('app.media.manga_directory_chevron_down_accent'))
@@ -916,7 +918,7 @@ export struct LocalBookDetail {
   private standardSummary() {
     Column({ space: 8 }) {
       Text('内容简介').fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily).fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight)
-        .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp).lineHeight(TYPE_CARD_SECTION_HEADING.lineHeightFp as number)
+        .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       Stack({ alignContent: Alignment.Bottom }) {
         Text(this.displayIntro() || '暂无简介').width('100%').fontFamily(TYPE_BOOK_DETAIL_SUMMARY.fontFamily).fontWeight(TYPE_BOOK_DETAIL_SUMMARY.fontWeight).fontSize(TYPE_BOOK_DETAIL_SUMMARY.fontSizeFp)
@@ -937,7 +939,7 @@ export struct LocalBookDetail {
       if (this.introOverflow) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: 4 }) {
-            Text(this.introExpanded ? '收起' : '展开全部').fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight).fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp).lineHeight(TYPE_APP_SEGMENT_LABEL.lineHeightFp as number).halfLeading(true)
+            Text(this.introExpanded ? '收起' : '展开全部').fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight).fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp)).halfLeading(true)
               .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
             Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_primary_theme_night') :
               $r('app.media.reader_chevron_down_primary')).width(14).height(14)
@@ -1006,10 +1008,10 @@ export struct LocalBookDetail {
   @Builder
   private standardCatalogHeading() {
     Row({ space: 6 }) {
-      Text('目录预览').fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily).fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight).fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp).lineHeight(TYPE_CARD_SECTION_HEADING.lineHeightFp as number)
+      Text('目录预览').fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily).fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight).fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       Text(this.chapterCountLabel())
-        .layoutWeight(1).fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number).fontFeature('"tnum" 1').fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+        .layoutWeight(1).fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp)).fontFeature('"tnum" 1').fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       ReaderLabeledIconAction({ specId: 'detail-directory', label: '完整目录', scheme: this.appThemeScheme,
         icon: this.appThemeScheme === 'night' ? $r('app.media.book_detail_directory_theme_night') : $r('app.media.book_detail_directory'),
         focusId: this.directoryFocusKey(), actionEnabled: !this.removing,
@@ -1026,11 +1028,11 @@ export struct LocalBookDetail {
           .fontFamily(this.currentChapterIndex === entry.index ? TYPE_APP_COMPACT_PRIMARY_ACTION.fontFamily : TYPE_APP_ROW_DETAIL.fontFamily)
           .fontWeight(this.currentChapterIndex === entry.index ? TYPE_APP_COMPACT_PRIMARY_ACTION.fontWeight : TYPE_APP_ROW_DETAIL.fontWeight)
           .fontSize(wide ? TYPE_APP_ROW_DETAIL.fontSizeFp : TYPE_READER_PANEL_LABEL.fontSizeFp)
-          .lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor(this.currentChapterIndex === entry.index ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.currentChapterIndex === entry.index) {
-          Text('在读').fontFamily(TYPE_APP_COMPACT_BADGE.fontFamily).fontWeight(TYPE_APP_COMPACT_BADGE.fontWeight).fontSize(TYPE_APP_COMPACT_BADGE.fontSizeFp).lineHeight(14).halfLeading(true).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          Text('在读').fontFamily(TYPE_APP_COMPACT_BADGE.fontFamily).fontWeight(TYPE_APP_COMPACT_BADGE.fontWeight).fontSize(TYPE_APP_COMPACT_BADGE.fontSizeFp).lineHeight('14fp').halfLeading(true).padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
             .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme)).borderRadius(5);
         } else {
@@ -1164,7 +1166,7 @@ export struct LocalBookDetail {
           .constraintSize({ minHeight: 44 })
           .padding({ left: this.book.contentKind === 'manga' ? 16 : 0, right: this.book.contentKind === 'manga' ? 16 : 0 }).fontFamily(this.book.contentKind === 'manga' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_APP_PRIMARY_ACTION.fontFamily)
           .fontSize(this.book.contentKind === 'manga' ? visual.detailPrimaryFontSize : TYPE_CARD_SECTION_HEADING.fontSizeFp)
-          .lineHeight(this.book.contentKind === 'manga' ? visual.detailPrimaryLineHeight : undefined)
+          .lineHeight(this.book.contentKind === 'manga' ? `${visual.detailPrimaryLineHeight}fp` : undefined)
           .minFontScale(Math.min(1, this.mangaFontScale()))
           .maxFontScale(Math.max(1, this.mangaFontScale()))
           .halfLeading(this.book.contentKind === 'manga')
@@ -1191,7 +1193,7 @@ export struct LocalBookDetail {
           .padding({ left: this.book.contentKind === 'manga' ? 6 : 0, right: this.book.contentKind === 'manga' ? 6 : 0 })
           .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
           .fontSize(this.book.contentKind === 'manga' ? visual.detailSecondaryFontSize : TYPE_APP_SEGMENT_LABEL.fontSizeFp)
-          .lineHeight(this.book.contentKind === 'manga' ? visual.detailSecondaryLineHeight : undefined)
+          .lineHeight(this.book.contentKind === 'manga' ? `${visual.detailSecondaryLineHeight}fp` : undefined)
           .minFontScale(Math.min(1, this.mangaFontScale()))
           .maxFontScale(Math.max(1, this.mangaFontScale()))
           .halfLeading(this.book.contentKind === 'manga').fontWeight(TYPE_APP_SEGMENT_LABEL.fontWeight)

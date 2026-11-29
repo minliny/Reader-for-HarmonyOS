@@ -9,7 +9,9 @@ import type { ReaderDirectoryNavigationPortFactory } from '../application/Reader
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { mangaDirectoryContextEntries } from '../../manga/ui/MangaDirectoryState';
 import { mangaDirectoryPresentation } from '../../manga/presentation/MangaDirectoryPresentation';
-import { TYPE_READER_DIRECTORY_CURRENT_CAPTION, TYPE_READER_DIRECTORY_COLLAPSE, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_HEADING, TYPE_READER_DIRECTORY_POSITION_INTER, TYPE_READER_DIRECTORY_TAB, TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_DIRECTORY_CURRENT_CAPTION, TYPE_READER_DIRECTORY_COLLAPSE, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_HEADING, TYPE_READER_DIRECTORY_POSITION_INTER, TYPE_READER_DIRECTORY_TAB, TYPE_SEARCH_DIRECTORY_INPUT,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -512,7 +514,7 @@ export struct FullDirectoryPanel {
           .fontFamily(TYPE_READER_DIRECTORY_HEADING.fontFamily)
           .fontWeight(TYPE_READER_DIRECTORY_HEADING.fontWeight)
           .fontSize(TYPE_READER_DIRECTORY_HEADING.fontSizeFp)
-          .lineHeight(TYPE_READER_DIRECTORY_HEADING.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_HEADING.lineHeightFp, TYPE_READER_DIRECTORY_HEADING.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
       }
       .layoutWeight(1)
@@ -551,11 +553,11 @@ export struct FullDirectoryPanel {
   @Builder
   private collapseLabel() {
     Text('收起')
-      .maxLines(1)
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontFamily(TYPE_READER_DIRECTORY_COLLAPSE.fontFamily)
       .fontWeight(TYPE_READER_DIRECTORY_COLLAPSE.fontWeight)
       .fontSize(TYPE_READER_DIRECTORY_COLLAPSE.fontSizeFp)
-      .lineHeight(TYPE_READER_DIRECTORY_COLLAPSE.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_COLLAPSE.lineHeightFp, TYPE_READER_DIRECTORY_COLLAPSE.fontSizeFp))
       .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
       .textAlign(TextAlign.Center)
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
@@ -619,7 +621,7 @@ export struct FullDirectoryPanel {
           .fontFamily(TYPE_READER_DIRECTORY_TAB.fontFamily)
           .fontWeight(TYPE_READER_DIRECTORY_TAB.fontWeight)
           .fontSize(TYPE_READER_DIRECTORY_TAB.fontSizeFp)
-          .lineHeight(TYPE_READER_DIRECTORY_TAB.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_TAB.lineHeightFp, TYPE_READER_DIRECTORY_TAB.fontSizeFp)).halfLeading(true)
           .fontColor(this.activeTab === 'directory' ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
           .textAlign(TextAlign.Center);
       }
@@ -666,7 +668,7 @@ export struct FullDirectoryPanel {
           .fontFamily(TYPE_READER_DIRECTORY_TAB.fontFamily)
           .fontWeight(TYPE_READER_DIRECTORY_TAB.fontWeight)
           .fontSize(TYPE_READER_DIRECTORY_TAB.fontSizeFp)
-          .lineHeight(TYPE_READER_DIRECTORY_TAB.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_TAB.lineHeightFp, TYPE_READER_DIRECTORY_TAB.fontSizeFp)).halfLeading(true)
           .fontColor(this.activeTab === 'bookmarks' ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
       }
       .width('100%')
@@ -975,7 +977,7 @@ export struct FullDirectoryPanel {
           .flexShrink(0)
           .fontFamily(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontFamily).fontWeight(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontWeight).fontSize(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontSizeFp)
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(this.currentTitle())
           .layoutWeight(1)
           .constraintSize({ minWidth: 0 })
@@ -992,7 +994,7 @@ export struct FullDirectoryPanel {
           .fontWeight(TYPE_READER_DIRECTORY_POSITION_INTER.fontWeight)
           .fontSize(TYPE_READER_DIRECTORY_POSITION_INTER.fontSizeFp)
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .maxLines(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.End);
       }
       .width('100%')

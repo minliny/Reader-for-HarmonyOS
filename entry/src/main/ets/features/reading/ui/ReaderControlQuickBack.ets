@@ -2,7 +2,9 @@ import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TYPE_READER_AUTO_PAGE_RETAINED_QUICK_BACK_BACK, TYPE_READER_REPLACE_RETAINED_QUICK_BACK_BACK,
-  TYPE_READER_SEARCH_RETAINED_QUICK_BACK_BACK, ReaderTextStyle } from '../../../ui/foundation/ReaderTypography';
+  TYPE_READER_SEARCH_RETAINED_QUICK_BACK_BACK, ReaderTextStyle,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 /** The reading module supplies the actor bounds, motion and return action. */
 @Component
@@ -21,7 +23,7 @@ export struct ReaderControlQuickBack {
         Image(this.icon()).width(11).height(11).accessibilityLevel('no');
         Text('返回').fontFamily(this.labelStyle().fontFamily).fontWeight(this.labelStyle().fontWeight)
           .fontSize(this.labelStyle().fontSizeFp)
-          .lineHeight(this.labelStyle().lineHeightFp ?? Math.round(this.labelStyle().fontSizeFp * 1.5)).halfLeading(true)
+          .lineHeight(readerLineHeightFp(this.labelStyle().lineHeightFp, this.labelStyle().fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
           .accessibilityLevel('no');
       }.width('100%').constraintSize({ minHeight: 24 })

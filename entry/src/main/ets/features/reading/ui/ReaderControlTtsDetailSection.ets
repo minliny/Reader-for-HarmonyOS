@@ -29,6 +29,7 @@ import {
   TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE,
   TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY,
   TYPE_READER_TTS_RETAINED_VOICE_SELECTOR_ROW_LABEL,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
@@ -227,7 +228,7 @@ export struct ReaderControlTtsConfigSection {
         Text(this.fieldValue(kind)).layoutWeight(1).fontFamily(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontFamily)
           .fontWeight(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontWeight)
           .fontSize(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontSizeFp)
-          .lineHeight(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.lineHeightFp as number).halfLeading(true)
+          .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.lineHeightFp, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontSizeFp)).halfLeading(true)
           .fontColor(kind === 'voice' ? readerAppColor('TOK_TTS_INK', this.appScheme) : readerAppColor('app.control.paint.5B5046', this.appScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End);
         Image($r(this.appScheme === 'night' ? 'app.media.reader_appearance_make_chevron_theme_night' : 'app.media.reader_appearance_make_chevron'))
@@ -302,7 +303,7 @@ export struct ReaderControlTtsConfigSection {
             .fontFamily(TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY.fontFamily)
             .fontWeight(TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY.fontWeight)
             .fontSize(TYPE_READER_TTS_RETAINED_TTS_SERVICE_TYPE_TAB_VALUE_SECONDARY.fontSizeFp)
-            .fontColor(readerAppColor('TOK_TTS_MUTED', this.appScheme)).constraintSize({ minHeight: this.textMinimum?.serviceTabSubtitle ?? 14 }).maxLines(1);
+            .fontColor(readerAppColor('TOK_TTS_MUTED', this.appScheme)).constraintSize({ minHeight: this.textMinimum?.serviceTabSubtitle ?? 14 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.width('100%').alignItems(HorizontalAlign.Start);
       }.width('100%').constraintSize({ minHeight: this.textMinimum?.serviceTab ?? 87 }).padding(12).alignItems(HorizontalAlign.Start)
         .border({
@@ -332,7 +333,7 @@ export struct ReaderControlTtsConfigSection {
             .layoutWeight(1).fontFamily(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontFamily)
             .fontWeight(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontWeight)
             .fontSize(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontSizeFp)
-            .lineHeight(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.lineHeightFp as number).halfLeading(true)
+            .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.lineHeightFp, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontSizeFp)).halfLeading(true)
             .fontColor(this.manageConfigured() ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.FFFAF4', this.appScheme));
           Image(!this.manageConfigured() ?
             (this.appScheme === 'night' ? $r('app.media.reader_tts_configure_chevron_theme_night') : $r('app.media.reader_tts_configure_chevron')) :
@@ -426,7 +427,7 @@ export struct ReaderControlTtsTimerCard {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Text(ttsTimerPresetLabel(minutes)).fontFamily(TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.fontFamily)
           .fontSize(TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.fontSizeFp)
-          .lineHeight(TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.lineHeightFp, TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.fontSizeFp))
           .fontWeight(TYPE_READER_TTS_RETAINED_TIMER_PRESET_VALUE.fontWeight)
           .textAlign(TextAlign.Center).fontColor(readerTtsPresetLabelColor(this.presetIsSelected(minutes), this.appScheme))
           .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);

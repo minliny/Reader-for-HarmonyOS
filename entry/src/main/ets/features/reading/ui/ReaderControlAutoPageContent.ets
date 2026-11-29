@@ -2,7 +2,9 @@ import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial'
 import { readerControlActor, readerControlPaidResponses, readerControlUnit, readerControlLerp, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import { readerControlAutoPageMinimumFacts, readerControlAutoPageStatusLabel, measureReaderControlAutoPageMinimum, readerControlAutoPageMinimumFonts, type ReaderControlAutoPageMinimumProfile, type ReaderControlAutoPageTextMinimum } from './ReaderControlAutoPageMinimum';
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
-import { TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_NUMBER, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_META, TYPE_READER_AUTO_SPEED_LABEL_FULL, TYPE_READER_AUTO_SPEED_LABEL_QUICK, TYPE_READER_AUTO_SPEED_VALUE_FULL, TYPE_READER_AUTO_SPEED_VALUE_QUICK, TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_META, TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_META, TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_PANEL_LABEL, TYPE_READER_PANEL_NUMBER, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_META, TYPE_READER_AUTO_SPEED_LABEL_FULL, TYPE_READER_AUTO_SPEED_LABEL_QUICK, TYPE_READER_AUTO_SPEED_VALUE_FULL, TYPE_READER_AUTO_SPEED_VALUE_QUICK, TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_META, TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_META, TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE, TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
@@ -830,7 +832,7 @@ export struct ReaderControlAutoPageContent {
   private quickHeader() {
     Row() {
       Text('自动翻页').layoutWeight(1).fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL.fontWeight)
-        .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(1);
+        .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_LABEL.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       Text(this.headerMeta('control')).fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_META.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_QUICK_HEADER_META.fontSizeFp)
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).maxLines(1);
     }.width(this.frame().quickHeader.width).height(this.frame().quickHeader.height)
@@ -869,7 +871,7 @@ export struct ReaderControlAutoPageContent {
   private moduleHeader(kind: 'control' | 'details') {
     Row() {
       Text(kind === 'control' ? '自动翻页控制' : '详细配置').layoutWeight(1).fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE.fontWeight)
-        .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(1);
+        .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_MODULE_HEADER_VALUE.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       if (kind === 'control') {
         Row().width(6).height(6).borderRadius(3).margin({ right: 5 })
           .backgroundColor(readerAppColor(this.status === 'running' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appScheme))
@@ -938,7 +940,7 @@ export struct ReaderControlAutoPageContent {
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(8).position({ x: (this.chapterActor(previous).width - 27) / 2, y: 5 });
       Text(previous ? '上一章' : '下一章').width(this.textMetric('chapterLabelWidth', 27))
         .height(this.textMetric('chapterLabelHeight', 9)).fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontFamily)
-        .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+        .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_CHAPTER_BUTTON_VALUE.fontSizeFp)).fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
         .textAlign(TextAlign.Center).position({ x: this.textMetric('chapterLabelWidth', 27) > 27 ?
           Math.max(0, (this.chapterActor(previous).width - this.textMetric('chapterLabelWidth', 27)) / 2) : 22.5, y: 39 });
     }.width('100%').height('100%').accessibilityLevel('no-hide-descendants');
@@ -970,7 +972,7 @@ export struct ReaderControlAutoPageContent {
       // to 1939:801 above, not this label (the previous Full adapter mixed them).
       Text('自动翻页').width(this.textMetric('runningLabelWidth', 36)).height(this.textMetric('runningLabelHeight', 9))
         .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.lineHeightFp as number).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).textAlign(TextAlign.Center).opacity(this.p())
+        .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_RUNNING_BUTTON_LABEL.fontSizeFp)).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).textAlign(TextAlign.Center).opacity(this.p())
         .position({ x: this.textMetric('runningLabelWidth', 36) > 36 ?
           Math.max(0, (this.frame().toggle.width - this.textMetric('runningLabelWidth', 36)) / 2) : 29.4921875, y: 39 });
     }.width('100%').height('100%').accessibilityLevel('no-hide-descendants');
@@ -997,7 +999,7 @@ export struct ReaderControlAutoPageContent {
       .enabled(this.sharedInput() && this.status !== 'stopped').opacity(this.status === 'stopped' ? 0.4 : 1)
       .accessibilityText('停止自动翻页').onClick((): void => { if (this.sharedInput() && this.status !== 'stopped') this.onStop(); });
     Text('停止').width(this.frame().stopLabel.width).height(this.frame().stopLabel.height)
-      .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.lineHeightFp as number)
+      .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp))
       .fontColor(readerAppColor('app.control.paint.8C3D36', this.appScheme)).textAlign(TextAlign.Center)
       .position({ x: this.frame().stopLabel.x, y: this.frame().stopLabel.y }).hitTestBehavior(HitTestMode.None);
   }
@@ -1034,9 +1036,9 @@ export struct ReaderControlAutoPageContent {
           .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.fontFamily)
           .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.fontWeight)
           .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.fontSizeFp)
-          .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Text(this.timerSummaryText)
           .width(this.textMetric('timerMetaWidth', 27.8))
           .height(this.textMetric('timerMetaHeight', 12))
@@ -1044,10 +1046,10 @@ export struct ReaderControlAutoPageContent {
           .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.fontFamily)
           .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.fontWeight)
           .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.fontSizeFp)
-          .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_META.fontSizeFp))
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
           .textAlign(TextAlign.End)
-          .maxLines(1);
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       .width(this.sectionInnerWidth())
       .height(this.textMetric('timerTitleHeight', 14.4))
@@ -1067,9 +1069,9 @@ export struct ReaderControlAutoPageContent {
           .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.fontFamily)
             .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.fontWeight)
             .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.fontSizeFp)
-            .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_SECONDARY.fontSizeFp))
             .halfLeading(true).fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .maxLines(1);
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         .width(this.textMetric('timerLabelWidth', 84))
         .height(this.textMetric('timerLabelHeight', 30))
@@ -1084,7 +1086,7 @@ export struct ReaderControlAutoPageContent {
           .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.fontFamily)
             .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.fontWeight)
             .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.fontSizeFp)
-            .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_TIMER_SECTION_LABEL_TERTIARY.fontSizeFp))
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
             .textAlign(TextAlign.Center)
             .position({ x: this.timerWheelWidth() + 8,
@@ -1133,7 +1135,7 @@ export struct ReaderControlAutoPageContent {
   private speedStepButton(increase: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(increase ? '+' : '−').width(this.textMetric('stepLabelWidth', 18)).height(this.textMetric('stepLabelHeight', 18))
-        .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.lineHeightFp as number)
+        .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_STEP_BUTTON_VALUE.fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_ICON', this.appScheme)).textAlign(TextAlign.Center).accessibilityLevel('no');
     }.width(this.speedActor(increase ? 'plus' : 'minus').width).height(this.speedActor(increase ? 'plus' : 'minus').height).padding(0)
       .backgroundColor(this.isFrostedInner() ?
@@ -1158,22 +1160,22 @@ export struct ReaderControlAutoPageContent {
         Text('翻页速度').id(this.speedActorId('title'))
           .width(this.speedActor('title').width).height(this.speedActor('title').height)
           .fontFamily(TYPE_READER_AUTO_SPEED_LABEL_QUICK.fontFamily).fontWeight(TYPE_READER_AUTO_SPEED_LABEL_QUICK.fontWeight)
-          .fontSize(readerControlLerp(TYPE_READER_AUTO_SPEED_LABEL_QUICK.fontSizeFp, TYPE_READER_AUTO_SPEED_LABEL_FULL.fontSizeFp, this.p())).lineHeight(TYPE_READER_AUTO_SPEED_LABEL_QUICK.lineHeightFp as number)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(this.minimumProfile() === undefined ? 1 : undefined)
+          .fontSize(readerControlLerp(TYPE_READER_AUTO_SPEED_LABEL_QUICK.fontSizeFp, TYPE_READER_AUTO_SPEED_LABEL_FULL.fontSizeFp, this.p())).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_SPEED_LABEL_QUICK.lineHeightFp, TYPE_READER_AUTO_SPEED_LABEL_QUICK.fontSizeFp))
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).maxLines(this.minimumProfile() === undefined ? 1 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: this.speedActor('title').x, y: this.speedActor('title').y });
         Text(`${this.effectiveSpeedSeconds()} 秒`).id(this.speedActorId('current'))
           .width(this.speedActor('current').width).height(this.speedActor('current').height)
           .fontFamily(TYPE_READER_AUTO_SPEED_VALUE_QUICK.fontFamily).fontWeight(TYPE_READER_AUTO_SPEED_VALUE_QUICK.fontWeight)
-          .fontSize(readerControlLerp(TYPE_READER_AUTO_SPEED_VALUE_QUICK.fontSizeFp, TYPE_READER_AUTO_SPEED_VALUE_FULL.fontSizeFp, this.p())).lineHeight(TYPE_READER_AUTO_SPEED_VALUE_QUICK.lineHeightFp as number)
+          .fontSize(readerControlLerp(TYPE_READER_AUTO_SPEED_VALUE_QUICK.fontSizeFp, TYPE_READER_AUTO_SPEED_VALUE_FULL.fontSizeFp, this.p())).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_SPEED_VALUE_QUICK.lineHeightFp, TYPE_READER_AUTO_SPEED_VALUE_QUICK.fontSizeFp))
           .fontColor(readerAppColor(this.p() === 0 ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appScheme))
-          .textAlign(TextAlign.Center).maxLines(1)
+          .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: this.speedActor('current').x, y: this.speedActor('current').y });
         this.speedStepButton(false);
         this.speedStepButton(true);
         Text('2 秒').id(this.speedActorId('minimum'))
           .width(this.speedActor('minimum').width).height(this.speedActor('minimum').height)
-          .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.lineHeightFp as number)
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).maxLines(1)
+          .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp))
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: this.speedActor('minimum').x, y: this.speedActor('minimum').y })
           .opacity(this.speedActor('minimum').opacity)
           .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
@@ -1194,8 +1196,8 @@ export struct ReaderControlAutoPageContent {
           .position({ x: this.speedActor('slider').x, y: this.speedActor('slider').y });
         Text('20 秒').id(this.speedActorId('maximum'))
           .width(this.speedActor('maximum').width).height(this.speedActor('maximum').height)
-          .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp).lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.lineHeightFp as number)
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).textAlign(TextAlign.End).maxLines(1)
+          .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontFamily as string).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_SPEED_ROW_LABEL.fontSizeFp))
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: this.speedActor('maximum').x, y: this.speedActor('maximum').y })
           .opacity(this.speedActor('maximum').opacity)
           .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
@@ -1221,9 +1223,9 @@ export struct ReaderControlAutoPageContent {
           .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.fontWeight)
         .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_FOLLOW_HIGHLIGHT_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .maxLines(this.minimumProfile() === undefined ? 1 : undefined);
+        .maxLines(this.minimumProfile() === undefined ? 1 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis });
       // The soft Night surface shares the thumb's RGB. Use the shared off-track
       // palette at Night while retaining this control's authored Day surface.
       ReaderToggle({

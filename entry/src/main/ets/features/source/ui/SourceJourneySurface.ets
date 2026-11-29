@@ -33,6 +33,7 @@ import { sourceV9BlocksOuterBackPreview, sourceV9ForegroundPane, sourceV9GroupRo
 import type { SourceToolsSelection } from '../application/SourceToolsOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 interface SourceJourneyPaneOpening {
   readonly pane: SourceV9ForegroundPane;
   readonly generation: number;
@@ -532,7 +533,7 @@ export struct SourceJourneySurface {
     Scroll() {
       Text(`确定删除所选 ${this.deleteSourceIds.length} 个书源吗？将同时清除相关登录会话，删除后无法恢复。`)
         .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
     }.width('100%').constraintSize({ maxHeight: '45%' }).scrollBar(BarState.Auto);
   }

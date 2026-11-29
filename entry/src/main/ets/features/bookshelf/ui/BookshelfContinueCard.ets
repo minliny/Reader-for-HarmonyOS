@@ -13,6 +13,7 @@ import {
   TYPE_SHELF_CONTINUE_LABEL,
   TYPE_SHELF_CONTINUE_TITLE,
   TYPE_SHELF_LIST_STATUS,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -118,21 +119,21 @@ export struct BookshelfContinueCard {
     Column({ space: this.continueCardFrame().textGap }) {
       Text(this.continueReading?.title ?? '').width('100%')
         .fontFamily(TYPE_SHELF_CONTINUE_TITLE.fontFamily).fontWeight(TYPE_SHELF_CONTINUE_TITLE.fontWeight)
-        .fontSize(TYPE_SHELF_CONTINUE_TITLE.fontSizeFp).lineHeight(TYPE_SHELF_CONTINUE_TITLE.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_CONTINUE_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_CONTINUE_TITLE.lineHeightFp, TYPE_SHELF_CONTINUE_TITLE.fontSizeFp))
         .letterSpacing(TYPE_SHELF_CONTINUE_TITLE.letterSpacingFp as number)
         .minFontScale(1).maxFontScale(this.continueCardFontScale())
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
       Text(this.continueReading?.author ?? '').width('100%')
         .fontFamily(TYPE_SHELF_CONTINUE_AUTHOR.fontFamily).fontWeight(TYPE_SHELF_CONTINUE_AUTHOR.fontWeight)
-        .fontSize(TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp).lineHeight(TYPE_SHELF_CONTINUE_AUTHOR.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_CONTINUE_AUTHOR.lineHeightFp, TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp))
         .letterSpacing(TYPE_SHELF_CONTINUE_AUTHOR.letterSpacingFp as number)
         .minFontScale(1).maxFontScale(this.continueCardFontScale())
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
       Text(this.continueReadingPosition(this.continueReading)).width('100%')
         .fontFamily(TYPE_SHELF_CONTINUE_AUTHOR.fontFamily).fontWeight(TYPE_SHELF_CONTINUE_AUTHOR.fontWeight)
-        .fontSize(TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp).lineHeight(TYPE_SHELF_CONTINUE_AUTHOR.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_CONTINUE_AUTHOR.lineHeightFp, TYPE_SHELF_CONTINUE_AUTHOR.fontSizeFp))
         .letterSpacing(TYPE_SHELF_CONTINUE_AUTHOR.letterSpacingFp as number)
         .minFontScale(1).maxFontScale(this.continueCardFontScale())
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1)
@@ -159,9 +160,9 @@ export struct BookshelfContinueCard {
   private continueCardReadAction() {
     Stack({ alignContent: Alignment.Center }) {
       Text('阅读').fontFamily(TYPE_SHELF_ACTION.fontFamily).fontWeight(TYPE_SHELF_ACTION.fontWeight)
-        .fontSize(TYPE_SHELF_ACTION.fontSizeFp).lineHeight(TYPE_SHELF_ACTION.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_ACTION.lineHeightFp, TYPE_SHELF_ACTION.fontSizeFp))
         .letterSpacing(TYPE_SHELF_ACTION.letterSpacingFp as number)
-        .minFontScale(1).maxFontScale(this.continueCardFontScale()).maxLines(2).textAlign(TextAlign.Center)
+        .minFontScale(1).maxFontScale(this.continueCardFontScale()).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
         .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme));
     }
     .width(this.continueCardFrame().actionWidth)
@@ -177,7 +178,7 @@ export struct BookshelfContinueCard {
           ? { role: 'scroll-content', id: 'shelf-continue-heading', scope: 'bookshelf', active: !this.headerScrolled,
             expectedContentGapVp: bookshelfHeaderSpec().contentGap } as LayoutInvariantTag : undefined)
         .fontFamily(TYPE_SHELF_CONTINUE_LABEL.fontFamily).fontWeight(TYPE_SHELF_CONTINUE_LABEL.fontWeight)
-        .fontSize(TYPE_SHELF_CONTINUE_LABEL.fontSizeFp).lineHeight(TYPE_SHELF_CONTINUE_LABEL.lineHeightFp as number)
+        .fontSize(TYPE_SHELF_CONTINUE_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_CONTINUE_LABEL.lineHeightFp, TYPE_SHELF_CONTINUE_LABEL.fontSizeFp))
         .letterSpacing(TYPE_SHELF_CONTINUE_LABEL.letterSpacingFp as number)
         .minFontScale(1).maxFontScale(this.continueCardFontScale())
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1)

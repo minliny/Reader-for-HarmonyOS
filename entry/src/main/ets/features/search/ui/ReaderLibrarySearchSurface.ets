@@ -1199,7 +1199,7 @@ export struct ReaderLibrarySearchSurface {
                   .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
                   .fontSize(13)
                   .fontWeight(FontWeight.Bold)
-                  .lineHeight(18).halfLeading(true)
+                  .lineHeight('18fp').halfLeading(true)
                   .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
                   .fontColor(readerAppColor(this.submitButtonActive() ? 'TOK_ON_PRIMARY' : 'TOK_MUTED', this.scheme));
               }.width(this.actionWidth()).height(this.searchActionVisualHeight())

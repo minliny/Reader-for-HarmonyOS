@@ -23,6 +23,7 @@ import {
   TYPE_SHELF_MANAGEMENT_HEADING,
   TYPE_SHELF_MANAGEMENT_META,
   TYPE_SHELF_MANAGEMENT_NOTE,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import {
   TOK_BORDER_W,
@@ -143,7 +144,7 @@ export struct BookshelfManagementPage {
           .enableLoading(this.appForeground && !this.appReduceMotion);
         Text(this.snapshot.statusMessage).layoutWeight(1).fontFamily(MESSAGE_BODY.fontFamily)
           .fontWeight(MESSAGE_BODY.fontWeight)
-          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       }.width('100%').padding({ top: 12, bottom: 12 });
     } else if (!this.originalPending() && this.recovery().canRetry) {
@@ -293,12 +294,12 @@ export struct BookshelfManagementPage {
               .fontFamily(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontFamily)
               .fontWeight(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontWeight)
               .fontSize(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)
-              .lineHeight(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp as number).width('100%')
+              .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)).width('100%')
               .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
             Text(`${book.author} · ${book.group ?? '未分组'}`)
               .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
               .fontWeight(TYPE_SHELF_MANAGEMENT_META.fontWeight)
-              .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(TYPE_SHELF_MANAGEMENT_META.lineHeightFp as number).width('100%')
+              .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp)).width('100%')
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
           }
           .layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
@@ -371,7 +372,7 @@ export struct BookshelfManagementPage {
       .fontFamily(TYPE_SHELF_MANAGEMENT_HEADING.fontFamily)
       .fontWeight(TYPE_SHELF_MANAGEMENT_HEADING.fontWeight)
       .fontSize(TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp)
-      .lineHeight(TYPE_SHELF_MANAGEMENT_HEADING.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_HEADING.lineHeightFp, TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp))
       .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
   }
 

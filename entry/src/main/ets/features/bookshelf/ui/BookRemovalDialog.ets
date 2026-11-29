@@ -10,6 +10,7 @@ import { resolveDialogSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderInsetsVp, ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 /** Figma Library/BookDetail/DeleteDialog 2269:46. The caller owns removal
  * admission and persistence; this native modal owns only confirmation UI.
  * Surface/header/actions come from the shared dialog surface family; this
@@ -77,7 +78,7 @@ export struct BookRemovalDialog {
     Text(this.message)
       .width('100%')
       .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight).fontSize(MESSAGE_BODY.fontSizeFp)
-      .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
       .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme))
       .constraintSize({ minHeight: 50 });
   }

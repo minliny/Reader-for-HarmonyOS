@@ -17,7 +17,9 @@ import { readerControlAppearanceSelectValue, readerControlAppearanceMetricLabel,
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_CAPTION, TYPE_READER_APPEARANCE_RETAINED_FONT_CELL_PREVIEW, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL_TERTIARY, TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL, TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE, TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE, TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_STEP_BUTTON_VALUE, TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_PANEL_CAPTION, TYPE_READER_APPEARANCE_RETAINED_FONT_CELL_PREVIEW, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL_TERTIARY, TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL, TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE, TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE, TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_STEP_BUTTON_VALUE, TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY, TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { prepareReaderFontFamily, readerFontFamilyReady, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerAppColor, readerThemeDefinition, type ReaderThemeScheme } from '../../../ui/foundation/ReaderThemeRegistry';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -890,7 +892,7 @@ export struct ReaderControlAppearanceContent {
           Text('Aa').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight).fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).fontColor(readerThemeDefinition(theme).ink);
         }.width('100%').height(24).justifyContent(FlexAlign.Center).backgroundColor(this.themeColor(theme))
           .borderRadius(6).border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) });
-        Text(this.themeLabel(theme)).fontFamily(TYPE_READER_PANEL_CAPTION.fontFamily).fontWeight(TYPE_READER_PANEL_CAPTION.fontWeight).fontSize(TYPE_READER_PANEL_CAPTION.fontSizeFp).maxLines(1).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.themeLabel(theme)).fontFamily(TYPE_READER_PANEL_CAPTION.fontFamily).fontWeight(TYPE_READER_PANEL_CAPTION.fontWeight).fontSize(TYPE_READER_PANEL_CAPTION.fontSizeFp).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
       }.width('100%').padding(3).accessibilityLevel('no-hide-descendants');
     }.id(`reader-control-theme-${theme}`).layoutWeight(1).constraintSize({ minHeight: 48 }).padding(0).opacity(1)
       .attributeModifier(new ReaderIslandControlFrame(this.appThemeScheme, this.currentInputEnabled(),
@@ -1011,12 +1013,12 @@ export struct ReaderControlAppearanceContent {
   @Builder
   private themeHeaders() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Text('主题库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.lineHeightFp as number)
+      Text('主题库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontSizeFp))
         .fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
         .attributeModifier(new ReaderAppearanceTextMaximum(this.minimumProfile() === undefined ? undefined : Math.max(1, this.frame().quickThemeHeader.width - 96)))
         .wordBreak(WordBreak.BREAK_WORD).position({ x: 0, y: 0 });
-      Text(this.themeSummary()).width(88).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.lineHeightFp as number)
-        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).maxLines(1).textAlign(TextAlign.End)
+      Text(this.themeSummary()).width(88).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META.fontSizeFp))
+        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End)
         .position({ x: Math.max(0, this.frame().quickThemeHeader.width - 88), y: 3.95 });
     }.width(this.frame().quickThemeHeader.width).height(this.frame().quickThemeHeader.height)
       .position(this.actorPosition(this.frame().quickThemeHeader, true))
@@ -1024,12 +1026,12 @@ export struct ReaderControlAppearanceContent {
       .accessibilityLevel(this.motionProgress === 0 ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(HitTestMode.None);
     Stack({ alignContent: Alignment.TopStart }) {
-      Text('主题库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.lineHeightFp as number)
+      Text('主题库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontSizeFp))
         .fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_LABEL_SECONDARY.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
         .attributeModifier(new ReaderAppearanceTextMaximum(this.minimumProfile() === undefined ? undefined : Math.max(1, this.frame().fullThemeHeader.width - 148)))
         .wordBreak(WordBreak.BREAK_WORD).position({ x: 0, y: 1 });
-      Text(this.themeSummary()).width(140).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.lineHeightFp as number)
-        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).maxLines(1).textAlign(TextAlign.End)
+      Text(this.themeSummary()).width(140).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_HEADERS_META_SECONDARY.fontSizeFp))
+        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End)
         .position({ x: Math.max(0, this.frame().fullThemeHeader.width - 140), y: 3 });
     }.width(this.frame().fullThemeHeader.width).height(this.frame().fullThemeHeader.height)
       .position(this.actorPosition(this.frame().fullThemeHeader))
@@ -1042,8 +1044,8 @@ export struct ReaderControlAppearanceContent {
   private themeShell(theme: ReaderAppearanceTheme, index: number) {
     Stack({ alignContent: Alignment.TopStart }) {
       Text(this.themeLabel(theme)).width(Math.max(0, this.frame().themeShells[index].width - 10))
-        .height(this.minimumProfile()?.themeLabelHeight ?? 13).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.lineHeightFp as number)
-        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center).maxLines(1)
+        .height(this.minimumProfile()?.themeLabelHeight ?? 13).fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontFamily).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontWeight).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontSizeFp))
+        .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .position({ x: 5, y: 39 });
     }.width(this.frame().themeShells[index].width).height(this.frame().themeShells[index].height).borderRadius(8)
       .backgroundColor(this.isFrostedInner() ?
@@ -1088,7 +1090,7 @@ export struct ReaderControlAppearanceContent {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Text(this.defaultThemeActionLabel(day)).width(Math.max(0, 74 - TOK_BORDER_W * 2))
       .height(Math.max(0, (this.minimumProfile()?.themeActionHeight ?? 28) - TOK_BORDER_W * 2))
-      .fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.lineHeightFp as number).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontWeight)
+      .fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontSizeFp)).fontWeight(TYPE_READER_APPEARANCE_RETAINED_THEME_ACTION_VALUE.fontWeight)
       .wordBreak(WordBreak.BREAK_WORD).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).textAlign(TextAlign.Center);
     }.width(74).height(this.minimumProfile()?.themeActionHeight ?? 28).padding(0).backgroundColor(Color.Transparent)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
@@ -1121,7 +1123,7 @@ export struct ReaderControlAppearanceContent {
   @Builder
   private fontHeaders() {
     Text('字体库').width(this.frame().quickFontHeader.width).height(this.frame().quickFontHeader.height)
-      .fontFamily(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.lineHeightFp as number).fontWeight(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontWeight)
+      .fontFamily(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontSizeFp)).fontWeight(TYPE_READER_APPEARANCE_RETAINED_FONT_HEADERS_LABEL.fontWeight)
       .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).position(this.actorPosition(this.frame().quickFontHeader, true))
       .accessibilityLevel(this.motionProgress === 0 ? 'auto' : 'no-hide-descendants')
       .opacity(this.frame().quickFontHeader.opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
@@ -1270,7 +1272,7 @@ export struct ReaderControlAppearanceContent {
   private layoutLibrary() {
     Stack({ alignContent: Alignment.TopStart }) {
       Row() {
-        Text('排版库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.lineHeightFp as number).fontWeight(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+        Text('排版库').fontFamily(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontSizeFp)).fontWeight(TYPE_READER_APPEARANCE_RETAINED_LAYOUT_LIBRARY_LABEL.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
           .attributeModifier(new ReaderAppearanceTextMaximum(this.minimumProfile() === undefined ? undefined : Math.max(1, this.frame().sectionWidth - 8)))
           .wordBreak(WordBreak.BREAK_WORD);
       }.width(Math.max(0, this.frame().sectionWidth - 8)).height(this.layoutHeaderHeight())
@@ -1312,9 +1314,9 @@ export struct ReaderControlAppearanceContent {
 
   @Builder
   private selectFieldContent(kind: string, y: () => number) {
-      Text(this.selectLabel(kind)).fontFamily(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.lineHeightFp as number)
+      Text(this.selectLabel(kind)).fontFamily(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontSizeFp))
         .height(this.minimumProfile()?.selectLabelHeight ?? 18)
-        .fontWeight(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1);
+        .fontWeight(TYPE_READER_APPEARANCE_RETAINED_SELECT_FIELD_VALUE.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       Blank();
       ReaderSelect({ value: this.selectValue(kind), options: this.selectOptions(kind),
         isOpen: this.openSelect === kind && !this.selectClosing, variant: 'appearanceLibrary',
@@ -1411,7 +1413,7 @@ export struct ReaderControlAppearanceContent {
   @Builder
   private stepperRow(metric: ReaderAppearanceMetric, y: () => number) {
     Stack({ alignContent: Alignment.TopStart }) {
-      Text(this.metricLabel(metric)).height(this.minimumProfile()?.stepperLabelHeight ?? 18).fontFamily(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontSizeFp).lineHeight(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.lineHeightFp as number)
+      Text(this.metricLabel(metric)).height(this.minimumProfile()?.stepperLabelHeight ?? 18).fontFamily(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontFamily).fontSize(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.lineHeightFp, TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontSizeFp))
         .fontWeight(TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
         .position({ x: 13, y: this.minimumProfile()?.stepperStacked ? 12 : this.stepperControlTop(12) });
       Row().width((this.minimumProfile()?.stepperValueWidth ?? 44) + (this.minimumProfile()?.stepButtonTextWidth ?? 26) * 2 + 2)

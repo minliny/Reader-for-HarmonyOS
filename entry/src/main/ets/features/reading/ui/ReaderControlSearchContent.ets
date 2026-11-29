@@ -19,7 +19,9 @@ import { ReaderControlQuickBack } from './ReaderControlQuickBack';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
-import { TYPE_READER_SNIPPET_INLINE_MATCH, TYPE_READER_SNIPPET_INLINE_REGULAR, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE, TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET, TYPE_SEARCH_FIELD_ACTION } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_SNIPPET_INLINE_MATCH, TYPE_READER_SNIPPET_INLINE_REGULAR, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE, TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET, TYPE_SEARCH_FIELD_ACTION,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { PathShape } from '@ohos.arkui.shape';
@@ -747,8 +749,8 @@ export struct ReaderControlSearchContent {
           .opacity(1 - this.frame().actionLabelOpacity);
         Text('搜索')
           .fontFamily(TYPE_SEARCH_FIELD_ACTION.fontFamily).fontWeight(TYPE_SEARCH_FIELD_ACTION.fontWeight)
-          .fontSize(TYPE_SEARCH_FIELD_ACTION.fontSizeFp).lineHeight(TYPE_SEARCH_FIELD_ACTION.lineHeightFp as number)
-          .maxLines(1).halfLeading(true)
+          .fontSize(TYPE_SEARCH_FIELD_ACTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SEARCH_FIELD_ACTION.lineHeightFp, TYPE_SEARCH_FIELD_ACTION.fontSizeFp))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).halfLeading(true)
           .fontColor(readerAppColor(this.canSearch() ? 'app.control.onPrimary' : 'TOK_READ_MUTED', this.appThemeScheme))
           .opacity(this.frame().actionLabelOpacity);
       }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
@@ -828,7 +830,7 @@ export struct ReaderControlSearchContent {
         if (this.frame().cacheScopeHeightVp > 0) {
           Text(this.statusText()).width(this.frame().results.width).height(this.frame().cacheScopeHeightVp)
             .fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center)
             .wordBreak(WordBreak.BREAK_WORD).hitTestBehavior(HitTestMode.None)
             .position({ x: 0, y: Math.max(0, this.frame().results.height - this.frame().cacheScopeHeightVp) })
@@ -898,7 +900,7 @@ export struct ReaderControlSearchContent {
           Text(this.displayResults()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
             .attributeModifier(new ReaderSearchMeasuredMessageFrame(this.frame().loadMoreHeightVp > 0))
             .fontFamily(MESSAGE_BODY.fontFamily).fontSize(MESSAGE_BODY.fontSizeFp)
-            .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           ReaderRecoveryAction({ label: this.displayResults()?.continuationRetryable === true ? '重试' : '重新搜索', variant: 'text', isBusy: this.displayResults()?.loadingMore === true,
             generation: this.displayedResultScope(),
@@ -920,7 +922,7 @@ export struct ReaderControlSearchContent {
       Stack({ alignContent: Alignment.TopStart }) {
         Text(this.resultTitle(this.currentResult(chapterIndex, chapterOffset)))
           .width(Math.max(0, this.frame().firstResult.width - 18)).height(this.frame().titleHeightVp)
-          .fontFamily(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontFamily).fontSize(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontSizeFp).lineHeight(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.lineHeightFp as number)
+          .fontFamily(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontFamily).fontSize(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.lineHeightFp, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontSizeFp))
           .fontWeight(TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontWeight).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .position({ x: 9, y: 9.09375 });
@@ -949,7 +951,7 @@ export struct ReaderControlSearchContent {
     }
     .width(Math.max(0, this.frame().firstResult.width - 18)).height(this.frame().snippetHeightVp)
     .padding({ left: 11 }).border({ width: { left: TOK_BORDER_W }, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
-    .fontFamily(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.fontFamily as string).fontSize(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.fontSizeFp).lineHeight(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.lineHeightFp as number)
+    .fontFamily(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.fontFamily as string).fontSize(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.lineHeightFp, TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET.fontSizeFp))
     .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
     .position({ x: 9, y: 18.09375 + this.frame().titleHeightVp });
   }

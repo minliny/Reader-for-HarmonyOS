@@ -1,4 +1,4 @@
-import { TYPE_APP_FILTER_OPTION, TYPE_APP_INHERITED_BODY } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_FILTER_OPTION, TYPE_APP_INHERITED_BODY, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
@@ -46,7 +46,7 @@ export struct BookshelfGroupSelector {
   private groupChip(group: string, label: string, nativeId: string) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
         Text(label).fontFamily(TYPE_APP_FILTER_OPTION.fontFamily).fontWeight(TYPE_APP_FILTER_OPTION.fontWeight)
-          .fontSize(TYPE_APP_FILTER_OPTION.fontSizeFp).lineHeight(TYPE_APP_FILTER_OPTION.lineHeightFp as number)
+          .fontSize(TYPE_APP_FILTER_OPTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_FILTER_OPTION.lineHeightFp, TYPE_APP_FILTER_OPTION.fontSizeFp))
           .fontColor(readerAppColor(group === this.selectedGroup ? 'TOK_GREEN' : 'TOK_INK', this.appThemeScheme))
           .accessibilityLevel('no').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 12, right: 12, top: 5, bottom: 5 })

@@ -13,7 +13,9 @@ import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface'
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { TYPE_READER_TTS_CHOICE_REGULAR, TYPE_READER_TTS_CHOICE_SELECTED, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_VOICE_REGULAR, TYPE_READER_TTS_VOICE_SELECTED } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_TTS_CHOICE_REGULAR, TYPE_READER_TTS_CHOICE_SELECTED, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_VOICE_REGULAR, TYPE_READER_TTS_VOICE_SELECTED,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { TYPE_READER_TTS_CONFIG_BUILD_LABEL, TYPE_READER_TTS_CONFIG_BUILD_STATUS, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY, TYPE_READER_TTS_CONFIG_FORMAT_CHOICE_LABEL, TYPE_READER_TTS_CONFIG_MANAGER_FOOTER_SAVE, TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL, TYPE_READER_TTS_CONFIG_MANAGER_FORM_STATUS, TYPE_READER_TTS_CONFIG_MANAGER_FORM_VALUE, type ReaderTextStyle } from '../../../ui/foundation/ReaderTypography';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -445,7 +447,7 @@ export struct ReaderTtsConfigOverlay {
         .height(this.messageHeight(this.displayedStatus(failure), this.panelWidth()))
         .fontFamily(TYPE_READER_TTS_CONFIG_BUILD_STATUS.fontFamily).fontSize(TYPE_READER_TTS_CONFIG_BUILD_STATUS.fontSizeFp)
         .fontWeight(TYPE_READER_TTS_CONFIG_BUILD_STATUS.fontWeight)
-        .lineHeight(TYPE_READER_TTS_CONFIG_BUILD_STATUS.lineHeightFp as number).wordBreak(WordBreak.BREAK_WORD)
+        .lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_BUILD_STATUS.lineHeightFp, TYPE_READER_TTS_CONFIG_BUILD_STATUS.fontSizeFp)).wordBreak(WordBreak.BREAK_WORD)
         .fontColor(readerAppColor(failure ? 'TOK_TTS_CLAY' : 'TOK_TTS_MUTED', this.appThemeScheme)).padding(STATUS_PADDING);
     }
   }
@@ -507,12 +509,18 @@ export struct ReaderTtsConfigOverlay {
         Text(this.currentChoice(choice).label.includes('女') ? '女' : this.currentChoice(choice).label.includes('男') ? '男' : '声')
           .width(READER_TTS_CONFIG_VOICE_BADGE_WIDTH).height(READER_TTS_CONFIG_VOICE_BADGE_WIDTH)
           .textAlign(TextAlign.Center).fontFamily(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontFamily)
-          .fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontWeight).fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontSizeFp).lineHeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.lineHeightFp as number)
+          .fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontWeight).fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.lineHeightFp, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE.fontSizeFp))
           .fontColor(readerAppColor('TOK_TTS_TEAL', this.appThemeScheme)).backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)).borderRadius(17);
       }
       Column({ space: 0 }) {
         Text(this.voicePicker ? this.currentChoice(choice).label.split(' · ')[0] : this.currentChoice(choice).label).width('100%')
-          .fontFamily(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontFamily : TYPE_READER_TTS_VOICE_REGULAR.fontFamily) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontFamily : TYPE_READER_TTS_CHOICE_REGULAR.fontFamily)).fontSize(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_CHOICE_REGULAR.fontSizeFp)).lineHeight((this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.lineHeightFp : TYPE_READER_TTS_VOICE_REGULAR.lineHeightFp) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.lineHeightFp : TYPE_READER_TTS_CHOICE_REGULAR.lineHeightFp)) as number)
+          .fontFamily(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontFamily : TYPE_READER_TTS_VOICE_REGULAR.fontFamily) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontFamily : TYPE_READER_TTS_CHOICE_REGULAR.fontFamily)).fontSize(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_CHOICE_REGULAR.fontSizeFp)).lineHeight(this.voicePicker
+            ? (choice.id === this.selectedId
+              ? readerLineHeightFp(TYPE_READER_TTS_VOICE_SELECTED.lineHeightFp, TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp)
+              : readerLineHeightFp(TYPE_READER_TTS_VOICE_REGULAR.lineHeightFp, TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp))
+            : (choice.id === this.selectedId
+              ? readerLineHeightFp(TYPE_READER_TTS_CHOICE_SELECTED.lineHeightFp, TYPE_READER_TTS_CHOICE_SELECTED.fontSizeFp)
+              : readerLineHeightFp(TYPE_READER_TTS_CHOICE_REGULAR.lineHeightFp, TYPE_READER_TTS_CHOICE_REGULAR.fontSizeFp)))
           .fontWeight(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontWeight : TYPE_READER_TTS_VOICE_REGULAR.fontWeight) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontWeight : TYPE_READER_TTS_CHOICE_REGULAR.fontWeight),
             { enableVariableFontWeight: true })
           .fontColor(choice.id === this.selectedId ? readerAppColor('TOK_TTS_TEAL', this.appThemeScheme) : readerAppColor('TOK_TTS_INK', this.appThemeScheme))
@@ -520,7 +528,7 @@ export struct ReaderTtsConfigOverlay {
         if (this.voicePicker && this.currentChoice(choice).label.includes(' · ')) {
           Text(this.currentChoice(choice).label.split(' · ').slice(1).join(' · ')).width('100%')
             .fontFamily(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontFamily).fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontWeight)
-            .fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontSizeFp).lineHeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.lineHeightFp as number).fontColor(readerAppColor('TOK_TTS_MUTED', this.appThemeScheme)).maxLines(2);
+            .fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.lineHeightFp, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontSizeFp)).fontColor(readerAppColor('TOK_TTS_MUTED', this.appThemeScheme)).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.layoutWeight(1).constraintSize({ minHeight: 44 }).alignItems(HorizontalAlign.Start);
       }.width('100%').height('100%').alignItems(VerticalAlign.Center)
@@ -539,7 +547,7 @@ export struct ReaderTtsConfigOverlay {
                 .fontFamily(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontFamily)
                 .fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontWeight)
                 .fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontSizeFp)
-                .lineHeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.lineHeightFp as number).halfLeading(true)
+                .lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.lineHeightFp, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontSizeFp)).halfLeading(true)
                 .fontColor(readerAppColor('TOK_TTS_TEAL', this.appThemeScheme));
             }
           }.width('100%').height(this.previewPaintHeight(this.panelWidth())).padding({ left: 8, right: 9 })
@@ -627,7 +635,7 @@ export struct ReaderTtsConfigOverlay {
       .fontFamily(TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.fontFamily)
       .fontWeight(TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.fontWeight)
       .fontSize(TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.fontSizeFp)
-      .lineHeight(TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.lineHeightFp, TYPE_READER_TTS_CONFIG_MANAGER_FORM_LABEL.fontSizeFp))
       .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
   }
 

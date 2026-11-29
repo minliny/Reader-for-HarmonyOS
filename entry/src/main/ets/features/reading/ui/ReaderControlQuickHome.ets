@@ -13,6 +13,7 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderControlDocumentSnapshot, ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
 import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
@@ -797,10 +798,10 @@ function ReaderControlQuickHomeAction($$: ReaderQuickActionBuilderInput) {
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
         .fontSize(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.lineHeightFp, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_INK', $$.quick.host.geometry.scheme()))
         .textAlign(TextAlign.Center)
-        .maxLines($$.quick.host.geometry.profile() === undefined ? 1 : undefined)
+        .maxLines($$.quick.host.geometry.profile() === undefined ? 1 : undefined).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ top: 5.78 });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants')
       .backgroundColor(readerPressSurface($$.quick.host.geometry.frosted() ?
@@ -964,7 +965,7 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
             .fontFamily(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontFamily)
             .fontWeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontWeight)
             .fontSize(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp)
-            .lineHeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp, TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp))
             .fontColor($$.quick.brightnessAutoInkColor())
             .animation($$.quick.brightnessAutoColorAnimation())
             .textAlign(TextAlign.Center);

@@ -364,7 +364,7 @@ export struct ReaderChoiceRow {
   private normalRowContent() {
     Text(this.label).layoutWeight(1)
       .attributeModifier(new ReaderChoiceLabelModifier(this.specId, this.selected))
-      .fontColor(this.textColor()).maxLines(1);
+      .fontColor(this.textColor()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     if (this.hasIcon()) {
       Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight)
         .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 });

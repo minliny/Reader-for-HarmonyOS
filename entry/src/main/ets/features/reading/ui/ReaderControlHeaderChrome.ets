@@ -7,6 +7,7 @@ import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfa
 import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, TYPE_READER_CONTROL_COLLAPSE_UI,
   TYPE_READER_CONTROL_HEADER_INTER, TYPE_READER_CONTROL_HEADER_UI, TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL,
   TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL_SECONDARY, type ReaderTextStyle,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
@@ -85,7 +86,7 @@ class ReaderControlHeaderLineHeight implements AttributeModifier<TextAttribute> 
   private readonly height: number | undefined;
   constructor(height: number | undefined) { this.height = height; }
   applyNormalAttribute(instance: TextAttribute): void {
-    if (this.height !== undefined) instance.lineHeight(this.height);
+    if (this.height !== undefined) instance.lineHeight(`${this.height}fp`);
   }
 }
 
@@ -191,7 +192,7 @@ export function ReaderControlHeaderChrome($$: ReaderControlHeaderInput) {
         .hitTestBehavior(HitTestMode.None);
       Text(headerTitle($$.scene)).fontFamily(headerTitleStyle($$.scene).fontFamily)
         .fontWeight(headerTitleStyle($$.scene).fontWeight, { enableVariableFontWeight: true })
-        .fontSize(headerTitleStyle($$.scene).fontSizeFp).lineHeight(headerTitleStyle($$.scene).lineHeightFp as number)
+        .fontSize(headerTitleStyle($$.scene).fontSizeFp).lineHeight(readerLineHeightFp(headerTitleStyle($$.scene).lineHeightFp, headerTitleStyle($$.scene).fontSizeFp))
         .fontColor(readerAppColor('TOK_READ_INK', $$.scene.read().scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .width(headerPaintLayout($$.scene).title.width).height(headerPaintLayout($$.scene).title.height)
         .position({ x: headerPaintLayout($$.scene).title.x, y: headerPaintLayout($$.scene).title.y });
@@ -221,7 +222,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
   } else if ($$.scene.read().fixedIsland()) {
     Stack({ alignContent: Alignment.Center }) {
       Text('返回').fontFamily(headerActionStyle($$.scene).fontFamily).fontWeight(headerActionStyle($$.scene).fontWeight)
-        .fontSize(headerActionStyle($$.scene).fontSizeFp).maxLines(1)
+        .fontSize(headerActionStyle($$.scene).fontSizeFp).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read().scheme()));
     }.width(headerPaintLayout($$.scene).actionPaint.width).height(headerPaintLayout($$.scene).actionPaint.height)
       .position({ x: headerPaintLayout($$.scene).actionPaint.x, y: headerPaintLayout($$.scene).actionPaint.y })
@@ -276,7 +277,7 @@ function ReaderControlReplaceHeaderChrome($$: ReaderControlHeaderInput) {
     Text('替换规则管理').fontFamily(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontFamily)
       .fontWeight(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontWeight)
       .fontSize(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontSizeFp)
-      .lineHeight(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.lineHeightFp as number)
+      .lineHeight(readerLineHeightFp(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.lineHeightFp, TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontSizeFp))
       .fontColor(readerAppColor('TOK_READ_INK', $$.scene.read().scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .width(headerPaintLayout($$.scene).title.width).height(headerPaintLayout($$.scene).title.height)
       .position({ x: headerPaintLayout($$.scene).title.x, y: headerPaintLayout($$.scene).title.y })

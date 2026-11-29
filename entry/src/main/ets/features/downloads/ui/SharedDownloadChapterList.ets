@@ -7,7 +7,9 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
-import { TYPE_SECTION_HEADING } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SECTION_HEADING,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { TYPE_DOWNLOAD_CHAPTER_TITLE, TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG } from './DownloadTypography';
 import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget } from '../presentation/SharedDownloadProjection';
 import { describeDownloadReadingTarget, downloadChapterDetailLabel } from '../presentation/SharedDownloadProjection';
@@ -457,7 +459,7 @@ interface DownloadChapterToolbarInput {
 function DownloadChapterToolbar(owner: SharedDownloadChapterListOwner, input: DownloadChapterToolbarInput) {
   Row({ space: DOWNLOAD_VISUAL.chapterToolbarGap }) {
     Text('章节内容').fontFamily(TYPE_SECTION_HEADING.fontFamily).fontWeight(TYPE_SECTION_HEADING.fontWeight)
-      .fontSize(TYPE_SECTION_HEADING.fontSizeFp).lineHeight(TYPE_SECTION_HEADING.lineHeightFp as number).halfLeading(true)
+      .fontSize(TYPE_SECTION_HEADING.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SECTION_HEADING.lineHeightFp, TYPE_SECTION_HEADING.fontSizeFp)).halfLeading(true)
       .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).layoutWeight(1);
     if (owner.view.frame.mount.managing()) {
       ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
@@ -473,7 +475,7 @@ function DownloadChapterToolbar(owner: SharedDownloadChapterListOwner, input: Do
     } else {
       Text(input.book().totalChapters === undefined ? '' : `共 ${input.book().totalChapters}${sharedDownloadChapterUnit(input.book())}`)
         .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
-        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(TYPE_DOWNLOAD_META.lineHeightFp as number).halfLeading(true)
+        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
         .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()));
     }
   }.width('100%').alignItems(VerticalAlign.Center).padding({ top: 4, bottom: 8 });
@@ -545,12 +547,12 @@ interface DownloadChapterGroupInput {
 function DownloadChapterGroup(owner: SharedDownloadChapterListOwner, input: DownloadChapterGroupInput) {
   Row() {
     Text(input.chapter().title).fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(TYPE_DOWNLOAD_CONTROL.lineHeightFp as number).halfLeading(true)
+      .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CONTROL.lineHeightFp, TYPE_DOWNLOAD_CONTROL.fontSizeFp)).halfLeading(true)
       .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).layoutWeight(1);
     if (owner.view.frame.mount.managing()) {
       Button({ type: ButtonType.Normal }) {
         Text('选择本卷').fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight)
-          .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(TYPE_DOWNLOAD_CONTROL.lineHeightFp as number).halfLeading(true).fontColor(sharedDownloadPrimaryInk(owner.view.frame.scheme()));
+          .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CONTROL.lineHeightFp, TYPE_DOWNLOAD_CONTROL.fontSizeFp)).halfLeading(true).fontColor(sharedDownloadPrimaryInk(owner.view.frame.scheme()));
       }.constraintSize({
         minHeight: readerScaledControlHeight(28, 16, owner.view.frame.fontScale()),
         minWidth: DOWNLOAD_VISUAL.touchTarget,
@@ -601,7 +603,7 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
         space: { main: LengthMetrics.vp(DOWNLOAD_VISUAL.statusGap), cross: LengthMetrics.vp(DOWNLOAD_VISUAL.statusGap) } }) {
         Text(input.chapter().title).fontFamily(TYPE_DOWNLOAD_CHAPTER_TITLE.fontFamily).fontWeight(TYPE_DOWNLOAD_CHAPTER_TITLE.fontWeight)
-          .fontSize(TYPE_DOWNLOAD_CHAPTER_TITLE.fontSizeFp).lineHeight(TYPE_DOWNLOAD_CHAPTER_TITLE.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_DOWNLOAD_CHAPTER_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CHAPTER_TITLE.lineHeightFp, TYPE_DOWNLOAD_CHAPTER_TITLE.fontSizeFp)).halfLeading(true)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(downloadVisualColor(!input.chapter().localComplete && input.chapter().queueState === 'inProgress' ? 'green' : 'ink', owner.view.frame.scheme())).flexGrow(1).flexShrink(0).flexBasis(owner.chapterTextMinimum())
           .id(sharedDownloadFocusKey(owner.chapterReadingFocusKey(input.chapter(), 'title'))).focusable(!owner.view.frame.mount.managing())
@@ -613,14 +615,14 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
           .onClick((): void => { if (!owner.view.frame.mount.managing()) owner.showReadTarget(input.book(), input.chapter(), input.ownerGeneration); });
         if (sharedDownloadCurrentChapter(input.book())?.key === input.chapter().key) {
           Text('当前阅读').fontFamily(TYPE_DOWNLOAD_TAG.fontFamily).fontWeight(TYPE_DOWNLOAD_TAG.fontWeight)
-            .fontSize(TYPE_DOWNLOAD_TAG.fontSizeFp).lineHeight(TYPE_DOWNLOAD_TAG.lineHeightFp as number).halfLeading(true)
-            .fontColor(downloadVisualColor('green', owner.view.frame.scheme())).maxLines(1).flexShrink(0)
+            .fontSize(TYPE_DOWNLOAD_TAG.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_TAG.lineHeightFp, TYPE_DOWNLOAD_TAG.fontSizeFp)).halfLeading(true)
+            .fontColor(downloadVisualColor('green', owner.view.frame.scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(0)
             .padding({ left: 5, right: 5, top: 1, bottom: 1 })
             .backgroundColor(downloadVisualColor('softGreen', owner.view.frame.scheme())).borderRadius(4);
         }
       }.width('100%');
       Text(downloadChapterDetailLabel(input.book().contentKind, input.chapter())).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
-        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(TYPE_DOWNLOAD_META.lineHeightFp as number).halfLeading(true)
+        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
         .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).width('100%')
         .constraintSize({ minHeight: Math.ceil(15 * owner.view.frame.fontScale()) }).margin({ top: 2 });
     }.flexGrow(1).flexShrink(owner.view.frame.mount.managing() || owner.chapterRowWrap() === FlexWrap.NoWrap ? 1 : 0)
@@ -630,7 +632,7 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
       Row({ space: 6 }) {
       Button({ type: ButtonType.Normal }) {
         Text(input.book().sourceId === 'local' ? '阅读' : owner.chapterButtonLabel(input.chapter())).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
-          .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(TYPE_DOWNLOAD_META.lineHeightFp as number).halfLeading(true)
+          .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
           .fontColor(owner.chapterButtonInk(input.chapter()));
       }.constraintSize({
         minHeight: readerScaledControlHeight(28, 15, owner.view.frame.fontScale()),

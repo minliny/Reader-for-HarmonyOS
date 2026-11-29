@@ -10,7 +10,9 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import type { RssSourceSnapshot } from '../presentation/RssPresentationContract';
 import type { RssRouteOperationProjection } from '../application/RssRouteOperationHost';
-import { TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   type RssItem,
@@ -202,7 +204,7 @@ export struct RssSourceFeedPage {
         .fontWeight(TYPE_RSS_SECTION_HEADING.fontWeight)
         .fontSize(TYPE_RSS_SECTION_HEADING.fontSizeFp)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       ReaderLabeledIconAction({ scheme: this.appThemeScheme, specId: 'rss-source-operations', label: '源操作',
         icon: this.appThemeScheme === 'night' ? $r('app.media.rss_manage_theme_night') : $r('app.media.rss_manage'),
         onAction: (): void => this.onSourceOperations() });
@@ -249,7 +251,7 @@ export struct RssSourceFeedPage {
           .fontFamily(TYPE_RSS_ENTRY_TITLE.fontFamily)
           .fontWeight(TYPE_RSS_ENTRY_TITLE.fontWeight)
           .fontSize(TYPE_RSS_ENTRY_TITLE.fontSizeFp)
-          .lineHeight(TYPE_RSS_ENTRY_TITLE.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_RSS_ENTRY_TITLE.lineHeightFp, TYPE_RSS_ENTRY_TITLE.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -267,7 +269,7 @@ export struct RssSourceFeedPage {
             .fontFamily(TYPE_RSS_ENTRY_DESCRIPTION.fontFamily)
             .fontWeight(TYPE_RSS_ENTRY_DESCRIPTION.fontWeight)
             .fontSize(TYPE_RSS_ENTRY_DESCRIPTION.fontSizeFp)
-            .lineHeight(TYPE_RSS_ENTRY_DESCRIPTION.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(TYPE_RSS_ENTRY_DESCRIPTION.lineHeightFp, TYPE_RSS_ENTRY_DESCRIPTION.fontSizeFp))
             .fontColor(readerAppColor('app.text.feedMeta', this.appThemeScheme))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis });

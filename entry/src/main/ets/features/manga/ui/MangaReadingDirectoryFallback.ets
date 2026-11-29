@@ -265,7 +265,7 @@ export struct MangaReadingDirectoryFallback {
   @Builder
   private emptyActionLabel(label: string) {
     Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-      .fontSize(visual.quietEmptyFontSize).lineHeight(visual.quietEmptyLineHeight).halfLeading(true)
+      .fontSize(visual.quietEmptyFontSize).lineHeight(`${visual.quietEmptyLineHeight}fp`).halfLeading(true)
       .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
       .fontColor(this.mangaColor('accent')).textAlign(TextAlign.Center);
   }
@@ -275,7 +275,7 @@ export struct MangaReadingDirectoryFallback {
     Column({ space: visual.quietEmptyGap }) {
       Text(this.query.trim().length > 0 ? '没有匹配的章节' : '暂无章节信息').width('100%')
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-        .fontSize(visual.quietEmptyFontSize).lineHeight(visual.quietEmptyLineHeight).halfLeading(true)
+        .fontSize(visual.quietEmptyFontSize).lineHeight(`${visual.quietEmptyLineHeight}fp`).halfLeading(true)
         .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
         .fontColor(this.mangaColor('muted')).textAlign(TextAlign.Center);
       if (this.query.trim().length > 0) {

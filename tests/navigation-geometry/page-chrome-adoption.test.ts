@@ -346,6 +346,71 @@ test('Batch A: fallback systemMaterial clear, clip/shadow split, and Rules heade
   );
 });
 
+test('Batch B: UI Text lineHeight uses explicit units (fp/vp) and Text.maxLines pairs with textOverflow', () => {
+  const bareLineHeightAllowlist = new Set([
+    'features/reading/ui/ReadingSurface.ets:readerAppearanceLineHeight(this.appearance)',
+    'features/reading/ui/ReaderFacingChapter.ets:readerAppearanceLineHeight(this.appearance)',
+    'features/reading/ui/ReaderNativeTextMeasurement.ets:style.lineHeight',
+  ]);
+  const nonTextMaxLinesFiles = new Set([
+    'ui/controls/ReaderFormField.ets',
+    'ui/controls/ReaderSearchField.ets',
+  ]);
+
+  for (const file of collectEtsFiles(ETS_ROOT)) {
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const top = rel.split('/')[0];
+    const source = fs.readFileSync(file, 'utf8');
+
+    if (top === 'ui' || top === 'app' || top === 'features') {
+      let i = 0;
+      while (i < source.length) {
+        const idx = source.indexOf('.lineHeight(', i);
+        if (idx < 0) break;
+        const argStart = idx + '.lineHeight('.length;
+        let depth = 1;
+        let j = argStart;
+        let inStr: string | null = null;
+        while (j < source.length && depth > 0) {
+          const ch = source[j];
+          const prev = j > 0 ? source[j - 1] : '';
+          if (inStr) {
+            if (ch === inStr && prev !== '\\') inStr = null;
+          } else {
+            if (ch === '\'' || ch === '"' || ch === '`') inStr = ch;
+            else if (ch === '(') depth += 1;
+            else if (ch === ')') depth -= 1;
+          }
+          if (depth > 0) j += 1;
+        }
+        assert.equal(depth, 0, `${rel} has unclosed .lineHeight(...)`);
+        const arg = source.slice(argStart, j).trim().replace(/\s+/g, ' ');
+        i = j + 1;
+        if (bareLineHeightAllowlist.has(`${rel}:${arg}`)) continue;
+        if (/\breaderLineHeightFp\s*\(/.test(arg) || /fp['"`]$/.test(arg) || /`[^`]*fp`/.test(arg) ||
+          /vp['"`]$/.test(arg) || /`[^`]*vp`/.test(arg) || /px['"`]$/.test(arg) || /undefined$/.test(arg) ||
+          /\?\s*['"`][^'"`]*fp['"`]\s*:\s*undefined$/.test(arg) || /\?\s*`[^`]*fp`\s*:\s*undefined$/.test(arg)) {
+          continue;
+        }
+        assert.fail(`${rel} has bare numeric .lineHeight(${arg}); use readerLineHeightFp(...) or explicit fp/vp unit`);
+      }
+    }
+
+    if (!nonTextMaxLinesFiles.has(rel)) {
+      const lines = source.split('\n');
+      for (let li = 0; li < lines.length; li += 1) {
+        if (!/\.maxLines\(/.test(lines[li])) continue;
+        const win = lines.slice(Math.max(0, li - 3), Math.min(lines.length, li + 7)).join('\n');
+        assert.match(
+          win,
+          /\.textOverflow\(/,
+          `${rel}:${li + 1} sets .maxLines(...) without .textOverflow(...)`,
+        );
+      }
+    }
+  }
+});
+
 test('UI foundation hygiene: no inverted feature visual imports, retired hex colors, or charCodeAt width math', () => {
   const surfaceSpecs = readEts('ui/surfaces/ReaderSurfaceSpecs.ets');
   for (const forbidden of [

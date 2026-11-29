@@ -66,7 +66,7 @@ export struct ReaderVisualChoiceStrip {
             .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(1);
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.width('100%').alignItems(VerticalAlign.Center);
 

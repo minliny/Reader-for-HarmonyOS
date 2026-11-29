@@ -8,7 +8,9 @@ import {
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { TYPE_SELECT_DEFAULT_VALUE } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SELECT_DEFAULT_VALUE,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -57,7 +59,7 @@ export struct NavigationAppearanceSettings {
               .fontFamily(TYPE_SELECT_DEFAULT_VALUE.fontFamily)
               .fontWeight(TYPE_SELECT_DEFAULT_VALUE.fontWeight)
               .fontSize(TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)
-              .lineHeight(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp as number)
+              .lineHeight(readerLineHeightFp(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp, TYPE_SELECT_DEFAULT_VALUE.fontSizeFp))
               .halfLeading(true)
               .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appScheme))
               .flexShrink(0);

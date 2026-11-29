@@ -1342,7 +1342,7 @@ export struct ReaderDirectoryNavigationList {
     if (this.mangaSearchActive) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Text('清除搜索').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
-          .fontSize(MANGA_DIRECTORY_VISUAL.quietEmptyFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.quietEmptyLineHeight)
+          .fontSize(MANGA_DIRECTORY_VISUAL.quietEmptyFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.quietEmptyLineHeight}fp`)
           .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true)
           .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
           .fontColor(this.mangaColor('accent')).textAlign(TextAlign.Center).accessibilityLevel('no');
@@ -1390,7 +1390,7 @@ export struct ReaderDirectoryNavigationList {
     Text(this.mangaQuickContextTitle(item)).width('100%')
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
       .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true)
-      .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+      .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
       .fontColor(this.mangaColor('muted')).padding({ left: MANGA_DIRECTORY_VISUAL.namedPaddingX, right: MANGA_DIRECTORY_VISUAL.namedPaddingX,
         top: MANGA_DIRECTORY_VISUAL.contextPaddingTop, bottom: MANGA_DIRECTORY_VISUAL.contextPaddingBottom })
       .border({ width: { bottom: 1 }, color: this.mangaColor('line') })
@@ -1405,21 +1405,21 @@ export struct ReaderDirectoryNavigationList {
           Row({ space: 0 }) {
             Text(this.mangaCellPlacement(item)?.labels[this.mangaCellOrdinal(item)]?.numberText ?? item.node?.title ?? '…')
               .fontFamily(this.isCurrentMangaNode(item) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-              .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.namedLineHeight)
+              .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
               .fontWeight(this.isCurrentMangaNode(item) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight)
               .fontColor(this.mangaColor(this.isCurrentMangaNode(item) ? 'accent' : 'ink'))
-              .maxLines(1);
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             if (this.mangaQuickDisplay && !this.mangaSearchActive && item.node?.kind === 'group') this.mangaQuickContextRow(item);
             else if (this.mangaCellPlacement(item)?.kind === 'parts') {
               Text(` · ${this.mangaCellPlacement(item)?.labels[this.mangaCellOrdinal(item)]?.part ?? ''}`)
-                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.namedLineHeight).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
                 .fontColor(this.mangaColor(this.isCurrentMangaNode(item) ? 'accent' : 'muted'));
             }
             if (item.node !== undefined && this.mangaStatusText(item.node).length > 0) {
-              Text(this.mangaStatusText(item.node)).flexShrink(0).maxLines(1)
+              Text(this.mangaStatusText(item.node)).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
                 .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true)
-                .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+                .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
                 .fontColor(this.mangaColor('muted')).margin({ left: MANGA_DIRECTORY_VISUAL.contentGap });
             }
           }.layoutWeight(1).constraintSize({ minWidth: 0 }).height(this.mangaCellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2).justifyContent(FlexAlign.Center);
@@ -1510,11 +1510,11 @@ export struct ReaderDirectoryNavigationList {
         if (item.node.kind === 'group') {
           Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Baseline }) {
             Text(this.mangaTitle(item.node)).flexShrink(1).constraintSize({ minWidth: 0 })
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.groupFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.groupLineHeight)
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.groupFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.groupLineHeight}fp`)
               .fontWeight(MANGA_DIRECTORY_VISUAL.groupFontWeight).fontColor(this.mangaColor('ink'));
             if (this.mangaGroupNode(item.node).readableDescendantCount !== undefined) {
               Text(`${this.mangaGroupNode(item.node).readableDescendantCount} 个可读条目`).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
                 .fontColor(this.mangaColor('muted')).wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1)
                 .margin({ left: MANGA_DIRECTORY_VISUAL.groupCountGap });
             }
@@ -1526,24 +1526,24 @@ export struct ReaderDirectoryNavigationList {
               // Its explicit 500 weight stays aligned with the checked native face.
               .fontFamily(this.isCurrentMangaNode(item) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
               .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize)
-              .lineHeight(MANGA_DIRECTORY_VISUAL.namedLineHeight)
+              .lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
               .fontWeight(this.isCurrentMangaNode(item) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight)
               .fontColor(this.mangaColor(this.isCurrentMangaNode(item) ? 'accent' : 'ink'));
             if (this.mangaStatusText(item.node).length > 0) {
               Text(this.mangaStatusText(item.node)).width('100%').wordBreak(WordBreak.BREAK_WORD)
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
                 .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true)
-                .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+                .fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
                 .fontColor(this.mangaColor('muted'));
             }
             if (this.mangaSearchActive && this.mangaContextTitle(item.node).length > 0) {
               Text(this.mangaContextTitle(item.node)).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight)
+                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
                 .fontColor(this.mangaColor('muted'));
             }
             if (item.node.kind === 'target' && item.node.hasChildren) {
               Text('可直接阅读').width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.metaLineHeight).fontColor(this.mangaColor('muted'));
+                .fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`).fontColor(this.mangaColor('muted'));
             }
           }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
         }
@@ -1598,14 +1598,14 @@ export struct ReaderDirectoryNavigationList {
         } else if (item.node.kind === 'target' && this.isCurrentMangaNode(item)) {
           Text('正在读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
             .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize)
-            .lineHeight(MANGA_DIRECTORY_VISUAL.stateLineHeight).fontColor(this.mangaColor('accent'));
+            .lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`).fontColor(this.mangaColor('accent'));
         } else if (item.node.kind === 'target') {
           Image((this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme) === 'night' ?
             $r('app.media.manga_sheet_chevron_right_theme_night') : $r('app.media.manga_sheet_chevron_right'))
             .width(13).height(13);
         } else if (item.node.kind === 'disabled') {
           Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
-            .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(MANGA_DIRECTORY_VISUAL.stateLineHeight).fontColor(this.mangaColor('muted'));
+            .minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`).fontColor(this.mangaColor('muted'));
         }
       }
     }.width('100%').layoutWeight(1)

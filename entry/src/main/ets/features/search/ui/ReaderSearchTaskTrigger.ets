@@ -4,6 +4,7 @@ import { READER_ACTION_MIN_TARGET, readerActionTouchRegion } from '../../../ui/c
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 @Component
 export struct ReaderSearchTaskTrigger {
   @StorageLink('readerAppScheme') private scheme: string = 'day';
@@ -42,7 +43,7 @@ export struct ReaderSearchTaskTrigger {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 4 }) {
         Text(this.summaryLabel()).layoutWeight(1).fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
-          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number).halfLeading(true)
+          .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
           .width(10).height(10).objectFit(ImageFit.Contain).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
@@ -54,7 +55,7 @@ export struct ReaderSearchTaskTrigger {
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .accessibilityText(`查看搜索进度，${this.summaryLabel()}`)
         .onClick(this.toggleAction(this.presentationIdentity, this.expanded));
-      Text(this.statusLabel).width(READER_ACTION_MIN_TARGET).fontFamily(MESSAGE_META.fontFamily).fontSize(10).lineHeight(15)
+      Text(this.statusLabel).width(READER_ACTION_MIN_TARGET).fontFamily(MESSAGE_META.fontFamily).fontSize(10).lineHeight('15fp')
         .fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }.width('100%').alignItems(VerticalAlign.Center);
   }

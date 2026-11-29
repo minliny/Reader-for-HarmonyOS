@@ -48,6 +48,7 @@ import type { MangaDirectorySheetControls } from './MangaDirectoryDrawer';
 import type { MangaViewportChromeInput } from './MangaReadingViewportHost';
 import type { MangaBoundaryChromeControls } from './MangaChapterBoundaryHost';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 class MangaSheetFrame extends ReaderPostLayoutFrame {}
 @Observed
 export class MangaChromeRenderState {
@@ -915,7 +916,7 @@ function MangaTopControls($$: MangaTopControlsInput) {
       }
       if ($$.host.scene.chapter.offlineProbeStatus.length > 0) {
         Text($$.host.scene.chapter.offlineProbeStatus).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400)
-          .fontSize(10).maxLines(4).fontColor($$.host.mutedColor()).id('reader-manga-offline-probe-status');
+          .fontSize(10).maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($$.host.mutedColor()).id('reader-manga-offline-probe-status');
       }
     }.width('100%').padding({ left: 8, right: 8, top: 10 })
       .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
@@ -933,7 +934,7 @@ export function MangaRefreshProgress($$: MangaRefreshProgressInput) {
           LoadingProgress().width(16).height(16).color(readerAppColor('TOK_MESSAGE_INK', $$.host.chromeScheme()))
             .enableLoading(!$$.host.scene.window.reduceMotion).accessibilityLevel('no');
           Text('正在更新本章').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp)
+            .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_INK', $$.host.chromeScheme()));
         }.padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .margin({ bottom: $$.host.controlsPresentedForWindow() ? $$.host.bottomControlViewportHeight() + 10 : 12 })
@@ -998,7 +999,7 @@ export function MangaTopBarActionsContent($$: MangaTopBarActionsContentInput) {
         Column({ space: 2 }) {
           Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.reader_directory_switch_theme_night') :
             $r('app.media.reader_directory_switch')).width(13).height(13);
-          Text('换源').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(10).lineHeight(15).halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text('换源').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(10).lineHeight('15fp').halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants');
       }.width(44).height(Math.max(44, 20 + 15 * $$.host.controlFontScale())).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 10, 10, $$.host.readerPanelInputEnabled()))
@@ -1093,7 +1094,7 @@ function MangaFooterAction(host: MangaReaderChrome, icon: () => Resource, label:
       Column() {
         Stack({ alignContent: Alignment.Center }) { Image(icon()).width(18).height(18); }
           .width(30).height(28).accessibilityLevel('no');
-        Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(12).lineHeight(18).halfLeading(true).fontColor(host.inkColor(host.floatingChromeScheme('floatingDock'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(12).lineHeight('18fp').halfLeading(true).fontColor(host.inkColor(host.floatingChromeScheme('floatingDock'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
     }.id(host.panelTriggerFocusId(panel)).enabled(host.readerPanelInputEnabled())
       .layoutWeight(1).height(host.dockActionHeight()).padding(0)
@@ -1220,7 +1221,7 @@ function MangaModePanel(host: MangaReaderChrome, opening: number) {
       }.width('100%');
     }.width('100%');
     Column() {
-      Text('图片适配').fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight(21).fontColor(host.inkColor(host.sheetScheme())).width('100%').margin({ bottom: 12 });
+      Text('图片适配').fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight('21fp').fontColor(host.inkColor(host.sheetScheme())).width('100%').margin({ bottom: 12 });
       MangaFitLine(host, '跟随书源', 'source', (): void => {
         if (host.preferencePanelInputCurrent(opening, 'mode')) void host.scene.reader().changeFit('source');
       });
@@ -1235,7 +1236,7 @@ function MangaModePanel(host: MangaReaderChrome, opening: number) {
 
 @Builder
 function MangaSectionTitle(host: MangaReaderChrome, label: string) {
-    Text(label).fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight(21).fontColor(host.inkColor(host.sheetScheme())).width('100%');
+    Text(label).fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight('21fp').fontColor(host.inkColor(host.sheetScheme())).width('100%');
   }
 
 @Builder
@@ -1243,7 +1244,7 @@ function MangaSheetChoice(host: MangaReaderChrome, kind: string, label: string, 
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 6 }) {
       Image(host.choiceIcon(kind)).width(14).height(14);
-      Text(label).layoutWeight(1).textAlign(TextAlign.Center).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight(18)
+      Text(label).layoutWeight(1).textAlign(TextAlign.Center).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight('18fp')
         .halfLeading(true).fontColor(host.isSheetChoiceSelected(kind) ? readerAppColor('TOK_ON_PRIMARY', host.sheetScheme()) : host.mutedColor(host.sheetScheme()));
     }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
     }.layoutWeight(1).constraintSize({ minHeight: 44 }).padding(8)
@@ -1257,7 +1258,7 @@ function MangaSheetChoice(host: MangaReaderChrome, kind: string, label: string, 
 function MangaFitLine(host: MangaReaderChrome, label: string, fit: string, action: () => void) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 12 }) {
-      Text(label).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight(18)
+      Text(label).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight('18fp')
         .halfLeading(true).fontColor(host.inkColor(host.sheetScheme())).layoutWeight(1);
       if (host.scene.reader().fit === fit) { Image(host.sheetScheme() === 'night' ? $r('app.media.manga_sheet_check_theme_night') : $r('app.media.manga_sheet_check')).width(14).height(14); }
     }.width('100%').height('100%').accessibilityLevel('no-hide-descendants');
@@ -1282,7 +1283,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
     }.width('100%');
     Column() {
       Row() {
-        Text('亮度').fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight(21).fontColor(host.inkColor(host.sheetScheme())).layoutWeight(1);
+        Text('亮度').fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(700).lineHeight('21fp').fontColor(host.inkColor(host.sheetScheme())).layoutWeight(1);
         Text(host.state.automaticBrightness ? '跟随系统' : `${Math.round(host.state.brightnessPercent)}%`)
           .fontSize(11).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.mutedColor(host.sheetScheme()));
         ReaderToggle({ value: host.state.automaticBrightness, checkedColor: host.greenColor(host.sheetScheme()),
@@ -1303,7 +1304,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
       Row() {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Text('常驻页码').width('100%').textAlign(TextAlign.Start).fontSize(12)
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight(18)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).lineHeight('18fp')
             .fontColor(host.inkColor(host.sheetScheme())).accessibilityLevel('no');
         }.layoutWeight(1).height('100%').padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.sheetScheme(), 0, 0,
@@ -1324,7 +1325,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
     }.width('100%');
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text('恢复默认').fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400)
-        .lineHeight(18).fontColor(host.accentColor(host.sheetScheme())).textAlign(TextAlign.Center).accessibilityLevel('no');
+        .lineHeight('18fp').fontColor(host.accentColor(host.sheetScheme())).textAlign(TextAlign.Center).accessibilityLevel('no');
     }.width('100%').height(host.sheetActionHeight()).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.sheetScheme(), 0, 0,
         host.preferencePanelInputCurrent(opening, 'settings')))
@@ -1360,7 +1361,7 @@ export function MangaChapterEndContent($$: MangaChapterEndContentInput) {
             Image($$.host.chromeScheme() === 'night' ? $r('app.media.reader_chevron_down_primary_theme_night') :
               $r('app.media.reader_chevron_down_primary')).rotate({ angle: $$.host.scene.navigation().adjacentChapter(1) === undefined ? 90 : 270 })
               .width(16).height(16).flexShrink(0).accessibilityLevel('no');
-            Text($$.host.chapterEndActionLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight(20).halfLeading(true).fontWeight(500).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text($$.host.chapterEndActionLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('20fp').halfLeading(true).fontWeight(500).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontColor($$.host.greenColor()).textAlign(TextAlign.Center);
           }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
         }.width('100%').constraintSize({ minHeight: 56 }).padding({ top: 8, bottom: 8, left: 16, right: 16 })

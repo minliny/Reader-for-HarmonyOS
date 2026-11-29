@@ -25,6 +25,7 @@ import {
   TYPE_APP_ROW_LABEL,
   TYPE_FORM_HINT,
   TYPE_RULES_MANAGEMENT_HEADING,
+  readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -614,7 +615,7 @@ export struct RulesManagementPage {
           .fontFamily(TYPE_RULES_MANAGEMENT_HEADING.fontFamily)
           .fontWeight(TYPE_RULES_MANAGEMENT_HEADING.fontWeight)
           .fontSize(TYPE_RULES_MANAGEMENT_HEADING.fontSizeFp)
-          .lineHeight(TYPE_RULES_MANAGEMENT_HEADING.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(TYPE_RULES_MANAGEMENT_HEADING.lineHeightFp, TYPE_RULES_MANAGEMENT_HEADING.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         Row({ space: TOK_SPACE_XS }) {
           this.smallButton('导入规则包', (): void => this.onImportBundle(), true, (): boolean => true, 'tonal', this.importFocusId);
@@ -642,12 +643,12 @@ export struct RulesManagementPage {
           Text(((this.currentReplace(rule.id)?.name ?? rule.name) || '未命名'))
             .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
           Text(this.replaceMetaLine(this.currentReplace(rule.id) ?? rule))
             .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         ReaderToggle({
@@ -666,7 +667,7 @@ export struct RulesManagementPage {
       Text(`${this.currentReplace(rule.id)?.pattern ?? rule.pattern} → ${(this.currentReplace(rule.id)?.replacement ?? rule.replacement).length > 0 ? (this.currentReplace(rule.id)?.replacement ?? rule.replacement) : '（删除匹配）'}`)
         .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).wordBreak(WordBreak.BREAK_WORD);
       this.rowActionPair(
         (): void => {
@@ -697,12 +698,12 @@ export struct RulesManagementPage {
           Text(((this.currentTxt(rule.id)?.name ?? rule.name) || '未命名'))
             .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
           Text(`序号 ${(this.currentTxt(rule.id)?.serialNumber ?? rule.serialNumber)}${(this.currentTxt(rule.id)?.example ?? rule.example).length > 0 ? ` · 示例：${this.currentTxt(rule.id)?.example ?? rule.example}` : ''}`)
             .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         ReaderToggle({
@@ -721,7 +722,7 @@ export struct RulesManagementPage {
       Text(this.currentTxt(rule.id)?.rule ?? rule.rule)
         .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).wordBreak(WordBreak.BREAK_WORD);
       this.rowActionPair(
         (): void => {
@@ -752,12 +753,12 @@ export struct RulesManagementPage {
           Text(((this.currentDict(rule.name)?.name ?? rule.name) || '未命名'))
             .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
           Text(`排序 ${this.currentDict(rule.name)?.sortNumber ?? rule.sortNumber}`)
             .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         ReaderToggle({
@@ -776,7 +777,7 @@ export struct RulesManagementPage {
       Text(this.currentDict(rule.name)?.urlRule ?? rule.urlRule)
         .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).wordBreak(WordBreak.BREAK_WORD);
       this.rowActionPair(
         (): void => {
@@ -806,18 +807,18 @@ export struct RulesManagementPage {
         Text((this.currentSubscription(rule.id)?.name ?? rule.name) || '未命名')
           .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-          .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+          .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         Text(`${this.subscriptionTypeLabel(this.currentSubscription(rule.id)?.type ?? rule.type)} · ${formatSubscriptionUpdateTime(this.currentSubscription(rule.id)?.update ?? rule.update)} · 排序 ${this.currentSubscription(rule.id)?.customOrder ?? rule.customOrder}` +
           `${(this.currentSubscription(rule.id)?.type ?? rule.type) === 1 && !isReaderProductSurfaceEnabled('rss') ? ' · 当前版本暂未开放 RSS' : ''}`)
           .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         Text(this.currentSubscription(rule.id)?.url ?? rule.url)
           .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+          .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).wordBreak(WordBreak.BREAK_WORD);
       }.width('100%').alignItems(HorizontalAlign.Start);
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) } }) {
@@ -921,7 +922,7 @@ export struct RulesManagementPage {
       if (this.editorError.length > 0) {
         Text(this.editorError)
           .width('100%').fontFamily(TYPE_FORM_HINT.fontFamily).fontWeight(TYPE_FORM_HINT.fontWeight)
-          .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(TYPE_FORM_HINT.lineHeightFp as number)
+          .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FORM_HINT.lineHeightFp, TYPE_FORM_HINT.fontSizeFp))
           .fontColor(readerAppColor('app.action.destructive', this.appThemeScheme));
       }
       if (this.editorKind === 'replace') {
@@ -974,7 +975,7 @@ export struct RulesManagementPage {
           if (this.dictEditingOriginalName.length > 0) {
             Text('字典名称为主键，不支持直接改名；如需改名请新建后删除原规则。')
               .width('100%').fontFamily(TYPE_FORM_HINT.fontFamily).fontWeight(TYPE_FORM_HINT.fontWeight)
-              .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(TYPE_FORM_HINT.lineHeightFp as number)
+              .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FORM_HINT.lineHeightFp, TYPE_FORM_HINT.fontSizeFp))
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
           }
           this.labeledInput('URL 规则', (): string => this.dictUrl, '使用 {{key}} 表示查询词',
@@ -994,7 +995,7 @@ export struct RulesManagementPage {
             (value: string): void => { this.subUrl = value; this.editorError = ''; }, draftKey);
           Text('订阅类型')
             .width('100%').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
           ReaderOptionGroup({
             variant: 'groove',
@@ -1086,13 +1087,13 @@ export struct RulesManagementPage {
       Column({ space: TOK_SPACE_XS }) {
       Text(this.previewSummaryLine(previewState))
         .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(MESSAGE_BODY.lineHeightFp as number)
+        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       if (summarizeSubscriptionPreview(previewState.preview).conflict > 0 ||
         summarizeSubscriptionPreview(previewState.preview).removedRemote > 0) {
         Text('冲突项与本地独立书源会保留本地修改；仅可应用「新增」和「更新」条目，并保留本地分组与启停状态。')
           .width('100%').fontFamily(TYPE_FORM_HINT.fontFamily).fontWeight(TYPE_FORM_HINT.fontWeight)
-          .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(TYPE_FORM_HINT.lineHeightFp as number)
+          .fontSize(TYPE_FORM_HINT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_FORM_HINT.lineHeightFp, TYPE_FORM_HINT.fontSizeFp))
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       }
       if (summarizeSubscriptionPreview(previewState.preview).applicableIds.length > 1) {
@@ -1100,7 +1101,7 @@ export struct RulesManagementPage {
           Text(`已选 ${this.selectedPreviewIds.length} / ${summarizeSubscriptionPreview(previewState.preview).applicableIds.length} 项`)
             .layoutWeight(1)
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
           this.smallButton(
             this.selectedPreviewIds.length === summarizeSubscriptionPreview(previewState.preview).applicableIds.length ?
@@ -1136,12 +1137,12 @@ export struct RulesManagementPage {
           }
           Text(describeSubscriptionChangeKind(change.kind))
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor(change.kind === 'conflict' ? 'app.action.destructive' : 'TOK_GREEN', this.appThemeScheme));
           Text(change.name.length > 0 ? change.name : change.sourceId)
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
-            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+            .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         }.width('100%').alignItems(VerticalAlign.Center);
       }, (change: RuleSourceChange): string => `${change.kind}:${change.sourceId}`);
@@ -1165,7 +1166,7 @@ export struct RulesManagementPage {
         .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
         .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
         .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-        .lineHeight(TYPE_APP_ROW_DETAIL.lineHeightFp as number)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
       ReaderFormField({
         editingHost: this.dialogEditingHost,
@@ -1189,7 +1190,7 @@ export struct RulesManagementPage {
   private booleanField(label: string, value: () => boolean, action: (next: boolean) => void, draftKey: string) {
     Row() {
       Text(label).layoutWeight(1).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-        .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(TYPE_APP_ROW_LABEL.lineHeightFp as number)
+        .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       ReaderToggle({
         value: value(),

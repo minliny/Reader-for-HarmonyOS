@@ -4,7 +4,9 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL,
-  TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
+  TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -82,7 +84,7 @@ export struct ReaderControlChapterProgressCard {
         .fontFamily(TYPE_READER_CONTROL_CHAPTER_TITLE.fontFamily)
         .fontWeight(TYPE_READER_CONTROL_CHAPTER_TITLE.fontWeight)
         .fontSize(TYPE_READER_CONTROL_CHAPTER_TITLE.fontSizeFp)
-        .lineHeight(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp)
+        .lineHeight(readerLineHeightFp(TYPE_READER_CONTROL_CHAPTER_TITLE.lineHeightFp, TYPE_READER_CONTROL_CHAPTER_TITLE.fontSizeFp))
         .letterSpacing(TYPE_READER_CONTROL_CHAPTER_TITLE.letterSpacingFp)
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
         .attributeModifier(this.chapterAccessibility())
@@ -138,7 +140,7 @@ export struct ReaderControlChapterProgressCard {
           Text(this.pageBookmarkStatus === 'bookmarked' ? '已加书签' : '加书签')
             .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)
             .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
-            .fontSize(11).lineHeight(15 * Math.max(1, this.sessionFontScale)).halfLeading(true).maxLines(1)
+            .fontSize(11).lineHeight(`${15 * Math.max(1, this.sessionFontScale)}vp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme));
         }.width(this.bookmarkWidth).height(this.bookmarkHeight).justifyContent(FlexAlign.Center).borderRadius(14)
           .backgroundColor(readerPressSurface(this.pageBookmarkStatus === 'bookmarked' ?
@@ -175,10 +177,10 @@ export struct ReaderControlChapterProgressCard {
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontWeight)
         .fontSize(11)
-        .lineHeight(15)
+        .lineHeight('15fp')
         .fontFeature('"tnum" 1')
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
 
       // Native Slider owns pointer/keyboard semantics; its visual parameters
       // retain the Figma 5vp track and 18vp bordered thumb. The owner receives

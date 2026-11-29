@@ -7,7 +7,9 @@ import { ReaderPasteButton } from '../../ui/controls/ReaderPasteButton';
 import { ReaderTransientFeedback } from '../../ui/feedback/ReaderTransientFeedback';
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage,
   type ReaderClipboardPasteProblem } from '../../platform/clipboard/ReaderClipboardHost';
-import { TYPE_FORM_ACTION } from '../../ui/foundation/ReaderTypography';
+import { TYPE_FORM_ACTION,
+  readerLineHeightFp,
+} from '../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { registerReaderFonts } from '../../ui/foundation/ReaderFonts';
 import { TOK_SPACE_XS } from '../../ui/foundation/ReaderTokens';
@@ -182,7 +184,7 @@ export struct JsonImportDialog {
           .width('100%')
           .fontFamily(MESSAGE_BODY.fontFamily as string)
           .fontSize(MESSAGE_BODY.fontSizeFp)
-          .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+          .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
           .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
       }
 
@@ -213,7 +215,7 @@ export struct JsonImportDialog {
             .width('100%')
             .fontFamily(MESSAGE_BODY.fontFamily as string)
             .fontSize(MESSAGE_BODY.fontSizeFp)
-            .lineHeight(MESSAGE_BODY.lineHeightFp as number)
+            .lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme));
         }
       }

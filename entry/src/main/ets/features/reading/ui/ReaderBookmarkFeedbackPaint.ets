@@ -8,6 +8,7 @@ import {
 } from '../presentation/ReaderBookmarkWellPaint';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 export interface ReaderBookmarkPaperWellInput {
   paperTop: number;
   offset: number;
@@ -66,7 +67,7 @@ export function ReaderBookmarkPullFeedback($$: ReaderBookmarkPullFeedbackInput) 
     if ($$.alpha > 0) {
       Text($$.text)
         .fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
-        .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+        .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
         .fontColor($$.ink)
         .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: '100%', maxHeight: Math.max(0, $$.offset - 6.5) })
@@ -103,7 +104,7 @@ export function ReaderBookmarkQuietFeedback($$: ReaderBookmarkQuietFeedbackInput
   Row() {
     Text($$.text)
       .fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
-      .fontSize(MESSAGE_META.fontSizeFp).lineHeight(MESSAGE_META.lineHeightFp as number)
+      .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
       .fontColor($$.ink)
       .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }

@@ -84,7 +84,7 @@ export struct CoverProgressBadge {
         .maxFontScale(1)
         .fontFeature('"tnum" 1')
         .fontColor(this.inkColor())
-        .maxLines(1);
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .alignItems(VerticalAlign.Center);
   }
