@@ -1,5 +1,5 @@
 // Generated from Reader-UI/theme/registry.json. Do not edit.
-// SHA256 db347e4638524dbb3b7951e3e774048d6e7fc2792a4b98853707a96350a77e00
+// SHA256 9ba7ead4515545480bfa376d0692c49cb83129036b1a65a17b8f193139cd7cc4
 import { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole } from './ReaderAppColors.ts';
 export { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole };
 export type ReaderThemeId = "day" | "warm" | "night" | "warmNight" | "paper" | "green" | "paperNight" | "greenNight";
@@ -15,15 +15,15 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "scheme": "day",
     "order": 0,
     "displayName": "日间",
-    "paperStart": "#FFF7F3EA",
-    "paperEnd": "#FFF7F3EA",
+    "paperStart": "#FFECE5D8",
+    "paperEnd": "#FFECE5D8",
     "ink": "#FF2B241D",
     "chromeMeta": "#FF766C61",
-    "statusBackground": "#FFF7F3EA",
+    "statusBackground": "#FFECE5D8",
     "statusForeground": "#FF2B241D",
-    "swatch": "#FFFAF7F1",
+    "swatch": "#FFECE5D8",
     "selection": "#33594632",
-    "paperBack": "#FFF7F3EA",
+    "paperBack": "#FFECE5D8",
     "turnShadow": "#38000000",
     "paperTexture": false,
     "sourcePaperLighting": false
@@ -51,15 +51,15 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "scheme": "night",
     "order": 2,
     "displayName": "夜间",
-    "paperStart": "#FF21221F",
-    "paperEnd": "#FF21221F",
+    "paperStart": "#FF151816",
+    "paperEnd": "#FF151816",
     "ink": "#FFE4DDD0",
     "chromeMeta": "#FF9D968B",
-    "statusBackground": "#FF21221F",
+    "statusBackground": "#FF151816",
     "statusForeground": "#FFE4DDD0",
-    "swatch": "#FF201F1C",
+    "swatch": "#FF151816",
     "selection": "#33594632",
-    "paperBack": "#FF21221F",
+    "paperBack": "#FF151816",
     "turnShadow": "#22000000",
     "paperTexture": false,
     "sourcePaperLighting": false
