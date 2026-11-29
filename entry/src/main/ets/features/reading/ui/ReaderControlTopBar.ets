@@ -2,7 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
-import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -167,17 +167,16 @@ export class ReaderControlTopBarOwner {
     return this.facts().document.source.id === 'local';
   }
 
-  private sourceLabel(): string {
+  topBarChapterTitle(): string {
+    return this.facts().document.chapterTitle.trim();
+  }
+
+  topBarSourceLabel(): string {
     const label = this.facts().document.source.name.trim();
     if (this.isLocalBook()) {
       return label.length > 0 && label !== this.facts().document.source.id ? label : '本地书籍';
     }
     return label.length > 0 && label !== this.facts().document.source.id ? label : '在线书源';
-  }
-
-  topBarSubtitle(): string {
-    const chapter = this.facts().document.chapterTitle.trim();
-    return chapter.length > 0 ? `${chapter} · ${this.sourceLabel()}` : this.sourceLabel();
   }
 
   recoveryIdentityChanged(): void {
@@ -458,7 +457,8 @@ export function ReaderControlMoreMenu($$: ReaderControlMoreMenuInput) {
 @Builder
 function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
   ReaderReadingTopBar({ variant: 'reading', barWidth: $$.owner.layout().topBarWidth, barHeight: $$.owner.layout().topBarHeight,
-    bookTitle: $$.owner.facts().document.bookTitle, subtitle: $$.owner.topBarSubtitle(), scheme: $$.owner.scheme(),
+    bookTitle: $$.owner.facts().document.bookTitle, subtitle: $$.owner.topBarChapterTitle(),
+    subtitleSource: $$.owner.topBarSourceLabel(), scheme: $$.owner.scheme(),
     inputEnabled: $$.owner.facts().geometry.inputEnabled, blurEnabled: $$.owner.topBarBlurEnabled(),
     leading: (): void => { $$.owner.buildLeading(); },
     trailing: (): void => { $$.owner.buildTrailing(); },
@@ -467,16 +467,16 @@ function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
 
 @Builder
 export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
-  // The 24vp Back glyph retains its alignment inside a 44vp action target.
+  // The 24vp Back glyph sits in a 36vp layout slot while extending its 44vp touch target into the bar's left inset.
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Image($r($$.owner.scheme() === 'night' ? 'app.media.book_detail_back_theme_night' : 'app.media.book_detail_back'))
       .width(24)
       .height(24).accessibilityLevel('no');
   }
-  .width(44)
+  .width(36)
   .height(44)
   .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .responseRegion(readerActionTouchRegion(44, 44))
+  .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
   .attributeModifier(new ReaderActionAccessibility('退出阅读，返回上一页',
     $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu'),
     false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
@@ -488,9 +488,9 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
 
 @Builder
 function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
-  Row({ space: 4 }) {
+  Row({ space: 3 }) {
     Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_switch_horizontal_theme_night' : 'app.media.rc_switch_horizontal'))
-      .width(14).height(14).accessibilityLevel('no');
+      .width(14).height(14).flexShrink(0).accessibilityLevel('no');
     Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
       .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp).lineHeight(TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp)
@@ -500,39 +500,42 @@ function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
 
 @Builder
 export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    ReaderControlSourceActionLabel($$);
-  }.width(62).height($$.owner.sourceActionHeight()).padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .id($$.owner.sourceFocusId(false))
-  .responseRegion(readerActionTouchRegion(62, $$.owner.sourceActionHeight()))
-  .attributeModifier(new ReaderActionAccessibility('换源',
-    $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(),
-    false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
-  .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
-  .onClick($$.owner.guardAction((): void => {
-    // 本地书籍换源置灰不可点; 仅在线书籍可换源。
-    if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook()) {
-      $$.owner.switchSource(false);
-    }
-  }));
+  Row({ space: 2 }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      ReaderControlSourceActionLabel($$);
+    }.constraintSize({ minWidth: 48 }).height($$.owner.sourceActionHeight()).padding({ left: 4, right: 4, top: 0, bottom: 0 })
+    .backgroundColor(Color.Transparent).borderRadius(0)
+    .id($$.owner.sourceFocusId(false))
+    .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+    .attributeModifier(new ReaderActionAccessibility('换源',
+      $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(),
+      false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+    .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
+    .onClick($$.owner.guardAction((): void => {
+      // 本地书籍换源置灰不可点; 仅在线书籍可换源。
+      if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook()) {
+        $$.owner.switchSource(false);
+      }
+    }));
 
-  // 20vp 图标在独立的 44vp 响应区内居中。
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots'))
-      .width(20)
-      .height(20).accessibilityLevel('no');
-  }
-  .width(44)
-  .height(44)
-  .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .responseRegion(readerActionTouchRegion(44, 44))
-  .id('reader-control-more')
-  .attributeModifier(new ReaderActionAccessibility('更多',
-    $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
-    new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
-  .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }))
-  .onAreaChange((_previous: Area, area: Area): void => $$.owner.recordMoreAnchor(area, false))
-  .bindPopup($$.owner.menuVisible() && $$.owner.layout().topBarVisible, $$.owner.readerMorePopupOptions());
+    // 20vp 图标置于 36vp 布局槽内，右侧扩展至顶栏 8vp 内边距以保持 44vp 触控热区且不与「换源」重叠。
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots'))
+        .width(20)
+        .height(20).accessibilityLevel('no');
+    }
+    .width(36)
+    .height(44)
+    .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+    .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
+    .id('reader-control-more')
+    .attributeModifier(new ReaderActionAccessibility('更多',
+      $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
+      new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+    .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }))
+    .onAreaChange((_previous: Area, area: Area): void => $$.owner.recordMoreAnchor(area, false))
+    .bindPopup($$.owner.menuVisible() && $$.owner.layout().topBarVisible, $$.owner.readerMorePopupOptions());
+  }.alignItems(VerticalAlign.Center).flexShrink(0);
 }
 
 @Builder
