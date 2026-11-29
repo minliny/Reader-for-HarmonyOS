@@ -15,8 +15,16 @@ import {
   advanceReaderControlSession, createReaderControlSessionState, dismissReaderControlSession,
   enterReaderControlModule, openReaderControlSession, sampleReaderControlSession,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlSessionState.ts';
-import { ReaderControlMotionFrameCache } from
-  '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
+import {
+  READER_CONTROL_REGULAR_DOCK_HEIGHT,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlGeometry.ts';
+import {
+  READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
+  READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
+  READER_CONTROL_MOTION_NAVIGATION_LEFT,
+  ReaderControlMotionFrameCache,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
 import {
   buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
@@ -52,7 +60,7 @@ function closedFacts(): ReaderControlPanelFacts {
     },
     document: {
       bookTitle: 'Book', chapterTitle: 'One', source: { id: 'local', bookId: 'book', name: 'Local' },
-      progressPercent: 0, totalChapters: 1, readableChapterPosition: 0, chapterIndex: 0,
+      progressPercent: 0, chapterSelectionPending: false, totalChapters: 1, readableChapterPosition: 0, chapterIndex: 0,
       bookmarks: { allowChapterStart: false, loadFailed: false, message: '', recovery: EMPTY_READING_DIRECTORY_RECOVERY,
         book: undefined, pageStatus: 'empty', pageEnabled: false },
       catalog: { publication: undefined, revision: 0, complete: true, loading: false,
@@ -235,6 +243,32 @@ test('control delivery updates document.inBookshelf without mutating previous fa
   assert.equal(observed, false);
 });
 
+test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
+  const before = closedFacts();
+  const pending: ReaderControlPanelFacts = {
+    ...before,
+    document: { ...before.document, chapterSelectionPending: true },
+  };
+  const settled: ReaderControlPanelFacts = {
+    ...pending,
+    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
+  };
+  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
+  const events: Array<[string, boolean, number]> = [];
+  delivery.deliver(before, pending, event => {
+    const facts = delivery.active()!;
+    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
+  });
+  delivery.deliver(pending, settled, event => {
+    const facts = delivery.active()!;
+    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
+  });
+  assert.deepEqual(events, [
+    ['progress', true, 0],
+    ['progress', false, 42],
+  ]);
+});
+
 test('ReaderControlPanel owns More bottom-sheet builders instead of unbound global @Builders', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
@@ -256,4 +290,50 @@ test('ReaderControlPanel owns More bottom-sheet builders instead of unbound glob
   assert.match(panelSource, /@Builder\s+private\s+controlMoreSheetActions\s*\(\s*presentationId:\s*string\s*\)/);
   assert.match(panelSource, /header:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetHeader\(\);\s*\}/);
   assert.match(panelSource, /actions:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetActions\(presentationId\);\s*\}/);
+});
+
+test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
+  assert.equal(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, 64);
+  assert.equal(READER_CONTROL_MOTION_NAVIGATION_LEFT, 13);
+  assert.equal(READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET, 26);
+  assert.equal(READER_CONTROL_MOTION_NAVIGATION_BOTTOM, 77);
+
+  const cache = new ReaderControlMotionFrameCache();
+  const home = cache.sample(
+    1,
+    0,
+    390,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT,
+    0,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT,
+    0,
+    undefined,
+    'home',
+  );
+  const moduleFrame = cache.sample(
+    1,
+    0,
+    390,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT,
+    0,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT,
+    0,
+    undefined,
+    'module',
+  );
+
+  assert.equal(home.navigation.height, 64);
+  assert.equal(home.navigation.x, 13);
+  assert.equal(home.navigation.width, 364);
+  const homeDeadGap = home.navigation.y - (home.content.y + home.content.height);
+  assert.equal(homeDeadGap, 13);
+  assert.ok(homeDeadGap <= 26);
+  assert.equal(home.brightness.height, home.content.height);
+
+  assert.equal(moduleFrame.navigation.height, 64);
+  assert.equal(moduleFrame.navigation.x, 13);
+  assert.equal(moduleFrame.navigation.width, 364);
+  const moduleDeadGap = moduleFrame.navigation.y - (moduleFrame.content.y + moduleFrame.content.height);
+  assert.equal(moduleDeadGap, 13);
+  assert.ok(moduleDeadGap <= 26);
 });

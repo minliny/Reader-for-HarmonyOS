@@ -154,6 +154,106 @@ export function reduceReaderControlProgressSlider(
   };
 }
 
+export const READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS = 35;
+
+export type ReaderControlProgressBoundaryEdge = 'none' | 'min' | 'max';
+
+export interface ReaderControlProgressHapticState {
+  readonly lastBucket: number;
+  readonly lastBoundary: ReaderControlProgressBoundaryEdge;
+  readonly lastHapticMs: number;
+}
+
+export interface ReaderControlProgressHapticStep {
+  readonly state: ReaderControlProgressHapticState;
+  readonly trigger: boolean;
+}
+
+export function createReaderControlProgressHapticState(): ReaderControlProgressHapticState {
+  return { lastBucket: -1, lastBoundary: 'none', lastHapticMs: -1 };
+}
+
+/** Emits touch haptics on drag start, integer-percent ticks (cooldown-gated), boundary entry, and track taps. */
+export function reduceReaderControlProgressHaptic(
+  state: ReaderControlProgressHapticState,
+  value: number,
+  mode: ReaderControlSliderMode,
+  min: number,
+  max: number,
+  nowMs: number,
+): ReaderControlProgressHapticStep {
+  if (!Number.isFinite(value) || mode === 'other') {
+    return { state, trigger: false };
+  }
+  const clamped = Math.max(min, Math.min(max, value));
+  const bucket = Math.round(clamped);
+  const boundary: ReaderControlProgressBoundaryEdge = clamped <= min ? 'min' : clamped >= max ? 'max' : 'none';
+  if (mode === 'begin' || mode === 'click') {
+    return {
+      state: { lastBucket: bucket, lastBoundary: boundary, lastHapticMs: nowMs },
+      trigger: true,
+    };
+  }
+  if (mode === 'moving') {
+    const enteredBoundary = boundary !== 'none' && boundary !== state.lastBoundary;
+    const bucketChanged = bucket !== state.lastBucket;
+    const intervalReady = state.lastHapticMs < 0 || !Number.isFinite(nowMs) ||
+      (nowMs - state.lastHapticMs) >= READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS;
+    const trigger = enteredBoundary || (bucketChanged && intervalReady);
+    return {
+      state: {
+        lastBucket: trigger ? bucket : state.lastBucket,
+        lastBoundary: boundary,
+        lastHapticMs: trigger ? nowMs : state.lastHapticMs,
+      },
+      trigger,
+    };
+  }
+  return { state: createReaderControlProgressHapticState(), trigger: false };
+}
+
+export interface ReaderControlPendingProgressState {
+  readonly committedPercent: number;
+  readonly observedPending: boolean;
+}
+
+export function createReaderControlPendingProgressState(): ReaderControlPendingProgressState {
+  return { committedPercent: -1, observedPending: false };
+}
+
+export function commitReaderControlPendingProgress(percent: number): ReaderControlPendingProgressState {
+  return { committedPercent: percent, observedPending: false };
+}
+
+/** Retains the optimistic seek percentage until an observed chapter-selection transition settles. */
+export function reconcileReaderControlPendingProgress(
+  state: ReaderControlPendingProgressState,
+  chapterSelectionPending: boolean,
+): ReaderControlPendingProgressState {
+  if (state.committedPercent < 0) return state;
+  if (chapterSelectionPending) {
+    return state.observedPending ? state : { committedPercent: state.committedPercent, observedPending: true };
+  }
+  if (state.observedPending) {
+    return createReaderControlPendingProgressState();
+  }
+  return state;
+}
+
+/** Resolves the displayed progress percent in priority order: active drag preview, pending commit, document progress. */
+export function effectiveReaderControlProgressPercent(
+  previewPercent: number,
+  committedPercent: number,
+  documentPercent: number,
+  min: number,
+  max: number,
+): number {
+  if (previewPercent >= 0) return previewPercent;
+  if (committedPercent >= 0) return committedPercent;
+  if (!Number.isFinite(documentPercent)) return min;
+  return Math.max(min, Math.min(max, documentPercent));
+}
+
 type ReaderControlCatalogAction = 'chapter step' | 'seek' | 'selection';
 
 export interface ReaderControlCatalogRoutingHost {

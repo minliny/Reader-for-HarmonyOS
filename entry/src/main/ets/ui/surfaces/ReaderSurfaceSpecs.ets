@@ -146,24 +146,24 @@ export function readerHeaderVeilBorder(scheme: string): string {
 export function readerNativeScrolledHeaderMaterial(scheme: string): BackgroundEffectOptions {
   if (scheme === 'night') {
     return {
-      radius: 28,
-      saturation: 1.2,
+      radius: 26,
+      saturation: 1.10,
       brightness: 1.0,
-      color: '#B81E2521',
+      color: '#D9131514',
       policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
     };
   }
   return {
-    radius: 28,
-    saturation: 1.3,
+    radius: 26,
+    saturation: 1.12,
     brightness: 1.0,
-    color: '#B3FBF8F2',
+    color: '#D9F2EDE3',
     policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
   };
 }
 
 export function readerNativeScrolledHeaderSolid(scheme: string): string {
-  return readerAppColor(scheme === 'night' ? 'TOK_CARD_BG' : 'TOK_PAPER', scheme);
+  return readerAppColor('TOK_PAPER', scheme);
 }
 
 export function readerNativeScrolledHeaderDivider(scheme: string): string {
@@ -243,25 +243,29 @@ export function readerFrostedTopBarOutline(scheme: string): string {
   return scheme === 'night' ? '#24FFFFFF' : '#161E2421';
 }
 
-export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'sheetGroup' | 'contentSheet';
+export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'navPill' | 'navPillBorder' | 'sheetGroup' | 'contentSheet';
 
 export function readerFrostedInnerSurfaceColor(kind: ReaderFrostedInnerSurfaceKind, scheme: string): string {
   if (scheme === 'night') {
-    if (kind === 'elevated') return '#26FFFFFF';
-    if (kind === 'emphasis') return '#334E7A65';
-    if (kind === 'soft') return '#26FFFFFF';
-    if (kind === 'navBar') return '#14FFFFFF';
+    if (kind === 'elevated') return '#EB272D28';
+    if (kind === 'emphasis') return '#DB292F2A';
+    if (kind === 'soft') return '#CC1C201D';
+    if (kind === 'navBar') return '#E6272D28';
+    if (kind === 'navPill') return '#2E7BB094';
+    if (kind === 'navPillBorder') return '#427BB094';
     if (kind === 'sheetGroup') return '#FF2B322E';
     if (kind === 'contentSheet') return '#FF2A312D';
-    return '#14FFFFFF';
+    return '#DB272D28';
   }
-  if (kind === 'elevated') return '#FCFFFFFF';
-  if (kind === 'emphasis') return '#241F4A3A';
-  if (kind === 'soft') return '#FCFFFFFF';
-  if (kind === 'navBar') return '#0A1E2421';
+  if (kind === 'elevated') return '#EDFFFCF8';
+  if (kind === 'emphasis') return '#C7FBF6EE';
+  if (kind === 'soft') return '#8FEEE6DB';
+  if (kind === 'navBar') return '#EBFFFCF8';
+  if (kind === 'navPill') return '#1A1F3D31';
+  if (kind === 'navPillBorder') return '#241F3D31';
   if (kind === 'sheetGroup') return '#FFFFFFFF';
   if (kind === 'contentSheet') return '#FFFFFFFF';
-  return '#0A1E2421';
+  return '#EBFFFCF8';
 }
 const READER_BOTTOM_SHEET_RADIUS_VP = 24;
 const READER_BOTTOM_SHEET_MAX_WIDTH = 390;
@@ -673,6 +677,7 @@ export interface PopupSurfaceSpecInit {
   actionPaddingLeft: number;
   actionPaddingRight: number;
   actionIconSize: number;
+  actionIconGap?: number;
   dividerInset: number;
   dividerHeight: number;
   pointerPoints: Array<Array<number>>;
@@ -705,6 +710,7 @@ export class PopupSurfaceSpec {
   readonly actionPaddingLeft: number;
   readonly actionPaddingRight: number;
   readonly actionIconSize: number;
+  readonly actionIconGap: number;
   readonly dividerInset: number;
   readonly dividerHeight: number;
   readonly pointerPoints: Array<Array<number>>;
@@ -735,6 +741,7 @@ export class PopupSurfaceSpec {
     this.actionPaddingLeft = init.actionPaddingLeft;
     this.actionPaddingRight = init.actionPaddingRight;
     this.actionIconSize = init.actionIconSize;
+    this.actionIconGap = init.actionIconGap ?? 16;
     this.dividerInset = init.dividerInset;
     this.dividerHeight = init.dividerHeight;
     this.pointerPoints = init.pointerPoints;
@@ -800,9 +807,31 @@ function anchoredMoreMenuSpec(width: number, actionCount: number, actionIconSize
   });
 }
 
+function sourceV9MoreMenuSpec(): PopupSurfaceSpec {
+  return new PopupSurfaceSpec({
+    height: 0,
+    width: 176, pointerWidth: 0, pointerHeight: 0,
+    actionHeight: 42, actionCount: 4,
+    trailingExtension: 8, anchorOverlap: 0,
+    borderWidth: 1, borderRadius: 14,
+    shadowRadius: 24, shadowOffsetY: 8,
+    actionPaddingLeft: 14, actionPaddingRight: 14,
+    actionIconSize: 16, actionIconGap: 10, dividerInset: 14, dividerHeight: 1,
+    pointerPoints: [],
+    surfaceBackgroundRole: 'app.surface.menuSolid',
+    surfaceBorderRole: 'app.border.menu',
+    surfaceShadowRole: 'app.shadow.menu',
+    pointerFillRole: 'app.surface.menuSolid',
+    pointerStrokeRole: 'app.border.menu',
+    actionTextRole: 'TOK_INK',
+    dividerRole: 'app.border.menuDivider',
+    actionFontFamily: 'ReaderNotoSansSCUIMedium', actionFontSize: 14, actionLineHeight: 20,
+  });
+}
+
 const POPUP_SPECS: Record<PopupSpecId, PopupSurfaceSpec> = {
   'reader-more-menu': anchoredMoreMenuSpec(176, 3, 0),
-  'source-v9-more-menu': anchoredMoreMenuSpec(192, 4, 17),
+  'source-v9-more-menu': sourceV9MoreMenuSpec(),
   // Source-switch window: the content state machine remains in the consumer;
   // this entry owns the finite outer frame used by phone and tablet hosts.
   'source-switch-window': new PopupSurfaceSpec({

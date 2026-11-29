@@ -61,6 +61,13 @@ export interface ReaderControlGeometryScene {
   readonly launch: () => ReaderSessionLaunchTransaction | undefined;
 }
 
+export interface ReaderControlAdmissionBatch {
+  readonly revision: number;
+  readonly ready: boolean;
+  readonly receipt?: ReaderControlPresentationReceipt;
+  readonly clearIntent: boolean;
+}
+
 /** Values crossing ArkUI Watch/Prop remain published by the mounted view. */
 export interface ReaderControlGeometryPublication {
   readonly readReceipt: () => ReaderControlPresentationReceipt | undefined;
@@ -68,6 +75,7 @@ export interface ReaderControlGeometryPublication {
   readonly readRevision: () => number;
   readonly publishRevision: (revision: number) => void;
   readonly publishReady: (ready: boolean) => void;
+  readonly publishAdmissionBatch?: (batch: ReaderControlAdmissionBatch) => void;
   readonly publishTemporaryLayer: (kind: ReaderControlTemporaryInputKind) => void;
   readonly publishTemporaryDismiss: (revision: number) => void;
   readonly publishTemporaryRetire: (revision: number) => void;
@@ -253,10 +261,10 @@ export class ReaderControlGeometryHost {
   }
 
   bind(identity: string, measurer: ReaderControlContentMeasurer | undefined, profileReader?: ReaderControlMeasuredProfileReader,
-    facts?: ReaderControlModuleFacts, factsGeometryKey?: string): void {
+    facts?: ReaderControlModuleFacts, factsGeometryKey?: string, fastSync: boolean = false): void {
     if (identity !== this.identity() || !this.scene.mounted()) return;
     this.minimum.bind(identity, measurer, profileReader, (): string => this.environmentKey(), facts, factsGeometryKey ?? '');
-    this.schedule();
+    this.schedule(fastSync && this.scene.navigation().active() !== undefined && this.scene.pageInputIdle());
   }
 
   receiptCurrent(key: string): boolean {
@@ -270,7 +278,7 @@ export class ReaderControlGeometryHost {
     return { width: this.scene.width(), height: this.scene.height(), expanded: this.scene.expanded(), metrics: ReaderWindowCoordinator.metrics() };
   }
 
-  schedule(): void {
+  schedule(immediate: boolean = false): void {
     this.minimum.schedule({
       current: (identity: string): boolean => this.current(identity),
       environment: (): string => this.environmentKey(),
@@ -289,7 +297,7 @@ export class ReaderControlGeometryHost {
       },
       adoptFacts: (facts: ReaderControlModuleFacts): void => this.adoptFacts(facts),
       admit: (candidates: ReaderControlCandidateMinimum[], identity: string): void => this.admit(candidates, identity),
-    });
+    }, immediate);
   }
 
   private adoptFacts(facts: ReaderControlModuleFacts | undefined): void {
@@ -327,21 +335,45 @@ export class ReaderControlGeometryHost {
     }
     let preparedPage: ReaderControlPage | undefined = undefined;
     let nextReceipt: ReaderControlPresentationReceipt | undefined = undefined;
+    let navigationLocation: ReaderControlLocation | undefined = undefined;
+    let navigationIntent: ReaderControlNavigationIntent | undefined = undefined;
+    let navigationSource: ReaderControlSessionState | undefined = undefined;
+    let navigationSession: ReaderControlSessionState | undefined = undefined;
     if (admission.kind === 'new-profile') {
       const location = admission.location;
       nextReceipt = readerControlPresentationReceipt(identity, this.ownerKey(), admission.environment,
         location, admission.layout, admission.profile);
       const navigation = this.scene.navigation().prepareCommit();
-      if (navigation !== undefined) preparedPage = this.effects.commitNavigation(location, navigation.intent, navigation.source, navigation.session);
+      if (navigation !== undefined) {
+        navigationLocation = location;
+        navigationIntent = navigation.intent;
+        navigationSource = navigation.source;
+        navigationSession = navigation.session;
+      }
       this.minimum.commitFacts();
     }
     this.structure = this.structureKey();
     this.minimum.commitCandidates(candidates, (): number => this.scene.width(), (): number => this.scene.height(),
       (): number => ReaderWindowCoordinator.metrics().revision);
     this.revision += 1;
-    this.publication.publishRevision(this.revision);
-    this.publishReady(candidates.length > 0);
-    if (nextReceipt !== undefined) this.publication.publishReceipt(nextReceipt);
+    const ready = candidates.length > 0;
+    this.ready = ready;
+    if (this.publication.publishAdmissionBatch !== undefined) {
+      this.publication.publishAdmissionBatch({
+        revision: this.revision,
+        ready,
+        receipt: nextReceipt,
+        clearIntent: navigationIntent !== undefined,
+      });
+    } else {
+      this.publication.publishRevision(this.revision);
+      this.publishReady(ready);
+      if (nextReceipt !== undefined) this.publication.publishReceipt(nextReceipt);
+    }
+    if (navigationLocation !== undefined && navigationIntent !== undefined &&
+      navigationSource !== undefined && navigationSession !== undefined) {
+      preparedPage = this.effects.commitNavigation(navigationLocation, navigationIntent, navigationSource, navigationSession);
+    }
     this.fontOrder.reconcile();
     this.invalidateBackdrop();
     if (preparedPage !== undefined) this.effects.prepareControlPage(preparedPage);

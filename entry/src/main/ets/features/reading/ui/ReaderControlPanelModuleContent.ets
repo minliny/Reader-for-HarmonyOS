@@ -125,8 +125,25 @@ export interface ReaderControlPlaybackModuleProps extends ReaderControlPanelModu
   readonly launch: ReaderControlLaunchSnapshot;
 }
 
+export interface ReaderControlSingleModuleProps extends ReaderControlPlaybackModuleProps {
+  readonly module: 'autoPage' | 'tts' | 'appearance' | 'settings';
+}
+
 function sourceDetached(launch: ReaderControlLaunchSnapshot, module: 'tts' | 'autoPage'): boolean {
   return launch.sample?.type === module && (launch.ownsControls || launch.recovering);
+}
+
+@Builder
+export function ReaderControlPanelSingleModule($$: ReaderControlSingleModuleProps) {
+  if ($$.module === 'settings') {
+    ReaderControlModuleSettings({ scene: $$.scene });
+  } else if ($$.module === 'tts') {
+    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch });
+  } else if ($$.module === 'autoPage') {
+    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch });
+  } else {
+    ReaderControlModuleAppearance({ scene: $$.scene });
+  }
 }
 
 @Builder

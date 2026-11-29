@@ -167,6 +167,8 @@ export class ReaderReadingControlInteractionHost {
     }
     this.actors.session.request(nextControl);
     void this.actors.acquisition().loadContentMetricsIfNeeded(this.scene.scope().lifecycleToken);
+    void this.actors.contentMutation().loadChineseConversionMode(this.scene.scope().lifecycleToken);
+    void this.actors.preferences().loadReaderSettingsSnapshot(this.scene.scope().lifecycleToken);
     this.actors.brightness().refresh();
   }
 

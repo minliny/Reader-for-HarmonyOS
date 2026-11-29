@@ -27,7 +27,7 @@ import { ReaderReadingPageChromeHost, type ReaderContinuousChromeCatalogWitness,
   type ReaderPageChromeEffects, type ReaderRetainedChapterFrame } from './ReaderReadingPageChromeHost';
 import { ReaderReadingProgressHost, type ReaderReadingProgressOwners, type ReaderReadingProgressView, type ReaderReadingExitEffects,
   type ReaderReadingBackControls } from './ReaderReadingProgressHost';
-import { type ReaderControlPlaybackSourceMinimum, ReaderControlGeometryHost, type ReaderControlGeometryScene,
+import { type ReaderControlAdmissionBatch, type ReaderControlPlaybackSourceMinimum, ReaderControlGeometryHost, type ReaderControlGeometryScene,
   type ReaderControlGeometryPublication, type ReaderControlGeometryEffects } from './ReaderControlGeometryHost';
 import { ReaderReadingMeasurementAdmissionHost, type ReaderMeasuredPageAdmissionNative, type ReaderMeasuredPageAdmissionView,
   type ReaderMeasuredPageAdmissionFlow, type ReaderMeasuredPageAdmissionFacts, type ReaderMeasuredPageVisibility,
@@ -846,6 +846,12 @@ export struct ReadingExperience {
     readRevision: (): number => this.chromeState.controlMinimumRevision,
     publishRevision: (revision: number): void => this.publishChromeState({ controlMinimumRevision: revision }),
     publishReady: (ready: boolean): void => this.publishChromeState({ controlMinimumReady: ready }),
+    publishAdmissionBatch: (batch: ReaderControlAdmissionBatch): void => this.publishChromeState({
+      controlMinimumRevision: batch.revision,
+      controlMinimumReady: batch.ready,
+      controlPresentationReceipt: batch.receipt !== undefined ? { value: batch.receipt } : undefined,
+      controlNavigationIntent: batch.clearIntent ? { value: undefined } : undefined,
+    }),
     publishTemporaryLayer: (kind: ReaderControlTemporaryInputKind): void => this.publishChromeState({ controlTemporaryLayerPresented: kind }),
     publishTemporaryDismiss: (revision: number): void => this.publishChromeState({ dismissControlTemporaryRevision: revision }),
     publishTemporaryRetire: (revision: number): void => this.publishChromeState({ retireControlTemporaryRevision: revision }),
@@ -854,7 +860,11 @@ export struct ReadingExperience {
     commitNavigation: (location: ReaderControlLocation, intent: ReaderControlNavigationIntent, source: ReaderControlSessionState,
       session: ReaderControlSessionState): ReaderControlPage | undefined => {
       return this.controlDirectory.acceptMeasuredVisit(location, intent, source, session,
-        (): void => this.publishChromeState({ controlNavigationIntent: { value: undefined } }));
+        (): void => {
+          if (this.chromeState.controlNavigationIntent !== undefined) {
+            this.publishChromeState({ controlNavigationIntent: { value: undefined } });
+          }
+        });
     },
     prepareControlPage: (page: ReaderControlPage): void => this.controlInteraction.prepareControlPage(page),
     prepareReplace: (): void => this.controlInteraction.prepareControlReplacePage(),
@@ -1527,8 +1537,10 @@ export struct ReadingExperience {
     appScheme: (): string => this.readerAppScheme,
     windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
     readableTocCount: (): number => this.documentIndex.readingTocEntries().length,
-    currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.currentChapterIndex()),
-    currentChapter: (): number => this.currentChapterIndex(),
+    currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.presentedControlChapterIndex()),
+    currentChapter: (): number => this.presentedControlChapterIndex(),
+    chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
+      this.sessionStatus.loadingChapterIndex !== undefined || this.chapterPresentation.retainedChapterFrame() !== undefined,
     controlInputEnabled: (): boolean => this.controlInteraction.isControlInputEnabled(),
     controlObscured: (): boolean => this.controlObscured,
     chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
@@ -1664,6 +1676,12 @@ export struct ReadingExperience {
 
   private currentChapterIndex(): number {
     return this.measuredPage.chapter === undefined ? -1 : this.measuredPage.chapter.chapterIndex;
+  }
+
+  private presentedControlChapterIndex(): number {
+    const current = this.currentChapterIndex();
+    if (current >= 0) return current;
+    return this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
   }
 
   private captureControlPlaybackPresentation(): ReaderControlPlaybackPresentation {

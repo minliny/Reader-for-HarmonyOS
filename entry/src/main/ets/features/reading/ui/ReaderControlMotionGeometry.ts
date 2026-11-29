@@ -28,11 +28,11 @@ export const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
 export const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
 export const READER_CONTROL_MOTION_CONTENT_TOP_QUICK = 29;
 export const READER_CONTROL_MOTION_CONTENT_TOP_FULL_DELTA = 28;
-export const READER_CONTROL_MOTION_NAVIGATION_LEFT = 12;
-export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM = 93;
+export const READER_CONTROL_MOTION_NAVIGATION_LEFT = 13;
+export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM = 77;
 export const READER_CONTROL_MOTION_NAVIGATION_TRANSLATE_Y = 20;
-export const READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET = 24;
-export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 80;
+export const READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET = 26;
+export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 64;
 export const READER_CONTROL_MOTION_GRABBER_WIDTH = 42;
 export const READER_CONTROL_MOTION_GRABBER_TOP = 9;
 export const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
@@ -251,9 +251,9 @@ export class ReaderControlMotionFrameCache {
     } else if (island === 'home') {
       const top = frame.shell.y + 26;
       const available = Math.max(0, frame.navigation.y - top - 13);
-      const height = Math.min(Math.max(frame.content.height, 194), available);
-      frame.content = actor(frame.content.x, top, frame.content.width, height, frame.content.opacity);
-      frame.brightness = actor(frame.brightness.x, top, frame.brightness.width, height, frame.brightness.opacity);
+      const homeHeight = available >= 194 ? available : Math.min(Math.max(frame.content.height, 194), available);
+      frame.content = actor(frame.content.x, top, frame.content.width, homeHeight, frame.content.opacity);
+      frame.brightness = actor(frame.brightness.x, top, frame.brightness.width, homeHeight, frame.brightness.opacity);
     }
     if (reduced) {
       frame.topBar.translateY = 0;

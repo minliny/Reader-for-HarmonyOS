@@ -89,14 +89,13 @@ export class ReaderControlGeometry {
 
   constructor(tablet: boolean) {
     this.sheetH = READER_CONTROL_REGULAR_DOCK_HEIGHT;
+    this.moduleNavH = 64;
     if (tablet) {
       this.sheetRadiusBottom = 0;
-      this.moduleNavH = 79;
       this.moduleNavBottomGap = 0;
       this.moduleNavRadiusTop = 0;
     } else {
       this.sheetRadiusBottom = 24;
-      this.moduleNavH = 80;
       this.moduleNavBottomGap = 14;
       this.moduleNavRadiusTop = 12;
     }

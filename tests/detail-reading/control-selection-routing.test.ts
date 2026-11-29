@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import {
-  createReaderControlProgressSliderState, ReaderControlCatalogRouting, ReaderControlSelectionObservations,
-  readerControlBookmarkPosition, readerControlStepAnchorChapterIndex, reduceReaderControlProgressSlider,
-  resolveReaderControlCatalogSelection,
+  commitReaderControlPendingProgress, createReaderControlPendingProgressState,
+  createReaderControlProgressHapticState, createReaderControlProgressSliderState,
+  effectiveReaderControlProgressPercent, READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS,
+  ReaderControlCatalogRouting, ReaderControlSelectionObservations,
+  readerControlBookmarkPosition, readerControlStepAnchorChapterIndex,
+  reconcileReaderControlPendingProgress, reduceReaderControlProgressHaptic,
+  reduceReaderControlProgressSlider, resolveReaderControlCatalogSelection,
   type ReaderControlCatalogTarget, type ReaderControlObservedCommit, type ReaderDirectorySelectionFacts,
   type ReaderQuickSearchSelectionFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
@@ -300,4 +304,91 @@ test('progress slider reduction handles drag, track click, deduplicated end, rep
   assert.deepEqual(reduceReaderControlProgressSlider(state, 50, 'other', 0, 100), {
     state, commitPercent: undefined, inputActivity: false,
   });
+});
+
+test('progress slider haptic reduction fires on begin, cooldown-gated moving ticks, boundary entry, and click', () => {
+  let state = createReaderControlProgressHapticState();
+  const begin = reduceReaderControlProgressHaptic(state, 10.2, 'begin', 0, 100, 1000);
+  assert.equal(begin.trigger, true);
+  state = begin.state;
+
+  // Same integer bucket inside or outside cooldown does not re-trigger.
+  const sameBucket = reduceReaderControlProgressHaptic(state, 10.4, 'moving', 0, 100, 1100);
+  assert.equal(sameBucket.trigger, false);
+  state = sameBucket.state;
+
+  // New integer bucket inside cooldown window does not trigger.
+  const tooSoon = reduceReaderControlProgressHaptic(state, 11.2, 'moving', 0, 100,
+    1000 + READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS - 1);
+  assert.equal(tooSoon.trigger, false);
+  state = tooSoon.state;
+
+  // New integer bucket after cooldown triggers and updates lastBucket/lastHapticMs.
+  const tick = reduceReaderControlProgressHaptic(state, 12.1, 'moving', 0, 100,
+    1000 + READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS);
+  assert.equal(tick.trigger, true);
+  state = tick.state;
+
+  // Entering min/max boundary triggers immediately even inside cooldown.
+  const hitMax = reduceReaderControlProgressHaptic(state, 100, 'moving', 0, 100,
+    tick.state.lastHapticMs + 5);
+  assert.equal(hitMax.trigger, true);
+  state = hitMax.state;
+
+  // Staying at max boundary does not re-trigger.
+  const stayMax = reduceReaderControlProgressHaptic(state, 105, 'moving', 0, 100,
+    hitMax.state.lastHapticMs + 100);
+  assert.equal(stayMax.trigger, false);
+  state = stayMax.state;
+
+  // Leaving boundary then entering min boundary triggers immediately.
+  const mid = reduceReaderControlProgressHaptic(state, 50, 'moving', 0, 100,
+    hitMax.state.lastHapticMs + 200);
+  assert.equal(mid.trigger, true);
+  const hitMin = reduceReaderControlProgressHaptic(mid.state, 0, 'moving', 0, 100,
+    mid.state.lastHapticMs + 5);
+  assert.equal(hitMin.trigger, true);
+
+  // Release resets state without firing.
+  const end = reduceReaderControlProgressHaptic(hitMin.state, 0, 'end', 0, 100, 2000);
+  assert.equal(end.trigger, false);
+  assert.deepEqual(end.state, createReaderControlProgressHapticState());
+
+  // Track click triggers once.
+  const click = reduceReaderControlProgressHaptic(end.state, 65, 'click', 0, 100, 2100);
+  assert.equal(click.trigger, true);
+
+  // Invalid inputs and 'other' mode are no-ops.
+  assert.deepEqual(reduceReaderControlProgressHaptic(click.state, Number.NaN, 'begin', 0, 100, 2200), {
+    state: click.state, trigger: false,
+  });
+  assert.deepEqual(reduceReaderControlProgressHaptic(click.state, 70, 'other', 0, 100, 2300), {
+    state: click.state, trigger: false,
+  });
+});
+
+test('pending progress retention holds committed percent across async load until selection settles', () => {
+  let pending = createReaderControlPendingProgressState();
+  assert.equal(pending.committedPercent, -1);
+
+  pending = commitReaderControlPendingProgress(72.5);
+  assert.deepEqual(pending, { committedPercent: 72.5, observedPending: false });
+
+  // Before chapterSelectionPending becomes true, committed percent remains held.
+  pending = reconcileReaderControlPendingProgress(pending, false);
+  assert.deepEqual(pending, { committedPercent: 72.5, observedPending: false });
+
+  // While async chapter selection is in flight, committed percent remains held and observedPending flips true.
+  pending = reconcileReaderControlPendingProgress(pending, true);
+  assert.deepEqual(pending, { committedPercent: 72.5, observedPending: true });
+  assert.equal(effectiveReaderControlProgressPercent(-1, pending.committedPercent, 0, 0, 100), 72.5);
+
+  // Active drag preview always takes precedence over committed and document progress.
+  assert.equal(effectiveReaderControlProgressPercent(30, pending.committedPercent, 10, 0, 100), 30);
+
+  // Once chapterSelectionPending returns to false, pending progress clears and falls back to document progress.
+  pending = reconcileReaderControlPendingProgress(pending, false);
+  assert.deepEqual(pending, { committedPercent: -1, observedPending: false });
+  assert.equal(effectiveReaderControlProgressPercent(-1, pending.committedPercent, 73.1, 0, 100), 73.1);
+  assert.equal(effectiveReaderControlProgressPercent(-1, -1, Number.NaN, 0, 100), 0);
 });

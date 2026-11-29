@@ -9,6 +9,7 @@ import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
@@ -39,7 +40,11 @@ import {
   readerBrightnessTrackWidth, sampleBrightnessOverscroll, sampleBrightnessSunVisual,
 } from './ReaderBrightnessRailMotion';
 import {
-  createReaderControlProgressSliderState, reduceReaderControlProgressSlider,
+  commitReaderControlPendingProgress, createReaderControlPendingProgressState,
+  createReaderControlProgressHapticState, createReaderControlProgressSliderState,
+  effectiveReaderControlProgressPercent, reconcileReaderControlPendingProgress,
+  reduceReaderControlProgressHaptic, reduceReaderControlProgressSlider,
+  type ReaderControlPendingProgressState, type ReaderControlProgressHapticState,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
 } from '../presentation/ReaderControlSelectionRouting';
 
@@ -102,6 +107,7 @@ export interface ReaderControlQuickHomeEnvironment {
 @Observed
 export class ReaderControlQuickHomePaint {
   @Track progressPreviewPercent: number = -1;
+  @Track progressCommittedPercent: number = -1;
   @Track progressInputRevision: number = 0;
   @Track brightnessPreviewPercent: number = -1;
   @Track brightnessActive: boolean = false;
@@ -142,6 +148,9 @@ export class ReaderControlQuickHomeOwner {
   private cachedSunColorScheme: string = '';
   private cachedSunColor: string = '';
   private progressSliderState: ReaderControlProgressSliderState = createReaderControlProgressSliderState();
+  private progressHapticState: ReaderControlProgressHapticState = createReaderControlProgressHapticState();
+  private pendingProgressState: ReaderControlPendingProgressState = createReaderControlPendingProgressState();
+  private progressCommittedFallbackTimer: number = -1;
 
   constructor(host: ReaderControlQuickHomeEnvironment) { this.host = host; }
 
@@ -273,7 +282,38 @@ export class ReaderControlQuickHomeOwner {
   }
 
   effectiveProgressPercent(): number {
-    return this.host.paint().progressPreviewPercent >= 0 ? this.host.paint().progressPreviewPercent : this.clampPercent(this.host.reading.document().progressPercent);
+    return effectiveReaderControlProgressPercent(
+      this.host.paint().progressPreviewPercent,
+      this.host.paint().progressCommittedPercent,
+      this.host.reading.document().progressPercent,
+      READER_CONTROL_PROGRESS_MIN,
+      READER_CONTROL_PROGRESS_MAX,
+    );
+  }
+
+  clearCommittedProgress(): void {
+    if (this.progressCommittedFallbackTimer >= 0) {
+      clearTimeout(this.progressCommittedFallbackTimer);
+      this.progressCommittedFallbackTimer = -1;
+    }
+    this.pendingProgressState = createReaderControlPendingProgressState();
+    this.host.paint().progressCommittedPercent = -1;
+  }
+
+  onProgressDocumentChanged(): void {
+    if (this.pendingProgressState.committedPercent < 0) return;
+    const next = reconcileReaderControlPendingProgress(
+      this.pendingProgressState,
+      this.host.reading.document().chapterSelectionPending,
+    );
+    this.pendingProgressState = next;
+    if ((next.observedPending || next.committedPercent < 0) && this.progressCommittedFallbackTimer >= 0) {
+      clearTimeout(this.progressCommittedFallbackTimer);
+      this.progressCommittedFallbackTimer = -1;
+    }
+    if (this.host.paint().progressCommittedPercent !== next.committedPercent) {
+      this.host.paint().progressCommittedPercent = next.committedPercent;
+    }
   }
 
   progressInputEnabled(forAppearance: boolean = false): boolean {
@@ -285,6 +325,8 @@ export class ReaderControlQuickHomeOwner {
   invalidateProgressInput(): void {
     this.host.paint().progressInputRevision += 1;
     this.progressSliderState = createReaderControlProgressSliderState();
+    this.progressHapticState = createReaderControlProgressHapticState();
+    this.clearCommittedProgress();
     if (this.host.paint().progressPreviewPercent >= 0) {
       this.host.paint().progressPreviewPercent = -1;
       this.host.effects.placementChanged();
@@ -327,12 +369,30 @@ export class ReaderControlQuickHomeOwner {
   progressChangeHandler(presentedRevision: number): (value: number, mode: SliderChangeMode) => void {
     return (value: number, mode: SliderChangeMode): void => {
       if (presentedRevision !== this.host.paint().progressInputRevision || !this.progressInputEnabled()) return;
-      const step = reduceReaderControlProgressSlider(this.progressSliderState, value, this.sliderMode(mode),
+      const sliderMode = this.sliderMode(mode);
+      const step = reduceReaderControlProgressSlider(this.progressSliderState, value, sliderMode,
         READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX);
+      const hapticStep = reduceReaderControlProgressHaptic(this.progressHapticState, value, sliderMode,
+        READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_MAX, readerMotionNowMs());
+      this.progressHapticState = hapticStep.state;
+      if (hapticStep.trigger) triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
       this.progressSliderState = step.state;
       this.host.paint().progressPreviewPercent = step.state.previewPercent;
+      if (step.state.previewPercent >= 0) this.clearCommittedProgress();
       if (step.inputActivity) this.host.effects.intent({ kind: 'inputActivity' });
-      if (step.commitPercent !== undefined) this.host.effects.intent({ kind: 'progressChange', percent: step.commitPercent });
+      if (step.commitPercent !== undefined) {
+        this.pendingProgressState = commitReaderControlPendingProgress(step.commitPercent);
+        this.host.paint().progressCommittedPercent = step.commitPercent;
+        this.host.effects.intent({ kind: 'progressChange', percent: step.commitPercent });
+        if (this.progressCommittedFallbackTimer >= 0) clearTimeout(this.progressCommittedFallbackTimer);
+        this.progressCommittedFallbackTimer = setTimeout((): void => {
+          this.progressCommittedFallbackTimer = -1;
+          if (this.pendingProgressState.committedPercent >= 0 && !this.pendingProgressState.observedPending &&
+            !this.host.reading.document().chapterSelectionPending && this.host.reading.document().catalog.complete) {
+            this.clearCommittedProgress();
+          }
+        }, 300);
+      }
       this.host.effects.placementChanged();
     };
   }

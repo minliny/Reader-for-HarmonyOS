@@ -94,6 +94,7 @@ export interface ReaderControlDocumentSnapshot<SearchPublication> {
     readonly name: string;
   };
   readonly progressPercent: number;
+  readonly chapterSelectionPending: boolean;
   readonly totalChapters: number;
   readonly readableChapterPosition: number;
   readonly chapterIndex: number;
@@ -199,7 +200,7 @@ export type ReaderControlIntent<ProfileReader, ModuleFacts, PlaybackReceipt> =
   | { readonly kind: 'sessionLaunchShellMeasured'; readonly topExit: number; readonly dockExit: number }
   | { readonly kind: 'inputCurrent' }
   | { readonly kind: 'minimumReceiptCurrent'; readonly key: string }
-  | { readonly kind: 'minimumMeasurerReady'; readonly identity: string; readonly measurer: ReaderControlContentMeasurer | undefined; readonly profileReader?: ProfileReader; readonly facts?: ModuleFacts; readonly factsGeometryKey?: string }
+  | { readonly kind: 'minimumMeasurerReady'; readonly identity: string; readonly measurer: ReaderControlContentMeasurer | undefined; readonly profileReader?: ProfileReader; readonly facts?: ModuleFacts; readonly factsGeometryKey?: string; readonly fastSync?: boolean }
   | { readonly kind: 'sessionRequest'; readonly next: ReaderControlSessionState; readonly origin: ReaderControlVerificationOrigin }
   | { readonly kind: 'playbackProfileSelected'; readonly receipt: PlaybackReceipt }
   | { readonly kind: 'temporaryLayerChange'; readonly active: boolean; readonly layer?: ReaderControlTemporaryInputKind }
@@ -335,6 +336,7 @@ export type ReaderControlFactWatch =
   | 'minimumFacts'
   | 'layout'
   | 'bookmark'
+  | 'progress'
   | 'brightness'
   | 'recovery';
 
@@ -458,6 +460,10 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
       current.document.source.name = next.document.source.name;
       current.document.inBookshelf = next.document.inBookshelf;
       current.document.progressPercent = next.document.progressPercent;
+      if (current.document.chapterSelectionPending !== next.document.chapterSelectionPending) {
+        current.document.chapterSelectionPending = next.document.chapterSelectionPending;
+        watch('progress');
+      }
       if (current.document.totalChapters !== next.document.totalChapters) {
         current.document.totalChapters = next.document.totalChapters;
         watch('measure');

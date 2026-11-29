@@ -301,7 +301,7 @@ export function readerNativeControlIntent(actors: ReaderNativeControlActors,
       case 'playbackProfileSelected':
         return actors.geometry.acceptPlaybackProfile(intent.receipt, other.windowMetricsRevision());
       case 'minimumMeasurerReady':
-        return actors.geometry.bind(intent.identity, intent.measurer, intent.profileReader, intent.facts, intent.factsGeometryKey);
+        return actors.geometry.bind(intent.identity, intent.measurer, intent.profileReader, intent.facts, intent.factsGeometryKey, intent.fastSync);
       case 'sessionRequest':
         return actors.interaction.requestControlSession(intent.next, intent.origin);
       case 'inputCurrent':
@@ -521,6 +521,7 @@ export interface ReaderNativeControlFrameInput {
   readonly readableTocCount: () => number;
   readonly currentReadablePosition: () => number;
   readonly currentChapter: () => number;
+  readonly chapterSelectionPending: () => boolean;
   readonly controlInputEnabled: () => boolean;
   readonly controlObscured: () => boolean;
   readonly chapterStartBookmarkEnabled: () => boolean;
@@ -576,6 +577,8 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
   };
   const activeLaunch = input.overlay().sessionLaunch;
   const controlVisible = readerControlHostVisible(input.chrome().controlSession);
+  const selectionPending = input.chapterSelectionPending();
+  const bookmarkRevision = input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision;
   const launch: ReaderControlLaunchSnapshot = {
     sample: activeLaunch === undefined ? undefined : input.auxiliary.sourceSample,
     generation: activeLaunch?.generation ?? 0,
@@ -595,6 +598,7 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       name: input.route().sourceName,
     },
     progressPercent: input.pageChrome.controlProgress(),
+    chapterSelectionPending: selectionPending,
     totalChapters: input.mount.entryCatalogNavigation?.readableChapterCount ?? input.readableTocCount(),
     readableChapterPosition: input.currentReadablePosition(),
     chapterIndex: input.currentChapter(),
@@ -605,9 +609,10 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       recovery: input.bookmarkRecovery(),
       book: previous === undefined ? input.bookmarkIdentity() : previous.document.bookmarks.book,
       pageStatus: controlVisible ?
-        input.bookmark.controlStatus(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision) : 'unknown',
+        (selectionPending && previous !== undefined ? previous.document.bookmarks.pageStatus : input.bookmark.controlStatus(bookmarkRevision)) :
+        'unknown',
       pageEnabled: controlVisible &&
-        input.bookmark.controlEnabled(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision),
+        (selectionPending && previous !== undefined ? previous.document.bookmarks.pageEnabled : input.bookmark.controlEnabled(bookmarkRevision)),
     },
     catalog: {
       publication: previous === undefined ? input.directory.publication : previous.document.catalog.publication,
@@ -748,6 +753,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.source.bookId === second.source.bookId &&
     first.source.name === second.source.name &&
     first.progressPercent === second.progressPercent &&
+    first.chapterSelectionPending === second.chapterSelectionPending &&
     first.totalChapters === second.totalChapters &&
     first.readableChapterPosition === second.readableChapterPosition &&
     first.chapterIndex === second.chapterIndex &&

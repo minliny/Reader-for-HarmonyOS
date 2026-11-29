@@ -223,6 +223,9 @@ export interface ReaderControlMinimumMeasurementInput {
   context: UIContext;
   moduleFacts?: ReaderControlModuleFacts;
   preparedMinimumRequired?: boolean;
+  fixedIsland?: boolean;
+  cachedHomeQuick?: ReaderControlHomeFormProfile;
+  cachedHomeFull?: ReaderControlHomeFormProfile;
   headerInter: boolean;
   title: string;
   identity: string;
@@ -262,9 +265,11 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     if (input.preparedMinimumRequired === true && (input.moduleFacts === undefined ||
       !readerControlModuleFactsMatch(input.moduleFacts, module))) return undefined;
     const context = input.context;
-    const navigationCellWidth = Math.max(1, (widths.panelWidthVp - 24 - 18 - TOK_BORDER_W * 2 - 12) / 4);
-    let navigationLabelHeight = 13.889;
-    for (const label of ['目录', '朗读', '界面', '设置']) {
+    const islandFastPath = input.fixedIsland === true &&
+      module !== 'directory' && module !== 'search' && module !== 'replace';
+    const navigationCellWidth = Math.max(1, (widths.panelWidthVp - 26 - 8) / 4);
+    let navigationLabelHeight = 15;
+    for (const label of ['翻页', '朗读', '界面', '设置']) {
       const extent = measureReaderControlText(context, label,
         TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL, navigationCellWidth, 'wrap');
       if (extent === undefined) return undefined;
@@ -276,7 +281,7 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     const collapseHeight = headerPaint.actionLabelHeightVp;
     const collapseWidth = headerPaint.actionPaintWidthVp;
     const headerHeight = headerPaint.heightVp;
-    const normalNavigationHeight = 80 + navigationLabelHeight - 13.889;
+    const normalNavigationHeight = 64 + Math.max(0, navigationLabelHeight - 15);
     const topBarVisible = input.availableWithTopBarHeightVp === undefined ||
       input.availableWithTopBarHeightVp >= 29 + 18 + normalNavigationHeight + 13 + 44;
     // Secondary modules already return to Home through their registered Back
@@ -288,8 +293,10 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     if (automatic === undefined) return undefined;
     const automaticSize = Math.max(READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
       automatic.heightVp + TOK_BORDER_W * 2, automatic.singleLineWidthVp + TOK_BORDER_W * 2);
-    const quick = input.measureHomeForm(widths.quickContentWidthVp);
-    const full = input.measureHomeForm(widths.fullContentWidthVp);
+    const quick = module !== 'home' && islandFastPath && input.cachedHomeQuick !== undefined
+      ? input.cachedHomeQuick : input.measureHomeForm(widths.quickContentWidthVp);
+    const full = module !== 'home' && islandFastPath && input.cachedHomeFull !== undefined
+      ? input.cachedHomeFull : input.measureHomeForm(widths.fullContentWidthVp);
     if (quick === undefined || full === undefined) return undefined;
     const homeShortReserve = topBarVisible ? 0 : READER_CONTROL_HOME_SHORT_ACTION_HEIGHT + READER_CONTROL_HOME_SECTION_GAP;
     let minimum: ReaderControlModuleMinimum | undefined;
@@ -315,11 +322,14 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
       full: minimum.full };
     // The same authored shell hosts every module. Its measured Home form and
     // fixed header vocabulary cannot change when the active module changes.
+    // Fixed-island modules suppress the header (opacity=0), so skip 14 native calls.
     let sharedHeaderHeight = 30;
-    for (const sharedModule of ['directory', 'appearance', 'tts', 'settings', 'search', 'autoPage', 'replace']) {
-      const sharedHeader = measureHeader(context, sharedModule, widths.fullContentWidthVp);
-      if (sharedHeader === undefined) return undefined;
-      sharedHeaderHeight = Math.max(sharedHeaderHeight, sharedHeader.heightVp);
+    if (!islandFastPath) {
+      for (const sharedModule of ['directory', 'appearance', 'tts', 'settings', 'search', 'autoPage', 'replace']) {
+        const sharedHeader = measureHeader(context, sharedModule, widths.fullContentWidthVp);
+        if (sharedHeader === undefined) return undefined;
+        sharedHeaderHeight = Math.max(sharedHeaderHeight, sharedHeader.heightVp);
+      }
     }
     const playbackData: ReaderControlPlaybackProfileData | undefined = prepared?.moduleData.tts !== undefined ?
       { tts: prepared.moduleData.tts, ttsFacts: input.moduleFacts?.tts } : prepared?.moduleData.autoPage !== undefined ?

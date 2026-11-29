@@ -212,3 +212,20 @@ test('unprofiled minimums retain legacy admission and profile disagreement repor
   frames.shift()!();
   assert.deepEqual(owner.prepareAdmission(measured, input.identity, admission), { kind: 'unavailable' });
 });
+
+test('schedule runs synchronously when immediate is true and defers to postFrame otherwise', () => {
+  const { owner, input, host, frames } = fixture();
+  owner.bind(input.identity, minimum, () => 12, host.environment, 'facts', 'geometry');
+
+  let deferredCount = 0;
+  owner.schedule({ ...host, admit: () => { deferredCount += 1; } });
+  assert.equal(deferredCount, 0);
+  assert.equal(frames.length, 1);
+  frames.shift()!();
+  assert.equal(deferredCount, 1);
+
+  let immediateCandidates: ReaderControlCandidateMinimum[] = [];
+  owner.schedule({ ...host, admit: candidates => { immediateCandidates = candidates; } }, true);
+  assert.equal(frames.length, 0);
+  assert.ok(immediateCandidates.length > 0);
+});

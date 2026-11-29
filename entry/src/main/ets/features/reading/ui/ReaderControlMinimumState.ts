@@ -261,7 +261,7 @@ export class ReaderControlMinimumState<Profile, Facts> {
     return { kind: 'new-profile', profile, layout, location, environment };
   }
 
-  schedule(host: ReaderControlMinimumFrameHost<Facts>): void {
+  schedule(host: ReaderControlMinimumFrameHost<Facts>, immediate: boolean = false): void {
     const identity = this.providerIdentity;
     const measure = this.measurer;
     if (!host.current(identity)) return;
@@ -271,7 +271,7 @@ export class ReaderControlMinimumState<Profile, Facts> {
     const facts = this.providerFacts;
     const factsKey = this.providerFactsKey;
     const navigationGeneration = host.navigationGeneration();
-    host.postFrame((): void => {
+    const execute = (): void => {
       if (generation !== this.generation || measure !== this.measurer ||
         facts !== this.providerFacts || factsKey !== this.providerFactsKey ||
         navigationGeneration !== host.navigationGeneration() || environment !== host.environment() ||
@@ -299,6 +299,11 @@ export class ReaderControlMinimumState<Profile, Facts> {
       if (generation !== this.generation || measure !== this.measurer || navigationGeneration !== host.navigationGeneration() ||
         profileReader !== this.profileReader || environment !== host.environment() || !host.current(identity)) return;
       host.admit(measured, identity);
-    });
+    };
+    if (immediate) {
+      execute();
+    } else {
+      host.postFrame(execute);
+    }
   }
 }
