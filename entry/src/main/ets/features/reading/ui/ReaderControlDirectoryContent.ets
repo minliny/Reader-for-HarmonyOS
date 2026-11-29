@@ -10,6 +10,8 @@ import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryT
 import hilog from '@ohos.hilog';
 import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
 import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
@@ -76,13 +78,12 @@ class ControlDirectoryDataSource implements IDataSource {
     this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
   }
   replace(rows: ReaderControlDirectoryRow[]): void {
-    // Values can change while row identity remains stable. Notify changed
-    // rows individually; use a reload only for a structural key change.
-    const structural = rows.length !== this.rows.length ||
-      rows.some((row: ReaderControlDirectoryRow, index: number): boolean => row.key !== this.rows[index].key);
+    const oldKeys = this.rows.map((row: ReaderControlDirectoryRow): string => row.key);
+    const nextKeys: string[] = [];
     const admitted = new Map<string, ControlDirectoryRowAdmission>();
-    const changed: number[] = [];
-    rows.forEach((row: ReaderControlDirectoryRow, index: number): void => {
+    const changedKeys = new Set<string>();
+    rows.forEach((row: ReaderControlDirectoryRow): void => {
+      nextKeys.push(row.key);
       const previous = this.admitted.get(row.key);
       const bookmark = controlDirectoryBookmarkSignature(row.bookmark);
       const sameChapter = previous?.chapter === undefined || row.chapter === undefined ? previous?.chapter === row.chapter :
@@ -92,18 +93,13 @@ class ControlDirectoryDataSource implements IDataSource {
       } else {
         admitted.set(row.key, { revision: ++this.revision,
           chapter: row.chapter === undefined ? undefined : snapshotReaderDirectoryData([row.chapter])[0], bookmark });
-        changed.push(index);
+        if (previous !== undefined) changedKeys.add(row.key);
       }
     });
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
     this.admitted = admitted;
-    if (structural) {
-      for (const listener of this.listeners) listener.onDataReloaded();
-    } else {
-      for (const index of changed) {
-        for (const listener of this.listeners) listener.onDataChange(index);
-      }
-    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

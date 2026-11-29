@@ -28,6 +28,8 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { type BookSource } from '../application/SourceGateway';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerSourceCategoryLabel } from '../application/ReaderSourceCategory';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
@@ -65,6 +67,12 @@ export interface SourceTextLayoutScope {
   rowAnchor: number;
 }
 
+function sourceListItemSignature(source: BookSource): string {
+  return `${source.name}-${source.baseUrl}-${source.group ?? ''}-${source.category}-` +
+    `${source.loginUrl ?? ''}-${source.sourceVersion ?? ''}-${source.enabled}-${source.checkState ?? 'unchecked'}-` +
+    `${source.checkMessage ?? ''}-${source.loginState ?? 'unknown'}-${source.checkReports?.[0]?.report.traceId ?? ''}`;
+}
+
 class SourceListDataSource implements IDataSource {
   private items: BookSource[] = [];
   private listeners: DataChangeListener[] = [];
@@ -91,15 +99,48 @@ class SourceListDataSource implements IDataSource {
   }
 
   replace(items: BookSource[]): void {
+    const previous = this.items;
+    const oldKeys = previous.map((source: BookSource): string => source.sourceId);
+    const prevByKey = new Map<string, BookSource>();
+    for (const source of previous) prevByKey.set(source.sourceId, source);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const item of items) {
+      nextKeys.push(item.sourceId);
+      const prev = prevByKey.get(item.sourceId);
+      if (prev !== undefined && prev !== item && sourceListItemSignature(prev) !== sourceListItemSignature(item)) {
+        changedKeys.add(item.sourceId);
+      }
+    }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.items = items;
+    notifyKeyedListDiff(this.listeners, ops);
+  }
+
+  changeIndices(indices: readonly number[]): void {
+    if (this.items.length === 0 || indices.length === 0 || this.listeners.length === 0) return;
+    const operations: DataOperation[] = [];
+    const seen = new Set<number>();
+    for (const index of indices) {
+      if (index >= 0 && index < this.items.length && !seen.has(index)) {
+        seen.add(index);
+        operations.push({ type: DataOperationType.CHANGE, index });
+      }
+    }
+    if (operations.length === 0) return;
     for (const listener of this.listeners) {
-      listener.onDataReloaded();
+      listener.onDatasetChange(operations);
     }
   }
 
-  reload(): void {
+  changeAll(): void {
+    if (this.items.length === 0 || this.listeners.length === 0) return;
+    const operations: DataOperation[] = [];
+    for (let index = 0; index < this.items.length; index += 1) {
+      operations.push({ type: DataOperationType.CHANGE, index });
+    }
     for (const listener of this.listeners) {
-      listener.onDataReloaded();
+      listener.onDatasetChange(operations);
     }
   }
 
@@ -393,7 +434,7 @@ export class SourceManagementListOwner {
   }
 
   notifyBatchModeChanged(): void {
-    this.sourceDataSource.reload();
+    this.sourceDataSource.changeAll();
   }
 
   endBatch(): void {
@@ -409,10 +450,18 @@ export class SourceManagementListOwner {
   toggleVisibleBatch(): void {
     if (!this.host.opening.managementInputIsCurrent() || !this.host.presentation.batchMode()) return;
     const visible = this.visibleIds();
-    this.paint().batchSourceIds = this.visibleBatchSelected() ?
+    const deselecting = this.visibleBatchSelected();
+    const previous = new Set<string>(this.paint().batchSourceIds);
+    this.paint().batchSourceIds = deselecting ?
       this.paint().batchSourceIds.filter((id: string): boolean => !visible.includes(id)) :
       Array.from(new Set<string>(this.paint().batchSourceIds.concat(visible)));
-    this.sourceDataSource.reload();
+    const next = new Set<string>(this.paint().batchSourceIds);
+    const changedIndices: number[] = [];
+    for (let index = 0; index < this.projectedSources.length; index += 1) {
+      const id = this.projectedSources[index].sourceId;
+      if (previous.has(id) !== next.has(id)) changedIndices.push(index);
+    }
+    this.sourceDataSource.changeIndices(changedIndices);
   }
 
   toggleBatchSource(source: BookSource, checked: boolean): void {
@@ -423,7 +472,7 @@ export class SourceManagementListOwner {
       this.paint().batchSourceIds.filter((id: string): boolean => id !== source.sourceId);
     const index = this.projectedSources.findIndex((item: BookSource): boolean => item.sourceId === source.sourceId);
     if (index >= 0) this.sourceDataSource.change(index);
-    else this.sourceDataSource.reload();
+    else this.sourceDataSource.changeAll();
   }
 
   private rowPressKey(source: BookSource, part: string): string {
@@ -732,9 +781,7 @@ export class SourceManagementListOwner {
   }
 
   sourceRowKey(source: BookSource): string {
-    if (!this.host.presentation.batchMode()) return source.sourceId;
-    const selected = this.paint().batchSourceIds.includes(source.sourceId) ? '1' : '0';
-    return `batch:${selected}:${source.sourceId}`;
+    return source.sourceId;
   }
 
   sourceRenderKey(source: BookSource): string {

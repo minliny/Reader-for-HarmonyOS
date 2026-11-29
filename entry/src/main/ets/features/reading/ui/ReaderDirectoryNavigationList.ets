@@ -23,6 +23,8 @@ import type { RemoteReadingPositionScope } from '../application/RemoteReadingPos
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { util } from '@kit.ArkTS';
 import { readerDirectoryObserveScrollCommand, readerDirectoryObserveScrollIntent, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
   type ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
@@ -204,8 +206,36 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
   unregisterDataChangeListener(listener: DataChangeListener): void {
     this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
+  private residentOrderedNodes(): { keys: string[]; byKey: Map<string, ReaderDirectoryNavigationNode> } | undefined {
+    const total = this.totalCount();
+    if (total <= 0) return undefined;
+    const keys: string[] = [];
+    const byKey = new Map<string, ReaderDirectoryNavigationNode>();
+    for (let offset = 0; offset < total; offset += DIRECTORY_PAGE_SIZE) {
+      if (!this.admittedPages.has(offset)) return undefined;
+      const page = this.pages.get(offset);
+      const expected = Math.min(DIRECTORY_PAGE_SIZE, total - offset);
+      if (page === undefined || page.length < expected) return undefined;
+      for (let i = 0; i < expected; i += 1) {
+        const node = page[i];
+        keys.push(node.nodeId);
+        byKey.set(node.nodeId, node);
+      }
+    }
+    return { keys, byKey };
+  }
+
+  private directoryNodeChanged(prev: ReaderDirectoryNavigationNode, next: ReaderDirectoryNavigationNode): boolean {
+    return prev.expanded !== next.expanded || prev.title !== next.title || prev.displayTitle !== next.displayTitle ||
+      prev.isVip !== next.isVip || prev.isPay !== next.isPay || prev.contextTitle !== next.contextTitle ||
+      prev.parentTitle !== next.parentTitle || prev.readableDescendantCount !== next.readableDescendantCount ||
+      prev.depth !== next.depth || prev.kind !== next.kind || prev.hasChildren !== next.hasChildren ||
+      prev.chapterIndex !== next.chapterIndex;
+  }
+
   replace(view: ReaderDirectoryNavigationReady): void {
     if (this.view?.viewId === view.viewId) return;
+    const previousResident = this.residentOrderedNodes();
     this.itemsById.clear();
     this.deferredChanges.clear();
     this.view = view;
@@ -223,6 +253,20 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
     for (const offset of this.admittedPages) {
       const nodes = this.pages.get(offset);
       if (nodes !== undefined) this.indexPage(offset, nodes);
+    }
+    const nextResident = this.residentOrderedNodes();
+    if (previousResident !== undefined && nextResident !== undefined) {
+      const changedKeys = new Set<string>();
+      for (const key of nextResident.keys) {
+        const prevNode = previousResident.byKey.get(key);
+        const nextNode = nextResident.byKey.get(key);
+        if (prevNode !== undefined && nextNode !== undefined && this.directoryNodeChanged(prevNode, nextNode)) {
+          changedKeys.add(key);
+        }
+      }
+      const ops = diffKeyedList(previousResident.keys, nextResident.keys, changedKeys);
+      notifyKeyedListDiff(this.listeners, ops);
+      return;
     }
     for (const listener of this.listeners) listener.onDataReloaded();
   }

@@ -12,7 +12,7 @@ export struct SyncSurface {
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
-  identity: string = '';
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
 
   build() {

@@ -14,7 +14,7 @@ export struct RulesManagementSurface {
   @ObjectLink presentation: RulesManagementPresentation;
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
-  identity: string = '';
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onImport: () => void = (): void => {};
 

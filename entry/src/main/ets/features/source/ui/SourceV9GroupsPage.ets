@@ -1,6 +1,8 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -56,6 +58,11 @@ interface GroupRow {
 class GroupSourceData implements IDataSource {
   private rows: BookSource[] = [];
   private listeners: DataChangeListener[] = [];
+  private readonly keyOf: (source: BookSource) => string;
+
+  constructor(keyOf: (source: BookSource) => string = (source: BookSource): string => source.sourceId) {
+    this.keyOf = keyOf;
+  }
 
   totalCount(): number { return this.rows.length; }
   getData(index: number): BookSource { return this.rows[index]; }
@@ -69,8 +76,21 @@ class GroupSourceData implements IDataSource {
   }
 
   replace(rows: BookSource[]): void {
+    const previous = this.rows;
+    const oldKeys = previous.map((source: BookSource): string => this.keyOf(source));
+    const prevByKey = new Map<string, BookSource>();
+    for (const source of previous) prevByKey.set(this.keyOf(source), source);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const source of rows) {
+      const key = this.keyOf(source);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== source) changedKeys.add(key);
+    }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
-    for (const listener of this.listeners) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners, ops);
   }
 
   notifySelection(sourceId: string): void {
@@ -139,8 +159,8 @@ export struct SourceV9GroupsPage {
   private supported: BookSource[] = [];
   private groupBySource: Map<string, string> = new Map();
   private groupNames: Map<string, string> = new Map();
-  private detailData: GroupSourceData = new GroupSourceData();
-  private candidateData: GroupSourceData = new GroupSourceData();
+  private detailData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.rowKey(source));
+  private candidateData: GroupSourceData = new GroupSourceData((source: BookSource): string => this.candidateKey(source));
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -494,6 +514,11 @@ export struct SourceV9GroupsPage {
   private rowKey(source: BookSource): string {
     return JSON.stringify([source.sourceId, source.name, source.baseUrl, source.category, source.enabled,
       source.checkState, sourceV9ReportTone(source)]);
+  }
+
+  private candidateKey(source: BookSource): string {
+    return JSON.stringify([source.sourceId, source.name, source.baseUrl,
+      this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]);
   }
 
   private dialogTitle(): string {
@@ -939,8 +964,7 @@ export struct SourceV9GroupsPage {
           ListItem() {
             this.candidateRow(source);
           }
-        }, (source: BookSource): string => JSON.stringify([source.sourceId, source.name, source.baseUrl,
-          this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]));
+        }, (source: BookSource): string => this.candidateKey(source));
       }.width('100%').constraintSize({ maxHeight: Math.min(208, bodyLimit) }).scrollBar(BarState.Auto).cachedCount(3)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     }
