@@ -12,6 +12,7 @@ import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup, readableBoo
 export interface BookshelfProjectionSnapshot {
   generation: number;
   filter: BookshelfFilter;
+  booksFilter: BookshelfFilter;
   books: ShelfBook[];
   revision: string;
   matchedTotal: number;
@@ -32,7 +33,7 @@ export interface BookshelfProjectionBinding {
   emit: (snapshot: BookshelfProjectionSnapshot) => void;
   membership: (books: ShelfBook[]) => void;
   membershipNeeded?: () => boolean;
-  accepted?: (state: BookshelfDataState) => void;
+  accepted?: (state: BookshelfDataState, filterOnly?: boolean) => void;
   failed?: (error: Error) => void;
   readFailure?: (error: Object, attempt: number) => void;
 }
@@ -47,12 +48,22 @@ export class BookshelfProjectionOwner {
   private deliveryFailed: boolean = false;
   private readonly localMetricsBackfill: BookshelfLocalMetricsBackfill;
   private value: BookshelfProjectionSnapshot = { generation: 0,
-    filter: { readingState: 'all', sourceKind: 'all' }, books: [], revision: '',
+    filter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    booksFilter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    books: [], revision: '',
     matchedTotal: 0, offset: 0, hasOnlineBooks: false, pageLoading: false,
     visualAdmitted: false, coreEmpty: false };
-  constructor(private readonly owner: ReaderRuntimeOwner, private readonly ownsRuntime: () => boolean,
-    private readonly gateway: (filter: BookshelfFilter) => BookshelfFlowGateway,
-    private readonly loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>) {
+  private readonly owner: ReaderRuntimeOwner;
+  private readonly ownsRuntime: () => boolean;
+  private readonly gateway: (filter: BookshelfFilter) => BookshelfFlowGateway;
+  private readonly loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>;
+  constructor(owner: ReaderRuntimeOwner, ownsRuntime: () => boolean,
+    gateway: (filter: BookshelfFilter) => BookshelfFlowGateway,
+    loadSources: (ids: string[], current: () => boolean) => Promise<BookSource[]>) {
+    this.owner = owner;
+    this.ownsRuntime = ownsRuntime;
+    this.gateway = gateway;
+    this.loadSources = loadSources;
     this.localMetricsBackfill = new BookshelfLocalMetricsBackfill({
       requestMetrics: async (bookId: string, current: () => boolean): Promise<void> => {
         await this.owner.requestBook('local_book.content.metrics', { bookId },
@@ -85,7 +96,7 @@ export class BookshelfProjectionOwner {
     this.publish();
   }
   async refresh(filter: BookshelfFilter, binding: BookshelfProjectionBinding,
-    retryBlank: boolean): Promise<BookshelfReadResult | undefined> {
+    retryBlank: boolean, filterOnly: boolean = false): Promise<BookshelfReadResult | undefined> {
     if (!this.admitted(binding)) return;
     this.attach(binding); this.invalidate();
     const generation = this.value.generation;
@@ -106,7 +117,7 @@ export class BookshelfProjectionOwner {
           this.value = { ...this.value, facts: projectOperationFacts({ phase: 'partial', value: retained,
             generation, canRetry: true, message: '当前读回为空，暂保留原书架，可重新读取以核对' }) };
           this.publish(binding);
-        } else this.accept(facts.value, captured, binding, true);
+        } else this.accept(facts.value, captured, binding, true, true, filterOnly);
       } else this.publish(binding);
     });
     const presentationFailed = result?.presentationFailed === true || this.deliveryFailed;
@@ -118,7 +129,7 @@ export class BookshelfProjectionOwner {
     return result === undefined ? undefined : { facts: result.facts, presentationFailed };
   }
   accept(state: BookshelfDataState, filter: BookshelfFilter, binding: BookshelfProjectionBinding,
-    refreshOnly: boolean = false, preserveAnchor: boolean = true): void {
+    refreshOnly: boolean = false, preserveAnchor: boolean = true, filterOnly: boolean = false): void {
     if (!this.current(binding)) return;
     const generation = this.value.generation;
     const anchor = state.shelf.projectionRevision === undefined ? '' : binding.anchorKey();
@@ -130,7 +141,7 @@ export class BookshelfProjectionOwner {
       const current = (): boolean => this.current(binding) && generation === this.value.generation;
       void this.gateway(filter).loadAnchor({ sourceId: book.sourceId, bookId: book.bookId }, this.value.offset, current)
         .then((shelf): void => { if (current() && shelf !== undefined)
-          this.accept({ kind: 'populated', shelf, continueReading: state.continueReading }, filter, binding, refreshOnly, false); })
+          this.accept({ kind: 'populated', shelf, continueReading: state.continueReading }, filter, binding, refreshOnly, false, filterOnly); })
         .catch((error: Error): void => { if (current()) this.diagnose(binding, error); });
       return;
     }
@@ -149,15 +160,19 @@ export class BookshelfProjectionOwner {
     let facts = this.value.facts;
     if (facts?.fact === 'refreshFailed' || facts?.fact === 'partial') facts = projectOperationFacts({
       phase: state.kind === 'empty' ? 'empty' : 'succeeded', value: state, generation, canRetry: false });
-    this.value = { ...this.value, filter: { readingState: filter.readingState, sourceKind: filter.sourceKind,
-      contentKind: filter.contentKind ?? 'all' }, value: state,
+    const acceptedFilter: BookshelfFilter = {
+      readingState: filter.readingState,
+      sourceKind: filter.sourceKind,
+      contentKind: filter.contentKind ?? 'all',
+    };
+    this.value = { ...this.value, filter: acceptedFilter, booksFilter: acceptedFilter, value: state,
       books, facts, revision: state.shelf.projectionRevision ?? '', matchedTotal: state.shelf.total,
       offset: state.shelf.offset ?? 0, hasOnlineBooks: (state.shelf.unfilteredOnlineTotal ?? 0) > 0,
       continueReading: state.continueReading, coreEmpty: state.kind === 'empty', visualAdmitted: state.kind === 'populated' };
     this.publish(binding);
     if (this.completeMembership()) this.deliver(binding, (): void => binding.membership(books));
     else if (binding.membershipNeeded?.() === true) void this.refreshMembership(binding);
-    this.deliver(binding, (): void => binding.accepted?.(state));
+    this.deliver(binding, (): void => binding.accepted?.(state, filterOnly));
     if (state.shelf.books.some(book => bookshelfSourceNameNeedsLookup(book.sourceId, book.sourceName ?? ''))) void this.hydrate(binding);
     const metricsCandidates = state.continueReading !== undefined ? books.concat([state.continueReading]) : books;
     this.localMetricsBackfill.schedule(metricsCandidates, state.shelf.projectionRevision ?? '',

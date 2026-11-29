@@ -8,7 +8,7 @@ import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfMoreActionSheet } from './BookshelfMoreActionSheet';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerScrimmedOpaqueColor } from '../../../ui/surfaces/ReaderScrimColor';
 import { SheetSurfaceSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -184,8 +184,8 @@ export struct BookshelfShell {
     const mask = readerAppColor(spec.hostMaskRole, this.appThemeScheme);
     const paper = readerScrimmedOpaqueColor(readerAppColor('app.window.background', this.appThemeScheme), mask);
     const ink = readerScrimmedOpaqueColor(readerAppColor('app.window.foreground', this.appThemeScheme), mask);
-    const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink);
-    style.navigationUnderlayColor = readerAppColor(spec.hostBackgroundRole, this.appThemeScheme);
+    const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink, '', true);
+    style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.moreSheetChromeId = presentationId;
     ReaderWindowCoordinator.requestOverlayChrome(style);
@@ -276,6 +276,8 @@ export struct BookshelfShell {
         canCheckUpdates: this.canCheckUpdates,
         updateRunning: this.updateRunning,
         backgroundUpdateRunning: this.backgroundUpdateRunning,
+        updateProgressDone: this.updateProgressDone,
+        updateProgressTotal: this.updateProgressTotal,
         isCurrent: (candidate: string): boolean => this.isCurrentMoreSheet(candidate) &&
           this.isCurrentShelfInput?.(this.moreSheetNavigation) !== false,
         onCheckUpdates: this.moreIntentAction(presentationId, (generation: number): void => {
@@ -368,7 +370,7 @@ export struct BookshelfShell {
 
   private requestCheckUpdates(generation: number = this.navigationGeneration): void {
     if (!this.mounted || generation !== this.navigationGeneration || !this.canCheckUpdates ||
-      this.updateRunning || this.backgroundUpdateRunning) return;
+      this.updateRunning) return;
     this.onCheckUpdatesRequested(generation);
   }
 

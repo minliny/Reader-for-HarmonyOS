@@ -69,11 +69,11 @@ export struct BookshelfScene {
         viewState: this.read.viewState,
         books: this.read.snapshot.books,
         serverFiltered: this.read.snapshot.revision.length > 0,
-        projectedSourceFilter: this.read.snapshot.filter.sourceKind,
-        projectedContentFilter: this.read.snapshot.filter.contentKind ?? 'all',
-        projectedBookCount: this.read.snapshot.facts?.fact === 'refreshing' ||
-          this.read.snapshot.facts?.fact === 'refreshFailed' || this.read.snapshot.facts?.fact === 'partial' ?
-          -1 : this.read.snapshot.matchedTotal,
+        projectedSourceFilter: this.read.snapshot.booksFilter.sourceKind,
+        projectedContentFilter: this.read.snapshot.booksFilter.contentKind ?? 'all',
+        projectedBookCount: this.read.snapshot.facts?.fact === 'partial' ? -1 : this.read.snapshot.matchedTotal,
+        filterRefreshing: this.read.snapshot.facts?.fact === 'refreshing',
+        filterFailed: this.read.snapshot.facts?.fact === 'refreshFailed',
         onNextPageRequested: (presentedNavigation?: number): void => {
           if (this.isCurrent(presentedNavigation ?? navigation)) this.read.page(false);
         },

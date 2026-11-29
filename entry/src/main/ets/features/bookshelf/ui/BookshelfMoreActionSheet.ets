@@ -13,6 +13,8 @@ export struct BookshelfMoreActionSheet {
   @Prop canCheckUpdates: boolean = false;
   @Prop updateRunning: boolean = false;
   @Prop backgroundUpdateRunning: boolean = false;
+  @Prop updateProgressDone: number = 0;
+  @Prop updateProgressTotal: number = 0;
   isCurrent: (presentationId: string) => boolean = (_id: string): boolean => false;
   onBatchManage: () => void = (): void => {};
   onLocalImport: () => void = (): void => {};
@@ -27,19 +29,23 @@ export struct BookshelfMoreActionSheet {
   aboutToDisappear(): void { this.mounted = false; }
 
   private surfaceSpec(): SheetSurfaceSpec { return resolveSheetSpec('bookshelf-book-action'); }
-  private updatesRunning(): boolean { return this.updateRunning || this.backgroundUpdateRunning; }
   private actionToken(actionId: string): string { return `${this.presentationId}::${actionId}`; }
 
   private actionItems(): ReaderMenuActionView[] {
-    const updateBusy = this.updatesRunning();
-    const updateLabel = updateBusy ? '检查更新中' : '检查更新';
+    const manualBusy = this.updateRunning;
+    const autoBusy = !manualBusy && this.backgroundUpdateRunning;
+    const progressText = this.updateProgressTotal > 0 ? `${this.updateProgressDone}/${this.updateProgressTotal}` : '';
+    const updateLabel = manualBusy ? '检查更新中' : '检查更新';
+    const updateSecondary = !this.canCheckUpdates && !manualBusy && !autoBusy ? '没有在线书籍' : '';
+    const updateTrailing = manualBusy ? progressText :
+      (autoBusy ? (progressText.length > 0 ? `自动检查中 ${progressText}` : '自动检查中') : '');
     return [
       new ReaderMenuActionView(this.actionToken('batch'), '批量管理', this.canBatchManage,
         readerActionIcon('check', this.appThemeScheme)),
       new ReaderMenuActionView(this.actionToken('import'), '本地导入', true,
         readerActionIcon('import', this.appThemeScheme)),
-      new ReaderMenuActionView(this.actionToken('update'), updateLabel, this.canCheckUpdates && !updateBusy,
-        readerActionIcon('refresh', this.appThemeScheme), updateLabel, '', !this.canCheckUpdates && !updateBusy ? '没有在线书籍' : ''),
+      new ReaderMenuActionView(this.actionToken('update'), updateLabel, this.canCheckUpdates && !manualBusy,
+        readerActionIcon('refresh', this.appThemeScheme), updateLabel, '', updateSecondary, updateTrailing),
       new ReaderMenuActionView(this.actionToken('downloads'), '下载管理', true,
         readerActionIcon('download', this.appThemeScheme)),
       new ReaderMenuActionView(this.actionToken('settings'), '书架设置', true,
@@ -77,6 +83,7 @@ export struct BookshelfMoreActionSheet {
     if (!this.mounted || identity.length === 0 || identity !== this.presentationId || this.dispatchedId === identity) return;
     try { if (!this.isCurrent(identity)) return; } catch (_error) { return; }
     if (actionId === 'batch' && !this.canBatchManage) return;
+    if (actionId === 'update' && (!this.canCheckUpdates || this.updateRunning)) return;
     this.dispatchedId = identity;
     if (actionId === 'batch') this.onBatchManage();
     else if (actionId === 'import') this.onLocalImport();

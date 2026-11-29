@@ -2,7 +2,7 @@ import { BookRemovalDialog } from './BookRemovalDialog';
 import { BookRemovalDialogPresentation, type BookRemovalDialogHandle } from '../presentation/BookRemovalDialogPresentation';
 import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam, readerReduceMotionFromStorage } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { resolveReaderModalScrimSpec, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 
@@ -122,7 +122,7 @@ export struct BookRemovalDialogHost {
       .backgroundColor(Color.Transparent)
       .backgroundEffect(this.backdropEffect())
       .opacity(this.backdropOpacity)
-      .expandSafeArea(this.backdropTicket > 0 ? [SafeAreaType.SYSTEM] : [],
+      .expandSafeArea(this.backdropTicket > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
         this.backdropTicket > 0 ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END] : [])
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no-hide-descendants')

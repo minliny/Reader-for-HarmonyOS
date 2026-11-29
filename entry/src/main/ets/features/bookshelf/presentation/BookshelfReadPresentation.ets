@@ -32,7 +32,7 @@ export interface BookshelfReadPorts {
   projection: (owner: ReaderRuntimeOwner) => BookshelfProjectionOwner | undefined;
   sources: () => BookshelfNamedSource[][];
   membership: (books: ShelfBook[]) => void;
-  accepted: (state: BookshelfDataState) => void;
+  accepted: (state: BookshelfDataState, filterOnly?: boolean) => void;
   ready: () => void;
   beginRead: () => number;
   endRead: (startedAt: number, status: string) => void;
@@ -40,7 +40,9 @@ export interface BookshelfReadPorts {
 
 @Observed
 export class BookshelfReadPresentation {
-  snapshot: BookshelfProjectionSnapshot = { generation: 0, filter: { readingState: 'all', sourceKind: 'all' },
+  snapshot: BookshelfProjectionSnapshot = { generation: 0,
+    filter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
+    booksFilter: { readingState: 'all', sourceKind: 'all', contentKind: 'all' },
     books: [], revision: '', matchedTotal: 0, offset: 0, hasOnlineBooks: false,
     pageLoading: false, visualAdmitted: false, coreEmpty: false };
   readonly viewState: BookshelfViewState = new BookshelfViewState();
@@ -80,7 +82,7 @@ export class BookshelfReadPresentation {
     this.viewState.anchorKey = '';
     this.viewState.anchorOffset = 0;
     this.viewState.anchorCaptured = false;
-    this.refresh();
+    this.refresh(true);
   }
 
   attach(): void {
@@ -122,14 +124,14 @@ export class BookshelfReadPresentation {
     this.deliveredIdentity = '';
   }
 
-  refresh(): void {
+  refresh(filterOnly: boolean = false): void {
     this.attach();
     const owner = this.owner, binding = this.binding, ports = this.ports;
     if (owner === undefined || binding === undefined || !binding.current()) return;
     let startedAt = -1;
     try { startedAt = ports.beginRead(); } catch (_) {}
     void owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
-      !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty)
+      !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty, filterOnly)
       .then((result): void => {
         if (this.binding !== binding || !binding.current()) return;
         try {

@@ -9,6 +9,7 @@ export class BookshelfViewState {
   // First entry keeps optional filters collapsed; subsequent route returns
   // preserve the user's explicit expand/collapse choice.
   filterExpanded: boolean = false;
+  filterMeasuredHeight: number = 0;
   anchorKey: string = '';
   /** A native viewport sample exists; zero is also a valid saved offset. */
   anchorCaptured: boolean = false;

@@ -6,7 +6,7 @@ import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeome
 import { bookCoverDisplayUrl, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { BOOKSHELF_GRID_TEXT_GAP, BOOKSHELF_GRID_TITLE_LINES } from './BookshelfGridSpec';
-import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerMainViewport } from '../../shell/MainNavigationSpec';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -17,10 +17,10 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerSurfaceMaxHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
-import { TYPE_SHELF_UPDATE_BADGE, TYPE_SHELF_FILTER_LABEL, TYPE_APP_INHERITED_BODY, TYPE_APP_INHERITED_STATE, TYPE_SECTION_HEADING } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SHELF_UPDATE_BADGE, TYPE_APP_INHERITED_BODY, TYPE_APP_INHERITED_STATE, TYPE_SECTION_HEADING } from '../../../ui/foundation/ReaderTypography';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   TYPE_SHELF_ACTION,
   TYPE_SHELF_CONTINUE_AUTHOR, TYPE_SHELF_CONTINUE_LABEL,
@@ -34,6 +34,14 @@ import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { BookshelfInputAdmission } from '../presentation/BookshelfInputAdmission';
 import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
 import { BookshelfViewState, type BookshelfDetailReturnFocus } from '../presentation/BookshelfViewState';
+import {
+  bookshelfActiveFilterSummary,
+  type BookshelfFilterDisplayState,
+  hasActiveBookshelfFilters,
+  normalizeBookshelfContentFilter,
+  normalizeBookshelfSourceFilter,
+  resolveBookshelfFilterDisplayState,
+} from '../presentation/BookshelfFilterModel';
 import { bookshelfContinueCardFrame, BookshelfContinueCardFrame } from './BookshelfContinueCardSpec';
 import { ReaderSurfaceRect, ReaderSurfaceRectIdentity } from '../../../ui/layout/ReaderSurfaceRect';
 import { readerMeasureSurfaceRect } from '../../../ui/layout/ReaderSurfaceRectMeasurement';
@@ -135,23 +143,15 @@ import {
 
 export { bookshelfFileDropHint };
 
-@Builder
-function emptyBookshelfRowBuilder(_slot: BookshelfRowSlot, _expandedLayout: boolean): void {}
-
-@Builder
-function emptyBookshelfBookBuilder(
-  _book: ShelfBook,
-  _expandedLayout: boolean,
-  _index: () => number,
-  _columnIndex: number,
-): void {}
-
 @Component
 struct BookshelfRowSlotHost {
   @ObjectLink slot: BookshelfRowSlot;
   @Prop expandedLayout: boolean = false;
   @Prop renderStateKey: string = '';
-  @BuilderParam renderRow: (slot: BookshelfRowSlot, expandedLayout: boolean) => void = emptyBookshelfRowBuilder;
+  @BuilderParam renderRow: (slot: BookshelfRowSlot, expandedLayout: boolean) => void = this.emptyRow;
+
+  @Builder
+  private emptyRow(_slot: BookshelfRowSlot, _expandedLayout: boolean): void {}
 
   build() {
     this.renderRow(this.slot, this.expandedLayout);
@@ -169,7 +169,15 @@ struct BookshelfBookSlotHost {
     expandedLayout: boolean,
     index: () => number,
     columnIndex: number,
-  ) => void = emptyBookshelfBookBuilder;
+  ) => void = this.emptyCard;
+
+  @Builder
+  private emptyCard(
+    _book: ShelfBook,
+    _expandedLayout: boolean,
+    _index: () => number,
+    _columnIndex: number,
+  ): void {}
 
   build() {
     this.renderCard(
@@ -224,10 +232,12 @@ export struct BookshelfPage {
   @StorageLink('readerBookshelfContentFilter') @Watch('onShelfFiltersChanged') private contentFilter: string = 'all';
   @StorageLink('readerBookshelfSourceFilter') @Watch('onShelfFiltersChanged') private sourceFilter: string = 'all';
   @Prop @Watch('onBooksChanged') books: ShelfBook[];
-  @Prop serverFiltered: boolean = false;
-  @Prop projectedSourceFilter: string = 'all';
-  @Prop projectedContentFilter: string = 'all';
+  @Prop @Watch('onProjectionPropsChanged') serverFiltered: boolean = false;
+  @Prop @Watch('onProjectionPropsChanged') projectedSourceFilter: string = 'all';
+  @Prop @Watch('onProjectionPropsChanged') projectedContentFilter: string = 'all';
   @Prop projectedBookCount: number = -1;
+  @Prop filterRefreshing: boolean = false;
+  @Prop filterFailed: boolean = false;
   @Prop noticeTopInset: number = 0;
   @State private recoveryViewportHeight: number = -1;
   @State private recoveryOriginY: number = 0;
@@ -288,6 +298,7 @@ export struct BookshelfPage {
   private filterNaturalHeight: number = 0;
   private filterMotionGeneration: number = 0;
   private filterMotionRunning: boolean = false;
+  private filterPendingExpandAnimation: boolean = false;
   private continueCardMeasureQueued: string = '';
   private continueCardPublishedKey: string = '';
   private continueCardPublishedNavigation: number = -1;
@@ -342,10 +353,11 @@ export struct BookshelfPage {
     this.storedViewMode = restoredMode;
     this.storedSelectedGroup = '';
     this.filterRowVisible = this.viewState.filterExpanded;
+    this.filterNaturalHeight = this.viewState.filterMeasuredHeight;
+    this.filterPanelHeight = this.filterRowVisible ? this.filterNaturalHeight : 0;
     this.filterContentOpacity = this.filterRowVisible ? 1 : 0;
-    this.filterPanelHeight = 0;
-    this.filterNaturalHeight = 0;
     this.filterMotionRunning = false;
+    this.filterPendingExpandAnimation = false;
     this.viewportRestored = false;
     this.visualListProgress = restoredMode === 'list' ? 1 : 0;
     this.setRestingProjectionOpacity(restoredMode);
@@ -436,8 +448,10 @@ export struct BookshelfPage {
     this.filterPublicationQueued = false;
     this.saveShelfViewport();
     this.viewState.filterExpanded = this.filterRowVisible;
+    if (this.filterNaturalHeight > 0) this.viewState.filterMeasuredHeight = this.filterNaturalHeight;
     this.filterMotionGeneration += 1;
     this.filterMotionRunning = false;
+    this.filterPendingExpandAnimation = false;
     this.viewportRestoreGeneration += 1;
     this.headerScrollFrameQueued = '';
     this.mounted = false;
@@ -544,8 +558,8 @@ export struct BookshelfPage {
     const mask = readerAppColor(this.bookActionSheetSpec().hostMaskRole, this.appThemeScheme);
     const paper = readerScrimmedOpaqueColor(readerAppColor('app.window.background', this.appThemeScheme), mask);
     const ink = readerScrimmedOpaqueColor(readerAppColor('app.window.foreground', this.appThemeScheme), mask);
-    const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink);
-    style.navigationUnderlayColor = readerAppColor(this.bookActionSheetSpec().hostBackgroundRole, this.appThemeScheme);
+    const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink, '', true);
+    style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.actionSheetChromeId = presentationId;
     ReaderWindowCoordinator.requestOverlayChrome(style);
@@ -652,6 +666,8 @@ export struct BookshelfPage {
               viewMode: this.viewMode,
               filterExpanded: this.filterRowVisible,
               hasActiveFilters: this.hasActiveFilters(),
+              contentFilter: this.contentFilter,
+              sourceFilter: this.sourceFilter,
               bookCount: this.currentFilterBookCount(),
               onCover: this.viewModeAction('cover', navigation),
               onList: this.viewModeAction('list', navigation),
@@ -662,6 +678,12 @@ export struct BookshelfPage {
                 expectedContentGapVp: bookshelfHeaderSpec().contentGap } as LayoutInvariantTag : undefined);
           }, (navigation: number): string => `shelf-section:${navigation}`);
 
+          if (!this.filterRowVisible && this.hasActiveFilters()) {
+            ForEach([this.navigationGeneration], (navigation: number): void => {
+              this.collapsedFilterSummary(navigation);
+            }, (navigation: number): string => `shelf-filter-summary:${navigation}`);
+          }
+
           ForEach([this.navigationGeneration], (navigation: number): void => {
             this.filterPanel(navigation);
           }, (navigation: number): string => `shelf-filters:${navigation}`);
@@ -670,7 +692,7 @@ export struct BookshelfPage {
         .padding({ top: this.continueReading === undefined ? this.shelfFirstItemPadding() : 0 });
       }.margin({ bottom: TOK_SPACE_CONTROL_INLINE });
 
-      if (this.currentFilterBookCount() === 0 && this.hasActiveFilters()) {
+      if (this.filterDisplayState().showFilteredEmpty) {
         ListItem() {
           Column() {
             ForEach([this.navigationGeneration], (navigation: number): void => {
@@ -693,7 +715,9 @@ export struct BookshelfPage {
               this.projectionRow(currentSlot, expanded);
             },
           });
-        }.margin({ top: projectionRowTopMarginForProgress(this.isWideViewport(), slot.rowIndex, TOK_SPACE_CONTROL_INLINE, this.visualListProgress) });
+        }
+        .opacity(this.filterDisplayState().listDimmed ? 0.72 : 1)
+        .margin({ top: projectionRowTopMarginForProgress(this.isWideViewport(), slot.rowIndex, TOK_SPACE_CONTROL_INLINE, this.visualListProgress) });
       }, (slot: BookshelfRowSlot): string => bookshelfRowSlotKey(slot.rowIndex));
     }
     .width(this.shelfContentWidth(this.isWideViewport()))
@@ -832,6 +856,73 @@ export struct BookshelfPage {
   }
 
   @Builder
+  private collapsedFilterSummary(navigation: number) {
+    Row({ space: TOK_SPACE_XS }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Text(`筛选：${bookshelfActiveFilterSummary(this.contentFilter, this.sourceFilter)}`)
+          .width('100%')
+          .fontFamily(TYPE_APP_INHERITED_BODY.fontFamily)
+          .fontWeight(TYPE_APP_INHERITED_BODY.fontWeight)
+          .fontSize(TYPE_APP_INHERITED_BODY.fontSizeFp)
+          .lineHeight(`${TYPE_APP_INHERITED_BODY.lineHeightFp}fp`)
+          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.Start)
+          .accessibilityLevel('no');
+      }
+      .layoutWeight(1)
+      .padding(0)
+      .constraintSize({ minHeight: 30 })
+      .backgroundColor(Color.Transparent)
+      .borderRadius(8)
+      .responseRegion(readerUnionTouchRegion(44, 30))
+      .attributeModifier(new ReaderActionAccessibility(
+        `已选筛选：${bookshelfActiveFilterSummary(this.contentFilter, this.sourceFilter)}，点击展开筛选`,
+        true,
+        false,
+        true,
+        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, true),
+        'nativeButton',
+      ))
+      .onClick((): void => this.setFilterExpanded(true, navigation));
+
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Text('重置')
+          .fontFamily(TYPE_APP_INHERITED_BODY.fontFamily)
+          .fontWeight(FontWeight.Medium)
+          .fontSize(TYPE_APP_INHERITED_BODY.fontSizeFp)
+          .lineHeight(`${TYPE_APP_INHERITED_BODY.lineHeightFp}fp`)
+          .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
+          .maxLines(1)
+          .textAlign(TextAlign.Center)
+          .accessibilityLevel('no');
+      }
+      .padding({ left: 8, right: 8 })
+      .constraintSize({ minWidth: 44, minHeight: 30 })
+      .backgroundColor(Color.Transparent)
+      .borderRadius(999)
+      .responseRegion(readerUnionTouchRegion(44, 30))
+      .attributeModifier(new ReaderActionAccessibility(
+        '重置内容类型和来源筛选',
+        true,
+        false,
+        true,
+        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, true),
+        'nativeButton',
+      ))
+      .onClick((): void => this.clearFilters(navigation));
+    }
+    .width('100%')
+    .margin({ top: 8 })
+    .padding({ left: 12, right: 8, top: 6, bottom: 6 })
+    .borderRadius(12)
+    .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+    .alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
   private filterPanel(navigation: number) {
     // Scroll measures its content with an unbounded vertical constraint even
     // when the viewport is zero high. It is only a clip host: users cannot
@@ -840,15 +931,11 @@ export struct BookshelfPage {
     Scroll() {
       Column() {
         BookshelfFilterContent({
-          navigation,
           contentFilter: this.contentFilter,
           sourceFilter: this.sourceFilter,
-          reduceMotion: this.reduceMotion,
-          shelfPressKey: this.shelfPressKey,
+          contentWidth: this.shelfContentWidth(this.isWideViewport()),
           onClearFilters: (): void => this.clearFilters(navigation),
-          onCloseFilter: (): void => this.setFilterExpanded(false, navigation),
           onSelectFilter: (dimension: string, value: string): void => this.selectFilter(dimension, value, navigation),
-          onFilterPress: (event: TouchEvent, key: string): void => this.observeShelfPress(event, key),
         });
       }
       .width('100%')
@@ -859,7 +946,8 @@ export struct BookshelfPage {
       });
     }
     .width('100%')
-    .height(this.filterPanelHeight)
+    .height(this.filterRowVisible && this.filterPanelHeight <= 0 &&
+      !this.filterMotionRunning && !this.filterPendingExpandAnimation ? undefined : this.filterPanelHeight)
     .align(Alignment.Top)
     .scrollable(ScrollDirection.Vertical)
     .enableScrollInteraction(false)
@@ -876,9 +964,17 @@ export struct BookshelfPage {
     if (!this.mounted || !Number.isFinite(height) || height <= 0 ||
       Math.abs(height - this.filterNaturalHeight) < 0.01) return;
     this.filterNaturalHeight = height;
+    this.viewState.filterMeasuredHeight = height;
     if (!this.filterRowVisible) return;
-    if (this.filterMotionRunning && !this.reduceMotion) this.animateFilterPanel();
-    else this.filterPanelHeight = height;
+    if (this.filterPendingExpandAnimation) {
+      this.filterPendingExpandAnimation = false;
+      if (this.reduceMotion) this.settleFilterPanel();
+      else this.animateFilterPanel();
+    } else if (this.filterMotionRunning && !this.reduceMotion) {
+      this.animateFilterPanel();
+    } else {
+      this.filterPanelHeight = height;
+    }
   }
 
   private setFilterExpanded(expanded: boolean, navigation: number): void {
@@ -886,6 +982,13 @@ export struct BookshelfPage {
       !this.isCurrentShelfInput(navigation) || expanded === this.filterRowVisible) return;
     this.filterRowVisible = expanded;
     this.viewState.filterExpanded = expanded;
+    if (expanded && this.filterNaturalHeight <= 0) {
+      this.filterPendingExpandAnimation = true;
+      this.filterPanelHeight = 0;
+      this.filterContentOpacity = 0;
+      return;
+    }
+    this.filterPendingExpandAnimation = false;
     if (this.reduceMotion) this.settleFilterPanel();
     else this.animateFilterPanel();
   }
@@ -914,32 +1017,54 @@ export struct BookshelfPage {
     }), (): void => { this.filterContentOpacity = expanded ? 1 : 0; });
   }
 
-  private isFilterSelected(dimension: string, value: string): boolean {
-    return (dimension === 'content' ? this.contentFilter : this.sourceFilter) === value;
+  private onProjectionPropsChanged(): void {
+    if (this.mounted) this.queueShelfProjection();
   }
 
   private hasActiveFilters(): boolean {
-    return this.contentFilter !== 'all' || this.sourceFilter !== 'all';
+    return hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter);
+  }
+
+  private filterDisplayState(): BookshelfFilterDisplayState {
+    return resolveBookshelfFilterDisplayState({
+      serverFiltered: this.serverFiltered,
+      contentFilter: this.contentFilter,
+      sourceFilter: this.sourceFilter,
+      projectedContentFilter: this.projectedContentFilter,
+      projectedSourceFilter: this.projectedSourceFilter,
+      projectedBookCount: this.projectedBookCount,
+      visibleBookCount: this.visibleBookCount,
+      filterRefreshing: this.filterRefreshing,
+      filterFailed: this.filterFailed,
+    });
   }
 
   private selectFilter(dimension: string, value: string, navigation: number): void {
     if (!this.isShelfPresentationCurrent(navigation) || !this.feedbackEnabled || !this.isCurrentShelfInput(navigation)) return;
-    if (dimension === 'content') this.contentFilter = value;
-    else this.sourceFilter = value;
-    this.queueShelfProjection();
+    if (dimension === 'content') {
+      const next = normalizeBookshelfContentFilter(value);
+      if (normalizeBookshelfContentFilter(this.contentFilter) === next) return;
+      this.contentFilter = next;
+    } else {
+      const next = normalizeBookshelfSourceFilter(value);
+      if (normalizeBookshelfSourceFilter(this.sourceFilter) === next) return;
+      this.sourceFilter = next;
+    }
   }
 
   private clearFilters(navigation: number): void {
     if (!this.isShelfPresentationCurrent(navigation) || !this.feedbackEnabled || !this.isCurrentShelfInput(navigation)) return;
+    if (!this.hasActiveFilters()) return;
     this.contentFilter = 'all';
     this.sourceFilter = 'all';
-    this.queueShelfProjection();
   }
 
   private onShelfFiltersChanged(): void {
-    if (this.actionBook !== undefined && this.currentVisibleBook(this.actionBook) === undefined)
+    const display = this.filterDisplayState();
+    if (this.actionBook !== undefined &&
+      (display.pendingServerFilter || this.currentVisibleBook(this.actionBook) === undefined))
       this.dismissBookActionSheet(this.actionSheetId, this.actionBook);
-    this.queueShelfProjection();
+    if (!display.pendingServerFilter) this.queueShelfProjection();
     if (!this.mounted || !this.serverFiltered || this.filterPublicationQueued) return;
     this.filterPublicationQueued = true;
     const generation = this.projectionGeneration;
@@ -1061,7 +1186,7 @@ export struct BookshelfPage {
   }
 
   private slotRenderStateKey(): string {
-    return `${this.viewMode}:${this.visualListProgress}:${this.viewSwitchGridContentOpacity}:${this.viewSwitchListContentOpacity}:${this.visibleBookCount}:${this.failedCoverUrls.length}:${this.shelfPressKey}:${this.navigationGeneration}:${this.reduceMotion ? 1 : 0}:${this.appThemeScheme}:${this.readerWindowMetricsRevision}:${this.mainViewportRevision}:${this.wideNavigationRail ? 1 : 0}:${this.listTextFontRevision}:${this.paneWidth}`;
+    return `${this.viewMode}:${this.visualListProgress}:${this.viewSwitchGridContentOpacity}:${this.viewSwitchListContentOpacity}:${this.visibleBookCount}:${this.failedCoverUrls.length}:${this.shelfPressKey}:${this.navigationGeneration}:${this.reduceMotion ? 1 : 0}:${this.appThemeScheme}:${this.readerWindowMetricsRevision}:${this.mainViewportRevision}:${this.wideNavigationRail ? 1 : 0}:${this.listTextFontRevision}:${this.paneWidth}:${this.filterDisplayState().listDimmed ? 1 : 0}`;
   }
 
   private layoutDebugMountedIds(row: ShelfBook[]): string {
@@ -1769,6 +1894,7 @@ export struct BookshelfPage {
   }
 
   private rebuildShelfProjection(): void {
+    if (this.filterDisplayState().pendingServerFilter) return;
     const visible = this.projectedBooks();
     this.visibleBookCount = visible.length;
     const wide = this.isWideViewport();
@@ -1797,12 +1923,11 @@ export struct BookshelfPage {
   }
 
   private currentFilterBookCount(): number {
-    if (!this.serverFiltered) return this.visibleBookCount;
-    if (this.sourceFilter !== this.projectedSourceFilter || this.contentFilter !== this.projectedContentFilter) return -1;
-    return this.projectedBookCount;
+    return this.filterDisplayState().displayedBookCount;
   }
 
   private currentVisibleBook(book: ShelfBook): ShelfBook | undefined {
+    if (this.filterDisplayState().pendingServerFilter) return undefined;
     return this.projectedBooks().find((candidate: ShelfBook): boolean =>
       candidate.sourceId === book.sourceId && candidate.bookId === book.bookId && candidate.addedAt === book.addedAt);
   }
@@ -1900,7 +2025,10 @@ export struct BookshelfPage {
 
   private onReduceMotionChanged(): void {
     if (!this.mounted || !this.reduceMotion) return;
-    if (this.filterMotionRunning) this.settleFilterPanel();
+    if (this.filterMotionRunning || this.filterPendingExpandAnimation) {
+      this.filterPendingExpandAnimation = false;
+      if (this.filterNaturalHeight > 0 || !this.filterRowVisible) this.settleFilterPanel();
+    }
     if (!this.viewSwitchRunning) return;
     this.fadeViewSwitch(this.pendingViewMode);
   }

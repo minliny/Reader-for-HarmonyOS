@@ -2,6 +2,32 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
 
+export interface BookshelfCatalogIdentity {
+  readonly sourceId: string;
+  readonly bookId: string;
+}
+
+export function bookshelfCatalogBookKey(book: BookshelfCatalogIdentity): string {
+  return JSON.stringify([book.sourceId, book.bookId]);
+}
+
+export function isBookshelfBookEligibleForCatalogUpdate(
+  book: ShelfBook,
+  automatic: boolean,
+  intervalMs: number,
+  nowMs: number,
+  failedCheckAt?: ReadonlyMap<string, number>,
+): boolean {
+  if (book.sourceId === 'local') return false;
+  if (!automatic) return true;
+  if (book.lastCheckAt !== undefined && nowMs - book.lastCheckAt * 1000 < intervalMs) return false;
+  if (failedCheckAt !== undefined) {
+    const failedAt = failedCheckAt.get(bookshelfCatalogBookKey(book));
+    if (failedAt !== undefined && nowMs - failedAt < intervalMs) return false;
+  }
+  return true;
+}
+
 export interface BookshelfCatalogProgress {
   total: number;
   attempted: number;
@@ -11,45 +37,69 @@ export interface BookshelfCatalogProgress {
   cancelled: boolean;
 }
 
+export type BookshelfCatalogBookOutcome = 'succeeded' | 'failed';
+
 /** Domain-local sweep; the existing BookshelfHost owns creation and scans.
  * An exact Runtime/operation predicate is supplied once, never reacquired.
  * Generic source scheduling/acquisition remains the existing Coordinator. */
 export class BookshelfCatalogUpdate {
   private readonly owner: ReaderRuntimeOwner;
+  private readonly now: () => number;
 
-  constructor(owner: ReaderRuntimeOwner) { this.owner = owner; }
+  constructor(owner: ReaderRuntimeOwner, now: () => number = Date.now) {
+    this.owner = owner;
+    this.now = now;
+  }
 
-  async run(books: ShelfBook[], automatic: boolean, intervalMs: number, current: () => boolean,
+  async run(
+    books: ShelfBook[],
+    automatic: boolean,
+    intervalMs: number,
+    current: () => boolean,
     prefetch: (session: RemoteReadingSession, current: () => boolean) => Promise<void>,
-    emit: (progress: BookshelfCatalogProgress) => void): Promise<BookshelfCatalogProgress> {
-    const now = Date.now();
-    const targets = books.filter((book: ShelfBook): boolean => book.sourceId !== 'local' &&
-      (!automatic || book.lastCheckAt === undefined || now - book.lastCheckAt * 1000 >= intervalMs));
+    emit: (progress: BookshelfCatalogProgress) => void,
+    failedCheckAt?: ReadonlyMap<string, number>,
+    onBookOutcome?: (book: ShelfBook, outcome: BookshelfCatalogBookOutcome) => void,
+  ): Promise<BookshelfCatalogProgress> {
+    const nowMs = this.now();
+    const targets = books.filter((book: ShelfBook): boolean =>
+      isBookshelfBookEligibleForCatalogUpdate(book, automatic, intervalMs, nowMs, failedCheckAt));
     const progress: BookshelfCatalogProgress = { total: targets.length, attempted: 0, succeeded: 0,
       failed: 0, preparationFailed: 0, cancelled: false };
     if (!current()) { progress.cancelled = true; return progress; }
     try { emit({ ...progress }); } catch (_error) { /* Presentation cannot erase accepted catalog facts. */ }
-    // Preserve the established two-book limit; do not enqueue the full shelf.
-    for (let start = 0; start < targets.length; start += 2) {
-      if (!current()) { progress.cancelled = true; return progress; }
-      const batch = targets.slice(start, Math.min(targets.length, start + 2));
-      const outcomes = await Promise.all(batch.map((book: ShelfBook): Promise<BookshelfCatalogProgress> =>
-        this.one(book, automatic, current, prefetch)));
-      for (const outcome of outcomes) {
+    if (targets.length === 0) return progress;
+    // Two sliding worker lanes prevent one slow or timed-out source from blocking the other lane.
+    let next = 0;
+    const concurrency = Math.min(2, targets.length);
+    const worker = async (): Promise<void> => {
+      while (next < targets.length) {
+        if (!current()) { progress.cancelled = true; return; }
+        const book = targets[next++];
+        if (book === undefined) return;
+        const outcome = await this.one(book, automatic, current, prefetch, onBookOutcome);
         progress.attempted += outcome.attempted;
         progress.succeeded += outcome.succeeded;
         progress.failed += outcome.failed;
         progress.preparationFailed += outcome.preparationFailed;
         progress.cancelled = progress.cancelled || outcome.cancelled;
+        if (!current()) { progress.cancelled = true; return; }
+        try { emit({ ...progress }); } catch (_error) { /* Presentation cannot erase accepted catalog facts. */ }
       }
-      if (!current()) { progress.cancelled = true; return progress; }
-      try { emit({ ...progress }); } catch (_error) { /* Presentation cannot erase accepted catalog facts. */ }
-    }
+    };
+    const workers: Promise<void>[] = [];
+    for (let index = 0; index < concurrency; index += 1) workers.push(worker());
+    await Promise.all(workers);
     return progress;
   }
 
-  private async one(book: ShelfBook, automatic: boolean, current: () => boolean,
-    prefetch: (session: RemoteReadingSession, current: () => boolean) => Promise<void>): Promise<BookshelfCatalogProgress> {
+  private async one(
+    book: ShelfBook,
+    automatic: boolean,
+    current: () => boolean,
+    prefetch: (session: RemoteReadingSession, current: () => boolean) => Promise<void>,
+    onBookOutcome?: (book: ShelfBook, outcome: BookshelfCatalogBookOutcome) => void,
+  ): Promise<BookshelfCatalogProgress> {
     const result: BookshelfCatalogProgress = { total: 1, attempted: 0, succeeded: 0,
       failed: 0, preparationFailed: 0, cancelled: false };
     if (!current()) { result.cancelled = true; return result; }
@@ -61,6 +111,9 @@ export class BookshelfCatalogUpdate {
         { forceRefresh: true, isCurrent: current, canDispatch: current }, automatic ? 'background' : 'foreground');
       // Acquired fresh catalog and optional body preparation are two facts.
       result.succeeded = 1;
+      if (current()) {
+        try { onBookOutcome?.(book, 'succeeded'); } catch (_error) {}
+      }
       if (!current()) { result.cancelled = true; return result; }
       if (!automatic) {
         try { await prefetch(session, current); }
@@ -68,8 +121,12 @@ export class BookshelfCatalogUpdate {
       }
       if (!current()) result.cancelled = true;
     } catch (_error) {
-      if (current()) result.failed = 1;
-      else result.cancelled = true;
+      if (current()) {
+        result.failed = 1;
+        try { onBookOutcome?.(book, 'failed'); } catch (_callbackError) {}
+      } else {
+        result.cancelled = true;
+      }
     }
     return result;
   }

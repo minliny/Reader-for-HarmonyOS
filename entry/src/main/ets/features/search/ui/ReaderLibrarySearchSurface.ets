@@ -9,13 +9,14 @@ import inputMethod from '@ohos.inputMethod';
 import { PathShape } from '@ohos.arkui.shape';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
   type ReaderSurfaceMaterialDecision,
 } from '../../../app/HarmonyCapabilityPolicy';
-import { readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
 import { ReaderHeaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -53,7 +54,7 @@ import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import type { ReaderSearchEditorEvent, ReaderSearchEditorObservation } from '../../../ui/controls/ReaderSearchField';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TYPE_APP_HOME_TITLE, TYPE_SEARCH_BOOK_PANEL_INPUT } from '../../../ui/foundation/ReaderTypography';
 import { ReaderSearchHistoryPanel } from './ReaderSearchHistoryPanel';
 import { projectSearchHistoryPanel, SearchHistoryGeometry, SearchHistoryPanelLayout, SearchHistoryViewport } from './SearchHistoryGeometry';
@@ -64,6 +65,8 @@ import type { LibrarySearchMode } from '../presentation/LibrarySearchPresentatio
 import type { SearchHistoryStatus } from '../presentation/SearchPresentation';
 
 type SearchSurfaceTransition = 'none' | 'open' | 'submit' | 'edit' | 'back';
+
+let librarySearchSurfaceChromeSeq: number = 0;
 
 interface SearchSurfaceEvidence {
   editorId: string;
@@ -107,10 +110,10 @@ export struct ReaderLibrarySearchSurface {
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding('reader-library-search-surface');
   private readonly editingScroller: Scroller = new Scroller();
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('syncOverlayChrome')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageLink('readerWindowMetricsRevision') @Watch('metricsChanged') private metricsRevision: number = 0;
   @ObjectLink @Watch('historyChanged') model: ReaderLibrarySearchModel;
   @Prop @Watch('modeChanged') mode: LibrarySearchMode = 'idle';
@@ -207,11 +210,21 @@ export struct ReaderLibrarySearchSurface {
   private cachedBackdropScrimModifier: ReaderModalScrimModifier | undefined = undefined;
   private cachedRecoveryScrimKey: string = '';
   private cachedRecoveryScrimModifier: ReaderModalScrimModifier | undefined = undefined;
+  private readonly chromeClaimToken: string = `library-search-surface:${++librarySearchSurfaceChromeSeq}`;
+
+  private syncOverlayChrome(): void {
+    if (this.mounted && !this.nativeFullPageSearch() && this.mode === 'input') {
+      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)));
+    } else {
+      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    }
+  }
 
   private headerMaterialModifier(): ReaderImmersiveMaterialModifier {
     const material = this.headerMaterial();
     const key = material === undefined ? 'none' :
-      `${material.native ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`;
+      `${this.scheme}:${this.systemScheme}:${material.native ? 1 : 0}:${material.frosted ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`;
     if (this.cachedHeaderMaterialModifier !== undefined && this.cachedHeaderMaterialKey === key) {
       return this.cachedHeaderMaterialModifier;
     }
@@ -258,6 +271,7 @@ export struct ReaderLibrarySearchSurface {
     this.retargetHistoryViewport(true);
     if (!this.animateOnAppear || this.mode === 'idle') {
       this.snapToMode(this.mode);
+      this.syncOverlayChrome();
       if (this.mode === 'input') this.scheduleInputFocus(this.generation, 0);
       return;
     }
@@ -274,6 +288,7 @@ export struct ReaderLibrarySearchSurface {
     this.elapsed = 0;
     this.displayedSurfaceProgress = this.sampleSurfaceProgress();
     this.searchMounted = true;
+    this.syncOverlayChrome();
     this.measurementKey += 1;
     this.activeIdentity = this.identity;
     this.activeNavigation = this.navigationGeneration;
@@ -285,6 +300,7 @@ export struct ReaderLibrarySearchSurface {
   }
   aboutToDisappear(): void {
     this.mounted = false;
+    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
     this.searchActionPointer = -1;
     this.generation += 1;
     this.cardCoverageRevision += 1;
@@ -381,6 +397,7 @@ export struct ReaderLibrarySearchSurface {
     this.retargetHistoryViewport();
     if (next === 'results' || next === 'idle') this.getUIContext().getFocusController().clearFocus();
     if (next !== 'idle') this.searchMounted = true;
+    this.syncOverlayChrome();
     if (this.transitionKind === 'none' || this.transitionDurationMs <= 0) this.completeTransition(true);
     else if (this.reduceMotion) this.beginReducedTransition(token);
     else if (this.usesNativeTransition()) this.beginNativeTransition(token, previous === 'idle');
@@ -549,6 +566,7 @@ export struct ReaderLibrarySearchSurface {
     if (this.mode === 'idle') {
       this.searchMounted = false;
     }
+    this.syncOverlayChrome();
     if (this.mode !== 'input') {
       this.fieldFocused = false;
       this.publishContinueCardCoverage(false);
@@ -727,6 +745,10 @@ export struct ReaderLibrarySearchSurface {
   }
   private headerTopInset(): number {
     return this.nativeChrome() ? 0 : bookshelfHeaderSpec().topInset;
+  }
+  private nativeTopSafeInset(): number {
+    this.metricsRevision;
+    return this.nativeChrome() ? readerStableContentSafeTop(ReaderWindowCoordinator.metrics()) : 0;
   }
   private headerBorderWidth(): number {
     return this.nativeChrome() ? 0 : this.spec.borderWidth;
@@ -908,7 +930,7 @@ export struct ReaderLibrarySearchSurface {
   }
   private historyBarBottom(): number {
     return readerPresentedHeaderBottom(this.headerTopInset(),
-      this.spec.barHeight(this.searchLaneHeight()) + 2 * this.headerBorderWidth());
+      this.nativeTopSafeInset() + this.spec.barHeight(this.searchLaneHeight()) + 2 * this.headerBorderWidth());
   }
   private historyLimit(): number {
     return Math.max(0, this.availableBottom() - this.historyBarBottom() - (this.nativeFullPageSearch() ? 0 : 12));
@@ -1159,22 +1181,19 @@ export struct ReaderLibrarySearchSurface {
             Button({ type: ButtonType.Normal, stateEffect: false }) {
               Stack({ alignContent: Alignment.Center }) {
                 Text(this.model.sweeping ? '停止' : '搜索')
-                  .fontFamily(this.nativeChrome() && !this.submitButtonActive() ?
-                    READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_BOLD)
-                  .fontSize(this.nativeChrome() && !this.submitButtonActive() ? 14 : 13)
-                  .fontWeight(this.nativeChrome() && !this.submitButtonActive() ? FontWeight.Medium : FontWeight.Bold)
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
                   .lineHeight(18).halfLeading(true)
                   .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
-                  .fontColor(readerAppColor(this.submitButtonActive() ? 'TOK_ON_PRIMARY' : 'TOK_MUTED', this.scheme))
-                  .opacity(this.nativeChrome() && !this.submitButtonActive() ? 0.75 : 1);
+                  .fontColor(readerAppColor(this.submitButtonActive() ? 'TOK_ON_PRIMARY' : 'TOK_MUTED', this.scheme));
               }.width(this.actionWidth()).height(this.searchActionVisualHeight())
                 .border({
-                  width: this.submitButtonActive() || this.nativeChrome() ? 0 : TOK_BORDER_W,
+                  width: this.submitButtonActive() ? 0 : TOK_BORDER_W,
                   color: readerAppColor('app.border.control', this.scheme),
                 })
                 .attributeModifier(new ReaderPressFeedback(
-                  this.submitButtonActive() ? readerAppColor('TOK_PRIMARY_DARK', this.scheme) :
-                    this.nativeChrome() ? Color.Transparent : readerAppColor('TOK_PAPER', this.scheme),
+                  readerAppColor(this.submitButtonActive() ? 'TOK_PRIMARY_DARK' : 'TOK_PAPER', this.scheme),
                   this.scheme, this.searchActionVisualHeight() / 2, this.searchActionVisualHeight() / 2,
                   this.actionInteractive(), this.searchActionPointer >= 0))
                 .scale(readerPressScale(this.actionInteractive() && this.searchActionPointer >= 0, this.reduceMotion))
@@ -1356,8 +1375,10 @@ export struct ReaderLibrarySearchSurface {
       }.width('100%')
         .borderRadius(this.nativeChrome() ? 0 : Math.max(0, this.headerMaterialRadius() - this.spec.borderWidth)).clip(true);
     }.width('100%').clip(false)
-      .padding(this.nativeChrome() ? 0 :
+      .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } :
         this.headerMaterial()?.native ? this.spec.borderWidth : 0)
+      .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+        this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
       .backgroundColor(this.headerSurfaceBackground())
       .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
         readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
@@ -1415,7 +1436,8 @@ export struct ReaderLibrarySearchSurface {
             this.nativeFullPageSearch() ? readerAppColor('TOK_PAPER', this.scheme) :
             readerAppColor('app.scrim.modal', this.scheme), this.headerMaterial()?.native === true,
           !this.nativeFullPageSearch() && this.scrimProgress() > .01 && !(this.mode === 'input' && this.model.sourceRecoveryVisible)))
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
         .opacity(this.scrimProgress() * this.reducedSearchOpacity).zIndex(1)
         .hitTestBehavior(this.nativeFullPageSearch() ?
           (this.model.sourceRecoveryVisible ? HitTestMode.Transparent : HitTestMode.Default) :
@@ -1427,7 +1449,8 @@ export struct ReaderLibrarySearchSurface {
         Stack().id('reader-library-search-recovery-scrim').width('100%').height('100%')
           .attributeModifier(this.recoveryScrimModifier(
             readerAppColor('app.scrim.modal', this.scheme), this.headerMaterial()?.native === true, this.scrimProgress() > .01))
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+            [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
           .opacity(this.scrimProgress() * this.reducedSearchOpacity).zIndex(3).hitTestBehavior(HitTestMode.None);
       }
       Column() {
@@ -1437,6 +1460,8 @@ export struct ReaderLibrarySearchSurface {
         left: this.nativeChrome() ? 0 : this.horizontalInset(true),
         right: this.nativeChrome() ? 0 : this.horizontalInset(false),
       })
+        .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+          this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
         .margin({ top: this.headerTopInset() }).zIndex(4).hitTestBehavior(HitTestMode.Transparent);
     }.id(this.editingScroll.id).width('100%').height('100%')
       .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller))

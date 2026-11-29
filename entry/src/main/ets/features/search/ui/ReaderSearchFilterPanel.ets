@@ -2,14 +2,14 @@ import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceR
 import type { MeasureOptions } from '@ohos.measure';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
-import { ReaderRecessedSegmentRail, type ReaderRecessedSegmentOption } from '../../../ui/controls/ReaderRecessedSegmentRail';
+import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { resolveReaderButtonSpec } from '../../../ui/controls/ReaderControlSpecs';
-import { TYPE_APP_FILTER_OPTION } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_CARD_SECTION_HEADING } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { SheetSurfaceSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
-import { readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { SearchFilterGeometry } from './SearchFilterGeometry';
@@ -75,7 +75,7 @@ export struct ReaderSearchFilterPanel {
       widths.push(Math.ceil(context.px2vp(Number(size.width))) + spec.horizontalPadding * 2 + TOK_BORDER_W * 2);
       optionHeight = Math.max(optionHeight, Math.ceil(context.px2vp(Number(size.height))));
     });
-    const labelStyle = TYPE_APP_FILTER_OPTION;
+    const labelStyle = TYPE_CARD_SECTION_HEADING;
     let labelWidth = 0;
     let labelHeight = 0;
     ['内容', '来源'].forEach((label: string): void => {
@@ -87,7 +87,8 @@ export struct ReaderSearchFilterPanel {
     });
     this.measuredGeometry = new SearchFilterGeometry(this.surfaceWidth, this.bodyHeightLimit(), labelWidth, labelHeight,
       [widths[0], Math.max(widths[1], widths[3]), Math.max(widths[2], widths[4])],
-      optionHeight + spec.verticalPadding * 2 + TOK_BORDER_W * 2, this.sheetSpec().horizontalInset);
+      optionHeight + spec.verticalPadding * 2 + TOK_BORDER_W * 2, this.sheetSpec().horizontalInset,
+      this.systemFontScale());
     this.geometryKey = key;
     return this.measuredGeometry;
   }
@@ -100,9 +101,9 @@ export struct ReaderSearchFilterPanel {
     const header = this.measuredHeaderHeight > 0 ? this.measuredHeaderHeight :
       spec.handleTop + spec.handleHeight + spec.handleBottom +
       Math.max(spec.titleHeight, spec.titleLineHeight * Math.max(1, this.systemFontScale()), resetHeight) + spec.titleBottom;
-    const viewport = readerOverlayViewport(metrics);
-    return Math.max(0, Math.min(metrics.windowRect.height * .6,
-      viewport.height - header - spec.contentBottom - spec.hostBorderWidth));
+    const sheet = readerBottomSheetViewport(metrics);
+    const available = Math.max(0, sheet.viewport.height - readerBottomSheetBottomPadding(sheet.bottomSafeInset, spec.contentBottom));
+    return Math.max(0, Math.min(metrics.windowRect.height * .6, available - header - spec.hostBorderWidth));
   }
   private headerMeasurement(identity: string): (_old: Area, area: Area) => void {
     return (_old: Area, area: Area): void => {
@@ -111,113 +112,64 @@ export struct ReaderSearchFilterPanel {
         Math.abs(height - this.measuredHeaderHeight) > .1) this.measuredHeaderHeight = height;
     };
   }
-  private contentType(index: number): SearchContentType {
-    return index === 0 ? '全部类型' : (index === 1 ? '小说' : '漫画');
-  }
-  private sourceGroup(index: number): string { return index === 0 ? '全部' : (index === 1 ? '本地' : '在线'); }
-  private contentRailOptions(): ReaderRecessedSegmentOption[] {
+  private contentChoices(): ReaderOptionChoice[] {
     const types: SearchContentType[] = ['全部类型', '小说', '漫画'];
-    return types.map((typeValue: SearchContentType): ReaderRecessedSegmentOption => ({
-      id: typeValue,
-      label: typeValue === '全部类型' ? '全部' : typeValue,
-      elementId: `search-content-type-${typeValue}`,
-      accessibilityText: this.selectedType === typeValue ? `当前内容:${typeValue}` : `筛选内容:${typeValue}`,
+    return types.map((item: SearchContentType): ReaderOptionChoice => ({
+      id: item,
+      label: item === '全部类型' ? '全部' : item,
+      controlId: `search-content-type-${item}`,
+      accessibilityLabel: this.selectedType === item ? `当前内容:${item}` : `筛选内容:${item}`,
     }));
   }
-  private sourceRailOptions(): ReaderRecessedSegmentOption[] {
+  private sourceChoices(): ReaderOptionChoice[] {
     const groups: string[] = ['全部', '本地', '在线'];
-    return groups.map((groupValue: string): ReaderRecessedSegmentOption => ({
-      id: groupValue,
-      label: groupValue,
-      elementId: groupValue === '在线' ? 'reader-search-filter-online' : '',
-      accessibilityText: this.selectedGroup === groupValue ? `当前来源:${groupValue}` : `筛选来源:${groupValue}`,
+    return groups.map((item: string): ReaderOptionChoice => ({
+      id: item,
+      label: item,
+      controlId: item === '在线' ? 'reader-search-filter-online' : undefined,
+      accessibilityLabel: this.selectedGroup === item ? `当前来源:${item}` : `筛选来源:${item}`,
     }));
   }
-  private railHeight(): number {
-    return Math.max(34, this.sheetGeometry().choiceHeight);
-  }
-  @Builder
-  private groupChip(label: string, index: number, identity: string) {
-    ReaderButton({ scheme: this.scheme, specId: 'search-filter-option', label, primary: this.selectedGroup === label,
-      focusId: label === '在线' ? 'reader-search-filter-online' : '',
-      actionAccessibilityLabel: this.selectedGroup === label ? `当前来源:${label}` : `筛选来源:${label}`,
-      onAction: (): void => { if (this.accepts(identity)) this.onGroup(label, identity); } })
-      .width(this.sheetGeometry().choiceWidths[index]).height(this.sheetGeometry().choiceHeight);
-  }
-  @Builder
-  private typeChip(label: SearchContentType, index: number, identity: string) {
-    ReaderButton({ scheme: this.scheme, specId: 'search-filter-option', label: label === '全部类型' ? '全部' : label,
-      primary: this.selectedType === label,
-      actionAccessibilityLabel: this.selectedType === label ? `当前内容:${label}` : `筛选内容:${label}`,
-      onAction: (): void => { if (this.accepts(identity)) this.onType(label, identity); } })
-      .width(this.sheetGeometry().choiceWidths[index]).height(this.sheetGeometry().choiceHeight).id(`search-content-type-${label}`);
+  private optionLaneWidth(): number {
+    return this.sheetGeometry().innerWidth;
   }
   @Builder
   private groupLabel(label: string) {
-    Text(label).fontFamily(TYPE_APP_FILTER_OPTION.fontFamily).fontWeight(TYPE_APP_FILTER_OPTION.fontWeight)
-      .fontSize(TYPE_APP_FILTER_OPTION.fontSizeFp).lineHeight(TYPE_APP_FILTER_OPTION.lineHeightFp as number)
+    Text(label).fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily).fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight)
+      .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp).lineHeight(`${TYPE_CARD_SECTION_HEADING.lineHeightFp ?? 20}fp`)
       .minFontScale(1)
       .maxFontScale(Math.max(1, this.systemFontScale()))
-      .width(this.sheetGeometry().stackedLabels ? this.sheetGeometry().innerWidth : this.sheetGeometry().labelWidth)
-      .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+      .width(this.sheetGeometry().innerWidth)
+      .fontColor(readerAppColor('TOK_INK', this.scheme));
   }
   @Builder
   private choiceRows(isContent: boolean, identity: string) {
-    Column({ space: this.sheetGeometry().choiceGap }) {
-      ForEach(this.sheetGeometry().choiceRows, (row: number[]) => {
-        Row({ space: this.sheetGeometry().choiceGap }) {
-          ForEach(row, (index: number) => {
-            if (isContent) this.typeChip(this.contentType(index), index, identity);
-            else this.groupChip(this.sourceGroup(index), index, identity);
-          }, (index: number): string => `${identity}:${isContent}:${index}:${this.sheetGeometry().choiceWidths[index]}:${this.sheetGeometry().choiceHeight}`);
-        }.alignItems(VerticalAlign.Center);
-      }, (row: number[]): string => `${identity}:${row.join(':')}:${this.sheetGeometry().choiceWidths.join(':')}:${this.sheetGeometry().choiceHeight}`);
-    }.alignItems(HorizontalAlign.Start);
-  }
-  @Builder
-  private choiceRail(isContent: boolean, identity: string) {
-    ReaderRecessedSegmentRail({
-      options: isContent ? this.contentRailOptions() : this.sourceRailOptions(),
-      selectedId: isContent ? this.selectedType : this.sourceGroupSelected(),
-      accessibilityGroupLabel: isContent ? '内容' : '来源',
-      trackHeight: this.railHeight(),
-      pillShape: true,
-      onSelect: (value: string): void => {
+    ReaderOptionGroup({
+      variant: 'chips',
+      radiusKind: 'pill',
+      surfaceContext: 'card',
+      choices: isContent ? this.contentChoices() : this.sourceChoices(),
+      selectedId: isContent ? this.selectedType : this.selectedGroup,
+      groupAccessibilityLabel: isContent ? '内容' : '来源',
+      controlWidth: this.optionLaneWidth(),
+      availableWidth: this.optionLaneWidth(),
+      onSelect: (id: string): void => {
         if (!this.accepts(identity)) return;
-        if (isContent) this.onType(value as SearchContentType, identity);
-        else this.onGroup(value, identity);
+        if (isContent) this.onType(id as SearchContentType, identity);
+        else this.onGroup(id, identity);
       },
     });
   }
-  private sourceGroupSelected(): string {
-    return this.selectedGroup;
-  }
   @Builder
   private optionGroup(label: string, isContent: boolean, identity: string) {
-    if (this.sheetGeometry().stackedLabels) {
-      Column({ space: this.sheetGeometry().groupGap }) {
-        this.groupLabel(label);
-        if (this.sheetGeometry().choiceRows.length === 1) {
-          Row() { this.choiceRail(isContent, identity); }.width(this.sheetGeometry().innerWidth);
-        } else {
-          this.choiceRows(isContent, identity);
-        }
-      }.width(this.sheetGeometry().innerWidth).alignItems(HorizontalAlign.Start);
-    } else {
-      Row({ space: this.sheetGeometry().labelGap }) {
-        this.groupLabel(label);
-        if (this.sheetGeometry().choiceRows.length === 1) {
-          Row() { this.choiceRail(isContent, identity); }
-            .width(Math.max(0, this.sheetGeometry().innerWidth - this.sheetGeometry().labelWidth - this.sheetGeometry().labelGap));
-        } else {
-          this.choiceRows(isContent, identity);
-        }
-      }.width(this.sheetGeometry().innerWidth).alignItems(VerticalAlign.Center);
-    }
+    Column({ space: this.sheetGeometry().groupGap }) {
+      this.groupLabel(label);
+      this.choiceRows(isContent, identity);
+    }.width(this.sheetGeometry().innerWidth).alignItems(HorizontalAlign.Start);
   }
   @Builder
   private optionContent(identity: string) {
-    Column({ space: this.sheetGeometry().groupGap }) {
+    Column({ space: this.sheetGeometry().sectionGap }) {
       this.optionGroup('内容', true, identity);
       this.optionGroup('来源', false, identity);
     }.width('100%').alignItems(HorizontalAlign.Start).padding(this.sheetGeometry().padding);

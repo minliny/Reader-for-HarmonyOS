@@ -7,7 +7,14 @@ import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconA
 import { RssPresentationProjection } from '../presentation/RssPresentationProjection';
 import type { RssFailedSource, RssFeedItems, RssMode, RssPresentation } from '../presentation/RssPresentationContract';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
-import { ReaderRecessedSegmentRail } from '../../../ui/controls/ReaderRecessedSegmentRail';
+import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
+import {
+  OPTION_STACK_FONT_SCALE,
+  optionGroupMinRowWidth,
+  resolveCompactOptionGroupWidth,
+} from '../../../ui/controls/ReaderOptionGroupGeometry';
+import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
@@ -55,8 +62,14 @@ import {
 // Authored Day colors and opacity are retained in the shared App registry.
 // Figma 暂停源整行降透明度 62%
 const STATUS_PAUSED_OPACITY = 0.62;
-const RSS_STATUS_TABS_HEIGHT = 44;
+const RSS_STATUS_TABS_HEIGHT = 36;
+const RSS_CO_LOCATED_HEADER_HEIGHT = APP_HEADER_BAR_HEIGHT + SEARCH_CAPSULE_HEIGHT + TOK_SPACE_XS;
 const RSS_FLOATING_HEADER_HEIGHT = APP_HEADER_BAR_HEIGHT + SEARCH_CAPSULE_HEIGHT + RSS_STATUS_TABS_HEIGHT + TOK_SPACE_XS * 2;
+const RSS_MODE_CHOICES: ReaderOptionChoice[] = [
+  { id: 'sources', label: '源列表' },
+  { id: 'all', label: '全部' },
+  { id: 'favorites', label: '收藏' },
+];
 
 /**
  * Figma-backed RSS page (`10 · Reference · RSS` `F2 · Canonical · RSS`).
@@ -170,9 +183,15 @@ export struct RssPage {
       if (this.isRailActive()) { Blank().width(readerMainRailLeading()); }
       Column() {
         this.topBar();
-        this.searchBar();
-        this.statusTabs();
-      }.layoutWeight(1).constraintSize({ minHeight: RSS_FLOATING_HEADER_HEIGHT }).alignItems(HorizontalAlign.Start)
+        if (this.useCoLocatedToolbar()) {
+          this.coLocatedSearchAndTabs();
+        } else {
+          this.searchBar();
+          this.statusTabs();
+        }
+      }.layoutWeight(1).constraintSize({ minHeight: this.useCoLocatedToolbar()
+        ? RSS_CO_LOCATED_HEADER_HEIGHT
+        : RSS_FLOATING_HEADER_HEIGHT }).alignItems(HorizontalAlign.Start)
         .onAreaChange((_old: Area, next: Area): void => { this.measuredHeaderHeight = this.numericAreaLength(next.height); });
     }.width('100%');
   }
@@ -296,6 +315,57 @@ export struct RssPage {
       onAction: (): void => this.onManage() });
   }
 
+  private rssFontScale(): number {
+    return this.readerWindowMetricsRevision < 0
+      ? 1
+      : readerReadableFontScale(readerWindowMetrics().systemFontScale);
+  }
+
+  private coLocatedTabsWidth(contentWidth: number): number {
+    const maxTabsW = Math.min(280, Math.floor(Math.max(0, contentWidth) * 0.45));
+    return resolveCompactOptionGroupWidth(RSS_MODE_CHOICES, this.rssFontScale(), false, maxTabsW);
+  }
+
+  private canCoLocateToolbarForWidth(contentWidth: number): boolean {
+    const scale = this.rssFontScale();
+    if (!this.isWideViewport() || scale >= OPTION_STACK_FONT_SCALE || contentWidth < 480) {
+      return false;
+    }
+    const tabsW = this.coLocatedTabsWidth(contentWidth);
+    return tabsW >= optionGroupMinRowWidth(RSS_MODE_CHOICES, scale, false) &&
+      contentWidth - tabsW - TOK_SPACE_SM >= 220;
+  }
+
+  private useCoLocatedToolbar(): boolean {
+    return this.canCoLocateToolbarForWidth(this.contentFrame().width);
+  }
+
+  @Builder
+  private coLocatedSearchAndTabs() {
+    Row({ space: TOK_SPACE_SM }) {
+      ReaderOptionGroup({
+        variant: 'groove',
+        radiusKind: 'pill',
+        choices: RSS_MODE_CHOICES,
+        selectedId: this.activeMode,
+        controlWidth: this.coLocatedTabsWidth(this.contentFrame().width),
+        availableWidth: this.coLocatedTabsWidth(this.contentFrame().width),
+        groupAccessibilityLabel: '订阅视图切换',
+        onSelect: (id: string): void => this.onModeRequested(id as RssMode),
+      });
+      Row() {
+        ReaderSearchField({
+          editingHost: this.editingHost, variant: 'rss', mode: 'live', text: this.query,
+          placeholder: '搜索订阅内容', accessibilityLabel: '搜索订阅源、文章标题或分组',
+          onTextChange: (value: string): void => { this.query = value; },
+        });
+      }.layoutWeight(1).alignItems(VerticalAlign.Center);
+    }
+    .width(this.contentFrame().width)
+    .alignItems(VerticalAlign.Center)
+    .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
+  }
+
   @Builder
   private searchBar() {
     Row() {
@@ -309,47 +379,22 @@ export struct RssPage {
       .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
   }
 
-  private systemFontScale(): number {
-    const value = this.readerWindowMetricsRevision < 0 ? 1 : ReaderWindowCoordinator.metrics().systemFontScale;
-    return Number.isFinite(value) && value > 0 ? value : 1;
-  }
-
   @Builder
   private statusTabs() {
-    if (this.systemFontScale() < 1.75) {
-      Row() {
-        ReaderRecessedSegmentRail({
-          options: [
-            { id: 'sources', label: '源列表', accessibilityText: '订阅视图：源列表' },
-            { id: 'all', label: '全部', accessibilityText: '订阅视图：全部' },
-            { id: 'favorites', label: '收藏', accessibilityText: '订阅视图：收藏' },
-          ],
-          selectedId: this.activeMode,
-          accessibilityGroupLabel: '订阅视图',
-          trackHeight: 36,
-          pillShape: true,
-          onSelect: (modeId: string): void => this.onModeRequested(modeId as RssMode),
-        });
-      }.width(this.contentFrame().width).height(RSS_STATUS_TABS_HEIGHT)
-        .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left })
-        .alignItems(VerticalAlign.Center);
-    } else {
-      Scroll() {
-        Row({ space: 6 }) {
-          this.statusTab('源列表', 'sources');
-          this.statusTab('全部', 'all');
-          this.statusTab('收藏', 'favorites');
-        }.constraintSize({ minWidth: this.contentFrame().width, minHeight: RSS_STATUS_TABS_HEIGHT })
-          .alignItems(VerticalAlign.Center);
-      }.width(this.contentFrame().width).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-        .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
+    Row() {
+      ReaderOptionGroup({
+        variant: 'groove',
+        radiusKind: 'pill',
+        choices: RSS_MODE_CHOICES,
+        selectedId: this.activeMode,
+        availableWidth: this.contentFrame().width,
+        groupAccessibilityLabel: '订阅视图切换',
+        onSelect: (id: string): void => this.onModeRequested(id as RssMode),
+      });
     }
-  }
-
-  @Builder
-  private statusTab(label: string, mode: RssMode) {
-    ReaderButton({ scheme: this.appThemeScheme, specId: 'rss-mode-tab', label, primary: this.activeMode === mode,
-      onAction: (): void => this.onModeRequested(mode) });
+    .width(this.contentFrame().width)
+    .alignItems(VerticalAlign.Center)
+    .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
   }
 
   @Builder
@@ -949,7 +994,12 @@ export struct RssPage {
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentLeadingRail = this.isRailActive() ? readerMainRailLeading() : 0;
     input.contentEndInset = this.bottomContentInset();
-    return resolveReaderPageGeometry(input);
+    const resolved = resolveReaderPageGeometry(input);
+    if (this.canCoLocateToolbarForWidth(resolved.content.frame.width)) {
+      input.headerHeight = Math.max(RSS_CO_LOCATED_HEADER_HEIGHT, this.measuredHeaderHeight);
+      return resolveReaderPageGeometry(input);
+    }
+    return resolved;
   }
 
   private contentFrame(): SurfaceHorizontalFrame {

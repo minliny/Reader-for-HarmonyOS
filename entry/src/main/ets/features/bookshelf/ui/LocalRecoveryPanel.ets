@@ -17,10 +17,11 @@ import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport'
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { CategorySection } from '../../settings/ui/CategorySection';
+import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../platform/backup/LocalRecoveryFormat';
 import { LocalRecoveryGateway, type LocalRecoveryOutcome } from '../application/LocalRecoveryGateway';
 
-type LocalRecoveryDialog = 'export' | 'inspect' | 'apply' | 'rollback';
-type LocalRecoveryAction = LocalRecoveryDialog | 'resume';
+type LocalRecoveryDialog = LocalRecoveryDialogKind;
+type LocalRecoveryAction = LocalRecoveryDialog | 'inspect' | 'resume';
 
 @Component
 export struct LocalRecoveryPanel {
@@ -32,6 +33,7 @@ export struct LocalRecoveryPanel {
   @Prop @Watch('refreshOpening') navigationGeneration: number = 0;
   @Prop @Watch('refreshOpening') externalRestoreRevision: number = 0;
   @Prop showHeading: boolean = false;
+  @Prop externalBusy: boolean = false;
   editingHost: ReaderEditingVisibility | undefined = undefined;
   isInputAllowed: () => boolean = (): boolean => true;
   isOpeningCurrent: () => boolean = (): boolean => true;
@@ -43,6 +45,7 @@ export struct LocalRecoveryPanel {
   @State private pendingRestore: boolean = false;
   @State private rollbackPending: boolean = false;
   @State private systemPending: boolean = false;
+  @State private pendingNeedsPassphrase: boolean = true;
   @State private active: LocalRecoveryAction | undefined = undefined;
   @State private preview: LocalRecoveryOutcome | undefined = undefined;
   @State private revision: number = 0;
@@ -71,6 +74,7 @@ export struct LocalRecoveryPanel {
     this.retireDialog();
     this.feedback.reset();
     this.gateway.clearPreview();
+    void this.gateway.discardCandidate();
     this.preview = undefined;
     this.passphrase = '';
     this.active = undefined;
@@ -93,10 +97,12 @@ export struct LocalRecoveryPanel {
     this.statusUnavailable = false;
     try {
       const pending = await this.gateway.pendingAction();
+      const needsPassphrase = pending === 'restore' || pending === 'rollback' ? await this.gateway.pendingNeedsPassphrase() : false;
       if (this.current(revision, navigation)) {
         this.systemPending = pending === 'system' || (pending === undefined && this.systemMigrationState === 'interrupted');
         this.pendingRestore = pending === 'restore' || pending === 'rollback';
         this.rollbackPending = pending === 'rollback';
+        this.pendingNeedsPassphrase = needsPassphrase;
       }
     } catch (_) {
       if (this.current(revision, navigation)) this.statusUnavailable = true;
@@ -106,7 +112,7 @@ export struct LocalRecoveryPanel {
   }
 
   private inputCurrent(revision: number): boolean {
-    return this.current(revision, this.navigationGeneration) && this.appForeground && this.isInputAllowed();
+    return this.current(revision, this.navigationGeneration) && this.appForeground && !this.externalBusy && this.isInputAllowed();
   }
 
   private canStart(action: LocalRecoveryAction, revision: number): boolean {
@@ -118,7 +124,10 @@ export struct LocalRecoveryPanel {
 
   private openDialog(kind: LocalRecoveryDialog, revision: number): void {
     if (!this.canStart(kind, revision) || this.dialogTicket !== 0) return;
-    if (kind === 'export' || kind === 'inspect') this.passphrase = '';
+    if (kind === 'export' || kind === 'unlock') {
+      this.passphrase = '';
+      this.confirmation = '';
+    }
     this.dialogKind = kind;
     this.dialogTicket = ++this.dialogSequence;
     this.onBusyChange(true);
@@ -137,7 +146,7 @@ export struct LocalRecoveryPanel {
   }
 
   private dialogReady(): boolean {
-    return this.passphrase.length > 0 && (this.dialogKind !== 'export' || this.passphrase === this.confirmation);
+    return isLocalRecoveryDialogReady(this.dialogKind, this.passphrase, this.confirmation, this.pendingNeedsPassphrase);
   }
 
   private dismissDialog(ticket: number): void {
@@ -169,6 +178,7 @@ export struct LocalRecoveryPanel {
         if (confirmed) {
           void this.perform(action, revision);
         } else {
+          if (action === 'unlock') void this.gateway.discardCandidate();
           if (action !== 'apply') this.passphrase = '';
           this.onBusyChange(false);
         }
@@ -185,7 +195,9 @@ export struct LocalRecoveryPanel {
   }
 
   private async perform(action: LocalRecoveryAction, expected: number): Promise<void> {
-    if (!this.canStart(action, expected) || this.dialogTicket !== 0 || this.passphrase.length === 0) return;
+    if (!this.canStart(action, expected) || this.dialogTicket !== 0) return;
+    if (action === 'unlock' && this.passphrase.length === 0) return;
+    if ((action === 'resume' || action === 'rollback') && this.pendingNeedsPassphrase && this.passphrase.length === 0) return;
     const revision = ++this.revision, navigation = this.navigationGeneration;
     const current = (): boolean => this.current(revision, navigation);
     const admit = async (): Promise<void> => {
@@ -199,7 +211,8 @@ export struct LocalRecoveryPanel {
     let outcome: LocalRecoveryOutcome;
     try {
       if (action === 'export') outcome = await this.gateway.exportPackage(passphrase, current);
-      else if (action === 'inspect') outcome = await this.gateway.inspectPackage(passphrase, current);
+      else if (action === 'inspect') outcome = await this.gateway.inspectLocalFile(current);
+      else if (action === 'unlock') outcome = await this.gateway.unlockCandidatePackage(passphrase, current);
       else if (action === 'apply') outcome = await this.gateway.applyPackage(passphrase, admit);
       else if (action === 'rollback') outcome = await this.gateway.rollbackPackage(passphrase, admit);
       else outcome = await this.gateway.resumePackage(passphrase, admit);
@@ -215,6 +228,11 @@ export struct LocalRecoveryPanel {
       return;
     }
     this.preview = undefined;
+    if (outcome.state === 'passphraseRequired') {
+      this.onBusyChange(false);
+      this.openDialog('unlock', this.revision);
+      return;
+    }
     if (outcome.state === 'interrupted' || action === 'apply' || action === 'resume' || action === 'rollback') {
       await this.readPending();
     }
@@ -247,24 +265,28 @@ export struct LocalRecoveryPanel {
   }
 
   @Builder
-  private passphraseField(label: string, repeat: boolean, ticket: number, revision: number) {
+  private passphraseField(placeholder: string, accessibilityLabel: string, repeat: boolean, ticket: number, revision: number) {
     ReaderFormField({ editingHost: ticket > 0 ? this.dialogEditing : this.editingHost,
       scheme: this.scheme, specId: 'sync-credential', text: repeat ? this.confirmation : this.passphrase,
-      password: true, placeholder: label, fieldAccessibilityLabel: label,
-      inputIdentity: `${ticket}:${revision}:${label}`,
+      password: true, placeholder: placeholder, fieldAccessibilityLabel: accessibilityLabel,
+      inputIdentity: `${ticket}:${revision}:${accessibilityLabel}`,
       isEditable: ticket > 0 ? this.dialogCurrent(ticket, revision) : this.canStart('resume', revision),
       onTextChange: (value: string): void => {
         if (ticket > 0 ? !this.dialogCurrent(ticket, revision) : !this.canStart('resume', revision)) return;
-        if (repeat) this.confirmation = value;
-        else this.passphrase = value;
+        if (repeat) {
+          this.confirmation = value;
+        } else {
+          this.passphrase = value;
+          if (this.dialogKind === 'export' && value.length === 0) this.confirmation = '';
+        }
       } });
   }
 
   @Builder
   private processing() {
     ReaderPageState({ variant: 'inline', padded: false, loading: true,
-      title: this.checking ? '正在核对恢复状态…' : this.active === 'export' ? '正在导出恢复包…' :
-        this.active === 'inspect' ? '正在隔离校验恢复包…' :
+      title: this.checking ? '正在核对恢复状态…' : this.active === 'export' ? '正在备份…' :
+        this.active === 'inspect' || this.active === 'unlock' ? '正在读取备份…' :
           this.active === 'rollback' || this.rollbackPending ? '正在回退阅读库…' : '正在恢复阅读库…' });
   }
 
@@ -287,18 +309,21 @@ export struct LocalRecoveryPanel {
       this.rollbackPending ? '本地回退中断' : '本地恢复中断',
       view: { visible: true, canRetry: false, generation: expected,
         message: this.systemPending ? '系统迁移将在下次启动继续。可继续导出本地备份。' : this.rollbackPending ?
-          '请输入原恢复包口令，继续未完成的回退。' : '请输入原恢复包口令，继续恢复或回退到恢复前。' } });
+          (this.pendingNeedsPassphrase ? '请输入原恢复包口令，继续未完成的回退。' : '可继续未完成的回退。') :
+          (this.pendingNeedsPassphrase ? '请输入原恢复包口令，继续恢复或回退到恢复前。' : '可继续恢复或回退到恢复前。') } });
     if (!this.systemPending) {
       Column({ space: TOK_SPACE_SM }) {
-        this.passphraseField('恢复包口令', false, 0, expected);
+        if (this.pendingNeedsPassphrase) {
+          this.passphraseField('恢复包口令', '恢复包口令', false, 0, expected);
+        }
         Row({ space: TOK_SPACE_SM }) {
           if (!this.rollbackPending) {
             ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '回退到恢复前…',
-              actionEnabled: this.canStart('rollback', expected) && this.passphrase.length > 0,
+              actionEnabled: this.canStart('rollback', expected) && (!this.pendingNeedsPassphrase || this.passphrase.length > 0),
               onAction: (): void => this.openDialog('rollback', expected) });
           }
           ReaderRecoveryAction({ variant: 'notice', label: this.rollbackPending ? '继续回退' : '继续恢复',
-            generation: expected, actionEnabled: this.canStart('resume', expected) && this.passphrase.length > 0,
+            generation: expected, actionEnabled: this.canStart('resume', expected) && (!this.pendingNeedsPassphrase || this.passphrase.length > 0),
             onReconcile: (revision: number): void => { void this.perform('resume', revision); } });
         }.width('100%').justifyContent(FlexAlign.End);
       }.width('100%').padding({ top: TOK_SPACE_SM });
@@ -308,7 +333,7 @@ export struct LocalRecoveryPanel {
   @Builder
   private actions(expected: number) {
     if (this.preview !== undefined) {
-      ReaderFormRow({ kind: 'standard', label: '恢复包校验完成', secondaryText: this.originalCounts(this.preview) });
+      ReaderFormRow({ kind: 'standard', label: '恢复包校验完成', showTopDivider: false, secondaryText: this.originalCounts(this.preview) });
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
           onAction: (): void => this.clearPreview(expected) });
@@ -319,11 +344,12 @@ export struct LocalRecoveryPanel {
       if (this.systemPending) {
         Column() { this.resumeControl(expected); }.width('100%').padding(TOK_SPACE_SM);
       }
-      ReaderFormRow({ label: '导出恢复包', secondaryText: '设置口令并将加密恢复包保存到文件', disclosure: true,
-        actionEnabled: this.canStart('export', expected), onAction: (): void => this.openDialog('export', expected) });
+      ReaderFormRow({ label: '立即备份', disclosure: true, showTopDivider: this.systemPending,
+        actionEnabled: !this.externalBusy && this.canStart('export', expected), onAction: (): void => this.openDialog('export', expected) });
       if (!this.systemPending) {
-        ReaderFormRow({ label: '导入恢复包', secondaryText: '输入口令并选择文件，先查看校验结果', disclosure: true,
-          actionEnabled: this.canStart('inspect', expected), onAction: (): void => this.openDialog('inspect', expected) });
+        ReaderFormRow({ label: '恢复备份', disclosure: true,
+          actionEnabled: !this.externalBusy && this.canStart('inspect', expected),
+          onAction: (): void => { void this.perform('inspect', expected); } });
       }
     }
   }
@@ -347,7 +373,8 @@ export struct LocalRecoveryPanel {
       .width('100%').height('100%')
       .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
         readerAppColor('app.scrim.modal', this.scheme)))
-      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
       .accessibilityLevel('no')
       .onClick((): void => this.dismissDialog(ticket));
     ReaderDialogViewport({ scroller: this.dialogScroller, nativeId: this.dialogScrollBinding.id,
@@ -363,11 +390,11 @@ export struct LocalRecoveryPanel {
   @Builder
   private recoveryDialogSurface(widthVp: number, ticket: number, revision: number) {
     ReaderDialogSurface({ specId: 'json-import', containerWidthVp: widthVp,
-      title: this.dialogKind === 'export' ? '导出恢复包' : this.dialogKind === 'inspect' ? '导入恢复包' :
+      title: this.dialogKind === 'export' ? '立即备份' : this.dialogKind === 'unlock' ? '输入恢复包口令' :
         this.dialogKind === 'rollback' ? '回退未完成的恢复' : '恢复本地阅读库',
       actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('confirm', this.dialogKind === 'export' ? '确认导出' :
-          this.dialogKind === 'inspect' ? '选择恢复包' : this.dialogKind === 'rollback' ? '确认回退' : '确认恢复',
+        new DialogActionView('confirm', this.dialogKind === 'export' ? '确认备份' :
+          this.dialogKind === 'unlock' ? '确认' : this.dialogKind === 'rollback' ? '确认回退' : '确认恢复',
           this.dialogKind === 'apply' || this.dialogKind === 'rollback' ? 'danger' : 'primary', this.dialogReady())],
       onAction: (id: string): void => this.chooseDialogAction(ticket, revision, id),
       body: (): void => { this.dialogFields(ticket, revision); },
@@ -381,14 +408,16 @@ export struct LocalRecoveryPanel {
         this.dialogText('恢复包将替换当前阅读库。导入的联网书源和自动更新需重新启用。');
       } else if (this.dialogKind === 'rollback') {
         this.dialogText('将用恢复前的检查点替换当前阅读库，恢复开始后的变更将被替换。');
+      } else if (this.dialogKind === 'unlock') {
+        this.passphraseField('恢复包口令', '恢复包口令', false, ticket, revision);
       } else {
-        this.passphraseField('恢复包口令', false, ticket, revision);
-        if (this.dialogKind === 'export') {
-          this.passphraseField('再次输入恢复包口令', true, ticket, revision);
+        this.passphraseField('口令（选填，留空不加密）', '恢复包口令', false, ticket, revision);
+        if (this.passphrase.length > 0) {
+          this.passphraseField('再次输入恢复包口令', '再次输入恢复包口令', true, ticket, revision);
           if (this.confirmation.length > 0 && this.confirmation !== this.passphrase) {
             this.dialogText('两次输入的口令不一致。', true);
           }
-          this.dialogText('请妥善保管口令。口令遗失后无法找回，也无法恢复此备份。');
+          this.dialogText('请妥善保管口令，遗失后无法恢复。');
         }
       }
     }.width('100%').alignItems(HorizontalAlign.Start);
@@ -409,7 +438,7 @@ export struct LocalRecoveryPanel {
           ForEach([this.revision], (expected: number): void => { this.resumeControl(expected); },
             (expected: number): string => expected.toString());
         } else {
-          CategorySection({ title: this.showHeading ? '本地备份与恢复' : '' }) {
+          CategorySection({ title: this.showHeading ? '本地备份' : '' }) {
             if (this.checking || this.active !== undefined) {
               Column() { this.processing(); }.width('100%').padding(TOK_SPACE_SM);
             } else if (this.statusUnavailable) {
