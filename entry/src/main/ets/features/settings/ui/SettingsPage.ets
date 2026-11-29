@@ -25,7 +25,7 @@ import { ReaderAppearanceSaveUnconfirmedError, type ReaderAppearanceSaveState } 
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { SettingsShell } from './SettingsShell';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderMessagePreviewPage } from './ReaderMessagePreviewPage';
@@ -125,6 +125,7 @@ export struct SettingsPage {
   private readonly nativeAlertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private mounted: boolean = false;
   private readonly resetLayoutOverlay = ReaderLayoutOverlayRoot.diagnostic('settings-reset');
+  private readonly resetDialogChromeLeases: Map<number, ReaderOverlayChromeLease> = new Map<number, ReaderOverlayChromeLease>();
   private themeOwner: ReaderRuntimeOwner | undefined = undefined;
   @State private appearanceSaveRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   @State private appearanceSaveRecoveryBusy: boolean = false;
@@ -1501,9 +1502,8 @@ export struct SettingsPage {
   }
 
   private retireResetDialog(): void {
-    if (this.resetDialogTicket > 0) {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`settings-reset-dialog:${this.resetDialogTicket}`);
-    }
+    for (const lease of this.resetDialogChromeLeases.values()) lease.release();
+    this.resetDialogChromeLeases.clear();
     this.resetDialogTicket = 0;
     this.resetDialogWanted = false;
     this.resetFrameAttached = false;
@@ -1540,17 +1540,24 @@ export struct SettingsPage {
       .onAppear((): void => {
         if (ticket === this.resetDialogTicket) {
           this.resetFrameAttached = true;
-          ReaderWindowCoordinator.claimAppOverlayChrome(`settings-reset-dialog:${ticket}`,
+          const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`settings-reset-dialog:${ticket}`,
             readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.warmModal', this.appThemeScheme)), {
               owner: 'settings-reset-dialog',
               routeGeneration: this.navigationGeneration,
               mountId: identity,
               accepts: (): boolean => this.mounted && ticket === this.resetDialogTicket && identity === this.temporaryBackIdentity,
             });
+          const previousLease = this.resetDialogChromeLeases.get(ticket);
+          this.resetDialogChromeLeases.set(ticket, nextLease);
+          previousLease?.release();
         }
       })
       .onDisAppear((): void => {
-        if (ticket > 0) ReaderWindowCoordinator.releaseAppOverlayChrome(`settings-reset-dialog:${ticket}`);
+        const lease = this.resetDialogChromeLeases.get(ticket);
+        if (lease !== undefined) {
+          this.resetDialogChromeLeases.delete(ticket);
+          lease.release();
+        }
       })
       .transition(this.appReduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) :
         TransitionEffect.asymmetric(

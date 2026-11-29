@@ -3,7 +3,7 @@ import { type ReaderNavigationPreferences } from '../../../app/HarmonyCapability
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonVariant, ReaderFormFieldSpecId } from '../../../ui/controls/ReaderControlSpecs';
@@ -147,6 +147,7 @@ export struct RulesManagementPage {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly nativeAlertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly overlayChromeToken: string = `rules-management:${++nextRulesOverlayChromeSeq}`;
+  private overlayChromeLease: ReaderOverlayChromeLease | undefined = undefined;
 
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
   @StorageLink('readerAppForeground') private appForeground: boolean = true;
@@ -259,18 +260,31 @@ export struct RulesManagementPage {
     this.mounted = false;
     this.transientFeedback.reset();
     this.nativeAlertOwner.retire();
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.overlayChromeToken);
+    this.releaseOverlayLease();
     if (this.presentationIdentity.length > 0) {
       this.onTemporaryBackBridge(undefined, this.presentationIdentity);
     }
   }
 
+  private releaseOverlayLease(): void {
+    const lease = this.overlayChromeLease;
+    this.overlayChromeLease = undefined;
+    lease?.release();
+  }
+
   private syncOverlayChrome(): void {
     if (this.mounted && this.modalVisible() && !this.embeddedWide) {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.overlayChromeToken,
-        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.overlayChromeToken,
+        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
+          owner: 'rules-management',
+          mountId: this.overlayChromeToken,
+          accepts: (): boolean => this.mounted && this.modalVisible() && !this.embeddedWide,
+        });
+      const previousLease = this.overlayChromeLease;
+      this.overlayChromeLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.overlayChromeToken);
+      this.releaseOverlayLease();
     }
   }
 

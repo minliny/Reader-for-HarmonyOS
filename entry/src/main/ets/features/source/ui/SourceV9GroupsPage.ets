@@ -3,7 +3,7 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../..
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -149,6 +149,7 @@ export struct SourceV9GroupsPage {
   private detailData: GroupSourceData = new GroupSourceData();
   private candidateData: GroupSourceData = new GroupSourceData();
   private readonly chromeClaimToken: string = `source-v9-groups:${++sourceV9GroupsChromeSeq}`;
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -160,16 +161,29 @@ export struct SourceV9GroupsPage {
 
   aboutToDisappear(): void {
     this.mounted = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    this.releaseOverlayLease();
     this.onTemporaryBackBridge(undefined);
+  }
+
+  private releaseOverlayLease(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
   }
 
   private syncOverlayChrome(): void {
     if (this.mounted && this.dialog !== 'none') {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')), {
+          owner: 'source-v9-groups',
+          mountId: this.chromeClaimToken,
+          accepts: (): boolean => this.mounted && this.dialog !== 'none',
+        });
+      const previousLease = this.chromeClaimLease;
+      this.chromeClaimLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+      this.releaseOverlayLease();
     }
   }
 

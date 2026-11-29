@@ -21,7 +21,7 @@ import type { SearchEntrySourceReadObservation, SearchPresentation } from '../pr
 import type { SearchBook } from '../application/SearchGateway';
 import type { ShelfBook } from '../../../app/ReaderCoreGateway';
 import { readerSourceCategoryIsText, readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
-import { ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { resolveSheetSpec, type SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -118,6 +118,7 @@ export struct SearchPage {
   private taskStatusGeneration: number = 0;
   private lastOpenedPanel: SearchPanelKind | undefined = undefined;
   private nativePanel: SearchNativePanel | undefined = undefined;
+  private nativePanelChromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private pendingPanelFocus: string = '';
   private pendingResultFocus: string = '';
   private queryAtMount: number = -1;
@@ -684,19 +685,24 @@ export struct SearchPage {
     const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink, '', true);
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
-    ReaderWindowCoordinator.claimAppOverlayChrome(`search-panel:${kind}:${identity}`, style, {
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`search-panel:${kind}:${identity}`, style, {
       owner: 'search-panel',
       routeGeneration: this.pageEpoch,
       mountId: identity,
       accepts: (): boolean => this.ownsList() && this.nativePanel?.kind === kind && this.nativePanel?.identity === identity,
     });
+    const previousLease = this.nativePanelChromeLease;
+    this.nativePanelChromeLease = nextLease;
+    previousLease?.release();
   }
 
   private releaseNativePanelChrome(kind: SearchPanelKind, identity: string): void {
     const panel = this.nativePanel;
     if (panel === undefined || panel.kind !== kind || panel.identity !== identity || !panel.chromeClaimed) return;
     panel.chromeClaimed = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(`search-panel:${kind}:${identity}`);
+    const lease = this.nativePanelChromeLease;
+    this.nativePanelChromeLease = undefined;
+    lease?.release();
   }
 
   private finishNativePanel(kind: SearchPanelKind, identity: string): void {

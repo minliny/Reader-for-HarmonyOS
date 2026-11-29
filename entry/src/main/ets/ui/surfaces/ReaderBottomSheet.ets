@@ -1,7 +1,7 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
 import { resolveReaderModalScrimColor } from '../../app/HarmonyCapabilityPolicy';
 import { readerAppScrimmedStatusChrome } from '../../app/ReaderOverlayChromeHelper';
-import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
@@ -68,17 +68,28 @@ export struct ReaderBottomSheet {
     }
   }
 
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
   private claimChrome(): void {
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, this.frameMaterial().native, true, false);
-    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken(),
-      readerAppScrimmedStatusChrome(this.scheme, scrimColor));
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken(),
+      readerAppScrimmedStatusChrome(this.scheme, scrimColor), {
+        owner: 'bottom-sheet',
+        mountId: `${this.layoutModalId}`,
+        accepts: (): boolean => this.mounted && this.visible,
+      });
+    const previousLease = this.chromeClaimLease;
+    this.chromeClaimLease = nextLease;
+    previousLease?.release();
   }
 
   private releaseChromeClaim(): void {
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken());
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
   }
 
   private onVisibilityChanged(): void {

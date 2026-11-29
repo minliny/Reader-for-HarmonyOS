@@ -78,28 +78,42 @@ test('book cover surfaces convert logical dimensions to physical pixels via vp2p
   }
 });
 
-test('full-screen modal scrims register app overlay chrome claims', () => {
+test('full-screen modal scrims acquire and release app overlay chrome leases', () => {
   for (const rel of [
+    'ui/surfaces/ReaderBottomSheet.ets',
     'app/composition/JsonImportDialog.ets',
     'features/bookshelf/ui/BookshelfGroupDialog.ets',
     'features/bookshelf/ui/LocalImportDialog.ets',
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
     'features/settings/ui/SettingsPage.ets',
+    'features/settings/ui/RulesManagementPage.ets',
+    'features/settings/ui/SettingsSelectOverlay.ets',
+    'features/source/ui/SourceJourneySurface.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+    'features/source/ui/SourceV9CheckDialog.ets',
+    'features/source/ui/SourceV9GroupsPage.ets',
     'features/bookshelf/ui/BookshelfPage.ets',
     'features/bookshelf/ui/BookshelfShell.ets',
     'features/search/ui/SearchPage.ets',
+    'features/search/ui/ReaderLibrarySearchSurface.ets',
     'features/downloads/ui/SharedDownloadSheets.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
       content,
-      /claimAppOverlayChrome\s*\(/,
-      `${rel} must acquire overlay chrome via claimAppOverlayChrome`,
+      /acquireAppOverlayChrome\s*\(/,
+      `${rel} must acquire overlay chrome via acquireAppOverlayChrome`,
     );
     assert.match(
       content,
-      /releaseAppOverlayChrome\s*\(/,
-      `${rel} must release overlay chrome via releaseAppOverlayChrome`,
+      /\.release\(/,
+      `${rel} must release overlay chrome via lease handle .release()`,
     );
   }
+});
+
+test('ReaderSurfaceMaterial wires real scrim backdropBlur policy without stubbing blur radius to zero', () => {
+  const materialSource = readEts('ui/surfaces/ReaderSurfaceMaterial.ets');
+  assert.match(materialSource, /\.backdropBlur\s*\(/);
+  assert.match(materialSource, /readerSheetBackdropBlur[\s\S]*READER_MODAL_BLUR_RADIUS_VP/);
 });

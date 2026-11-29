@@ -7,8 +7,11 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   normalizeReaderNavigationPreferences,
+  READER_MODAL_BLUR_RADIUS_VP,
   resolveReaderModalScrimColor,
+  resolveReaderModalScrimSpec,
   resolveReaderSurfacePaintPolicy,
+  shouldBlurBackdrop,
   type ReaderImmersiveStyleName,
   type ReaderNavigationPreferences,
   type ReaderSurfaceContainerKind,
@@ -52,7 +55,7 @@ export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribu
       (typeof this.standardScrim === 'string' &&
         (this.standardScrim === 'transparent' || this.standardScrim === '#00000000'));
     if (explicitTransparent) {
-      instance.backgroundEffect(undefined).backgroundColor(Color.Transparent);
+      instance.backgroundColor(Color.Transparent).backgroundEffect(undefined).backdropBlur(0);
       return;
     }
     const standardString = typeof this.standardScrim === 'string' ? this.standardScrim : '#00000000';
@@ -60,7 +63,11 @@ export class ReaderModalScrimModifier implements AttributeModifier<CommonAttribu
       ? resolveReaderModalScrimColor(this.preferences, this.scheme, standardString, false,
         this.overlayUsesNativeMaterial, this.allowBlur, this.strongScrim)
       : this.standardScrim;
-    instance.backgroundEffect(undefined).backgroundColor(resolved);
+    const scrimSpec = resolveReaderModalScrimSpec(this.preferences, this.scheme, standardString,
+      this.overlayUsesNativeMaterial);
+    const blurRadius = this.allowBlur && isReaderNativeChromeStyle(this.preferences) && scrimSpec.blurred
+      ? scrimSpec.radiusVp : 0;
+    instance.backgroundColor(resolved).backgroundEffect(undefined).backdropBlur(blurRadius);
   }
 }
 
@@ -227,8 +234,9 @@ export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: 
 }
 
 export function readerSheetBackdropBlur(
-  _preferences: ReaderNavigationPreferences,
-  _overlayUsesNativeMaterial: boolean = false,
+  preferences: ReaderNavigationPreferences,
+  overlayUsesNativeMaterial: boolean = false,
 ): number {
-  return 0;
+  return isReaderNativeChromeStyle(preferences) && shouldBlurBackdrop(preferences, overlayUsesNativeMaterial)
+    ? READER_MODAL_BLUR_RADIUS_VP : 0;
 }

@@ -18,7 +18,7 @@ import { readerPageSafeLeft, readerPageSafeRight } from '../../../ui/layout/Read
 import { DOWNLOAD_VISUAL, downloadVisualColor, sharedDownloadSheetMaxHeight } from './SharedDownloadVisualSpec';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_SHEET_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_RANGE_HINT, TYPE_DOWNLOAD_STORAGE_TOTAL, TYPE_DOWNLOAD_STORAGE_VALUE } from './DownloadTypography';
 import { TYPE_APP_ROW_LABEL, TYPE_DOWNLOAD_BODY } from '../../../ui/foundation/ReaderTypography';
-import { ReaderWindowCoordinator, ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator, ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
 import { ReaderInsetsVp, ReaderRectVp, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters, DownloadStoragePolicyView, DownloadStorageSummary } from '../presentation/SharedDownloadProjection';
 import { formatDownloadStorageBytes, canCleanDownloadStorage } from '../presentation/SharedDownloadProjection';
@@ -148,6 +148,7 @@ export class SharedDownloadSheetsOwner {
   readonly rangeEndTarget: ReaderEditableTarget = new ReaderEditableTarget();
 
   private overlayChromeClaimed: boolean = false;
+  private overlayChromeLease: ReaderOverlayChromeLease | undefined = undefined;
 
   private overlayChromeRequestGeneration: number = 0;
 
@@ -435,14 +436,16 @@ export class SharedDownloadSheetsOwner {
   }
 
   releaseUnmountedChrome(restore: boolean): void {
-    const token = this.overlayChromeToken();
+    const lease = this.overlayChromeLease;
+    this.overlayChromeLease = undefined;
     this.overlayChromeClaimed = false;
-    if (restore) ReaderWindowCoordinator.releaseAppOverlayChrome(token);
+    if (restore) lease?.release();
   }
 
   releaseReplacedChrome(): void {
-    const token = this.overlayChromeToken();
-    if (this.overlayChromeClaimed) ReaderWindowCoordinator.releaseAppOverlayChrome(token);
+    const lease = this.overlayChromeLease;
+    this.overlayChromeLease = undefined;
+    if (this.overlayChromeClaimed) lease?.release();
     this.overlayChromeClaimed = false;
   }
 
@@ -522,7 +525,7 @@ export class SharedDownloadSheetsOwner {
       if (this.paint().sheetExitPending && this.view.modal.sheet().length === 0 && this.view.modal.confirmation().length === 0) return;
       const token = this.overlayChromeToken(identity);
       if (this.view.modal.sheet().length > 0 || this.view.modal.confirmation().length > 0) {
-        ReaderWindowCoordinator.claimAppOverlayChrome(token, this.overlayWindowChrome(), {
+        const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(token, this.overlayWindowChrome(), {
           owner: 'download-sheets',
           routeGeneration: generation,
           mountId: identity,
@@ -530,10 +533,15 @@ export class SharedDownloadSheetsOwner {
             this.view.frame.mount.mountedIdentity() === identity &&
             requestGeneration === this.overlayChromeRequestGeneration,
         });
-        this.overlayChromeClaimed = true;
-      } else if (this.overlayChromeClaimed) {
+        const previousLease = this.overlayChromeLease;
+        this.overlayChromeLease = nextLease;
+        this.overlayChromeClaimed = nextLease.claimed;
+        previousLease?.release();
+      } else if (this.overlayChromeClaimed || this.overlayChromeLease !== undefined) {
+        const lease = this.overlayChromeLease;
+        this.overlayChromeLease = undefined;
         this.overlayChromeClaimed = false;
-        ReaderWindowCoordinator.releaseAppOverlayChrome(token);
+        lease?.release();
       }
     });
   }

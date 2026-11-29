@@ -11,6 +11,7 @@ import {
   resolveReaderModalScrimSpec,
   resolveReaderNavigationAppearance,
   resolveReaderSurfaceMaterial,
+  resolveReaderSurfacePaintPolicy,
   shouldBlurBackdrop,
   type HarmonyCapabilityPort,
   type ReaderNavigationPreferences,
@@ -130,6 +131,46 @@ test('the modal scrim uses 15vp with day and night tint and clears blur for nati
     const performance: ReaderNavigationPreferences = { ...nativePreferences, renderMode: 'performance' };
     assert.deepEqual(resolveReaderModalScrimSpec(performance, scheme, standardScrimColor), solidScrim);
     assert.deepEqual(resolveReaderModalScrimSpec(performance, scheme, standardScrimColor, true), solidScrim);
+  }
+});
+
+test('resolveReaderSurfacePaintPolicy separates API capability, container support, and fallback strategy across containers', () => {
+  const api24Capabilities = probeHarmonyCapabilities({ ...api26Port, distributionVersion: () => 60101, api26: () => false });
+  for (const containerKind of ['customContainer', 'nativeHost'] as const) {
+    for (const override of ['unset', 'systemNative'] as const) {
+      for (const renderMode of ['quality', 'performance'] as const) {
+        const preferences: ReaderNavigationPreferences = { override, renderMode };
+        const quality = renderMode === 'quality';
+        const nativeExpected = override === 'systemNative' && quality;
+        const frostedExpected = override === 'systemNative' && quality;
+        const api26Policy = resolveReaderSurfacePaintPolicy(
+          'navigationBar',
+          containerKind,
+          preferences,
+          api26Capabilities,
+          'day',
+          'day',
+        );
+        assert.equal(api26Policy.containerKind, containerKind);
+        assert.equal(api26Policy.apiCapable, nativeExpected);
+        assert.equal(api26Policy.containerSupportsSystemMaterial, containerKind === 'nativeHost');
+        assert.equal(
+          api26Policy.strategy,
+          nativeExpected && containerKind === 'nativeHost' ? 'native' : frostedExpected ? 'frostedFallback' : 'solidFallback',
+        );
+
+        const api24Policy = resolveReaderSurfacePaintPolicy(
+          'navigationBar',
+          containerKind,
+          preferences,
+          api24Capabilities,
+          'day',
+          'day',
+        );
+        assert.equal(api24Policy.apiCapable, false);
+        assert.equal(api24Policy.strategy, frostedExpected ? 'frostedFallback' : 'solidFallback');
+      }
+    }
   }
 });
 

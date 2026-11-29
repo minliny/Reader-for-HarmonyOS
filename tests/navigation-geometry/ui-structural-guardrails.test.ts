@@ -52,6 +52,7 @@ test('removed legacy control switch and motion stage files must not exist or be 
 test('direct requestOverlayChrome is restricted to ReaderWindowCoordinator and active reader session hosts', () => {
   const allowed = new Set([
     'app/ReaderWindowCoordinator.ts',
+    'app/ReaderWindowChromeCoordinator.ts',
     'features/manga/ui/MangaReadingSurface.ets',
     'features/reading/ui/ReaderReadingPreferencesHost.ets',
   ]);
@@ -62,7 +63,24 @@ test('direct requestOverlayChrome is restricted to ReaderWindowCoordinator and a
     assert.equal(
       /requestOverlayChrome\s*\(/.test(content),
       false,
-      `${rel} must use claimAppOverlayChrome/acquireAppOverlayChrome instead of direct requestOverlayChrome`,
+      `${rel} must use acquireAppOverlayChrome instead of direct requestOverlayChrome`,
+    );
+  }
+});
+
+test('all app overlay callers use acquireAppOverlayChrome lease handles instead of legacy claim/release token calls', () => {
+  for (const file of ALL_FILES) {
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    assert.equal(
+      /\bclaimAppOverlayChrome\b/.test(content),
+      false,
+      `${rel} must use acquireAppOverlayChrome instead of claimAppOverlayChrome`,
+    );
+    assert.equal(
+      /\breleaseAppOverlayChrome\b/.test(content),
+      false,
+      `${rel} must release via ReaderOverlayChromeLease.release() instead of token-only releaseAppOverlayChrome`,
     );
   }
 });

@@ -5,7 +5,7 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { MainTabShell } from '../../shell/MainTabShell';
 import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
-import { ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfMoreActionSheet } from './BookshelfMoreActionSheet';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -71,6 +71,7 @@ export struct BookshelfShell {
   private moreSheetNavigation: number = 0;
   private afterMoreClose: (() => void) | undefined = undefined;
   private moreSheetChromeId: string = '';
+  private moreSheetChromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private mounted: boolean = false;
   private temporaryBackIdentity: string = '';
   private temporaryBackGeneration: number = 0;
@@ -175,7 +176,9 @@ export struct BookshelfShell {
   private releaseMoreSheetChrome(presentationId: string): void {
     if (presentationId.length === 0 || presentationId !== this.moreSheetChromeId) return;
     this.moreSheetChromeId = '';
-    ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-more:${presentationId}`);
+    const lease = this.moreSheetChromeLease;
+    this.moreSheetChromeLease = undefined;
+    lease?.release();
   }
 
   private claimMoreSheetChrome(presentationId: string): void {
@@ -188,12 +191,15 @@ export struct BookshelfShell {
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.moreSheetChromeId = presentationId;
-    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-more:${presentationId}`, style, {
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`bookshelf-more:${presentationId}`, style, {
       owner: 'bookshelf-more',
       routeGeneration: this.navigationGeneration,
       mountId: presentationId,
       accepts: (): boolean => this.isCurrentMoreSheet(presentationId) && this.moreMenuVisible,
     });
+    const previousLease = this.moreSheetChromeLease;
+    this.moreSheetChromeLease = nextLease;
+    previousLease?.release();
   }
 
   private moreSheetSpec(): SheetSurfaceSpec { return resolveSheetSpec('bookshelf-book-action'); }

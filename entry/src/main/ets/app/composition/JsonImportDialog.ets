@@ -18,7 +18,7 @@ import { readerImportCardTransition, readerImportOverlayTransition } from '../..
 import { MESSAGE_BODY, MESSAGE_META } from '../../ui/foundation/ReaderMessageStyle';
 import { FrameCallback } from '@kit.ArkUI';
 import { readerAppScrimmedStatusChrome } from '../ReaderOverlayChromeHelper';
-import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import type { JsonImportFocusReturn } from './JsonImportPresentation';
 
 class JsonImportFocusFrame extends FrameCallback {
@@ -67,22 +67,28 @@ export struct JsonImportDialog {
   @State private urlInputRevision: number = 0;
   private mounted: boolean = false;
   private focusRevision: number = 0;
+  private chromeLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.focusRevision += 1;
     registerReaderFonts(this.getUIContext().getFont());
-    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken(),
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken(),
       readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
         owner: 'json-import',
         mountId: this.focusScopeKey(),
         accepts: (): boolean => this.mounted,
       });
+    const previousLease = this.chromeLease;
+    this.chromeLease = nextLease;
+    previousLease?.release();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken());
+    const lease = this.chromeLease;
+    this.chromeLease = undefined;
+    lease?.release();
     this.focusRevision += 1;
     this.urlInputRevision += 1;
     this.retireClipboardPaste();

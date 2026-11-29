@@ -29,7 +29,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { localImportPanelHeight } from './LocalImportLayout';
 import type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
 import type { LocalImportBatch, LocalImportItem } from '../application/LocalBookImportGateway';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {
   SurfaceHorizontalFrame,
@@ -99,6 +99,7 @@ export struct LocalImportDialog {
   @State private resultOpacity: number = 0;
   @State private resultInputReady: boolean = false;
   private mounted: boolean = false;
+  private chromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private pickerAdmissionRevision: number = 0;
   private selectionFocusRevision: number = 0;
   private selectionFocusPending: boolean = true;
@@ -123,12 +124,15 @@ export struct LocalImportDialog {
     this.selectionFocusPending = true;
     registerReaderFonts(this.getUIContext().getFont());
     if (!this.embeddedPreview) {
-      ReaderWindowCoordinator.claimAppOverlayChrome('local-import',
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome('local-import',
         readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
           owner: 'local-import',
           mountId: 'local-import',
           accepts: (): boolean => this.mounted && !this.embeddedPreview,
         });
+      const previousLease = this.chromeLease;
+      this.chromeLease = nextLease;
+      previousLease?.release();
     }
     this.onPresentationChanged();
     this.onRecoveryChanged();
@@ -137,7 +141,9 @@ export struct LocalImportDialog {
   aboutToDisappear(): void {
     this.transientFeedback.reset();
     this.mounted = false; this.motionGeneration += 1;
-    if (!this.embeddedPreview) ReaderWindowCoordinator.releaseAppOverlayChrome('local-import');
+    const lease = this.chromeLease;
+    this.chromeLease = undefined;
+    lease?.release();
     this.pickerAdmissionRevision += 1;
     this.selectionFocusRevision += 1;
   }

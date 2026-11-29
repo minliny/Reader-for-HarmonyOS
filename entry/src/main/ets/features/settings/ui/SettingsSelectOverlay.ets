@@ -16,7 +16,7 @@ import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterial
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { readerReadableFontScale, readerScaledBarHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 
 export type SettingsSelectField = 'language' | 'startup' | 'renderMode' | 'controlAlignment';
@@ -67,6 +67,7 @@ export struct SettingsSelectOverlay {
   private mounted: boolean = false;
   private closed: boolean = false;
   private readonly chromeClaimToken: string = `settings-select-overlay:${++settingsSelectOverlayChromeSeq}`;
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -79,15 +80,28 @@ export struct SettingsSelectOverlay {
   aboutToDisappear(): void {
     this.mounted = false;
     this.closed = true;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    this.releaseOverlayLease();
+  }
+
+  private releaseOverlayLease(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
   }
 
   private syncOverlayChrome(): void {
     if (this.mounted && this.visible && !this.expandedLayout) {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.select', this.appThemeScheme)));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.select', this.appThemeScheme)), {
+          owner: 'settings-select-overlay',
+          mountId: this.chromeClaimToken,
+          accepts: (): boolean => this.mounted && this.visible && !this.expandedLayout,
+        });
+      const previousLease = this.chromeClaimLease;
+      this.chromeClaimLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+      this.releaseOverlayLease();
     }
   }
 

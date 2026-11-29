@@ -1,5 +1,5 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { errorMessageOf } from '../../../app/ErrorMessage';
@@ -79,6 +79,7 @@ export struct SourceV9CheckDialog {
   private generation: number = 0;
   private mounted: boolean = false;
   private readonly chromeClaimToken: string = `source-v9-check-dialog:${++sourceV9CheckDialogChromeSeq}`;
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -90,14 +91,23 @@ export struct SourceV9CheckDialog {
   aboutToDisappear(): void {
     this.mounted = false;
     this.generation += 1;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
     this.onTemporaryBackBridge(undefined);
   }
 
   private syncOverlayChrome(): void {
     if (!this.mounted) return;
-    ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-      readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)));
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+      readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)), {
+        owner: 'source-v9-check-dialog',
+        mountId: this.chromeClaimToken,
+        accepts: (): boolean => this.mounted,
+      });
+    const previousLease = this.chromeClaimLease;
+    this.chromeClaimLease = nextLease;
+    previousLease?.release();
   }
 
   private singleSource(): BookSource | undefined {

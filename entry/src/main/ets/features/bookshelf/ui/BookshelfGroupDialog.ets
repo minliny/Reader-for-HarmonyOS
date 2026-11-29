@@ -1,6 +1,6 @@
 import { FrameCallback } from '@kit.ArkUI';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfGroupPresentation } from '../presentation/BookshelfGroupPresentation';
 import { BookshelfGroupSelector } from './BookshelfGroupSelector';
 import { ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -40,6 +40,7 @@ export struct BookshelfGroupDialog {
   isInputAllowed: (() => boolean) | undefined = undefined;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('bookshelf-group');
   private layoutOverlayIdentity: string = '';
+  private readonly chromeLeases: Map<string, ReaderOverlayChromeLease> = new Map<string, ReaderOverlayChromeLease>();
 
   build() {
     if (this.presentation.identity.length > 0) {
@@ -105,12 +106,15 @@ export struct BookshelfGroupDialog {
   }
 
   private mountLayoutOverlay(identity: string): void {
-    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-group:${identity}`,
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`bookshelf-group:${identity}`,
       readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
         owner: 'bookshelf-group',
         mountId: identity,
         accepts: (): boolean => this.presentation.identity === identity,
       });
+    const previousLease = this.chromeLeases.get(identity);
+    this.chromeLeases.set(identity, nextLease);
+    previousLease?.release();
     if (this.layoutOverlay === undefined || this.presentation.identity !== identity) return;
     this.layoutOverlayIdentity = identity;
     this.layoutOverlay.mount(this.getUIContext(), this.focusScopeKey(identity));
@@ -168,18 +172,18 @@ export struct BookshelfGroupDialog {
   private selectorFocusKey(identity: string): string { return `${this.focusScopeKey(identity)}:default`; }
 
   aboutToDisappear(): void {
-    if (this.layoutOverlayIdentity.length > 0) {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${this.layoutOverlayIdentity}`);
-    }
-    if (this.presentation.identity.length > 0) {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${this.presentation.identity}`);
-    }
+    for (const lease of this.chromeLeases.values()) lease.release();
+    this.chromeLeases.clear();
   }
 
   private surfaceDisappearAction(identity: string): () => void {
     const restore = this.presentation.captureFocusReturn(identity);
     return (): void => {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-group:${identity}`);
+      const lease = this.chromeLeases.get(identity);
+      if (lease !== undefined) {
+        this.chromeLeases.delete(identity);
+        lease.release();
+      }
       if (this.layoutOverlayIdentity === identity) {
         this.layoutOverlay?.unmount();
         this.layoutOverlayIdentity = '';

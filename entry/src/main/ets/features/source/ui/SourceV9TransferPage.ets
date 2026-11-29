@@ -4,7 +4,7 @@ import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterial
 import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -193,9 +193,11 @@ export struct SourceV9TransferPage {
     this.onTemporaryBackBridge?.((): boolean => this.consumeBack());
   }
 
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+
   aboutToDisappear(): void {
     this.mounted = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    this.releaseOverlayLease();
     this.retireClipboardPaste();
     this.transientFeedback.reset();
     this.flow?.retire();
@@ -203,12 +205,25 @@ export struct SourceV9TransferPage {
     this.onTemporaryBackBridge?.(undefined);
   }
 
+  private releaseOverlayLease(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
+  }
+
   private syncOverlayChrome(): void {
     if (this.mounted && (this.showsReview() || this.dialog !== 'none' || this.visibleReport !== undefined)) {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, this.color('app.scrim.warmModal')), {
+          owner: 'source-v9-transfer',
+          mountId: this.chromeClaimToken,
+          accepts: (): boolean => this.mounted && (this.showsReview() || this.dialog !== 'none' || this.visibleReport !== undefined),
+        });
+      const previousLease = this.chromeClaimLease;
+      this.chromeClaimLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+      this.releaseOverlayLease();
     }
   }
 

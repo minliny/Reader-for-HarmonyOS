@@ -8,7 +8,7 @@ import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { PathShape } from '@ohos.arkui.shape';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {
   isReaderNativeChromeStyle,
@@ -211,13 +211,27 @@ export struct ReaderLibrarySearchSurface {
   private cachedRecoveryScrimKey: string = '';
   private cachedRecoveryScrimModifier: ReaderModalScrimModifier | undefined = undefined;
   private readonly chromeClaimToken: string = `library-search-surface:${++librarySearchSurfaceChromeSeq}`;
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+
+  private releaseOverlayLease(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
+  }
 
   private syncOverlayChrome(): void {
     if (this.mounted && !this.nativeFullPageSearch() && this.mode === 'input') {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)), {
+          owner: 'library-search-surface',
+          mountId: this.chromeClaimToken,
+          accepts: (): boolean => this.mounted && !this.nativeFullPageSearch() && this.mode === 'input',
+        });
+      const previousLease = this.chromeClaimLease;
+      this.chromeClaimLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+      this.releaseOverlayLease();
     }
   }
 
@@ -300,7 +314,7 @@ export struct ReaderLibrarySearchSurface {
   }
   aboutToDisappear(): void {
     this.mounted = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    this.releaseOverlayLease();
     this.searchActionPointer = -1;
     this.generation += 1;
     this.cardCoverageRevision += 1;

@@ -3,7 +3,14 @@ import type { Configuration } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { deviceInfo, type BusinessError } from '@kit.BasicServicesKit';
 import { ReaderBrightnessWriter, type ReaderBrightnessWindow } from './ReaderBrightnessWriter';
-import { ReaderOverlayChromeStack, type ReaderOverlayChromeMeta } from './ReaderOverlayChromeStack';
+import {
+  ReaderOverlayChromeLease,
+  ReaderWindowChromeCoordinator,
+  type ReaderOverlayChromeLeaseContext,
+  type ReaderWindowChromeDesiredState,
+  type ReaderWindowChromeOwner,
+} from './ReaderWindowChromeCoordinator';
+export { ReaderOverlayChromeLease, type ReaderOverlayChromeLeaseContext, type ReaderWindowChromeOwner };
 import { ReaderStatusBarMeasurement } from './ReaderStatusBarMeasurement';
 import { ReaderTopSafeAreaMeasurement, type ReaderTopAvoidAreas, type ReaderTopSafeAreaPhase }
   from './ReaderTopSafeAreaMeasurement';
@@ -22,7 +29,6 @@ import {
   createDefaultReaderWindowMetrics,
 } from '../ui/foundation/ReaderWindowMetrics';
 
-export type ReaderWindowChromeOwner = 'app' | 'reader' | 'overlay';
 export type ReaderWindowChromeTone = 'light' | 'dark';
 export type ReaderWindowOrientationPolicy = 'system' | 'portrait' | 'landscape';
 export type ReaderWindowKeyboardAvoidance = 'system' | 'local';
@@ -32,35 +38,6 @@ export class ReaderWindowPolicyOwner {
   private readonly current: () => boolean;
   constructor(current: () => boolean) { this.current = current; }
   accepts(): boolean { try { return this.current(); } catch (_error) { return false; } }
-}
-
-export interface ReaderOverlayChromeLeaseContext {
-  owner?: string;
-  routeGeneration?: number;
-  mountId?: string;
-  accepts?: () => boolean;
-}
-
-/** Opaque handle for one app overlay chrome lease; idempotent on repeated release or stale epoch. */
-export class ReaderOverlayChromeLease {
-  readonly token: string;
-  readonly leaseId: number;
-  readonly installEpoch: number;
-  readonly claimed: boolean;
-  private released: boolean = false;
-
-  constructor(token: string, leaseId: number, installEpoch: number, claimed: boolean) {
-    this.token = token;
-    this.leaseId = leaseId;
-    this.installEpoch = installEpoch;
-    this.claimed = claimed;
-  }
-
-  release(): void {
-    if (!this.claimed || this.released) return;
-    this.released = true;
-    ReaderWindowCoordinator.releaseOverlayLeaseIfCurrent(this.token, this.leaseId, this.installEpoch);
-  }
 }
 
 class ReaderWindowKeyboardOverride {
@@ -174,7 +151,6 @@ const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B24
  * inspect px avoid areas themselves.
  */
 export class ReaderWindowCoordinator {
-  private static appChromeStyle: ReaderWindowChromeStyle = APP_CHROME_STYLE;
   private static mainWindow: window.Window | undefined = undefined;
   private static brightnessWriter: ReaderBrightnessWriter = new ReaderBrightnessWriter(
     (): Promise<ReaderBrightnessWindow> => {
@@ -204,9 +180,11 @@ export class ReaderWindowCoordinator {
   private static avoidAreaListener: ((options: window.AvoidAreaOptions) => void) | undefined = undefined;
   private static desiredChrome: ReaderWindowChromeRequest =
     new ReaderWindowChromeRequest('app', APP_CHROME_STYLE);
-  private static readonly overlayChromeStack: ReaderOverlayChromeStack<ReaderWindowChromeStyle> =
-    new ReaderOverlayChromeStack<ReaderWindowChromeStyle>();
-  private static nextOverlayChromeLeaseId: number = 1;
+  private static readonly chromeCoordinator: ReaderWindowChromeCoordinator<ReaderWindowChromeStyle> =
+    new ReaderWindowChromeCoordinator<ReaderWindowChromeStyle>(APP_CHROME_STYLE,
+      (desired: ReaderWindowChromeDesiredState<ReaderWindowChromeStyle>): void => {
+        ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest(desired.owner, desired.style));
+      });
   private static desiredChromeRevision: number = 0;
   private static appliedChromeRevision: number = -1;
   private static limitedChromeRevision: number = -1;
@@ -246,6 +224,7 @@ export class ReaderWindowCoordinator {
   static async install(win: window.Window, configuration?: Configuration, appOrientation?: window.Orientation): Promise<boolean> {
     ReaderWindowCoordinator.detach();
     ReaderWindowCoordinator.installEpoch += 1;
+    ReaderWindowCoordinator.chromeCoordinator.beginInstallEpoch(ReaderWindowCoordinator.installEpoch);
     const epoch = ReaderWindowCoordinator.installEpoch;
     const properties = win.getWindowProperties();
     ReaderWindowCoordinator.mainWindow = win;
@@ -342,7 +321,7 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.limitedPolicyRevision = -1;
     ReaderWindowCoordinator.appliedChromeRevision = -1;
     ReaderWindowCoordinator.limitedChromeRevision = -1;
-    ReaderWindowCoordinator.overlayChromeStack.clear();
+    ReaderWindowCoordinator.chromeCoordinator.detach(ReaderWindowCoordinator.installEpoch);
     if (win !== undefined) ReaderWindowCoordinator.publishUiConfigurationRevision();
   }
 
@@ -367,72 +346,27 @@ export class ReaderWindowCoordinator {
   }
 
   static requestAppChrome(): void {
-    const activeOverlay = ReaderWindowCoordinator.overlayChromeStack.active();
-    if (activeOverlay !== undefined) {
-      ReaderWindowCoordinator.requestOverlayChrome(activeOverlay);
-      return;
-    }
-    ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('app', ReaderWindowCoordinator.appChromeStyle));
+    ReaderWindowCoordinator.chromeCoordinator.requestAppChrome();
   }
 
   static updateAppChromeStyle(style: ReaderWindowChromeStyle): void {
-    ReaderWindowCoordinator.appChromeStyle = style;
-    if (ReaderWindowCoordinator.desiredChrome.owner === 'app') ReaderWindowCoordinator.requestAppChrome();
+    ReaderWindowCoordinator.chromeCoordinator.updateAppChromeStyle(style);
   }
 
   static requestReaderChrome(style: ReaderWindowChromeStyle): void {
-    ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('reader', style));
+    ReaderWindowCoordinator.chromeCoordinator.requestReaderChrome(style);
   }
 
   static requestOverlayChrome(inheritedReaderStyle: ReaderWindowChromeStyle): void {
     // Current reader overlays do not paint an independent full system-bar band.
     // They inherit the exact reading underlay/tone pair instead of overriding
     // only the icon tone and disconnecting it from the pixels below the bar.
-    ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('overlay', inheritedReaderStyle));
+    ReaderWindowCoordinator.chromeCoordinator.requestOverlayChrome(inheritedReaderStyle);
   }
 
   static acquireAppOverlayChrome(token: string, style: ReaderWindowChromeStyle,
     context?: ReaderOverlayChromeLeaseContext): ReaderOverlayChromeLease {
-    if (context?.accepts !== undefined && !context.accepts()) {
-      return new ReaderOverlayChromeLease(token, 0, ReaderWindowCoordinator.installEpoch, false);
-    }
-    const leaseId = ReaderWindowCoordinator.nextOverlayChromeLeaseId++;
-    const meta: ReaderOverlayChromeMeta = {
-      owner: context?.owner ?? '',
-      routeGeneration: context?.routeGeneration,
-      mountId: context?.mountId ?? '',
-    };
-    const entry = ReaderWindowCoordinator.overlayChromeStack.upsertLease(token, style, leaseId, meta);
-    ReaderWindowCoordinator.requestOverlayChrome(entry.style);
-    return new ReaderOverlayChromeLease(token, leaseId, ReaderWindowCoordinator.installEpoch, true);
-  }
-
-  static claimAppOverlayChrome(token: string, style: ReaderWindowChromeStyle,
-    context?: ReaderOverlayChromeLeaseContext): void {
-    if (context?.accepts !== undefined && !context.accepts()) return;
-    const leaseId = ReaderWindowCoordinator.nextOverlayChromeLeaseId++;
-    const meta: ReaderOverlayChromeMeta = {
-      owner: context?.owner ?? '',
-      routeGeneration: context?.routeGeneration,
-      mountId: context?.mountId ?? '',
-    };
-    const entry = ReaderWindowCoordinator.overlayChromeStack.upsertLease(token, style, leaseId, meta);
-    ReaderWindowCoordinator.requestOverlayChrome(entry.style);
-  }
-
-  static releaseAppOverlayChrome(token: string, expectedLeaseId?: number): void {
-    const result = ReaderWindowCoordinator.overlayChromeStack.removeLease(token, expectedLeaseId);
-    if (!result.changed || ReaderWindowCoordinator.desiredChrome.owner !== 'overlay') return;
-    if (result.active !== undefined) {
-      ReaderWindowCoordinator.requestOverlayChrome(result.active);
-    } else {
-      ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest('app', ReaderWindowCoordinator.appChromeStyle));
-    }
-  }
-
-  static releaseOverlayLeaseIfCurrent(token: string, leaseId: number, installEpoch: number): void {
-    if (installEpoch !== ReaderWindowCoordinator.installEpoch) return;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(token, leaseId);
+    return ReaderWindowCoordinator.chromeCoordinator.acquireAppOverlayChrome(token, style, context);
   }
 
   /**

@@ -69,7 +69,7 @@ import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { BookshelfBookActionSheet } from './BookshelfBookActionSheet';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { SheetSurfaceSpec, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingBarBottomInset,
   readerFloatingTabContentInset,
@@ -324,6 +324,7 @@ export struct BookshelfPage {
   private actionSheetNavigation: number = 0;
   private actionSheetFocusTarget: string | undefined = undefined;
   private actionSheetChromeId: string = '';
+  private actionSheetChromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private pendingBookAction: (() => void) | undefined = undefined;
   @State private visibleBookCount: number = 0;
   private readonly viewMotion: BookshelfViewMotionContract = bookshelfViewMotionContract();
@@ -458,8 +459,10 @@ export struct BookshelfPage {
     this.modeReconcileBusy = false;
     this.bookActionSheetVisible = false;
     this.pendingBookAction = undefined;
-    if (this.actionSheetChromeId.length > 0) {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-action:${this.actionSheetChromeId}`);
+    if (this.actionSheetChromeId.length > 0 || this.actionSheetChromeLease !== undefined) {
+      const lease = this.actionSheetChromeLease;
+      this.actionSheetChromeLease = undefined;
+      lease?.release();
     }
     this.actionSheetChromeId = '';
     this.actionBook = undefined;
@@ -564,13 +567,16 @@ export struct BookshelfPage {
     style.navigationUnderlayColor = '#00000000';
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.actionSheetChromeId = presentationId;
-    ReaderWindowCoordinator.claimAppOverlayChrome(`bookshelf-action:${presentationId}`, style, {
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`bookshelf-action:${presentationId}`, style, {
       owner: 'bookshelf-action',
       routeGeneration: this.navigationGeneration,
       mountId: presentationId,
       accepts: (): boolean => this.isCurrentChromeHost(this.actionSheetNavigation) &&
         this.isCurrentBookActionSheet(presentationId, book),
     });
+    const previousLease = this.actionSheetChromeLease;
+    this.actionSheetChromeLease = nextLease;
+    previousLease?.release();
   }
 
   private bookActionSheetSpec(): SheetSurfaceSpec {
@@ -1490,7 +1496,9 @@ export struct BookshelfPage {
     this.actionSheetFocusTarget = undefined;
     if (this.actionSheetChromeId === presentationId) {
       this.actionSheetChromeId = '';
-      ReaderWindowCoordinator.releaseAppOverlayChrome(`bookshelf-action:${presentationId}`);
+      const lease = this.actionSheetChromeLease;
+      this.actionSheetChromeLease = undefined;
+      lease?.release();
     }
     if (navigation !== this.navigationGeneration) return;
     if (action !== undefined) action();

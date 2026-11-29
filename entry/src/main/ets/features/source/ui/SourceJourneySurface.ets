@@ -19,7 +19,7 @@ import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
 import { readerDetailSceneOpacity, readerRouteMotionPose } from '../../../app/navigation/ReaderRouteMotionModel';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData,
@@ -124,7 +124,7 @@ export struct SourceJourneySurface {
 
   aboutToDisappear(): void {
     this.mounted = false;
-    ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+    this.releaseOverlayLease();
     this.stopPaneAnimation();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
@@ -134,12 +134,27 @@ export struct SourceJourneySurface {
     }
   }
 
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
+
+  private releaseOverlayLease(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
+  }
+
   private syncOverlayChrome(): void {
     if (this.mounted && !this.showingTools && this.listDialogVisible()) {
-      ReaderWindowCoordinator.claimAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.warmModal', this.scheme)));
+      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
+        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.warmModal', this.scheme)), {
+          owner: 'source-journey',
+          mountId: this.chromeClaimToken,
+          accepts: (): boolean => this.mounted && !this.showingTools && this.listDialogVisible(),
+        });
+      const previousLease = this.chromeClaimLease;
+      this.chromeClaimLease = nextLease;
+      previousLease?.release();
     } else {
-      ReaderWindowCoordinator.releaseAppOverlayChrome(this.chromeClaimToken);
+      this.releaseOverlayLease();
     }
   }
 
