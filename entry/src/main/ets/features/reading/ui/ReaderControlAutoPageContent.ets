@@ -629,8 +629,12 @@ export struct ReaderControlAutoPageContent {
         }.width('100%').padding({ bottom: 10 });
       }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .onDidScroll((): void => this.reportMorphActor());
-    }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight)
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
       .enabled(this.currentInputEnabled()).clip(true);
+  }
+
+  private moduleRootId(): string {
+    return 'reader-control-module-autoPage';
   }
 
   @Builder
@@ -816,7 +820,7 @@ export struct ReaderControlAutoPageContent {
             .position({ x: this.frame().content.x, y: this.frame().content.y });
         }.width(this.availableWidth)
           .height(Math.max(this.frame().contentHeight, this.availableHeight + readerControlMorphScrollExtent(this.scrollMotion)));
-      }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
+      }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None).enableScrollInteraction(this.fullInput() || this.quickMinimumScrollInput())
         .onAppear((): void => this.syncMorphScroll())
         .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>

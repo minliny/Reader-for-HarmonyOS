@@ -411,6 +411,46 @@ test('Batch B: UI Text lineHeight uses explicit units (fp/vp) and Text.maxLines 
   }
 });
 
+test('Batch C: structural ArkTS hygiene, dead backdrop removal, and remaining Safe-Top threading', () => {
+  const controlPanel = readEts('features/reading/ui/ReaderControlPanel.ets');
+  assert.equal(/\bpanelFrame!/.test(controlPanel), false, 'ReaderControlPanel must not use definite assignment assertion !');
+
+  const controlDirectoryHost = readEts('features/reading/ui/ReaderControlDirectoryHost.ets');
+  assert.equal(/\bowner!:|\bonIntent!:/.test(controlDirectoryHost), false,
+    'ReaderControlDirectoryHost must not use definite assignment assertion !');
+  assert.match(controlDirectoryHost, /@Prop\s+@Watch\('onFrameSyncChanged'\)\s+frameSync\s*:\s*number/);
+
+  const readingSurfaceHost = readEts('features/reading/ui/ReaderReadingSurfaceHost.ets');
+  assert.match(readingSurfaceHost, /\bframeSync\s*:\s*\$\$\.actors\.controlDirectory\.syncPanelFrame\(/);
+
+  const removalHost = readEts('features/bookshelf/ui/BookRemovalDialogHost.ets');
+  assert.equal(/\bbackdropTicket\b|\bbackdropEffect\b/.test(removalHost), false,
+    'BookRemovalDialogHost must not mount dead transparent backdrop animation state');
+  assert.match(removalHost, /@StorageLink\('readerAppScheme'\)/);
+
+  const indexSource = readEts('pages/Index.ets');
+  assert.match(indexSource, /AppPrimaryRouteSurface\(\{[\s\S]*?headerTopSafeInset:\s*this\.chromePolicy\(route\)\.headerTopSafeInset/);
+
+  const primarySurface = readEts('pages/AppPrimaryRouteSurface.ets');
+  assert.match(primarySurface, /ReaderLibrarySearchSurface\(\{[\s\S]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
+  assert.match(primarySurface, /BookshelfDetailScene\(\{[\s\S]*?headerTopSafeInset:\s*\$\$\.headerTopSafeInset/);
+  assert.match(primarySurface, /DetailDirectoryScene\(\{[\s\S]*?headerTopSafeInset:\s*\$\$\.headerTopSafeInset/);
+
+  for (const rel of [
+    'features/search/ui/ReaderLibrarySearchSurface.ets',
+    'features/reading/ui/LocalBookDetail.ets',
+    'features/reading/ui/ReaderFullDirectory.ets',
+    'features/reading/ui/BookDirectoryPage.ets',
+  ]) {
+    const content = readEts(rel);
+    assert.match(
+      content,
+      /@Prop(?:\s+@Watch\([^)]*\))?\s+headerTopSafeInset\s*:\s*number\b/,
+      `${rel} must declare @Prop headerTopSafeInset: number`,
+    );
+  }
+});
+
 test('UI foundation hygiene: no inverted feature visual imports, retired hex colors, or charCodeAt width math', () => {
   const surfaceSpecs = readEts('ui/surfaces/ReaderSurfaceSpecs.ets');
   for (const forbidden of [

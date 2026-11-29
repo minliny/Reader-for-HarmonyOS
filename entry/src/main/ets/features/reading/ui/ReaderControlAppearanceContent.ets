@@ -791,7 +791,7 @@ export struct ReaderControlAppearanceContent {
           }, (font: ReaderAppearanceFontSlot): string => `control-appearance-font-${font}`);
           this.layoutLibrary();
         }
-        .id('reader-control-font-grid')
+        .id(this.fontGridId())
         .width(this.availableWidth).height(this.scrollContentHeight())
         .translate({ x: this.frame().contentTranslateX });
       }
@@ -806,7 +806,7 @@ export struct ReaderControlAppearanceContent {
       .onDidScroll((): void => this.onFullDidScroll());
       this.selectOverlay();
     }
-    .id('reader-control-module-appearance')
+    .id(this.moduleRootId())
     .width(this.availableWidth).height(this.availableHeight).clip(true)
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) this.selectInputRevision += 1;
@@ -871,8 +871,8 @@ export struct ReaderControlAppearanceContent {
             this.islandTurn('none');
           }.width('100%');
         }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
-      }.id('reader-control-font-grid').width('100%').padding({ bottom: 10 });
-    }.id('reader-control-module-appearance').width(this.availableWidth).height(this.availableHeight)
+      }.id(this.fontGridId()).width('100%').padding({ bottom: 10 });
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
       .enabled(this.currentInputEnabled()).enableScrollInteraction(this.draggedFontId === '')
       .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true)
       .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
@@ -882,6 +882,14 @@ export struct ReaderControlAppearanceContent {
         this.islandScrollTop = Number(area.globalPosition.y);
         this.islandScrollHeight = Number(area.height);
       });
+  }
+
+  private moduleRootId(): string {
+    return 'reader-control-module-appearance';
+  }
+
+  private fontGridId(): string {
+    return 'reader-control-font-grid';
   }
 
   @Builder

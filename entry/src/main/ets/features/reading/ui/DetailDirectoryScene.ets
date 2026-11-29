@@ -10,6 +10,7 @@ export struct DetailDirectoryScene {
   @ObjectLink reading: ReadingEntryPresentation;
   @Prop interactive: boolean = true;
   @Prop mangaDownloadEnabled: boolean = false;
+  @Prop headerTopSafeInset: number = -1;
   operations: ReaderDirectoryOperations | undefined = undefined;
   navigation: ReadingDirectoryNavigationPorts | undefined = undefined;
   isOpeningCurrent: (opening: number) => boolean = (): boolean => false;
@@ -24,6 +25,7 @@ export struct DetailDirectoryScene {
     if (this.reading.book !== undefined) {
       ReaderDirectoryDestination({ reduceMotion: this.reduceMotion,
         opening: this.reading.detailDirectoryPresentationGeneration,
+        headerTopSafeInset: this.headerTopSafeInset,
         isOpeningCurrent: (opening: number): boolean => this.isOpeningCurrent(opening),
         catalogContext: 'detail', contentKind: this.reading.book.contentKind === 'manga' ? 'manga' : 'text',
         sourceId: this.reading.book.sourceId, bookId: this.reading.book.bookId,

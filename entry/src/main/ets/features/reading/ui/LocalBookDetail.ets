@@ -118,6 +118,7 @@ export struct LocalBookDetail {
   @Prop @Watch('onDirectoryFocusContextChanged') directoryFocusContext: DetailDirectoryFocusContext = 'detail';
   @Prop loadingMessage: string = '';
   @Prop catalogBusy: boolean = false;
+  @Prop @Watch('invalidateFrame') headerTopSafeInset: number = -1;
   isDetailActionCurrent: () => boolean = (): boolean => true;
   retainedShareFile: RetainedShareFile | undefined = undefined;
   captureDocumentSave: (() => (() => boolean)) | undefined = undefined;
@@ -582,8 +583,9 @@ export struct LocalBookDetail {
   }
 
   private nativeHeaderTopSafeInset(): number {
-    return this.book.contentKind !== 'manga' && isReaderNativeChromeStyle(this.navigationAppearance) ?
-      readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics()) : 0;
+    if (this.book.contentKind === 'manga' || !isReaderNativeChromeStyle(this.navigationAppearance)) return 0;
+    return this.headerTopSafeInset >= 0 ? this.headerTopSafeInset :
+      readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics());
   }
 
   @Builder
@@ -1330,8 +1332,9 @@ export struct LocalBookDetail {
     input.viewportWidth = this.liveWidth();
     input.viewportHeight = this.viewportHeight;
     input.measurementRevision = ++this.geometryRevision;
-    const stableSafeTop = readerStableInteractiveSafeTop(metrics);
     const nativeEdgeTop = !manga && isReaderNativeChromeStyle(this.navigationAppearance);
+    const stableSafeTop = nativeEdgeTop && this.headerTopSafeInset >= 0 ?
+      this.headerTopSafeInset : readerStableInteractiveSafeTop(metrics);
     input.headerTop = nativeEdgeTop ? 0 : this.headerSpec.headerTop(stableSafeTop);
     const minimumHeaderHeight = (manga ? mangaDirectoryHeaderHeight(this.mangaFontScale()) : this.headerSpec.barHeight) +
       (nativeEdgeTop ? stableSafeTop : 0);

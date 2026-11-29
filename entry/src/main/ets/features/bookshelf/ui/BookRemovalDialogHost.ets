@@ -10,13 +10,11 @@ import { resolveReaderModalScrimSpec, type ReaderNavigationPreferences } from '.
  * and the existing bookshelf action through BookRemovalDialogPresentation. */
 @Component
 export struct BookRemovalDialogHost {
+  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   presentation: BookRemovalDialogPresentation | undefined;
   private detach: (() => void) | undefined;
-  @State private backdropTicket: number = 0;
-  @State private backdropOpacity: number = 0;
-  private backdropSequence: number = 0;
 
   aboutToAppear(): void {
     const presentation = this.presentation;
@@ -26,35 +24,16 @@ export struct BookRemovalDialogHost {
   }
 
   aboutToDisappear(): void {
-    this.clearBackdrop(this.backdropTicket);
     this.detach?.();
     this.detach = undefined;
   }
 
   private createDialog(message: string, id: number, presentation: BookRemovalDialogPresentation): BookRemovalDialogHandle {
-    const backdropTicket = ++this.backdropSequence;
     const reducedMotion = readerReduceMotionFromStorage();
     const curve = readerMotionStandardCurve();
-    const scheme = AppStorage.get<string>('readerAppScheme') ?? 'day';
+    const scheme = this.appThemeScheme;
     const openDuration = 220;
     const closeDuration = 180;
-    let backdropExiting = false;
-    const fadeBackdrop = (opacity: number, duration: number, onFinish?: () => void): void => {
-      if (this.backdropTicket !== backdropTicket) return;
-      const update = (): void => { this.backdropOpacity = opacity; };
-      try {
-        this.getUIContext().animateTo(reducedMotion ? readerMotionReducedFadeParam(onFinish) :
-          { duration, curve, onFinish }, update);
-      } catch (_detached) {
-        update();
-        onFinish?.();
-      }
-    };
-    const beginBackdropExit = (): void => {
-      if (backdropExiting || this.backdropTicket !== backdropTicket) return;
-      backdropExiting = true;
-      fadeBackdrop(0, closeDuration, (): void => this.clearBackdrop(backdropTicket));
-    };
     const controller: CustomDialogController = new CustomDialogController({
       builder: (): void => this.dialogContent(message, id, controller, presentation, reducedMotion),
       alignment: DialogAlignment.Center,
@@ -65,40 +44,19 @@ export struct BookRemovalDialogHost {
       openAnimation: { duration: reducedMotion ? 0 : openDuration, curve },
       closeAnimation: reducedMotion ? readerMotionReducedFadeParam() : { duration: closeDuration, curve },
       cancel: (): void => presentation.nativeDismissed(id),
-      onWillDisappear: beginBackdropExit,
       onDidDisappear: (): void => {
-        // Fallback when the native dismissal did not deliver its start event.
-        beginBackdropExit();
         presentation.nativeDismissed(id);
       },
     });
     return {
       open: (): void => {
-        this.backdropTicket = backdropTicket;
-        try {
-          controller.open();
-          if (!backdropExiting) fadeBackdrop(1, openDuration);
-        } catch (error) {
-          this.clearBackdrop(backdropTicket);
-          throw error as Error;
-        }
+        controller.open();
       },
       close: (): boolean => {
-        try {
-          controller.close();
-          return true;
-        } catch (error) {
-          this.clearBackdrop(backdropTicket);
-          throw error as Error;
-        }
+        controller.close();
+        return true;
       },
     };
-  }
-
-  private clearBackdrop(ticket: number): void {
-    if (this.backdropTicket !== ticket) return;
-    this.backdropOpacity = 0;
-    this.backdropTicket = 0;
   }
 
   @Builder
@@ -111,20 +69,10 @@ export struct BookRemovalDialogHost {
     });
   }
 
-  private backdropEffect(): BackgroundEffectOptions | undefined {
-    return undefined;
-  }
-
   build() {
-    Stack()
-      .width(this.backdropTicket > 0 ? '100%' : 0)
-      .height(this.backdropTicket > 0 ? '100%' : 0)
-      .backgroundColor(Color.Transparent)
-      .backgroundEffect(this.backdropEffect())
-      .opacity(this.backdropOpacity)
-      .expandSafeArea(this.backdropTicket > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
-        this.backdropTicket > 0 ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END] : [])
-      .hitTestBehavior(HitTestMode.None)
+    Blank()
+      .width(0)
+      .height(0)
       .accessibilityLevel('no-hide-descendants')
       .focusable(false);
   }

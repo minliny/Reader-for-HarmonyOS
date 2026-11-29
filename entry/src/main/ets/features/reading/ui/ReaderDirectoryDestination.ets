@@ -18,6 +18,7 @@ interface ReaderDirectoryBackBridge {
 @Component
 export struct ReaderDirectoryDestination {
   @Prop reduceMotion: boolean = false;
+  @Prop headerTopSafeInset: number = -1;
   @Prop opening: number = 0;
   @Prop catalogContext: 'detail' | 'reader' = 'reader';
   @Prop contentKind: 'text' | 'manga' = 'text';
@@ -130,6 +131,7 @@ export struct ReaderDirectoryDestination {
       BookDirectoryPage({
         reduceMotion: this.reduceMotion,
         catalogContext: this.catalogContext,
+        headerTopSafeInset: this.headerTopSafeInset,
         sourceId: this.sourceId, bookId: this.bookId,
         interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
         bookTitle: this.bookTitle, entries: this.entries, catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
@@ -171,6 +173,7 @@ export struct ReaderDirectoryDestination {
         .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
     } else {
       ReaderFullDirectory({ reduceMotion: this.reduceMotion,
+        headerTopSafeInset: this.headerTopSafeInset,
         sourceId: this.sourceId, bookId: this.bookId, bookTitle: this.bookTitle, bookKind: this.bookKind,
         interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
         chapterTitle: this.chapterTitle, catalogContext: this.catalogContext,

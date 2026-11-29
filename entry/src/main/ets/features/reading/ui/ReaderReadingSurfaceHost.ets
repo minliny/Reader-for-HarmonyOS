@@ -1564,7 +1564,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       // routes, held input, the transition and committed close revision.
       ReaderControlDirectoryHost({
         owner: $$.actors.controlDirectory,
-        frame: $$.actors.controlDirectory.panelFrame($$.view.controlFrame()),
+        frameSync: $$.actors.controlDirectory.syncPanelFrame($$.view.controlFrame()),
         onIntent: $$.view.controlIntent(),
       })
         // The control overlay, including its transparent outside-tap owner,

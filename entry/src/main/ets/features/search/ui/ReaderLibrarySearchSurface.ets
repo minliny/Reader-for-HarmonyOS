@@ -121,6 +121,7 @@ export struct ReaderLibrarySearchSurface {
   @Prop animateOnAppear: boolean = true;
   @Prop @Watch('metricsChanged') expandedLayout: boolean = false;
   @Prop @Watch('modeChanged') reduceMotion: boolean = false;
+  @Prop @Watch('metricsChanged') headerTopSafeInset: number = -1;
   @Prop @Watch('identityChanged') identity: number = 0;
   @Prop @Watch('presentationChanged') navigationGeneration: number = 0;
   @Prop @Watch('presentationChanged') mounting: number = 0;
@@ -761,8 +762,10 @@ export struct ReaderLibrarySearchSurface {
     return this.nativeChrome() ? 0 : bookshelfHeaderSpec().topInset;
   }
   private nativeTopSafeInset(): number {
+    if (!this.nativeChrome()) return 0;
+    if (this.headerTopSafeInset >= 0) return this.headerTopSafeInset;
     this.metricsRevision;
-    return this.nativeChrome() ? readerStableContentSafeTop(ReaderWindowCoordinator.metrics()) : 0;
+    return readerStableContentSafeTop(ReaderWindowCoordinator.metrics());
   }
   private headerBorderWidth(): number {
     return this.nativeChrome() ? 0 : this.spec.borderWidth;

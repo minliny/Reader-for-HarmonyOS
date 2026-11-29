@@ -74,6 +74,7 @@ export struct BookDirectoryPage {
   @Prop @Watch('onIdentityChanged') sourceId: string = '';
   @Prop @Watch('onIdentityChanged') bookId: string = '';
   @Prop @Watch('onMangaMetricsChanged') catalogContext: 'detail' | 'reader' = 'reader';
+  @Prop @Watch('onMangaMetricsChanged') headerTopSafeInset: number = -1;
   @Prop @Watch('onEntriesChanged') entries: LocalReadingTocEntry[] = [];
   navigationPortFactory: ReaderDirectoryNavigationPortFactory | undefined = undefined;
   @Prop catalogMessage: string = '';
@@ -751,6 +752,7 @@ export struct BookDirectoryPage {
   }
 
   private topInset(): number {
+    if (this.catalogContext === 'detail' && this.headerTopSafeInset >= 0) return this.headerTopSafeInset;
     if (this.readerWindowMetricsRevision < 0) return 0;
     const metrics = readerWindowMetrics();
     return this.catalogContext === 'detail' ? readerStableInteractiveSafeTop(metrics) : readerInteractiveSafeTop(metrics);

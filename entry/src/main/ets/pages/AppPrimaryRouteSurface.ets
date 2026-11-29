@@ -54,6 +54,7 @@ export interface AppPrimaryActions {
 export interface AppPrimaryRouteInput {
   readonly paint: ReaderRoute;
   readonly scope: AppPrimaryScope;
+  readonly headerTopSafeInset?: number;
   readonly presentations: AppPrimaryPresentations;
   readonly actions: AppPrimaryActions;
   readonly navigationOwner: ReaderNavigation;
@@ -125,6 +126,7 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibr
     moreIdentity: input.presentations.search.shelfMoreIdentity(input.scope.navigation, input.scope.mounting),
     animateOnAppear: input.presentations.search.animateOnAppear, expandedLayout: input.scope.expanded,
     reduceMotion: input.scope.reduceMotion,
+    headerTopSafeInset: input.headerTopSafeInset ?? -1,
     continueCardRect: input.presentations.search.continueCardRect(input.scope.navigation, input.scope.mounting,
       input.presentations.read.snapshot.continueReading),
     onHistoryCoverageChanged: actions.onHistoryCoverageChanged,
@@ -169,6 +171,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       entry: $$.presentations.entry, detail: $$.presentations.detail, mutations: $$.presentations.mutations,
       identity: $$.presentations.detail.identity(), foreground: $$.actions.detailIsForeground,
       directoryRetained: $$.actions.detailDirectoryActive || $$.navigationOwner.retainsDetailDirectory(),
+      headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       mutationEnabled: $$.presentations.entry.book !== undefined &&
         $$.presentations.detail.mutationEnabled($$.presentations.entry.book),
       ports: $$.actions.detailPorts(),
@@ -176,6 +179,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
   } else if ($$.paint === 'directory' && $$.presentations.entry.book !== undefined) {
     DetailDirectoryScene({
       reduceMotion: $$.scope.reduceMotion, reading: $$.presentations.entry,
+      headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       operations: $$.directory.operations,
       navigation: $$.directory.navigationPorts(),
       interactive: $$.directory.isOpeningCurrent($$.presentations.entry.detailDirectoryPresentationGeneration, 'detail'),

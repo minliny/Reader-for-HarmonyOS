@@ -501,6 +501,7 @@ struct Index {
       if (route === 'bookshelf' || route === 'detail' || route === 'directory') {
         AppPrimaryRouteSurface({
           paint: route, scope: this.primaryScope(),
+          headerTopSafeInset: this.chromePolicy(route).headerTopSafeInset,
           presentations: { read: this.shelfRead, mutations: this.shelfMutations, catalog: this.shelfCatalog,
             search: this.librarySearch, entry: this.readingEntry, detail: this.detailShelf },
           actions: {

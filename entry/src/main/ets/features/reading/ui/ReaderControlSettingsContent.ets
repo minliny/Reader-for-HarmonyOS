@@ -365,7 +365,7 @@ export struct ReaderControlSettingsContent {
         this.settingsGroups();
       }
     }
-    .id('reader-control-module-settings')
+    .id(this.moduleRootId())
     .width(this.availableWidth).height(this.availableHeight)
     .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
     .enableScrollInteraction(this.fullInput() || this.quickMinimumScrollInput())
@@ -420,8 +420,12 @@ export struct ReaderControlSettingsContent {
           this.islandToggle('长按选择文本', 'longPressSelectText');
         }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
       }.width('100%').padding({ bottom: 10 });
-    }.id('reader-control-module-settings').width(this.availableWidth).height(this.availableHeight)
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
       .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true).enabled(this.currentInputEnabled());
+  }
+
+  private moduleRootId(): string {
+    return 'reader-control-module-settings';
   }
 
   @Builder

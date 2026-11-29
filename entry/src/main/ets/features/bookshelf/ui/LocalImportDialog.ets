@@ -48,8 +48,8 @@ import {
   TOK_BORDER_W,
 } from '../../../ui/foundation/ReaderTokens';
 
+import deviceInfo from '@ohos.deviceInfo';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
-import { readerHarmonyApi24 } from '../../../app/HarmonyCapabilityProbe';
 
 export type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
 
@@ -481,7 +481,8 @@ export struct LocalImportDialog {
           Text(item().fileName).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .ellipsisMode(readerHarmonyApi24() ? EllipsisMode.MULTILINE_CENTER : EllipsisMode.END)
+            .ellipsisMode(deviceInfo.distributionOSApiVersion >= 240000 && deviceInfo.apiAvailable('24.0.0') ?
+              EllipsisMode.MULTILINE_CENTER : EllipsisMode.END)
             .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme));
           Text(item().state === 'success' ? (item().disposition === 'created' ? '新增成功' :
             item().disposition === 'existing' ? '已在书架' : '成功') :

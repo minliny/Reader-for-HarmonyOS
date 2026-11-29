@@ -30,6 +30,7 @@ export struct BookshelfDetailScene {
   @Prop foreground: boolean = false;
   @Prop directoryRetained: boolean = false;
   @Prop mutationEnabled: boolean = false;
+  @Prop headerTopSafeInset: number = -1;
   ports: BookshelfDetailScenePorts | undefined;
 
   // Adapt stable feature DTO references to the V1 child @Prop source contract.
@@ -94,6 +95,7 @@ export struct BookshelfDetailScene {
         groupEnabled: this.entry.inBookshelf && this.ports?.openGroup !== undefined,
         downloadsEnabled: this.ports?.openDownloads !== undefined,
         sourceSwitchEnabled: this.detail.sourceSwitchEnabled(this.bodyBook),
+        headerTopSafeInset: this.headerTopSafeInset,
         readingEnabled: this.entry.verdict === 'readable',
         readingBlockedReason: remoteContentVerdictLabel(this.entry.verdict),
         inBookshelf: this.entry.inBookshelf,

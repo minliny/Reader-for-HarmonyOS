@@ -877,8 +877,12 @@ export struct ReaderControlTtsContent {
           .onDidScroll((): void => this.reportMorphActor());
       }.width('100%').height('100%').enabled(this.configField === '' && this.currentInputEnabled())
         .accessibilityLevel(this.configField === '' ? 'auto' : 'no-hide-descendants');
-    }.id('reader-control-module-tts').width(this.availableWidth).height(this.availableHeight).clip(true)
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true)
       .bindContentCover(this.configField !== '', this.islandConfigurationCover, this.islandCoverOptions());
+  }
+
+  private moduleRootId(): string {
+    return 'reader-control-module-tts';
   }
 
   @Builder
@@ -1206,7 +1210,7 @@ export struct ReaderControlTtsContent {
         }.width(this.availableWidth)
           .height(Math.max(this.frame().contentHeight,
             this.availableHeight + readerControlMorphScrollExtent(this.scrollMotion)));
-      }.id('reader-control-module-tts').width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
+      }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None).enableScrollInteraction((this.fullInput() || this.quickMinimumScrollInput()) && this.configField === '')
         .enabled(this.configField === '')
         .accessibilityLevel(this.configField === '' ? 'auto' : 'no-hide-descendants')

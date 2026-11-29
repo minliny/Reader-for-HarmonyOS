@@ -112,6 +112,7 @@ export struct ReaderFullDirectory {
   // third copy of the LOCAL_SOURCE_ID sentinel (also Index.ets:70 and
   // LocalReadingFlowGateway.ts:89) — consolidated if those files are touched.
   @Prop @Watch('retireDirectoryRules') sourceId: string = '';
+  @Prop @Watch('invalidateFrame') headerTopSafeInset: number = -1;
   @Prop mangaSearch: boolean = false;
   @Prop @Watch('reconcileOfflineMenu') interactive: boolean = true;
   @Prop @Watch('reconcileOfflineMenu') offlineBookOperationActive: boolean = false;
@@ -798,6 +799,7 @@ export struct ReaderFullDirectory {
 
   private detailTopSafeInset(): number {
     if (this.catalogContext !== 'detail' || !isReaderNativeChromeStyle(this.navigationPreferences)) return 0;
+    if (this.headerTopSafeInset >= 0) return this.headerTopSafeInset;
     return this.readerWindowMetricsRevision < 0 ? 0 : readerStableContentSafeTop(readerWindowMetrics());
   }
 
