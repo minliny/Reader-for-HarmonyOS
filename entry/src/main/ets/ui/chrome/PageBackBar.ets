@@ -23,6 +23,7 @@ import {
   readerInteractiveSafeLeft,
   readerInteractiveSafeRight,
 } from '../foundation/ReaderWindowMetrics';
+import { readerPageSafeLeft, readerPageSafeRight } from '../layout/ReaderPageGeometry';
 import { TYPE_DOWNLOAD_HEADER_TITLE, TYPE_PAGE_TITLE } from '../foundation/ReaderTypography';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../foundation/ReaderFontFamilies.ts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT, DOWNLOAD_HEADER_HEIGHT,
@@ -56,6 +57,9 @@ export struct PageBackBar {
   onLeadingAction: () => void = (): void => {};
   @Prop balancedCenteredSlots: boolean = false;
   @Prop centered: boolean = false;
+  @Prop chromeMode: 'auto' | 'nativeEdge' | 'floatingPill' = 'auto';
+  @Prop paneOriginX: number = -1;
+  @Prop paneWidthVp: number = -1;
   @Prop minimumBarHeightVp: number = 0;
   @Prop layoutExpectedTopGapVp: number = -1;
   @Prop @Watch('onRaisedRecipeChanged') floating: boolean = false;
@@ -65,6 +69,7 @@ export struct PageBackBar {
   @Prop scrolled: boolean = false;
   @Prop topSafeInset: number = 0;
   @State private raisedShape: ReaderRaisedShape | undefined = undefined;
+  @State private measuredTrailingWidthVp: number = -1;
   private mounted: boolean = false;
   private appearanceEpoch: number = 0;
   @Prop @Watch('onRaisedRecipeChanged') variant: 'standard' | 'mangaDirectory' | 'download' = 'standard';
@@ -86,7 +91,7 @@ export struct PageBackBar {
   /** 可选尾部槽 (如 SourceManagement 的 44×44 more 钮); 未传时不渲染。 */
   @BuilderParam trailing?: () => void;
 
-  aboutToAppear(): void { this.appearanceEpoch += 1; this.raisedShape = undefined; this.mounted = true; }
+  aboutToAppear(): void { this.appearanceEpoch += 1; this.raisedShape = undefined; this.measuredTrailingWidthVp = -1; this.mounted = true; }
   aboutToDisappear(): void { this.mounted = false; }
 
   build() {
@@ -119,7 +124,7 @@ export struct PageBackBar {
         this.downloadBack();
       } else {
         if (this.centered && this.balancedCenteredSlots) {
-          Row() { this.backButton(); }.width(this.trailingWidthVp);
+          Row() { this.backButton(); }.width(this.resolvedSlotWidth());
         } else {
           this.backButton();
         }
@@ -163,9 +168,21 @@ export struct PageBackBar {
           if (this.trailing !== undefined) { this.trailing(); }
         }.width(DOWNLOAD_HEADER_SLOT_WIDTH);
       } else if (this.trailing !== undefined) {
-        Stack({ alignContent: Alignment.Center }) { this.trailing(); }.width(this.variant === 'mangaDirectory' ? visual.headerSlot : this.trailingWidthVp)
-          .height(this.variant === 'mangaDirectory' ? visual.headerSlot : undefined)
-          .constraintSize({ minHeight: this.variant === 'mangaDirectory' ? undefined : 44 });
+        if (this.variant === 'mangaDirectory') {
+          Stack({ alignContent: Alignment.Center }) { this.trailing(); }
+            .width(visual.headerSlot)
+            .height(visual.headerSlot);
+        } else {
+          Stack({ alignContent: Alignment.Center }) { this.trailing(); }
+            .constraintSize({ minWidth: this.trailingWidthVp, minHeight: 44 })
+            .onAreaChange((_old: Area, area: Area): void => {
+              const width = readerPageAreaLength(area.width);
+              if (this.mounted && Number.isFinite(width) && width > 0 &&
+                Math.abs(width - this.measuredTrailingWidthVp) > 0.5) {
+                this.measuredTrailingWidthVp = width;
+              }
+            });
+        }
       } else if (this.centered) {
         Blank().width(this.variant === 'mangaDirectory' ? visual.headerSlot : 44).height(this.variant === 'mangaDirectory' ? visual.headerSlot : 44);
       }
@@ -175,7 +192,8 @@ export struct PageBackBar {
         ? { role: this.effectiveFloating() ? 'floating-header' : 'fixed-header', id: 'page-back-bar',
           expectedHeightVp: this.barHeight(), expectedTopGapVp: this.layoutExpectedTopGapVp >= 0
             ? this.layoutExpectedTopGapVp : this.effectiveFloating() ? APP_FLOATING_HEADER_TOP_GAP : 0 } as LayoutInvariantTag : undefined)
-    .constraintSize({ minHeight: this.barHeight() + (this.nativeChrome() ? this.topSafeInset : 0) })
+    .constraintSize({ minHeight: this.barHeight() + (this.nativeChrome() ? this.topSafeInset : 0),
+      maxWidth: this.effectiveFloating() ? 580 : undefined })
     .padding({ left: this.leftInset(), right: this.rightInset(),
       top: this.nativeChrome() ? this.topSafeInset : this.verticalInset(),
       bottom: this.nativeChrome() ? 0 : this.verticalInset() })
@@ -239,11 +257,16 @@ export struct PageBackBar {
   }
 
   private nativeChrome(): boolean {
+    if (this.chromeMode === 'nativeEdge') return true;
+    if (this.chromeMode === 'floatingPill') return false;
     return this.variant === 'standard' && this.floating && isReaderNativeChromeStyle(this.navigationAppearance);
   }
   private effectiveFloating(): boolean { return this.floating && !this.nativeChrome(); }
   private framed(): boolean { return this.effectiveFloating() || this.variant === 'download'; }
-  private multilineTitle(): boolean { return this.variant === 'standard' && !this.effectiveFloating(); }
+  private multilineTitle(): boolean { return this.variant === 'standard'; }
+  private resolvedSlotWidth(): number {
+    return this.trailing !== undefined ? Math.max(44, this.trailingWidthVp, this.measuredTrailingWidthVp) : this.trailingWidthVp;
+  }
   private adaptsTitleSize(): boolean { return this.multilineTitle() && this.fontScale() > 1; }
   private standardTitleHeightLimit(): number { return APP_HEADER_BAR_HEIGHT * 2; }
   private verticalInset(): number { return this.variant === 'download' ? DOWNLOAD_HEADER_PADDING_Y : 0; }
@@ -353,7 +376,10 @@ export struct PageBackBar {
     if (this.readerWindowMetricsRevision < 0) {
       return 20;
     }
-    return Math.max(20, readerInteractiveSafeLeft(readerWindowMetrics()));
+    const metrics = readerWindowMetrics();
+    const safeLeft = this.paneOriginX >= 0 ?
+      readerPageSafeLeft(metrics, this.paneOriginX, true) : readerInteractiveSafeLeft(metrics);
+    return Math.max(20, safeLeft);
   }
 
   private rightInset(): number {
@@ -362,6 +388,9 @@ export struct PageBackBar {
     if (this.readerWindowMetricsRevision < 0) {
       return 20;
     }
-    return Math.max(20, readerInteractiveSafeRight(readerWindowMetrics()));
+    const metrics = readerWindowMetrics();
+    const safeRight = this.paneOriginX >= 0 ?
+      readerPageSafeRight(metrics, this.paneOriginX, this.paneWidthVp, true) : readerInteractiveSafeRight(metrics);
+    return Math.max(20, safeRight);
   }
 }

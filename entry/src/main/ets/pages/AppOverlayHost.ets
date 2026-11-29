@@ -42,7 +42,8 @@ export function AppWindowOverlays($$: AppWindowOverlayInput) {
       onBackBridge: $$.onWebBack,
       onInputCaptureChange: $$.onWebInputCaptured,
     });
-  }.width('100%').height('100%').padding({ top: $$.topInset })
+  }.width('100%').height('100%')
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
     .hitTestBehavior(HitTestMode.Transparent);
 }
 
@@ -131,6 +132,7 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
       }
     }.width('100%').height('100%')
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+      .zIndex(2)
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderJourneyRecoveryNotices({
@@ -152,9 +154,13 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
           requiresFirstContent: $$.feedback.firstContentRequired(),
           mainInputEnabled: $$.feedback.pageInputEnabled });
       }
+    }
+    .width('100%').height('100%').padding({ top: $$.topInset })
+    .zIndex(1).hitTestBehavior(HitTestMode.Transparent);
+    Stack({ alignContent: Alignment.TopStart }) {
       ReaderTransientToast()
     }
     .width('100%').height('100%').padding({ top: $$.topInset })
-    .zIndex(2).hitTestBehavior(HitTestMode.Transparent);
+    .zIndex(10).hitTestBehavior(HitTestMode.None);
   }.width('100%').height('100%').zIndex(2).hitTestBehavior(HitTestMode.Transparent);
 }

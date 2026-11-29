@@ -29,8 +29,6 @@ export class ReaderHeaderFrameModifier implements AttributeModifier<CommonAttrib
         color: this.style.blurColor,
         policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
       } : undefined)
-      .border(this.style.bottomDividerColor.length > 0 ?
-        { width: { bottom: 1 }, color: this.style.bottomDividerColor } : { width: 0, color: Color.Transparent })
       .zIndex(10);
   }
 }

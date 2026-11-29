@@ -8,6 +8,7 @@ import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
   from '../../app/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
+import { ReaderPressFeedback } from '../../ui/foundation/ReaderPressFeedback';
 import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
 import { readerMainTabItemHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { resolveReaderRaisedShape } from '../../ui/layout/ReaderRaisedShape';
@@ -61,7 +62,7 @@ export struct MainTabBar {
   @Builder
   private verticalRail() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (!this.material().native) {
+      if (!this.material().native && !this.material().frosted) {
         ReaderRaisedSurface({ surfaceWidth: this.railSurfaceWidth, surfaceHeight: this.railSurfaceHeight,
           cornerRadius: TOK_RADIUS_PILL, scheme: this.appThemeScheme });
       }
@@ -131,6 +132,9 @@ export struct MainTabBar {
     .backgroundColor(this.current === tab.key ? readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme) : Color.Transparent)
     .borderRadius(this.current === tab.key ? Math.min(66,
       readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2 : 0)
+    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
+      Math.min(66, readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2))
+    .id(`reader-main-tab-${tab.key}`)
     .accessibilityText(`${tab.label}${this.current === tab.key ? '，已选中' : ''}`)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilitySelected(this.current === tab.key)

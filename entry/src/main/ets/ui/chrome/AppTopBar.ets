@@ -11,7 +11,7 @@ import {
   readerInteractiveSafeLeft,
   readerInteractiveSafeRight,
 } from '../foundation/ReaderWindowMetrics';
-import { TYPE_APP_HOME_TITLE } from '../foundation/ReaderTypography';
+import { TYPE_APP_HOME_TITLE, TYPE_PAGE_TITLE } from '../foundation/ReaderTypography';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies.ts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
@@ -78,8 +78,8 @@ export struct AppTopBar {
         ? { role: 'header-content', id: 'top-bar-title' } as LayoutInvariantTag : undefined)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
           .fontWeight(FontWeight.Bold)
-          .fontSize(16)
-          .lineHeight('28fp')
+          .fontSize(TYPE_PAGE_TITLE.fontSizeFp)
+          .lineHeight(`${TYPE_PAGE_TITLE.lineHeightFp}fp`)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
 
         if (this.trailing !== undefined) {

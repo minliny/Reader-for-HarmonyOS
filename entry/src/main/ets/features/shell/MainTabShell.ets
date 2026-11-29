@@ -8,6 +8,7 @@ import { ReaderPageScaffold } from '../../ui/layout/ReaderPageScaffold';
 import { ReaderPageGeometry, readerChromePageGeometry } from '../../ui/layout/ReaderPageGeometry';
 import { readerFloatingTabOccupiedHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
+import { readerStableContentSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerPresentedHeaderBottom, type ReaderStandardPageVariant } from '../../ui/layout/ReaderPageShell';
 import { ReaderFrameStyle, readerFrameStyle } from '../../ui/layout/ReaderFrameStyle';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
@@ -113,13 +114,20 @@ export struct MainTabShell {
       headerTransparent: transparent, footerBackground: pageBackground });
   }
 
+  private publishViewport(width: number, height: number): void {
+    if (!this.mounted) return;
+    const adjustedHeight = this.frameStyle().safeArea === 'systemVertical' ?
+      Math.max(0, height - readerStableContentSafeTop(readerWindowMetrics())) : height;
+    publishReaderMainViewport(width, adjustedHeight);
+  }
+
   build() {
     if (this.standardScroll) {
       ReaderStandardPage({
         variant: this.standardPageVariant, scroller: this.scroller, floatingHeader: this.floatingHeader,
         initialScrollY: this.standardInitialScrollY,
         onViewportChange: (width: number, height: number): void => {
-          if (this.mounted) publishReaderMainViewport(width, height);
+          this.publishViewport(width, height);
         },
         contentLeadingRail: this.navigationMode() === 'rail' ? readerMainRailLeading() : 0,
         contentEndInset: this.navigationMode() === 'rail' ? readerMainRailBottomInset() : -1,
@@ -145,7 +153,7 @@ export struct MainTabShell {
         this.onHeaderHeightChange(readerPresentedHeaderBottom(this.headerTop, height), presentedKey),
       onFooterHeightChange: this.footerHeightChangeHandler(this.navigationGeneration, this.footerMeasurementKey),
     }).onAreaChange((_old: Area, area: Area): void => {
-      if (this.mounted) publishReaderMainViewport(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`));
+      this.publishViewport(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`));
     });
     }
   }

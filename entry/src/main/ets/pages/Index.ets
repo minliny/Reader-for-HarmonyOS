@@ -62,11 +62,12 @@ import {
 } from '../app/navigation/ReaderRouteMotionModel';
 import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
+import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
 import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation';
 import { readerMainNavigationMode } from '../features/shell/MainNavigationSpec';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';
+import { type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry
@@ -455,8 +456,32 @@ struct Index {
     return this.routeViewport().width;
   }
 
+  private chromePolicy(route: ReaderRoute = this.route): ReaderRouteChromeDecision {
+    return resolveReaderRouteChromePolicy({
+      route,
+      navigationAppearance: this.navigationPreferences,
+      statusBarTopInset: this.appContentTopInset(),
+      expandedLayout: this.expandedLayout(),
+      embeddedWide: false,
+      bookPresent: this.readingEntry.book !== undefined,
+      mangaOwnsEdges: this.mangaSourceSwitch.selectionVisible ||
+        ((this.readingEntry.sessionActive || this.presentedReaderDetail() !== undefined) &&
+          this.readingEntry.contentKind === 'manga' && this.readerOwnsWindowEdgesForRoute(route)),
+      readerSessionActive: this.readingEntry.sessionActive,
+      directoryReturnTarget: this.directoryReturnTarget,
+    });
+  }
+
+  private readerOwnsWindowEdgesForRoute(route: ReaderRoute): boolean {
+    if (this.mangaSourceSwitch.selectionVisible) return true;
+    if (this.readingEntry.book !== undefined && (route === 'detail' ||
+      (route === 'directory' && this.directoryReturnTarget === 'detail'))) return true;
+    return this.readingEntry.sessionActive && (route === 'reading' ||
+      (route === 'directory' && this.directoryReturnTarget === 'readerControl'));
+  }
+
   private overlaySafeTop(): number {
-    return this.readerOwnsWindowEdges() ? 0 : this.appContentTopInset();
+    return this.chromePolicy().overlaySafeTop;
   }
 
   private appRouteLane(): ReaderRoute {
@@ -466,14 +491,7 @@ struct Index {
   }
 
   private appRouteSafeTop(route: ReaderRoute): number {
-    if (route === 'detail' || route === 'directory') return 0;
-    if (isReaderNativeChromeStyle(this.navigationPreferences) && (
-      route === 'bookshelf' || route === 'downloads' || (route === 'settings' && !this.expandedLayout()) ||
-      route === 'bookshelfSettings' || route === 'bookshelfManagement' ||
-      route === 'sync' || route === 'rulesManagement' || route === 'sourceTools')) {
-      return 0;
-    }
-    return this.appContentTopInset();
+    return this.chromePolicy(route).indexTopSafeInset;
   }
 
   @Builder
@@ -734,9 +752,7 @@ struct Index {
   }
 
   private messageSafeTop(): number {
-    this.readerWindowMetricsRevision;
-    // Ordinary App pages already inherit Index's safe-top padding.
-    return this.readerOwnsWindowEdges() ? readerStableContentSafeTop(ReaderWindowCoordinator.metrics()) : 0;
+    return this.chromePolicy().messageSafeTop;
   }
 
 }

@@ -1,7 +1,8 @@
 import lazy { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import type { HdsTabsFloatingStyle } from '@kit.UIDesignKit';
 import { MAIN_TABS, readerNativeMainTabIconResource, type MainTabDef } from './ReaderMainTabs';
-import type { ReaderNavigationAppearance, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../HarmonyCapabilityPolicy';
+import { isReaderRealtimeBlurEnabled, type ReaderNavigationAppearance, type ReaderNavigationPreferences,
+  type ReaderSurfaceMaterialDecision } from '../HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
@@ -39,16 +40,15 @@ export struct ReaderSystemNavigationBar {
       Stack() {}.width(0).height(0).accessibilityLevel('no');
     }.tabBar(BottomTabBarStyle.of($r(`app.media.${readerNativeMainTabIconResource(tab.key, tab.key === this.current, this.scheme)}`),
       tab.label)
-      .labelStyle({ selectedColor: this.scheme === 'night' ? '#86CEA8' : '#1E5C45',
-        unselectedColor: this.scheme === 'night' ? '#9DA6A1' : '#5A605C' }).id(`reader-main-tab-${tab.key}`));
+      .labelStyle({ selectedColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+        unselectedColor: readerAppColor('TOK_MUTED', this.scheme) }).id(`reader-main-tab-${tab.key}`));
   }
 
   @Builder
   private tabItems() {
-    if (MAIN_TABS.length > 0) this.tabSlot(MAIN_TABS[0]);
-    if (MAIN_TABS.length > 1) this.tabSlot(MAIN_TABS[1]);
-    if (MAIN_TABS.length > 2) this.tabSlot(MAIN_TABS[2]);
-    if (MAIN_TABS.length > 3) this.tabSlot(MAIN_TABS[3]);
+    ForEach(MAIN_TABS, (tab: MainTabDef): void => {
+      this.tabSlot(tab);
+    }, (tab: MainTabDef): string => tab.key);
   }
 
   @Builder
@@ -77,7 +77,8 @@ export struct ReaderSystemNavigationBar {
         .vertical(true).barPosition(BarPosition.Start).barOverlap(false).barMode(BarMode.Fixed)
         .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
         .barBackgroundColor(Color.Transparent)
-        .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE : BlurStyle.COMPONENT_THIN)
+        .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE :
+          (isReaderRealtimeBlurEnabled(this.navigationAppearance) ? BlurStyle.COMPONENT_THIN : BlurStyle.NONE))
         .backgroundEffect(undefined).backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).shadow(undefined)
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))

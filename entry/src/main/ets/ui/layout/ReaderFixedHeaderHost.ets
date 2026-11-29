@@ -1,3 +1,4 @@
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { readerPageAreaLength } from './ReaderPageShell';
 import { ReaderHeaderFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { ReaderHeaderFrameStyle } from './ReaderFrameStyle';
@@ -7,6 +8,7 @@ import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
  * slots measure together so expansion updates their scroll clearance. */
 @Component
 export struct ReaderFixedHeaderHost {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop style: ReaderHeaderFrameStyle;
   @Prop layoutDebugHeaderKey: string = '';
   @Prop @Watch('requestMeasurement') measurementKey: number = 0;
@@ -16,13 +18,24 @@ export struct ReaderFixedHeaderHost {
   @Builder private emptySlot() {}
 
   build() {
-    Column() { this.content(); }
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() { this.content(); }.width('100%');
+      Row() {}
+        .width('100%')
+        .height('1px')
+        .backgroundColor(this.style.bottomDividerColor.length > 0 ? this.style.bottomDividerColor : Color.Transparent)
+        .opacity(this.style.bottomDividerColor.length > 0 ? 1 : 0)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no');
+    }
       .width('100%')
       .padding({ top: this.style.topSafeInset })
       .expandSafeArea(this.style.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
         this.style.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
       .attributeModifier(new ReaderHeaderFrameModifier(this.style))
-      .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent))
+      .animation(this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.scrim', false))
+      .hitTestBehavior(HitTestMode.Default)
+      .responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent || this.style.topSafeInset > 0))
       .id(this.nativeMeasurement.id)
       .customProperty('readerLayoutDebugOpaqueHeader', this.layoutDebugHeaderKey)
       .onAppear((): void => this.nativeMeasurement.mount(this.getUIContext(), this.measurementKey,

@@ -2,6 +2,7 @@ import { ReaderStartupContentOwner, ReaderStartupContentState } from '../app/Rea
 import { ReaderPageState } from '../ui/feedback/ReaderPageState';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
+import { readerInteractiveSafeInsets } from '../ui/foundation/ReaderWindowMetrics';
 
 /** Minimal host when Index itself cannot be mounted. It uses the existing
  * error typography/action family and never reads or resets user data. */
@@ -47,7 +48,7 @@ struct ReaderStartupRecovery {
             onSecondaryAction: this.recoveryAction(publication, true) });
         }, (publication: number): string => publication.toString());
       }.width('100%').constraintSize({ minHeight: this.availableHeight() })
-        .justifyContent(FlexAlign.Center).padding(24);
+        .justifyContent(FlexAlign.Center).padding(this.recoveryPadding());
     }.width('100%').height('100%').scrollBar(BarState.Off).enabled(this.appForeground)
       .backgroundColor(readerAppColor('app.window.background', this.scheme));
   }
@@ -59,6 +60,17 @@ struct ReaderStartupRecovery {
         owner !== ReaderStartupContentOwner.current()) return;
       if (exit) void owner.exit();
       else owner.retry();
+    };
+  }
+
+  private recoveryPadding(): Padding {
+    this.windowMetricsRevision;
+    const insets = readerInteractiveSafeInsets(ReaderWindowCoordinator.metrics());
+    return {
+      left: 24 + insets.left,
+      right: 24 + insets.right,
+      top: 24 + insets.top,
+      bottom: 24 + insets.bottom,
     };
   }
 

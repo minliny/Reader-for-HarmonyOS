@@ -274,7 +274,7 @@ export struct SettingsPage {
     ReaderRouteStackSurface({
       route: this.settingsSubroute(), initialRoot: this.embeddedWide ? undefined : 'settings-home', routeMotion: 'push',
       surfaceId: this.settingsStackSurfaceId(),
-      extendsToWindowEdges: true,
+      extendsToWindowEdges: !this.embeddedWide,
       viewportWidth: this.paneWidth, reduceMotion: this.appReduceMotion,
       backGestureEnabled: this.settingsInputIsCurrent() && !this.anyBackupBusy() && this.resetDialogTicket === 0 && this.openSelect === '',
       content: (route: ReaderRouteSurfaceKey): void => { this.settingsPageContent(route); },
