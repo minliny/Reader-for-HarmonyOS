@@ -35,6 +35,7 @@ export struct ReaderDirectoryChapterRow {
   }
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
   @Prop rowHeight: number = 44;
+  @Prop compactSheet: boolean = false;
   @Prop currentChapterIndex: number = -1;
   @Prop variant: 'control' | 'standalone' | 'detail-preview' = 'control';
   @Prop previewNested: boolean = false;
@@ -156,23 +157,30 @@ export struct ReaderDirectoryChapterRow {
       Row() {
       Row() {
         if (this.entry.index === this.currentChapterIndex) {
-          Row().width(3.5).height(this.rowHeight).borderRadius(1.75).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
+          Row()
+            .width(this.compactSheet ? 3 : 3.5)
+            .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : this.rowHeight)
+            .borderRadius(this.compactSheet ? 1.5 : 1.75)
+            .margin({ left: this.compactSheet ? 4 : 0 })
+            .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
         }
         if (this.variant === 'standalone') {
           Stack({ alignContent: Alignment.Center }) { this.chapterTitle(); }.layoutWeight(1).height(this.rowHeight);
         } else {
           this.chapterTitle();
         }
-      }.width('100%').height(this.rowHeight).borderRadius(6)
+      }.width('100%').height(this.rowHeight).borderRadius(this.compactSheet ? 7 : 6)
+        .alignItems(VerticalAlign.Center)
         .backgroundColor(readerPressSurface(Color.Transparent, this.appThemeScheme, this.pressedKey === 'row', this.reduceMotion))
         .scale(readerPressScale(this.pressedKey === 'row', this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === 'row', this.reduceMotion));
-      }.layoutWeight(1).constraintSize({ minHeight: Math.max(44, this.rowHeight) }).height(this.rowHeight)
+      }.layoutWeight(1).constraintSize({ minHeight: this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight) }).height(this.rowHeight)
         .accessibilityText(readerDirectoryAccessibilityText(this.entry))
         .id(this.selectionFocusId)
         .enabled(this.entry.navigable !== false)
-        .responseRegion({ x: 0, y: -(Math.max(44, this.rowHeight) - this.rowHeight) / 2,
-          width: '100%', height: Math.max(44, this.rowHeight) })
+        .responseRegion(this.compactSheet ? readerActionTouchRegion('100%', '100%') :
+          { x: 0, y: -(Math.max(44, this.rowHeight) - this.rowHeight) / 2,
+            width: '100%', height: Math.max(44, this.rowHeight) })
         .onTouch((event: TouchEvent): void => this.observeChapterPress(event, this.entry.navigable !== false))
         .onClick((): void => {
           if (this.entry.navigable !== false && this.canActOnEntry?.(this.entry) !== false) this.onSelectChapter(this.entry.index);
@@ -180,9 +188,10 @@ export struct ReaderDirectoryChapterRow {
       if (this.entry.navigable !== false && this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown') {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Image(this.entry.downloadState === 'completed' ? (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download'))).width(15).height(15).accessibilityLevel('no');
-        }.width(44).height(Math.max(44, this.rowHeight))
-          .responseRegion(readerActionTouchRegion(44, Math.max(44, this.rowHeight)))
+            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
+            .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
+        }.width(this.compactSheet ? 34 : 44).height(this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight))
+          .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight)))
           .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6, 6,
             this.downloadActionEnabled(), this.pressedKey === 'download', false)).accessibilityText(this.downloadActionLabel())
           .enabled(this.downloadActionEnabled())
@@ -196,9 +205,10 @@ export struct ReaderDirectoryChapterRow {
       if (this.entry.navigable !== false && this.entry.bookmarks !== undefined) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Image(this.entry.bookmarks.length > 0 ? (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_active_theme_night') : $r('app.media.reader_directory_marker_bookmark_active')) :
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark'))).width(15).height(15).accessibilityLevel('no');
-        }.width(44).height(Math.max(44, this.rowHeight))
-          .responseRegion(readerActionTouchRegion(44, Math.max(44, this.rowHeight)))
+            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark')))
+            .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
+        }.width(this.compactSheet ? 34 : 44).height(this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight))
+          .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight)))
           .padding(0)
           .attributeModifier(new ReaderPressFeedback(this.variant === 'standalone' && (this.entry.bookmarks?.length ?? 0) > 0 ?
             readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : Color.Transparent, this.appThemeScheme, 6, 6,
@@ -210,7 +220,9 @@ export struct ReaderDirectoryChapterRow {
           })
           .onClick((): void => this.marker());
       }
-    }.width('100%').height(this.rowHeight).borderRadius(6)
+    }.width('100%').height(this.rowHeight).borderRadius(this.compactSheet ? 7 : 6)
+      .border(this.compactSheet && this.entry.index !== this.currentChapterIndex ?
+        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } : { width: 0 })
       .backgroundColor(this.entry.index === this.currentChapterIndex ?
         (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
           readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent);

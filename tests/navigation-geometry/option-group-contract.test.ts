@@ -94,8 +94,8 @@ test('option and button text uses fp lineHeight units and avoids hard maxFontSiz
   assert.equal(buttonSrc.includes('.lineHeight(`${text.lineHeightFp}fp`)'), true);
 
   const directorySrc = readEts('entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets');
-  assert.equal(directorySrc.includes('.lineHeight(TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp as number)'), false);
-  assert.equal(directorySrc.includes('.lineHeight(`${TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp}fp`)'), true);
+  assert.equal(directorySrc.includes('.lineHeight(TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number)'), false);
+  assert.equal(directorySrc.includes('.lineHeight(`${TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp}fp`)'), true);
 
   const searchFilterSrc = readEts('entry/src/main/ets/features/search/ui/ReaderSearchFilterPanel.ets');
   assert.equal(searchFilterSrc.includes('TYPE_APP_FILTER_OPTION.lineHeightFp as number'), false);

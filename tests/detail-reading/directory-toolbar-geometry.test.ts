@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
-  readerDirectoryToolbarBudget } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
+import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIZE,
+  DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
+  readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
 import { resolveReaderControlDirectoryGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 
@@ -15,19 +16,38 @@ test('catalog and reader directory spend 36vp per icon with adjacent 44vp respon
   assert.equal(readerDirectoryToolbarBudget(320, false, 36, 78).actionsWidth, 0);
 });
 
-test('320vp at 2× stacks reader tools while preserving a full IME line and Quick–Full interpolation', () => {
-  const fieldHeight = readerCompactSearchHeight(36, 18, 2);
-  const toolbar = readerDirectoryToolbarBudget(318, true, fieldHeight, 156);
-  const height = toolbar.height + 2;
-  assert.equal(fieldHeight, 38);
-  assert.equal(toolbar.fieldMinimumWidth, 220);
+test('compact directory sheet uses 30vp input and 28vp outlined tools with 38vp tab/row/footer rhythm', () => {
+  assert.equal(DIRECTORY_SHEET_FIELD_HEIGHT, 30);
+  assert.equal(DIRECTORY_SHEET_TOOL_SIZE, 28);
+  assert.equal(DIRECTORY_SHEET_TOOL_GAP, 4);
+  assert.deepEqual(readerDirectorySheetToolbarBudget(336, true, 30, 69),
+    { stacked: false, height: 36, fieldMinimumWidth: 128, actionsWidth: 92 });
+  assert.equal(readerDirectorySheetToolbarBudget(336, false, 30, 69).actionsWidth, 0);
+
+  const fullCompact = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 38, 38, undefined, 37);
+  assert.equal(fullCompact.tabTop, 8);
+  assert.equal(fullCompact.tabBottom, 46);
+  assert.equal(fullCompact.toolbarTop, 52);
+  assert.equal(fullCompact.toolbarHeight, 37);
+  assert.equal(fullCompact.nominalListTop, 91);
+  assert.equal(fullCompact.footerViewportHeight, 38);
+  assert.equal(fullCompact.footerReservation, 39);
+  assert.equal(fullCompact.toolbarComplete, true);
+});
+
+test('318vp at 2× stacks compact directory sheet tools while preserving a full IME line and Quick–Full interpolation', () => {
+  const fieldHeight = readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT, 16, 2);
+  const toolbar = readerDirectorySheetToolbarBudget(318, true, fieldHeight, 138);
+  const height = toolbar.height + 1;
+  assert.equal(fieldHeight, 34);
+  assert.equal(toolbar.fieldMinimumWidth, 197);
   assert.equal(toolbar.stacked, true);
-  assert.equal(height, 92);
+  assert.equal(height, 77);
   const quick = resolveReaderControlDirectoryGeometry(0, 'directory', 300, 31, 32, undefined, height);
-  const middle = resolveReaderControlDirectoryGeometry(.5, 'directory', 300, 33.5, 36, undefined, height);
-  const full = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 36, 40, undefined, height);
+  const middle = resolveReaderControlDirectoryGeometry(.5, 'directory', 300, 34.5, 35, undefined, height);
+  const full = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 38, 38, undefined, height);
   assert.equal(quick.nominalListTop, 48);
   assert.equal(middle.nominalListTop, (quick.nominalListTop + full.nominalListTop) / 2);
-  assert.equal(full.nominalListTop - (full.toolbarTop + full.toolbarHeight), 4);
+  assert.equal(full.nominalListTop - (full.toolbarTop + full.toolbarHeight), 2);
   assert.equal(full.toolbarComplete, true);
 });

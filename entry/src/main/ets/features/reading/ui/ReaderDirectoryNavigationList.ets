@@ -290,6 +290,7 @@ struct ReaderDirectoryTreeTitle {
   @Prop leftPadding: number = 9;
   @Prop titleMaxLines: number = 1;
   @Prop scheme: string = 'day';
+  @Prop active: boolean = false;
   @Prop dimmed: boolean = false;
   @Prop @Watch('clearPress') inputEnabled: boolean = true;
   @Prop @Watch('clearPress') viewId: string = '';
@@ -308,9 +309,10 @@ struct ReaderDirectoryTreeTitle {
   build() {
     Text(this.title).id(this.focusId).height(this.rowHeight).layoutWeight(1)
       .padding({ left: this.leftPadding, right: 9 })
-      .fontFamily(TYPE_READER_DIRECTORY_TITLE.fontFamily).fontSize(TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
-      .fontWeight(TYPE_READER_DIRECTORY_TITLE.fontWeight)
-      .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : 'TOK_READ_INK', this.scheme))
+      .fontFamily(this.active ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_TITLE.fontFamily)
+      .fontSize(TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+      .fontWeight(this.active ? FontWeight.Bold : TYPE_READER_DIRECTORY_TITLE.fontWeight)
+      .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
       .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis })
       .backgroundColor(readerPressSurface(Color.Transparent, this.scheme, this.pressed, this.reduceMotion))
       .scale(readerPressScale(this.pressed, this.reduceMotion)).opacity(readerPressOpacity(this.pressed, this.reduceMotion))
@@ -333,6 +335,7 @@ export struct ReaderDirectoryNavigationList {
   @Prop bookId: string = '';
   @Prop sourceId: string = 'local';
   @Prop @Watch('onControlRowHeightChanged') rowHeight: number = 44;
+  @Prop compactSheet: boolean = false;
   @Prop titleMaxLines: number = 1;
   @Prop mangaDisplay: boolean = false;
   @Prop @Watch('onMangaQuickChanged') mangaQuickDisplay: boolean = false;
@@ -1682,14 +1685,19 @@ export struct ReaderDirectoryNavigationList {
   private textChapterRow(node: ReaderDirectoryNavigationNode, active: boolean, viewId: string) {
     Row() {
       if (active) {
-        Row().width(3).height(this.rowHeight).borderRadius(1.5)
-          .backgroundColor(readerAppColor('TOK_ACCENT', this.appThemeScheme));
+        Row()
+          .width(3)
+          .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : this.rowHeight)
+          .borderRadius(1.5)
+          .margin({ left: this.compactSheet ? 4 : 0 })
+          .backgroundColor(readerAppColor(this.compactSheet ? 'TOK_READ_PRIMARY' : 'TOK_ACCENT', this.appThemeScheme));
       }
       ReaderDirectoryTreeTitle({
         title: node.title, label: this.textRowAccessibility(node),
         focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
         leftPadding: 9 + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
-        scheme: this.appThemeScheme, inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
+        scheme: this.appThemeScheme, active: this.compactSheet && active,
+        inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
         viewId: viewId,
         activate: (): void => {
           if (this.view.viewId !== viewId) return;
@@ -1704,9 +1712,9 @@ export struct ReaderDirectoryNavigationList {
           Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
             .width(16).height(16).rotate({ angle: node.expanded ? 90 : 0 })
             .fillColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).accessibilityLevel('no');
-        }.width(44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+        }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
           .accessibilityText(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`)
-          .responseRegion(readerActionTouchRegion(44, '100%'))
+          .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
           .attributeModifier(new ReaderActionAccessibility(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`,
             this.interactionEnabled, false, true,
             new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.interactionEnabled,
@@ -1723,7 +1731,10 @@ export struct ReaderDirectoryNavigationList {
       if (node.kind === 'target' && node.chapterIndex !== undefined) {
         this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
       }
-    }.width('100%').height(this.rowHeight).borderRadius(6)
+    }.width('100%').height(this.rowHeight).borderRadius(this.compactSheet ? 7 : 6)
+      .alignItems(VerticalAlign.Center)
+      .border(this.compactSheet && !active ?
+        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } : { width: 0 })
       .backgroundColor(active ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : Color.Transparent);
   }
 
@@ -1743,10 +1754,10 @@ export struct ReaderDirectoryNavigationList {
         Image(entry.downloadState === 'completed' ?
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
-          .width(15).height(15).accessibilityLevel('no');
-      }.width(44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+          .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
+      }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .accessibilityText(this.downloadLabel(entry)).enabled(this.canDownloadTarget(node, entry))
-        .responseRegion(readerActionTouchRegion(44, '100%'))
+        .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
         .attributeModifier(new ReaderActionAccessibility(this.downloadLabel(entry), this.canDownloadTarget(node, entry), false, true,
           new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.canDownloadTarget(node, entry),
             this.chapterPressKey === `text-dl:${node.nodeId}`, false), 'nativeButton'))
@@ -1764,10 +1775,10 @@ export struct ReaderDirectoryNavigationList {
         Image((entry.bookmarks?.length ?? 0) > 0 ?
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_active_theme_night') : $r('app.media.reader_directory_marker_bookmark_active')) :
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark')))
-          .width(15).height(15).accessibilityLevel('no');
-      }.width(44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+          .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
+      }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .accessibilityText(this.bookmarkLabel(entry)).enabled(this.bookmarkActionEnabled(entry))
-        .responseRegion(readerActionTouchRegion(44, '100%'))
+        .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
         .attributeModifier(new ReaderActionAccessibility(this.bookmarkLabel(entry), this.bookmarkActionEnabled(entry), false, true,
           new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.bookmarkActionEnabled(entry),
             this.chapterPressKey === `text-bm:${node.nodeId}`, false), 'nativeButton'))

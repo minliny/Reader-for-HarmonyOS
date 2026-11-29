@@ -1,4 +1,4 @@
-import { DIRECTORY_TOOL_TARGET } from '../presentation/ReaderFullDirectoryBudget';
+import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOLBAR_CHROME_Y } from '../presentation/ReaderFullDirectoryBudget';
 
 /** One control-directory allocation. The shell still owns motion and height;
  * these local viewports reveal the existing unscaled toolbar/footer actors. */
@@ -38,25 +38,26 @@ export function resolveReaderControlDirectoryGeometry(progress: number, tab: str
   fallbackToolbarHeight?: number): ReaderControlDirectoryGeometry {
   const p = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
   const height = Number.isFinite(availableHeight) ? Math.max(0, availableHeight) : 0;
-  const actualTabHeight = Number.isFinite(tabHeight) ? Math.max(0, tabHeight) : 31 + 5 * p;
-  const tabGrowth = actualTabHeight - (31 + 5 * p);
-  const row = Number.isFinite(rowHeight) ? Math.max(0, rowHeight) : 32 + 8 * p;
+  const actualTabHeight = Number.isFinite(tabHeight) ? Math.max(0, tabHeight) : 31 + 7 * p;
+  const tabGrowth = actualTabHeight - (31 + 7 * p);
+  const row = Number.isFinite(rowHeight) ? Math.max(0, rowHeight) : 32 + 6 * p;
   const bookmarks = tab === 'bookmarks';
   const tabQuickTop = bookmarks ? 12 : 13;
-  const tabTop = tabQuickTop + (6 - tabQuickTop) * p;
+  const tabTop = tabQuickTop + (8 - tabQuickTop) * p;
   const tabBottom = tabTop + actualTabHeight;
-  const toolbarTop = 61 - 18 * p + tabGrowth;
-  const toolbarHeight = measured === undefined ? Math.max(DIRECTORY_TOOL_TARGET + 2,
-    Number.isFinite(fallbackToolbarHeight) ? fallbackToolbarHeight as number : 0) : Math.max(0, measured.toolbarHeight);
+  const toolbarTop = 61 - 9 * p + tabGrowth;
+  const toolbarHeight = measured === undefined ?
+    Math.max(DIRECTORY_SHEET_FIELD_HEIGHT + DIRECTORY_SHEET_TOOLBAR_CHROME_Y + 1,
+      Number.isFinite(fallbackToolbarHeight) ? fallbackToolbarHeight as number : 0) : Math.max(0, measured.toolbarHeight);
   const toolbarViewportHeight = Math.min(toolbarHeight * p, Math.max(0, height - toolbarTop));
   const quickListTop = bookmarks ? 47 : 48;
-  const fullListTop = 47 + toolbarHeight;
+  const fullListTop = 54 + toolbarHeight;
   const nominalListTop = measured === undefined ? quickListTop + (fullListTop - quickListTop) * p + tabGrowth :
     Math.max(tabBottom, measured.listTop);
   const listTop = Math.min(height, nominalListTop);
   // The current-chapter summary is informational. Give it only space left
   // after one whole row; shortage is explicit even when no summary remains.
-  const footerHeight = measured === undefined ? 48 : Math.max(0, measured.footerHeight);
+  const footerHeight = measured === undefined ? 38 : Math.max(0, measured.footerHeight);
   const footerReservation = bookmarks ? Math.min(1, Math.max(0, height - listTop)) :
     Math.min(1 + footerHeight * p, Math.max(0, height - listTop - row));
   const footerViewportHeight = bookmarks ? 0 : Math.max(0, footerReservation - 1);

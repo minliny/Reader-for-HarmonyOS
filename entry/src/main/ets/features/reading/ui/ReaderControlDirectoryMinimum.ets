@@ -4,15 +4,16 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { ReaderInheritedTextStyle, TYPE_READER_DIRECTORY_TAB_COMPACT, TYPE_READER_DIRECTORY_TITLE,
-  TYPE_SEARCH_DIRECTORY_INPUT, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_POSITION,
-  TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_BOOKMARK_META } from '../../../ui/foundation/ReaderTypography';
+import { ReaderInheritedTextStyle, TYPE_READER_DIRECTORY_SHEET_TAB, TYPE_READER_DIRECTORY_TITLE,
+  TYPE_SEARCH_DIRECTORY_SHEET_INPUT, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_FOOTER_META,
+  TYPE_READER_BOOKMARK_SHEET_CHAPTER, TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_BOOKMARK_SHEET_META } from '../../../ui/foundation/ReaderTypography';
 import { MESSAGE_BODY, MESSAGE_TITLE, MESSAGE_ACTION, MESSAGE_INLINE_STATE_SPACING } from '../../../ui/foundation/ReaderMessageStyle';
 import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderControlCandidateWidths, ReaderControlFormMinimum } from './ReaderLayoutGeometry';
 import type { ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
-import { DIRECTORY_TOOL_SIDE_INSET, DIRECTORY_TOOL_SIZE, readerDirectoryFieldChromeWidth, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
+import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_SIDE_INSET,
+  readerDirectorySheetFieldChromeWidth, readerDirectorySheetToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 
 export interface ReaderDirectoryMinimumFactsInput {
   snapshot: ReaderControlDirectorySnapshot;
@@ -86,25 +87,25 @@ export interface ReaderDirectoryMinimumProfile {
 function form(context: UIContext, width: number, full: boolean,
   facts: ReaderDirectoryMinimumFacts): ReaderDirectoryFormProfile | undefined {
   if (!Number.isFinite(width) || width <= 0) return undefined;
-  const tab = measureReaderControlText(context, '章节', TYPE_READER_DIRECTORY_TAB_COMPACT,
-    Math.max(1, (width - (full ? 18 : 32)) / 2 - 20));
-  const bookmarkTab = measureReaderControlText(context, '书签', TYPE_READER_DIRECTORY_TAB_COMPACT,
-    Math.max(1, (width - (full ? 18 : 32)) / 2 - 20));
+  const tab = measureReaderControlText(context, '章节', TYPE_READER_DIRECTORY_SHEET_TAB,
+    Math.max(1, (width - (full ? 24 : 30)) / 2 - 20));
+  const bookmarkTab = measureReaderControlText(context, '书签', TYPE_READER_DIRECTORY_SHEET_TAB,
+    Math.max(1, (width - (full ? 24 : 30)) / 2 - 20));
   const title = measureReaderControlText(context, facts.title, TYPE_READER_DIRECTORY_TITLE,
-    Math.max(1, width - (full ? 22 : 34) - 86));
-  const fieldWidth = width - 2 - DIRECTORY_TOOL_SIDE_INSET * 2 - readerDirectoryFieldChromeWidth(true);
+    Math.max(1, width - (full ? 22 : 34) - 68));
+  const fieldWidth = width - 2 - DIRECTORY_SHEET_TOOL_SIDE_INSET * 2 - readerDirectorySheetFieldChromeWidth();
   const field = measureReaderControlText(context, facts.tab === 'bookmarks' ? '搜索书签内容' : '搜索章节名称',
-    TYPE_SEARCH_DIRECTORY_INPUT, Math.max(1, fieldWidth));
-  const fieldGlyph = measureReaderControlText(context, '字', TYPE_SEARCH_DIRECTORY_INPUT, Math.max(1, fieldWidth));
-  const bookmarkTitle = measureReaderControlText(context, facts.title, TYPE_READER_BOOKMARK_CHAPTER, Math.max(1, width - 180));
-  const bookmarkLine = measureReaderControlText(context, facts.excerpt, TYPE_READER_BOOKMARK_EXCERPT, Math.max(1, width - 62));
-  const metaStyle = new ReaderInheritedTextStyle(TYPE_READER_BOOKMARK_META.fontFamily,
-    undefined, TYPE_READER_BOOKMARK_META.fontSizeFp, undefined, undefined, 'system', 'appBaseline');
+    TYPE_SEARCH_DIRECTORY_SHEET_INPUT, Math.max(1, fieldWidth));
+  const fieldGlyph = measureReaderControlText(context, '字', TYPE_SEARCH_DIRECTORY_SHEET_INPUT, Math.max(1, fieldWidth));
+  const bookmarkTitle = measureReaderControlText(context, facts.title, TYPE_READER_BOOKMARK_SHEET_CHAPTER, Math.max(1, width - 180));
+  const bookmarkLine = measureReaderControlText(context, facts.excerpt, TYPE_READER_BOOKMARK_SHEET_EXCERPT, Math.max(1, width - 62));
+  const metaStyle = new ReaderInheritedTextStyle(TYPE_READER_BOOKMARK_SHEET_META.fontFamily,
+    undefined, TYPE_READER_BOOKMARK_SHEET_META.fontSizeFp, undefined, undefined, 'system', 'appBaseline');
   const meta = measureReaderControlText(context, facts.currentPosition, metaStyle, Math.max(1, width - 40));
   const pending = measureReaderControlText(context, '待确认',
     new ReaderInheritedTextStyle(undefined, undefined, 8, undefined, undefined, 'system', 'appBaseline'), Math.max(1, width - 40));
-  const positionStyle = new ReaderInheritedTextStyle(TYPE_READER_DIRECTORY_POSITION.fontFamily,
-    undefined, TYPE_READER_DIRECTORY_POSITION.fontSizeFp, undefined, undefined, 'system', 'appBaseline');
+  const positionStyle = new ReaderInheritedTextStyle(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily,
+    undefined, TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp, undefined, undefined, 'system', 'appBaseline');
   const footerLabel = measureReaderControlText(context, '当前章节', positionStyle, Math.max(1, width - 32));
   const footerPosition = measureReaderControlText(context, facts.currentPosition, positionStyle, Math.max(1, width - 32));
   const footerTitle = measureReaderControlText(context, facts.currentTitle,
@@ -114,24 +115,25 @@ function form(context: UIContext, width: number, full: boolean,
     bookmarkLine === undefined || meta === undefined || pending === undefined || footerLabel === undefined || footerPosition === undefined || footerTitle === undefined)
     return undefined;
   const scale = readerReadableFontScale(readerWindowMetrics().systemFontScale);
-  const tabBase = full ? 36 : 31;
-  const tabHeight = Math.max(readerScaledControlHeight(tabBase, TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp as number, scale), tabBase, tab.heightVp, bookmarkTab.heightVp, 15);
-  const fieldHeight = readerCompactSearchHeight(DIRECTORY_TOOL_SIZE, TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number, scale);
+  const tabBase = full ? 38 : 31;
+  const tabHeight = Math.max(readerScaledControlHeight(tabBase, TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number, scale),
+    tabBase, tab.heightVp + 10, bookmarkTab.heightVp + 10, 15);
+  const fieldHeight = readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT, TYPE_SEARCH_DIRECTORY_SHEET_INPUT.lineHeightFp as number, scale);
   const inputHeight = fieldHeight - 2;
-  const inputMinimumWidth = Math.max(44, TYPE_SEARCH_DIRECTORY_INPUT.fontSizeFp * 6 * scale,
+  const inputMinimumWidth = Math.max(44, TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * scale,
     Math.min(field.singleLineWidthVp, fieldGlyph.singleLineWidthVp * 6));
-  const toolbarBudget = readerDirectoryToolbarBudget(width - 2, facts.tab === 'directory', fieldHeight,
+  const toolbarBudget = readerDirectorySheetToolbarBudget(width - 2, facts.tab === 'directory', fieldHeight,
     inputMinimumWidth);
-  const toolbarHeight = toolbarBudget.height + 2;
+  const toolbarHeight = toolbarBudget.height + 1;
   const bookmark: ReaderControlBookmarkNaturalSize = {
-    titleHeightVp: Math.max(14, bookmarkTitle.heightVp, meta.heightVp, pending.heightVp),
-    excerptHeightVp: (full ? 28 : 24) + Math.max(0, bookmarkLine.heightVp - 14) * 2,
+    titleHeightVp: Math.max(16, bookmarkTitle.heightVp, meta.heightVp, pending.heightVp),
+    excerptHeightVp: (full ? 30 : 24) + Math.max(0, bookmarkLine.heightVp - 15) * 2,
   };
-  const bookmarkHeight = Math.max(full ? 74 : 54, (full ? 9 : 7) + bookmark.titleHeightVp +
-    (full ? 9 : 2) + bookmark.excerptHeightVp + (full ? 14 : 7));
-  const rowHeight = facts.tab === 'bookmarks' ? bookmarkHeight : Math.max(readerScaledControlHeight(full ? 40 : 32, 20, scale), title.heightVp);
-  const listTop = (full ? 47 + toolbarHeight : facts.tab === 'bookmarks' ? 47 : 48) + tabHeight - tabBase;
-  const footerHeight = facts.tab === 'directory' ? Math.max(readerScaledControlHeight(48, 16, scale),
+  const bookmarkHeight = Math.max(full ? 68 : 54, (full ? 9 : 7) + bookmark.titleHeightVp +
+    (full ? 4 : 2) + bookmark.excerptHeightVp + (full ? 9 : 7));
+  const rowHeight = facts.tab === 'bookmarks' ? bookmarkHeight : Math.max(readerScaledControlHeight(full ? 38 : 32, 16, scale), title.heightVp + 12);
+  const listTop = (full ? 54 + toolbarHeight : facts.tab === 'bookmarks' ? 47 : 48) + tabHeight - tabBase;
+  const footerHeight = facts.tab === 'directory' ? Math.max(readerScaledControlHeight(38, 16, scale),
     2 + Math.max(footerLabel.heightVp, footerPosition.heightVp, footerTitle.heightVp)) : 0;
   let viewport = rowHeight;
   let statusHeight = 0;

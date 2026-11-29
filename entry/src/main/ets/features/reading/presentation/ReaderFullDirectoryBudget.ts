@@ -1,10 +1,23 @@
-import { SEARCH_CONTROL_COMPACT_CLEAR_SLOT, SEARCH_CONTROL_COMPACT_CLEAR_END_INSET, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';
+import {
+  SEARCH_CONTROL_COMPACT_CLEAR_END_INSET,
+  SEARCH_CONTROL_COMPACT_CLEAR_SLOT,
+  SEARCH_CONTROL_MIN_TARGET,
+  SEARCH_SHEET_CLEAR_SLOT,
+  SEARCH_SHEET_FIELD_HEIGHT,
+} from '../../../ui/foundation/ReaderSearchControlGeometry';
 
 export const DIRECTORY_TOOL_SIZE = 36;
 export const DIRECTORY_TOOL_TARGET = SEARCH_CONTROL_MIN_TARGET;
 export const DIRECTORY_TOOL_GAP = DIRECTORY_TOOL_TARGET - DIRECTORY_TOOL_SIZE;
 export const DIRECTORY_TOOL_OUTSET = DIRECTORY_TOOL_GAP / 2;
 export const DIRECTORY_TOOL_SIDE_INSET = 10;
+
+export const DIRECTORY_SHEET_FIELD_HEIGHT = SEARCH_SHEET_FIELD_HEIGHT;
+export const DIRECTORY_SHEET_TOOL_SIZE = 28;
+export const DIRECTORY_SHEET_TOOL_GAP = 4;
+export const DIRECTORY_SHEET_TOOL_SIDE_INSET = 12;
+export const DIRECTORY_SHEET_TOOLBAR_CHROME_Y = 6;
+export const DIRECTORY_SHEET_CLEAR_SLOT = SEARCH_SHEET_CLEAR_SLOT;
 
 export interface ReaderFullDirectoryHeights {
   panel: number;
@@ -41,6 +54,27 @@ export function readerDirectoryToolbarBudget(width: number, chapterTools: boolea
   const row = Math.max(DIRECTORY_TOOL_TARGET, field);
   return { stacked, height: Math.max(Number.isFinite(naturalHeight) ? naturalHeight : 0,
     stacked ? field + DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP + 2 * DIRECTORY_TOOL_OUTSET : row),
+    fieldMinimumWidth, actionsWidth };
+}
+
+export function readerDirectorySheetFieldChromeWidth(): number {
+  const leading = 10 + 13 + 6;
+  const trailing = DIRECTORY_SHEET_CLEAR_SLOT + SEARCH_CONTROL_COMPACT_CLEAR_END_INSET;
+  return leading + trailing + 2;
+}
+
+export function readerDirectorySheetToolbarBudget(width: number, chapterTools: boolean,
+  fieldHeight: number, editableMinimum: number, naturalHeight: number = 0): ReaderDirectoryToolbarBudget {
+  const field = Math.max(DIRECTORY_SHEET_FIELD_HEIGHT, Number.isFinite(fieldHeight) ? fieldHeight : DIRECTORY_SHEET_FIELD_HEIGHT);
+  const text = Math.max(44, Number.isFinite(editableMinimum) ? editableMinimum : 60);
+  const fieldMinimumWidth = readerDirectorySheetFieldChromeWidth() + text;
+  const actions = chapterTools ? 3 : 0;
+  const actionsWidth = actions * DIRECTORY_SHEET_TOOL_SIZE + Math.max(0, actions - 1) * DIRECTORY_SHEET_TOOL_GAP;
+  const gutter = 2 * DIRECTORY_SHEET_TOOL_SIDE_INSET + (actions > 0 ? 6 : 0);
+  const stacked = actions > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
+  const row = Math.max(field, DIRECTORY_SHEET_TOOL_SIZE) + DIRECTORY_SHEET_TOOLBAR_CHROME_Y;
+  return { stacked, height: Math.max(Number.isFinite(naturalHeight) ? naturalHeight : 0,
+    stacked ? field + DIRECTORY_SHEET_TOOL_SIZE + 6 + 8 : row),
     fieldMinimumWidth, actionsWidth };
 }
 

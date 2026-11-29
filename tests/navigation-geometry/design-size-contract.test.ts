@@ -5,6 +5,14 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DOWNLOAD_VISUAL } from '../../entry/src/main/ets/features/downloads/ui/SharedDownloadVisualSpec.ts';
 import {
+  DIRECTORY_SHEET_FIELD_HEIGHT,
+  DIRECTORY_SHEET_TOOL_GAP,
+  DIRECTORY_SHEET_TOOL_SIZE,
+  DIRECTORY_SHEET_TOOLBAR_CHROME_Y,
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
+import { sampleReaderControlBookmark } from '../../entry/src/main/ets/features/reading/ui/ReaderControlBookmarkGeometry.ts';
+import { resolveReaderControlDirectoryGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
+import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
@@ -39,6 +47,20 @@ interface DesignSizeContract {
     sourceSwitchVisual: Record<string, number>;
     sourceManagement: {
       rowMaxMinHeightInlineAt366: number;
+      footerHeight: number;
+    };
+    directorySheet: {
+      tabTrackHeight: number;
+      tabFontSize: number;
+      searchFieldHeight: number;
+      searchFontSize: number;
+      toolButtonSize: number;
+      toolButtonGap: number;
+      toolIconSize: number;
+      toolbarChromeY: number;
+      rowHeight: number;
+      rowFontSize: number;
+      bookmarkRowHeight: number;
       footerHeight: number;
     };
   };
@@ -78,6 +100,26 @@ test('production layout tokens and geometry constants match the single-source de
   }
 
   assert.equal(SOURCE_FOOTER_ACTION_HEIGHT, expected.sourceManagement.footerHeight);
+});
+
+test('compact directory sheet constants match the single-source design contract', () => {
+  const expected = contract.constants.directorySheet;
+  assert.equal(DIRECTORY_SHEET_FIELD_HEIGHT, expected.searchFieldHeight);
+  assert.equal(DIRECTORY_SHEET_TOOL_SIZE, expected.toolButtonSize);
+  assert.equal(DIRECTORY_SHEET_TOOL_GAP, expected.toolButtonGap);
+  assert.equal(DIRECTORY_SHEET_TOOLBAR_CHROME_Y, expected.toolbarChromeY);
+  const full = resolveReaderControlDirectoryGeometry(
+    1,
+    'directory',
+    300,
+    expected.tabTrackHeight,
+    expected.rowHeight,
+    undefined,
+    expected.searchFieldHeight + expected.toolbarChromeY + 1,
+  );
+  assert.equal(full.tabBottom - full.tabTop, expected.tabTrackHeight);
+  assert.equal(full.footerViewportHeight, expected.footerHeight);
+  assert.equal(sampleReaderControlBookmark(1, 316).card.height, expected.bookmarkRowHeight);
 });
 
 test('source management row stays inline and compact on narrow 365.7vp phone viewport', () => {

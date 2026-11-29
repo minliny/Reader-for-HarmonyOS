@@ -12,10 +12,11 @@ import { DEBUG } from '../../../../../../build/default/generated/profile/default
 import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
-  TYPE_READER_DIRECTORY_POSITION, TYPE_READER_DIRECTORY_TAB_COMPACT, TYPE_SEARCH_DIRECTORY_INPUT,
+import { TYPE_READER_BOOKMARK_SHEET_CHAPTER, TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
+  TYPE_READER_DIRECTORY_FOOTER_META, TYPE_READER_DIRECTORY_SHEET_TAB, TYPE_SEARCH_DIRECTORY_SHEET_INPUT,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -24,8 +25,8 @@ import {
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
 } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
@@ -53,8 +54,8 @@ import type { ReaderControlModuleMeasurer, ReaderControlCandidateWidths, ReaderC
 
 import { sampleReaderControlBookmark, type ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
-import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
-import { DIRECTORY_TOOL_SIZE, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
+import { TOK_BORDER_W, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import { DIRECTORY_SHEET_FIELD_HEIGHT, readerDirectorySheetToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 
 interface ReaderControlDirectoryScrollFacts {
@@ -384,17 +385,17 @@ export struct ReaderControlDirectoryContent {
   }
   private tabHeight(): number {
     const profile = this.selectedMinimum();
-    return profile === undefined ? readerScaledControlHeight(this.value(31, 36),
-      TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp as number, this.fontScale()) :
+    return profile === undefined ? readerScaledControlHeight(this.value(31, 38),
+      TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number, this.fontScale()) :
       this.value(profile.quick.tabHeightVp, profile.full.tabHeightVp);
   }
-  private tabGrowth(): number { return this.tabHeight() - this.value(31, 36); }
+  private tabGrowth(): number { return this.tabHeight() - this.value(31, 38); }
   private toolbarHeight(): number {
     return this.selectedMinimum()?.full.toolbarHeightVp ??
-      readerDirectoryToolbarBudget(this.availableWidth - 2, this.tab === 'directory',
-        this.directoryQueryHeight(), TYPE_SEARCH_DIRECTORY_INPUT.fontSizeFp * 6 * this.fontScale()).height + 2;
+      readerDirectorySheetToolbarBudget(this.availableWidth - 2, this.tab === 'directory',
+        this.directoryQueryHeight(), TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * this.fontScale()).height + 1;
   }
-  private footerHeight(): number { return this.selectedMinimum()?.full.footerHeightVp ?? 48; }
+  private footerHeight(): number { return this.selectedMinimum()?.full.footerHeightVp ?? 38; }
   private bookmarkNaturalSize(): ReaderControlBookmarkNaturalSize | undefined {
     const profile = this.selectedMinimum();
     if (profile !== undefined) return {
@@ -404,14 +405,14 @@ export struct ReaderControlDirectoryContent {
     const scale = this.fontScale();
     if (scale <= 1) return undefined;
     return {
-      titleHeightVp: (TYPE_READER_BOOKMARK_CHAPTER.lineHeightFp as number) * scale,
-      excerptHeightVp: (TYPE_READER_BOOKMARK_EXCERPT.lineHeightFp as number) * 2 * scale,
+      titleHeightVp: (TYPE_READER_BOOKMARK_SHEET_CHAPTER.lineHeightFp as number) * scale,
+      excerptHeightVp: (TYPE_READER_BOOKMARK_SHEET_EXCERPT.lineHeightFp as number) * 2 * scale,
     };
   }
 
   private showBookmarkExcerpt(): boolean {
     if (this.progress !== 1) return true;
-    const minimumTabs = Math.max(44, 6 + this.tabHeight());
+    const minimumTabs = Math.max(38, 8 + this.tabHeight());
     const bookmark = sampleReaderControlBookmark(this.progress, this.rowWidth(), this.bookmarkNaturalSize());
     return this.availableHeight - minimumTabs >= bookmark.card.height;
   }
@@ -711,12 +712,12 @@ export struct ReaderControlDirectoryContent {
       return sampleReaderControlBookmark(this.progress, this.rowWidth(), this.bookmarkNaturalSize(), this.showBookmarkExcerpt()).card.height;
     }
     const profile = this.selectedMinimum();
-    if (profile !== undefined) return Math.max(44, this.value(profile.quick.rowHeightVp, profile.full.rowHeightVp));
-    return readerScaledControlHeight(44, 20, this.fontScale());
+    if (profile !== undefined) return Math.max(32, this.value(profile.quick.rowHeightVp, profile.full.rowHeightVp));
+    return readerScaledControlHeight(this.value(32, 38), 16, this.fontScale());
   }
   private editingPrefixHeight(): number {
     const nominal = this.contentGeometry().nominalListTop;
-    const minimumTabs = this.tab === 'bookmarks' ? Math.max(44, this.contentGeometry().tabBottom) : 44;
+    const minimumTabs = this.tab === 'bookmarks' ? Math.max(38, this.contentGeometry().tabBottom) : 38;
     return this.shortContent ? Math.min(Math.max(0, this.availableHeight),
       Math.max(Math.min(minimumTabs, this.availableHeight), this.availableHeight - this.rowHeight())) :
       Math.min(Math.max(0, this.availableHeight), nominal);
@@ -774,7 +775,8 @@ export struct ReaderControlDirectoryContent {
   }
 
   private directoryQueryHeight(): number {
-    return Math.max(readerCompactSearchHeight(DIRECTORY_TOOL_SIZE, TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number, this.fontScale()),
+    return Math.max(readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT,
+      TYPE_SEARCH_DIRECTORY_SHEET_INPUT.lineHeightFp as number, this.fontScale()),
       this.selectedMinimum()?.full.fieldHeightVp ?? 0);
   }
 
@@ -896,33 +898,35 @@ export struct ReaderControlDirectoryContent {
   @Builder
   private tabButton(tab: string, title: string, presentation: () => number = (): number => this.layoutPresentation ?? 0) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Stack({ alignContent: Alignment.Bottom }) {
       Row({ space: 5 }) {
         if (tab === 'directory') {
           Image(this.tab === tab ? (this.appThemeScheme === 'night' ? $r('app.media.rc_list_theme_night') : $r('app.media.rc_list')) :
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_directory_theme_night') : $r('app.media.reader_directory_directory'))).width(15).height(15);
+            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_directory_theme_night') : $r('app.media.reader_directory_directory'))).width(14).height(14);
         } else {
           Image(this.tab === tab ? (this.appThemeScheme === 'night' ? $r('app.media.reader_page_bookmark_filled_theme_night') : $r('app.media.reader_page_bookmark_filled')) :
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark'))).width(15).height(15);
+            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark'))).width(14).height(14);
         }
-        Text(title).fontFamily(TYPE_READER_DIRECTORY_TAB_COMPACT.fontFamily).fontWeight(TYPE_READER_DIRECTORY_TAB_COMPACT.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_TAB_COMPACT.fontSizeFp).lineHeight(`${TYPE_READER_DIRECTORY_TAB_COMPACT.lineHeightFp}fp`).halfLeading(true)
+        Text(title)
+          .fontFamily(this.tab === tab ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_SHEET_TAB.fontFamily)
+          .fontWeight(this.tab === tab ? FontWeight.Bold : TYPE_READER_DIRECTORY_SHEET_TAB.fontWeight)
+          .fontSize(TYPE_READER_DIRECTORY_SHEET_TAB.fontSizeFp).lineHeight(`${TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp}fp`).halfLeading(true)
           .minFontScale(1).maxFontScale(this.fontScale())
           .fontColor(this.tab === tab ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-      }.width('100%').height(this.tabHeight() - this.value(13, 8)).justifyContent(FlexAlign.Center)
-        .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
-    }.width('100%').height(this.tabHeight() - this.value(13, 8))
-      .borderRadius(8).backgroundColor(this.tab === tab ?
-        (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
-          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent)
-      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-    }.width(this.tabWidth()).height(this.tabHeight()).padding(0)
-      .borderRadius(8).backgroundColor(Color.Transparent)
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+        .borderRadius(9)
+        .backgroundColor(this.tab === tab ?
+          (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+            readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme)) : Color.Transparent)
+        .shadow(this.tab === tab ? readerFloatingPlateShadow(this.appThemeScheme) : READER_NO_SHADOW)
+        .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
+        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+    }.layoutWeight(1).height('100%').padding(0)
+      .borderRadius(9).backgroundColor(Color.Transparent)
       .id('reader-control-directory-tab-' + tab)
       .accessibilityText(title)
-      .responseRegion({ x: 0, y: 0, width: this.tabWidth(), height: this.tabHeight() })
+      .responseRegion({ x: 0, y: -3, width: '100%', height: this.tabHeight() })
       .attributeModifier(new ReaderActionAccessibility(title, this.tabsInteractive(), this.tab === tab, true,
-        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, this.tabsInteractive()), 'nativeButton'))
+        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 9, 9, this.tabsInteractive()), 'nativeButton'))
       .onClick((): void => {
         if (!this.currentContent(presentation()) || !this.tabsInteractive()) return;
         if (DEBUG) hilog.info(0xD004, 'ReaderControlDiagnostic',
@@ -936,12 +940,12 @@ export struct ReaderControlDirectoryContent {
   private directoryToolbar(presentation: number = this.layoutPresentation ?? 0) {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderDirectoryToolbar({ editingHost: this.editingHost,
-        variant: 'full-directory', actionEnabled: this.toolbarInteractive(),
+        variant: 'full-directory', compactSheet: true, frostedInner: this.isFrostedInner(), actionEnabled: this.toolbarInteractive(),
         naturalFieldHeightVp: this.selectedMinimum()?.full.fieldHeightVp ?? 0,
         naturalInputHeightVp: this.selectedMinimum()?.full.inputHeightVp ?? 0,
-        inputMinimumWidthVp: this.selectedMinimum()?.full.inputMinimumWidthVp ?? TYPE_SEARCH_DIRECTORY_INPUT.fontSizeFp * 6 * this.fontScale(),
+        inputMinimumWidthVp: this.selectedMinimum()?.full.inputMinimumWidthVp ?? TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * this.fontScale(),
         availableWidthVp: Math.max(0, this.availableWidth - 2),
-        naturalToolbarHeightVp: this.selectedMinimum() === undefined ? 0 : this.toolbarHeight() - 2,
+        naturalToolbarHeightVp: this.selectedMinimum() === undefined ? 0 : this.toolbarHeight() - 1,
         text: this.draft, placeholder: this.placeholder(), ascending: this.ascending,
         showChapterTools: this.tab === 'directory',
         directoryFocusId: this.directoryFocusId(), directoryFocusAllowed: this.queryInteractive(),
@@ -974,6 +978,7 @@ export struct ReaderControlDirectoryContent {
   private chapterRow(entry: LocalReadingTocEntry, presentation: number) {
     ReaderDirectoryChapterRow({
       entry: entry, rowHeight: this.rowHeight(), currentChapterIndex: this.currentChapterIndex,
+      compactSheet: true,
       selectionFocusId: this.verificationSession?.observing() === true && entry.navigable !== false &&
         entry.index !== this.currentChapterIndex ? `reader-control-directory-chapter:${entry.index}` : '',
       chapterDownloadEnabled: this.chapterDownloadEnabled,
@@ -1198,6 +1203,7 @@ export struct ReaderControlDirectoryContent {
           sourceId: this.bookmarkIdentity.sourceId, bookId: this.bookmarkIdentity.bookId, query: this.query, ascending: this.ascending,
           currentChapterIndex: this.currentChapterIndex, openRevision: this.sessionKey,
           interacted: this.navigationInteracted, locateCurrentRevision: this.locateCurrentRevision, rowHeight: this.rowHeight(),
+          compactSheet: true,
           listPaddingX: this.rowPadding(), listPaddingY: 0,
           edgeEffectMode: EdgeEffect.Spring, interactionEnabled: this.currentInputEnabled(),
           showLoadStatus: this.displayCatalogComplete(),
@@ -1243,17 +1249,23 @@ export struct ReaderControlDirectoryContent {
     Stack({ alignContent: Alignment.TopStart }) {
       Scroll(this.editingScroller) {
         Stack({ alignContent: Alignment.TopStart }) {
-      Stack() { this.tabButton('directory', '章节'); }
-        .position({ x: this.value(this.tab === 'bookmarks' ? 15 : 16, 9),
-          y: this.contentGeometry().tabTop });
-      Stack() { this.tabButton('bookmarks', '书签'); }
-        .position({ x: this.value(this.tab === 'bookmarks' ? 142 : 143, 169) + (this.availableWidth - this.value(286, 338)) / 2,
-          y: this.contentGeometry().tabTop });
+      Row({ space: 4 }) {
+        this.tabButton('directory', '章节');
+        this.tabButton('bookmarks', '书签');
+      }
+        .width(Math.max(0, this.availableWidth - this.value(30, 24)))
+        .height(this.tabHeight())
+        .padding(3)
+        .borderRadius(12)
+        .backgroundColor(this.isFrostedInner() ? readerFrostedInnerSurfaceColor('navBar', this.appThemeScheme) :
+          readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+        .position({ x: this.value(15, 12), y: this.contentGeometry().tabTop });
       Row().width(this.tab === 'bookmarks' ? this.availableWidth + 52 * (1 - this.progress) - 2 :
         Math.max(0, this.availableWidth - this.value(22, 2))).height(1).backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme))
         .position({ x: this.tab === 'bookmarks' ? 1 : this.value(11, 1),
           y: this.contentGeometry().dividerTop })
-        .opacity(this.tab === 'bookmarks' ? this.progress : 1);
+        .opacity((1 - this.progress) * (this.tab === 'bookmarks' ? 0 : 1));
       Stack({ alignContent: Alignment.TopStart }) {
         ForEach([this.layoutPresentation], (presentation: number): void => {
           this.directoryToolbar(presentation);
@@ -1290,13 +1302,13 @@ export struct ReaderControlDirectoryContent {
         Stack({ alignContent: Alignment.TopStart }) {
           Column({ space: 0 }) {
           Row().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-          Row({ space: 10 }) {
-            Text('当前章节').fontFamily(TYPE_READER_DIRECTORY_POSITION.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_POSITION.fontSizeFp).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+          Row({ space: 8 }) {
+            Text('当前章节').fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
               .flexShrink(0);
             Text(this.displaySnapshot().currentTitle).layoutWeight(1).fontFamily(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontFamily)
               .fontWeight(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontWeight).fontSize(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Text(this.displaySnapshot().currentPosition).fontFamily(TYPE_READER_DIRECTORY_POSITION.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_POSITION.fontSizeFp)
+            Text(this.displaySnapshot().currentPosition).fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp)
               .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).flexShrink(0).maxLines(1).textAlign(TextAlign.End);
           }.width('100%').height(this.footerHeight() - 1).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
             .backgroundColor(this.isFrostedInner() ?

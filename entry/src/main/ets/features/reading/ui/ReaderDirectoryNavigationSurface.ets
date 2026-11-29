@@ -49,6 +49,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Prop prepareLocalTxt: boolean = false;
   @Prop interacted: boolean = false;
   @Prop rowHeight: number = 44;
+  @Prop compactSheet: boolean = false;
   @Prop mangaDisplay: boolean = false;
   @Prop mangaFullCatalog: boolean = false;
   @Prop mangaRowMinHeight: number = 58;
@@ -629,6 +630,10 @@ export struct ReaderDirectoryNavigationSurface {
 
   private resolvedRowHeight(): number {
     if (this.mangaDisplay) return this.rowHeight;
+    if (this.compactSheet) {
+      const extraLineHeight = Math.max(0, this.rowHeight - 38);
+      return this.titleMaxLines() === 2 ? 52 + 2 * extraLineHeight : this.rowHeight;
+    }
     // The owner already adds the extra height for a single scaled line. A
     // second title line needs the same font growth above its normal row.
     const extraLineHeight = Math.max(0, this.rowHeight - 44);
@@ -737,7 +742,7 @@ export struct ReaderDirectoryNavigationSurface {
               verificationChapterActions: this.verificationChapterActions,
               navigationPortFactory: this.navigationPortFactory,
               view: this.view, sourceId: this.sourceId, bookId: this.bookId,
-              rowHeight: this.resolvedRowHeight(), titleMaxLines: this.titleMaxLines(),
+              rowHeight: this.resolvedRowHeight(), compactSheet: this.compactSheet, titleMaxLines: this.titleMaxLines(),
               mangaDisplay: this.mangaDisplay, mangaRowMinHeight: this.mangaRowMinHeight, mangaScheme: this.mangaScheme,
               mangaCatalogDisplay: this.mangaCatalogDisplay, mangaCatalogNarrow: this.mangaCatalogNarrow,
               mangaInitialViewportWidth: this.mangaInitialViewportWidth,

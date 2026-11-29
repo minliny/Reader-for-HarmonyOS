@@ -11,10 +11,13 @@ import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirecto
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import { TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SEARCH_DIRECTORY_INPUT, TYPE_SEARCH_DIRECTORY_SHEET_INPUT } from '../../../ui/foundation/ReaderTypography';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MANGA_DIRECTORY_VISUAL as manga, mangaDirectoryColor, mangaDirectoryLineBox } from '../../manga/ui/MangaDirectoryVisual';
-import { DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIDE_INSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
-  readerDirectoryToolbarBudget, type ReaderDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
+import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIDE_INSET, DIRECTORY_SHEET_TOOL_SIZE,
+  DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIDE_INSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
+  readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget, type ReaderDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 
 type ReaderDirectoryTool = 'top' | 'bottom' | 'sort';
 
@@ -31,6 +34,8 @@ export struct ReaderDirectoryToolbar {
   @Prop showChapterTools: boolean = true;
   @Prop actionEnabled: boolean = true;
   @Prop variant: 'standard' | 'full-directory' | 'manga-catalog' | 'standalone-catalog' = 'standard';
+  @Prop compactSheet: boolean = false;
+  @Prop frostedInner: boolean = false;
   @Prop readingPalette: boolean = true;
   @Prop mangaFontScale: number = 1;
   @Prop locateEnabled: boolean = false;
@@ -68,7 +73,10 @@ export struct ReaderDirectoryToolbar {
   }
   private controlFieldHeight(): number {
     const scale = this.readerWindowMetricsRevision < 0 ? 1 : readerReadableFontScale(readerWindowMetrics().systemFontScale);
-    return Math.max(readerCompactSearchHeight(DIRECTORY_TOOL_SIZE, TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number, scale),
+    const baseHeight = this.compactSheet ? DIRECTORY_SHEET_FIELD_HEIGHT : DIRECTORY_TOOL_SIZE;
+    const lineHeight = this.compactSheet ? TYPE_SEARCH_DIRECTORY_SHEET_INPUT.lineHeightFp as number :
+      TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number;
+    return Math.max(readerCompactSearchHeight(baseHeight, lineHeight, scale),
       Number.isFinite(this.naturalFieldHeightVp) ? this.naturalFieldHeightVp : 0);
   }
   private controlToolbarHeight(): number {
@@ -110,6 +118,19 @@ export struct ReaderDirectoryToolbar {
       (): boolean => this.actionEnabled && focusId === this.directoryFocusId && this.currentDirectoryInput(focusId));
   }
 
+  private compactToolBackground(): string {
+    return this.frostedInner ? readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+      readerAppColor('TOK_READ_SURFACE', this.appThemeScheme);
+  }
+
+  private toolSize(): number {
+    return this.compactSheet ? DIRECTORY_SHEET_TOOL_SIZE : DIRECTORY_TOOL_SIZE;
+  }
+
+  private toolIconSize(): number {
+    return this.compactSheet ? 13.5 : 16;
+  }
+
   @Builder
   private tool(kind: ReaderDirectoryTool, action: () => void) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -120,40 +141,43 @@ export struct ReaderDirectoryToolbar {
         Image(this.mangaSortIcon()).width(16).height(16);
       } else if (kind === 'top') {
         if (this.appThemeScheme === 'night') {
-          Image($r('app.media.reader_directory_top_theme_night')).width(16).height(16);
+          Image($r('app.media.reader_directory_top_theme_night')).width(this.toolIconSize()).height(this.toolIconSize());
         } else {
-          Image($r('app.media.reader_directory_top')).width(16).height(16);
+          Image($r('app.media.reader_directory_top')).width(this.toolIconSize()).height(this.toolIconSize());
         }
       } else if (kind === 'bottom') {
         if (this.appThemeScheme === 'night') {
-          Image($r('app.media.reader_directory_bottom_theme_night')).width(16).height(16);
+          Image($r('app.media.reader_directory_bottom_theme_night')).width(this.toolIconSize()).height(this.toolIconSize());
         } else {
-          Image($r('app.media.reader_directory_bottom')).width(16).height(16);
+          Image($r('app.media.reader_directory_bottom')).width(this.toolIconSize()).height(this.toolIconSize());
         }
       } else if (this.ascending) {
         if (this.appThemeScheme === 'night') {
-          Image($r('app.media.reader_directory_sort_ascending_theme_night')).width(16).height(16);
+          Image($r('app.media.reader_directory_sort_ascending_theme_night')).width(this.toolIconSize()).height(this.toolIconSize());
         } else {
-          Image($r('app.media.reader_directory_sort_ascending')).width(16).height(16);
+          Image($r('app.media.reader_directory_sort_ascending')).width(this.toolIconSize()).height(this.toolIconSize());
         }
       } else {
         if (this.appThemeScheme === 'night') {
-          Image($r('app.media.reader_directory_sort_descending_theme_night')).width(16).height(16);
+          Image($r('app.media.reader_directory_sort_descending_theme_night')).width(this.toolIconSize()).height(this.toolIconSize());
         } else {
-          Image($r('app.media.reader_directory_sort_descending')).width(16).height(16);
+          Image($r('app.media.reader_directory_sort_descending')).width(this.toolIconSize()).height(this.toolIconSize());
         }
       }
       }.width('100%').height('100%')
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }
-      .width(DIRECTORY_TOOL_SIZE).height(DIRECTORY_TOOL_SIZE)
+      .width(this.toolSize()).height(this.toolSize())
       .padding(0)
+      .border(this.compactSheet ? { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) } : { width: 0 })
       .attributeModifier(new ReaderActionAccessibility(this.toolLabel(kind), this.actionEnabled, false, true,
         new ReaderPressFeedback(this.variant === 'manga-catalog' ? mangaDirectoryColor('soft', this.appThemeScheme) :
-          readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme), this.appThemeScheme, 8, 8, this.actionEnabled),
+          this.compactSheet ? this.compactToolBackground() : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
+          this.appThemeScheme, this.compactSheet ? 14 : 8, this.compactSheet ? 14 : 8, this.actionEnabled),
         'nativeButton', this.directoryAccessibility(kind)))
-      .responseRegion({ x: -DIRECTORY_TOOL_OUTSET, y: -DIRECTORY_TOOL_OUTSET,
-        width: DIRECTORY_TOOL_TARGET, height: DIRECTORY_TOOL_TARGET })
+      .responseRegion(this.compactSheet ? { x: -2, y: -6, width: 32, height: 40 } :
+        { x: -DIRECTORY_TOOL_OUTSET, y: -DIRECTORY_TOOL_OUTSET,
+          width: DIRECTORY_TOOL_TARGET, height: DIRECTORY_TOOL_TARGET })
       .onClick((): void => { if (this.actionEnabled) action(); });
   }
 
@@ -163,6 +187,11 @@ export struct ReaderDirectoryToolbar {
 
   private toolbarBudget(): ReaderDirectoryToolbarBudget {
     const scale = this.readerWindowMetricsRevision < 0 ? 1 : readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    if (this.compactSheet) {
+      return readerDirectorySheetToolbarBudget(this.availableWidthVp, this.showChapterTools, this.controlFieldHeight(),
+        this.inputMinimumWidthVp > 0 ? this.inputMinimumWidthVp : TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * scale,
+        this.naturalToolbarHeightVp);
+    }
     const catalog = this.variant === 'standalone-catalog';
     return readerDirectoryToolbarBudget(this.availableWidthVp, this.showChapterTools, this.controlFieldHeight(),
       this.inputMinimumWidthVp > 0 ? this.inputMinimumWidthVp : TYPE_SEARCH_DIRECTORY_INPUT.fontSizeFp * 6 * scale,
@@ -174,7 +203,7 @@ export struct ReaderDirectoryToolbar {
       Row() {
         ReaderSearchField({ editingHost: this.editingHost,
           editingCurrent: (): boolean => this.currentDirectoryInput(inputFocusId) && this.actionEnabled && (this.editingCurrent?.() ?? true),
-          variant: 'readerDirectory', mode: 'live', readingPalette: this.usesReadingPalette(), text: this.text,
+          variant: 'readerDirectory', mode: 'live', readingPalette: this.usesReadingPalette(), compactSheet: this.compactSheet, text: this.text,
           naturalFieldHeightVp: this.controlFieldHeight(), naturalInputHeightVp: this.naturalInputHeightVp,
           placeholder: this.placeholder, accessibilityLabel: this.placeholder,
           clearable: true,
@@ -233,12 +262,12 @@ export struct ReaderDirectoryToolbar {
       } else if (this.variant === 'manga-catalog') {
         this.tool('sort', (): void => { if (this.currentDirectoryInput(inputFocusId)) this.onToggleSort(); });
       } else if (this.showChapterTools) {
-        Row({ space: DIRECTORY_TOOL_GAP }) {
+        Row({ space: this.compactSheet ? DIRECTORY_SHEET_TOOL_GAP : DIRECTORY_TOOL_GAP }) {
           this.tool('top', (): void => { if (this.currentDirectoryInput(inputFocusId)) this.onTop(); });
           this.tool('bottom', (): void => { if (this.currentDirectoryInput(inputFocusId)) this.onBottom(); });
           this.tool('sort', (): void => { if (this.currentDirectoryInput(inputFocusId)) this.onToggleSort(); });
         }.width(this.queryStacked() ? '100%' : undefined).justifyContent(FlexAlign.End)
-          .height(DIRECTORY_TOOL_SIZE).flexShrink(0);
+          .height(this.toolSize()).flexShrink(0);
       }
   }
 
@@ -247,14 +276,14 @@ export struct ReaderDirectoryToolbar {
     // One parent chain for the native field, including width/stacked changes.
     Flex({ direction: this.queryStacked() ? FlexDirection.Column : FlexDirection.Row,
       wrap: FlexWrap.NoWrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.End,
-      space: { main: LengthMetrics.vp(DIRECTORY_TOOL_GAP) } }) {
+      space: { main: LengthMetrics.vp(this.compactSheet ? 6 : DIRECTORY_TOOL_GAP) } }) {
       this.queryField(inputFocusId);
       this.queryTools(inputFocusId);
     }.width('100%').height(this.controlToolbarHeight())
-      .padding({ left: this.usesReadingPalette() ? DIRECTORY_TOOL_SIDE_INSET : 0,
-        right: this.usesReadingPalette() ? DIRECTORY_TOOL_SIDE_INSET : 0,
-        top: this.queryStacked() ? DIRECTORY_TOOL_OUTSET : 0,
-        bottom: this.queryStacked() ? DIRECTORY_TOOL_OUTSET : 0 });
+      .padding({ left: this.compactSheet ? DIRECTORY_SHEET_TOOL_SIDE_INSET : this.usesReadingPalette() ? DIRECTORY_TOOL_SIDE_INSET : 0,
+        right: this.compactSheet ? DIRECTORY_SHEET_TOOL_SIDE_INSET : this.usesReadingPalette() ? DIRECTORY_TOOL_SIDE_INSET : 0,
+        top: this.compactSheet ? (this.queryStacked() ? 4 : 2) : (this.queryStacked() ? DIRECTORY_TOOL_OUTSET : 0),
+        bottom: this.compactSheet ? 4 : (this.queryStacked() ? DIRECTORY_TOOL_OUTSET : 0) });
   }
 
   @Builder

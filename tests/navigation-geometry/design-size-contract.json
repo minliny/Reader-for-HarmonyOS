@@ -52,6 +52,20 @@
     "sourceManagement": {
       "rowMaxMinHeightInlineAt366": 60,
       "footerHeight": 40
+    },
+    "directorySheet": {
+      "tabTrackHeight": 38,
+      "tabFontSize": 12,
+      "searchFieldHeight": 30,
+      "searchFontSize": 11.5,
+      "toolButtonSize": 28,
+      "toolButtonGap": 4,
+      "toolIconSize": 13.5,
+      "toolbarChromeY": 6,
+      "rowHeight": 38,
+      "rowFontSize": 11,
+      "bookmarkRowHeight": 68,
+      "footerHeight": 38
     }
   },
   "dumpLayoutBudgets": {

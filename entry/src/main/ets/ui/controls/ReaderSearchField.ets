@@ -16,6 +16,7 @@ import {
   ReaderTextStyle,
   TYPE_SEARCH_BOOK_PANEL_INPUT,
   TYPE_SEARCH_DIRECTORY_INPUT,
+  TYPE_SEARCH_DIRECTORY_SHEET_INPUT,
   TYPE_SEARCH_READER_QUICK_INPUT,
   TYPE_SEARCH_RSS_HINT,
   TYPE_SEARCH_SOURCE_GROUP_INPUT,
@@ -28,7 +29,8 @@ import { readerCompactSearchHeight, readerSearchControlHeight, readerSearchContr
   SEARCH_BOOK_PANEL_ICON_SIZE, SEARCH_CAPSULE_HEIGHT, SEARCH_CAPSULE_HORIZONTAL_INSET, SEARCH_CAPSULE_ICON_GAP,
   SEARCH_CONTROL_CLEAR_ICON_SIZE, SEARCH_CONTROL_CLEAR_SLOT,
   SEARCH_CONTROL_COMPACT_CLEAR_END_INSET, SEARCH_CONTROL_COMPACT_CLEAR_SLOT,
-  SEARCH_CONTROL_MIN_TARGET } from '../foundation/ReaderSearchControlGeometry';
+  SEARCH_CONTROL_MIN_TARGET, SEARCH_SHEET_CLEAR_ICON_SIZE, SEARCH_SHEET_CLEAR_SLOT,
+  SEARCH_SHEET_FIELD_HEIGHT } from '../foundation/ReaderSearchControlGeometry';
 import { SOURCE_GROUP_SELECT_ARROW_TARGET, SOURCE_GROUP_SELECT_TEXT_INSET } from '../foundation/ReaderSelectGeometry';
 
 export type ReaderSearchFieldVariant =
@@ -121,6 +123,7 @@ export struct ReaderSearchField {
   @Prop clearable: boolean = false;
   @Prop clearAccessibilityLabel: string = '';
   @Prop readingPalette: boolean = false;
+  @Prop compactSheet: boolean = false;
   @Prop colorScheme: string = '';
   @Prop bookPanelClearId: string = '';
   @Prop bookKeyboardOnFocus: boolean = true;
@@ -673,7 +676,7 @@ export struct ReaderSearchField {
   private clearButton() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Image(this.effectiveScheme() === 'night' ? $r('app.media.search_clear_theme_night') : $r('app.media.search_clear'))
-        .width(SEARCH_CONTROL_CLEAR_ICON_SIZE).height(SEARCH_CONTROL_CLEAR_ICON_SIZE)
+        .width(this.clearIconSize()).height(this.clearIconSize())
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
     }.width(this.clearSlotWidth()).height(this.clearSlotWidth()).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(),
@@ -737,7 +740,7 @@ export struct ReaderSearchField {
       return TYPE_SEARCH_SOURCE_INPUT;
     }
     if (this.variant === 'readerDirectory') {
-      return TYPE_SEARCH_DIRECTORY_INPUT;
+      return this.compactSheet ? TYPE_SEARCH_DIRECTORY_SHEET_INPUT : TYPE_SEARCH_DIRECTORY_INPUT;
     }
     return TYPE_SEARCH_READER_QUICK_INPUT;
   }
@@ -762,7 +765,9 @@ export struct ReaderSearchField {
       return readerScaledControlHeight(44, TYPE_SEARCH_SOURCE_INPUT.lineHeightFp ??
         TYPE_SEARCH_SOURCE_INPUT.fontSizeFp * 1.5, this.directoryFontScale());
     }
-    return Math.max(readerCompactSearchHeight(this.formChrome() ? 40 : SEARCH_CAPSULE_HEIGHT,
+    const baseHeight = this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT :
+      this.formChrome() ? 40 : SEARCH_CAPSULE_HEIGHT;
+    return Math.max(readerCompactSearchHeight(baseHeight,
       this.inputLineHeight(), this.directoryFontScale()),
       Number.isFinite(this.naturalFieldHeightVp) ? this.naturalFieldHeightVp : 0);
   }
@@ -787,7 +792,12 @@ export struct ReaderSearchField {
   }
 
   private clearSlotWidth(): number {
-    return this.variant === 'sourceGroup' ? SEARCH_CONTROL_CLEAR_SLOT : SEARCH_CONTROL_COMPACT_CLEAR_SLOT;
+    if (this.variant === 'sourceGroup') return SEARCH_CONTROL_CLEAR_SLOT;
+    return this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_CLEAR_SLOT : SEARCH_CONTROL_COMPACT_CLEAR_SLOT;
+  }
+
+  private clearIconSize(): number {
+    return this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_CLEAR_ICON_SIZE : SEARCH_CONTROL_CLEAR_ICON_SIZE;
   }
 
   private formChrome(): boolean {
@@ -796,6 +806,7 @@ export struct ReaderSearchField {
 
   private iconSize(): number {
     if (this.variant === 'bookPanel') return SEARCH_BOOK_PANEL_ICON_SIZE;
+    if (this.variant === 'readerDirectory' && this.compactSheet) return 13;
     if (this.readingPalette) return 14;
     return this.formChrome() || this.variant === 'sourceManagement' ? 16 : 15;
   }
