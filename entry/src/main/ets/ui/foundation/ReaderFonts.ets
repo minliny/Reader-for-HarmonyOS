@@ -1,6 +1,12 @@
 import { Font } from '@ohos.arkui.UIContext';
 import { fileIo } from '@kit.CoreFileKit';
-import { loadReaderFontChecked, markReaderFontFallbackReady, readerFontLoadReady } from '../platform/ReaderFontLoadHost';
+import {
+  loadReaderFontChecked,
+  markReaderFontFallbackReady,
+  readerFontLoadReady,
+  registerVerifiedFontPackUriResolver,
+  resolveVerifiedFontPackUri,
+} from '../platform/ReaderFontLoadHost';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   READER_FONT_INTER,
@@ -66,12 +72,21 @@ function resolveSandboxFontUri(fileName: string): string | undefined {
   return undefined;
 }
 
+export { registerVerifiedFontPackUriResolver };
+
 /** Called by startup/configuration before admitting a new layout. System
  * families need no file load; bundled faces load from rawfile and optional CJK
- * faces load from sandbox files/fonts/ with graceful fallback to HarmonyOS Sans. */
+ * faces load from verified font packs or sandbox files/fonts/ with fallback to HarmonyOS Sans. */
 export function prepareReaderFontFamily(family: string): Promise<void> {
   const bundled = bundledFontSource(family);
   if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
+  const verifiedUri = resolveVerifiedFontPackUri(family);
+  if (verifiedUri !== undefined && verifiedUri.length > 0) {
+    return loadReaderFontChecked(family, verifiedUri).catch((error: Error): void => {
+      reportFontFailure(error);
+      markReaderFontFallbackReady(family);
+    });
+  }
   const externalFile = externalFontFileName(family);
   if (externalFile === undefined) return Promise.resolve();
   const uri = resolveSandboxFontUri(externalFile);
