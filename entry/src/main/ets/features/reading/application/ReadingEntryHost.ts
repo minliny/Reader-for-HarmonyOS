@@ -22,6 +22,7 @@ import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
+import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
 
 export interface ReadingEntrySnapshot {
   scopeId: number;
@@ -118,18 +119,28 @@ export class ReadingEntryHost {
   private lastRemoteInput: RemoteReadingEntryInput | undefined;
   private lastLocalSelection: ShelfBook | undefined;
   private displayCoverUrl: string | undefined;
+  private sourceActionUnregister: (() => void) | undefined;
 
-  constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtime = runtime; }
+  constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
+    this.runtime = runtime;
+    this.sourceActionUnregister = registerReaderSourceActionHandler((action: string, sourceId: string | undefined): boolean =>
+      this.handleSourceAction(action, sourceId));
+  }
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingEntryHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_ENTRY_OWNER_RETIRED');
     if (ReadingEntryHost.shared?.owns(runtime) !== true) {
       ReadingEntryHost.shared?.retire(); ReadingEntryHost.shared = new ReadingEntryHost(runtime);
+    }
+    if (ReadingEntryHost.shared.sourceActionUnregister === undefined) {
+      ReadingEntryHost.shared.sourceActionUnregister = registerReaderSourceActionHandler(
+        (action: string, sourceId: string | undefined): boolean => ReadingEntryHost.shared?.handleSourceAction(action, sourceId) === true);
     }
     return ReadingEntryHost.shared;
   }
   owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
   snapshot(): ReadingEntrySnapshot { return { ...this.state }; }
   retire(retireShelfPreparation: boolean = true): void {
+    this.sourceActionUnregister?.(); this.sourceActionUnregister = undefined;
     this.lease = undefined; this.state = { ...this.state, scopeId: this.state.scopeId + 1,
       candidateAdmissionActive: false, catalogLoading: false }; this.probeGeneration += 1;
     if (retireShelfPreparation) this.preparationGeneration += 1;
@@ -138,6 +149,16 @@ export class ReadingEntryHost {
     this.lastRemoteInput = undefined;
     this.lastLocalSelection = undefined;
     this.displayCoverUrl = undefined;
+  }
+
+  private handleSourceAction(action: string, sourceId: string | undefined): boolean {
+    if (!ReaderRuntimeOwner.isCurrent(this.runtime) || (action !== 'refreshTocUrl' && action !== 'reGetBook')) return false;
+    const lease = this.lease, session = this.state.session, seed = this.lastRemoteInput?.seed;
+    if (lease === undefined || session === undefined || seed === undefined ||
+      (sourceId !== undefined && sourceId !== session.identity.sourceId) || !this.sameBook(session, seed)) return false;
+    void this.refreshInBackground(seed, this.state.book?.sourceName ?? session.identity.sourceId,
+      session, this.state.scopeId, lease);
+    return true;
   }
 
   async openLocal(selection: ShelfBook, lease: ReadingEntryLease, resumeImmediately: boolean = false): Promise<void> {

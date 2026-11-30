@@ -30,7 +30,7 @@ import { admitReaderPublicSearchHttpFixtureRequest, readerPublicSearchHttpFixtur
 import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE, readerVmJourneyImageDataUri,
   readerVmJourneyImportDocument, readerVmJourneyResponse } from './diagnostics/ReaderVmJourneyData';
 import { READER_LOCAL_BOOK_PICKER_FILTER, isReaderLocalBookFileName } from './ReaderLocalBookFormatAdmission';
-import { publishReaderTransientFeedbackFromHost } from '../ui/feedback/ReaderTransientFeedback';
+import { publishReaderSourceActionFromHost, publishReaderTransientFeedbackFromHost } from '../ui/feedback/ReaderTransientFeedback';
 
 type SnapshotEncoding = 'value' | 'valueBase64';
 
@@ -322,10 +322,8 @@ export class ReaderHostRegistry {
           `core:${action}:${sourceId ?? ''}:${message}`);
         return Promise.resolve({ accepted: published, action, sourceId: sourceId ?? '' });
       }
-      // No mounted owner currently owns source-level refresh navigation. Keep
-      // the typed intent observable and fail closed instead of pretending that
-      // a TOC/explore/book refresh was executed.
-      return Promise.resolve({ accepted: false, action, sourceId: sourceId ?? '', reason: 'refresh owner unavailable' });
+      const accepted = publishReaderSourceActionFromHost(action, sourceId);
+      return Promise.resolve({ accepted, action, sourceId: sourceId ?? '', reason: accepted ? undefined : 'refresh owner unavailable' });
     });
     router.register('persistence.get', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
       return this.readSnapshot(event);
