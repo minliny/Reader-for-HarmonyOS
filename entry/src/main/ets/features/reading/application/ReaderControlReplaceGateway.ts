@@ -8,6 +8,8 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderReplaceQuickGateway, ReaderReplaceQuickGatewayError } from './ReaderReplaceQuickGateway';
 import { copyReaderReplaceRule, orderedReaderControlReplaceRules, type ReaderReplaceRule,
   type ReaderControlReplaceDraft } from './ReaderReplaceQuickState';
+import { readerControlReplaceAssertSchemaV1OnlyReplacements, readerControlReplaceIsNativeDocument,
+  readerControlReplaceNativeImportRequest } from './ReaderControlReplaceImport';
 
 export class ReaderControlReplaceGatewayError extends Error {
   readonly writeUncertain: boolean;
@@ -158,13 +160,31 @@ export class ReaderControlReplaceGateway extends ReaderReplaceQuickGateway {
   async importJson(json: string, isCurrent: () => boolean = (): boolean => true): Promise<number> {
     this.assertCurrent(isCurrent);
     const value: unknown = JSON.parse(json);
-    const bundle = this.checkedObject(value);
-    if (bundle['schemaVersion'] !== 1) throw new ReaderControlReplaceGatewayError('规则文档版本无效');
-    for (const key of ['dictRules', 'txtTocRules', 'ruleSubscriptions']) {
-      const rows = bundle[key];
-      if (rows !== undefined && (!Array.isArray(rows) || rows.length > 0)) {
-        throw new ReaderControlReplaceGatewayError('阅读内导入只接受替换规则，不修改其他规则集合');
-      }
+    const bundle = Array.isArray(value) ? undefined : this.checkedObject(value);
+    const nativeLegado = readerControlReplaceIsNativeDocument(value);
+    if (nativeLegado) {
+      // Native Legado exports are normalized and validated by Core. Keeping
+      // this boundary permissive allows arrays, single rows, legacy aliases,
+      // and mixed scalar representations without a second Host parser.
+      try {
+        return await RulesMutationOwner.forRuntime(this.fullRuntime).run('导入替换规则', isCurrent, async (request, confirmed) => {
+          const result = await request('rule-bundle.import', readerControlReplaceNativeImportRequest(json));
+          const counts = this.checkedObject(result.data['counts']);
+          if (result.data['schemaVersion'] !== 1 || result.data['replaceExisting'] !== false ||
+            counts['dictRules'] !== 0 || counts['txtTocRules'] !== 0 || counts['ruleSubscriptions'] !== 0) {
+            throw new Error('原生 Legado 文档不只包含替换规则');
+          }
+          const count = counts['replaceRules'];
+          if (typeof count !== 'number' || count < 0) throw new Error('导入结果数量无效');
+          confirmed(); return count;
+        });
+      } catch (error) { throw this.uncertain(error); }
+    }
+    if (bundle === undefined) throw new ReaderControlReplaceGatewayError('规则文档无效');
+    try {
+      readerControlReplaceAssertSchemaV1OnlyReplacements(bundle);
+    } catch (error) {
+      throw new ReaderControlReplaceGatewayError(error instanceof Error ? error.message : '规则文档无效');
     }
     const rules = orderedReaderControlReplaceRules(this.decodeBundleRules(bundle));
     if (rules.length === 0) return 0;
