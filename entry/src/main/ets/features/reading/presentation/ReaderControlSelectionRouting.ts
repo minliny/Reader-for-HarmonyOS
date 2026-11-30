@@ -154,6 +154,168 @@ export function reduceReaderControlProgressSlider(
   };
 }
 
+export const READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS = 40;
+
+export type ReaderControlProgressBoundaryEdge = 'none' | 'min' | 'max';
+
+export type ReaderControlProgressHapticEffect = 'none' | 'tap' | 'tick' | 'boundary';
+
+export interface ReaderControlProgressHapticState {
+  readonly lastBucket: number;
+  readonly lastBoundary: ReaderControlProgressBoundaryEdge;
+  readonly lastHapticMs: number;
+}
+
+export interface ReaderControlProgressHapticStep {
+  readonly state: ReaderControlProgressHapticState;
+  readonly effect: ReaderControlProgressHapticEffect;
+}
+
+export function createReaderControlProgressHapticState(): ReaderControlProgressHapticState {
+  return { lastBucket: -1, lastBoundary: 'none', lastHapticMs: -1 };
+}
+
+/** Emits semantic touch haptics on drag start, cooldown-gated integer-percent ticks, boundary entry, and track taps. */
+export function reduceReaderControlProgressHaptic(
+  state: ReaderControlProgressHapticState,
+  value: number,
+  mode: ReaderControlSliderMode,
+  min: number,
+  max: number,
+  nowMs: number,
+): ReaderControlProgressHapticStep {
+  if (!Number.isFinite(value) || mode === 'other') {
+    return { state, effect: 'none' };
+  }
+  const clamped = Math.max(min, Math.min(max, value));
+  const bucket = Math.round(clamped);
+  const boundary: ReaderControlProgressBoundaryEdge = clamped <= min ? 'min' : clamped >= max ? 'max' : 'none';
+  if (mode === 'begin' || mode === 'click') {
+    return {
+      state: { lastBucket: bucket, lastBoundary: boundary, lastHapticMs: nowMs },
+      effect: 'tap',
+    };
+  }
+  if (mode === 'moving') {
+    const enteredBoundary = boundary !== 'none' && boundary !== state.lastBoundary;
+    const bucketChanged = bucket !== state.lastBucket;
+    const intervalReady = state.lastHapticMs < 0 || !Number.isFinite(nowMs) ||
+      (nowMs - state.lastHapticMs) >= READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS;
+    const effect: ReaderControlProgressHapticEffect = enteredBoundary
+      ? 'boundary'
+      : (bucketChanged && intervalReady) ? 'tick' : 'none';
+    const fired = effect !== 'none';
+    return {
+      state: {
+        lastBucket: fired ? bucket : state.lastBucket,
+        lastBoundary: boundary,
+        lastHapticMs: fired ? nowMs : state.lastHapticMs,
+      },
+      effect,
+    };
+  }
+  return { state: createReaderControlProgressHapticState(), effect: 'none' };
+}
+
+export interface ReaderControlPendingProgressState {
+  readonly committedPercent: number;
+  readonly observedPending: boolean;
+}
+
+export function createReaderControlPendingProgressState(): ReaderControlPendingProgressState {
+  return { committedPercent: -1, observedPending: false };
+}
+
+export function commitReaderControlPendingProgress(percent: number): ReaderControlPendingProgressState {
+  return { committedPercent: percent, observedPending: false };
+}
+
+/** Retains the optimistic seek percentage until an observed chapter-selection transition settles. */
+export function reconcileReaderControlPendingProgress(
+  state: ReaderControlPendingProgressState,
+  chapterSelectionPending: boolean,
+): ReaderControlPendingProgressState {
+  if (state.committedPercent < 0) return state;
+  if (chapterSelectionPending) {
+    return state.observedPending ? state : { committedPercent: state.committedPercent, observedPending: true };
+  }
+  if (state.observedPending) {
+    return createReaderControlPendingProgressState();
+  }
+  return state;
+}
+
+/** Resolves the displayed progress percent in priority order: active drag preview, pending commit, document progress. */
+export function effectiveReaderControlProgressPercent(
+  previewPercent: number,
+  committedPercent: number,
+  documentPercent: number,
+  min: number,
+  max: number,
+): number {
+  if (previewPercent >= 0) return previewPercent;
+  if (committedPercent >= 0) return committedPercent;
+  if (!Number.isFinite(documentPercent)) return min;
+  return Math.max(min, Math.min(max, documentPercent));
+}
+
+export interface ReaderControlProgressChapterPreview {
+  readonly chapterIndex: number;
+  readonly chapterTitle: string;
+  readonly readableChapterPosition: number;
+}
+
+export interface ReaderControlProgressChapterLookup {
+  readonly entry: LocalReadingTocEntry;
+  readonly readablePosition: number;
+}
+
+/** Resolves the preview chapter title and 0-based readable position for a progress slider percent. */
+export function resolveReaderControlProgressChapterPreview(
+  percent: number,
+  catalogComplete: boolean,
+  readableToc: LocalReadingTocEntry[],
+  metrics?: LocalReadingContentMetrics,
+  findByChapterIndex?: (chapterIndex: number) => ReaderControlProgressChapterLookup | undefined,
+): ReaderControlProgressChapterPreview | undefined {
+  if (!catalogComplete || !Number.isFinite(percent) || readableToc.length === 0) return undefined;
+  const titleOf = (entry: LocalReadingTocEntry): string => entry.title.length > 0 ? entry.title : (entry.displayTitle ?? '');
+  if (metrics !== undefined) {
+    const anchor = wholeBookAnchorForPercent(metrics, percent);
+    if (anchor === undefined) return undefined;
+    if (findByChapterIndex !== undefined) {
+      const hit = findByChapterIndex(anchor.chapterIndex);
+      if (hit !== undefined) {
+        return {
+          chapterIndex: hit.entry.index,
+          chapterTitle: titleOf(hit.entry),
+          readableChapterPosition: hit.readablePosition,
+        };
+      }
+    }
+    for (let position = 0; position < readableToc.length; position += 1) {
+      const entry = readableToc[position];
+      if (entry.index === anchor.chapterIndex) {
+        return {
+          chapterIndex: entry.index,
+          chapterTitle: titleOf(entry),
+          readableChapterPosition: position,
+        };
+      }
+    }
+    return undefined;
+  }
+  const target = readerDirectoryProgressTarget(readableToc.length, percent);
+  if (target === undefined) return undefined;
+  const entry = readableToc[target.position];
+  if (entry === undefined) return undefined;
+  return {
+    chapterIndex: entry.index,
+    chapterTitle: titleOf(entry),
+    readableChapterPosition: target.position,
+  };
+}
+
 type ReaderControlCatalogAction = 'chapter step' | 'seek' | 'selection';
 
 export interface ReaderControlCatalogRoutingHost {

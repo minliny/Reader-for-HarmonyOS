@@ -49,7 +49,7 @@ function closedFacts(): ReaderControlPanelFacts {
     },
     document: {
       bookTitle: 'Book', chapterTitle: 'One', source: { id: 'local', bookId: 'book', name: 'Local' },
-      progressPercent: 0, totalChapters: 1, readableChapterPosition: 0, chapterIndex: 0,
+      progressPercent: 0, chapterSelectionPending: false, totalChapters: 1, readableChapterPosition: 0, chapterIndex: 0,
       bookmarks: { allowChapterStart: false, loadFailed: false, message: '', recovery: EMPTY_READING_DIRECTORY_RECOVERY,
         book: undefined, pageStatus: 'empty', pageEnabled: false },
       catalog: { publication: undefined, revision: 0, complete: true, loading: false,
@@ -210,4 +210,30 @@ test('unbound intents retain optional input, immediate decline and font plan, an
   const preview = defaultReaderControlIntent({ kind: 'previewControlReplace' });
   assert.ok(preview instanceof Promise);
   await assert.rejects(preview, /当前章节预览尚未就绪/);
+});
+
+test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
+  const before = closedFacts();
+  const pending = {
+    ...before,
+    document: { ...before.document, chapterSelectionPending: true },
+  };
+  const settled = {
+    ...pending,
+    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
+  };
+  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
+  const events: Array<[string, boolean, number]> = [];
+  delivery.deliver(before, pending, event => {
+    const facts = delivery.active()!;
+    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
+  });
+  delivery.deliver(pending, settled, event => {
+    const facts = delivery.active()!;
+    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
+  });
+  assert.deepEqual(events, [
+    ['progress', true, 0],
+    ['progress', false, 42],
+  ]);
 });

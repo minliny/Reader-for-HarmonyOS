@@ -298,6 +298,7 @@ export struct ReaderControlPanel {
         case 'layout': this.motion.onLayoutChanged(); break;
         case 'bookmark': this.onPageBookmarkStatusChanged(); break;
         case 'brightness': this.quickHome.onBrightnessConfirmed(); break;
+        case 'progress': this.quickHome.onProgressDocumentChanged(); break;
         case 'recovery': this.topBarOwner.recoveryIdentityChanged(); break;
       }
     });
@@ -633,10 +634,11 @@ export struct ReaderControlPanel {
   @Builder
   private chapterProgress() {
     ReaderControlChapterProgressCard({
-      appScheme: this.appScheme, chapterTitle: this.minimumHost.presentedHomeChapterTitle(),
+      appScheme: this.appScheme, chapterTitle: this.quickHome.effectiveChapterTitle(this.minimumHost.presentedHomeChapterTitle()),
       titleHeight: this.quickHome.homeMetric('chapterTitleHeight', 34), titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
       cardHeight: this.quickHome.homeChapterCardHeight(), totalChapters: this.minimumHost.presentedHomeTotalChapters(),
-      readableChapterPosition: this.currentFacts().document.readableChapterPosition, menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
+      readableChapterPosition: this.quickHome.effectiveReadableChapterPosition(this.currentFacts().document.readableChapterPosition),
+      menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
       previousEnabled: this.quickHome.progressInputEnabled(true) && this.quickHome.canStepChapter(-1),
       nextEnabled: this.quickHome.progressInputEnabled(true) && this.quickHome.canStepChapter(1),
       actionScope: this.motion.controlActionScope(),
@@ -651,12 +653,14 @@ export struct ReaderControlPanel {
       progressLaneHeight: this.quickHome.progressLaneHeight(), progressInputRevision: this.quickHomePaint.progressInputRevision,
       onPreviousChapter: (): void => {
         if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(-1)) {
+          this.quickHome.clearCommittedProgress();
           this.onIntent({ kind: 'inputActivity' });
           this.onIntent({ kind: 'previousChapter' });
         }
       },
       onNextChapter: (): void => {
         if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(1)) {
+          this.quickHome.clearCommittedProgress();
           this.onIntent({ kind: 'inputActivity' });
           this.onIntent({ kind: 'nextChapter' });
         }

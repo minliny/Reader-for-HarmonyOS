@@ -49,6 +49,18 @@ export struct ReaderControlChapterProgressCard {
     (_revision: number): ((value: number, mode: SliderChangeMode) => void) =>
     (_value: number, _mode: SliderChangeMode): void => {};
 
+  private readonly paperMaterial: ReaderPaperMaterial = new ReaderPaperMaterial();
+  private cachedProgressRevision: number = -1;
+  private cachedProgressCallback: ((value: number, mode: SliderChangeMode) => void) | undefined = undefined;
+
+  private boundProgressChangeHandler(): (value: number, mode: SliderChangeMode) => void {
+    if (this.cachedProgressCallback === undefined || this.cachedProgressRevision !== this.progressInputRevision) {
+      this.cachedProgressRevision = this.progressInputRevision;
+      this.cachedProgressCallback = this.progressChangeHandler(this.progressInputRevision);
+    }
+    return this.cachedProgressCallback;
+  }
+
   build() {
     Column({ space: 0 }) {
       this.chapterRow();
@@ -192,9 +204,10 @@ export struct ReaderControlChapterProgressCard {
       .trackColor(readerAppColor('TOK_BORDER', this.appScheme))
       .showSteps(false)
       .showTips(false)
+      .enableHapticFeedback(false)
       .accessibilityText('阅读进度')
-      .attributeModifier(new ReaderPaperMaterial())
-      .onChange(this.progressChangeHandler(this.progressInputRevision))
+      .attributeModifier(this.paperMaterial)
+      .onChange(this.boundProgressChangeHandler())
       .layoutWeight(1)
       .height(this.progressLaneHeight);
 
