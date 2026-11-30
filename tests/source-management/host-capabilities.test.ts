@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const hostRegistry = readFileSync(new URL('../../entry/src/main/ets/app/ReaderHostRegistry.ts', import.meta.url), 'utf8');
+const runtimeOwner = readFileSync(new URL('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts', import.meta.url), 'utf8');
+const arkWeb = readFileSync(new URL('../../entry/src/main/ets/platform/network/ArkWebExecutor.ts', import.meta.url), 'utf8');
+
+test('Batch 2 host capabilities reuse the external request id for cancellation', () => {
+  assert.match(hostRegistry, /router\.register\('browser\.interactive'/);
+  assert.match(hostRegistry, /router\.register\('captcha\.verify'/);
+  assert.match(hostRegistry, /openInteractive\([\s\S]*event\.requestId/);
+  assert.match(hostRegistry, /ArkWebExecutor\.instance\.cancel\(event\.requestId\)/);
+  assert.match(runtimeOwner, /'browser\.interactive'/);
+  assert.match(runtimeOwner, /'captcha\.verify'/);
+  assert.match(arkWeb, /requestId\?: number/);
+  assert.match(arkWeb, /interactiveRequestId/);
+});
