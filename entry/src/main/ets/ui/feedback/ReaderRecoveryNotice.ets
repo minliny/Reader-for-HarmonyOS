@@ -182,7 +182,9 @@ export struct ReaderRecoveryNotice {
     return (_old: Area, next: Area): void => {
       if (!this.mounted || identity !== this.measurementIdentity()) return;
       const height = Number(next.height);
-      if (Number.isFinite(height) && height >= 0) this.actionsHeight = height;
+      if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.actionsHeight) > 0.1) {
+        this.actionsHeight = height;
+      }
     };
   }
 

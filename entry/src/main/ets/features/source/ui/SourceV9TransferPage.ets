@@ -838,7 +838,7 @@ export struct SourceV9TransferPage {
           (this.state.checkingStage ? ' · ' + this.state.checkingStage : '') : '检测进度')
           .fontSize(12).fontColor(this.color('TOK_INK')).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM);
         Progress({ value: this.state.completedChecks, total: this.state.totalChecks, type: ProgressType.Linear })
-          .width('100%').color(this.primary()).backgroundColor(this.color('app.sourceUi.field'));
+          .width('100%').height(4).style({ strokeWidth: 4 }).color(this.primary()).backgroundColor(this.color('app.sourceUi.field'));
         Text(this.state.completedChecks + ' / ' + this.state.totalChecks + ' · 通过 ' +
           (this.state.completedChecks - this.state.checkFailures - this.state.unavailableChecks) +
           ' · 未通过 ' + this.state.checkFailures)

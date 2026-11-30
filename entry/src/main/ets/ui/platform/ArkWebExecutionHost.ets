@@ -277,7 +277,10 @@ export struct ArkWebExecutionHost {
     return (_old: Area, next: Area): void => {
       if (!this.mounted || !this.interactive || this.currentSurface !== surface ||
         revision !== this.readerWindowMetricsRevision) return;
-      this.measuredToolbarHeight = readerPageAreaLength(next.height);
+      const height = readerPageAreaLength(next.height);
+      if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.measuredToolbarHeight) > 0.1) {
+        this.measuredToolbarHeight = height;
+      }
     };
   }
 
@@ -286,7 +289,10 @@ export struct ArkWebExecutionHost {
     return (_old: Area, next: Area): void => {
       if (!this.mounted || !this.interactive || this.currentSurface !== surface ||
         revision !== this.readerWindowMetricsRevision) return;
-      this.measuredControlsHeight = readerPageAreaLength(next.height);
+      const height = readerPageAreaLength(next.height);
+      if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.measuredControlsHeight) > 0.1) {
+        this.measuredControlsHeight = height;
+      }
     };
   }
 
