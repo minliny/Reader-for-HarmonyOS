@@ -251,8 +251,12 @@ export struct BookshelfShell {
     .onAreaChange((_old: Area, area: Area): void => {
       const height = this.numericAreaLength(area.height);
       const originY = this.numericAreaLength(area.globalPosition?.y ?? 0);
-      if (Number.isFinite(height) && height >= 0) this.recoveryViewportHeight = height;
-      if (Number.isFinite(originY)) this.recoveryOriginY = originY;
+      if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.recoveryViewportHeight) > 0.1) {
+        this.recoveryViewportHeight = height;
+      }
+      if (Number.isFinite(originY) && Math.abs(originY - this.recoveryOriginY) > 0.1) {
+        this.recoveryOriginY = originY;
+      }
     });
   }
 

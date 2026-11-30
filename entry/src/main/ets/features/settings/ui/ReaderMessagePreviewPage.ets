@@ -168,8 +168,16 @@ export struct ReaderMessagePreviewPage {
       overlayContent: (): void => { this.previewOverlay(); } })
       .onAreaChange((_old: Area, next: Area): void => {
         if (!this.mounted) return;
-        this.hostRect = new ReaderRectVp(readerPageAreaLength(next.globalPosition.x), readerPageAreaLength(next.globalPosition.y),
-          readerPageAreaLength(next.width), readerPageAreaLength(next.height));
+        const left = readerPageAreaLength(next.globalPosition.x);
+        const top = readerPageAreaLength(next.globalPosition.y);
+        const width = readerPageAreaLength(next.width);
+        const height = readerPageAreaLength(next.height);
+        if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) || !Number.isFinite(height)) return;
+        const prev = this.hostRect;
+        if (Math.abs(left - prev.left) > 0.1 || Math.abs(top - prev.top) > 0.1 ||
+          Math.abs(width - prev.width) > 0.1 || Math.abs(height - prev.height) > 0.1) {
+          this.hostRect = new ReaderRectVp(left, top, width, height);
+        }
       });
   }
 
