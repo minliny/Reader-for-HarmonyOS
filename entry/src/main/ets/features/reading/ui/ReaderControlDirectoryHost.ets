@@ -486,6 +486,7 @@ export interface ReaderNativeControlFrameInput {
   readonly readableTocCount: () => number;
   readonly currentReadablePosition: () => number;
   readonly currentChapter: () => number;
+  readonly chapterSelectionPending: () => boolean;
   readonly controlInputEnabled: () => boolean;
   readonly controlObscured: () => boolean;
   readonly chapterStartBookmarkEnabled: () => boolean;
@@ -550,6 +551,8 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
     dockOffsetY: activeLaunch?.sample.dockOffsetY ?? 0,
     recovering: activeLaunch?.ownership === 'handoffPending',
   };
+  const selectionPending = input.chapterSelectionPending();
+  const retainBookmarks = controlVisible && selectionPending && previous !== undefined;
   const document: ReaderControlDocumentSnapshot = {
     bookTitle: input.route().bookTitle,
     chapterTitle: input.chrome().chapterTitle,
@@ -559,6 +562,7 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       name: input.route().sourceName,
     },
     progressPercent: input.pageChrome.controlProgress(),
+    chapterSelectionPending: selectionPending,
     totalChapters: input.mount.entryCatalogNavigation?.readableChapterCount ?? input.readableTocCount(),
     readableChapterPosition: input.currentReadablePosition(),
     chapterIndex: input.currentChapter(),
@@ -568,10 +572,10 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       message: input.bookmarkMessage(),
       recovery: input.bookmarkRecovery(),
       book: previous === undefined ? input.bookmarkIdentity() : previous.document.bookmarks.book,
-      pageStatus: controlVisible ?
-        input.bookmark.controlStatus(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision) : 'unknown',
-      pageEnabled: controlVisible &&
-        input.bookmark.controlEnabled(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision),
+      pageStatus: retainBookmarks ? previous.document.bookmarks.pageStatus : (controlVisible ?
+        input.bookmark.controlStatus(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision) : 'unknown'),
+      pageEnabled: retainBookmarks ? previous.document.bookmarks.pageEnabled : (controlVisible &&
+        input.bookmark.controlEnabled(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision)),
     },
     catalog: {
       publication: previous === undefined ? input.directory.publication : previous.document.catalog.publication,
@@ -582,6 +586,7 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       chapterCount: input.mount.entryCatalogNavigation?.chapterCount ?? input.chrome().tocEntries.length,
       position: input.directory.catalogPosition(),
       defaultEntries: EMPTY_CONTROL_DIRECTORY,
+      contentMetrics: input.session().contentMetrics,
     },
     search: {
       query: input.chrome().quickSearchQuery,
@@ -711,6 +716,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.source.bookId === second.source.bookId &&
     first.source.name === second.source.name &&
     first.progressPercent === second.progressPercent &&
+    first.chapterSelectionPending === second.chapterSelectionPending &&
     first.totalChapters === second.totalChapters &&
     first.readableChapterPosition === second.readableChapterPosition &&
     first.chapterIndex === second.chapterIndex &&
@@ -739,6 +745,7 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.download.bookActive === second.download.bookActive &&
     first.allowChapterRefresh === second.allowChapterRefresh &&
     first.catalog.defaultEntries === second.catalog.defaultEntries &&
+    first.catalog.contentMetrics === second.catalog.contentMetrics &&
     first.search.manga === second.search.manga;
 }
 

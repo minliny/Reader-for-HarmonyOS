@@ -208,16 +208,22 @@ export class ReaderReadingPageChromeHost {
   controlProgress(): number {
     const metrics = this.document.metrics();
     const measured = this.document.measured();
+    const retained = measured.chapter === undefined ? this.document.retained() : undefined;
+    const chapterIndex = measured.chapter?.chapterIndex ?? retained?.context.chapter.chapterIndex ?? -1;
+    const chapterOffset = measured.chapter !== undefined ? measured.desiredChapterOffset : (retained?.page.startScalar ?? 0);
     if (metrics !== undefined) {
-      return this.document.metricsPercent(metrics, measured.chapter?.chapterIndex ?? -1, measured.desiredChapterOffset);
+      return this.document.metricsPercent(metrics, chapterIndex, chapterOffset);
     }
     if (this.document.catalogPending() && this.document.catalogCount() === undefined) return 0;
     const count = this.document.catalogCount() ?? this.document.toc().length;
     if (count === 0) return 0;
-    const position = this.document.readablePosition(measured.chapter?.chapterIndex ?? -1);
+    const position = this.document.readablePosition(chapterIndex);
     if (position < 0) return 0;
+    const chapterProgress = measured.chapter !== undefined ? measured.desiredChapterProgress :
+      (retained !== undefined && retained.context.layoutMap.scalarCount() > 0 ?
+        retained.page.startScalar / retained.context.layoutMap.scalarCount() : 0);
     return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX,
-      ((position + normalizeReadingProgressRatio(measured.desiredChapterProgress)) / count) * READER_CONTROL_PROGRESS_MAX));
+      ((position + normalizeReadingProgressRatio(chapterProgress)) / count) * READER_CONTROL_PROGRESS_MAX));
   }
 
   currentBodyChrome(): ReaderPageChromeSnapshot {
