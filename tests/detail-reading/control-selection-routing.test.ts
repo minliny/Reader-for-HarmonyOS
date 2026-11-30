@@ -9,9 +9,12 @@ import {
   readerControlBookmarkPosition, readerControlStepAnchorChapterIndex,
   reconcileReaderControlPendingProgress, reduceReaderControlProgressHaptic,
   reduceReaderControlProgressSlider, resolveReaderControlCatalogSelection,
-  type ReaderControlCatalogTarget, type ReaderControlObservedCommit, type ReaderDirectorySelectionFacts,
-  type ReaderQuickSearchSelectionFacts,
+  resolveReaderControlProgressChapterPreview,
+  type ReaderControlCatalogTarget, type ReaderControlObservedCommit, type ReaderControlProgressChapterLookup,
+  type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
+import { ReaderDirectoryDataPublication } from
+  '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryDataSnapshot.ts';
 import type { ReaderControlSelectionOwner, ReaderControlSelectionTicket } from
   '../../entry/src/main/ets/features/reading/application/ReaderControlSelectionTransaction.ts';
 import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryTargetProof.ts';
@@ -19,6 +22,10 @@ import type { LocalReadingContentMetrics, LocalReadingTocEntry } from
   '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
 import { ReaderControlBookmarkRead, readerBookmarkReadFailureSuperseded, type ReaderControlBookmarkReadIntent } from
   '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
+import {
+  READER_HAPTIC_EFFECT_CLOCK_TIMER, READER_HAPTIC_EFFECT_HARD, READER_HAPTIC_EFFECT_SOFT,
+  resolveReaderHapticCommand,
+} from '../../entry/src/main/ets/ui/controls/ReaderTouchHapticPolicy.ts';
 
 const scope = { sourceId: 'remote', bookId: 'book', chapterIndex: 5, bodyVersion: 'body', processingVersion: 'rules' };
 
@@ -306,65 +313,96 @@ test('progress slider reduction handles drag, track click, deduplicated end, rep
   });
 });
 
-test('progress slider haptic reduction fires on begin, cooldown-gated moving ticks, boundary entry, and click', () => {
+test('progress slider haptic reduction emits semantic effects for begin, ticks, boundary entry, and click', () => {
   let state = createReaderControlProgressHapticState();
   const begin = reduceReaderControlProgressHaptic(state, 10.2, 'begin', 0, 100, 1000);
-  assert.equal(begin.trigger, true);
+  assert.equal(begin.effect, 'tap');
   state = begin.state;
 
   // Same integer bucket inside or outside cooldown does not re-trigger.
   const sameBucket = reduceReaderControlProgressHaptic(state, 10.4, 'moving', 0, 100, 1100);
-  assert.equal(sameBucket.trigger, false);
+  assert.equal(sameBucket.effect, 'none');
   state = sameBucket.state;
 
   // New integer bucket inside cooldown window does not trigger.
   const tooSoon = reduceReaderControlProgressHaptic(state, 11.2, 'moving', 0, 100,
     1000 + READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS - 1);
-  assert.equal(tooSoon.trigger, false);
+  assert.equal(tooSoon.effect, 'none');
   state = tooSoon.state;
 
-  // New integer bucket after cooldown triggers and updates lastBucket/lastHapticMs.
+  // New integer bucket after cooldown triggers tick and updates lastBucket/lastHapticMs.
   const tick = reduceReaderControlProgressHaptic(state, 12.1, 'moving', 0, 100,
     1000 + READER_CONTROL_PROGRESS_HAPTIC_MIN_INTERVAL_MS);
-  assert.equal(tick.trigger, true);
+  assert.equal(tick.effect, 'tick');
   state = tick.state;
 
-  // Entering min/max boundary triggers immediately even inside cooldown.
+  // Entering min/max boundary triggers boundary immediately even inside cooldown.
   const hitMax = reduceReaderControlProgressHaptic(state, 100, 'moving', 0, 100,
     tick.state.lastHapticMs + 5);
-  assert.equal(hitMax.trigger, true);
+  assert.equal(hitMax.effect, 'boundary');
   state = hitMax.state;
 
   // Staying at max boundary does not re-trigger.
   const stayMax = reduceReaderControlProgressHaptic(state, 105, 'moving', 0, 100,
     hitMax.state.lastHapticMs + 100);
-  assert.equal(stayMax.trigger, false);
+  assert.equal(stayMax.effect, 'none');
   state = stayMax.state;
 
-  // Leaving boundary then entering min boundary triggers immediately.
+  // Leaving boundary then entering min boundary triggers tick then boundary immediately.
   const mid = reduceReaderControlProgressHaptic(state, 50, 'moving', 0, 100,
     hitMax.state.lastHapticMs + 200);
-  assert.equal(mid.trigger, true);
+  assert.equal(mid.effect, 'tick');
   const hitMin = reduceReaderControlProgressHaptic(mid.state, 0, 'moving', 0, 100,
     mid.state.lastHapticMs + 5);
-  assert.equal(hitMin.trigger, true);
+  assert.equal(hitMin.effect, 'boundary');
 
   // Release resets state without firing.
   const end = reduceReaderControlProgressHaptic(hitMin.state, 0, 'end', 0, 100, 2000);
-  assert.equal(end.trigger, false);
+  assert.equal(end.effect, 'none');
   assert.deepEqual(end.state, createReaderControlProgressHapticState());
 
-  // Track click triggers once.
+  // Track click triggers tap once and trailing end does not fire.
   const click = reduceReaderControlProgressHaptic(end.state, 65, 'click', 0, 100, 2100);
-  assert.equal(click.trigger, true);
+  assert.equal(click.effect, 'tap');
+  const trailingEnd = reduceReaderControlProgressHaptic(click.state, 65, 'end', 0, 100, 2110);
+  assert.equal(trailingEnd.effect, 'none');
 
   // Invalid inputs and 'other' mode are no-ops.
-  assert.deepEqual(reduceReaderControlProgressHaptic(click.state, Number.NaN, 'begin', 0, 100, 2200), {
-    state: click.state, trigger: false,
+  assert.deepEqual(reduceReaderControlProgressHaptic(trailingEnd.state, Number.NaN, 'begin', 0, 100, 2200), {
+    state: trailingEnd.state, effect: 'none',
   });
-  assert.deepEqual(reduceReaderControlProgressHaptic(click.state, 70, 'other', 0, 100, 2300), {
-    state: click.state, trigger: false,
+  assert.deepEqual(reduceReaderControlProgressHaptic(trailingEnd.state, 70, 'other', 0, 100, 2300), {
+    state: trailingEnd.state, effect: 'none',
   });
+});
+
+test('touch haptic command resolver prefers preset effects and falls back gracefully', () => {
+  const allSupported = (): boolean => true;
+  assert.deepEqual(resolveReaderHapticCommand('tick', allSupported), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_CLOCK_TIMER, count: 1, intensity: 50,
+  });
+  assert.deepEqual(resolveReaderHapticCommand('tap', allSupported), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_SOFT, count: 1, intensity: 70,
+  });
+  assert.deepEqual(resolveReaderHapticCommand('boundary', allSupported), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_HARD, count: 1, intensity: 80,
+  });
+
+  const softOnly = (effectId: string): boolean => effectId === READER_HAPTIC_EFFECT_SOFT;
+  assert.deepEqual(resolveReaderHapticCommand('tick', softOnly), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_SOFT, count: 1, intensity: 45,
+  });
+  assert.deepEqual(resolveReaderHapticCommand('tap', softOnly), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_SOFT, count: 1, intensity: 70,
+  });
+  assert.deepEqual(resolveReaderHapticCommand('boundary', softOnly), {
+    type: 'preset', effectId: READER_HAPTIC_EFFECT_SOFT, count: 1, intensity: 90,
+  });
+
+  const noneSupported = (): boolean => false;
+  assert.deepEqual(resolveReaderHapticCommand('tick', noneSupported), { type: 'time', duration: 6 });
+  assert.deepEqual(resolveReaderHapticCommand('tap', noneSupported), { type: 'time', duration: 10 });
+  assert.deepEqual(resolveReaderHapticCommand('boundary', noneSupported), { type: 'time', duration: 12 });
 });
 
 test('pending progress retention holds committed percent across async load until selection settles', () => {
@@ -391,4 +429,54 @@ test('pending progress retention holds committed percent across async load until
   assert.deepEqual(pending, { committedPercent: -1, observedPending: false });
   assert.equal(effectiveReaderControlProgressPercent(-1, pending.committedPercent, 73.1, 0, 100), 73.1);
   assert.equal(effectiveReaderControlProgressPercent(-1, -1, Number.NaN, 0, 100), 0);
+});
+
+test('progress chapter preview resolves complete online and local catalogs without premature body loading', () => {
+  const entries: LocalReadingTocEntry[] = [
+    { index: 0, title: 'Volume 1', navigable: false, downloadState: 'unknown' },
+    { index: 1, title: 'Chapter 1', navigable: true, downloadState: 'unknown' },
+    { index: 2, title: '', displayTitle: 'Chapter 2 Display', navigable: true, downloadState: 'unknown' },
+    { index: 3, title: 'Chapter 3', navigable: true, downloadState: 'unknown' },
+  ];
+  const pub = new ReaderDirectoryDataPublication();
+  const rev = pub.publish(entries, 1);
+  const readableToc = pub.readableEntriesAt(rev);
+  assert.deepEqual(readableToc.map((item: LocalReadingTocEntry): number => item.index), [1, 2, 3]);
+
+  // Incomplete catalog never guesses preview chapter titles.
+  assert.equal(resolveReaderControlProgressChapterPreview(50, false, readableToc), undefined);
+  assert.equal(resolveReaderControlProgressChapterPreview(Number.NaN, true, readableToc), undefined);
+  assert.equal(resolveReaderControlProgressChapterPreview(50, true, []), undefined);
+
+  // Online / no-metrics complete catalog maps uniformly across readable entries.
+  assert.deepEqual(resolveReaderControlProgressChapterPreview(0, true, readableToc), {
+    chapterIndex: 1, chapterTitle: 'Chapter 1', readableChapterPosition: 0,
+  });
+  assert.deepEqual(resolveReaderControlProgressChapterPreview(50, true, readableToc), {
+    chapterIndex: 2, chapterTitle: 'Chapter 2 Display', readableChapterPosition: 1,
+  });
+  assert.deepEqual(resolveReaderControlProgressChapterPreview(100, true, readableToc), {
+    chapterIndex: 3, chapterTitle: 'Chapter 3', readableChapterPosition: 2,
+  });
+
+  // Local / exact-metrics complete catalog uses wholeBookAnchorForPercent + publication lookup or scan fallback.
+  const metrics: LocalReadingContentMetrics = {
+    totalScalarLength: 1000,
+    chapters: [
+      { chapterIndex: 1, scalarLength: 100, cumulativeStart: 0, cumulativeEnd: 100 },
+      { chapterIndex: 2, scalarLength: 700, cumulativeStart: 100, cumulativeEnd: 800 },
+      { chapterIndex: 3, scalarLength: 200, cumulativeStart: 800, cumulativeEnd: 1000 },
+    ],
+  };
+  const lookup = (chapterIndex: number): ReaderControlProgressChapterLookup | undefined => {
+    const entry = pub.entryAt(rev, chapterIndex);
+    const readablePosition = pub.readableRankAt(rev, chapterIndex);
+    return entry !== undefined && readablePosition !== undefined ? { entry, readablePosition } : undefined;
+  };
+  assert.deepEqual(resolveReaderControlProgressChapterPreview(20, true, readableToc, metrics, lookup), {
+    chapterIndex: 2, chapterTitle: 'Chapter 2 Display', readableChapterPosition: 1,
+  });
+  assert.deepEqual(resolveReaderControlProgressChapterPreview(90, true, readableToc, metrics), {
+    chapterIndex: 3, chapterTitle: 'Chapter 3', readableChapterPosition: 2,
+  });
 });

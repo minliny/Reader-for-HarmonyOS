@@ -27,7 +27,7 @@ import { ReaderReadingPageChromeHost, type ReaderContinuousChromeCatalogWitness,
   type ReaderPageChromeEffects, type ReaderRetainedChapterFrame } from './ReaderReadingPageChromeHost';
 import { ReaderReadingProgressHost, type ReaderReadingProgressOwners, type ReaderReadingProgressView, type ReaderReadingExitEffects,
   type ReaderReadingBackControls } from './ReaderReadingProgressHost';
-import { type ReaderControlAdmissionBatch, type ReaderControlPlaybackSourceMinimum, ReaderControlGeometryHost, type ReaderControlGeometryScene,
+import { type ReaderControlPlaybackSourceMinimum, ReaderControlGeometryHost, type ReaderControlGeometryScene,
   type ReaderControlGeometryPublication, type ReaderControlGeometryEffects } from './ReaderControlGeometryHost';
 import { ReaderReadingMeasurementAdmissionHost, type ReaderMeasuredPageAdmissionNative, type ReaderMeasuredPageAdmissionView,
   type ReaderMeasuredPageAdmissionFlow, type ReaderMeasuredPageAdmissionFacts, type ReaderMeasuredPageVisibility,
@@ -271,15 +271,15 @@ const READER_CONTENT_SEARCH_PAGE_SIZE = 50;
 @Component
 export struct ReadingExperience {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  @StorageLink('readerAppScheme') @Watch('reconcileSessionLaunchLayout') private readerAppScheme: string = 'day';
-  @StorageLink('readerSystemScheme') private readerSystemScheme: string = 'day';
+  @StorageProp('readerAppScheme') @Watch('reconcileSessionLaunchLayout') private readerAppScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private readerSystemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private launchNavigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
-  @StorageLink('readerAppearanceRevision') @Watch('onSharedAppearanceChanged') private sharedAppearanceRevision: number = 0;
-  @StorageLink('readerAppForeground') @Watch('onAppForegroundChanged') appForeground: boolean = true;
+  @StorageProp('readerAppearanceRevision') @Watch('onSharedAppearanceChanged') private sharedAppearanceRevision: number = 0;
+  @StorageProp('readerAppForeground') @Watch('onAppForegroundChanged') appForeground: boolean = true;
   @StorageLink('readerSmartGestureSettings') @Watch('syncSmartGestureMonitor')
   private smartGestureSettings: ReaderSmartGestureSettings = DEFAULT_READER_SMART_GESTURES;
-  @StorageLink('readerWindowMetricsRevision') @Watch('onWindowMetricsRevisionChanged')
+  @StorageProp('readerWindowMetricsRevision') @Watch('onWindowMetricsRevisionChanged')
   readerWindowMetricsRevision: number = 0;
   @Prop @Watch('onReaderIdentityChanged') sourceId: string = LOCAL_READING_SOURCE_ID;
   @Prop @Watch('onReaderIdentityChanged') bookId: string;
@@ -348,11 +348,7 @@ export struct ReadingExperience {
    */
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
     (_chapterIndex: number, _chapterTitle: string): void => {};
-  @Prop inBookshelf: boolean = true;
   onOpenBookInfo: () => void = (): void => {};
-  onOpenDownloads: () => void = (): void => {};
-  onToggleShelf: () => void = (): void => {};
-  onOpenGroup: (focusId?: string) => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
   onDeleteBookmarks: (bookmarkTimes: number[]) => void = (_bookmarkTimes: number[]): void => {};
   onDownloadChapter: (chapterIndex: number) => void = (_chapterIndex: number): void => {};
@@ -846,12 +842,6 @@ export struct ReadingExperience {
     readRevision: (): number => this.chromeState.controlMinimumRevision,
     publishRevision: (revision: number): void => this.publishChromeState({ controlMinimumRevision: revision }),
     publishReady: (ready: boolean): void => this.publishChromeState({ controlMinimumReady: ready }),
-    publishAdmissionBatch: (batch: ReaderControlAdmissionBatch): void => this.publishChromeState({
-      controlMinimumRevision: batch.revision,
-      controlMinimumReady: batch.ready,
-      controlPresentationReceipt: batch.receipt !== undefined ? { value: batch.receipt } : undefined,
-      controlNavigationIntent: batch.clearIntent ? { value: undefined } : undefined,
-    }),
     publishTemporaryLayer: (kind: ReaderControlTemporaryInputKind): void => this.publishChromeState({ controlTemporaryLayerPresented: kind }),
     publishTemporaryDismiss: (revision: number): void => this.publishChromeState({ dismissControlTemporaryRevision: revision }),
     publishTemporaryRetire: (revision: number): void => this.publishChromeState({ retireControlTemporaryRevision: revision }),
@@ -860,11 +850,7 @@ export struct ReadingExperience {
     commitNavigation: (location: ReaderControlLocation, intent: ReaderControlNavigationIntent, source: ReaderControlSessionState,
       session: ReaderControlSessionState): ReaderControlPage | undefined => {
       return this.controlDirectory.acceptMeasuredVisit(location, intent, source, session,
-        (): void => {
-          if (this.chromeState.controlNavigationIntent !== undefined) {
-            this.publishChromeState({ controlNavigationIntent: { value: undefined } });
-          }
-        });
+        (): void => this.publishChromeState({ controlNavigationIntent: { value: undefined } }));
     },
     prepareControlPage: (page: ReaderControlPage): void => this.controlInteraction.prepareControlPage(page),
     prepareReplace: (): void => this.controlInteraction.prepareControlReplacePage(),
@@ -1233,8 +1219,7 @@ export struct ReadingExperience {
     capsuleHeight: (): number => this.auxiliarySession.activeSessionCapsuleHeight(),
   };
   private readonly pageChromeEffects: ReaderPageChromeEffects = {
-    publishClock: (text: string, batteryPercent: number): void =>
-      this.publishChromeState({ pageChromeClockText: text, pageChromeBatteryPercent: batteryPercent }),
+    publishClock: (text: string): void => this.publishChromeState({ pageChromeClockText: text }),
     advanceRenderRevision: (): void =>
       this.publishPageTurnProjection({ pageTurnRenderRevision: this.pageTurnProjection.pageTurnRenderRevision + 1 }),
     scheduleTextures: (): void => this.turnRuntime.presentation.texture.schedule(),
@@ -1540,7 +1525,7 @@ export struct ReadingExperience {
     currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.presentedControlChapterIndex()),
     currentChapter: (): number => this.presentedControlChapterIndex(),
     chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
-      this.sessionStatus.loadingChapterIndex !== undefined || this.chapterPresentation.retainedChapterFrame() !== undefined,
+      (this.measuredPage.chapter === undefined && this.chapterPresentation.retainedChapterFrame() !== undefined),
     controlInputEnabled: (): boolean => this.controlInteraction.isControlInputEnabled(),
     controlObscured: (): boolean => this.controlObscured,
     chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
@@ -1551,7 +1536,6 @@ export struct ReadingExperience {
     reducedMotion: (): boolean => this.reduceMotion,
     offlineOperationActive: (): boolean => this.offlineBookOperationActive,
     refreshEnabled: (): boolean => this.controlInteraction.canRefreshCurrentChapter(),
-    inBookshelf: (): boolean => this.inBookshelf,
     verification: (): ReaderControlVerificationSession => this.controlVerification,
     bookmarkIdentity: (): ReaderBookIdentity | undefined => this.bookmarkIdentity,
     searchPublication: this.quickSearchPublication,
@@ -1569,9 +1553,6 @@ export struct ReadingExperience {
         this.readerBookmark.controlEnabled(this.pageTurnProjection.bookmarkPresentationRevision + this.pageTurnProjection.pageTurnRenderRevision),
       windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
       openBookInfo: (): void => this.onOpenBookInfo(),
-      openDownloads: (): void => this.onOpenDownloads(),
-      toggleShelf: (): void => this.onToggleShelf(),
-      openGroup: (focusId?: string): void => this.onOpenGroup(focusId),
       deleteBookmarks: (times: number[]): void => { if (this.bookmarkWriteEnabled()) this.onDeleteBookmarks(times); },
       createBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
         if (this.bookmarkWriteEnabled()) this.onCreateChapterStartBookmark(request);
@@ -1679,9 +1660,8 @@ export struct ReadingExperience {
   }
 
   private presentedControlChapterIndex(): number {
-    const current = this.currentChapterIndex();
-    if (current >= 0) return current;
-    return this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
+    return this.measuredPage.chapter?.chapterIndex ??
+      this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
   }
 
   private captureControlPlaybackPresentation(): ReaderControlPlaybackPresentation {

@@ -75,7 +75,6 @@ export class ReaderControlDirectorySession {
   private visit: number = 0;
   private readonly lifecycle: ReaderControlDirectoryLifecycle;
   private controlPanelFrame: ReaderControlPanelFrame | undefined = undefined;
-  private controlPanelFrameEpoch: number = 0;
   private readonly hiddenTtsState: ReaderTtsState = createReaderTtsState(false);
 
   constructor(initial: ReaderControlSessionState, lifecycle: ReaderControlDirectoryLifecycle) {
@@ -89,26 +88,13 @@ export class ReaderControlDirectorySession {
 
   panelFrame(input: ReaderNativeControlFrameInput): ReaderControlPanelFrame {
     const frame = readerNativeControlFrame(input, this.controlPanelFrame, this.hiddenTtsState);
-    if (frame !== this.controlPanelFrame) {
-      this.controlPanelFrame = frame;
-      this.controlPanelFrameEpoch += 1;
-    }
+    this.controlPanelFrame = frame;
     return frame;
-  }
-
-  syncPanelFrame(input: ReaderNativeControlFrameInput): number {
-    this.panelFrame(input);
-    return this.controlPanelFrameEpoch;
-  }
-
-  currentPanelFrame(): ReaderControlPanelFrame | undefined {
-    return this.controlPanelFrame;
   }
 
 
   beginMount(): void {
     this.controlPanelFrame = undefined;
-    this.controlPanelFrameEpoch = 0;
     this.copyVisual(this.session);
     this.closeRevision = 0;
     this.observedPage = 'home';
@@ -202,17 +188,14 @@ export class ReaderControlDirectorySession {
 export struct ReaderControlDirectoryHost {
   owner: ReaderControlDirectorySession | undefined = undefined;
   onIntent: ReaderControlIntentHandler = defaultReaderControlIntent;
-  @Prop @Watch('onFrameSyncChanged') frameSync: number = 0;
-  @State private panelFrame: ReaderControlPanelFrame | undefined = undefined;
+  @ObjectLink frame: ReaderControlPanelFrame;
   @State @Watch('onNativeControlSessionChanged') private controlSession: ReaderControlSessionState = createReaderControlSessionState();
   private detach: (() => void) | undefined = undefined;
 
   aboutToAppear(): void {
-    this.onFrameSyncChanged();
-    const owner = this.owner;
-    if (owner === undefined) return;
-    this.controlSession = owner.read();
-    this.detach = owner.connect((session: ReaderControlSessionState): void => { this.controlSession = session; });
+    if (this.owner === undefined) return;
+    this.controlSession = this.owner.read();
+    this.detach = this.owner.connect((session: ReaderControlSessionState): void => { this.controlSession = session; });
   }
 
   aboutToDisappear(): void {
@@ -220,25 +203,16 @@ export struct ReaderControlDirectoryHost {
     this.detach = undefined;
   }
 
-  private onFrameSyncChanged(): void {
-    const next = this.owner?.currentPanelFrame();
-    if (next !== undefined && next !== this.panelFrame) {
-      this.panelFrame = next;
-    }
-  }
-
   private onNativeControlSessionChanged(): void {
-    if (this.detach !== undefined) this.owner?.admit(this.controlSession);
+    if (this.detach !== undefined && this.owner !== undefined) this.owner.admit(this.controlSession);
   }
 
   build() {
-    if (this.panelFrame !== undefined) {
-      ReaderControlPanel({
-        panelFrame: this.panelFrame,
-        controlSession: $controlSession,
-        onIntent: this.onIntent,
-      });
-    }
+    ReaderControlPanel({
+      panelFrame: this.frame,
+      controlSession: $controlSession,
+      onIntent: this.onIntent,
+    });
   }
 }
 
@@ -264,9 +238,6 @@ export interface ReaderNativeControlActions {
   readonly bookmarkEnabled: () => boolean;
   readonly windowMetricsRevision: () => number;
   readonly openBookInfo: () => void;
-  readonly openDownloads: () => void;
-  readonly toggleShelf: () => void;
-  readonly openGroup: (focusId?: string) => void;
   readonly deleteBookmarks: (times: number[]) => void;
   readonly createBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void;
   readonly reduceMotion: () => boolean;
@@ -301,7 +272,7 @@ export function readerNativeControlIntent(actors: ReaderNativeControlActors,
       case 'playbackProfileSelected':
         return actors.geometry.acceptPlaybackProfile(intent.receipt, other.windowMetricsRevision());
       case 'minimumMeasurerReady':
-        return actors.geometry.bind(intent.identity, intent.measurer, intent.profileReader, intent.facts, intent.factsGeometryKey, intent.fastSync);
+        return actors.geometry.bind(intent.identity, intent.measurer, intent.profileReader, intent.facts, intent.factsGeometryKey);
       case 'sessionRequest':
         return actors.interaction.requestControlSession(intent.next, intent.origin);
       case 'inputCurrent':
@@ -337,12 +308,6 @@ export function readerNativeControlIntent(actors: ReaderNativeControlActors,
         return actors.directory.requestDownload();
       case 'openBookInfo':
         return other.openBookInfo();
-      case 'openDownloads':
-        return other.openDownloads();
-      case 'toggleShelf':
-        return other.toggleShelf();
-      case 'openGroup':
-        return other.openGroup(intent.focusId);
       case 'pageChange':
         return actors.interaction.setControlPage(intent.page, intent.origin);
       case 'selectChapter':
@@ -532,7 +497,6 @@ export interface ReaderNativeControlFrameInput {
   readonly reducedMotion: () => boolean;
   readonly offlineOperationActive: () => boolean;
   readonly refreshEnabled: () => boolean;
-  readonly inBookshelf: () => boolean;
   readonly verification: () => ReaderControlVerificationSession;
   readonly bookmarkIdentity: () => ReaderBookIdentity | undefined;
   readonly searchPublication: ReaderContentSearchPublication;
@@ -577,8 +541,6 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
   };
   const activeLaunch = input.overlay().sessionLaunch;
   const controlVisible = readerControlHostVisible(input.chrome().controlSession);
-  const selectionPending = input.chapterSelectionPending();
-  const bookmarkRevision = input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision;
   const launch: ReaderControlLaunchSnapshot = {
     sample: activeLaunch === undefined ? undefined : input.auxiliary.sourceSample,
     generation: activeLaunch?.generation ?? 0,
@@ -589,6 +551,8 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
     dockOffsetY: activeLaunch?.sample.dockOffsetY ?? 0,
     recovering: activeLaunch?.ownership === 'handoffPending',
   };
+  const selectionPending = input.chapterSelectionPending();
+  const retainBookmarks = controlVisible && selectionPending && previous !== undefined;
   const document: ReaderControlDocumentSnapshot = {
     bookTitle: input.route().bookTitle,
     chapterTitle: input.chrome().chapterTitle,
@@ -608,11 +572,10 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       message: input.bookmarkMessage(),
       recovery: input.bookmarkRecovery(),
       book: previous === undefined ? input.bookmarkIdentity() : previous.document.bookmarks.book,
-      pageStatus: controlVisible ?
-        (selectionPending && previous !== undefined ? previous.document.bookmarks.pageStatus : input.bookmark.controlStatus(bookmarkRevision)) :
-        'unknown',
-      pageEnabled: controlVisible &&
-        (selectionPending && previous !== undefined ? previous.document.bookmarks.pageEnabled : input.bookmark.controlEnabled(bookmarkRevision)),
+      pageStatus: retainBookmarks ? previous.document.bookmarks.pageStatus : (controlVisible ?
+        input.bookmark.controlStatus(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision) : 'unknown'),
+      pageEnabled: retainBookmarks ? previous.document.bookmarks.pageEnabled : (controlVisible &&
+        input.bookmark.controlEnabled(input.projection().bookmarkPresentationRevision + input.projection().pageTurnRenderRevision)),
     },
     catalog: {
       publication: previous === undefined ? input.directory.publication : previous.document.catalog.publication,
@@ -623,6 +586,7 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       chapterCount: input.mount.entryCatalogNavigation?.chapterCount ?? input.chrome().tocEntries.length,
       position: input.directory.catalogPosition(),
       defaultEntries: EMPTY_CONTROL_DIRECTORY,
+      contentMetrics: input.session().contentMetrics,
     },
     search: {
       query: input.chrome().quickSearchQuery,
@@ -641,7 +605,6 @@ function readerNativeControlFrame(input: ReaderNativeControlFrameInput,
       bookActive: input.offlineOperationActive(),
     },
     allowChapterRefresh: input.refreshEnabled(),
-    inBookshelf: input.inBookshelf(),
   };
   const preferences: ReaderControlPreferencesSnapshot = {
     brightness: {
@@ -781,8 +744,8 @@ function sameDocument(first: ReaderControlDocumentSnapshot, second: ReaderContro
     first.download.bookEnabled === second.download.bookEnabled &&
     first.download.bookActive === second.download.bookActive &&
     first.allowChapterRefresh === second.allowChapterRefresh &&
-    first.inBookshelf === second.inBookshelf &&
     first.catalog.defaultEntries === second.catalog.defaultEntries &&
+    first.catalog.contentMetrics === second.catalog.contentMetrics &&
     first.search.manga === second.search.manga;
 }
 
