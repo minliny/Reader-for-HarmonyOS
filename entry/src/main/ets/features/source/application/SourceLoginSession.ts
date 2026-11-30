@@ -6,6 +6,7 @@ export type SourceLoginValue = string;
 export type SourceLoginFormState = {
   sourceId: string;
   mode: SourceLoginInspection['mode'];
+  loginUrl?: string;
   fields: SourceLoginField[];
   values: Record<string, SourceLoginValue>;
   generation: number;
@@ -25,7 +26,8 @@ export class SourceLoginSession {
       if (field.default !== undefined) values[field.name] = field.default;
     }
     const state: SourceLoginFormState = {
-      sourceId: inspection.sourceId, mode: inspection.mode, fields: inspection.fields.slice(), values,
+      sourceId: inspection.sourceId, mode: inspection.mode, loginUrl: inspection.loginUrl,
+      fields: inspection.fields.slice(), values,
       generation: ++this.nextGeneration, submitting: false,
     };
     this.state = state;

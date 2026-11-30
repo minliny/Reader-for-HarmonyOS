@@ -25,6 +25,15 @@ export struct SourceLoginOverlay {
     return ['true', '1', 'yes', 'on'].includes(this.value(field).toLowerCase());
   }
 
+  private options(field: SourceLoginField): string[] {
+    return field.options ?? [];
+  }
+
+  private selectedIndex(field: SourceLoginField): number {
+    const options = this.options(field);
+    return Math.max(0, options.indexOf(this.value(field)));
+  }
+
   @Builder
   private fieldView(field: SourceLoginField) {
     if (field.type === 'text' || field.type === 'password') {
@@ -42,12 +51,11 @@ export struct SourceLoginOverlay {
           inputIdentity: `${this.state.sourceId}:${this.state.generation}:${field.name}`, accessibilityLabel: field.label ?? field.name,
           onToggle: (value: boolean): void => this.onValueChange(field.name, value ? 'true' : 'false') });
       }.width('100%').margin({ bottom: 10 });
-    } else if (field.type === 'select' && field.options !== undefined && field.options.length > 0) {
-      const options = field.options;
-      const selected = Math.max(0, options.indexOf(this.value(field)));
+    } else if (field.type === 'select' && this.options(field).length > 0) {
       Row() {
         Text(field.label ?? field.name).layoutWeight(1);
-        ReaderInlineSelect({ value: options[selected] ?? options[0], options, selectedIndex: selected,
+        ReaderInlineSelect({ value: this.options(field)[this.selectedIndex(field)] ?? this.options(field)[0],
+          options: this.options(field), selectedIndex: this.selectedIndex(field),
           reduceMotion: this.reduceMotion, actionEnabled: this.inputEnabled && !this.state.submitting,
           onSelect: (_index: number, value: string): void => this.onValueChange(field.name, value) });
       }.width('100%').margin({ bottom: 10 });
