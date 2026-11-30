@@ -1028,9 +1028,7 @@ function DownloadOperationsSurface(owner: SharedDownloadSheetsOwner, input: Down
       header: (): void => owner.view.sheetSlots.operationsHeader(input.opening),
       body: (): void => owner.view.sheetSlots.operationsBody(input.opening) })
       .hitTestBehavior(HitTestMode.Default);
-  }
-    .animation(owner.view.input.reduceMotion() ? readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim'))
-    .width('100%')
+  }.width('100%')
     .padding({ left: owner.sheetSafeLeft(), right: owner.sheetSafeRight() })
     .onAppear((): void => owner.onSheetActorAppeared(input.attachment, input.ownerGeneration, 'operations:' + input.opening, input.opening))
     .transition(owner.view.input.reduceMotion() ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : TransitionEffect.asymmetric(
@@ -1482,13 +1480,14 @@ interface DownloadConfirmationOverlayInput {
 @Builder
 function DownloadConfirmationOverlay(owner: SharedDownloadSheetsOwner, input: DownloadConfirmationOverlayInput) {
   Stack({ alignContent: Alignment.TopStart }) {
-    // A nested confirmation keeps the sheet's existing backdrop in place.
     Stack().width('100%').height('100%')
       .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
         downloadVisualColor('scrim', owner.view.frame.scheme())))
       .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
         [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-      .accessibilityLevel('no');
+      .accessibilityLevel('no')
+      .transition(TransitionEffect.OPACITY.animation(owner.view.input.reduceMotion() ?
+        readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim')));
     ReaderDialogViewport({ host: owner.confirmationHost(), edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,
       content: (width: number, height: number): void =>
         owner.view.sheetSlots.confirmationSurface(input.opening, width, height),

@@ -10,7 +10,7 @@ import {
   TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROL_HEADER_UI, TYPE_READER_CONTROL_HEADER_INTER,
   TYPE_READER_CONTROL_COLLAPSE_UI, TYPE_READER_CONTROL_COLLAPSE_INTER,
   TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL, TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL,
-  TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL, TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL_ACTIVE,
+  TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL,
 } from '../../../ui/foundation/ReaderTypography';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
@@ -28,8 +28,7 @@ import { readerControlIsDirectSheet } from './ReaderControlHostSession';
 import {
   measureReaderControlMinimum, readerControlModuleFactsDisplayEqual, readerControlModuleFactsGeometryKey,
   type ReaderControlHomeFormProfile, type ReaderControlMeasuredProfile, type ReaderControlMeasuredProfileReader,
-  type ReaderControlMinimumMeasurement, type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile,
-  type ReaderControlPresentationReceipt,
+  type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile, type ReaderControlPresentationReceipt,
 } from './ReaderControlMinimumMeasurement';
 import { readerControlMotionBounds } from './ReaderControlMotionGeometry';
 import type { ReaderControlIntent, ReaderControlIntentResult, ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
@@ -42,7 +41,7 @@ import { readerControlSettingsMinimumFacts } from './ReaderControlSettingsMinimu
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { readerControlTtsMinimumFacts } from './ReaderControlTtsMinimum';
 import {
-  READER_FULL_PANEL_TOP, readerControlCandidateWidths, resolveReaderControlLayout, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
+  READER_FULL_PANEL_TOP, resolveReaderControlLayout, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
   type ReaderControlCandidateWidths, type ReaderControlContentModule, type ReaderControlModuleMeasurer,
 } from './ReaderLayoutGeometry';
 
@@ -100,14 +99,6 @@ export class ReaderControlPanelMinimumHost {
   private directoryMinimumInputs: string = '';
   private baseControlReceipt: ReaderControlPresentationReceipt | undefined = undefined;
   private directSheetReceipt: ReaderControlPresentationReceipt | undefined = undefined;
-  private readonly islandMeasurementCache: Map<string, ReaderControlMinimumMeasurement> = new Map();
-  private islandMeasurementEnvironment: string = '';
-  private cachedHomeFormsKey: string = '';
-  private cachedHomeQuick: ReaderControlHomeFormProfile | undefined = undefined;
-  private cachedHomeFull: ReaderControlHomeFormProfile | undefined = undefined;
-  private readonly preparedByModule: Map<string, ReaderControlPreparedModuleProfile> = new Map();
-  private readonly preparedWrapByModule: Map<string, ReaderControlPreparedModuleProfile> = new Map();
-  private readonly preparedScopeByModule: Map<string, string> = new Map();
   private diagnosticMinimumIdentity: string = '';
   private diagnosticMinimumModule: string = '';
   private diagnosticMinimumMeasurer: ReaderControlModuleMeasurer | undefined = undefined;
@@ -130,7 +121,6 @@ export class ReaderControlPanelMinimumHost {
       TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL.fontFamily,
       TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily,
       TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontFamily,
-      TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL_ACTIVE.fontFamily,
       TYPE_READER_CONTROL_HEADER_UI.fontFamily, TYPE_READER_CONTROL_HEADER_INTER.fontFamily,
       TYPE_READER_CONTROL_COLLAPSE_UI.fontFamily, TYPE_READER_CONTROL_COLLAPSE_INTER.fontFamily];
     void Promise.all(families.map((family: string): Promise<void> => prepareReaderFontFamily(family)))
@@ -145,14 +135,9 @@ export class ReaderControlPanelMinimumHost {
     this.view.onIntent({ kind: 'minimumMeasurerReady', identity: this.view.facts().geometry.minimum.identity, measurer: undefined });
     this.minimumFontsReady = false;
     this.minimumProfiles.clear();
-    this.islandMeasurementCache.clear();
-    this.islandMeasurementEnvironment = '';
-    this.cachedHomeFormsKey = '';
-    this.cachedHomeQuick = undefined;
-    this.cachedHomeFull = undefined;
-    this.preparedByModule.clear();
-    this.preparedWrapByModule.clear();
-    this.preparedScopeByModule.clear();
+    this.basePreparedInputSource = undefined;
+    this.basePreparedInputScope = '';
+    this.basePreparedInputProfile = undefined;
     this.baseControlReceipt = undefined;
     this.directSheetReceipt = undefined;
   }
@@ -175,10 +160,6 @@ export class ReaderControlPanelMinimumHost {
   private defaultMinimumFacts(): ReaderControlModuleFacts {
     const module = this.minimumModule();
     const location = this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession());
-    return this.defaultMinimumFactsFor(module, location);
-  }
-
-  private defaultMinimumFactsFor(module: ReaderControlContentModule, location: ReaderControlLocation): ReaderControlModuleFacts {
     if (module === 'directory') {
       const inputs = JSON.stringify([this.view.facts().geometry.minimum.identity, location.directoryTab, this.view.facts().document.chapterIndex,
         this.view.facts().document.catalog.complete, this.view.facts().document.catalog.chapterCount, this.view.facts().document.catalog.loading, this.view.facts().document.catalog.loadFailed,
@@ -304,30 +285,6 @@ export class ReaderControlPanelMinimumHost {
     return this.basePreparedInputProfile;
   }
 
-  basePreparedMinimumFor(module: ReaderControlContentModule): ReaderControlPreparedModuleProfile | undefined {
-    const active = this.baseReceipt();
-    if (active !== undefined && active.profile.module === module) {
-      return this.basePreparedMinimum();
-    }
-    const stored = this.preparedByModule.get(module);
-    if (stored === undefined) return undefined;
-    const scope = `${this.view.facts().geometry.minimum.ownerKey}|${stored.identity}|${stored.key}|${this.view.currentOwnerScope()}`;
-    const existing = this.preparedWrapByModule.get(module);
-    if (this.preparedScopeByModule.get(module) === scope && existing !== undefined) {
-      return existing;
-    }
-    const wrapped: ReaderControlPreparedModuleProfile = {
-      identity: stored.identity,
-      key: stored.key,
-      moduleData: stored.moduleData,
-      facts: stored.facts,
-      ownerCurrent: this.view.captureControlGuard(),
-    };
-    this.preparedScopeByModule.set(module, scope);
-    this.preparedWrapByModule.set(module, wrapped);
-    return wrapped;
-  }
-
   directSheetLayout(): ReaderControlLayoutSnapshot {
     const receipt = this.directSheetReceipt;
     if (this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined &&
@@ -377,20 +334,15 @@ export class ReaderControlPanelMinimumHost {
   }
 
   onPresentationReceiptChanged(): void {
+    if (!this.minimumPresentationAvailable()) return;
     const receipt = this.view.facts().geometry.minimum.receipt;
-    if (receipt === undefined || receipt.identity !== this.committedMinimumIdentity() ||
-      receipt.environmentKey !== this.view.facts().geometry.minimum.environmentKey) return;
-    if (this.view.facts().geometry.minimum.preparedRequired && !this.isReceiptValid(receipt)) return;
+    if (receipt === undefined || receipt.identity !== this.committedMinimumIdentity() || receipt.environmentKey !== this.view.facts().geometry.minimum.environmentKey) return;
     const location = receipt.location;
     const previous = this.view.contentLocation();
-    if (this.isDirectSheetReceipt(receipt)) {
+    if (this.view.facts().geometry.directSheet && location.level === 'secondary' && readerControlIsDirectSheet(location.module)) {
       this.directSheetReceipt = receipt;
-    } else {
+    } else if (location.level !== 'hidden') {
       this.baseControlReceipt = receipt;
-      if (receipt.prepared !== undefined && receipt.profile.module !== 'home') {
-        this.preparedByModule.set(receipt.profile.module, receipt.prepared);
-        this.preparedScopeByModule.delete(receipt.profile.module);
-      }
     }
     if (this.view.facts().geometry.directSheet && location.level === 'home' && previous.level === 'secondary' &&
       readerControlIsDirectSheet(previous.module)) {
@@ -520,13 +472,12 @@ export class ReaderControlPanelMinimumHost {
       this.publishedMinimumFacts = facts;
       this.moduleMinimumIdentity = identity;
       this.moduleMinimumModule = module;
-      const fastSync = this.hasCachedIslandProfile(module, this.view.facts().geometry.minimum.environmentKey, facts);
       this.view.onIntent({ kind: 'minimumMeasurerReady', identity, measurer: (widths: ReaderControlCandidateWidths, key: string): ReaderControlCandidateMinimum | undefined => {
           if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || signature !== this.minimumFactsSignature ||
             facts !== this.publishedMinimumFacts ||
             module !== this.minimumModule()) return undefined;
           return this.measureControlMinimum(module, widths, key, undefined, undefined, facts);
-        }, profileReader: this.minimumProfileReader, facts, factsGeometryKey: signature, fastSync });
+        }, profileReader: this.minimumProfileReader, facts, factsGeometryKey: signature });
       return;
     }
     const delegate = this.moduleMinimumIdentity === identity && this.moduleMinimumModule === module ?
@@ -575,169 +526,26 @@ export class ReaderControlPanelMinimumHost {
     return profile;
   }
 
-  private isIslandFastModule(module: ReaderControlContentModule): boolean {
-    return this.view.facts().geometry.fixedIsland &&
-      module !== 'directory' && module !== 'search' && module !== 'replace';
-  }
-
-  private islandCacheKey(module: ReaderControlContentModule, environmentKey: string, panelWidthVp: number,
-    facts: ReaderControlModuleFacts | undefined): string {
-    const homeScope = module === 'home' ?
-      `${this.view.facts().document.chapterTitle}|${this.view.facts().document.totalChapters}|${this.view.bookmarkPillHeight()}` : '';
-    const factsKey = facts !== undefined ? readerControlModuleFactsGeometryKey(facts) : '';
-    return `${environmentKey}|${module}|${panelWidthVp}|${homeScope}|${factsKey}`;
-  }
-
-  private hasCachedIslandProfile(module: ReaderControlContentModule, environmentKey: string,
-    facts: ReaderControlModuleFacts): boolean {
-    if (!this.isIslandFastModule(module) || !this.minimumFontsReady ||
-      environmentKey !== this.islandMeasurementEnvironment) return false;
-    const layout = this.view.facts().geometry.layout;
-    const widths = readerControlCandidateWidths(layout.viewportWidth, layout.viewportHeight,
-      layout.isExpanded(), readerWindowMetrics(), false);
-    for (let i = 0; i < widths.length; i += 1) {
-      if (this.islandMeasurementCache.has(this.islandCacheKey(module, environmentKey, widths[i].panelWidthVp, facts))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private ensureHomeFormsCached(widths: ReaderControlCandidateWidths, environmentKey: string): void {
-    const homeKey = `${environmentKey}|${this.view.facts().document.chapterTitle}|${this.view.facts().document.totalChapters}|${this.view.bookmarkPillHeight()}|${widths.quickContentWidthVp}|${widths.fullContentWidthVp}`;
-    if (this.cachedHomeFormsKey === homeKey && this.cachedHomeQuick !== undefined && this.cachedHomeFull !== undefined) {
-      return;
-    }
-    const quick = this.measureHomeForm(widths.quickContentWidthVp);
-    const full = this.measureHomeForm(widths.fullContentWidthVp);
-    if (quick !== undefined && full !== undefined) {
-      this.cachedHomeFormsKey = homeKey;
-      this.cachedHomeQuick = quick;
-      this.cachedHomeFull = full;
-    }
-  }
-
-  private cloneMeasuredCandidate(source: ReaderControlCandidateMinimum, key: string): ReaderControlCandidateMinimum {
-    return {
-      key,
-      widths: source.widths,
-      minimum: source.minimum,
-      chrome: source.chrome,
-      sharedShell: source.sharedShell,
-    };
-  }
-
-  private cloneMeasuredProfile(source: ReaderControlMeasuredProfile, identity: string,
-    metricsRevision: number, facts?: ReaderControlModuleFacts): ReaderControlMeasuredProfile {
-    let playbackData = source.playbackData;
-    if (playbackData !== undefined && facts !== undefined) {
-      if (source.module === 'tts' && facts.tts !== undefined) {
-        playbackData = { tts: playbackData.tts, ttsFacts: facts.tts };
-      } else if (source.module === 'autoPage' && facts.autoPage !== undefined) {
-        playbackData = { autoPage: playbackData.autoPage, autoPageFacts: facts.autoPage };
-      }
-    }
-    return {
-      module: source.module,
-      moduleData: source.moduleData,
-      moduleFacts: facts ?? source.moduleFacts,
-      headerPaint: source.headerPaint,
-      identity,
-      metricsRevision,
-      measurementMetricsRevision: source.measurementMetricsRevision ?? source.metricsRevision,
-      widths: source.widths,
-      playbackData,
-      quick: source.quick,
-      full: source.full,
-      topBarVisible: source.topBarVisible,
-      navigationLabelHeight: source.navigationLabelHeight,
-      navigationHeight: source.navigationHeight,
-      titleHeight: source.titleHeight,
-      collapseLabelHeight: source.collapseLabelHeight,
-      collapseWidth: source.collapseWidth,
-      headerHeight: source.headerHeight,
-    };
-  }
-
-  prewarmIslandModule(module: ReaderControlContentModule): boolean {
-    if (!this.view.mounted() || !this.minimumFontsReady || !this.isIslandFastModule(module)) return false;
-    const env = this.view.facts().geometry.minimum.environmentKey;
-    const layout = this.view.facts().geometry.layout;
-    if (layout.viewportWidth <= 0 || layout.viewportHeight <= 0) return false;
-    const location: ReaderControlLocation = module === 'home'
-      ? { level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick' }
-      : { level: 'secondary', module, directoryTab: 'directory', form: 'quick' };
-    const facts = this.defaultMinimumFactsFor(module, location);
-    if (this.hasCachedIslandProfile(module, env, facts)) return false;
-    const widths = readerControlCandidateWidths(layout.viewportWidth, layout.viewportHeight,
-      layout.isExpanded(), readerWindowMetrics(), false);
-    if (widths.length === 0) return false;
-    const syntheticIdentity = `__prewarm__:${module}`;
-    const syntheticKey = `${syntheticIdentity}|0|${widths[0].panelWidthVp}`;
-    this.measureControlMinimum(module, widths[0], syntheticKey, undefined, undefined, facts, syntheticIdentity);
-    return true;
-  }
-
   private measureControlMinimum(module: ReaderControlContentModule, widths: ReaderControlCandidateWidths,
     key: string, delegate: ReaderControlModuleMeasurer | undefined,
-    profileReader?: ReaderControlPlaybackProfileReader, facts?: ReaderControlModuleFacts,
-    overrideIdentity?: string): ReaderControlCandidateMinimum | undefined {
-    const env = this.view.facts().geometry.minimum.environmentKey;
-    const identity = overrideIdentity ?? this.view.facts().geometry.minimum.identity;
-    const islandFast = this.isIslandFastModule(module) && delegate === undefined;
-    if (this.islandMeasurementEnvironment !== env) {
-      this.islandMeasurementCache.clear();
-      this.islandMeasurementEnvironment = env;
-      this.cachedHomeFormsKey = '';
-      this.cachedHomeQuick = undefined;
-      this.cachedHomeFull = undefined;
-    }
-    const cacheKey = islandFast ? this.islandCacheKey(module, env, widths.panelWidthVp, facts) : '';
-    if (islandFast && this.minimumFontsReady) {
-      const cached = this.islandMeasurementCache.get(cacheKey);
-      if (cached !== undefined) {
-        const clonedCandidate = this.cloneMeasuredCandidate(cached.candidate, key);
-        const clonedProfile = this.cloneMeasuredProfile(cached.profile, identity,
-          this.view.facts().geometry.minimum.metricsRevision, facts);
-        if (overrideIdentity === undefined) {
-          this.minimumProfiles.set(key, clonedProfile);
-        }
-        return clonedCandidate;
-      }
-      this.ensureHomeFormsCached(widths, env);
-    }
+    profileReader?: ReaderControlPlaybackProfileReader, facts?: ReaderControlModuleFacts): ReaderControlCandidateMinimum | undefined {
     const topBarHeight = readerReadingTopBarHeight(this.view.uiContext(), 'reading', READER_CONTROL_TOP_BAR_HEIGHT);
     const availableWithTopBar = this.view.facts().geometry.layout.fullPanelHeight + this.view.facts().geometry.layout.fullPanelTop -
       Math.max(READER_FULL_PANEL_TOP, this.view.facts().geometry.layout.topBarTop + topBarHeight + 8);
     const location = this.view.facts().geometry.minimum.preparedRequired ? this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession()) : this.view.contentLocation();
     const measured = measureReaderControlMinimum({ context: this.view.uiContext(), headerInter: this.minimumHeaderInter(module),
-      title: this.minimumTitle(module, location.directoryTab), identity, metricsRevision: this.view.facts().geometry.minimum.metricsRevision,
+      title: this.minimumTitle(module, location.directoryTab), identity: this.view.facts().geometry.minimum.identity, metricsRevision: this.view.facts().geometry.minimum.metricsRevision,
       topBarHeightVp: topBarHeight, availableWithTopBarHeightVp: availableWithTopBar,
       moduleFacts: facts, preparedMinimumRequired: this.view.facts().geometry.minimum.preparedRequired,
-      fixedIsland: this.view.facts().geometry.fixedIsland,
-      cachedHomeQuick: islandFast ? this.cachedHomeQuick : undefined,
-      cachedHomeFull: islandFast ? this.cachedHomeFull : undefined,
       measureHomeForm: (width: number): ReaderControlHomeFormProfile | undefined => this.measureHomeForm(width) },
       module, widths, key, delegate, profileReader);
     if (measured === undefined) return undefined;
-    if (islandFast && this.minimumFontsReady) {
-      if (this.islandMeasurementCache.size >= 16) {
-        const oldest = this.islandMeasurementCache.keys().next();
-        if (!oldest.done) this.islandMeasurementCache.delete(oldest.value);
-      }
-      this.islandMeasurementCache.set(cacheKey, measured);
-    }
-    if (overrideIdentity !== undefined) {
-      return measured.candidate;
-    }
     const ticket = key.slice(0, key.lastIndexOf('|'));
     if (ticket !== this.minimumProfileTicket) {
-      if (this.minimumProfiles.size > 24) {
-        const selectedKey = this.currentMinimumKey();
-        const selected = this.minimumProfiles.get(selectedKey);
-        this.minimumProfiles.clear();
-        if (selected !== undefined) this.minimumProfiles.set(selectedKey, selected);
-      }
+      const selectedKey = this.currentMinimumKey();
+      const selected = this.minimumProfiles.get(selectedKey);
+      this.minimumProfiles.clear();
+      if (selected !== undefined) this.minimumProfiles.set(selectedKey, selected);
       this.minimumProfileTicket = ticket;
     }
     this.minimumProfiles.set(key, measured.profile);

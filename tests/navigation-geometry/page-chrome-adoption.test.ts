@@ -98,6 +98,7 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'features/search/ui/SearchPage.ets',
     'features/search/ui/ReaderLibrarySearchSurface.ets',
     'features/downloads/ui/SharedDownloadSheets.ets',
+    'features/reading/ui/ReaderTtsConfigOverlay.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -488,6 +489,12 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
 
   const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
   assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');
+
+  const ttsOverlay = readEts('features/reading/ui/ReaderTtsConfigOverlay.ets');
+  assert.match(ttsOverlay, /this\.windowModal\s*\|\|\s*this\.manager[\s\S]*app\.scrim\.modal/,
+    'ReaderTtsConfigOverlay must apply semantic scrim when windowModal is true');
+  assert.match(ttsOverlay, /\.expandSafeArea\s*\(\s*\[\s*SafeAreaType\.SYSTEM,\s*SafeAreaType\.CUTOUT\s*\]/,
+    'ReaderTtsConfigOverlay scrim must expand across system and cutout safe areas');
 });
 
 test('source management menus and subpages use SRC_IN stroke SVG tinting and clean clip/shadow split', () => {

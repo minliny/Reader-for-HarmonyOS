@@ -63,9 +63,6 @@ export interface ReaderControlMotionMinimum {
   readonly warmFonts: () => void;
   readonly retireDirectSheetReceipt: () => void;
   readonly retire: () => void;
-  readonly prewarmIslandModule?: (module: 'autoPage' | 'tts' | 'appearance' | 'settings') => boolean;
-  readonly isModuleMounted?: (module: string) => boolean;
-  readonly onBaseModuleVisible?: (module: string) => void;
 }
 
 export interface ReaderControlMotionQuickHome {
@@ -212,7 +209,6 @@ export class ReaderControlPanelRuntimeHost {
   private nativeMotionTimer: number = -1;
   private nativeMotionTickMs: number = 0;
   private prewarmTimer: number = -1;
-  private islandPrewarmGeneration: number = 0;
   private lastBackdropSentAtMs: number = 0;
   private lastBackdropVisible: boolean = false;
 
@@ -245,7 +241,6 @@ export class ReaderControlPanelRuntimeHost {
 
   unmount(): void {
     if (this.prewarmTimer >= 0) { clearTimeout(this.prewarmTimer); this.prewarmTimer = -1; }
-    this.islandPrewarmGeneration += 1;
     this.cancelNativeMotion();
     this.host.quickHome.retirePress();
     this.verificationMotion?.finish('unmounted');
@@ -295,7 +290,6 @@ export class ReaderControlPanelRuntimeHost {
     this.host.paint().lastVisibleContentLocation = location;
     if (!(this.host.facts().geometry.directSheet && location.level === 'secondary' &&
       readerControlIsDirectSheet(location.module)) && location.level !== 'hidden') {
-      this.host.minimum.onBaseModuleVisible?.(location.level === 'secondary' ? location.module : 'home');
       this.host.paint().lastBaseContentLocation = location;
     }
   }
@@ -499,31 +493,6 @@ export class ReaderControlPanelRuntimeHost {
         paint.directSheetOpacity = 0;
       }
     }
-    if (mode === 'visibility' && this.host.paint().controlPresented && this.host.facts().geometry.fixedIsland) {
-      this.scheduleIslandModulePrewarm();
-    }
-  }
-
-  private scheduleIslandModulePrewarm(): void {
-    const prewarm = this.host.minimum.prewarmIslandModule;
-    if (prewarm === undefined || !this.runtimeMounted || !this.host.facts().geometry.fixedIsland) return;
-    const modules: Array<'autoPage' | 'tts' | 'appearance' | 'settings'> = ['autoPage', 'tts', 'appearance', 'settings'];
-    const lifecycle = this.runtimeLifecycle;
-    const generation = ++this.islandPrewarmGeneration;
-    let index = 0;
-    const step = (): void => {
-      if (!this.runtimeMounted || lifecycle !== this.runtimeLifecycle || generation !== this.islandPrewarmGeneration ||
-        !this.host.paint().controlPresented) return;
-      while (index < modules.length) {
-        const mod = modules[index];
-        index += 1;
-        if (prewarm(mod)) break;
-      }
-      if (index < modules.length) {
-        this.host.context().postFrameCallback(new ReaderControlFrameCallback((): void => { step(); }));
-      }
-    };
-    this.host.context().postFrameCallback(new ReaderControlFrameCallback((): void => { step(); }));
   }
 
   private startNativeAnimate(
@@ -688,9 +657,6 @@ export class ReaderControlPanelRuntimeHost {
           paint.contentMotionHeight = nextLayout.content.height;
         });
       } else {
-        const target = readerControlTargetLocation(update.session);
-        const targetKey = target.level === 'secondary' ? target.module : 'home';
-        const defer = !(this.host.minimum.isModuleMounted?.(targetKey) ?? false);
         paint.visualVisibilityProgress = 1;
         paint.visualExpansionProgress = transition.to.expansionProgress;
         paint.visualHeldPointerId = update.session.heldPointerId;
@@ -703,7 +669,7 @@ export class ReaderControlPanelRuntimeHost {
         paint.dockTranslateY = 0;
         paint.dockOpacity = 1;
         this.updateModuleMotion(update.session);
-        this.startNativeAnimate(generation, ticket, duration, defer, (): void => {
+        this.startNativeAnimate(generation, ticket, duration, true, (): void => {
           paint.moduleMotionX = 0;
           paint.moduleMotionY = 0;
           paint.moduleMotionOpacity = 1;
@@ -835,14 +801,8 @@ export class ReaderControlPanelRuntimeHost {
       !fromDirect && !toDirect && from.module !== target.module;
     const fromIndex = this.moduleIndex(from.module);
     const toIndex = this.moduleIndex(target.module);
-    const lift = from.level !== target.level && !fromDirect && !toDirect;
-    if (this.host.facts().geometry.fixedIsland && !fromDirect && !toDirect) {
-      this.host.paint().moduleMotionX = slides ? (toIndex < fromIndex ? -1 : 1) * 14 * remainder : 0;
-      this.host.paint().moduleMotionY = lift ? (target.level === 'home' ? -8 : 8) * remainder : 0;
-      this.host.paint().moduleMotionOpacity = (slides || lift) ? 1 - remainder * 0.75 : 1;
-      return;
-    }
     this.host.paint().moduleMotionX = slides ? (toIndex < fromIndex ? -1 : 1) * this.host.minimum.layout().fullPanelWidth * remainder : 0;
+    const lift = from.level !== target.level && !fromDirect && !toDirect;
     this.host.paint().moduleMotionY = lift ? (target.level === 'home' ? -14 : 14) * remainder : 0;
     this.host.paint().moduleMotionOpacity = lift ? 1 - remainder * .24 : 1;
   }
@@ -1356,7 +1316,6 @@ export class ReaderControlPanelRuntimeHost {
         if (!this.host.facts().geometry.minimum.preparedRequired ||
           (this.host.facts().geometry.minimum.receipt?.identity === this.host.minimum.committedIdentity() &&
             (location.level === 'secondary' ? location.module : 'home') === this.host.facts().geometry.minimum.receipt?.profile.module)) {
-          this.host.minimum.onBaseModuleVisible?.(location.level === 'secondary' ? location.module : 'home');
           this.host.paint().lastBaseContentLocation = location;
         }
       }
@@ -1600,7 +1559,7 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   private isActiveModule(module: string): boolean {
-    const location = this.baseContentLocation();
+    const location = this.contentLocation();
     return location.level === 'secondary' && location.module === module;
   }
 
