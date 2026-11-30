@@ -329,6 +329,50 @@ export class ReaderHostRegistry {
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);
       });
+    router.register('browser.interactive',
+      (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        const url = event.params['url'];
+        const profileId = event.params['profileId'];
+        const title = event.params['title'];
+        if (typeof url !== 'string' || typeof profileId !== 'string') {
+          return Promise.reject(new Error('browser.interactive requires url and profileId'));
+        }
+        return ArkWebExecutor.instance.openInteractive(
+          url,
+          profileId,
+          typeof title === 'string' ? title : '书源登录 / 验证',
+          undefined,
+          undefined,
+          event.requestId,
+        );
+      },
+      (event: ReaderCoreHostRequestEvent): void => {
+        ArkWebExecutor.instance.cancel(event.requestId);
+      });
+    router.register('captcha.verify',
+      async (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        const imageUrl = event.params['imageUrl'] ?? event.params['url'];
+        const profileId = event.params['profileId'];
+        if (typeof imageUrl !== 'string' || typeof profileId !== 'string') {
+          throw new Error('captcha.verify requires imageUrl and profileId');
+        }
+        const result = await ArkWebExecutor.instance.openInteractive(
+          imageUrl,
+          profileId,
+          '验证码',
+          undefined,
+          undefined,
+          event.requestId,
+        );
+        const response: JsonObject = {
+          value: typeof result['value'] === 'string' ? result['value'] : '',
+        };
+        if (typeof result['finalUrl'] === 'string') response['finalUrl'] = result['finalUrl'];
+        return response;
+      },
+      (event: ReaderCoreHostRequestEvent): void => {
+        ArkWebExecutor.instance.cancel(event.requestId);
+      });
     return router;
   }
 

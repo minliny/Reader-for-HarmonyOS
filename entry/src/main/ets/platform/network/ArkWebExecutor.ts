@@ -607,24 +607,27 @@ export class ArkWebExecutor {
   }
 
   openInteractive(url: string, profileId: string, title: string, isCurrent?: () => boolean,
-    clearSession?: () => Promise<ArkWebLoginClearOutcome>): Promise<JsonObject> {
+    clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
-    const requestId = this.nextInteractiveRequestId();
+    const interactiveRequestId = requestId ?? this.nextInteractiveRequestId();
+    if (this.jobs.has(interactiveRequestId)) {
+      return Promise.reject(new Error('ARKWEB_INTERACTIVE_REQUEST_BUSY'));
+    }
     const params: JsonObject = {
       document: { kind: 'url', url },
       javaScript: 'document.documentElement.outerHTML',
       timeoutMillis: MAX_TIMEOUT_MS,
       profileId,
     };
-    const job = this.parseJob(params, requestId);
+    const job = this.parseJob(params, interactiveRequestId);
     job.interactive = true;
     job.interactiveCurrent = isCurrent;
     job.clearInteractiveSession = clearSession;
     job.presentationTitle = title.trim().length > 0 ? title : '书源登录 / 验证';
-    this.jobs.set(requestId, job);
+    this.jobs.set(interactiveRequestId, job);
     const scheduled = this.jobQueue.submit(true, (): Promise<JsonObject> => this.runInteractive(job, params));
     return scheduled.finally((): void => {
-      this.jobs.delete(requestId);
+      this.jobs.delete(interactiveRequestId);
     });
   }
 

@@ -1225,6 +1225,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
           'cookie.get',
           'cookie.set',
           'webview.evaluateJavaScript',
+          'browser.interactive',
+          'captcha.verify',
         ],
         platform: 'harmonyos',
       };
