@@ -808,6 +808,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     return this.host.executeSourceLoginRequest(request, current);
   }
 
+  sourceLoginInfo(sourceId: string): JsonObject | undefined { return this.host.sourceLoginInfo(sourceId); }
+
   /** Return recorder-only evidence for the same completed Core command. */
   takeSourceHttpDiagnostics(requestId: number): SourceHttpDiagnosticRecord[] {
     return this.host.takeSourceHttpDiagnostics(requestId);

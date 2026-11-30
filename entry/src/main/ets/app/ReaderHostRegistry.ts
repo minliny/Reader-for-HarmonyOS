@@ -217,6 +217,7 @@ export class ReaderHostRegistry {
   }
 
   sourceLoginHeader(sourceId: string): JsonObject | undefined { return this.sourceLoginState.header(sourceId); }
+  sourceLoginInfo(sourceId: string): JsonObject | undefined { return this.sourceLoginState.info(sourceId); }
 
   /** Execute the request descriptor returned by source.login.submit directly
    * through the Host transport. `http.execute` is a capability callback, not
