@@ -93,7 +93,7 @@ export struct SourceSwitchProgress {
       .backgroundColor(readerAppColor('TOK_SS_PROGRESS_BG', this.appThemeScheme))
       .onAreaChange((_old: Area, area: Area): void => {
         const height = Number(area.height) - this.topInset - this.bottomInset;
-        if (Number.isFinite(height) && height > 0) this.viewportHeight = height;
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.viewportHeight) > 0.1) this.viewportHeight = height;
       });
       if (this.allowCancel) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {

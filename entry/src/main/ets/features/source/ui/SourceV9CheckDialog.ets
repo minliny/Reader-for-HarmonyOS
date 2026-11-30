@@ -339,7 +339,7 @@ export struct SourceV9CheckDialog {
           .fontSize(11).fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
       Progress({ value: this.completed, total: this.checkTotal(), type: ProgressType.Linear })
-        .width('100%').color(readerAppColor('app.sourceUi.primary', this.scheme))
+        .width('100%').height(4).style({ strokeWidth: 4 }).color(readerAppColor('app.sourceUi.primary', this.scheme))
         .accessibilityText(`已完成 ${this.completed} 项检测，共 ${this.checkTotal()} 项`);
     }.width('100%');
   }

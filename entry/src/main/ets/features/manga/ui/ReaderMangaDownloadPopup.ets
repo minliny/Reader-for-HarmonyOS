@@ -65,7 +65,11 @@ export struct ReaderMangaDownloadPopup {
     const width = readerPageAreaLength(area.width);
     const height = readerPageAreaLength(area.height);
     if (Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0) {
-      this.anchor = new ReaderRectVp(x, y, width, height);
+      const prev = this.anchor;
+      if (prev === undefined || Math.abs(x - prev.left) > 0.1 || Math.abs(y - prev.top) > 0.1 ||
+        Math.abs(width - prev.width) > 0.1 || Math.abs(height - prev.height) > 0.1) {
+        this.anchor = new ReaderRectVp(x, y, width, height);
+      }
     }
   }
 

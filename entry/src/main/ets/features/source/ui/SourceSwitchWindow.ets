@@ -175,16 +175,20 @@ struct SourceSwitchNovelRow {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
       if (sourceSwitchSearchLatency(this.candidate, this.allowCachedLatency) !== undefined) {
-        Flex({ direction: FlexDirection.Row, justifyContent: FlexAlign.End, alignItems: ItemAlign.Baseline }) {
-          Text(`${Math.round(this.candidate.latencyMs as number)}`).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontFamily)
-            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp).halfLeading(true).fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Text(' ms').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontFamily)
-            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.lineHeightFp).halfLeading(true)
-            .fontColor(readerAppColor(SOURCE_SWITCH_VISUAL.timingUnitInkRole, this.appThemeScheme)).margin({ left: SOURCE_SWITCH_VISUAL.timingUnitGap }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }.width(this.timingColumnWidth);
+        Text() {
+          Span(`${Math.round(this.candidate.latencyMs as number)}`)
+            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontFamily)
+            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontWeight)
+            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp)
+            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
+          Span(' ms')
+            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontFamily)
+            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontWeight)
+            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontSizeFp)
+            .fontColor(readerAppColor(SOURCE_SWITCH_VISUAL.timingUnitInkRole, this.appThemeScheme));
+        }.lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp)
+          .halfLeading(true).fontFeature('"tnum" 1').width(this.timingColumnWidth).textAlign(TextAlign.End)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       } else {
         Text('—').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontFamily).fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontWeight)
           .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp).lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp).halfLeading(true)
@@ -619,8 +623,7 @@ export struct SourceSwitchWindow {
         if (this.displayedCandidates.length === 0 && !this.hasPendingRecovery()) {
           ListItem() { this.novelEmptyMessage(); }.constraintSize({ minHeight: this.emptyHeight() });
         }
-      }.width('100%').height('100%').scrollBar(BarState.Auto)
-        .scrollBarWidth(SOURCE_SWITCH_VISUAL.scrollbarWidth).scrollBarColor(readerAppColor('TOK_SS_SCROLLBAR', this.appThemeScheme))
+      }.width('100%').height('100%').scrollBar(BarState.Off)
         .contentStartOffset(readerScrollStartOffset(this.scrollLayout()))
         .contentEndOffset(readerScrollEndOffset(this.scrollLayout()))
         .onTouch((event: TouchEvent): void => this.listTouch(event))
@@ -850,7 +853,9 @@ export struct SourceSwitchWindow {
     }.width('100%').padding({ top: 2, bottom: SOURCE_SWITCH_VISUAL.bookPaddingY })
       .onAreaChange((_before: Area, after: Area): void => {
         const height = Number(after.height);
-        if (Number.isFinite(height) && height > 0) this.measuredHeroHeight = height;
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.measuredHeroHeight) > 0.5) {
+          this.measuredHeroHeight = height;
+        }
       });
   }
 
@@ -861,7 +866,7 @@ export struct SourceSwitchWindow {
         Progress({ value: this.sweepProgress()?.checked ?? 0, total: this.sweepProgress()?.total ?? 1, type: ProgressType.Linear })
           .color(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
           .backgroundColor(readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme))
-          .style({ strokeWidth: 2 }).width('100%');
+          .style({ strokeWidth: 2 }).width('100%').height(2);
       } else {
         Row().width('100%').height(1).backgroundColor(readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme));
       }
@@ -869,62 +874,79 @@ export struct SourceSwitchWindow {
   }
 
   @Builder
-  private novelToolbar() {
-    Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
-      Row({ space: 6 }) {
-        if (this.isSweeping()) {
-          SourceSwitchSpinner({ active: this.foreground, diameter: 14, reduceMotion: this.reduceMotion });
-        } else {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag'))
-            .width(14).height(14).accessibilityLevel('no');
+  private novelToolbarStatus() {
+    Row({ space: 6 }) {
+      if (this.isSweeping()) {
+        SourceSwitchSpinner({ active: this.foreground, diameter: 14, reduceMotion: this.reduceMotion });
+      } else {
+        Image(this.appThemeScheme === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag'))
+          .width(14).height(14).accessibilityLevel('no');
+      }
+      Text() {
+        if (this.isSweeping() && this.sweepProgress() !== undefined) {
+          Span(`${this.sweepProgress()?.checked ?? 0}/${this.sweepProgress()?.total ?? 0}`)
+            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontFamily)
+            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontWeight)
+            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
+            .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
+          Span(' · ')
+            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
+            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
+            .fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
+            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         }
-        Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Baseline }) {
-          if (this.isSweeping() && this.sweepProgress() !== undefined) {
-            Text(`${this.sweepProgress()?.checked ?? 0}/${this.sweepProgress()?.total ?? 0}`)
-              .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontFamily)
-              .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontWeight)
-              .fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
-              .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp).halfLeading(true)
-              .fontFeature('"tnum" 1')
-              .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme)).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Text(' · ').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
-              .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
-              .fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
-              .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp).halfLeading(true)
-              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }
-          if (this.discoveryPrefixVisible()) {
-            Text(this.discoveryCountLabel()).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
-              .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
-              .fontSize(this.narrowWindow() ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.fontSizeFp : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
-              .lineHeight(this.narrowWindow()
-                ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.lineHeightFp
-                : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp).halfLeading(true)
-              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }
-          Text(`${this.discoveryCandidateCount()}`).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontFamily)
-            .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.lineHeightFp).halfLeading(true).fontFeature('"tnum" 1')
-            .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme)).flexShrink(0)
-            .margin({ left: this.discoveryPrefixVisible() ? SOURCE_SWITCH_VISUAL.discoveryCountGap : 0 }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Text('个其他书源').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
+        if (this.discoveryPrefixVisible()) {
+          Span(`${this.discoveryCountLabel()} `)
+            .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
             .fontSize(this.narrowWindow() ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.fontSizeFp : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
-            .lineHeight(this.narrowWindow()
-              ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.lineHeightFp
-              : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp).halfLeading(true)
-            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).flexShrink(1)
-            .margin({ left: SOURCE_SWITCH_VISUAL.discoveryCountGap }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }.layoutWeight(1);
-      }.layoutWeight(1).margin({ right: 8 }).alignItems(VerticalAlign.Center)
-        .accessibilityGroup(true)
-        .accessibilityText(`${this.novelDiscoveryPhase()} · ${this.discoveryCountLabel()} ${this.discoveryCandidateCount()} 个其他书源`);
-      this.sortSegment();
-    }.width('100%').constraintSize({ minHeight: this.toolbarHeight() }).padding({ top: 4, bottom: 4 })
+            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+        }
+        Span(`${this.discoveryCandidateCount()}`)
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontFamily)
+          .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontWeight)
+          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT.fontSizeFp)
+          .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
+        Span(' 个其他书源')
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontFamily)
+          .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
+          .fontSize(this.narrowWindow() ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.fontSizeFp : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
+          .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+      }.lineHeight(this.narrowWindow()
+        ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.lineHeightFp
+        : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp)
+        .halfLeading(true).fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+    }.width('100%').alignItems(VerticalAlign.Center)
+      .accessibilityGroup(true)
+      .accessibilityText(`${this.novelDiscoveryPhase()} · ${this.discoveryCountLabel()} ${this.discoveryCandidateCount()} 个其他书源`);
+  }
+
+  @Builder
+  private novelToolbar() {
+    Column() {
+      if (this.novelFontScale() >= 1.5) {
+        Column({ space: 4 }) {
+          this.novelToolbarStatus();
+          Row() {
+            this.sortSegment();
+          }.width('100%').justifyContent(FlexAlign.End);
+        }.width('100%');
+      } else {
+        Row({ space: 8 }) {
+          Row() {
+            this.novelToolbarStatus();
+          }.layoutWeight(1);
+          this.sortSegment();
+        }.width('100%').alignItems(VerticalAlign.Center);
+      }
+    }.width('100%').constraintSize({ minHeight: sourceSwitchNovelToolbarHeight(this.novelFontScale()) })
+      .padding({ top: 4, bottom: 4 }).justifyContent(FlexAlign.Center)
       .border({ width: { bottom: SOURCE_SWITCH_VISUAL.rowDividerWidth }, color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
       .onAreaChange((_before: Area, after: Area): void => {
         const height = Number(after.height);
-        if (Number.isFinite(height) && height > 0) this.measuredToolbarHeight = height;
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.measuredToolbarHeight) > 0.5) {
+          this.measuredToolbarHeight = height;
+        }
       });
   }
 
@@ -1141,12 +1163,14 @@ export struct SourceSwitchWindow {
       .onAreaChange((_old: Area, area: Area): void => {
         const height = Number(area.height);
         const width = Number(area.width);
-        if (Number.isFinite(height) && height >= 0) this.containerHeight = height;
+        if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.containerHeight) > 0.1) {
+          this.containerHeight = height;
+        }
         const originX = Number(area.globalPosition.x);
         const originY = Number(area.globalPosition.y);
-        if (Number.isFinite(originX) && originX !== this.containerOriginX) this.containerOriginX = originX;
-        if (Number.isFinite(originY) && originY !== this.containerOriginY) this.containerOriginY = originY;
-        if (Number.isFinite(width) && width > 0) this.containerWidth = width;
+        if (Number.isFinite(originX) && Math.abs(originX - this.containerOriginX) > 0.1) this.containerOriginX = originX;
+        if (Number.isFinite(originY) && Math.abs(originY - this.containerOriginY) > 0.1) this.containerOriginY = originY;
+        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.containerWidth) > 0.1) this.containerWidth = width;
       });
   }
 }

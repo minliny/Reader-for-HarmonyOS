@@ -48,9 +48,12 @@ export struct ReaderJourneyRecoveryNotices {
       }
     }.width('100%').height('100%').zIndex(220).hitTestBehavior(HitTestMode.Transparent)
       .onAreaChange((_old: Area, next: Area): void => {
-        this.hostWidth = readerPageAreaLength(next.width);
-        this.hostHeight = readerPageAreaLength(next.height);
-        this.hostY = readerPageAreaLength(next.globalPosition.y);
+        const width = readerPageAreaLength(next.width);
+        const height = readerPageAreaLength(next.height);
+        const y = readerPageAreaLength(next.globalPosition.y);
+        if (Number.isFinite(width) && Math.abs(width - this.hostWidth) > 0.1) this.hostWidth = width;
+        if (Number.isFinite(height) && Math.abs(height - this.hostHeight) > 0.1) this.hostHeight = height;
+        if (Number.isFinite(y) && Math.abs(y - this.hostY) > 0.1) this.hostY = y;
       });
   }
 
