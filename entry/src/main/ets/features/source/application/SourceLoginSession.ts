@@ -77,19 +77,25 @@ type SourceLoginStoredState = {
 export class SourceLoginScopedState {
   private readonly bySource = new Map<string, SourceLoginStoredState>();
 
+  private boundedValue(value: unknown, depth: number): unknown {
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      return value.length <= 8192 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value) ? value : undefined;
+    }
+    if (depth <= 0 || value === undefined || typeof value !== 'object') return undefined;
+    if (Array.isArray(value)) return value.slice(0, 16).map((item: unknown): unknown => this.boundedValue(item, depth - 1)).filter((item: unknown): boolean => item !== undefined);
+    const object: JsonObject = {};
+    for (const key of Object.keys(value as JsonObject).slice(0, 64)) {
+      if (key.length === 0 || key.length > 128) continue;
+      const item = this.boundedValue((value as JsonObject)[key], depth - 1);
+      if (item !== undefined) object[key] = item;
+    }
+    return object;
+  }
+
   private bounded(value: JsonObject | undefined): JsonObject | undefined {
     if (value === undefined) return undefined;
-    const result: JsonObject = {};
-    for (const key of Object.keys(value).slice(0, 64)) {
-      if (key.length === 0 || key.length > 128) continue;
-      const item = value[key];
-      if (typeof item === 'string') {
-        if (item.length <= 8192 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item)) result[key] = item;
-      } else if (typeof item === 'number' || typeof item === 'boolean' || item === null) {
-        result[key] = item;
-      }
-    }
-    return result;
+    return this.boundedValue(value, 3) as JsonObject;
   }
 
   remember(sourceId: string, submission: SourceLoginSubmission): void {
