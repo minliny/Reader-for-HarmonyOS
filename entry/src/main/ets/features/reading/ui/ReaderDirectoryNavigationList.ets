@@ -6,6 +6,13 @@ import { mangaDirectoryDisplay, type MangaDirectoryDisplayProjection } from '../
 import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } from '../../manga/ui/MangaDirectoryState';
 import { TYPE_APP_INHERITED_HINT, TYPE_READER_DIRECTORY_TITLE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import {
+  isReaderNativeChromeStyle,
+  isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences,
+} from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -331,6 +338,14 @@ export struct ReaderDirectoryNavigationList {
   @StorageLink('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
+
+  private isFrostedInner(): boolean {
+    return this.compactSheet &&
+      isReaderNativeChromeStyle(this.navigationPreferences) &&
+      isReaderRealtimeBlurEnabled(this.navigationPreferences);
+  }
   @Prop @Watch('onViewChanged') view: ReaderDirectoryNavigationReady;
   @Prop bookId: string = '';
   @Prop sourceId: string = 'local';
@@ -1690,13 +1705,13 @@ export struct ReaderDirectoryNavigationList {
           .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : this.rowHeight)
           .borderRadius(1.5)
           .margin({ left: this.compactSheet ? 4 : 0 })
-          .backgroundColor(readerAppColor(this.compactSheet ? 'TOK_READ_PRIMARY' : 'TOK_ACCENT', this.appThemeScheme));
+          .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
       }
       ReaderDirectoryTreeTitle({
         title: node.title, label: this.textRowAccessibility(node),
         focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
         leftPadding: 9 + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
-        scheme: this.appThemeScheme, active: this.compactSheet && active,
+        scheme: this.appThemeScheme, active: active,
         inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
         viewId: viewId,
         activate: (): void => {
@@ -1735,7 +1750,9 @@ export struct ReaderDirectoryNavigationList {
       .alignItems(VerticalAlign.Center)
       .border(this.compactSheet && !active ?
         { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } : { width: 0 })
-      .backgroundColor(active ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme) : Color.Transparent);
+      .backgroundColor(active ?
+        (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
+          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent);
   }
 
   private downloadLabel(entry: LocalReadingTocEntry): string {
