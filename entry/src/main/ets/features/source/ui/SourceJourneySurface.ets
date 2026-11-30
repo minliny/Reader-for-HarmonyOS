@@ -32,6 +32,8 @@ import { sourceV9BlocksOuterBackPreview, sourceV9ForegroundPane, sourceV9GroupRo
   type SourceV9View } from '../presentation/SourceManagementV9';
 import type { SourceToolsSelection } from '../application/SourceToolsOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
+import { SourceLoginOverlay } from './SourceLoginOverlay';
+import type { SourceLoginFormState } from '../application/SourceLoginSession';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 interface SourceJourneyPaneOpening {
@@ -90,6 +92,7 @@ export struct SourceJourneySurface {
   @State @Watch('publishBackPreviewOwnership') private checkSourceIds: string[] = [];
   @State private checkTitle: string = '';
   @State private checkBatch: boolean = false;
+  @State private loginForm: SourceLoginFormState | undefined = undefined;
   @State private batchApplied: number = 0;
   @State private ungroupedBatchIds: string[] = [];
   private catalogGeneration: number = 0;
@@ -173,7 +176,7 @@ export struct SourceJourneySurface {
     if (!this.mounted || this.showingTools) return;
     this.syncOverlayChrome();
     this.onBackPreviewBlocked(sourceV9BlocksOuterBackPreview(this.pane,
-      this.listOwnsBackPreview || this.checkSourceIds.length > 0 || this.moveSourceIds.length > 0 || this.deleteSourceIds.length > 0));
+      this.listOwnsBackPreview || this.loginForm !== undefined || this.checkSourceIds.length > 0 || this.moveSourceIds.length > 0 || this.deleteSourceIds.length > 0));
   }
 
   private async refreshCatalog(): Promise<void> {
@@ -220,6 +223,11 @@ export struct SourceJourneySurface {
     if (this.paneMotion?.popping === true) return true;
     if (this.checkSourceIds.length > 0) {
       if (this.checkBack?.() !== true) this.checkSourceIds = [];
+      return true;
+    }
+    if (this.loginForm !== undefined) {
+      this.loginForm = undefined;
+      this.publishBackPreviewOwnership();
       return true;
     }
     if (this.listDialogVisible()) {
@@ -343,6 +351,42 @@ export struct SourceJourneySurface {
       sourceV9Supports(source) && selected.has(source.sourceId)).map((source: BookSource): string => source.sourceId);
   }
 
+  private async openLogin(id: string, loginUrl: string): Promise<void> {
+    if (!this.managementInputIsCurrent()) return;
+    const host = this.presentation.management(this.identity);
+    if (host === undefined) return;
+    try {
+      const form = await host.inspectLogin(id, this.identity);
+      if (!this.managementInputIsCurrent()) return;
+      if (form.mode === 'webview') host.loginSource(id, form.loginUrl ?? loginUrl, this.identity);
+      else if (form.mode === 'form') this.loginForm = form;
+    } catch (_) {
+      if (this.managementInputIsCurrent()) host.loginSource(id, loginUrl, this.identity);
+    }
+  }
+
+  private updateLoginValue(name: string, value: string): void {
+    const form = this.loginForm;
+    const host = this.presentation.management(this.identity);
+    if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
+    try {
+      this.loginForm = host.updateLoginFormValue(form.sourceId, form.generation, name, value, this.identity);
+    } catch (_) { this.loginForm = undefined; }
+  }
+
+  private submitLogin(action?: string): void {
+    const form = this.loginForm;
+    const host = this.presentation.management(this.identity);
+    if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
+    void host.submitLoginForm(form.sourceId, form.generation, action, this.identity).then((): void => {
+      if (!this.managementInputIsCurrent()) return;
+      this.loginForm = undefined;
+      host.checkSource(form.sourceId, this.identity);
+    }).catch((): void => {
+      if (this.managementInputIsCurrent()) this.loginForm = { ...form, submitting: false };
+    });
+  }
+
   private listAction(action: SourceV9ListAction, ids: string[]): void {
     if (!this.managementInputIsCurrent() || !this.listIsInteractive()) return;
     const host = this.presentation.management(this.identity);
@@ -412,7 +456,7 @@ export struct SourceJourneySurface {
   }
 
   private listIsInteractive(): boolean {
-    return this.pane === 'list' && this.checkSourceIds.length === 0 && this.moveSourceIds.length === 0 &&
+    return this.pane === 'list' && this.loginForm === undefined && this.checkSourceIds.length === 0 && this.moveSourceIds.length === 0 &&
       this.deleteSourceIds.length === 0;
   }
 
@@ -439,7 +483,8 @@ export struct SourceJourneySurface {
   }
 
   private managementCovered(): boolean {
-    return this.paneOpening !== undefined || (this.pane === 'list' && this.moveSourceIds.length > 0) || this.overlayAbovePane();
+    return this.paneOpening !== undefined || this.loginForm !== undefined ||
+      (this.pane === 'list' && this.moveSourceIds.length > 0) || this.overlayAbovePane();
   }
 
   private groupsInputCurrent(opening: SourceJourneyPaneOpening | undefined, moveGeneration: number): boolean {
@@ -678,7 +723,7 @@ export struct SourceJourneySurface {
         this.openCheck([id], '书源检测报告', false);
       },
       onLoginSource: (id: string, loginUrl: string): void => {
-        if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.loginSource(id, loginUrl, this.identity);
+        void this.openLogin(id, loginUrl);
       },
       onAddSource: (): void => this.openPane('import'),
       onV9Action: (action: SourceV9ListAction, ids: string[]): void => this.listAction(action, ids),
@@ -688,6 +733,12 @@ export struct SourceJourneySurface {
     }).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutDebugExcluded', this.pane !== 'list')
       .accessibilityLevel(this.listIsInteractive() ? 'auto' : 'no-hide-descendants');
+    if (this.loginForm !== undefined) {
+      SourceLoginOverlay({ state: this.loginForm, reduceMotion: this.reduceMotion, inputEnabled: this.managementInputIsCurrent(),
+        onValueChange: (name: string, value: string): void => this.updateLoginValue(name, value),
+        onSubmit: (action?: string): void => this.submitLogin(action),
+        onCancel: (): void => { this.loginForm = undefined; } });
+    }
   }
 
   @Builder

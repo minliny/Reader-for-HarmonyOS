@@ -6,7 +6,10 @@ import {
   type SourceGroupCatalogData,
   type SourceGroupMutateParams,
   type SourceDefinitionSnapshot,
+  type SourceLoginInspection,
+  type SourceLoginSubmission,
 } from './SourceGateway';
+import type { SourceLoginFormState } from './SourceLoginSession';
 import { SourceInitialMembershipUnconfirmed } from './SourceInitialMembershipUnconfirmed';
 import { decideSourceOpenRead, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS } from './SourceReadPolicy';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
@@ -155,6 +158,7 @@ export class SourceOrchestrator {
   detachPresentation(identity: string): void {
     if (this.presentationIdentity !== identity) return;
     this.presentationIdentity = undefined; this.session += 1;
+    this.loginFormState = undefined;
     this.cancelExternalRefreshTimer();
     this.unsubscribeSourceChanges?.();
     this.unsubscribeSourceChanges = undefined;
@@ -206,10 +210,69 @@ export class SourceOrchestrator {
   private cachedGroupsRevision: number = -1;
   private unsubscribeSourceChanges: (() => void) | undefined = undefined;
   private externalRefreshTimer: number | undefined = undefined;
+  /** Dynamic loginUi state is Host/session-owned and retired on a new entry. */
+  private loginFormState: SourceLoginFormState | undefined = undefined;
+  private loginFormGeneration: number = 0;
 
   private constructor(owner: ReaderRuntimeOwner) {
     this.owner = owner;
     this.gateway = new SourceGateway(owner);
+  }
+
+  async inspectLogin(sourceId: string, current?: () => boolean): Promise<SourceLoginFormState> {
+    const active = current ?? ((): boolean => this.isCurrentSession(this.session) && ReaderRuntimeOwner.isCurrent(this.owner));
+    if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    const inspection = await this.gateway.inspectLogin(sourceId, active);
+    if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    return this.beginLoginForm(inspection);
+  }
+
+  updateLoginFormValue(sourceId: string, generation: number, name: string, value: string): SourceLoginFormState {
+    const state = this.loginFormState;
+    if (state === undefined || state.sourceId !== sourceId || state.generation !== generation) {
+      throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    }
+    state.values[name] = value;
+    return this.loginFormSnapshot();
+  }
+
+  async submitLoginForm(sourceId: string, generation: number, action?: string,
+    responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
+    const active = current ?? ((): boolean => this.isCurrentSession(this.session) && ReaderRuntimeOwner.isCurrent(this.owner));
+    if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    const state = this.loginFormState;
+    if (state === undefined || state.sourceId !== sourceId || state.generation !== generation) {
+      throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    }
+    state.submitting = true;
+    const values = { ...state.values };
+    try {
+      const result = await this.gateway.submitLogin(sourceId, values, action, responseBody, active);
+      if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+      this.owner.rememberSourceLoginState(sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+      if (result.request !== undefined) {
+        await this.owner.executeSourceLoginRequest(result.request, active);
+      }
+      return result;
+    } finally {
+      if (this.loginFormState?.sourceId === sourceId && this.loginFormState.generation === generation) {
+        this.loginFormState.submitting = false;
+      }
+    }
+  }
+
+  private beginLoginForm(inspection: SourceLoginInspection): SourceLoginFormState {
+    const values: Record<string, string> = {};
+    for (const field of inspection.fields) if (field.default !== undefined) values[field.name] = field.default;
+    this.loginFormState = { sourceId: inspection.sourceId, mode: inspection.mode, fields: inspection.fields.slice(),
+      values, generation: ++this.loginFormGeneration, submitting: false };
+    return this.loginFormSnapshot();
+  }
+
+  private loginFormSnapshot(): SourceLoginFormState {
+    const state = this.loginFormState;
+    if (state === undefined) throw new Error('SOURCE_LOGIN_SESSION_MISSING');
+    return { ...state, fields: state.fields.slice(), values: { ...state.values } };
   }
 
   private cancelExternalRefreshTimer(): void {
@@ -340,6 +403,7 @@ export class SourceOrchestrator {
       return;
     }
     this.cancelExternalRefreshTimer();
+    this.loginFormState = undefined;
     this.session += 1;
     const session = this.session;
     if (!forceReload && this.prewarmPromise !== undefined && !this.hasRead) {
@@ -856,8 +920,17 @@ export class SourceOrchestrator {
     void this.enqueueOperation(async (): Promise<void> => {
         const definition = await this.validateSourceCheck(capture);
         if (definition === undefined) return;
+        const inspection = await this.gateway.inspectLogin(source.sourceId, (): boolean => this.isCurrentSourceCheck(capture));
+        if (!this.isCurrentSourceCheck(capture)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+        if (inspection.mode === 'form') {
+          this.beginLoginForm(inspection);
+          this.setCheckProjection(id, 'checking', [], '请填写登录信息并提交');
+          return;
+        }
+        if (inspection.mode === 'none') throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
+        const effectiveLoginUrl = inspection.loginUrl ?? loginUrl;
         this.observeRowLoginControl(source, loginUrl);
-        await this.owner.openSourceLogin(source.sourceId, loginUrl, source.name,
+        await this.owner.openSourceLogin(source.sourceId, effectiveLoginUrl, source.name,
           (): boolean => this.isCurrentSourceCheck(capture),
           (): Promise<boolean> => this.clearLoginReport(capture));
         if (await this.validateSourceCheck(capture, definition) === undefined) return;

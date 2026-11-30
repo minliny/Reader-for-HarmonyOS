@@ -19,6 +19,7 @@ import {
 import { HttpExecuteHost, type SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor } from '../platform/network/ArkWebExecutor';
+import { SourceLoginScopedState } from '../features/source/application/SourceLoginSession';
 import { MangaImageDecodeHost, type MangaImageDecodeTransport } from '../platform/reading-resources/MangaImageDecodeHost';
 import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
@@ -123,6 +124,9 @@ export class ReaderHostRegistry {
   private readonly fixtureDirectory: string | undefined;
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
+  /** Updated login callbacks are Host-owned process state. They are keyed by
+   * the opaque source/session id and are never placed in Core snapshots. */
+  private readonly sourceLoginState: SourceLoginScopedState = new SourceLoginScopedState();
   private writeTail: Promise<void> = Promise.resolve();
   /** Serializes read/modify/write operations on the finalize queue. */
   private pendingFinalizeWriteTail: Promise<void> = Promise.resolve();
@@ -202,7 +206,48 @@ export class ReaderHostRegistry {
 
   /** Clear every Host-owned credential for one opaque source/session id. */
   async clearSourceCookieSession(sourceId: string): Promise<void> {
+    this.sourceLoginState.clear(sourceId);
     await CookieSessionStore.instance.clearSession(sourceId);
+  }
+
+  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void {
+    this.sourceLoginState.remember(sourceId, {
+      sourceId, mode: 'form', updatedLoginHeader: header, updatedLoginInfo: info,
+    });
+  }
+
+  sourceLoginHeader(sourceId: string): JsonObject | undefined { return this.sourceLoginState.header(sourceId); }
+
+  /** Execute the request descriptor returned by source.login.submit directly
+   * through the Host transport. `http.execute` is a capability callback, not
+   * a public Core command and must never be sent back through runtime.request. */
+  async executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject> {
+    return HttpExecuteHost.instance.execute(this.injectSourceLoginHeaders(request), undefined,
+      current === undefined ? undefined : (): boolean => !current());
+  }
+
+  private sourceLoginSessionId(params: JsonObject): string | undefined {
+    const explicit = params['sourceId'];
+    if (typeof explicit === 'string' && explicit.trim().length > 0) return explicit;
+    const session = params['session'];
+    if (session !== null && typeof session === 'object' && !Array.isArray(session)) {
+      const id = (session as JsonObject)['id'];
+      if (typeof id === 'string' && id.trim().length > 0) return id;
+    }
+    const diagnostic = params['diagnostic'];
+    if (diagnostic !== null && typeof diagnostic === 'object' && !Array.isArray(diagnostic)) {
+      const id = (diagnostic as JsonObject)['sourceId'];
+      if (typeof id === 'string' && id.trim().length > 0) return id;
+    }
+    return undefined;
+  }
+
+  private injectSourceLoginHeaders(params: JsonObject): JsonObject {
+    const sourceId = this.sourceLoginSessionId(params);
+    if (sourceId === undefined) return params;
+    const headers = params['headers'];
+    if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) return params;
+    return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, headers as JsonObject) };
   }
 
   private readonly sourceChecks = new Map<number, { onStage?: (stage: string) => void }>();
@@ -290,7 +335,7 @@ export class ReaderHostRegistry {
           undefined, sourceCheck,
         );
       }
-      return HttpExecuteHost.instance.execute(event.params, event.requestId, undefined, sourceCheck);
+      return HttpExecuteHost.instance.execute(this.injectSourceLoginHeaders(event.params), event.requestId, undefined, sourceCheck);
     }, (event: ReaderCoreHostRequestEvent): void => {
       HttpExecuteHost.instance.cancel(event.requestId);
     });

@@ -1,0 +1,124 @@
+import type { JsonObject } from '@reader/core-harmony';
+import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from './SourceGateway';
+
+export type SourceLoginValue = string;
+
+export type SourceLoginFormState = {
+  sourceId: string;
+  mode: SourceLoginInspection['mode'];
+  fields: SourceLoginField[];
+  values: Record<string, SourceLoginValue>;
+  generation: number;
+  submitting: boolean;
+};
+
+/** Pure Host-side state for the dynamic loginUi surface. It deliberately
+ * contains no ArkUI imports, making cancellation and stale-session behavior
+ * testable without simulating native UI. */
+export class SourceLoginSession {
+  private state: SourceLoginFormState | undefined;
+  private nextGeneration: number = 0;
+
+  begin(inspection: SourceLoginInspection): SourceLoginFormState {
+    const values: Record<string, string> = {};
+    for (const field of inspection.fields) {
+      if (field.default !== undefined) values[field.name] = field.default;
+    }
+    const state: SourceLoginFormState = {
+      sourceId: inspection.sourceId, mode: inspection.mode, fields: inspection.fields.slice(), values,
+      generation: ++this.nextGeneration, submitting: false,
+    };
+    this.state = state;
+    return this.snapshot();
+  }
+
+  snapshot(): SourceLoginFormState {
+    if (this.state === undefined) throw new Error('SOURCE_LOGIN_SESSION_MISSING');
+    return { ...this.state, fields: this.state.fields.slice(), values: { ...this.state.values } };
+  }
+
+  isCurrent(sourceId: string, generation: number): boolean {
+    return this.state?.sourceId === sourceId && this.state.generation === generation;
+  }
+
+  setValue(sourceId: string, generation: number, name: string, value: string): SourceLoginFormState {
+    if (!this.isCurrent(sourceId, generation)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    const state = this.state as SourceLoginFormState;
+    state.values[name] = value;
+    return this.snapshot();
+  }
+
+  beginSubmit(sourceId: string, generation: number): Record<string, string> {
+    if (!this.isCurrent(sourceId, generation)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    const state = this.state as SourceLoginFormState;
+    state.submitting = true;
+    return { ...state.values };
+  }
+
+  finishSubmit(sourceId: string, generation: number): SourceLoginFormState {
+    if (!this.isCurrent(sourceId, generation)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    (this.state as SourceLoginFormState).submitting = false;
+    return this.snapshot();
+  }
+
+  retire(): void {
+    this.state = undefined;
+    this.nextGeneration += 1;
+  }
+}
+
+type SourceLoginStoredState = {
+  header?: JsonObject;
+  info?: JsonObject;
+};
+
+/** Process/session-scoped Host storage for Core's updated login callbacks.
+ * Values are bounded and never serialized into Core snapshots or source JSON. */
+export class SourceLoginScopedState {
+  private readonly bySource = new Map<string, SourceLoginStoredState>();
+
+  private bounded(value: JsonObject | undefined): JsonObject | undefined {
+    if (value === undefined) return undefined;
+    const result: JsonObject = {};
+    for (const key of Object.keys(value).slice(0, 64)) {
+      if (key.length === 0 || key.length > 128) continue;
+      const item = value[key];
+      if (typeof item === 'string') {
+        if (item.length <= 8192 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(item)) result[key] = item;
+      } else if (typeof item === 'number' || typeof item === 'boolean' || item === null) {
+        result[key] = item;
+      }
+    }
+    return result;
+  }
+
+  remember(sourceId: string, submission: SourceLoginSubmission): void {
+    if (submission.updatedLoginHeader === undefined && submission.updatedLoginInfo === undefined) return;
+    const prior = this.bySource.get(sourceId);
+    const header = this.bounded(submission.updatedLoginHeader);
+    const info = this.bounded(submission.updatedLoginInfo);
+    this.bySource.set(sourceId, {
+      header: header === undefined ? prior?.header : { ...prior?.header, ...header },
+      info: info === undefined ? prior?.info : { ...prior?.info, ...info },
+    });
+  }
+
+  clear(sourceId: string): void { this.bySource.delete(sourceId); }
+
+  header(sourceId: string): JsonObject | undefined {
+    const value = this.bySource.get(sourceId)?.header;
+    return value === undefined ? undefined : { ...value };
+  }
+
+  info(sourceId: string): JsonObject | undefined {
+    const value = this.bySource.get(sourceId)?.info;
+    return value === undefined ? undefined : { ...value };
+  }
+
+  /** Merge login headers without allowing a stale source entry to leak into
+   * another source's request. Explicit request headers keep their precedence. */
+  injectHeaders(sourceId: string, headers: JsonObject): JsonObject {
+    const stored = this.header(sourceId);
+    return stored === undefined ? { ...headers } : { ...stored, ...headers };
+  }
+}

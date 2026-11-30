@@ -1,5 +1,7 @@
 import { SourceOrchestrator } from './SourceOrchestrator';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupMutateParams } from './SourceGateway';
+import type { SourceLoginSubmission } from './SourceGateway';
+import type { SourceLoginFormState } from './SourceLoginSession';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
 import type {
   SourceImportCompletion,
@@ -70,6 +72,19 @@ export class SourceHost {
   toggleSource(id: string, enabled: boolean, identity: string): void { this.admitted(identity)?.toggleSource(id, enabled); }
   checkSource(id: string, identity: string): void { this.admitted(identity)?.checkSource(id); }
   loginSource(id: string, loginUrl: string, identity: string): void { this.admitted(identity)?.loginSource(id, loginUrl); }
+  inspectLogin(id: string, identity: string): Promise<SourceLoginFormState> {
+    const host = this.admitted(identity);
+    return host === undefined ? Promise.reject(new Error('书源页面已关闭')) : host.inspectLogin(id);
+  }
+  updateLoginFormValue(id: string, generation: number, name: string, value: string, identity: string): SourceLoginFormState {
+    const host = this.admitted(identity);
+    if (host === undefined) throw new Error('书源页面已关闭');
+    return host.updateLoginFormValue(id, generation, name, value);
+  }
+  submitLoginForm(id: string, generation: number, action: string | undefined, identity: string): Promise<SourceLoginSubmission> {
+    const host = this.admitted(identity);
+    return host === undefined ? Promise.reject(new Error('书源页面已关闭')) : host.submitLoginForm(id, generation, action);
+  }
   importBookSources(onlineUrl: string | undefined,
     onComplete: (completion: SourceImportCompletion) => void, onFailure: (error: Error) => void, identity: string): void {
     this.admitted(identity)?.importBookSources(onlineUrl, onComplete, onFailure);

@@ -798,6 +798,16 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     await this.host.clearSourceCookieSession(sourceId);
   }
 
+  /** Keep loginUi callback state in the Host session only. Core snapshots and
+   * source definitions never receive these values. */
+  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void {
+    this.host.rememberSourceLoginState(sourceId, header, info);
+  }
+
+  async executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject> {
+    return this.host.executeSourceLoginRequest(request, current);
+  }
+
   /** Return recorder-only evidence for the same completed Core command. */
   takeSourceHttpDiagnostics(requestId: number): SourceHttpDiagnosticRecord[] {
     return this.host.takeSourceHttpDiagnostics(requestId);

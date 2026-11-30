@@ -176,6 +176,35 @@ export type SourceDebugOutcome = {
   durationMs: number;
 };
 
+/** Core-owned loginUi field projected into a Host form. Unknown auxiliary
+ * properties are intentionally ignored here so a newer Core can add layout
+ * metadata without making the Host login entry point fail closed. */
+export type SourceLoginField = {
+  name: string;
+  type: string;
+  label?: string;
+  action?: string;
+  default?: string;
+  hint?: string;
+  options?: string[];
+  countdown?: number;
+};
+
+export type SourceLoginInspection = {
+  sourceId: string;
+  mode: 'form' | 'webview' | 'none';
+  fields: SourceLoginField[];
+  loginUrl?: string;
+};
+
+export type SourceLoginSubmission = {
+  sourceId: string;
+  mode: 'form' | 'webview' | 'none';
+  request?: JsonObject;
+  updatedLoginHeader?: JsonObject;
+  updatedLoginInfo?: JsonObject;
+};
+
 /** Source identity with stored raw JSON or a legacy export projection. */
 export interface SourceDefinitionSnapshot {
   sourceId: string;
@@ -221,6 +250,77 @@ export class SourceGateway {
       } catch (_) { /* A missing label never erases a valid shelf projection. */ }
     }
     return sources;
+  }
+
+  async inspectLogin(sourceId: string, current?: () => boolean): Promise<SourceLoginInspection> {
+    const result = await this.runtimeOwner.request('source.login.inspect', { sourceId }, {
+      canDispatch: current, canContinue: current,
+    });
+    const data = this.requireObject(result.data, 'source.login.inspect');
+    const returnedSourceId = this.optionalString(data, 'sourceId');
+    const mode = this.optionalString(data, 'mode');
+    const rawFields = data['fields'];
+    if (returnedSourceId !== sourceId || mode === undefined || !['form', 'webview', 'none'].includes(mode) ||
+      !Array.isArray(rawFields)) {
+      throw new Error('source.login.inspect returned an invalid result');
+    }
+    const fields: SourceLoginField[] = rawFields.map((raw: unknown): SourceLoginField => {
+      const field = this.requireObject(raw, 'source.login.inspect field');
+      const name = this.optionalString(field, 'name');
+      const type = this.optionalString(field, 'type');
+      if (name === undefined || name.trim().length === 0 || type === undefined || type.trim().length === 0) {
+        throw new Error('source.login.inspect returned an invalid field');
+      }
+      const options = field['options'];
+      if (options !== undefined && (!Array.isArray(options) || options.some((option: unknown): boolean => typeof option !== 'string'))) {
+        throw new Error('source.login.inspect returned invalid field options');
+      }
+      const countdown = field['countdown'];
+      if (countdown !== undefined && (typeof countdown !== 'number' || !Number.isSafeInteger(countdown) || countdown < 0)) {
+        throw new Error('source.login.inspect returned invalid field countdown');
+      }
+      return {
+        name, type,
+        label: this.optionalString(field, 'label'),
+        action: this.optionalString(field, 'action'),
+        default: this.optionalString(field, 'default'),
+        hint: this.optionalString(field, 'hint'),
+        options: options as string[] | undefined,
+        countdown,
+      };
+    });
+    return { sourceId: returnedSourceId, mode: mode as SourceLoginInspection['mode'], fields,
+      loginUrl: this.optionalString(data, 'loginUrl') };
+  }
+
+  async submitLogin(sourceId: string, fields: Record<string, string>, action?: string,
+    responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
+    const params: JsonObject = { sourceId, fields: { ...fields } };
+    if (action !== undefined && action.trim().length > 0) params['action'] = action;
+    if (responseBody !== undefined) params['responseBody'] = responseBody;
+    const result = await this.runtimeOwner.request('source.login.submit', params, {
+      canDispatch: current, canContinue: current,
+    });
+    const data = this.requireObject(result.data, 'source.login.submit');
+    const returnedSourceId = this.optionalString(data, 'sourceId');
+    const mode = this.optionalString(data, 'mode');
+    if (returnedSourceId !== sourceId || mode === undefined || !['form', 'webview', 'none'].includes(mode)) {
+      throw new Error('source.login.submit returned an invalid result');
+    }
+    const request = data['request'];
+    if (request !== undefined && (typeof request !== 'object' || request === null || Array.isArray(request))) {
+      throw new Error('source.login.submit returned an invalid request');
+    }
+    const readObject = (key: string): JsonObject | undefined => {
+      const value = data[key];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value !== 'object' || Array.isArray(value)) throw new Error(`source.login.submit returned invalid ${key}`);
+      return value as JsonObject;
+    };
+    return { sourceId: returnedSourceId, mode: mode as SourceLoginSubmission['mode'],
+      request: request as JsonObject | undefined,
+      updatedLoginHeader: readObject('updatedLoginHeader'),
+      updatedLoginInfo: readObject('updatedLoginInfo') };
   }
 
   async loadSources(sourceId?: string, includeReports: boolean = false, current?: () => boolean): Promise<BookSource[]> {
