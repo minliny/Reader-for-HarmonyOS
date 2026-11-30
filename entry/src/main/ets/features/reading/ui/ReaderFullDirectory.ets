@@ -80,14 +80,14 @@ let fullDirectoryBackGeneration = 0;
 @Component
 export struct ReaderFullDirectory {
   @Prop reduceMotion: boolean = false;
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
-  @StorageLink('readerWindowChromeUnderlayColor') private chromeUnderlayColor: string =
+  @StorageProp('readerWindowChromeUnderlayColor') private chromeUnderlayColor: string =
     readerAppColor('app.window.background', 'day');
 
-  @StorageLink('readerWindowMetricsRevision') @Watch('onWindowMetricsChanged') readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowMetricsRevision') @Watch('onWindowMetricsChanged') readerWindowMetricsRevision: number = 0;
   navigationPortFactory: ReaderDirectoryNavigationPortFactory | undefined = undefined;
   @Prop bookTitle: string = '';
   @Prop @Watch('retireDirectoryRules') bookId: string = '';

@@ -21,8 +21,8 @@ import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifie
  * independently timed sheet are drawn over the live page inside that cover. */
 @Component
 export struct ReaderBottomSheet {
-  @StorageLink('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop @Watch('onVisibilityChanged') visible: boolean = false;

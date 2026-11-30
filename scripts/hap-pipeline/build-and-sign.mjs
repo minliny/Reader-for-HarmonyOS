@@ -1251,7 +1251,9 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
         fail('incremental HAP cache recovery requires real build directories');
       }
       stopSandboxDaemon();
-      for (const output of ['.hvigor', 'entry/.cxx', 'entry/build']) rmSync(resolve(sandboxRepo, output), { recursive: true, force: true });
+      for (const output of ['.hvigor', 'entry/.cxx', 'entry/build', 'foundation-contracts/build']) {
+        rmSync(resolve(sandboxRepo, output), { recursive: true, force: true });
+      }
     }
     const moduleProfilePath = resolve(sandboxRepo, 'entry/build-profile.json5');
     const moduleProfile = parseBuildProfile(resolve(REPO_ROOT, 'entry/build-profile.json5'), sourceRecord('entry/build-profile.json5'));

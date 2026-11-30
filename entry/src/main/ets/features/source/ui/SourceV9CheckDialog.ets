@@ -415,7 +415,7 @@ export struct SourceV9CheckDialog {
 
 @Component
 export struct SourceV9ReportSteps {
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop report: SourceCheckReport | undefined = undefined;
   @Prop currentFailure: string | undefined = undefined;
   @Prop activeStage: string = '';
@@ -438,7 +438,7 @@ export struct SourceV9ReportSteps {
     return readerReadableFontScale(readerWindowMetrics().systemFontScale);
   }
 
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
 
   @Builder
   private step(stage: SourceV9CheckChoice, step: SourceCheckReportStep | undefined) {

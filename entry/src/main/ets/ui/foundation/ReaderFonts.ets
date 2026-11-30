@@ -66,6 +66,37 @@ function resolveSandboxFontUri(fileName: string): string | undefined {
   return undefined;
 }
 
+function externalFontFileName(family: string): string | undefined {
+  if (family === READER_FONT_NOTO_SERIF_SC_BOLD) return 'NotoSerifSC-Bold.ttf';
+  if (family === READER_FONT_NOTO_SERIF_SC_REGULAR) return 'NotoSerifSC-Regular.ttf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_REGULAR) return 'NotoSansSC-UIRegular.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_550) return 'ReaderMangaSans550.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_600) return 'ReaderMangaSans600.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_650) return 'ReaderMangaSans650.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_MEDIUM) return 'NotoSansSC-UIMedium.otf';
+  if (family === READER_FONT_NOTO_SANS_SC_UI_BOLD) return 'NotoSansSC-UIBold.otf';
+  if (family === READER_FONT_NOTO_SANS_SC) return 'NotoSansSC-VF.otf';
+  if (family === READER_FONT_LXGW_WENKAI_LITE) return 'LXGWWenKaiLite-Regular.ttf';
+  if (family === READER_FONT_LXGW_WENKAI_GB_LITE) return 'LXGWWenKaiGBLite-Regular.ttf';
+  if (family === READER_FONT_ZHUQUE_FANGSONG) return 'ZhuqueFangsong-Regular.ttf';
+  if (family === READER_FONT_SARASA_MONO_SC) return 'SarasaMonoSC-Regular.ttf';
+  return undefined;
+}
+
+function resolveSandboxFontUri(fileName: string): string | undefined {
+  const candidates: string[] = [];
+  if (sandboxFontsDir !== undefined) candidates.push(`${sandboxFontsDir}/${fileName}`);
+  if (userImportedFontsDir !== undefined) candidates.push(`${userImportedFontsDir}/${fileName}`);
+  for (const path of candidates) {
+    try {
+      if (fileIo.accessSync(path)) return `file://${path}`;
+    } catch { /* Probe next directory or fall back to system HarmonyOS Sans. */ }
+  }
+  return undefined;
+}
+
+export { registerVerifiedFontPackUriResolver };
+
 /** Called by startup/configuration before admitting a new layout. System
  * families need no file load; bundled faces load from rawfile and optional CJK
  * faces load from sandbox files/fonts/ with graceful fallback to HarmonyOS Sans. */

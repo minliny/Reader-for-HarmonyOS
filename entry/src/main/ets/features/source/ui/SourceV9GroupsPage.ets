@@ -554,6 +554,11 @@ export struct SourceV9GroupsPage {
       source.checkState, sourceV9ReportTone(source)]);
   }
 
+  private candidateKey(source: BookSource): string {
+    return JSON.stringify([source.sourceId, source.name, source.baseUrl,
+      this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]);
+  }
+
   private dialogTitle(): string {
     switch (this.dialog) {
       case 'create': return '新建分组';
@@ -1029,8 +1034,7 @@ export struct SourceV9GroupsPage {
           ListItem() {
             this.candidateRow(source);
           }
-        }, (source: BookSource): string => JSON.stringify([source.sourceId, source.name, source.baseUrl,
-          this.sourceGroup(source), this.groupNames.get(this.sourceGroup(source)), this.selection.includes(source.sourceId)]));
+        }, (source: BookSource): string => this.candidateKey(source));
       }.width('100%').constraintSize({ maxHeight: Math.min(208, bodyLimit) }).scrollBar(BarState.Auto).cachedCount(3)
         .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
     }

@@ -48,8 +48,8 @@ const SOURCE_CHOICES: ReaderOptionChoice[] = toBookshelfChoices(
 
 @Component
 export struct BookshelfFilterContent {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerWindowMetricsRevision') private windowRevision: number = 0;
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private windowRevision: number = 0;
 
   @Prop contentFilter: string = 'all';
   @Prop sourceFilter: string = 'all';

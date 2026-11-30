@@ -395,7 +395,7 @@ export struct ReaderControlTtsConfigSection {
 
 @Component
 export struct ReaderControlTtsTimerCard {
-  @StorageLink('readerAppScheme') private appScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
 
   @Prop textMinimum: ReaderTtsTextMinimum | undefined = undefined;
   @Prop timerCardLayout: ReaderTtsTimerCardLayout = readerTtsTimerCardLayout(44, 36, 48);

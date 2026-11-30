@@ -99,6 +99,9 @@ export interface ReaderControlQuickHomeEnvironment {
 @Observed
 export class ReaderControlQuickHomePaint {
   @Track progressPreviewPercent: number = -1;
+  @Track progressCommittedPercent: number = -1;
+  @Track progressPreviewChapterTitle: string = '';
+  @Track progressPreviewReadablePosition: number = -1;
   @Track progressInputRevision: number = 0;
   @Track brightnessPreviewPercent: number = -1;
   @Track brightnessActive: boolean = false;
@@ -270,7 +273,96 @@ export class ReaderControlQuickHomeOwner {
   }
 
   effectiveProgressPercent(): number {
-    return this.host.paint().progressPreviewPercent >= 0 ? this.host.paint().progressPreviewPercent : this.clampPercent(this.host.reading.document().progressPercent);
+    return effectiveReaderControlProgressPercent(
+      this.host.paint().progressPreviewPercent,
+      this.host.paint().progressCommittedPercent,
+      this.host.reading.document().progressPercent,
+      READER_CONTROL_PROGRESS_MIN,
+      READER_CONTROL_PROGRESS_MAX,
+    );
+  }
+
+  effectiveChapterTitle(fallbackTitle: string): string {
+    const paint = this.host.paint();
+    return paint.progressPreviewReadablePosition >= 0 && paint.progressPreviewChapterTitle.length > 0
+      ? paint.progressPreviewChapterTitle
+      : fallbackTitle;
+  }
+
+  effectiveReadableChapterPosition(fallbackPosition: number): number {
+    const pos = this.host.paint().progressPreviewReadablePosition;
+    return pos >= 0 ? pos : fallbackPosition;
+  }
+
+  private clearPreviewChapter(): void {
+    const paint = this.host.paint();
+    paint.progressPreviewChapterTitle = '';
+    paint.progressPreviewReadablePosition = -1;
+  }
+
+  private resolveChapterPreview(percent: number): ReaderControlProgressChapterPreview | undefined {
+    const doc = this.host.reading.document();
+    if (!doc.catalog.complete) return undefined;
+    const pub = doc.catalog.publication;
+    const rev = doc.catalog.revision;
+    const readableToc = pub !== undefined
+      ? pub.readableEntriesAt(rev)
+      : readableReaderDirectoryEntries(doc.catalog.defaultEntries);
+    const lookup = pub === undefined ? undefined :
+      (chapterIndex: number): ReaderControlProgressChapterLookup | undefined => {
+        const entry = pub.entryAt(rev, chapterIndex);
+        const readablePosition = pub.readableRankAt(rev, chapterIndex);
+        return entry !== undefined && readablePosition !== undefined ? { entry, readablePosition } : undefined;
+      };
+    return resolveReaderControlProgressChapterPreview(
+      percent,
+      doc.catalog.complete,
+      readableToc,
+      doc.catalog.contentMetrics,
+      lookup,
+    );
+  }
+
+  private applyChapterPreview(percent: number): void {
+    const preview = this.resolveChapterPreview(percent);
+    if (preview === undefined) {
+      this.clearPreviewChapter();
+      return;
+    }
+    const paint = this.host.paint();
+    paint.progressPreviewChapterTitle = preview.chapterTitle;
+    paint.progressPreviewReadablePosition = preview.readableChapterPosition;
+  }
+
+  clearCommittedProgress(): void {
+    if (this.progressCommittedFallbackTimer >= 0) {
+      clearTimeout(this.progressCommittedFallbackTimer);
+      this.progressCommittedFallbackTimer = -1;
+    }
+    this.pendingProgressState = createReaderControlPendingProgressState();
+    this.host.paint().progressCommittedPercent = -1;
+    if (this.host.paint().progressPreviewPercent < 0) {
+      this.clearPreviewChapter();
+    }
+  }
+
+  onProgressDocumentChanged(): void {
+    if (this.pendingProgressState.committedPercent < 0) return;
+    const next = reconcileReaderControlPendingProgress(
+      this.pendingProgressState,
+      this.host.reading.document().chapterSelectionPending,
+    );
+    this.pendingProgressState = next;
+    if ((next.observedPending || next.committedPercent < 0) && this.progressCommittedFallbackTimer >= 0) {
+      clearTimeout(this.progressCommittedFallbackTimer);
+      this.progressCommittedFallbackTimer = -1;
+    }
+    if (this.host.paint().progressCommittedPercent !== next.committedPercent) {
+      this.host.paint().progressCommittedPercent = next.committedPercent;
+    }
+    if (next.committedPercent < 0 && this.host.paint().progressPreviewPercent < 0) {
+      this.clearPreviewChapter();
+    }
   }
 
   progressInputEnabled(forAppearance: boolean = false): boolean {
@@ -280,6 +372,7 @@ export class ReaderControlQuickHomeOwner {
   }
 
   invalidateProgressInput(): void {
+    const wasPreviewing = this.host.paint().progressPreviewPercent >= 0;
     this.host.paint().progressInputRevision += 1;
     this.progressSliderState = createReaderControlProgressSliderState();
     if (this.host.paint().progressPreviewPercent >= 0) {

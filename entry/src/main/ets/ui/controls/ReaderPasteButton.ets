@@ -9,8 +9,8 @@ import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
  */
 @Component
 export struct ReaderPasteButton {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @Prop actionEnabled: boolean = true;
   @Prop controlId: string = '';
   @Prop scheme: string = '';

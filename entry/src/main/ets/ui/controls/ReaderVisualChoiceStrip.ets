@@ -31,7 +31,7 @@ export class ReaderVisualChoiceOption {
 /** Full-width visual choice strip for primary visual/layout mode settings. */
 @Component
 export struct ReaderVisualChoiceStrip {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop label: string = '';
   @Prop summary: string = '';
   @Prop options: ReaderVisualChoiceOption[] = [];
