@@ -823,6 +823,7 @@ export struct ReaderSearchField {
   }
 
   private fieldBackgroundColor(): string {
+    if (this.variant === 'sourceGroup') return 'transparent';
     if (this.surfaceRole === 'card') return readerAppColor('TOK_CARD_BG', this.effectiveScheme());
     return readerAppColor(this.readingPalette ? 'app.surface.readerInput' :
       this.formChrome() ? 'app.sourceUi.field' : 'TOK_SURFACE_FIELD', this.effectiveScheme());

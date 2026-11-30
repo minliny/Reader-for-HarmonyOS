@@ -2,6 +2,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -42,7 +43,7 @@ export struct SourceV9CircleCheck {
     Stack({ alignContent: Alignment.Center }) {
       if (this.selected) {
         Image($r('app.media.reader_action_check')).width(12).height(12)
-          .fillColor(readerAppColor('app.sourceUi.onPrimary', this.scheme));
+          .attributeModifier(readerSvgTint(readerAppColor('app.sourceUi.onPrimary', this.scheme)));
       }
     }.width(20).height(20).borderRadius(10)
       .backgroundColor(this.interactive ? Color.Transparent : this.checkBackground())
@@ -165,7 +166,7 @@ export struct SourceV9AddAction {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Row({ space: 3 }) {
         Image($r('app.media.source_add')).width(14).height(14).accessibilityLevel('no')
-          .fillColor(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'app.sourceUi.primary', this.scheme));
+          .attributeModifier(readerSvgTint(readerAppColor(this.selected ? 'app.sourceUi.onPrimary' : 'app.sourceUi.primary', this.scheme)));
         Text(this.label).fontSize(12).lineHeight('16fp').minFontScale(1)
           .maxFontScale(readerReadableFontScale(this.windowRevision < 0 ? 1 : readerWindowMetrics().systemFontScale)).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)

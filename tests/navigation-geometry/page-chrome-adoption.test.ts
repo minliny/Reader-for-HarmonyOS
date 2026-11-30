@@ -489,3 +489,28 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
   const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
   assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');
 });
+
+test('source management menus and subpages use SRC_IN stroke SVG tinting and clean clip/shadow split', () => {
+  for (const rel of [
+    'ui/surfaces/ReaderActionMenuSurface.ets',
+    'features/source/ui/SourceManagementListRow.ets',
+    'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
+    'features/source/ui/SourceV9GroupsPage.ets',
+    'features/source/ui/SourceV9Chrome.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+  ]) {
+    const src = readEts(rel);
+    assert.equal(src.includes('.fillColor('), false, `${rel} must not use .fillColor(...) on stroke SVGs`);
+    assert.match(src, /readerSvgTint\(/, `${rel} must tint stroke SVGs with readerSvgTint(...)`);
+  }
+
+  const filtersSheet = readEts('features/source/ui/SourceManagementFiltersAndGroupSheet.ets');
+  const moreMenuStart = filtersSheet.indexOf('export function SourceManagementMoreMenu');
+  assert.ok(moreMenuStart >= 0, 'SourceManagementMoreMenu must be defined');
+  const moreMenuBody = filtersSheet.slice(moreMenuStart, filtersSheet.indexOf('@Builder', moreMenuStart + 1));
+  assert.equal(/rotate\(\{\s*angle:\s*45\s*\}\)/.test(moreMenuBody), false,
+    'SourceManagementMoreMenu must not draw rotated diamond pointer');
+  assert.match(moreMenuBody, /\.clip\(true\)/, 'SourceManagementMoreMenu inner Column must clip content');
+  assert.match(moreMenuBody, /\.shadow\([\s\S]*\.clip\(false\)/,
+    'SourceManagementMoreMenu outer Stack must keep .clip(false) around .shadow(...)');
+});

@@ -1,6 +1,7 @@
 import { PopupSurfaceSpec, resolvePopupSpec, ActionSheetSurfaceSpec, resolveActionSheetSpec, type ActionSheetSpecId } from './ReaderSurfaceSpecs';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { readerSvgTint } from '../foundation/ReaderSvgTint';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerOverlayListHeight, readerOverlayViewport } from '../layout/ReaderOverlayGeometry';
@@ -110,7 +111,7 @@ export struct ReaderActionMenuSurface {
   private actionRow(id: string) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Stack({ alignContent: Alignment.TopStart }) {
-      Row({ space: this.spec().actionIconSize > 0 ? 16 : 0 }) {
+      Row({ space: this.spec().actionIconSize > 0 ? this.spec().actionIconGap : 0 }) {
         if (this.spec().actionIconSize > 0 && this.action(id).icon !== undefined) {
           if (this.action(id).busy) {
             LoadingProgress().width(this.spec().actionIconSize).height(this.spec().actionIconSize)
@@ -119,7 +120,7 @@ export struct ReaderActionMenuSurface {
           } else {
             Image(this.action(id).icon)
               .width(this.spec().actionIconSize).height(this.spec().actionIconSize)
-              .fillColor(readerAppColor(this.spec().actionTextRole, this.effectiveScheme()))
+              .attributeModifier(readerSvgTint(readerAppColor(this.spec().actionTextRole, this.effectiveScheme())))
               .objectFit(ImageFit.Contain).accessibilityLevel('no');
           }
         }

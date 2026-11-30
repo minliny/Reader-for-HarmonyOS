@@ -18,8 +18,7 @@ import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPan
   from '../layout/ReaderOverlayGeometry';
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { ReaderSelectMenuKind, readerSelectMenuWidth,
-  SOURCE_GROUP_SELECT_ARROW_TARGET, SOURCE_GROUP_SELECT_PAINT_INSET,
-  SOURCE_GROUP_SELECT_RADIUS } from '../foundation/ReaderSelectGeometry';
+  SOURCE_GROUP_SELECT_ARROW_TARGET, SOURCE_GROUP_SELECT_RADIUS } from '../foundation/ReaderSelectGeometry';
 import {
   TOK_BORDER_W,
   TOK_SPACE_CONTROL_INLINE,
@@ -56,6 +55,42 @@ class ReaderSelectParentFrame extends FrameCallback {
   private readonly callback: () => void;
   constructor(callback: () => void) { super(); this.callback = callback; }
   onFrame(): void { this.callback(); }
+}
+
+interface ReaderSelectOptionItem {
+  readonly option: string;
+  readonly index: number;
+  readonly key: string;
+  readonly showDivider: boolean;
+}
+
+class ReaderSelectOptionDataSource implements IDataSource {
+  private items: ReaderSelectOptionItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): ReaderSelectOptionItem { return this.items[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx = this.listeners.indexOf(listener);
+    if (idx >= 0) this.listeners.splice(idx, 1);
+  }
+
+  replace(next: ReaderSelectOptionItem[]): void {
+    if (this.items.length === next.length &&
+      this.items.every((item: ReaderSelectOptionItem, i: number): boolean =>
+        item.key === next[i].key && item.showDivider === next[i].showDivider)) {
+      return;
+    }
+    this.items = next;
+    for (const listener of this.listeners.slice()) {
+      listener.onDataReloaded();
+    }
+  }
 }
 
 @Component
@@ -107,6 +142,7 @@ export struct ReaderSelectPanel {
   onDismiss: (identity: string) => void = (_identity: string): void => {};
   @State private expandedHeight: number = OPTION_H;
   @State private panelOpacity: number = 1;
+  @State private panelScaleY: number = 1;
   @State private chevronAngle: number = 0;
   @State private closeInFlight: boolean = false;
   @State private measuredHeightRevision: number = 0;
@@ -114,6 +150,8 @@ export struct ReaderSelectPanel {
   private optionLayoutInputs: string = '';
   private optionLayoutIdentity: string = '';
   private optionHeightsLayoutIdentity: string = '';
+  private optionsRevision: number = 0;
+  private readonly optionDataSource: ReaderSelectOptionDataSource = new ReaderSelectOptionDataSource();
   private mounted: boolean = false;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('select-panel');
   private generation: number = 0;
@@ -141,12 +179,55 @@ export struct ReaderSelectPanel {
     this.mounted = true;
     this.generation += 1;
     this.closeFinish = undefined;
-    this.panelOpacity = this.reduceMotion ? 0 : 1;
     registerReaderFonts(this.getUIContext().getFont());
+    this.syncOptionDataSource();
     if (this.hosting === 'popup') {
+      this.panelOpacity = this.reduceMotion ? 0 : 1;
+      this.panelScaleY = 1;
       this.expandedHeight = this.fullPanelHeight();
       this.chevronAngle = -180;
+    } else if (this.usesCompositorTransition()) {
+      this.expandedHeight = this.fullPanelHeight();
+      this.panelOpacity = 0;
+      this.panelScaleY = this.reduceMotion ? 1 : 0.96;
+    } else {
+      this.panelOpacity = this.reduceMotion ? 0 : 1;
+      this.panelScaleY = 1;
     }
+  }
+
+  private usesCompositorTransition(): boolean {
+    return this.hosting === 'overlay' && this.variant !== 'appearanceLibrary';
+  }
+
+  private syncOptionDataSource(): void {
+    this.optionsRevision += 1;
+    const raw = this.renderedOptions();
+    const selected = this.renderedValue();
+    const indexed = this.hosting === 'popup' || this.variant === 'appearanceLibrary';
+    const items: ReaderSelectOptionItem[] = [];
+    if (indexed) {
+      for (let i = 0; i < raw.length; i += 1) {
+        const option = raw[i];
+        items.push({
+          option,
+          index: i,
+          key: `ropt-${i}-${option}`,
+          showDivider: false,
+        });
+      }
+    } else {
+      const filtered = raw.filter((o: string): boolean => o !== selected);
+      for (let i = 0; i < filtered.length; i += 1) {
+        items.push({
+          option: filtered[i],
+          index: -1,
+          key: `ropt-${filtered[i]}`,
+          showDivider: i + 1 < filtered.length,
+        });
+      }
+    }
+    this.optionDataSource.replace(items);
   }
 
   aboutToDisappear(): void {
@@ -161,7 +242,15 @@ export struct ReaderSelectPanel {
     if (this.appearanceHeightAnimator !== undefined) this.cancelAppearanceHeightAnimation();
     this.closeInFlight = false;
     this.closeFinish = undefined;
-    this.panelOpacity = this.reduceMotion ? 0 : 1;
+    this.syncOptionDataSource();
+    if (this.usesCompositorTransition()) {
+      this.expandedHeight = this.fullPanelHeight();
+      this.panelOpacity = 0;
+      this.panelScaleY = this.reduceMotion ? 1 : 0.96;
+    } else {
+      this.panelOpacity = this.reduceMotion ? 0 : 1;
+      this.panelScaleY = 1;
+    }
     if (this.mounted) this.expandPanel();
   }
 
@@ -219,6 +308,7 @@ export struct ReaderSelectPanel {
       this.cancelAppearanceHeightAnimation();
     }
     if (this.mounted && !this.closeInFlight) {
+      this.syncOptionDataSource();
       if (this.wrapsOptions()) this.invalidateOptionHeights();
       this.expandPanel();
     }
@@ -256,7 +346,8 @@ export struct ReaderSelectPanel {
     this.readerWindowMetricsRevision;
     const metrics = readerWindowMetrics();
     const inputs = JSON.stringify([this.selectionId, this.variant, this.controlWidth, this.menuKind,
-      this.renderedValue(), this.renderedOptions(), this.hosting === 'popup' ? this.renderedSelectedIndex() : -1,
+      this.renderedValue(), this.optionsRevision, this.renderedOptions().length,
+      this.hosting === 'popup' ? this.renderedSelectedIndex() : -1,
       this.hostLeftVp, this.hostRightVp, metrics.windowRect.width,
       readerInteractiveSafeLeft(metrics), readerInteractiveSafeRight(metrics), metrics.systemFontScale, metrics.densityPixels,
       this.variant === 'sourceGroup' && this.controlWidth > 0 ? this.x : 0]);
@@ -315,11 +406,12 @@ export struct ReaderSelectPanel {
     Column({ space: 0 }) {
       Column({ space: 0 }) {
         if (this.menuHeaderHeight > 0) {
-          this.searchableFrame();
           this.searchableHeader(this.selectionId);
+          Row().width('100%').height(TOK_BORDER_W)
+            .backgroundColor(readerAppColor('app.sourceUi.border', this.appThemeScheme));
         }
-        Scroll() {
-          Column({ space: 0 }) { this.optionContent(); }.width('100%');
+        List({ space: 0 }) {
+          this.optionContent();
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
           .onScrollStop(this.onOptionsScrollStop === undefined ? (): void => {} : this.optionsScrollStopAction());
         if (this.menuFooterHeight > 0) { this.menuFooter(); }
@@ -327,12 +419,12 @@ export struct ReaderSelectPanel {
       .width('100%')
       .height('100%')
       .padding(this.variant === 'appearanceLibrary' ? 3 : 0)
-      .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted || this.menuHeaderHeight > 0 ?
+      .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted ?
         Color.Transparent : this.panelBackgroundColor())
-      .backgroundEffect(this.panelMaterial().frosted && this.menuHeaderHeight === 0 ?
+      .backgroundEffect(this.panelMaterial().frosted ?
         readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
       .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
-        { width: this.menuHeaderHeight > 0 ? 0 : TOK_BORDER_W, color: this.panelBorderColor() })
+        { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(this.panelRadius())
       .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial(),
         readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
@@ -345,6 +437,7 @@ export struct ReaderSelectPanel {
     .zIndex(10)
     .borderRadius(this.panelRadius())
     .opacity(this.panelOpacity)
+    .scale({ x: 1, y: this.panelScaleY, centerY: 0 })
     .shadow(this.panelMaterial().native || this.panelMaterial().frosted ? READER_NO_SHADOW : this.panelShadow())
     .clip(false)
     .onAppear((): void => {
@@ -355,29 +448,6 @@ export struct ReaderSelectPanel {
 
   private panelRadius(): number {
     return this.variant === 'appearanceLibrary' ? 9 : (this.variant === 'sourceGroup' ? SOURCE_GROUP_SELECT_RADIUS : 14);
-  }
-
-  @Builder
-  private searchableFrame() {
-    Row()
-      .id(`${this.selectionId}:frame`)
-      .width('100%').height(this.searchablePaintHeight())
-      .position({ x: 0, y: SOURCE_GROUP_SELECT_PAINT_INSET })
-      .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted ? Color.Transparent : this.panelBackgroundColor())
-      .backgroundEffect(this.panelMaterial().frosted ?
-        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
-      .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
-        { width: TOK_BORDER_W, color: this.panelBorderColor() })
-      .borderRadius(SOURCE_GROUP_SELECT_RADIUS)
-      .hitTestBehavior(HitTestMode.None)
-      .accessibilityLevel('no');
-  }
-
-  private searchablePaintHeight(): number {
-    const height = this.panelHeight();
-    const shownBelowHeader = Math.max(0, height - this.menuHeaderHeight);
-    const bottomInset = Math.max(0, SOURCE_GROUP_SELECT_PAINT_INSET - shownBelowHeader);
-    return Math.max(0, height - SOURCE_GROUP_SELECT_PAINT_INSET - bottomInset);
   }
 
   private panelShadow(): ShadowOptions {
@@ -418,23 +488,30 @@ export struct ReaderSelectPanel {
 
   @Builder
   private optionContent() {
-      if (this.hosting === 'popup') {
-        if (this.variant !== 'appearanceLibrary') this.selectedRow(this.renderedSelectedIndex());
-        ForEach(this.renderedOptions(), (opt: string, index: number) => {
+    if (this.hosting === 'popup') {
+      if (this.variant !== 'appearanceLibrary') {
+        ListItem() { this.selectedRow(this.renderedSelectedIndex()); }
+      }
+      LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
+        ListItem() {
           if (this.variant === 'appearanceLibrary') {
-            this.appearanceLibraryOption(opt, index);
-          } else if (index !== this.renderedSelectedIndex()) {
-            this.optionRow(opt, index);
+            this.appearanceLibraryOption(item.option, item.index);
+          } else if (item.index !== this.renderedSelectedIndex()) {
+            this.optionRow(item.option, item.index, item.showDivider);
           }
-        }, (opt: string, index: number): string => `ropt-${index}-${opt}`);
-      } else if (this.variant === 'appearanceLibrary') {
-        ForEach(this.renderedOptions(), (opt: string) => {
-          this.appearanceLibraryOption(opt);
-        }, (opt: string): string => `ropt-${opt}`);
-      } else {
-        if (this.showsSelectedRow()) {
-          this.selectedRow();
-        } else if (this.renderedOptions().length === 0) {
+        }
+      }, (item: ReaderSelectOptionItem): string => item.key);
+    } else if (this.variant === 'appearanceLibrary') {
+      LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
+        ListItem() {
+          this.appearanceLibraryOption(item.option, item.index);
+        }
+      }, (item: ReaderSelectOptionItem): string => item.key);
+    } else {
+      if (this.showsSelectedRow()) {
+        ListItem() { this.selectedRow(); }
+      } else if (this.renderedOptions().length === 0) {
+        ListItem() {
           Text(this.emptyOptionsText).width('100%').height(44).padding({ left: 14, right: 14 })
             .fontFamily(TYPE_SELECT_SOURCE_GROUP_VALUE.fontFamily)
             .fontWeight(TYPE_SELECT_SOURCE_GROUP_VALUE.fontWeight)
@@ -443,10 +520,13 @@ export struct ReaderSelectPanel {
             .fontColor(readerAppColor('TOK_CONTROL_INK', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        ForEach(this.renderedOptions().filter((o: string): boolean => o !== this.renderedValue()), (opt: string) => {
-          this.optionRow(opt);
-        }, (opt: string): string => `ropt-${opt}`);
       }
+      LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
+        ListItem() {
+          this.optionRow(item.option, -1, item.showDivider);
+        }
+      }, (item: ReaderSelectOptionItem): string => item.key);
+    }
   }
 
   @Builder
@@ -482,10 +562,11 @@ export struct ReaderSelectPanel {
   }
 
   @Builder
-  private optionRow(opt: string, index: number = -1) {
+  private optionRow(opt: string, index: number = -1, showDivider: boolean = false) {
     ReaderChoiceRow({
       specId: this.variant === 'sourceGroup' ? 'source-group-option' : 'default-option',
       label: opt, scheme: this.appThemeScheme, actionEnabled: !this.closeInFlight,
+      showDivider,
       textLayoutOptions: this.optionTextLayoutOptions?.(opt, this.selectionId),
       wrapLabel: this.wrapsOptions(),
       focusId: this.optionFocusId(`option:${index < 0 ? opt : index}`),
@@ -510,13 +591,15 @@ export struct ReaderSelectPanel {
 
   private resolvedWidth(): number {
     const viewport = this.panelViewport();
-    if (this.controlWidth > 0 && this.variant !== 'default') {
+    const searchableSourceGroup = this.variant === 'sourceGroup' && this.menuHeaderHeight > 0;
+    if (this.controlWidth > 0 && this.variant !== 'default' && !searchableSourceGroup) {
       return Math.min(this.controlWidth, viewport.width);
     }
     const ctx = this.getUIContext();
     const utils = ctx.getMeasureUtils();
     let maxPx = 0;
     const texts: string[] = [this.renderedValue(), ...this.renderedOptions()];
+    if (searchableSourceGroup) texts.push('管理分组', '搜索分组');
     for (let i = 0; i < texts.length; i++) {
       const w = utils.measureText({
         textContent: texts[i],
@@ -531,7 +614,7 @@ export struct ReaderSelectPanel {
     const naturalWidth = Math.ceil(ctx.px2vp(maxPx)) + this.resolvedChrome();
     if (this.variant !== 'default' && this.variant !== 'sourceGroup') return Math.min(naturalWidth, viewport.width);
     // The panel border consumes one vp on each side of the 44vp option lane.
-    const minimum = 44 + TOK_BORDER_W * 2;
+    const minimum = searchableSourceGroup ? Math.max(184, this.controlWidth) : (44 + TOK_BORDER_W * 2);
     const contentWidth = this.variant === 'sourceGroup' && viewport.width >= minimum ?
       Math.max(minimum, naturalWidth) : naturalWidth;
     const base = this.hostRightVp >= 0 ? this.hostRightVp - this.hostLeftVp : readerWindowMetrics().windowRect.width;
@@ -605,8 +688,19 @@ export struct ReaderSelectPanel {
     }
     if (this.reduceMotion) {
       this.expandedHeight = targetHeight;
+      this.panelScaleY = 1;
       this.chevronAngle = -180;
       this.fadePanelIn();
+      return;
+    }
+    if (this.usesCompositorTransition()) {
+      this.expandedHeight = targetHeight;
+      if (this.panelOpacity === 1 && this.panelScaleY === 1 && this.chevronAngle === -180) return;
+      this.getUIContext().animateTo(motionAnimateParam('dropdown.menu.expand'), (): void => {
+        this.panelOpacity = 1;
+        this.panelScaleY = 1;
+        this.chevronAngle = -180;
+      });
       return;
     }
     if (this.expandedHeight === targetHeight && this.chevronAngle === -180) {
@@ -653,12 +747,26 @@ export struct ReaderSelectPanel {
     if (this.hosting === 'popup') this.closingSelectedIndex = this.renderedSelectedIndex();
     this.closeInFlight = true;
     this.closeFinish = onFinish;
+    this.syncOptionDataSource();
     const generation = ++this.generation;
     if (this.appearanceHeightAnimator !== undefined) this.cancelAppearanceHeightAnimation();
     if (onCommit !== undefined) onCommit();
     if (!this.mounted || generation !== this.generation) return;
     if (this.reduceMotion) {
       this.fadePanelOut(generation, deferParent);
+      return;
+    }
+    if (this.usesCompositorTransition()) {
+      this.getUIContext().animateTo(
+        motionAnimateParam('dropdown.menu.collapse', (): void => {
+          this.finishCollapse(generation);
+        }),
+        (): void => {
+          this.panelOpacity = 0;
+          this.panelScaleY = 0.96;
+          this.chevronAngle = 0;
+        },
+      );
       return;
     }
     if (readerTransitionFrameSamplingEnabled() && this.variant === 'appearanceLibrary' &&
@@ -728,8 +836,10 @@ export struct ReaderSelectPanel {
       if (this.fillsMeasuredSourceGroupHeight(maximum - this.menuHeaderHeight)) return maximum;
       const appearance = this.variant === 'appearanceLibrary';
       const padding = appearance ? 3 : 0;
-      const border = this.menuHeaderHeight > 0 || this.panelMaterial().native ? 0 : TOK_BORDER_W;
-      let height = readerOverlayListHeight(this.menuHeaderHeight, 0, 0, 0, padding, padding, border, this.menuFooterHeight);
+      const border = this.panelMaterial().native ? 0 : TOK_BORDER_W;
+      const headerDivider = this.menuHeaderHeight > 0 ? TOK_BORDER_W : 0;
+      let height = readerOverlayListHeight(this.menuHeaderHeight, 0, 0, 0, padding, padding, border,
+        this.menuFooterHeight + headerDivider);
       if (height >= maximum) return maximum;
       const width = this.resolvedWidth();
       const selected = this.renderedValue();

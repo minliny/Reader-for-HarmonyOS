@@ -108,8 +108,9 @@ export struct PageBackBar {
           Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).minFontSize(10).maxFontSize(13)
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        }.width(this.trailingWidthVp).height(44).padding(0)
+        }.width(this.resolvedSlotWidth()).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22))
+          .accessibilityText(this.leadingActionLabel)
           .onClick((): void => this.onLeadingAction());
       } else if (!this.showBack) {
         if (this.centered || this.variant === 'download') {
