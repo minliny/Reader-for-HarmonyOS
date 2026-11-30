@@ -823,7 +823,6 @@ function ReaderControlQuickHomeAction($$: ReaderQuickActionBuilderInput) {
   .padding(0)
   .backgroundColor(Color.Transparent)
   .borderRadius($$.quick.host.geometry.frosted() ? 10 : 8)
-  .enabled($$.quick.progressInputEnabled(true))
   .accessibilityLevel($$.quick.host.input.menuVisible() || $$.quick.host.input.temporaryLayer() === 'moreMenu' ? 'no-hide-descendants' : 'auto')
   .accessibilityText($$.label)
   .onTouch((event: TouchEvent): void => $$.quick.host.effects.observePress(event, $$.action, $$.quick.progressInputEnabled(true)))

@@ -1085,7 +1085,7 @@ export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input:
     .accessibilitySelected(!input.secondary && owner.view.frame.mount.managing() && input.book().sourceId !== 'local' && owner.paint().selectedBookKeys.includes(input.book().key))
     .accessibilityLevel(input.secondary || (owner.view.frame.mount.managing() && input.book().sourceId === 'local') ? 'no' : 'yes')
     .focusable(!input.secondary && !(owner.view.frame.mount.managing() && input.book().sourceId === 'local') && owner.view.frame.uiInputIsCurrent(input.ownerGeneration) && !owner.view.actions.modalBlocking())
-    .enabled(input.secondary || (!(owner.view.frame.mount.managing() && input.book().sourceId === 'local') && owner.view.frame.uiInputIsCurrent(input.ownerGeneration) && !owner.view.actions.modalBlocking()))
+    .enabled(input.secondary || !(owner.view.frame.mount.managing() && input.book().sourceId === 'local'))
     .opacity(!input.secondary && owner.view.frame.mount.managing() && input.book().sourceId === 'local' ? DOWNLOAD_VISUAL.disabledOpacity : 1)
     .onClick((): void => { if (!input.secondary && !(owner.view.frame.mount.managing() && input.book().sourceId === 'local')) owner.view.openBook(input.book(), input.ownerGeneration); })
     .backgroundColor(readerAppColor('TOK_CARD_BG', owner.view.frame.scheme()))

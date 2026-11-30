@@ -686,7 +686,7 @@ export function SourceManagementGroupFooter($$: SourceManagementFiltersOwnerSlot
     .attributeModifier(new ReaderPressFeedback(readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()),
       $$.owner.host.presentation.appThemeScheme(), 0, 0, !$$.owner.paint().groupClosing))
     .border({ width: { top: 1 }, color: readerAppColor('TOK_LINE', $$.owner.host.presentation.appThemeScheme()) })
-    .enabled(!$$.owner.paint().groupClosing).onClick((): void => {
+    .onClick((): void => {
       if (!$$.owner.groupSearchIsCurrent(identity)) return;
       $$.owner.host.opening.hideManagementKeyboard($$.owner.host.opening.temporaryBackIdentity());
       $$.owner.retireGroupSelection();
@@ -707,7 +707,7 @@ export function SourceManagementGroupSearch($$: SourceManagementFiltersOwnerSlot
     placeholder: '搜索分组',
     editingCurrent: (): boolean => $$.owner.groupSearchIsCurrent(identity),
     onTextChange: (value: string): void => $$.owner.changeGroupSearch(identity, value),
-  }).id('reader-source-group-search').enabled(!$$.owner.paint().groupClosing);
+  }).id('reader-source-group-search');
 }
 
 @Builder

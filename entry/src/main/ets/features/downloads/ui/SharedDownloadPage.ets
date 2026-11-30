@@ -443,7 +443,7 @@ export struct SharedDownloadPage {
   private pageContent() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageBody();
-    }.width('100%').height('100%').enabled(!this.sheets.modalBlocking())
+    }.width('100%').height('100%')
       .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
       .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default);
   }
@@ -472,7 +472,7 @@ export struct SharedDownloadPage {
         } else {
           SharedDownloadStorageDock({ owner: this.bookList });
         }
-      }.width('100%').enabled(!this.sheets.modalBlocking())
+      }.width('100%')
         .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default)
         .responseRegion(readerLayoutCarrierResponseRegion());

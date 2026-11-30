@@ -77,14 +77,14 @@ export struct SettingsLicensesPage {
     if (this.selected === undefined) {
       CategorySection({ title: '许可文件' }) {
         ForEach(LICENSES, (entry: SettingsLicenseDocument, index: number): void => {
-          ReaderFormRow({ label: entry.label, disclosure: true, showTopDivider: index > 0, actionEnabled: this.current,
+          ReaderFormRow({ label: entry.label, disclosure: true, showTopDivider: index > 0, actionEnabled: true,
             onAction: (): void => { void this.openDocument(entry); } });
         }, (entry: SettingsLicenseDocument): string => entry.path);
       }
     } else if (this.loading) {
       ReaderPageState({ loading: true, message: '正在读取许可文件' });
     } else if (this.failed) {
-      ReaderPageState({ message: '许可文件暂时无法读取', actionLabel: '重试', actionEnabled: this.current,
+      ReaderPageState({ message: '许可文件暂时无法读取', actionLabel: '重试', actionEnabled: true,
         onAction: (): void => { if (this.selected !== undefined) void this.openDocument(this.selected); } });
     } else {
       Text(this.content).width('100%').padding(12).wordBreak(WordBreak.BREAK_WORD)

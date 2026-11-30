@@ -341,7 +341,7 @@ export struct ReaderControlSettingsContent {
         (): void => this.handleSegment(group, option));
     }
     return this.optionModifiers[slot].update(this.choice(group, row, index), this.presentation(),
-      this.isSegmentActive(group, option), this.currentInputEnabled() && this.isSegmentAvailable(group, option),
+      this.isSegmentActive(group, option), this.isSegmentAvailable(group, option),
       this.segmentAccessibilityText(group, option), this.appThemeScheme, this.segmentResponse(group, row, index));
   }
   private group(group: ReaderControlSettingsAddedGroup): ReaderControlActorFrame {
@@ -373,7 +373,7 @@ export struct ReaderControlSettingsContent {
     .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
       this.nativeScrollDelta(y, source))
     .onDidScroll((): void => this.onFullDidScroll())
-    .enabled(this.currentInputEnabled())
+    .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
     .clip(true);
 
     }
@@ -421,7 +421,8 @@ export struct ReaderControlSettingsContent {
         }.width('100%').padding(8).attributeModifier(new ReaderPanelFrame('reader-island-card', this.appThemeScheme, false, undefined, undefined, this.isFrostedInner()));
       }.width('100%').padding({ bottom: 10 });
     }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
-      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true).enabled(this.currentInputEnabled());
+      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).clip(true)
+      .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
   }
 
   private moduleRootId(): string {
@@ -444,7 +445,7 @@ export struct ReaderControlSettingsContent {
             visualSize: 'small',
             variant: this.isSegmentActive(group, option) ? 'reader-island-selected' : 'reader-island',
             focusId: `reader-control-settings-${group}-${option}`,
-            actionEnabled: this.currentInputEnabled() && this.isSegmentAvailable(group, option),
+            actionEnabled: this.isSegmentAvailable(group, option),
             actionAccessibilityLabel: this.segmentAccessibilityText(group, option),
             primary: this.isSegmentActive(group, option), selectionSemantic: true,
             onAction: (): void => this.handleSegment(group, option),
@@ -460,6 +461,7 @@ export struct ReaderControlSettingsContent {
       accessibleLabel: key === 'justifyText' ? label : this.toggleAccessibilityText(label, key),
       value: key === 'justifyText' ? this.justifyText : this.toggleValue(key),
       actionReady: this.currentInputEnabled() && (key === 'justifyText' || isReaderSettingsToggleAvailable(key)),
+      visualAvailable: key === 'justifyText' || isReaderSettingsToggleAvailable(key),
       onChange: (): void => {
         if (key === 'justifyText') this.handleJustify();
         else this.handleToggle(key);
@@ -479,7 +481,7 @@ export struct ReaderControlSettingsContent {
       ForEach([this.minimumIdentity], (identity: string): void => {
         ReaderSegmentedControl({ specId: 'app-theme-segment', options: ['双栏对开', '单栏居中'],
           optionIds: ['spread', 'single'], selectedIndex: this.widePageLayout === 'spread' ? 0 : 1,
-          inputIdentity: `${identity}|wide-page-layout`, actionEnabled: this.currentInputEnabled(),
+          inputIdentity: `${identity}|wide-page-layout`, actionEnabled: true,
           accessibilityLabel: '宽屏正文布局', onSelect: (index: number): void => this.selectWidePageLayout(identity, index),
         });
       }, (identity: string): string => identity);
@@ -585,8 +587,8 @@ export struct ReaderControlSettingsContent {
     // visibility mount/unmount at p=0; both can expose a black intermediate
     // frame on device while the parent dock is resizing.
     .opacity(this.group(group).opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-    .enabled(this.currentInputEnabled() && this.p() > 0)
-    .hitTestBehavior(this.p() > 0 ? HitTestMode.Default : HitTestMode.None);
+    .enabled(this.p() > 0)
+    .hitTestBehavior(this.p() > 0 && this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -608,7 +610,7 @@ export struct ReaderControlSettingsContent {
     .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
     .position({ x: this.child('row', index).x, y: this.child('row', index).y })
     .opacity(this.child('row', index).opacity * (isReaderSettingsToggleAvailable(key) ? 1 : .55))
-    .enabled(this.currentInputEnabled() && (this.fixedIsland || this.p() > 0) && isReaderSettingsToggleAvailable(key))
+    .enabled((this.fixedIsland || this.p() > 0) && isReaderSettingsToggleAvailable(key))
     .accessibilityText(this.toggleAccessibilityText(label, key))
     .onClick((): void => this.handleToggle(key));
   }

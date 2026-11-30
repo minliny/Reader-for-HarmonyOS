@@ -131,7 +131,6 @@ export struct BookshelfDetailScene {
         onBack: (): void => { if (current?.() === true) this.ports?.back(); },
       })
         .width('100%').height('100%')
-        .enabled(this.foreground)
         .focusable(this.foreground)
         .hitTestBehavior(this.foreground ? HitTestMode.Default : HitTestMode.None)
         .customProperty('readerLayoutDebugExcluded', !this.foreground)

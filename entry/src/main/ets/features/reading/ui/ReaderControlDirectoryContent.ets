@@ -925,7 +925,7 @@ export struct ReaderControlDirectoryContent {
       .id('reader-control-directory-tab-' + tab)
       .accessibilityText(title)
       .responseRegion({ x: 0, y: -3, width: '100%', height: this.tabHeight() })
-      .attributeModifier(new ReaderActionAccessibility(title, this.tabsInteractive(), this.tab === tab, true,
+      .attributeModifier(new ReaderActionAccessibility(title, true, this.tab === tab, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 9, 9, this.tabsInteractive()), 'nativeButton'))
       .onClick((): void => {
         if (!this.currentContent(presentation()) || !this.tabsInteractive()) return;
@@ -940,7 +940,7 @@ export struct ReaderControlDirectoryContent {
   private directoryToolbar(presentation: number = this.layoutPresentation ?? 0) {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderDirectoryToolbar({ editingHost: this.editingHost,
-        variant: 'full-directory', compactSheet: true, frostedInner: this.isFrostedInner(), actionEnabled: this.toolbarInteractive(),
+        variant: 'full-directory', compactSheet: true, frostedInner: this.isFrostedInner(), actionEnabled: true,
         naturalFieldHeightVp: this.selectedMinimum()?.full.fieldHeightVp ?? 0,
         naturalInputHeightVp: this.selectedMinimum()?.full.inputHeightVp ?? 0,
         inputMinimumWidthVp: this.selectedMinimum()?.full.inputMinimumWidthVp ?? TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * this.fontScale(),
@@ -1036,7 +1036,7 @@ export struct ReaderControlDirectoryContent {
         readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.width(44).height(44).padding(0).margin({ right: 5, bottom: 5 }).borderRadius(8).backgroundColor(Color.Transparent)
-      .attributeModifier(new ReaderActionAccessibility(title, this.toolbarInteractive(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(title, true, false, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, this.toolbarInteractive()), 'nativeButton'))
       .onClick((): void => {
         if (!this.currentContent(presentation) || !this.toolbarInteractive()) return;
@@ -1123,7 +1123,7 @@ export struct ReaderControlDirectoryContent {
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
       if (this.displaySnapshot().catalogState !== 'loading') {
         ReaderRecoveryAction({ label: this.displaySnapshot().catalogState === 'failed' ? '重试加载目录' : '加载完整目录',
-          generation: this.layoutPresentation, actionEnabled: this.currentInputEnabled(),
+          generation: this.layoutPresentation, actionEnabled: true,
           onReconcile: (expected: number): void => this.reconcileCatalog(expected, this.sessionKey) });
       }
     }.width('100%').padding({ left: 8, right: 8, top: 2, bottom: 2 });
@@ -1144,7 +1144,7 @@ export struct ReaderControlDirectoryContent {
               this.displaySnapshot().catalogState === 'loading' ? '正在加载完整目录' : '目录尚未加载完整',
             actionLabel: this.displayCatalogComplete() === false && this.displaySnapshot().catalogState !== 'loading' ?
               (this.displaySnapshot().catalogState === 'failed' ? '重试加载目录' : '加载完整目录') : '',
-            actionEnabled: this.currentInputEnabled(),
+            actionEnabled: true,
             actionGeneration: this.layoutPresentation,
             mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
             onAction: (expected: number): void => this.reconcileCatalog(expected, this.sessionKey) });
@@ -1274,7 +1274,7 @@ export struct ReaderControlDirectoryContent {
         .width(Math.max(0, this.availableWidth - 2)).height(this.toolbarHeight())
         .position({ x: 1, y: this.contentGeometry().toolbarTop }).clip(true)
         .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-        .enabled(this.queryInteractive())
+        .enabled(this.progress > 0)
         .accessibilityLevel(this.queryInteractive() ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.queryInteractive() ? HitTestMode.Default : HitTestMode.None);
       if (this.shortContent) {

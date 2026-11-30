@@ -324,8 +324,8 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
       y: $$.owner.layout().topBarTop })
     .translate({ y: $$.owner.topBarTranslateY() })
     .opacity($$.owner.layout().topBarVisible ? $$.owner.topBarOpacity() : 0)
-    .enabled(!$$.owner.directSheetVisible() && $$.owner.topBarInputEnabled() && $$.owner.topBarPresented())
-    .hitTestBehavior(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented() ?
+    .enabled(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented())
+    .hitTestBehavior(!$$.owner.directSheetVisible() && $$.owner.layout().topBarVisible && $$.owner.topBarPresented() && $$.owner.topBarInputEnabled() ?
       HitTestMode.Transparent : HitTestMode.None)
     .accessibilityLevel($$.owner.layout().topBarVisible && $$.owner.topBarPresented() &&
       ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()) ? 'auto' : 'no-hide-descendants')
@@ -356,8 +356,9 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
   .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
   .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
   .attributeModifier(new ReaderActionAccessibility('退出阅读，返回上一页',
-    $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu'),
-    false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+    true,
+    false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+      $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu')), 'nativeButton'))
   .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
   .onClick($$.owner.guardAction((): void => {
     if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible()) $$.owner.exitReading();
@@ -386,8 +387,9 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
     .id($$.owner.sourceFocusId(false))
     .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
     .attributeModifier(new ReaderActionAccessibility('换源',
-      $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(),
-      false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+      !$$.owner.isLocalBook(),
+      false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+        $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook()), 'nativeButton'))
     .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
     .onClick($$.owner.guardAction((): void => {
       // 本地书籍换源置灰不可点; 仅在线书籍可换源。
@@ -408,8 +410,9 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
     .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
     .id('reader-control-more')
     .attributeModifier(new ReaderActionAccessibility('更多',
-      $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
-      new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
+      true, false, true,
+      new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+        $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())), 'nativeButton'))
     .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }));
   }.alignItems(VerticalAlign.Center).flexShrink(0);
 }
@@ -422,8 +425,8 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
       Image($r($$.owner.scheme() === 'night' ? 'app.media.book_detail_back_theme_night' : 'app.media.book_detail_back'))
         .width(24).height(24).accessibilityLevel('no');
     }.width(44).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999))
-      .enabled($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu'))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+        $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu')))
       .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
       .accessibilityText('退出阅读，返回上一页')
       .onClick($$.owner.guardAction((): void => {
@@ -432,9 +435,10 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       ReaderControlSourceActionLabel($$);
     }.width(76).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+        $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook()))
       .id($$.owner.sourceFocusId(true))
-      .enabled($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook())
+      .enabled(!$$.owner.isLocalBook())
       .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
       .accessibilityText('换源')
       .onClick($$.owner.guardAction((): void => {
@@ -444,8 +448,8 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots')).width(20).height(20).accessibilityLevel('no');
     }.width(44).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999))
-      .enabled($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()))
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
+        $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())))
       .id('reader-control-more-short')
       .accessibilityText('更多')
       .onClick($$.owner.guardAction((): void => {

@@ -948,7 +948,6 @@ export function SharedDownloadSheets($$: SharedDownloadSheetsOwnerSlot) {
     ForEach([$$.owner.sheetActorAttachment], (attachment: number): void => {
       Stack() { DownloadSheetOverlay($$.owner, { attachment: attachment, ownerGeneration: $$.owner.sheetActorOwner }); }.width('100%').height('100%')
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD ? $$.owner.sheetLayoutTag() : undefined)
-        .enabled($$.owner.view.modal.confirmation().length === 0)
         .accessibilityLevel($$.owner.view.modal.confirmation().length > 0 ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior($$.owner.view.modal.confirmation().length > 0 ? HitTestMode.None : HitTestMode.Transparent);
     }, (attachment: number): string => attachment.toString());

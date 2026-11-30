@@ -196,7 +196,7 @@ export struct ReaderControlTtsConfigSection {
         .fontColor(readerAppColor('TOK_TTS_INK', this.appScheme));
       this.ttsSelectValueField('voice');
     }.width('100%').constraintSize({ minHeight: this.textMinimum?.voiceRow ?? 52 }).padding({ left: 14, right: 14 })
-      .alignItems(VerticalAlign.Center).enabled(this.fullInputEnabled);
+      .alignItems(VerticalAlign.Center).hitTestBehavior(this.fullInputEnabled ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -246,7 +246,6 @@ export struct ReaderControlTtsConfigSection {
       .attributeModifier(new ReaderPressFeedback(kind === 'voice' ? readerAppColor('TOK_TTS_FIELD', this.appScheme) : Color.Transparent,
         this.appScheme, this.fieldHeight(kind) / 2, this.fieldHeight(kind) / 2, this.fullInputEnabled))
       .border({ width: kind === 'voice' ? 0.5 : 0, color: readerAppColor('TOK_TTS_LINE', this.appScheme) })
-      .enabled(this.fullInputEnabled)
       .id(`${this.configFocusId}:${kind}`)
       .accessibilityText(`${ttsFieldLabel(kind)}：${this.fieldValue(kind)}，选择配置`)
       .onClick((): void => this.onOpenConfiguration(kind));
@@ -267,7 +266,7 @@ export struct ReaderControlTtsConfigSection {
           trackWidth: 42,
           trackHeight: 24,
           passiveDisplay: true,
-          actionEnabled: this.fullInputEnabled,
+          actionEnabled: true,
           inputIdentity: `tts-detail:${kind}`,
           checkedColor: readerAppColor('TOK_TTS_TEAL', this.appScheme),
           uncheckedColor: readerAppColor('app.control.paint.C6BFB2', this.appScheme),
@@ -278,7 +277,7 @@ export struct ReaderControlTtsConfigSection {
     }.width('100%').height(Math.max(44, this.textMinimum?.toggleRow ?? 48)).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 0, 0, this.fullInputEnabled))
       .border({ width: { top: 0.5 }, color: readerAppColor('app.control.paint.2E9B8466', this.appScheme) })
-      .enabled(this.fullInputEnabled).accessibilityRole(AccessibilityRoleType.SWITCH).accessibilitySelected(this.toggleValue(kind))
+      .accessibilityRole(AccessibilityRoleType.SWITCH).accessibilitySelected(this.toggleValue(kind))
       .accessibilityText(`${ttsToggleLabel(kind)}，${this.toggleValue(kind) ? '已开启' : '已关闭'}`)
       .onClick((): void => { if (this.fullInputEnabled) this.onToggleChange(kind, !this.toggleValue(kind)); });
   }
@@ -314,7 +313,7 @@ export struct ReaderControlTtsConfigSection {
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.isTtsServiceTabSelected(http) ?
         'app.control.paint.172F6373' : 'app.control.paint.99FFF8EF', this.appScheme), this.appScheme, 10, 10,
         this.fullInputEnabled && !this.serviceBusy))
-      .enabled(this.fullInputEnabled && !this.serviceBusy)
+      .enabled(!this.serviceBusy)
       .accessibilitySelected(this.isTtsServiceTabSelected(http))
       .accessibilityText(http ? ttsOnlineAccessibilityText(this.httpEngines) : '系统 TTS，使用设备内置语音')
       .onClick((): void => this.onSelectServiceType(http));
@@ -345,7 +344,7 @@ export struct ReaderControlTtsConfigSection {
           'TOK_TTS_TEAL', this.appScheme), this.appScheme, 999, 999, this.fullInputEnabled && !this.serviceBusy))
         .border({ width: this.displayedFacts?.manageBorderWidth ?? (this.manageConfigured() ? .5 : 0), color: readerAppColor('app.control.paint.4D2F6373', this.appScheme) })
         .shadow(readerTtsShadow(7, 2, this.manageConfigured() ? Color.Transparent : readerAppColor('app.control.paint.472F6373', this.appScheme)))
-        .enabled(this.fullInputEnabled && !this.serviceBusy)
+        .enabled(!this.serviceBusy)
         .id(`${this.configFocusId}:manage`)
         .accessibilityText(this.manageConfigured() ? '已配置在线 TTS，编辑服务信息' : '立即配置在线 TTS')
         .onClick((): void => this.onOpenConfiguration('manage'));
@@ -440,7 +439,7 @@ export struct ReaderControlTtsTimerCard {
         })
         .attributeModifier(new ReaderActionAccessibility(
           minutes === 'chapterEnd' ? '朗读到本章结束停止' : (minutes === 0 ? '关闭定时停止' : `定时${minutes}分钟`),
-          this.fullInputEnabled && !this.configOpen,
+          true,
           this.presetIsSelected(minutes),
           true,
           new ReaderTtsPresetModifier(this.presetIsSelected(minutes), this.appScheme, this.fullInputEnabled && !this.configOpen),
@@ -480,8 +479,8 @@ export struct ReaderControlTtsTimerCard {
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.width(this.textMinimum?.timerStepButtonWidth ?? 30)
       .height(this.textMinimum?.timerStepButton ?? 44).padding(0).opacity(1)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 15))
-      .enabled(this.fullInputEnabled && !this.configOpen && (delta > 0 ?
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 15, 15, this.fullInputEnabled && !this.configOpen))
+      .enabled((delta > 0 ?
         (minutes ? this.timerMinutes < READER_TTS_TIMER_MAX_MINUTES : this.timerSeconds < READER_TTS_TIMER_MAX_SECONDS) :
         (minutes ? this.timerMinutes > 0 : this.timerSeconds > 0)))
       .accessibilityText(`${delta > 0 ? '增加' : '减少'}${minutes ? '五分钟' : '五秒'}`)

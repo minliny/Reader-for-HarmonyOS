@@ -30,12 +30,12 @@ export struct ReaderSmartGestureSettingsRows {
   build() {
     Column() {
       ReaderFormRow({ label: '智慧手势',
-        actionEnabled: this.current(this.generation) && !this.saving,
+        actionEnabled: !this.saving,
         onLabelAction: (): void => { void this.save({ enabled: !this.settings.enabled,
           tapAction: this.settings.tapAction }, this.generation); } }) {
         ReaderToggle({ value: this.settings.enabled, accessibilityLabel: '智慧手势',
           inputIdentity: `smart-gestures:${this.generation}`,
-          actionEnabled: this.current(this.generation) && !this.saving,
+          actionEnabled: !this.saving,
           onToggle: (enabled: boolean): void => { void this.save({ enabled, tapAction: this.settings.tapAction },
             this.generation); } });
       }
@@ -44,7 +44,7 @@ export struct ReaderSmartGestureSettingsRows {
           ReaderSegmentedControl({ specId: 'app-theme-segment', controlWidth: this.segmentWidth(), options: ['下一页', '控制栏'],
             optionIds: TAP_ACTIONS, selectedIndex: this.settings.tapAction === 'toggleControls' ? 1 : 0,
             accessibilityLabel: '敲一敲', inputIdentity: `smart-gesture-tap:${this.generation}`,
-            actionEnabled: this.current(this.generation) && !this.saving,
+            actionEnabled: !this.saving,
             onSelect: (index: number): void => {
               const tapAction = TAP_ACTIONS[index];
               if (tapAction !== undefined) void this.save({ enabled: true, tapAction }, this.generation);

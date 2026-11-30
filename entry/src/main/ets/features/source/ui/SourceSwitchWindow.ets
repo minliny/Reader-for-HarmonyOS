@@ -535,8 +535,15 @@ export struct SourceSwitchWindow {
   private rollbackRequired(): boolean {
     return this.state.kind === 'failure' && this.state.transactionId !== undefined && !this.requiresReconciliation();
   }
+  private closeBusinessEnabled(): boolean {
+    return !this.hasPendingRecovery() && (!this.busy() || this.allowCancelWhileSwitching);
+  }
+  private refreshBusinessEnabled(): boolean {
+    return !this.busy() && !this.rollbackRequired() && !this.requiresReconciliation();
+  }
+  private filterBusinessEnabled(): boolean { return !this.busy(); }
   private canClose(): boolean {
-    return this.foreground && !this.hasPendingRecovery() && (!this.busy() || this.allowCancelWhileSwitching);
+    return this.foreground && this.closeBusinessEnabled();
   }
   private requestClose(): void {
     if (this.mounted && this.canClose()) this.onClose();
@@ -669,7 +676,7 @@ export struct SourceSwitchWindow {
             (this.state.kind === 'failure' ? '切换书源失败' : '查找书源失败') : '未找到其他书源',
           message: this.isSweeping() ? '正在查找其他书源…' : this.errorText(),
           actionLabel: !this.isSweeping() && this.errorText().length > 0 ? '重试' : '',
-          actionEnabled: this.messageActionCurrent(generation),
+          actionEnabled: !this.busy(),
           onAction: (): void => this.retryEmptyContent(generation) });
       }, (generation: number): string => generation.toString());
     }.width('100%').constraintSize({ minHeight: this.emptyHeight() }).justifyContent(FlexAlign.Center)
@@ -820,7 +827,7 @@ export struct SourceSwitchWindow {
         .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.showing
           ? { role: 'key-control', id: 'source-switch-close', modalControl: true,
             busy: this.state.kind === 'switching' } as LayoutInvariantTag : undefined)
-        .accessibilityText('关闭更换书源').enabled(this.canClose()).onClick((): void => this.requestClose())
+        .accessibilityText('关闭更换书源').enabled(this.closeBusinessEnabled()).onClick((): void => this.requestClose())
         .onAppear((): void => this.focusDrawerActor(attachment, scope, variant, true));
     }.width('100%').height(this.headingHeight());
   }
@@ -928,7 +935,7 @@ export struct SourceSwitchWindow {
           SOURCE_SWITCH_VISUAL.discoveryActionRadius, SOURCE_SWITCH_VISUAL.discoveryActionRadius,
           this.foreground && !this.busy() && !this.hasPendingRecovery()))
         .accessibilityText(this.isSweeping() ? '停止查找书源' : '重新查找书源')
-        .enabled(this.foreground && !this.busy() && !this.hasPendingRecovery())
+        .enabled(this.refreshBusinessEnabled())
         .onClick((): void => this.requestRefresh());
     }.width(this.discoveryActionWidth()).height(this.discoveryActionHitHeight());
   }
@@ -1004,7 +1011,7 @@ export struct SourceSwitchWindow {
     }.padding(3).constraintSize({ minHeight: 40 }).flexShrink(1).borderRadius(20)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
       .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-      .opacity(this.filterInputCurrent() ? 1 : .45)
+      .opacity(this.filterBusinessEnabled() ? 1 : .45)
       .accessibilityGroup(false);
   }
 
@@ -1026,7 +1033,7 @@ export struct SourceSwitchWindow {
         .accessibilityLevel('no');
     }.padding(0).constraintSize({ minWidth: 44, minHeight: 34 }).flexShrink(1).backgroundColor(Color.Transparent)
       .responseRegion(readerUnionTouchRegion('100%', 34))
-      .enabled(this.filterInputCurrent())
+      .enabled(this.filterBusinessEnabled())
       .accessibilityText(`排序：${label}`).accessibilitySelected(this.latestFirst === latestFirst)
       .onTouch((event: TouchEvent): void => this.observeFilterPress(event, this.sortPressKey(latestFirst), this.filterInputCurrent()))
       .onClick((): void => this.chooseOrder(latestFirst));
@@ -1054,7 +1061,7 @@ export struct SourceSwitchWindow {
       .responseRegion({ x: 0, y: Math.min(0, (this.filterRowHeight() - SEARCH_CONTROL_MIN_TARGET) / 2), width: '100%',
         height: Math.max(SEARCH_CONTROL_MIN_TARGET, this.filterRowHeight()) })
       .backgroundColor(Color.Transparent)
-      .enabled(this.currentSourceId.length > 0 && this.filterInputCurrent()).accessibilityText('定位当前')
+      .enabled(this.currentSourceId.length > 0 && this.filterBusinessEnabled()).accessibilityText('定位当前')
       .opacity(this.currentSourceId.length > 0 ? 1 : .45)
       .onTouch((event: TouchEvent): void => this.observeFilterPress(event, 'locate', this.currentSourceId.length > 0 && this.filterInputCurrent()))
       .onClick((): void => this.locateCurrentSource());

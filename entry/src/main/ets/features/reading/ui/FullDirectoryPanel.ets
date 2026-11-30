@@ -487,7 +487,7 @@ export struct FullDirectoryPanel {
         .height(48)
         .position({ x: 1, y: this.panelHeight() - 49 + this.controlValue(24, 0) })
         .opacity(this.controlProgress())
-        .enabled(this.controlProgress() === 1)
+        .enabled(this.controlProgress() > 0)
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel(this.controlProgress() === 0 ? 'no-hide-descendants' : 'auto');
       }
@@ -528,7 +528,7 @@ export struct FullDirectoryPanel {
         .constraintSize({ minWidth: 44 }).height(this.collapseHeight()).flexShrink(0)
         .padding({ left: 10, right: 10, top: 0, bottom: 0 })
         .responseRegion(readerActionTouchRegion('100%', this.collapseHeight()))
-        .attributeModifier(new ReaderActionAccessibility('收起目录', this.panelInputCurrent(), false, true,
+        .attributeModifier(new ReaderActionAccessibility('收起目录', true, false, true,
           new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
             this.appThemeScheme, 8, 8, this.panelInputCurrent())))
         .onClick((): void => { if (this.panelInputCurrent()) this.onExit(); });
@@ -539,7 +539,7 @@ export struct FullDirectoryPanel {
         .constraintSize({ minWidth: 44 }).height(this.collapseHeight()).flexShrink(0)
         .padding({ left: 10, right: 10, top: 0, bottom: 0 })
         .responseRegion(readerActionTouchRegion('100%', this.collapseHeight()))
-        .attributeModifier(new ReaderActionAccessibility('收起目录', this.panelInputCurrent(), false, true,
+        .attributeModifier(new ReaderActionAccessibility('收起目录', true, false, true,
           new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
             this.appThemeScheme, 8, 8, this.panelInputCurrent()), 'nativeButton'))
         .onClick((): void => { if (this.panelInputCurrent()) this.onExit(); });
@@ -608,7 +608,7 @@ export struct FullDirectoryPanel {
         .width('100%').height(this.tabHeight())
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.layoutWeight(1).height(this.tabHeight()).padding(0)
-      .attributeModifier(new ReaderActionAccessibility('目录', this.panelInputCurrent(), this.activeTab === 'directory', true,
+      .attributeModifier(new ReaderActionAccessibility('目录', true, this.activeTab === 'directory', true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.panelInputCurrent()), 'nativeButton'))
       .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
       .onClick((): void => { this.choosePanelTab('directory'); });
@@ -645,7 +645,7 @@ export struct FullDirectoryPanel {
         .width('100%').height(this.tabHeight())
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.layoutWeight(1).height(this.tabHeight()).padding(0)
-      .attributeModifier(new ReaderActionAccessibility('书签', this.panelInputCurrent(), this.activeTab === 'bookmarks', true,
+      .attributeModifier(new ReaderActionAccessibility('书签', true, this.activeTab === 'bookmarks', true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.panelInputCurrent()), 'nativeButton'))
       .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
       .onClick((): void => { this.choosePanelTab('bookmarks'); });
@@ -788,9 +788,8 @@ export struct FullDirectoryPanel {
     .height(this.chapterListHeight())
     .clip(true)
     .opacity(this.standaloneShort() || this.projectedEntries.length > 0 || this.navigationActive ? 1 : 0)
-    .enabled(this.standaloneShort() ? this.chapterActionsEnabled : this.initialListPositionReady)
     .accessibilityLevel(this.standaloneShort() || this.initialListPositionReady ? 'auto' : 'no-hide-descendants')
-    .hitTestBehavior(this.standaloneShort() || this.initialListPositionReady ? HitTestMode.Default : HitTestMode.None);
+    .hitTestBehavior((this.standaloneShort() ? this.chapterActionsEnabled : this.initialListPositionReady) ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -928,9 +927,8 @@ export struct FullDirectoryPanel {
         // Bookmark cards are persistent actors as well; only their input is
         // gated until the initial positioning command is committed.
         .opacity(this.projectedBookmarks.length > 0 ? 1 : 0)
-        .enabled(this.standaloneShort() ? this.chapterActionsEnabled : this.initialListPositionReady)
         .accessibilityLevel(this.standaloneShort() || this.initialListPositionReady ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.standaloneShort() || this.initialListPositionReady ? HitTestMode.Default : HitTestMode.None);
+        .hitTestBehavior((this.standaloneShort() ? this.chapterActionsEnabled : this.initialListPositionReady) ? HitTestMode.Default : HitTestMode.None);
       }
     }
     .width('100%')

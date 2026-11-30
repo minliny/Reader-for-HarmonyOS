@@ -129,7 +129,7 @@ export struct ReaderIslandAction {
     .width(this.kind === 'step' ? READER_ISLAND_TARGET_VP : '100%')
     .constraintSize({ minWidth: READER_ISLAND_TARGET_VP, minHeight: READER_ISLAND_TARGET_VP })
     .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-    .enabled(this.actionReady)
+    .enabled(this.visualAvailable)
     .accessibilityText(this.accessibleLabel || this.label)
     .accessibilitySelected(this.chosen)
     .onTouch((event: TouchEvent): void => {
@@ -164,6 +164,7 @@ export struct ReaderIslandSwitchRow {
   @Prop nativeId: string = '';
   @Prop value: boolean = false;
   @Prop actionReady: boolean = true;
+  @Prop visualAvailable: boolean = true;
   onChange: (value: boolean) => void = (_value: boolean): void => {};
 
   build() {
@@ -172,17 +173,17 @@ export struct ReaderIslandSwitchRow {
         Text(this.label).layoutWeight(1)
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
           .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-          .fontColor(readerAppColor(readerIslandControlPaint(this.actionReady).ink, this.scheme));
+          .fontColor(readerAppColor(readerIslandControlPaint(this.visualAvailable).ink, this.scheme));
         ReaderToggle({
           value: this.value,
           trackWidth: 38,
           trackHeight: 22,
           passiveDisplay: true,
-          actionEnabled: this.actionReady,
+          actionEnabled: this.visualAvailable,
           inputIdentity: this.nativeId || `island-switch:${this.label}`,
-          checkedColor: readerAppColor(this.actionReady ? 'TOK_READ_PRIMARY' :
+          checkedColor: readerAppColor(this.visualAvailable ? 'TOK_READ_PRIMARY' :
             'app.readerIsland.controlDisabledInk', this.scheme),
-          uncheckedColor: readerAppColor(this.actionReady ? 'app.toggle.inactiveTrack' :
+          uncheckedColor: readerAppColor(this.visualAvailable ? 'app.toggle.inactiveTrack' :
             'app.readerIsland.controlDisabledBorder', this.scheme),
         }).flexShrink(0);
       }.width('100%').alignItems(VerticalAlign.Center)
@@ -191,7 +192,7 @@ export struct ReaderIslandSwitchRow {
       .padding({ left: 2, right: 2, top: 4, bottom: 4 }).opacity(1)
       .backgroundColor(Color.Transparent)
       .responseRegion({ x: 0, y: -2, width: '100%', height: READER_ISLAND_TARGET_VP })
-      .enabled(this.actionReady)
+      .enabled(this.visualAvailable)
       .accessibilityRole(AccessibilityRoleType.SWITCH).accessibilitySelected(this.value)
       .accessibilityText(this.accessibleLabel || this.label)
       .onClick((): void => { if (this.actionReady) this.onChange(!this.value); });

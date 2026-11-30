@@ -679,12 +679,12 @@ export struct ReaderDirectoryNavigationSurface {
   private treeEmptyState(includeLoadState: boolean = true) {
     if (includeLoadState && this.showLoadStatus && (this.loadPending || this.loadFailed)) {
       ReaderPageState({ loading: this.loadPending, message: this.loadFailed ? '目录加载失败' : '正在加载目录',
-        padded: false, actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: this.retryInputCurrent(),
+        padded: false, actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: true,
         actionGeneration: this.generation, mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
         onAction: (expected: number): void => this.retryCurrent(expected) });
     } else {
       ReaderPageState({ message: '没有匹配的目录项', padded: false,
-        actionLabel: this.query.trim().length > 0 ? '清除搜索' : '', actionEnabled: this.clearInputCurrent(),
+        actionLabel: this.query.trim().length > 0 ? '清除搜索' : '', actionEnabled: true,
         actionGeneration: this.generation, onAction: (expected: number): void => this.clearCurrent(expected),
         mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme) });
     }
@@ -705,7 +705,7 @@ export struct ReaderDirectoryNavigationSurface {
               }
               ListItem() {
                 ReaderPageState({ loading: this.loadPending, message: this.loadFailed ? '目录加载失败' : '正在加载目录',
-                  actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: this.retryInputCurrent(),
+                  actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: true,
                   actionGeneration: this.generation,
                   mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
                   onAction: (expected: number): void => this.retryCurrent(expected) });
@@ -719,7 +719,7 @@ export struct ReaderDirectoryNavigationSurface {
           } else {
             Column() {
               ReaderPageState({ loading: this.loadPending, message: this.loadFailed ? '目录加载失败' : '正在加载目录',
-                actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: this.retryInputCurrent(),
+                actionLabel: this.loadFailed ? '重试加载目录' : '', actionEnabled: true,
                 actionGeneration: this.generation,
                 mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
                 onAction: (expected: number): void => this.retryCurrent(expected) });
@@ -792,7 +792,7 @@ export struct ReaderDirectoryNavigationSurface {
       if (this.showLoadStatus && this.loadFailed && this.hasRetainedContent()) {
         Row() {
           ReaderRecoveryAction({ label: '重试加载目录', generation: this.generation,
-            actionEnabled: this.retryInputCurrent(),
+            actionEnabled: true,
             onReconcile: (expected: number): void => this.retryCurrent(expected) });
         }.constraintSize({ maxWidth: '100%' }).margin({ right: 8, bottom: 8 })
           .hitTestBehavior(HitTestMode.Default)

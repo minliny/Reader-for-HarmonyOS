@@ -177,7 +177,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
         onBookshelf: $$.actions.showBookshelf,
         onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
-        .enabled($$.presentations.json.opening === undefined)
+        .hitTestBehavior($$.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
     }, (generation: number): string => generation.toString());
   } else if (isReaderProductSurfaceEnabled('discover') && $$.paint === 'discover') {
@@ -273,7 +273,8 @@ function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
     onBack: input.actions.returnFromRules,
     onImport: (): void => input.presentations.json.openRuleBundle(input.presentations.rules, identity,
       rulesManagementImportFocus(identity, input.embeddedWide)),
-  }).enabled(input.presentations.json.opening === undefined)
+  })
+    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
 }
 
@@ -304,7 +305,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number,
     },
     onShowDeleteAlert: input.actions.confirmSourceDelete,
   })
-    .enabled(input.presentations.json.opening === undefined)
+    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants')
     .onAreaChange((_old: Area, area: Area): void => {
       if (!showingTools && input.embeddedWide && input.presentations.source.isManagementCurrent(identity)) {

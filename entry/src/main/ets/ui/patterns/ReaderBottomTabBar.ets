@@ -89,7 +89,8 @@ export struct ReaderBottomTabBar {
       }
     }.width(this.hasPaintGeometry() ? this.surfaceWidth : 0)
       .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) }).clip(false)
-      .hitTestBehavior(HitTestMode.Default);
+      .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants');
   }
 
   private material(): ReaderSurfaceMaterialDecision {
@@ -187,7 +188,6 @@ export struct ReaderBottomTabBar {
     .padding(0)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme,
       readerMainTabItemHeight(this.fontScale, false) / 2, readerMainTabItemHeight(this.fontScale, false) / 2, this.inputEnabled))
-    .enabled(this.inputEnabled)
     .accessibilityText(`${this.currentTab(tab).label}${this.current === tab.key ? '，已选中' : ''}`)
     .id(`reader-main-tab-${tab.key}`)
     .accessibilitySelected(this.current === tab.key)

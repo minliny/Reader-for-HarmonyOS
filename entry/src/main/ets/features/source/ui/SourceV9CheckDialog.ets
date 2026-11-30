@@ -177,6 +177,7 @@ export struct SourceV9CheckDialog {
   }
 
   private stop(): void {
+    if (!this.mounted || !this.inputEnabled) return;
     this.generation += 1;
     this.running = false;
     this.stopped = true;
@@ -230,17 +231,18 @@ export struct SourceV9CheckDialog {
     ReaderDialogSurface({
       specId: 'source-v9-check', containerWidthVp: width,
       title: this.batch && this.drillId.length === 0 ? this.title : '书源检测报告',
-      showCloseButton: true, closeEnabled: this.inputEnabled, onClose: (): void => this.close(),
+      showCloseButton: true, closeEnabled: true, onClose: (): void => this.close(),
       body: (): void => { this.body(height); },
       actions: [
-        new DialogActionView('back', this.drillId.length > 0 ? '返回结果' : '关闭', 'default', this.inputEnabled,
+        new DialogActionView('back', this.drillId.length > 0 ? '返回结果' : '关闭', 'default', true,
           false, 'reader-source-v9-check-close'),
         new DialogActionView('run', this.running ? '停止检测' :
           (this.rows.length > 0 || this.report(this.singleSource()) !== undefined) ? '重新检测' : '开始检测',
-        this.running ? 'danger' : 'primary', this.inputEnabled && (this.running || (this.drillId.length > 0 ?
-          this.singleSource() !== undefined : this.sources.length > 0)), false, 'reader-source-v9-check-run'),
+        this.running ? 'danger' : 'primary', this.running || (this.drillId.length > 0 ?
+          this.singleSource() !== undefined : this.sources.length > 0), false, 'reader-source-v9-check-run'),
       ],
       onAction: (action: string): void => {
+        if (!this.inputEnabled) return;
         if (action === 'back') this.close();
         else if (this.running) this.stop();
         else void this.start();
@@ -268,12 +270,12 @@ export struct SourceV9CheckDialog {
             .fontSize(14).width('100%').maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(readerAppColor('TOK_INK', this.scheme));
         }
-        SourceV9SegmentedTrack({ choices: MODES, selected: this.mode, actionEnabled: !this.running && this.inputEnabled,
+        SourceV9SegmentedTrack({ choices: MODES, selected: this.mode, actionEnabled: !this.running,
           accessibilityLabel: '检测模式', idPrefix: 'reader-source-v9-check-mode',
-          onSelect: (id: string): void => { this.mode = id as SourceV9Mode; } });
-        SourceV9SegmentedTrack({ choices: DEPTHS, selected: this.depth, actionEnabled: !this.running && this.inputEnabled,
+          onSelect: (id: string): void => { if (this.inputEnabled && !this.running) this.mode = id as SourceV9Mode; } });
+        SourceV9SegmentedTrack({ choices: DEPTHS, selected: this.depth, actionEnabled: !this.running,
           accessibilityLabel: '检测深度', idPrefix: 'reader-source-v9-check-depth',
-          onSelect: (id: string): void => { this.depth = id as SourceV9Depth; } });
+          onSelect: (id: string): void => { if (this.inputEnabled && !this.running) this.depth = id as SourceV9Depth; } });
         if (this.mode === 'search') {
           TextInput({ text: this.keyword, placeholder: '自定义测试词' })
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13)
@@ -283,8 +285,8 @@ export struct SourceV9CheckDialog {
             .width('100%').constraintSize({ minHeight: readerScaledControlHeight(44, 18, this.fontScale()) }).borderRadius(10)
             .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
             .cancelButton({ style: CancelButtonStyle.INPUT })
-            .enabled(!this.running && this.inputEnabled)
-            .onChange((keyword: string): void => { this.keyword = keyword; });
+            .enabled(!this.running)
+            .onChange((keyword: string): void => { if (this.inputEnabled && !this.running) this.keyword = keyword; });
           Text('留空时使用书源自带测试词或「我的」').width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
             .fontSize(11).fontColor(readerAppColor('TOK_MUTED', this.scheme));
           Row({ space: 6 }) {
@@ -322,7 +324,7 @@ export struct SourceV9CheckDialog {
         readerScaledControlHeight(32, 16, this.fontScale()) / 2,
         !this.running && this.inputEnabled))
       .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(32, 16, this.fontScale())))
-      .accessibilitySelected(word === this.keyword).enabled(!this.running && this.inputEnabled)
+      .accessibilitySelected(word === this.keyword).enabled(!this.running)
       .onClick((): void => {
         if (!this.running && this.inputEnabled) this.keyword = word === this.keyword ? '' : word;
       });
@@ -389,7 +391,7 @@ export struct SourceV9CheckDialog {
             this.scheme, 0, 0, !this.running && this.inputEnabled))
           .border({ width: { bottom: index === this.rows.length - 1 ? 0 : 1 },
             color: readerAppColor('TOK_LINE', this.scheme) })
-          .enabled(!this.running && this.inputEnabled)
+          .enabled(!this.running)
           .onClick((): void => {
             if (!this.mounted || this.running || !this.inputEnabled || this.drillId.length > 0) return;
             const current = this.rows.find((item: SourceV9CheckRow): boolean =>

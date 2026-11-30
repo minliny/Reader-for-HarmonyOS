@@ -137,7 +137,7 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibr
     onMore: actions.onMore,
     onHeaderBottom: actions.onHeaderBottom,
     onSettled: actions.onSettled,
-  }).enabled(input.scope.route === 'search' || input.actions.bookshelfAcceptsInput)
+  })
     .customProperty('readerLayoutDebugExcluded', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
       input.scope.route !== 'bookshelf' && input.scope.route !== 'search')
     .hitTestBehavior(input.scope.route === 'search' || input.actions.bookshelfAcceptsInput ? HitTestMode.Transparent : HitTestMode.None)
@@ -160,7 +160,6 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
         sharedBottomNavigationHeight: $$.bottomNavigationHeight,
         ports: $$.actions.bookshelfPorts($$.scope.owner, mounting),
       })
-        .enabled($$.actions.bookshelfAcceptsInput)
         .hitTestBehavior($$.actions.bookshelfAcceptsInput ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel($$.actions.bookshelfAcceptsInput ? 'auto' : 'no-hide-descendants')
         .customProperty('readerLayoutDebugExcluded', $$.scope.route !== 'bookshelf');
@@ -192,7 +191,6 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
         $$.directory.registerBack('detail', opening, handler, identity),
       onBack: (): void => $$.directory.close(),
     }).width('100%').height('100%')
-      .enabled($$.actions.detailDirectoryActive)
       .hitTestBehavior($$.actions.detailDirectoryActive ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel($$.actions.detailDirectoryActive ? 'auto' : 'no-hide-descendants');
   }

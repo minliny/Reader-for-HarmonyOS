@@ -430,8 +430,8 @@ export struct RulesManagementPage {
         header: (): void => { this.pageHeader(); },
         nativeListItems: (): void => { this.pageListItems(); },
       })
-        .enabled(this.inputAllowed() && !this.modalVisible())
-        .accessibilityLevel(this.modalVisible() ? 'no-hide-descendants' : 'auto');
+        .hitTestBehavior(this.inputAllowed() && !this.modalVisible() ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.inputAllowed() && !this.modalVisible() ? 'auto' : 'no-hide-descendants');
 
       if (this.editorOpen) {
         this.editorOverlay();
@@ -480,7 +480,7 @@ export struct RulesManagementPage {
         visualSize: 'small',
         label: '新增',
         actionAccessibilityLabel: `新增${this.tabItemName(this.activeTab)}`,
-        actionEnabled: this.actionAllowed(true),
+        actionEnabled: this.actionBusinessAllowed(true),
         onAction: (): void => {
           if (this.actionAllowed(true)) this.openNewEditor(this.activeTab);
         },
@@ -534,7 +534,7 @@ export struct RulesManagementPage {
           message: this.searchQuery.trim().length > 0 ? '尝试调整搜索关键词，或清空筛选。' :
             '点击右上角「新增」，或导入规则包。',
           actionLabel: this.searchQuery.trim().length > 0 ? '清除搜索' : `新增${this.tabItemName(this.activeTab)}`,
-          actionEnabled: this.searchQuery.trim().length > 0 || this.actionAllowed(true),
+          actionEnabled: this.searchQuery.trim().length > 0 || this.actionBusinessAllowed(true),
           onAction: (): void => {
             if (!this.inputAllowed()) return;
             if (this.searchQuery.trim().length > 0) this.searchQuery = '';
@@ -579,7 +579,7 @@ export struct RulesManagementPage {
         choices: this.tabChoices(),
         selectedId: this.activeTab,
         availableWidth: this.contentAvailableWidth(),
-        actionEnabled: this.inputAllowed(),
+        actionEnabled: true,
         onSelect: (id: string): void => {
           if (!this.inputAllowed()) return;
           if (id === 'replace' || id === 'txt' || id === 'dict' || id === 'subscription') {
@@ -655,7 +655,7 @@ export struct RulesManagementPage {
           value: this.currentReplace(rule.id)?.isEnabled ?? rule.isEnabled,
           specId: 'standard-toggle',
           accessibilityLabel: `启用替换规则 ${this.currentReplace(rule.id)?.name ?? rule.name}`,
-          actionEnabled: this.actionAllowed(true),
+          actionEnabled: this.actionBusinessAllowed(true),
           onToggle: (next: boolean): void => {
             const current = this.currentReplace(rule.id);
             if (current !== undefined && this.actionAllowed(true)) {
@@ -710,7 +710,7 @@ export struct RulesManagementPage {
           value: this.currentTxt(rule.id)?.enable ?? rule.enable,
           specId: 'standard-toggle',
           accessibilityLabel: `启用 TXT 规则 ${this.currentTxt(rule.id)?.name ?? rule.name}`,
-          actionEnabled: this.actionAllowed(true),
+          actionEnabled: this.actionBusinessAllowed(true),
           onToggle: (next: boolean): void => {
             const current = this.currentTxt(rule.id);
             if (current !== undefined && this.actionAllowed(true)) {
@@ -765,7 +765,7 @@ export struct RulesManagementPage {
           value: this.currentDict(rule.name)?.enabled ?? rule.enabled,
           specId: 'standard-toggle',
           accessibilityLabel: `启用字典规则 ${this.currentDict(rule.name)?.name ?? rule.name}`,
-          actionEnabled: this.actionAllowed(true),
+          actionEnabled: this.actionBusinessAllowed(true),
           onToggle: (next: boolean): void => {
             const current = this.currentDict(rule.name);
             if (current !== undefined && this.actionAllowed(true)) {
@@ -897,7 +897,7 @@ export struct RulesManagementPage {
       },
       actions: [
         new DialogActionView('cancel', '取消', 'default', !this.snapshot.busy, true),
-        new DialogActionView('save', this.editorSaveLabel(), 'primary', this.actionAllowed(true)),
+        new DialogActionView('save', this.editorSaveLabel(), 'primary', this.actionBusinessAllowed(true)),
       ],
       onAction: (id: string): void => {
         if (!this.inputAllowed()) return;
@@ -1003,7 +1003,7 @@ export struct RulesManagementPage {
             surfaceContext: 'card',
             choices: isReaderProductSurfaceEnabled('rss') ? SUBSCRIPTION_EXTENDED_CHOICES : SUBSCRIPTION_L0_CHOICES,
             selectedId: `${this.subType}`,
-            actionEnabled: this.actionAllowed(false, draftKey) &&
+            actionEnabled: this.actionBusinessAllowed(false) &&
               !(this.subId >= 0 && this.subType === 1 && !isReaderProductSurfaceEnabled('rss')),
             onSelect: (id: string): void => {
               if (!this.actionAllowed(false, draftKey)) return;
@@ -1064,7 +1064,7 @@ export struct RulesManagementPage {
           summarizeSubscriptionPreview(previewState.preview).applicableIds.length === 0 ? '确认已同步' :
             this.selectedPreviewIds.length > 0 ? `应用（${this.selectedPreviewIds.length} 项）` : '仅同步时间戳',
           'primary',
-          this.actionAllowed(true),
+          this.actionBusinessAllowed(true),
         ),
       ],
       onAction: (id: string): void => {
@@ -1197,7 +1197,7 @@ export struct RulesManagementPage {
         specId: 'standard-toggle',
         accessibilityLabel: label,
         inputIdentity: `${draftKey}:${label}`,
-        actionEnabled: this.inputAllowed(),
+        actionEnabled: true,
         onToggle: (next: boolean): void => { if (this.draftIsCurrent(draftKey)) action(next); },
       });
     }.width('100%')
@@ -1213,7 +1213,7 @@ export struct RulesManagementPage {
       visualSize: 'small',
       label,
       focusId,
-      actionEnabled: exists() && this.actionAllowed(mutation),
+      actionEnabled: exists() && this.actionBusinessAllowed(mutation),
       onAction: (): void => { if (exists() && this.actionAllowed(mutation)) action(); },
     });
   }
@@ -1222,9 +1222,14 @@ export struct RulesManagementPage {
     return this.mounted && this.appForeground && this.inputEnabled && this.inputCurrent?.() !== false;
   }
 
-  private actionAllowed(mutation: boolean, draftKey: string = ''): boolean {
-    return this.inputAllowed() && (draftKey.length === 0 || this.draftIsCurrent(draftKey)) && !this.snapshot.busy &&
+  private actionBusinessAllowed(mutation: boolean): boolean {
+    return !this.snapshot.busy &&
       (!mutation || (this.snapshot.ruleMutation?.blocked !== true && this.snapshot.receipt?.receipt.confirmation !== 'unknown'));
+  }
+
+  private actionAllowed(mutation: boolean, draftKey: string = ''): boolean {
+    return this.inputAllowed() && (draftKey.length === 0 || this.draftIsCurrent(draftKey)) &&
+      this.actionBusinessAllowed(mutation);
   }
 
   private confirmDelete(title: string, message: string, onConfirm: () => void): void {

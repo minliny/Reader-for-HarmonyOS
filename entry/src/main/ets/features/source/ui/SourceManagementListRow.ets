@@ -655,6 +655,10 @@ export class SourceManagementListOwner {
       !this.host.presentation.groupOpen() && this.host.view.operation().original?.blocked !== true && this.host.view.operation().receipt?.receipt.confirmation !== 'unknown';
   }
 
+  sourceActionBusinessEnabled(): boolean {
+    return this.host.view.operation().original?.blocked !== true && this.host.view.operation().receipt?.receipt.confirmation !== 'unknown';
+  }
+
   sourceActionLabel(source: BookSource, action: string, enabled: boolean, busy: boolean): string {
     const entity = source.name.trim().length > 0 ? source.name : source.sourceId;
     return `${entity}，${action}${busy ? '，忙碌' : enabled ? '' : '，暂不可用'}`;
@@ -664,6 +668,11 @@ export class SourceManagementListOwner {
     if (!this.host.view.inputEnabled() || !this.host.opening.managementBackIsCurrent(this.host.opening.temporaryBackIdentity()) || this.host.opening.isInputAllowed() === false || this.host.presentation.groupOpen()) return false;
     const current = this.host.view.sources().find((candidate: BookSource): boolean => candidate.sourceId === sourceId);
     // Diagnostic intent neither confirms nor replays an unresolved source write.
+    return current !== undefined && current.checkState !== 'checking';
+  }
+
+  sourceDetectBusinessEnabled(sourceId: string): boolean {
+    const current = this.host.view.sources().find((candidate: BookSource): boolean => candidate.sourceId === sourceId);
     return current !== undefined && current.checkState !== 'checking';
   }
 
@@ -1156,7 +1165,7 @@ function SourceListSourceLeading($$: SourceManagementListOwnerSlot, source: Book
           'app.sourceUi.selected', $$.owner.host.presentation.appThemeScheme()), $$.owner.host.presentation.appThemeScheme(), 10, 10, $$.owner.sourceDetectEnabled(source.sourceId),
           $$.owner.rowPressed(source, 'leading'), false))
         .onTouch((event: TouchEvent): void => $$.owner.rowPressTouch(source, 'leading', event))
-        .enabled($$.owner.sourceDetectEnabled(source.sourceId))
+        .enabled($$.owner.sourceDetectBusinessEnabled(source.sourceId))
         .onClick($$.owner.sourceRowCommand($$.owner.currentSourceRow(source), 'check'));
     }.width(Math.max(44, SOURCE_ROW_ICON_WIDTH)).height(44).accessibilityLevel('no-hide-descendants');
   }
@@ -1230,8 +1239,8 @@ function SourceListDetectButton($$: SourceManagementListOwnerSlot, source: BookS
   SourceV9DetectButton({ tone: sourceV9ReportTone(source), checking: source.checkState === 'checking',
     controlId: source.offlineDetectReportVersion !== undefined && ReaderUIVerificationProbe.enabled() ?
       'reader-source-v9-fixture-detect' : $$.owner.verificationRowTextId(source.sourceId, 'reader-source-text-row-detect'),
-    iconId: $$.owner.offlineDetectBadgeId(source), actionEnabled: $$.owner.sourceDetectEnabled(source.sourceId),
-    label: $$.owner.sourceActionLabel(source, `检测，${$$.owner.sourceBadgeLabel(source)}`, $$.owner.sourceDetectEnabled(source.sourceId),
+    iconId: $$.owner.offlineDetectBadgeId(source), actionEnabled: $$.owner.sourceDetectBusinessEnabled(source.sourceId),
+    label: $$.owner.sourceActionLabel(source, `检测，${$$.owner.sourceBadgeLabel(source)}`, $$.owner.sourceDetectBusinessEnabled(source.sourceId),
       source.checkState === 'checking'),
     nativePress: false, paintPressed: $$.owner.rowPressed(source, 'detect'),
     onPressTouch: (event: TouchEvent): void => $$.owner.rowPressTouch(source, 'detect', event),
@@ -1264,9 +1273,9 @@ function SourceListLoginButton($$: SourceManagementListOwnerSlot, source: BookSo
       $$.owner.sourceActionEnabled() && source.checkState !== 'checking', $$.owner.rowPressed(source, 'login'), false))
     .onTouch((event: TouchEvent): void => $$.owner.rowPressTouch(source, 'login', event))
     .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', $$.owner.host.presentation.appThemeScheme()) })
-    .enabled($$.owner.sourceActionEnabled() && source.checkState !== 'checking')
+    .enabled($$.owner.sourceActionBusinessEnabled() && source.checkState !== 'checking')
     .accessibilityText($$.owner.sourceActionLabel(source, source.loginState === 'verified' ? '登录，已验证' :
-      source.loginState === 'expired' ? '登录，验证失效' : '登录，状态未知', $$.owner.sourceActionEnabled(), false))
+      source.loginState === 'expired' ? '登录，验证失效' : '登录，状态未知', $$.owner.sourceActionBusinessEnabled(), false))
     .onClick($$.owner.sourceRowCommand(source, 'login'));
 }
 
@@ -1274,7 +1283,7 @@ function SourceListLoginButton($$: SourceManagementListOwnerSlot, source: BookSo
 function SourceListSourceSwitch($$: SourceManagementListOwnerSlot, value: boolean, onTap: (next: boolean) => void, sourceId: string, sourceName: string) {
   ForEach([`${$$.owner.host.opening.temporaryBackIdentity()}:${sourceId}`], (identity: string): void => {
     ReaderToggle({ value: $$.owner.sourceSwitchValue(sourceId, value), specId: 'standard-toggle', inputIdentity: identity, checkedColor: readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()),
-      accessibilityLabel: `${$$.owner.sourceSwitchName(sourceId, sourceName).trim() || sourceId}，启用书源${$$.owner.sourceToggleBusy() ? '，忙碌' : $$.owner.sourceActionEnabled() ? '' : '，暂不可用'}`, actionEnabled: $$.owner.sourceActionEnabled(), isBusy: $$.owner.sourceToggleBusy(),
+      accessibilityLabel: `${$$.owner.sourceSwitchName(sourceId, sourceName).trim() || sourceId}，启用书源${$$.owner.sourceToggleBusy() ? '，忙碌' : $$.owner.sourceActionBusinessEnabled() ? '' : '，暂不可用'}`, actionEnabled: $$.owner.sourceActionBusinessEnabled(), isBusy: $$.owner.sourceToggleBusy(),
       onToggle: (next: boolean): void => {
         if (identity === `${$$.owner.host.opening.temporaryBackIdentity()}:${sourceId}` && $$.owner.sourceActionEnabled() && !$$.owner.sourceToggleBusy()) onTap(next);
       } })
@@ -1349,7 +1358,7 @@ function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource
     }
   }.layoutWeight(1).height('100%').padding(2)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 24, 24, $$.owner.host.view.inputEnabled() && $$.owner.paint().batchSourceIds.length > 0))
-    .id(`reader-source-batch-${action}`).accessibilityText(label).enabled($$.owner.host.view.inputEnabled() && $$.owner.paint().batchSourceIds.length > 0)
+    .id(`reader-source-batch-${action}`).accessibilityText(label).enabled($$.owner.paint().batchSourceIds.length > 0)
     .opacity($$.owner.paint().batchSourceIds.length > 0 ? 1 : 0.45)
     .onClick((): void => {
       if ($$.owner.host.opening.managementInputIsCurrent() && $$.owner.host.presentation.batchMode() && $$.owner.paint().batchSourceIds.length > 0)

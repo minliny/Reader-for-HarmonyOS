@@ -403,7 +403,7 @@ export function MangaTabletDirectory($$: MangaTabletDirectoryInput) {
             message: $$.host.scene.sheet().panelFontsLoading ? '正在准备目录…' :
               ($$.host.scene.sheet().panelFontsFailed ? '目录字体暂时无法载入，请重试' : '目录尚未就绪，请重试'),
             actionLabel: $$.host.scene.sheet().panelFontsLoading ? '' : '重试', actionGeneration: $$.host.scene.sheet().panelFontGeneration,
-            actionEnabled: !$$.host.scene.sheet().panelFontsLoading && $$.host.scene.sheet().readerPanelForeground(),
+            actionEnabled: !$$.host.scene.sheet().panelFontsLoading,
             inkColor: $$.host.scene.sheet().inkColor(), mutedColor: $$.host.scene.sheet().mutedColor(),
             onAction: (generation: number): void => $$.host.scene.sheet().retryPanelFonts(generation) });
         }.width('100%').height('100%').justifyContent(FlexAlign.Center);
@@ -455,8 +455,7 @@ export function MangaDirectorySheet(host: MangaDirectoryDrawer, directoryIdentit
         top: host.scene.sheet().widePanel() ? host.scene.sheet().panelInsets(host.scene.window.windowMetricsRevision).top : 0,
         bottom: host.scene.sheet().panelInsets(host.scene.window.windowMetricsRevision).bottom,
       }).attributeModifier(new ReaderPanelFrame('manga-directory-sheet', host.scene.sheet().sheetScheme(), host.scene.sheet().widePanel(), undefined,
-        host.scene.sheet().surfaceMaterial('modalSheet')))
-        .enabled(host.scene.sheet().phase === 'open' || host.scene.sheet().phase === 'dragging');
+        host.scene.sheet().surfaceMaterial('modalSheet')));
     }.width(host.scene.sheet().panelWidth()).height(host.scene.sheet().widePanel() ? host.scene.sheet().panelHeight() : undefined)
       .translate({ x: host.scene.sheet().widePanel() ? host.scene.sheet().panelOffset : 0, y: host.scene.sheet().widePanel() ? 0 : host.scene.sheet().panelOffset })
       .opacity(host.scene.sheet().panelOpacity)
@@ -477,7 +476,6 @@ function MangaDirectorySideHeader(host: MangaDirectoryDrawer, opening: number) {
             .width(18).height(18);
         }.id(host.scene.sheet().panelCloseFocusId(opening)).width(44).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.scene.sheet().sheetScheme(), 12, 12, host.scene.sheet().panelInputCurrent(opening)))
-          .enabled(host.scene.sheet().panelInputCurrent(opening))
           .onClick((): void => { if (host.scene.sheet().panelInputCurrent(opening)) void host.scene.sheet().closePanel(); }).accessibilityText('关闭宽屏面板');
       }.width('100%').constraintSize({ minHeight: Math.max(visual.wideHeaderMinHeight, 44 + visual.wideHeaderPaddingY * 2 + 1) })
         .padding({ top: visual.wideHeaderPaddingY, bottom: visual.wideHeaderPaddingY })
@@ -696,5 +694,6 @@ export function MangaDirectoryFallback(host: MangaDirectoryDrawer, catalog: bool
       },
       onOpenFullDirectory: (): void => host.openDirectoryDestination(catalog, directoryIdentity),
       onClearSearch: (): void => { if (catalog || host.directorySheetInputCurrent(directoryIdentity)) host.state.directoryQuery = ''; },
-    }).enabled(catalog ? host.scene.sheet().phase === 'closed' || host.scene.sheet().phase === 'open' : host.directorySheetInputCurrent(directoryIdentity));
+    }).hitTestBehavior((catalog ? host.scene.sheet().phase === 'closed' || host.scene.sheet().phase === 'open' : host.directorySheetInputCurrent(directoryIdentity)) ?
+      HitTestMode.Default : HitTestMode.None);
   }

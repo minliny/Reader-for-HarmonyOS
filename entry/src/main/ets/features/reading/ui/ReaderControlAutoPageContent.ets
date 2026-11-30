@@ -606,7 +606,7 @@ export struct ReaderControlAutoPageContent {
                 .responseRegion(readerUnionTouchRegion('100%', 34))
                 .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
                 .trackColor(readerAppColor('TOK_TTS_TRACK', this.appScheme))
-                .enabled(this.sharedInput()).accessibilityText('自动翻页间隔')
+                .accessibilityText('自动翻页间隔')
                 .onChange((value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode));
             }.width('100%');
           }.width('100%').padding({ left: 10, right: 10, bottom: 8 })
@@ -630,7 +630,7 @@ export struct ReaderControlAutoPageContent {
       }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .onDidScroll((): void => this.reportMorphActor());
     }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight)
-      .enabled(this.currentInputEnabled()).clip(true);
+      .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None).clip(true);
   }
 
   private moduleRootId(): string {
@@ -852,8 +852,8 @@ export struct ReaderControlAutoPageContent {
   private quickBack() {
     ReaderControlQuickBack({ variant: 'auto-page', scheme: this.appScheme,
       actionWidth: this.frame().back.width, actionHeight: this.frame().back.height,
-      actionVisible: this.p() === 0, actionEnabled: this.currentInputEnabled(),
-      onAction: (): void => this.onBack(),
+      actionVisible: this.p() === 0, actionEnabled: true,
+      onAction: (): void => { if (this.currentInputEnabled()) this.onBack(); },
     }).position({ x: this.frame().back.x, y: this.frame().back.y })
       .translate({ y: readerControlMorphScrollTranslation(this.scrollMotion, this.motionProgress, 'quickOnly') })
       .opacity(this.frame().back.opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur);
@@ -954,7 +954,7 @@ export struct ReaderControlAutoPageContent {
       .responseRegion(this.transportResponse(previous ? 'previous' : 'next'))
       .opacity((previous ? this.canPreviousChapter : this.canNextChapter) ? 1 : 0.4)
       .attributeModifier(new ReaderActionAccessibility(previous ? '上一章' : '下一章',
-        this.sharedInput() && (previous ? this.canPreviousChapter : this.canNextChapter), false, true, undefined, 'nativeButton'))
+        (previous ? this.canPreviousChapter : this.canNextChapter), false, true, undefined, 'nativeButton'))
       .onClick((): void => {
         if (!this.sharedInput()) return;
         if (previous && this.canPreviousChapter) this.onPreviousChapter();
@@ -985,7 +985,7 @@ export struct ReaderControlAutoPageContent {
       .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
       .position({ x: this.frame().toggle.x, y: this.frame().toggle.y }).clip(true)
       .responseRegion(this.transportResponse('toggle'))
-      .enabled(this.sharedInput()).accessibilityText(this.status === 'running' ? '暂停自动翻页' :
+      .accessibilityText(this.status === 'running' ? '暂停自动翻页' :
         (this.status === 'paused' ? '继续自动翻页' : '开始自动翻页'))
       .onClick((): void => { if (this.sharedInput()) this.onToggleRunning(); });
   }
@@ -1000,7 +1000,7 @@ export struct ReaderControlAutoPageContent {
         readerFrostedInnerSurfaceColor('elevated', this.appScheme) : readerAppColor('TOK_READ_ELEVATED', this.appScheme)).border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(12)
       .position({ x: this.frame().stop.x, y: this.frame().stop.y })
       .responseRegion(this.transportResponse('stop'))
-      .enabled(this.sharedInput() && this.status !== 'stopped').opacity(this.status === 'stopped' ? 0.4 : 1)
+      .enabled(this.status !== 'stopped').opacity(this.status === 'stopped' ? 0.4 : 1)
       .accessibilityText('停止自动翻页').onClick((): void => { if (this.sharedInput() && this.status !== 'stopped') this.onStop(); });
     Text('停止').width(this.frame().stopLabel.width).height(this.frame().stopLabel.height)
       .fontFamily(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontFamily).fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontWeight).fontSize(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp))
@@ -1117,7 +1117,8 @@ export struct ReaderControlAutoPageContent {
     .position({ x: this.frame().timer.x, y: this.frame().timer.y })
     .translate({ y: this.fullOnlyScrollTranslation() })
     .opacity(this.frame().timer.opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-    .enabled(this.fullInput())
+    .enabled(this.p() > 0)
+    .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
   }
 
@@ -1148,7 +1149,7 @@ export struct ReaderControlAutoPageContent {
       .borderRadius(12)
       .position({ x: this.speedActor(increase ? 'plus' : 'minus').x, y: this.speedActor(increase ? 'plus' : 'minus').y })
       .opacity(this.speedActor(increase ? 'plus' : 'minus').opacity)
-      .enabled(this.sharedInput() && this.p() === 0)
+      .enabled(this.p() === 0)
       .accessibilityLevel(this.p() === 0 ? 'auto' : 'no-hide-descendants')
       .accessibilityText(increase ? '增加翻页间隔' : '减少翻页间隔')
       .onClick((): void => this.changeSpeedStep(increase));
@@ -1193,7 +1194,7 @@ export struct ReaderControlAutoPageContent {
           .trackColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
           .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
           .blockColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-          .opacity(this.speedActor('slider').opacity).enabled(this.fullInput())
+          .opacity(this.speedActor('slider').opacity).enabled(this.p() > 0)
           .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants')
           .accessibilityText('调整自动翻页速度')
           .onChange((value: number, mode: SliderChangeMode): void => this.changeSpeedSlider(value, mode))
@@ -1213,7 +1214,7 @@ export struct ReaderControlAutoPageContent {
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) }).borderRadius(6)
       .position({ x: this.frame().speed.x, y: this.frame().speed.y })
       .translate({ y: this.sharedScrollTranslation() }).clipShape(this.sharedClip('speed'))
-      .enabled(this.sharedInput());
+      .hitTestBehavior(this.sharedInput() ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -1235,7 +1236,7 @@ export struct ReaderControlAutoPageContent {
       ReaderToggle({
         value: this.followHighlight,
         passiveDisplay: true,
-        actionEnabled: this.fullInput() && this.status === 'stopped',
+        actionEnabled: this.status === 'stopped',
         inputIdentity: 'auto-page:follow-highlight',
         uncheckedColor: this.appScheme === 'night' ? '' : readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
       }).margin({ left: 8 }).accessibilityText(`跟随高亮，${this.followHighlight ? '已开启' : '已关闭'}`);
@@ -1250,9 +1251,9 @@ export struct ReaderControlAutoPageContent {
     .borderRadius(6)
     .position({ x: this.frame().follow.x, y: this.frame().follow.y })
     .translate({ y: this.fullOnlyScrollTranslation() })
-    .enabled(this.fullInput() && this.status === 'stopped')
+    .enabled(this.p() > 0 && this.status === 'stopped')
     .opacity(this.frame().follow.opacity * this.presentation().contentOpacity *
-      (this.appScheme === 'night' && !(this.fullInput() && this.status === 'stopped') ? 0.45 : 1))
+      (this.appScheme === 'night' && this.status !== 'stopped' ? 0.45 : 1))
     .blur(this.presentation().contentBlur)
     .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants')
     .accessibilityText(`跟随高亮，${this.followHighlight ? '已开启' : '已关闭'}`)

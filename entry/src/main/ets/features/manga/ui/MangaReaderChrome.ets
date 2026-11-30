@@ -966,7 +966,6 @@ export function MangaRecoveryOverlay($$: MangaRecoveryOverlayInput) {
           .position({ x: 8 + $$.host.scene.window.interactiveInsets($$.host.scene.window.windowMetricsRevision).left,
             y: 10 + $$.host.scene.window.interactiveInsets($$.host.scene.window.windowMetricsRevision).top })
           .opacity($$.host.recoveryOverlayCurrent(identity) ? 1 : 0)
-          .enabled($$.host.recoveryOverlayCurrent(identity))
           .accessibilityLevel($$.host.recoveryOverlayCurrent(identity) ? 'auto' : 'no-hide-descendants')
           .hitTestBehavior($$.host.recoveryOverlayCurrent(identity) ? HitTestMode.Default : HitTestMode.None)
           .onTouch((event: TouchEvent): void => event.stopPropagation())
@@ -1004,8 +1003,8 @@ export function MangaTopBarActionsContent($$: MangaTopBarActionsContentInput) {
       }.width(44).height(Math.max(44, 20 + 15 * $$.host.controlFontScale())).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 10, 10, $$.host.readerPanelInputEnabled()))
         .id(sourceSwitchTriggerFocusId($$.host.scene.book.sourceId, $$.host.scene.book.bookId, 'manga-source'))
-        .enabled($$.host.readerPanelInputEnabled()).accessibilityText('换源')
-        .onClick((): void => { void $$.host.scene.actions.openSourceSwitch(); });
+        .accessibilityText('换源')
+        .onClick((): void => { if ($$.host.readerPanelInputEnabled()) void $$.host.scene.actions.openSourceSwitch(); });
       MangaIconAction($$.host, (): Resource => $$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.reader_directory_more_theme_night') :
         $r('app.media.reader_directory_more'), '更多', (): void => {
           void $$.host.openPanel('more', $$.host.panelTriggerFocusId('more'));
@@ -1096,10 +1095,10 @@ function MangaFooterAction(host: MangaReaderChrome, icon: () => Resource, label:
           .width(30).height(28).accessibilityLevel('no');
         Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(12).lineHeight('18fp').halfLeading(true).fontColor(host.inkColor(host.floatingChromeScheme('floatingDock'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.width('100%').justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants');
-    }.id(host.panelTriggerFocusId(panel)).enabled(host.readerPanelInputEnabled())
+    }.id(host.panelTriggerFocusId(panel))
       .layoutWeight(1).height(host.dockActionHeight()).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.floatingChromeScheme('floatingDock'), 8, 8, host.readerPanelInputEnabled()))
-      .onClick((): void => { void host.openPanel(panel, host.panelTriggerFocusId(panel)); }).accessibilityText(label);
+      .onClick((): void => { if (host.readerPanelInputEnabled()) void host.openPanel(panel, host.panelTriggerFocusId(panel)); }).accessibilityText(label);
   }
 
 @Builder
@@ -1143,7 +1142,7 @@ function MangaActionPanelSurface(host: MangaReaderChrome, opening: number) {
         placement: host.widePanel() ? 'side' : 'bottom', scheme: host.sheetScheme(),
         safeInsets: host.actionPanelInsets(), header: (): void => { host.scene.slots.actionPanelHeader(opening); },
         body: (): void => { host.scene.slots.actionPanelBody(opening); },
-      }).enabled(host.state.panelPhase === 'open' || host.state.panelPhase === 'dragging');
+      });
     }.width(host.panelWidth())
       .clip(false)
       .translate({ x: host.widePanel() ? host.state.panelOffset : 0, y: host.widePanel() ? 0 : host.state.panelOffset })
@@ -1155,7 +1154,7 @@ function MangaActionPanelSurface(host: MangaReaderChrome, opening: number) {
 export function MangaActionPanelHeader(host: MangaReaderChrome, opening: number) {
     ReaderBoundedSurfaceHeader({ specId: 'reader-action-sheet', title: host.panelTitle(), surfaceWidth: Number(host.panelWidth()),
       placement: host.widePanel() ? 'side' : 'bottom', scheme: host.sheetScheme(),
-      actionEnabled: host.state.panelPhase === 'open' || host.state.panelPhase === 'dragging',
+      actionEnabled: true,
       closeFocusId: host.panelCloseFocusId(opening),
       onAreaChanged: (_old: Area, area: Area): void => {
         if (opening !== host.state.actionPanelPresentationGeneration || !host.isActionPanel()) return;
@@ -1288,7 +1287,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
           .fontSize(11).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.mutedColor(host.sheetScheme()));
         ReaderToggle({ value: host.state.automaticBrightness, checkedColor: host.greenColor(host.sheetScheme()),
           inputIdentity: `${host.panelCloseFocusId(opening)}:brightness-auto`, accessibilityLabel: '亮度跟随系统',
-          actionEnabled: host.preferencePanelInputCurrent(opening, 'settings'),
+          actionEnabled: true,
           onToggle: (enabled: boolean): void => {
             if (host.preferencePanelInputCurrent(opening, 'settings') && enabled !== host.state.automaticBrightness) {
               host.setBrightness(host.state.brightnessPercent, enabled);
@@ -1297,7 +1296,6 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
       }.width('100%').margin({ bottom: 10 });
       Slider({ value: host.state.brightnessPercent, min: 1, max: 100, step: 1 })
         .attributeModifier(new ReaderPaperMaterial()).width('100%').height(44)
-        .enabled(host.preferencePanelInputCurrent(opening, 'settings'))
         .selectedColor(host.greenColor(host.sheetScheme())).blockColor(host.greenColor(host.sheetScheme())).trackColor(host.lineColor(host.sheetScheme()))
         .onChange((value: number, mode: SliderChangeMode): void => host.changeBrightnessSlider(value, mode, opening))
         .accessibilityText('阅读亮度');
@@ -1314,7 +1312,7 @@ function MangaSettingsPanel(host: MangaReaderChrome, opening: number) {
           }).accessibilityText(`常驻页码，${host.state.showPageNumbers ? '已启用' : '已关闭'}`);
         ReaderToggle({ value: host.state.showPageNumbers, checkedColor: host.greenColor(host.sheetScheme()),
           inputIdentity: `${host.panelCloseFocusId(opening)}:page-numbers`, accessibilityLabel: '常驻页码',
-          actionEnabled: host.preferencePanelInputCurrent(opening, 'settings'),
+          actionEnabled: true,
           onToggle: (enabled: boolean): void => {
             if (host.preferencePanelInputCurrent(opening, 'settings') && enabled !== host.state.showPageNumbers) {
               host.setPageNumbers(enabled);
