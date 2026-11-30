@@ -5,6 +5,7 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import { SourceGateway, type BookSource } from '../../source/application/SourceGateway';
 import { DiscoverGateway, type DiscoverBook, type DiscoverKind, type DiscoverSource } from './DiscoverGateway';
 import { readerSourceCategoryIsText } from '../../source/application/ReaderSourceCategory';
+import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
 
 const DOMAIN = 0x5244;
 let discoverReadGeneration: number = 0;
@@ -68,11 +69,20 @@ export class DiscoverOrchestrator {
     try { if (!ReaderRuntimeOwner.isCurrent(this.owner) || !current()) return false; } catch (_) { return false; }
     if (this.presentationLease?.identity !== identity) this.session += 1;
     this.presentationLease = { identity, emit, current };
+    this.sourceActionUnregister?.();
+    this.sourceActionUnregister = registerReaderSourceActionHandler((action: string, sourceId: string | undefined): boolean => {
+      if (action !== 'refreshExplore' || !this.currentPresentation()) return false;
+      const source = this.currentSource();
+      if (sourceId !== undefined && source?.sourceId !== sourceId) return false;
+      this.refresh();
+      return true;
+    });
     try { emit(this.copy(this.presentation)); } catch (_) { /* Projection cannot rewrite read truth. */ }
     return true;
   }
   detachPresentation(identity: string): void {
     if (this.presentationLease?.identity !== identity) return;
+    this.sourceActionUnregister?.(); this.sourceActionUnregister = undefined;
     this.presentationLease = undefined; this.session += 1;
   }
   isPresentationCurrent(identity: string): boolean {
@@ -91,6 +101,7 @@ export class DiscoverOrchestrator {
   private session: number = 0;
   private pendingRead: DiscoverPendingRead | undefined;
   private retryQueued: boolean = false;
+  private sourceActionUnregister: (() => void) | undefined;
 
   constructor(emit: (presentation: DiscoverPresentation) => void,
     isCurrent: () => boolean, owner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {

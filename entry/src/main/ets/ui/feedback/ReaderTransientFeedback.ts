@@ -34,17 +34,18 @@ let transientTextRegistration: ReaderTransientTextRegistration | undefined;
 let hostPublishedKey: string = '';
 let hostPublishedAt: number = -1;
 type ReaderSourceActionHandler = (action: string, sourceId: string | undefined) => boolean;
-let sourceActionHandler: ReaderSourceActionHandler | undefined;
+const sourceActionHandlers: Set<ReaderSourceActionHandler> = new Set<ReaderSourceActionHandler>();
 
 export function registerReaderSourceActionHandler(handler: ReaderSourceActionHandler): () => void {
-  sourceActionHandler = handler;
-  return (): void => { if (sourceActionHandler === handler) sourceActionHandler = undefined; };
+  sourceActionHandlers.add(handler);
+  return (): void => { sourceActionHandlers.delete(handler); };
 }
 
 export function publishReaderSourceActionFromHost(action: string, sourceId: string | undefined): boolean {
-  const handler = sourceActionHandler;
-  if (handler === undefined) return false;
-  try { return handler(action, sourceId); } catch (_) { return false; }
+  for (const handler of sourceActionHandlers) {
+    try { if (handler(action, sourceId)) return true; } catch (_) {}
+  }
+  return false;
 }
 
 export function readerTransientTextObserver(generation: number, hostId: number): ReaderTransientTextObserver | undefined {
