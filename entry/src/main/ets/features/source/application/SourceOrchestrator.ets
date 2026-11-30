@@ -245,7 +245,8 @@ export class SourceOrchestrator {
       throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
     }
     state.submitting = true;
-    const values = { ...state.values };
+    const values: Record<string, string> = {};
+    for (const key of Object.keys(state.values)) values[key] = state.values[key];
     try {
       const result = await this.gateway.submitLogin(sourceId, values, action, responseBody, active);
       if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
@@ -264,15 +265,32 @@ export class SourceOrchestrator {
   private beginLoginForm(inspection: SourceLoginInspection): SourceLoginFormState {
     const values: Record<string, string> = {};
     for (const field of inspection.fields) if (field.default !== undefined) values[field.name] = field.default;
-    this.loginFormState = { sourceId: inspection.sourceId, mode: inspection.mode, fields: inspection.fields.slice(),
-      values, generation: ++this.loginFormGeneration, submitting: false };
+    this.loginFormState = {
+      sourceId: inspection.sourceId,
+      mode: inspection.mode,
+      loginUrl: inspection.loginUrl,
+      fields: inspection.fields.slice(),
+      values,
+      generation: ++this.loginFormGeneration,
+      submitting: false,
+    };
     return this.loginFormSnapshot();
   }
 
   private loginFormSnapshot(): SourceLoginFormState {
     const state = this.loginFormState;
     if (state === undefined) throw new Error('SOURCE_LOGIN_SESSION_MISSING');
-    return { ...state, fields: state.fields.slice(), values: { ...state.values } };
+    const values: Record<string, string> = {};
+    for (const key of Object.keys(state.values)) values[key] = state.values[key];
+    return {
+      sourceId: state.sourceId,
+      mode: state.mode,
+      loginUrl: state.loginUrl,
+      fields: state.fields.slice(),
+      values,
+      generation: state.generation,
+      submitting: state.submitting,
+    };
   }
 
   private cancelExternalRefreshTimer(): void {

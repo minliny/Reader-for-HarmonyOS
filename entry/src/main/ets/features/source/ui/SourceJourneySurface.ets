@@ -383,7 +383,15 @@ export struct SourceJourneySurface {
       this.loginForm = undefined;
       host.checkSource(form.sourceId, this.identity);
     }).catch((): void => {
-      if (this.managementInputIsCurrent()) this.loginForm = { ...form, submitting: false };
+      if (this.managementInputIsCurrent()) this.loginForm = {
+        sourceId: form.sourceId,
+        mode: form.mode,
+        loginUrl: form.loginUrl,
+        fields: form.fields.slice(),
+        values: form.values,
+        generation: form.generation,
+        submitting: false,
+      };
     });
   }
 

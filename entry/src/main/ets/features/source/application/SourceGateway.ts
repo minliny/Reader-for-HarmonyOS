@@ -275,9 +275,13 @@ export class SourceGateway {
       if (options !== undefined && (!Array.isArray(options) || options.some((option: unknown): boolean => typeof option !== 'string'))) {
         throw new Error('source.login.inspect returned invalid field options');
       }
-      const countdown = field['countdown'];
-      if (countdown !== undefined && (typeof countdown !== 'number' || !Number.isSafeInteger(countdown) || countdown < 0)) {
-        throw new Error('source.login.inspect returned invalid field countdown');
+      const rawCountdown = field['countdown'];
+      let countdown: number | undefined = undefined;
+      if (rawCountdown !== undefined) {
+        if (typeof rawCountdown !== 'number' || !Number.isSafeInteger(rawCountdown) || rawCountdown < 0) {
+          throw new Error('source.login.inspect returned invalid field countdown');
+        }
+        countdown = rawCountdown as number;
       }
       return {
         name, type,
