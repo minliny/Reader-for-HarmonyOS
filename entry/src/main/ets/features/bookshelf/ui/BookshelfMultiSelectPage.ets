@@ -4,12 +4,16 @@ import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
@@ -96,6 +100,8 @@ export struct BookshelfMultiSelectPage {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onGeometryInputsChanged')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @StorageProp('readerWindowMetricsRevision') @Watch('onGeometryInputsChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerBookshelfViewMode') @Watch('syncRowDataSource') private storedViewMode: string = DEFAULT_BOOKSHELF_VIEW;
@@ -103,6 +109,7 @@ export struct BookshelfMultiSelectPage {
   @StorageProp('readerBookshelfContentFilter') @Watch('reconcileSelection') private contentFilter: string = 'all';
   @Prop @Watch('reconcileSelection') books: ShelfBook[] = [];
   @Prop initialSelectedKey: string = '';
+  @Prop @Watch('onGeometryInputsChanged') headerTopSafeInset: number = 0;
   @Prop busy: boolean = false;
   @Prop ready: boolean = true;
   isInputAllowed: (() => boolean) | undefined = undefined;
@@ -156,8 +163,16 @@ export struct BookshelfMultiSelectPage {
 
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
-    return readerFrameStyle({ backgroundColor: pageBackground, headerBackground: pageBackground,
-      footerBackground: pageBackground });
+    return resolveReaderPageChromeFrameStyle({
+      appThemeScheme: this.appThemeScheme,
+      navigationPreferences: this.appearancePreferences,
+      backgroundColor: pageBackground,
+      floatingHeader: true,
+      scrolled: false,
+      topSafeInset: Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0,
+      edgeToEdgeNativeTop: false,
+      footerBackground: pageBackground,
+    });
   }
 
   build() {
@@ -286,7 +301,7 @@ export struct BookshelfMultiSelectPage {
       .fontFamily(TYPE_SHELF_SELECTION_HEADING.fontFamily)
       .fontWeight(TYPE_SHELF_SELECTION_HEADING.fontWeight)
       .fontSize(TYPE_SHELF_SELECTION_HEADING.fontSizeFp)
-      .lineHeight(TYPE_SHELF_SELECTION_HEADING.lineHeightFp as number)
+      .lineHeight(`${TYPE_SHELF_SELECTION_HEADING.lineHeightFp}fp`)
       .fontColor(readerAppColor('app.text.heading', this.appThemeScheme))
       .textAlign(TextAlign.Center).maxLines(this.selectionHeaderInline() ? 1 : undefined)
       .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -329,13 +344,14 @@ export struct BookshelfMultiSelectPage {
     available: () => boolean = (): boolean => true) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(label())
-        .constraintSize({ minWidth: 84 }).maxLines(1)
+        .constraintSize({ minWidth: 84 })
         .fontFamily(TYPE_SHELF_SELECTION_ACTION.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_ACTION.fontWeight)
         .fontSize(TYPE_SHELF_SELECTION_ACTION.fontSizeFp)
-        .lineHeight(TYPE_SHELF_SELECTION_ACTION.lineHeightFp as number)
+        .lineHeight(`${TYPE_SHELF_SELECTION_ACTION.lineHeightFp}fp`)
         .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
-        .textAlign(TextAlign.Center).padding({ left: 8, right: 8 })
+        .textAlign(TextAlign.Center).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).padding({ left: 8, right: 8 })
         .accessibilityLevel('no');
     }
     .constraintSize({ minWidth: 84, minHeight: READER_ACTION_MIN_TARGET }).flexShrink(0)
@@ -382,7 +398,7 @@ export struct BookshelfMultiSelectPage {
         .fontFamily(TYPE_SHELF_SELECTION_TITLE.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_TITLE.fontWeight)
         .fontSize(this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.fontSizeFp : TYPE_SHELF_SELECTION_TITLE.fontSizeFp)
-        .lineHeight(this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.lineHeightFp as number : TYPE_SHELF_SELECTION_TITLE.lineHeightFp as number)
+        .lineHeight(`${this.isWide() ? TYPE_SHELF_SELECTION_TITLE_WIDE.lineHeightFp : TYPE_SHELF_SELECTION_TITLE.lineHeightFp}fp`)
         .fontColor(readerAppColor('app.text.heading', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -392,7 +408,7 @@ export struct BookshelfMultiSelectPage {
         .fontFamily(TYPE_SHELF_SELECTION_AUTHOR.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_AUTHOR.fontWeight)
         .fontSize(this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.fontSizeFp : TYPE_SHELF_SELECTION_AUTHOR.fontSizeFp)
-        .lineHeight(this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.lineHeightFp as number : TYPE_SHELF_SELECTION_AUTHOR.lineHeightFp as number)
+        .lineHeight(`${this.isWide() ? TYPE_SHELF_SELECTION_AUTHOR_WIDE.lineHeightFp : TYPE_SHELF_SELECTION_AUTHOR.lineHeightFp}fp`)
         .fontColor(readerAppColor('app.text.secondary', this.appThemeScheme))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -409,6 +425,19 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private removeBar() {
+    ReaderBottomActionDock({
+      scheme: this.appThemeScheme,
+      topRadius: 24,
+      paddingTop: 12,
+      paddingBottom: this.bottomInset(),
+      paddingLeft: this.leftSafeInset(),
+      paddingRight: this.rightSafeInset(),
+      content: (): void => { this.removeDockContent(); },
+    });
+  }
+
+  @Builder
+  private removeDockContent() {
     Column({ space: 0 }) {
       Stack({ alignContent: Alignment.Center }) {
         // The native button owns input. The sibling keeps the authored
@@ -426,9 +455,10 @@ export struct BookshelfMultiSelectPage {
             .fontFamily(TYPE_SHELF_SELECTION_REMOVE.fontFamily)
             .fontWeight(TYPE_SHELF_SELECTION_REMOVE.fontWeight)
             .fontSize(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp)
-            .lineHeight(this.removeLabelHeight())
+            .lineHeight(`${this.removeLabelHeight()}fp`)
             .maxLines(1)
-            .fontColor(readerAppColor('TOK_DOWNLOAD_DANGER', this.appThemeScheme));
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(readerAppColor('app.action.destructive', this.appThemeScheme));
         }.width('100%').alignItems(HorizontalAlign.Center)
           .opacity(this.canRemoveSelection() ? 1 : 0.38)
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
@@ -439,7 +469,7 @@ export struct BookshelfMultiSelectPage {
           .accessibilityText('移除书架')
           .enabled(this.canRemoveSelection())
           .onClick((): void => this.removeVisibleSelection());
-      }.width(Math.max(74, Math.ceil(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp * this.fontScale() * '移除书架'.length) + 8))
+      }.width(96)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
           ? { role: 'primary-dock', id: 'bookshelf-multi-select-remove' } as LayoutInvariantTag : undefined)
         .constraintSize({ minHeight: this.removeActionHeight() });
@@ -452,6 +482,7 @@ export struct BookshelfMultiSelectPage {
     .borderRadius({ topLeft: 24, topRight: 24 })
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {});
+
   }
 
   private onGeometryInputsChanged(): void {

@@ -189,8 +189,14 @@ export struct ReaderControlDirectoryHost {
   owner: ReaderControlDirectorySession | undefined = undefined;
   onIntent: ReaderControlIntentHandler = defaultReaderControlIntent;
   @ObjectLink frame: ReaderControlPanelFrame;
+  @Prop @Watch('onFrameSyncChanged') frameSync: number = 0;
   @State @Watch('onNativeControlSessionChanged') private controlSession: ReaderControlSessionState = createReaderControlSessionState();
   private detach: (() => void) | undefined = undefined;
+
+  private onFrameSyncChanged(): void {
+    this.frameSync;
+    this.onNativeControlSessionChanged();
+  }
 
   aboutToAppear(): void {
     if (this.owner === undefined) return;

@@ -1028,7 +1028,7 @@ function DownloadOperationsSurface(owner: SharedDownloadSheetsOwner, input: Down
       header: (): void => owner.view.sheetSlots.operationsHeader(input.opening),
       body: (): void => owner.view.sheetSlots.operationsBody(input.opening) })
       .hitTestBehavior(HitTestMode.Default);
-  }.opacity(owner.view.modal.confirmation().length > 0 ? 0 : 1)
+  }
     .animation(owner.view.input.reduceMotion() ? readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim'))
     .width('100%')
     .padding({ left: owner.sheetSafeLeft(), right: owner.sheetSafeRight() })
@@ -1483,14 +1483,12 @@ interface DownloadConfirmationOverlayInput {
 function DownloadConfirmationOverlay(owner: SharedDownloadSheetsOwner, input: DownloadConfirmationOverlayInput) {
   Stack({ alignContent: Alignment.TopStart }) {
     // A nested confirmation keeps the sheet's existing backdrop in place.
-    if (owner.view.modal.sheet().length === 0 && !owner.paint().sheetExitPending) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
-          downloadVisualColor('scrim', owner.view.frame.scheme())))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no');
-    }
+    Stack().width('100%').height('100%')
+      .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
+        downloadVisualColor('scrim', owner.view.frame.scheme())))
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+      .accessibilityLevel('no');
     ReaderDialogViewport({ host: owner.confirmationHost(), edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,
       content: (width: number, height: number): void =>
         owner.view.sheetSlots.confirmationSurface(input.opening, width, height),

@@ -39,6 +39,7 @@ import {
   createReaderControlProgressSliderState, reduceReaderControlProgressSlider,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
 } from '../presentation/ReaderControlSelectionRouting';
+import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 type ReaderQuickAction = 'directory' | 'search' | 'replace';
 
@@ -791,10 +792,11 @@ function ReaderControlQuickHomeAction($$: ReaderQuickActionBuilderInput) {
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
         .fontSize(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontSizeFp)
-        .lineHeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.lineHeightFp as number)
+        .lineHeight(`${TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.lineHeightFp}fp`)
         .fontColor(readerAppColor('TOK_READ_INK', $$.quick.host.geometry.scheme()))
         .textAlign(TextAlign.Center)
         .maxLines($$.quick.host.geometry.profile() === undefined ? 1 : undefined)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ top: 5.78 });
     }.width('100%').height('100%').alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants')
       .backgroundColor(readerPressSurface(readerAppColor('TOK_READ_ELEVATED', $$.quick.host.geometry.scheme()), $$.quick.host.geometry.scheme(),
@@ -950,7 +952,7 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
             .fontFamily(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontFamily)
             .fontWeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontWeight)
             .fontSize(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp)
-            .lineHeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp as number)
+            .lineHeight(`${TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp}fp`)
             .fontColor($$.quick.brightnessAutoInkColor())
             .animation($$.quick.brightnessAutoColorAnimation())
             .textAlign(TextAlign.Center);
@@ -989,7 +991,7 @@ function ReaderControlBrightnessRailContent($$: ReaderQuickHomeBuilderInput) {
   .width(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH)
   .height($$.quick.brightnessContentHeight())
   .alignItems(HorizontalAlign.Center)
-  .backgroundColor(readerAppColor('TOK_SURFACE_PANEL', $$.quick.host.geometry.scheme()))
+  .backgroundColor(readerFrostedInnerSurfaceColor('card', $$.quick.host.geometry.scheme()))
   .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', $$.quick.host.geometry.scheme()) })
   .borderRadius(Math.min(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, $$.quick.brightnessContentHeight()) / 2)
   .clip($$.quick.brightnessRequiresChildClip());

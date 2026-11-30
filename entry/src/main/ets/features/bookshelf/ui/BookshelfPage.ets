@@ -69,7 +69,7 @@ import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { BookshelfBookActionSheet } from './BookshelfBookActionSheet';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { SheetSurfaceSpec, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingBarBottomInset,
   readerFloatingTabContentInset,
@@ -410,7 +410,10 @@ struct BookshelfBookSlotHost {
         Image(this.coverUrl(book) as string)
           .width(metrics.gridCardWidth)
           .height(metrics.gridCoverHeight)
-          .autoResize(true).sourceSize({ width: metrics.gridCardWidth, height: metrics.gridCoverHeight })
+          .autoResize(true).sourceSize({
+            width: Math.max(1, Math.round(this.getUIContext().vp2px(metrics.gridCardWidth))),
+            height: Math.max(1, Math.round(this.getUIContext().vp2px(metrics.gridCoverHeight))),
+          })
           .objectFit(ImageFit.Cover)
           .syncLoad(isBookCoverLoaded(this.coverUrl(book)))
           .borderRadius(this.projectionCoverRadius(expandedLayout))
@@ -434,7 +437,7 @@ struct BookshelfBookSlotHost {
             .fontFamily(TYPE_SHELF_UPDATE_BADGE.fontFamily)
             .fontWeight(TYPE_SHELF_UPDATE_BADGE.fontWeight)
             .fontSize(TYPE_SHELF_UPDATE_BADGE.fontSizeFp)
-            .lineHeight(TYPE_SHELF_UPDATE_BADGE.lineHeightFp as number)
+            .lineHeight(`${TYPE_SHELF_UPDATE_BADGE.lineHeightFp}fp`)
             .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
             .constraintSize({ maxWidth: Math.max(0, metrics.gridCardWidth - 28) });
@@ -695,6 +698,7 @@ export struct BookshelfPage {
   private actionSheetNavigation: number = 0;
   private actionSheetFocusTarget: string | undefined = undefined;
   private actionSheetChromeId: string = '';
+  private actionSheetChromeLease: ReaderOverlayChromeLease | undefined = undefined;
   private pendingBookAction: (() => void) | undefined = undefined;
   @State private visibleBookCount: number = 0;
   @State private rowCount: number = 0;
@@ -830,8 +834,7 @@ export struct BookshelfPage {
     this.modeReconcileBusy = false;
     this.bookActionSheetVisible = false;
     this.pendingBookAction = undefined;
-    if (this.actionSheetChromeId.length > 0 && this.isCurrentChromeHost(this.navigationGeneration)) ReaderWindowCoordinator.requestAppChrome();
-    this.actionSheetChromeId = '';
+    this.releaseBookActionChrome();
     this.actionBook = undefined;
     this.actionSheetId = '';
     this.actionSheetFocusTarget = undefined;
@@ -932,7 +935,22 @@ export struct BookshelfPage {
     style.navigationUnderlayColor = readerAppColor(this.bookActionSheetSpec().hostBackgroundRole, this.appThemeScheme);
     style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
     this.actionSheetChromeId = presentationId;
-    ReaderWindowCoordinator.requestOverlayChrome(style);
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`bookshelf-book-action:${presentationId}`, style, {
+      owner: 'bookshelf-book-action',
+      routeGeneration: this.navigationGeneration,
+      mountId: presentationId,
+      accepts: (): boolean => this.isCurrentBookActionSheet(presentationId, book),
+    });
+    const previousLease = this.actionSheetChromeLease;
+    this.actionSheetChromeLease = nextLease;
+    previousLease?.release();
+  }
+
+  private releaseBookActionChrome(): void {
+    const lease = this.actionSheetChromeLease;
+    this.actionSheetChromeLease = undefined;
+    this.actionSheetChromeId = '';
+    lease?.release();
   }
 
   private bookActionSheetSpec(): SheetSurfaceSpec {
@@ -1288,6 +1306,7 @@ export struct BookshelfPage {
           .lineHeight(`${TYPE_APP_INHERITED_BODY.lineHeightFp}fp`)
           .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
           .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
           .accessibilityLevel('no');
       }
@@ -1548,8 +1567,7 @@ export struct BookshelfPage {
     this.actionSheetNavigation = 0;
     this.actionSheetFocusTarget = undefined;
     if (this.actionSheetChromeId === presentationId) {
-      this.actionSheetChromeId = '';
-      if (this.isCurrentChromeHost(this.navigationGeneration)) ReaderWindowCoordinator.requestAppChrome();
+      this.releaseBookActionChrome();
     }
     if (navigation !== this.navigationGeneration) return;
     if (action !== undefined) action();

@@ -94,6 +94,8 @@ export interface ReaderControlDocumentSnapshot<SearchPublication> {
     readonly name: string;
   };
   readonly progressPercent: number;
+  /** Shelf membership is carried by some host snapshots and must be delivered immutably. */
+  readonly inBookshelf?: boolean;
   readonly chapterSelectionPending: boolean;
   readonly totalChapters: number;
   readonly readableChapterPosition: number;
@@ -445,6 +447,10 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
         watch('temporaryLayer');
       }
       current.document.bookTitle = next.document.bookTitle;
+      if (current.document.inBookshelf !== next.document.inBookshelf) {
+        current.document.inBookshelf = next.document.inBookshelf;
+        watch('layout');
+      }
       if (current.document.chapterTitle !== next.document.chapterTitle) {
         current.document.chapterTitle = next.document.chapterTitle;
         watch('measure');

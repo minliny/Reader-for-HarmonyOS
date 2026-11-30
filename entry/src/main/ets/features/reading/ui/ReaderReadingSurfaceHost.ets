@@ -1575,7 +1575,6 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         // The selected demo replaces controls when the source drawer opens.
         // Retain the real control session/close animation without painting it
         // underneath the drawer's translucent scrim.
-        .visibility($$.view.sourceSwitchVisible() ? Visibility.Hidden : Visibility.Visible)
         .hitTestBehavior(HitTestMode.Transparent);
       if ($$.overlay.sessionLaunch !== undefined) {
         ReaderSessionLaunchStage({

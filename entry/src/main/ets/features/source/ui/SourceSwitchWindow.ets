@@ -25,7 +25,7 @@ import { TYPE_SOURCE_SWITCH_NOVEL_NAME, TYPE_SOURCE_SWITCH_NOVEL_CHAPTER, TYPE_S
   TYPE_SOURCE_SWITCH_NOVEL_CAPTION, TYPE_SOURCE_SWITCH_NOVEL_ACTION, TYPE_SOURCE_SWITCH_NOVEL_COLUMN,
   TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT, TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS, TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW,
   TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_COUNT,
-  TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_PHASE, TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT,
+  TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_PHASE, TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT, readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { registerReaderFonts, prepareSourceSwitchNovelFonts, sourceSwitchNovelFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -167,10 +167,10 @@ struct SourceSwitchNovelRow {
     Row({ space: SOURCE_SWITCH_VISUAL.rowGap }) {
       Column({ space: SOURCE_SWITCH_VISUAL.rowTextGap }) {
         Text(this.candidate.sourceName || this.candidate.sourceId).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontFamily)
-          .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontSizeFp).lineHeight(TYPE_SOURCE_SWITCH_NOVEL_NAME.lineHeightFp).halfLeading(true)
+          .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_NAME.lineHeightFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(sourceSwitchNovelChapter(this.candidate)).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontFamily).fontWeight(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontSizeFp).lineHeight(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.lineHeightFp).halfLeading(true)
+        Text(sourceSwitchNovelChapter(this.candidate)).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontFamily).fontWeight(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontWeight).fontSize(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.lineHeightFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
@@ -186,12 +186,12 @@ struct SourceSwitchNovelRow {
             .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontWeight)
             .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY_UNIT.fontSizeFp)
             .fontColor(readerAppColor(SOURCE_SWITCH_VISUAL.timingUnitInkRole, this.appThemeScheme));
-        }.lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp)
+        }.lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp))
           .halfLeading(true).fontFeature('"tnum" 1').width(this.timingColumnWidth).textAlign(TextAlign.End)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       } else {
         Text('—').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontFamily).fontWeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontWeight)
-          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp).lineHeight(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp).halfLeading(true)
+          .fontSize(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_LATENCY.lineHeightFp)).halfLeading(true)
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width(this.timingColumnWidth).textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
     // Align left text axis at 12vp (matching currentSourceRow's 3vp bar + 9vp padding)
@@ -805,7 +805,7 @@ export struct SourceSwitchWindow {
               Text(this.bookTitle || '更换书源').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontFamily)
                 .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontWeight)
                 .fontSize(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.fontSizeFp)
-                .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.lineHeightFp).halfLeading(true)
+                .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_BOOK_TITLE.lineHeightFp)).halfLeading(true)
                 .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1)
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .id(`reader-source-heading:${scope}:${attachment}:${variant}`).focusable(!this.canClose())
@@ -830,13 +830,13 @@ export struct SourceSwitchWindow {
             Text(this.author || '未知作者').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontFamily)
               .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontWeight)
               .fontSize(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontSizeFp)
-              .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_METADATA.lineHeightFp).halfLeading(true)
+              .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_METADATA.lineHeightFp)).halfLeading(true)
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             Text(this.heroChapterLine()).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontFamily)
               .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontWeight)
               .fontSize(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.fontSizeFp)
-              .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.lineHeightFp).halfLeading(true)
+              .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CAPTION.lineHeightFp)).halfLeading(true)
               .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).opacity(0.88)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }.width('100%').alignItems(HorizontalAlign.Start);
@@ -912,9 +912,9 @@ export struct SourceSwitchWindow {
           .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontWeight)
           .fontSize(this.narrowWindow() ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.fontSizeFp : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.fontSizeFp)
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
-      }.lineHeight(this.narrowWindow()
+      }.lineHeight(readerLineHeightFp(this.narrowWindow()
         ? TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS_NARROW.lineHeightFp
-        : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp)
+        : TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_STATUS.lineHeightFp))
         .halfLeading(true).fontFeature('"tnum" 1').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
     }.width('100%').alignItems(VerticalAlign.Center)
       .accessibilityGroup(true)
@@ -962,9 +962,9 @@ export struct SourceSwitchWindow {
           Text(this.isSweeping() ? SOURCE_SWITCH_DISCOVERY_ACTION.stopLabel : SOURCE_SWITCH_DISCOVERY_ACTION.refreshLabel).fontFamily(this.compactDiscoveryAction() ? TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT.fontFamily : TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontFamily)
             .fontWeight(this.compactDiscoveryAction() ? TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT.fontWeight : TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontWeight)
             .fontSize(this.compactDiscoveryAction() ? TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT.fontSizeFp : TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontSizeFp)
-            .lineHeight(this.compactDiscoveryAction()
+            .lineHeight(readerLineHeightFp(this.compactDiscoveryAction()
               ? TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT.lineHeightFp
-              : TYPE_SOURCE_SWITCH_NOVEL_ACTION.lineHeightFp).halfLeading(true)
+              : TYPE_SOURCE_SWITCH_NOVEL_ACTION.lineHeightFp)).halfLeading(true)
             .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.width('100%').height(this.discoveryActionVisibleHeight()).justifyContent(FlexAlign.Center)
           .padding({ left: this.compactDiscoveryAction() ? SOURCE_SWITCH_VISUAL.compactDiscoveryActionPaddingX : SOURCE_SWITCH_VISUAL.discoveryActionPaddingX,
@@ -1020,7 +1020,7 @@ export struct SourceSwitchWindow {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Text(label).fontFamily(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontFamily)
         .fontWeight(500).fontSize(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontSizeFp)
-        .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp).halfLeading(true)
+        .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp)).halfLeading(true)
         .fontColor(readerAppColor(this.latestFirst === latestFirst ? 'TOK_GREEN' : 'TOK_MUTED', this.appThemeScheme))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
         .padding({ top: 3, bottom: 3, left: 9, right: 9 }).borderRadius(12)
@@ -1050,7 +1050,7 @@ export struct SourceSwitchWindow {
             .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontFamily)
             .fontWeight(700)
             .fontSize(TYPE_SOURCE_SWITCH_NOVEL_NAME.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_NAME.lineHeightFp)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_NAME.lineHeightFp))
             .halfLeading(true)
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .flexShrink(1);
@@ -1058,7 +1058,7 @@ export struct SourceSwitchWindow {
             .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontFamily)
             .fontWeight(700)
             .fontSize(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontSizeFp)
-            .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp)
+            .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp))
             .halfLeading(true)
             .padding({ left: 6, right: 6, top: 1, bottom: 1 }).borderRadius(4)
             .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
@@ -1068,7 +1068,7 @@ export struct SourceSwitchWindow {
           .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontFamily)
           .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontWeight)
           .fontSize(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.fontSizeFp)
-          .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.lineHeightFp)
+          .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_CHAPTER.lineHeightFp))
           .halfLeading(true)
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
@@ -1076,7 +1076,7 @@ export struct SourceSwitchWindow {
         .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontFamily)
         .fontWeight(500)
         .fontSize(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.fontSizeFp)
-        .lineHeight(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp)
+        .lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_COLUMN.lineHeightFp))
         .halfLeading(true)
         .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
         .width(this.timingWidth()).textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });

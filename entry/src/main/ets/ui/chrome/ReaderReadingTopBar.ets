@@ -7,9 +7,9 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
 
 export type ReaderReadingTopBarVariant = 'reading' | 'directory' | 'manga';
@@ -76,7 +76,7 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
     if (reading) {
       if (this.fillWidth) instance.width('100%');
       instance.textAlign(TextAlign.Start)
-        .lineHeight(style.lineHeightFp as number).letterSpacing(style.letterSpacingFp as number);
+        .lineHeight(`${style.lineHeightFp}fp`).letterSpacing(style.letterSpacingFp as number);
     } else instance.width('100%').height(Math.ceil((this.primary ? 22 : 17) * this.fontScale))
       .minFontScale(1).maxFontScale(this.fontScale);
     instance.fontFamily(style.fontFamily).fontWeight(style.fontWeight).fontSize(style.fontSizeFp)
@@ -166,6 +166,8 @@ export struct ReaderReadingTopBar {
     return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.appScheme, this.systemScheme);
   }
 
+  private floatingHudShadow(): ShadowOptions { return readerFloatingHudShadow(this.scheme); }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Row({ space: this.variant === 'reading' ? 4 : 0 }) {
@@ -210,7 +212,7 @@ export struct ReaderReadingTopBar {
         { width: 1, color: readerHeaderVeilBorder(this.scheme) })
       .borderRadius(this.resolvedHeight() / 2)
       .clip(false)
-      .shadow(this.materialDecision().native ? undefined : readerSurfaceElevation('raised', this.scheme))
+      .shadow(this.materialDecision().native || this.materialDecision().frosted ? READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
       .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()))
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

@@ -415,7 +415,7 @@ export interface ReaderControlTopBarSlot {
   readonly owner: ReaderControlTopBarOwner;
 }
 
-interface ReaderControlMoreMenuInput extends ReaderControlTopBarSlot {
+interface ReaderControlMoreSurfaceInput extends ReaderControlTopBarSlot {
   readonly generation: number;
 }
 
@@ -425,7 +425,7 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
     ReaderControlTopBarContent($$);
   }
     .id('reader-control-motion-topbar')
-    .renderGroup($$.owner.topBarAnimating())
+    .renderGroup(!$$.owner.popupMaterial().frosted && $$.owner.topBarAnimating())
     .width($$.owner.layout().topBarWidth).height($$.owner.layout().topBarHeight)
     .position({ x: ($$.owner.layout().viewportWidth - $$.owner.layout().topBarWidth) / 2,
       y: $$.owner.layout().topBarTop })
@@ -440,7 +440,7 @@ export function ReaderControlTopBar($$: ReaderControlTopBarSlot) {
 }
 
 @Builder
-export function ReaderControlMoreMenu($$: ReaderControlMoreMenuInput) {
+export function ReaderControlMoreSurface($$: ReaderControlMoreSurfaceInput) {
   ReaderActionMenuSurface({
     specId: 'reader-more-menu', nativeId: 'reader-control-more-menu',
     auditAnchoredPopup: true, auditNativePopupBubble: true, auditPopupAnchor: $$.owner.readerMoreAnchor(),
@@ -493,8 +493,10 @@ function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
       .width(14).height(14).flexShrink(0).accessibilityLevel('no');
     Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
-      .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp).lineHeight(TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp)
-      .halfLeading(true).fontColor(readerAppColor('TOK_READ_INK', $$.owner.scheme())).maxLines(1);
+      .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
+      .lineHeight(`${TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp}fp`)
+      .halfLeading(true).fontColor(readerAppColor('TOK_READ_INK', $$.owner.scheme()))
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }.justifyContent(FlexAlign.Center).opacity($$.owner.isLocalBook() ? 0.45 : 1).accessibilityLevel('no-hide-descendants');
 }
 
