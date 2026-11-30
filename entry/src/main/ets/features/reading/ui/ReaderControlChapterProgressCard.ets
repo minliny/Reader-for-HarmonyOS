@@ -173,7 +173,7 @@ export struct ReaderControlChapterProgressCard {
           width: '100%', height: Math.max(44, this.bookmarkHeight) })
         .padding(0).backgroundColor(Color.Transparent)
         .accessibilityText(this.pageBookmarkStatus === 'bookmarked' ? '已加书签，点击移除' : '加书签')
-        .enabled(this.bookmarkInputEnabled)
+        .enabled(this.pageBookmarkEnabled)
         .onTouch(this.onBookmarkPress)
         .opacity(this.pageBookmarkEnabled ? 1 : .45)
         .onClick(this.bookmarkClickHandler(this.actionScope));

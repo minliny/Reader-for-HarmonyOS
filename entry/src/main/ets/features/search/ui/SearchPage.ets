@@ -1388,7 +1388,7 @@ export struct SearchPage {
         .scrollBar(BarState.Off)
         .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme))
         .opacity(this.retainedViewportPending ? 0 : 1)
-        .enabled(this.presented && !this.retainedViewportPending)
+        .enabled(!this.retainedViewportPending)
         .hitTestBehavior(this.presented && !this.retainedViewportPending ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.presented && !this.retainedViewportPending ? 'auto' : 'no-hide-descendants')
         .maintainVisibleContentPosition(true)

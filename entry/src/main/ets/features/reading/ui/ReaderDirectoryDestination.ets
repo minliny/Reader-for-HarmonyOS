@@ -168,7 +168,6 @@ export struct ReaderDirectoryDestination {
         onBack: (): void => { if (this.canHandle(opening)) this.onBack(); },
       })
         .width('100%').height('100%')
-        .enabled(this.interactive)
         .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
     } else {
@@ -217,7 +216,6 @@ export struct ReaderDirectoryDestination {
           this.forwardTemporaryBack(opening, handler, identity),
         onExit: (): void => { if (this.canHandle(opening)) this.onBack(); },
       })
-        .enabled(this.interactive)
         .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
     }

@@ -469,9 +469,8 @@ export struct SourceJourneySurface {
         }.id(readerTransitionsEnabled() ? `reader-source-v9-${opening.pane}-motion` : undefined).width('100%').height('100%')
           .renderGroup(this.paneMotion?.actor === opening.pane)
           .translate({ x: this.paneTranslation(opening.pane) }).opacity(this.paneOpacity(opening.pane))
-          .enabled(this.paneMotion?.popping !== true)
-          .hitTestBehavior(this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
-          .accessibilityLevel(this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
+          .hitTestBehavior(this.paneMotion?.popping === true || this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
+          .accessibilityLevel(this.paneMotion?.popping === true || this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
       }, (opening: SourceJourneyPaneOpening): string => `${opening.pane}:${opening.generation}`);
       if (this.pane === 'list' && this.moveSourceIds.length > 0 && !this.moveCatalogDialogVisible()) {
         ForEach([this.listDialogGeneration], (generation: number): void => {
@@ -686,7 +685,7 @@ export struct SourceJourneySurface {
       onRetryLoad: (): void => {
         if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.retryLoad(this.identity);
       },
-    }).enabled(this.listIsInteractive()).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
+    }).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutDebugExcluded', this.pane !== 'list')
       .accessibilityLevel(this.listIsInteractive() ? 'auto' : 'no-hide-descendants');
   }

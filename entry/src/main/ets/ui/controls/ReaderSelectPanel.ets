@@ -479,9 +479,8 @@ export struct ReaderSelectPanel {
             SOURCE_GROUP_SELECT_RADIUS, SOURCE_GROUP_SELECT_RADIUS, !this.closing))
           .responseRegion({ x: 0, y: Math.min(0, (this.menuHeaderHeight - 44) / 2),
             width: SOURCE_GROUP_SELECT_ARROW_TARGET, height: Math.max(44, this.menuHeaderHeight) })
-          .enabled(!this.closing)
           .id('reader-source-group-collapse').accessibilityText('收起分组')
-          .onClick((): void => this.onMenuHeaderCollapse?.(identity));
+          .onClick((): void => { if (!this.closing && !this.closeInFlight) this.onMenuHeaderCollapse?.(identity); });
       }
     }.width('100%').height(this.menuHeaderHeight);
   }
@@ -534,7 +533,7 @@ export struct ReaderSelectPanel {
     ReaderChoiceRow({
       specId: 'appearance-library', label: opt,
       selected: this.appearanceOptionSelected(opt, index), scheme: this.appThemeScheme,
-      actionEnabled: !this.closeInFlight,
+      actionEnabled: true,
       wrapLabel: true,
       focusId: this.optionFocusId(this.appearanceOptionSelected(opt, index) ? 'selected' : `option:${index < 0 ? opt : index}`),
       onHeightChange: this.optionHeightHandler(opt, this.appearanceOptionSelected(opt, index)),
@@ -553,7 +552,7 @@ export struct ReaderSelectPanel {
       label: this.renderedValue(), selected: true, scheme: this.appThemeScheme,
       chevronAngle: this.chevronAngle,
       hideIcon: this.menuHeaderHeight > 0,
-      actionEnabled: !this.closeInFlight,
+      actionEnabled: true,
       wrapLabel: this.wrapsOptions(),
       focusId: this.optionFocusId('selected'),
       onHeightChange: this.optionHeightHandler(this.renderedValue(), true),
@@ -565,7 +564,7 @@ export struct ReaderSelectPanel {
   private optionRow(opt: string, index: number = -1, showDivider: boolean = false) {
     ReaderChoiceRow({
       specId: this.variant === 'sourceGroup' ? 'source-group-option' : 'default-option',
-      label: opt, scheme: this.appThemeScheme, actionEnabled: !this.closeInFlight,
+      label: opt, scheme: this.appThemeScheme, actionEnabled: true,
       showDivider,
       textLayoutOptions: this.optionTextLayoutOptions?.(opt, this.selectionId),
       wrapLabel: this.wrapsOptions(),

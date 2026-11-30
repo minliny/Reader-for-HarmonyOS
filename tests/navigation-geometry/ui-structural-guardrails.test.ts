@@ -118,3 +118,132 @@ test('every non-undefined backgroundEffect in shipping code is preceded by backg
     }
   }
 });
+
+function extractBalancedParenBody(source: string, openParenIndex: number): string {
+  let depth = 0;
+  for (let i = openParenIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openParenIndex + 1, i);
+    }
+  }
+  return source.slice(openParenIndex + 1);
+}
+
+function splitTopLevelArguments(argList: string): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < argList.length; i += 1) {
+    const ch = argList[i];
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      args.push(argList.slice(start, i));
+      start = i + 1;
+    }
+  }
+  args.push(argList.slice(start));
+  return args;
+}
+
+function lineNumberAt(source: string, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset; i += 1) {
+    if (source.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+test('transient input gating must not be wired into .enabled(...) or ReaderActionAccessibility', () => {
+  const transientInputTokens =
+    /\b(inputCurrent|interactionEnabled|inputEnabled|foreground|showing|panelPhase|exitRequested|closing|isInputAllowed|canAcceptInput|inputAllowed|controlsInteractive|chromeInteractive)\b/;
+  const allowedEnabledExceptions = new Set<string>([
+    'features/reading/ui/ReaderContinuousReadingStage.ets:this.interactionEnabled',
+    'features/reading/ui/ReaderRecoveryOverlay.ets:this.interactionEnabled',
+    'features/reading/ui/ReaderSessionCapsule.ets:this.interactionEnabled',
+    'features/reading/ui/ReaderSessionLaunchStage.ets:this.interactionEnabled && this.sample.pauseOpacity > 0',
+  ]);
+
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+
+    const enabledPattern = /\.enabled\s*\(/g;
+    for (let match = enabledPattern.exec(content); match !== null; match = enabledPattern.exec(content)) {
+      const openIdx = match.index + match[0].length - 1;
+      const arg = extractBalancedParenBody(content, openIdx).trim();
+      if (!transientInputTokens.test(arg)) continue;
+      if (allowedEnabledExceptions.has(`${rel}:${arg}`)) continue;
+      const line = lineNumberAt(content, match.index);
+      assert.fail(`${rel}:${line} couples transient input gating to .enabled(${arg})`);
+    }
+
+    const a11yPattern = /new\s+ReaderActionAccessibility\s*\(/g;
+    for (let match = a11yPattern.exec(content); match !== null; match = a11yPattern.exec(content)) {
+      const openIdx = match.index + match[0].length - 1;
+      const args = splitTopLevelArguments(extractBalancedParenBody(content, openIdx));
+      if (args.length < 2) continue;
+      const enabledArg = args[1].trim();
+      if (!transientInputTokens.test(enabledArg)) continue;
+      const line = lineNumberAt(content, match.index);
+      assert.fail(`${rel}:${line} couples transient input gating to ReaderActionAccessibility(..., ${enabledArg})`);
+    }
+  }
+});
+
+test('critical chrome, overlay, and modal surfaces enforce non-greying transient input contracts', () => {
+  const readRel = (rel: string): string => fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+
+  const routeStack = readRel('app/navigation/ReaderRouteStackSurface.ets');
+  assert.match(routeStack, /\.hitTestBehavior\(this\.laneAcceptsInput\(route\)\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\(this\.laneAcceptsInput\(/.test(routeStack), false);
+
+  const bottomTabBar = readRel('ui/patterns/ReaderBottomTabBar.ets');
+  assert.match(bottomTabBar, /\.hitTestBehavior\(this\.inputEnabled\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\(this\.inputEnabled\)/.test(bottomTabBar), false);
+
+  const sysNavBar = readRel('app/navigation/ReaderSystemNavigationBar.ets');
+  assert.match(sysNavBar, /\.hitTestBehavior\(this\.inputEnabled\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\(this\.inputEnabled\)/.test(sysNavBar), false);
+
+  const retainedScene = readRel('app/composition/RetainedReaderScene.ets');
+  assert.match(retainedScene, /\.hitTestBehavior\(this\.inputAllowed\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\(this\.inputAllowed\)/.test(retainedScene), false);
+
+  const readingTopBar = readRel('ui/chrome/ReaderReadingTopBar.ets');
+  assert.match(readingTopBar, /\.hitTestBehavior\(this\.inputEnabled\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\(this\.inputEnabled\)/.test(readingTopBar), false);
+
+  const controlTopBar = readRel('features/reading/ui/ReaderControlTopBar.ets');
+  assert.match(controlTopBar, /\.hitTestBehavior\([^;]*topBarInputEnabled\(\)/);
+  assert.match(controlTopBar, /\.enabled\(!\$\$\.owner\.isLocalBook\(\)\)/);
+  assert.equal(/\.enabled\([^)]*topBarInputEnabled/.test(controlTopBar), false);
+
+  const mangaChrome = readRel('features/manga/ui/MangaReaderChrome.ets');
+  assert.equal(/(\.enabled|actionEnabled:)\s*\(?\s*host\.state\.panelPhase/.test(mangaChrome), false);
+  assert.match(mangaChrome, /actionEnabled:\s*true/);
+
+  const fullDirectory = readRel('features/reading/ui/ReaderFullDirectory.ets');
+  assert.match(fullDirectory, /\.hitTestBehavior\(this\.exitRequested\s*\?\s*HitTestMode\.None\s*:\s*HitTestMode\.Default\)/);
+  assert.equal(/\.enabled\([^)]*exitRequested/.test(fullDirectory), false);
+
+  const sourceSwitchPanel = readRel('features/source/ui/SourceSwitchPanel.ets');
+  assert.match(sourceSwitchPanel, /\.hitTestBehavior\(this\.acceptsInput\(\)\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
+  assert.equal(/\.enabled\([^)]*acceptsInput/.test(sourceSwitchPanel), false);
+
+  const selectPanel = readRel('ui/controls/ReaderSelectPanel.ets');
+  assert.equal(/actionEnabled:\s*this\.inputCurrent/.test(selectPanel), false);
+  assert.match(selectPanel, /actionEnabled:\s*true/);
+
+  const transferPage = readRel('features/source/ui/SourceV9TransferPage.ets');
+  assert.equal(/\.enabled\(this\.inputCurrent\(\)\)/.test(transferPage), false);
+  assert.equal(/\.opacity\(this\.inputCurrent\(\)\s*\?/.test(transferPage), false);
+
+  const checkDialog = readRel('features/source/ui/SourceV9CheckDialog.ets');
+  assert.match(checkDialog, /closeEnabled:\s*true/);
+  assert.equal(/closeEnabled:\s*this\.isInputCurrent/.test(checkDialog), false);
+});

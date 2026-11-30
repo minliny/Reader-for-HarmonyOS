@@ -438,7 +438,6 @@ struct Index {
       this.pageOverlays();
     }
     .width('100%').height('100%')
-    .enabled(!this.arkWebCapturesInput)
     .hitTestBehavior(this.arkWebCapturesInput ? HitTestMode.None : HitTestMode.Default)
     .accessibilityLevel(this.arkWebCapturesInput ? 'no-hide-descendants' : 'auto');
   }

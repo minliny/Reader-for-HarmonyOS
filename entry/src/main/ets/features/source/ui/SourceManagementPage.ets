@@ -741,9 +741,8 @@ export struct SourceManagementPage {
       .id('reader-source-content')
       .width('100%')
       .height('100%')
-      .enabled(this.inputEnabled && !this.groupOpen && !this.moreMenuOpen)
-      .accessibilityLevel(this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) this.cancelToolsReturnFocus('touch');
       })
@@ -758,9 +757,8 @@ export struct SourceManagementPage {
       .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
       .backgroundColor(this.batchMode ? Color.Transparent : readerAppColor('TOK_PAPER', this.appThemeScheme))
       .border(this.batchMode ? undefined : { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-      .enabled(this.inputEnabled && !this.groupOpen && !this.moreMenuOpen)
-      .accessibilityLevel(this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion());
   }
 
@@ -793,7 +791,8 @@ export struct SourceManagementPage {
             selectionState: this.moreMenuOpen ? 'selected' : 'none',
             onFocused: (): void => this.onToolsEntryFocused(identity, 'header'),
             onTap: (): void => this.filters.toggleMoreMenu() });
-        }.id('reader-source-header-tools').enabled(!this.groupOpen)
+        }.id('reader-source-header-tools')
+          .hitTestBehavior(this.groupOpen ? HitTestMode.None : HitTestMode.Default)
           .accessibilityLevel(this.groupOpen ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_old: Area, area: Area): void => this.filters.recordMoreAnchor(identity, area));
       }

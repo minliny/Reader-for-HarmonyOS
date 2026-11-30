@@ -520,8 +520,15 @@ export struct SourceSwitchWindow {
   private rollbackRequired(): boolean {
     return this.state.kind === 'failure' && this.state.transactionId !== undefined && !this.requiresReconciliation();
   }
+  private closeBusinessEnabled(): boolean {
+    return !this.hasPendingRecovery() && (!this.busy() || this.allowCancelWhileSwitching);
+  }
+  private refreshBusinessEnabled(): boolean {
+    return !this.busy() && !this.rollbackRequired() && !this.requiresReconciliation();
+  }
+  private filterBusinessEnabled(): boolean { return !this.busy(); }
   private canClose(): boolean {
-    return this.foreground && !this.hasPendingRecovery() && (!this.busy() || this.allowCancelWhileSwitching);
+    return this.foreground && this.closeBusinessEnabled();
   }
   private requestClose(): void {
     if (this.mounted && this.canClose()) this.onClose();
@@ -644,7 +651,7 @@ export struct SourceSwitchWindow {
             (this.state.kind === 'failure' ? '切换书源失败' : '查找书源失败') : '未找到其他书源',
           message: this.isSweeping() ? '正在查找其他书源…' : this.errorText(),
           actionLabel: !this.isSweeping() && this.errorText().length > 0 ? '重试' : '',
-          actionEnabled: this.messageActionCurrent(generation),
+          actionEnabled: !this.busy(),
           onAction: (): void => this.retryEmptyContent(generation) });
       }, (generation: number): string => generation.toString());
     }.width('100%').constraintSize({ minHeight: this.emptyHeight() }).justifyContent(FlexAlign.Center)
@@ -977,7 +984,7 @@ export struct SourceSwitchWindow {
           SOURCE_SWITCH_VISUAL.discoveryActionRadius, SOURCE_SWITCH_VISUAL.discoveryActionRadius,
           this.foreground && !this.busy() && !this.hasPendingRecovery()))
         .accessibilityText(this.isSweeping() ? '停止查找书源' : '重新查找书源')
-        .enabled(this.foreground && !this.busy() && !this.hasPendingRecovery())
+        .enabled(this.refreshBusinessEnabled())
         .onClick((): void => this.requestRefresh());
     }.width(this.discoveryActionWidth()).height(this.discoveryActionVisibleHeight());
   }
@@ -1011,7 +1018,7 @@ export struct SourceSwitchWindow {
     }.padding(2).constraintSize({ minHeight: 28 }).flexShrink(0).borderRadius(14)
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
       .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-      .opacity(this.filterInputCurrent() ? 1 : .45)
+      .opacity(this.filterBusinessEnabled() ? 1 : .45)
       .accessibilityGroup(false);
   }
 
@@ -1033,7 +1040,7 @@ export struct SourceSwitchWindow {
         .accessibilityLevel('no');
     }.padding(0).constraintSize({ minWidth: 38, minHeight: 24 }).flexShrink(0).backgroundColor(Color.Transparent)
       .responseRegion(readerUnionTouchRegion('100%', 28))
-      .enabled(this.filterInputCurrent())
+      .enabled(this.filterBusinessEnabled())
       .accessibilityText(`排序：${latestFirst ? '最新章优先' : '延迟优先'}`).accessibilitySelected(this.latestFirst === latestFirst)
       .onTouch((event: TouchEvent): void => this.observeFilterPress(event, this.sortPressKey(latestFirst), this.filterInputCurrent()))
       .onClick((): void => this.chooseOrder(latestFirst));

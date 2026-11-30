@@ -122,7 +122,9 @@ export struct BookshelfScene {
         onBookRemoveRequested: (book: ShelfBook, presentedNavigation?: number): void => {
           if (this.isInteractive(presentedNavigation ?? navigation)) this.mutations.requestSingleRemoval(book);
         },
-      }).enabled(this.feedbackEnabled);
+      })
+        .hitTestBehavior(this.feedbackEnabled ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.feedbackEnabled ? 'auto' : 'no-hide-descendants');
     } else if (this.read.snapshot.coreEmpty) {
       BookshelfEmptyPage({
         headerBottom: this.read.headerBottom,

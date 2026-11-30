@@ -49,7 +49,7 @@ export struct ReaderControlTimerWheel {
           }.width(this.targetWidth()).height(this.targetHeight()).padding(0).backgroundColor(Color.Transparent).borderRadius(0)
             .position({ x: 0, y: (delta + this.neighbours) * this.targetHeight() })
             .accessibilityText(this.valid(delta) ? `${this.unit}，${this.value + delta}` : '')
-            .enabled(this.interactionEnabled && delta !== 0 && this.valid(delta))
+            .enabled(delta !== 0 && this.valid(delta))
             .onClick((): void => this.step(delta));
         }, (delta: number): string => `timer-wheel-${delta}`);
         Row().width(this.targetWidth()).height(this.targetHeight())

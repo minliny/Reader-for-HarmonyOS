@@ -374,7 +374,7 @@ export struct ReaderShell {
       // Preserve layout and the reader owner while a sibling owns input.
       .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-body'))
       .focusable(this.readingContentInputEnabled())
-      .enabled(this.readingContentInputEnabled())
+      .enabled(this.visible)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'main-input', id: 'reader-body' } as LayoutInvariantTag : undefined)
       .accessibilityLevel(this.readingContentInputEnabled() ? 'auto' : 'no-hide-descendants')

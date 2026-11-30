@@ -446,7 +446,7 @@ export struct LocalImportDialog {
       });
     }.width('100%').constraintSize({ maxHeight: this.documentHeightLimit() })
       .align(Alignment.Top).scrollBar(BarState.Auto)
-      .opacity(this.resultOpacity).enabled(this.resultAcceptsInput())
+      .opacity(this.resultOpacity).enabled(this.resultOpacity > 0)
       .accessibilityLevel(this.resultAcceptsInput() ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.resultAcceptsInput() ? HitTestMode.Default : HitTestMode.None);
   }
@@ -458,7 +458,7 @@ export struct LocalImportDialog {
   @Builder
   private resultFooter() {
     Column() {
-      ReaderRecoveryAction({ label: '完成', actionEnabled: this.resultAcceptsInput(),
+      ReaderRecoveryAction({ label: '完成', actionEnabled: true,
         onReconcile: (): void => { if (this.resultAcceptsInput()) this.onClose(); } }).width('100%');
     }.width('100%').padding(17);
   }

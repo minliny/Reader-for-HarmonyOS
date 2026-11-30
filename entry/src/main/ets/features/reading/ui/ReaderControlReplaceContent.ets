@@ -377,9 +377,12 @@ export struct ReaderControlReplaceContent {
   private quickInput(): boolean {
     return readerControlReplaceEndpoint(this.motionProgress, this.currentInputEnabled()) === 'quick';
   }
+  private readyBusinessState(): boolean {
+    return this.state.status === 'ready' && !this.state.mutationPending && !this.localPending &&
+      !this.state.writeBlocked && !this.state.writeUncertain && !this.state.canonicalReloadRequired;
+  }
   private readyInput(): boolean {
-    return (this.fullInput() || this.quickInput()) && this.state.status === 'ready' &&
-      !this.state.mutationPending && !this.localPending && !this.state.writeBlocked && !this.state.writeUncertain && !this.state.canonicalReloadRequired;
+    return (this.fullInput() || this.quickInput()) && this.readyBusinessState();
   }
   private temporaryInputCurrent(opening: number): boolean {
     return this.mounted && this.layer !== '' && opening === this.presentationRevision &&
@@ -588,7 +591,6 @@ export struct ReaderControlReplaceContent {
         .width(this.availableWidth)
         .height(Math.max(this.quickFlowContentHeight(), this.availableHeight + readerControlMorphScrollExtent(this.quickScrollMotion)))
         .translate({ y: this.quickScrollTranslation() })
-        .enabled(this.displayLayer() === '')
         .hitTestBehavior(this.displayLayer() === '' ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.displayLayer() === '' ? 'auto' : 'no-hide-descendants');
       }.width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
@@ -631,7 +633,7 @@ export struct ReaderControlReplaceContent {
       .border({ width: TOK_BORDER_W, color: add ? Color.Transparent : readerAppColor('TOK_LINE', this.appThemeScheme) })
       .borderRadius(8)
       .id(`${this.state.sessionKey}:replace-editor:${focusRole}`)
-      .attributeModifier(new ReaderActionAccessibility(label, this.layer === '' && this.fullInput() && this.readyInput(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(label, this.readyBusinessState(), false, true,
         new ReaderPressFeedback(add ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) :
           (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
             readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme)),
@@ -671,7 +673,7 @@ export struct ReaderControlReplaceContent {
           trackWidth: this.frame().toggleWidth,
           trackHeight: this.frame().toggleHeight,
           passiveDisplay: true,
-          actionEnabled: this.layer === '' && this.readyInput() && index() >= 0 && (this.fullInput() || index() < 3),
+          actionEnabled: this.readyBusinessState() && index() >= 0,
           inputIdentity: `replace-rule:${index()}:${rule().name}`,
           thumbColor: readerAppColor('app.toggle.thumb', this.appThemeScheme),
           uncheckedColor: readerAppColor('app.replace.inactiveRule', this.appThemeScheme),
@@ -680,7 +682,7 @@ export struct ReaderControlReplaceContent {
       }.width(this.frame().toggleWidth).height(this.frame().rowInnerHeight).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6))
         .position({ x: this.frame().rowPadding, y: 0 })
-        .enabled(this.layer === '' && this.readyInput() && index() >= 0 && (this.fullInput() || index() < 3))
+        .enabled(this.readyBusinessState() && index() >= 0)
         .accessibilityText(`${rule().name}，${rule().isEnabled ? '已开启' : '已关闭'}`)
         .onClick((): void => {
           if (this.layer === '' && this.readyInput() && index() >= 0 && (this.fullInput() || index() < 3)) {
@@ -729,7 +731,7 @@ export struct ReaderControlReplaceContent {
     Button({ type: ButtonType.Normal, stateEffect: false }) { Image(icon()).width(20).height(20).accessibilityLevel('no'); }
       .width(44).height(44).padding(0)
       .id(`${this.state.sessionKey}:replace-editor:${focusRole()}`)
-      .attributeModifier(new ReaderActionAccessibility(label(), this.layer === '' && this.fullInput() && this.readyInput() && enabled(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(label(), this.readyBusinessState() && enabled(), false, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6, 6,
           this.layer === '' && this.fullInput() && this.readyInput() && enabled()), 'nativeButton'))
       .onClick((): void => { if (this.layer === '' && this.fullInput() && this.readyInput() && enabled()) action(); });
@@ -737,9 +739,11 @@ export struct ReaderControlReplaceContent {
   @Builder
   private quickFooter() {
     Row({ space: 6 }) {
-      this.textAction((): string => '预览效果', (): void => { this.preview(); }, (): boolean => this.quickInput() && this.readyInput());
+      this.textAction((): string => '预览效果', (): void => { this.preview(); }, (): boolean => this.quickInput() && this.readyInput(),
+        '', (): boolean => this.readyBusinessState());
       this.textAction((): string => '完整管理', (): void => this.onExpand(),
-        (): boolean => this.quickInput() && !this.state.mutationPending, 'reader-control-replace-expand');
+        (): boolean => this.quickInput() && !this.state.mutationPending, 'reader-control-replace-expand',
+        (): boolean => !this.state.mutationPending);
     }.width(this.frame().quickFooter.width).height(this.frame().quickFooter.height)
       .position({ x: this.frame().quickFooter.x, y: this.frame().quickFooter.y })
       .opacity(this.frame().quickFooter.opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
@@ -750,7 +754,8 @@ export struct ReaderControlReplaceContent {
   private originalRecoveryAction(opening?: number) {
     ForEach([this.state.writeOperationId || ''], (operationId: string) => {
       this.textAction((): string => this.state.recoveryLabel || '核对原规则操作', (): void => this.reload(operationId || undefined),
-        (): boolean => (opening === undefined || this.temporaryInputCurrent(opening)) && !this.state.mutationPending && !this.localPending);
+        (): boolean => (opening === undefined || this.temporaryInputCurrent(opening)) && !this.state.mutationPending && !this.localPending,
+        '', (): boolean => !this.state.mutationPending && !this.localPending);
     }, (operationId: string): string => operationId);
   }
   @Builder
@@ -765,7 +770,8 @@ export struct ReaderControlReplaceContent {
       .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
   }
   @Builder
-  private textAction(label: () => string, action: () => void, enabled: () => boolean = (): boolean => true, id: string = '') {
+  private textAction(label: () => string, action: () => void, enabled: () => boolean = (): boolean => true, id: string = '',
+    visualEnabled: () => boolean = (): boolean => true) {
     // Builder primitive arguments retain their initial value in partial update.
     // Read the supplied state predicate here and again at click dispatch.
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -773,7 +779,7 @@ export struct ReaderControlReplaceContent {
     }.layoutWeight(1).height(this.frame().actionHeight).padding({ left: 6, right: 6 })
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme),
         this.appThemeScheme, 8, 8, enabled() && (this.fullInput() || this.quickInput())))
-      .enabled(enabled() && (this.fullInput() || this.quickInput()))
+      .enabled(visualEnabled())
       .id(id)
       .onClick((): void => { if (enabled() && (this.fullInput() || this.quickInput())) action(); });
   }
@@ -816,7 +822,7 @@ export struct ReaderControlReplaceContent {
       }.width(this.frame().editorBackWidth).height(this.frame().editorBackHeight).padding(0)
         .id(`${this.state.sessionKey}:replace-editor:back`)
         .attributeModifier(new ReaderActionAccessibility('返回',
-          this.temporaryInputCurrent(opening) && !this.localPending && !this.state.mutationPending, false, true,
+          !this.localPending && !this.state.mutationPending, false, true,
           new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6, 6,
             this.temporaryInputCurrent(opening) && !this.localPending && !this.state.mutationPending), 'nativeButton'))
         .onClick((): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); });
@@ -826,7 +832,8 @@ export struct ReaderControlReplaceContent {
   @Builder
   private temporaryAccessory(opening: number) {
     if (this.layer !== 'editor') this.textAction((): string => '取消', (): void => this.cancelTemporaryLayer(),
-      (): boolean => this.temporaryInputCurrent(opening) && !this.localPending && !this.state.mutationPending);
+      (): boolean => this.temporaryInputCurrent(opening) && !this.localPending && !this.state.mutationPending,
+      '', (): boolean => !this.localPending && !this.state.mutationPending);
   }
 
   @Builder
@@ -861,12 +868,14 @@ export struct ReaderControlReplaceContent {
             this.textAction((): string => '确认删除', (): void => {
               const rule = this.deleteCandidate;
               if (rule !== undefined && this.readyInput()) this.perform(async (): Promise<void> => this.onDelete(rule), true);
-            }, (): boolean => this.temporaryInputCurrent(opening) && this.readyInput());
+            }, (): boolean => this.temporaryInputCurrent(opening) && this.readyInput(),
+              '', (): boolean => this.readyBusinessState());
           } else if (this.displayLayer() === 'import-confirm') {
             Text('导入将合并替换规则，相同规则将被覆盖。')
               .fontFamily(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_LABEL.fontFamily as string).fontSize(TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_LABEL.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
             this.textAction((): string => '选择文件并导入', (): void => { this.confirmImport(); },
-              (): boolean => this.temporaryInputCurrent(opening) && this.readyInput());
+              (): boolean => this.temporaryInputCurrent(opening) && this.readyInput(),
+              '', (): boolean => this.readyBusinessState());
           } else {
             this.previewContent(opening);
           }
@@ -884,8 +893,8 @@ export struct ReaderControlReplaceContent {
 
   @Builder
   private editorActions(opening: number) {
-    ReaderBoundedSurfaceActions({ specId: 'replace-editor', primaryEnabled: this.temporaryInputCurrent(opening) && this.readyInput(),
-      cancelEnabled: this.temporaryInputCurrent(opening) && !this.localPending && !this.state.mutationPending,
+    ReaderBoundedSurfaceActions({ specId: 'replace-editor', primaryEnabled: this.readyBusinessState(),
+      cancelEnabled: !this.localPending && !this.state.mutationPending,
       onAction: (id: string): void => {
         if (!this.temporaryInputCurrent(opening) || this.layer !== 'editor') return;
         if (id === 'cancel') this.cancelTemporaryLayer(); else this.saveEditor();
@@ -927,13 +936,13 @@ export struct ReaderControlReplaceContent {
       ReaderToggle({
         value: value(),
         passiveDisplay: true,
-        actionEnabled: this.temporaryInputCurrent(opening) && this.readyInput(),
+        actionEnabled: this.readyBusinessState(),
         inputIdentity: `replace-flag:${opening}:${label}`,
       });
     }.width('100%').height(this.frame().editorFlagHeight);
     }.width('100%').height(this.frame().editorFlagHeight).padding(0)
       .attributeModifier(new ReaderActionAccessibility(`${label}，${value() ? '开启' : '关闭'}`,
-        this.temporaryInputCurrent(opening) && this.readyInput(), false, true,
+        this.readyBusinessState(), false, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6, 6,
           this.temporaryInputCurrent(opening) && this.readyInput()), 'nativeButton'))
       .onClick((): void => this.changeEditorFlag(value, change, opening));
@@ -950,7 +959,8 @@ export struct ReaderControlReplaceContent {
       Text(this.previewResult.after).fontFamily(TYPE_READER_REPLACE_RETAINED_PREVIEW_CONTENT_VALUE.fontFamily as string).fontSize(TYPE_READER_REPLACE_RETAINED_PREVIEW_CONTENT_VALUE.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
     } else if (!this.localPending) {
       this.textAction((): string => '重试预览', (): void => { void this.loadPreview(revision); },
-        (): boolean => this.temporaryInputCurrent(revision) && this.readyInput());
+        (): boolean => this.temporaryInputCurrent(revision) && this.readyInput(),
+        '', (): boolean => this.readyBusinessState());
     }
   }
 }

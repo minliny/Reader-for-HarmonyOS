@@ -476,7 +476,8 @@ export struct LocalRecoveryPanel {
             }
           }
         }
-      }.width('100%').enabled(this.dialogTicket === 0)
+      }.width('100%')
+        .hitTestBehavior(this.dialogTicket === 0 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.dialogTicket === 0 ? 'auto' : 'no-hide-descendants');
       Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         .bindContentCover(this.coverVisible, this.dialogCover, this.coverOptions(this.dialogTicket, this.revision));

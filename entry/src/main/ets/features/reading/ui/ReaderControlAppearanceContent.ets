@@ -803,7 +803,7 @@ export struct ReaderControlAppearanceContent {
       }
       .width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
       .enableScrollInteraction(this.scrollInput() && this.draggedFontId === '' && this.openSelect === '')
-      .enabled(this.openSelect === '')
+      .hitTestBehavior(this.openSelect === '' ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.openSelect === '' ? 'auto' : 'no-hide-descendants')
       .edgeEffect(EdgeEffect.None)
       .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
@@ -888,7 +888,7 @@ export struct ReaderControlAppearanceContent {
         .borderRadius(16)
         .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
-        .enabled(this.currentInputEnabled())
+        .enabled(true)
         .accessibilityText('更多外观与排版设置')
         .onClick((): void => { if (this.currentInputEnabled()) this.onOpenMore(); });
       }.width('100%').alignItems(VerticalAlign.Center);
@@ -919,7 +919,7 @@ export struct ReaderControlAppearanceContent {
             width: TOK_BORDER_W,
             color: readerAppColor(this.activeFont(font) ? 'TOK_READ_PRIMARY' : 'TOK_READ_STRIP_LINE', this.appThemeScheme),
           })
-          .enabled(this.currentInputEnabled())
+          .enabled(true)
           .accessibilityText(readerAppearanceFontSlotLabel(this.displaySnapshot(), font))
           .accessibilitySelected(this.activeFont(font))
           .onVisibleAreaChange([0, 0.25], (visible: boolean, ratio: number): void => {
@@ -954,7 +954,7 @@ export struct ReaderControlAppearanceContent {
       } else {
         this.compactIslandCard(true);
       }
-    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).enabled(this.currentInputEnabled());
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -1062,7 +1062,6 @@ export struct ReaderControlAppearanceContent {
     }.id(`reader-control-theme-${theme}`).layoutWeight(1).constraintSize({ minHeight: 48 }).padding(0).opacity(1)
       .attributeModifier(new ReaderIslandControlFrame(this.appThemeScheme, this.currentInputEnabled(),
         this.displaySnapshot().activeTheme === theme ? 'marked' : 'normal', 8, this.currentInputEnabled(), false, this.isFrostedInner()))
-      .enabled(this.currentInputEnabled())
       .accessibilityText(`切换到${this.themeLabel(theme)}主题`).accessibilitySelected(this.displaySnapshot().activeTheme === theme)
       .onClick((): void => { if (this.currentInputEnabled()) this.onThemeChange(theme); });
   }
@@ -1071,7 +1070,7 @@ export struct ReaderControlAppearanceContent {
   private islandDefaultTheme(day: boolean) {
     ReaderButton({ scheme: this.appThemeScheme, label: this.defaultThemeActionLabel(day),
       layout: 'full', visualSize: 'small', variant: 'reader-island',
-      actionEnabled: this.currentInputEnabled(), onAction: (): void => this.requestDefaultTheme(day),
+      actionEnabled: true, onAction: (): void => this.requestDefaultTheme(day),
     }).layoutWeight(1);
   }
 
@@ -1095,7 +1094,7 @@ export struct ReaderControlAppearanceContent {
         accessibleLabel: font === 'import' ? '导入自定义字体' : readerAppearanceFontSlotLabel(this.displaySnapshot(), font),
         previewFamily: this.visiblePreviewFamily(font), tone: this.activeFont(font) ? 'selected' : 'normal',
         nativeId: 'reader-control-font-' + font, chosen: this.activeFont(font),
-        actionReady: this.fontInput(font), visualAvailable: this.fontInput(font),
+        actionReady: this.fontInput(font), visualAvailable: true,
         onAction: (): void => {
           if (!this.fontInput(font) || this.draggedFontId !== '' || this.suppressFontClick) return;
           if (font === 'import') this.onCustomFontImport();
@@ -1153,7 +1152,7 @@ export struct ReaderControlAppearanceContent {
           ReaderButton({ scheme: this.appThemeScheme, label: value,
             visualSize: 'small', variant: this.selectValue(kind) === value ? 'reader-island-selected' : 'reader-island',
             primary: this.selectValue(kind) === value, selectionSemantic: true,
-            actionEnabled: this.currentInputEnabled(),
+            actionEnabled: true,
             onAction: (): void => { if (this.currentInputEnabled()) this.applySelect(kind, value); },
           }).margin({ right: 4 });
         }, (value: string): string => value);
@@ -1166,7 +1165,7 @@ export struct ReaderControlAppearanceContent {
     ReaderButton({
       scheme: this.appThemeScheme, label: readerControlSettingsOptionLabel('pageTurn', style),
       layout: 'full', visualSize: 'small', variant: this.pageTurnStyle === style ? 'reader-island-selected' : 'reader-island',
-      actionEnabled: this.currentInputEnabled() && isReaderPageTurnStyleAvailable(style) &&
+      actionEnabled: isReaderPageTurnStyleAvailable(style) &&
         (style !== 'simulation' || this.pageTurnSimulationAvailable),
       primary: this.pageTurnStyle === style, selectionSemantic: true,
       onAction: (): void => {
@@ -1245,7 +1244,6 @@ export struct ReaderControlAppearanceContent {
         y: this.fullInput() ? -10 : 0,
         width: this.fullInput() ? this.frame().themeShells[index].width : this.minimumProfile()?.quickThemeHitWidth ?? 62.5,
         height: this.fullInput() ? this.frame().themeShells[index].height : this.frame().themeSwatches[index].height })
-      .enabled(this.sharedInput()).hitTestBehavior(this.sharedInput() ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.sharedInput() ? 'auto' : 'no-hide-descendants')
       .accessibilityText(`切换到${this.themeLabel(theme)}主题`)
       .onClick((): void => { if (this.sharedInput()) this.onThemeChange(theme); });
@@ -1263,9 +1261,9 @@ export struct ReaderControlAppearanceContent {
       .borderRadius(6)
       .position(this.actorPosition(day ? this.frame().themeDayAction : this.frame().themeNightAction))
       .opacity(this.motionProgress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-      .enabled(this.fullInput())
+      .enabled(this.motionProgress > 0)
       .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants')
-      .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
+      .hitTestBehavior(this.motionProgress > 0 ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         this.requestDefaultTheme(day);
       });
@@ -1413,12 +1411,13 @@ export struct ReaderControlAppearanceContent {
     }.id('reader-control-font-' + font).width(this.fontActor(font).width).height(this.fontActor(font).height)
       .clipShape(this.sharedClip('font', 0, font))
       .position(this.fontCellPosition(font)).opacity(this.fontActor(font).opacity)
-      .zIndex(this.draggedFontId === font ? 3 : 1).enabled(this.fontInput(font))
+      .zIndex(this.draggedFontId === font ? 3 : 1)
+      .enabled(font !== 'import' || this.fixedIsland || this.motionProgress > 0)
       .accessibilityLevel(this.fontInput(font) ? 'auto' : 'no-hide-descendants')
-      .hitTestBehavior(this.fontInput(font) ? HitTestMode.Default : HitTestMode.None)
+      .hitTestBehavior((font !== 'import' || this.fixedIsland || this.motionProgress > 0) ? HitTestMode.Default : HitTestMode.None)
       .attributeModifier(new ReaderActionAccessibility(font === 'import' ? '导入自定义字体' :
         `切换到${readerAppearanceFontSlotLabel(this.displaySnapshot(), font)}${this.fontPreviewReady(font) ? '' : '，预览准备中'}`,
-        this.fontInput(font), this.activeFont(font)))
+        font !== 'import' || this.fixedIsland || this.motionProgress > 0, this.activeFont(font)))
       .onVisibleAreaChange([0, 0.25], (visible: boolean, ratio: number): void => {
         if (visible && ratio >= 0.25) this.requestVisibleFontPreview(font);
       })
@@ -1489,7 +1488,7 @@ export struct ReaderControlAppearanceContent {
         focusId: this.selectTriggerFocusId(kind),
         nativeAnchorId: 'reader-control-appearance-select-' + kind,
         reduceMotion: this.reduceMotion, onToggle: (): void => this.toggleSelect(kind, y()),
-      }).enabled(this.fullInput())
+      })
         .accessibilityText(`${this.selectLabel(kind)}，当前${this.selectValue(kind)}`);
   }
 
@@ -1612,7 +1611,7 @@ export struct ReaderControlAppearanceContent {
       .width(this.minimumProfile()?.stepButtonWidth ?? 44).height(this.stepperRowHeight() - this.stepperOffset())
       .padding(0).backgroundColor(Color.Transparent).borderRadius(0).position({ x: x(), y: this.stepperOffset() })
       .opacity(readerAppearanceCanStep(this.displaySnapshot(), metric, direction) ? 1 : 0.38)
-      .enabled(this.fullInput() && readerAppearanceCanStep(this.displaySnapshot(), metric, direction))
+      .enabled(readerAppearanceCanStep(this.displaySnapshot(), metric, direction))
       .accessibilityText(`${this.metricLabel(metric)}${direction < 0 ? '减小' : '增大'}`)
       .onClick((): void => {
         if (this.fullInput() && readerAppearanceCanStep(this.displaySnapshot(), metric, direction))

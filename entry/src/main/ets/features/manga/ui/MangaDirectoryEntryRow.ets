@@ -157,7 +157,6 @@ export struct MangaDirectoryEntryRow {
         .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0,
           this.interactionEnabled, this.pressedKey === `dl:${entry.index}`, false))
         .accessibilityText(`管理${this.title(entry)}下载`)
-        .enabled(this.interactionEnabled)
         .onTouch((event: TouchEvent): void => {
           this.delayedPress.observe(event, `dl:${entry.index}`, this.interactionEnabled && this.downloadable(entry));
         })
@@ -210,10 +209,9 @@ export struct MangaDirectoryEntryRow {
       .backgroundColor(readerPressSurface(this.color(this.current(entry) ? 'active' : 'soft'), this.scheme,
         this.pressEntryIndex === entry.index, this.reduceMotion))
       .scale(readerPressScale(this.pressEntryIndex === entry.index, this.reduceMotion))
-      .opacity(readerPressOpacity(this.pressEntryIndex === entry.index, this.reduceMotion,
-        this.interactionEnabled ? 1 : MANGA_DIRECTORY_VISUAL.disabledOpacity))
+      .opacity(readerPressOpacity(this.pressEntryIndex === entry.index, this.reduceMotion, 1))
       .attributeModifier(new MangaDirectoryPressFeedback(this.interactionEnabled, true, this.scheme, 'custom', true))
-      .enabled(this.interactionEnabled).accessibilityText(this.accessibility(entry))
+      .accessibilityText(this.accessibility(entry))
       .onTouch((event: TouchEvent): void => this.observePress(event, entry))
       .onClick((): void => this.activateEntry(entry));
   }
@@ -230,7 +228,7 @@ export struct MangaDirectoryEntryRow {
         .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .margin({ left: this.facts(entry)?.group === true ? 0 : 8, right: this.facts(entry)?.group === true ? 0 : 8 })
         .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
-        .enabled(this.interactionEnabled && this.query.trim().length === 0)
+        .enabled(this.query.trim().length === 0)
         .attributeModifier(new MangaDirectoryPressFeedback(this.interactionEnabled && this.query.trim().length === 0,
           this.facts(entry)?.group !== true, this.scheme, 'nativeButton'))
         .accessibilityText(`${this.title(entry)}，${this.expanded(entry) ? '收起' : '展开'}子目录`)
@@ -325,7 +323,7 @@ export struct MangaDirectoryEntryRow {
       .attributeModifier(new MangaDirectoryPressFeedback(this.interactionEnabled &&
         (this.facts(entry)?.group === true ? this.branchControlsEnabled && this.query.trim().length === 0 : this.liveEntry(entry) !== undefined && this.liveEntry(entry)?.navigable !== false),
         this.facts(entry)?.group !== true || this.interactionEnabled && this.branchControlsEnabled && this.query.trim().length === 0, this.scheme, 'custom', true))
-      .enabled(this.interactionEnabled && (this.facts(entry)?.group === true ? this.branchControlsEnabled && this.query.trim().length === 0 : this.liveEntry(entry) !== undefined && this.liveEntry(entry)?.navigable !== false))
+      .enabled(this.facts(entry)?.group === true ? this.branchControlsEnabled && this.query.trim().length === 0 : this.liveEntry(entry) !== undefined && this.liveEntry(entry)?.navigable !== false)
       .accessibilityText(this.accessibility(entry)).onTouch((event: TouchEvent): void => this.observePress(event, entry))
       .onClick((): void => this.activateEntry(entry));
   }

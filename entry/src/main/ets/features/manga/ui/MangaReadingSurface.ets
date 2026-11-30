@@ -950,7 +950,7 @@ export struct MangaReadingSurface {
               .onKeyEvent((event: KeyEvent): boolean => this.viewport.onReaderKeyEvent(event))
               .attributeModifier(new ReaderSmartGestureShortcut(this.smartGestureSettings.enabled))
               .onAppear((): void => this.syncSmartGestureMonitor())
-              .enabled(this.chrome.phonePanelBackgroundEnabled())
+              .hitTestBehavior(this.chrome.phonePanelBackgroundEnabled() ? HitTestMode.Default : HitTestMode.None)
               .accessibilityLevel(this.chrome.phonePanelBackgroundEnabled() ? 'auto' : 'no-hide-descendants');
             // The chapter-end actions remain operable while the covered phone
             // viewport releases touch, gesture and accessibility input.

@@ -347,7 +347,7 @@ export struct ReaderControlSettingsContent {
         (): void => this.handleSegment(group, option));
     }
     return this.optionModifiers[slot].update(this.choice(group, row, index), this.presentation(),
-      this.isSegmentActive(group, option), this.currentInputEnabled() && this.isSegmentAvailable(group, option),
+      this.isSegmentActive(group, option), this.isSegmentAvailable(group, option),
       this.segmentAccessibilityText(group, option), this.appThemeScheme, this.segmentResponse(group, row, index));
   }
   private group(group: ReaderControlSettingsAddedGroup): ReaderControlActorFrame {
@@ -381,7 +381,7 @@ export struct ReaderControlSettingsContent {
     .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
       this.nativeScrollDelta(y, source))
     .onDidScroll((): void => this.onFullDidScroll())
-    .enabled(this.currentInputEnabled())
+    .hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
     .clip(true);
 
     }
@@ -461,7 +461,7 @@ export struct ReaderControlSettingsContent {
             ),
           })
           .opacity(this.isSegmentAvailable('pageTurn', option) ? 1 : 0.42)
-          .enabled(this.currentInputEnabled() && this.isSegmentAvailable('pageTurn', option))
+          .enabled(this.isSegmentAvailable('pageTurn', option))
           .accessibilitySelected(this.isSegmentActive('pageTurn', option))
           .accessibilityText(this.segmentAccessibilityText('pageTurn', option))
           .onClick((): void => this.handleSegment('pageTurn', option));
@@ -511,7 +511,7 @@ export struct ReaderControlSettingsContent {
         .borderRadius(15)
         .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
-        .enabled(this.currentInputEnabled())
+        .enabled(true)
         .accessibilityText('更多阅读设置')
         .onClick((): void => { if (this.currentInputEnabled()) this.onOpenMore(); });
       }
@@ -539,7 +539,7 @@ export struct ReaderControlSettingsContent {
           this.compactIslandRows();
         }.width('100%').height('100%').justifyContent(FlexAlign.Start);
       }
-    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).enabled(this.currentInputEnabled());
+    }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true).hitTestBehavior(this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -614,7 +614,7 @@ export struct ReaderControlSettingsContent {
             visualSize: 'small',
             variant: this.isSegmentActive(group, option) ? 'reader-island-selected' : 'reader-island',
             focusId: `reader-control-settings-${group}-${option}`,
-            actionEnabled: this.currentInputEnabled() && this.isSegmentAvailable(group, option),
+            actionEnabled: this.isSegmentAvailable(group, option),
             actionAccessibilityLabel: this.segmentAccessibilityText(group, option),
             primary: this.isSegmentActive(group, option), selectionSemantic: true,
             onAction: (): void => this.handleSegment(group, option),
@@ -630,6 +630,7 @@ export struct ReaderControlSettingsContent {
       accessibleLabel: key === 'justifyText' ? label : this.toggleAccessibilityText(label, key),
       value: key === 'justifyText' ? this.justifyText : this.toggleValue(key),
       actionReady: this.currentInputEnabled() && (key === 'justifyText' || isReaderSettingsToggleAvailable(key)),
+      visualAvailable: key === 'justifyText' || isReaderSettingsToggleAvailable(key),
       onChange: (): void => {
         if (key === 'justifyText') this.handleJustify();
         else this.handleToggle(key);
@@ -649,7 +650,7 @@ export struct ReaderControlSettingsContent {
       ForEach([this.minimumIdentity], (identity: string): void => {
         ReaderSegmentedControl({ specId: 'app-theme-segment', options: ['双栏对开', '单栏居中'],
           optionIds: ['spread', 'single'], selectedIndex: this.widePageLayout === 'spread' ? 0 : 1,
-          inputIdentity: `${identity}|wide-page-layout`, actionEnabled: this.currentInputEnabled(),
+          inputIdentity: `${identity}|wide-page-layout`, actionEnabled: true,
           accessibilityLabel: '宽屏正文布局', onSelect: (index: number): void => this.selectWidePageLayout(identity, index),
         });
       }, (identity: string): string => identity);
@@ -755,8 +756,8 @@ export struct ReaderControlSettingsContent {
     // visibility mount/unmount at p=0; both can expose a black intermediate
     // frame on device while the parent dock is resizing.
     .opacity(this.group(group).opacity * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-    .enabled(this.currentInputEnabled() && this.p() > 0)
-    .hitTestBehavior(this.p() > 0 ? HitTestMode.Default : HitTestMode.None);
+    .enabled(this.p() > 0)
+    .hitTestBehavior(this.p() > 0 && this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -778,7 +779,7 @@ export struct ReaderControlSettingsContent {
     .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
     .position({ x: this.child('row', index).x, y: this.child('row', index).y })
     .opacity(this.child('row', index).opacity * (isReaderSettingsToggleAvailable(key) ? 1 : .55))
-    .enabled(this.currentInputEnabled() && (this.fixedIsland || this.p() > 0) && isReaderSettingsToggleAvailable(key))
+    .enabled((this.fixedIsland || this.p() > 0) && isReaderSettingsToggleAvailable(key))
     .accessibilityText(this.toggleAccessibilityText(label, key))
     .onClick((): void => this.handleToggle(key));
   }

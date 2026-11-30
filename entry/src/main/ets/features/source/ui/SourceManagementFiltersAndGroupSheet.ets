@@ -722,8 +722,8 @@ export function SourceManagementGroupFooter($$: SourceManagementFiltersOwnerSlot
     .attributeModifier(new ReaderPressFeedback(Color.Transparent,
       $$.owner.host.presentation.appThemeScheme(), 0, 0, !$$.owner.paint().groupClosing))
     .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
-    .enabled(!$$.owner.paint().groupClosing).onClick((): void => {
-      if (!$$.owner.groupSearchIsCurrent(identity)) return;
+    .onClick((): void => {
+      if (!$$.owner.groupSearchIsCurrent(identity) || $$.owner.paint().groupClosing) return;
       $$.owner.host.opening.hideManagementKeyboard($$.owner.host.opening.temporaryBackIdentity());
       $$.owner.retireGroupSelection();
       $$.owner.host.focus.prepareV9ListReturn('groups');
@@ -743,7 +743,7 @@ export function SourceManagementGroupSearch($$: SourceManagementFiltersOwnerSlot
     placeholder: '搜索分组',
     editingCurrent: (): boolean => $$.owner.groupSearchIsCurrent(identity),
     onTextChange: (value: string): void => $$.owner.changeGroupSearch(identity, value),
-  }).id('reader-source-group-search').enabled(!$$.owner.paint().groupClosing);
+  }).id('reader-source-group-search');
 }
 
 @Builder

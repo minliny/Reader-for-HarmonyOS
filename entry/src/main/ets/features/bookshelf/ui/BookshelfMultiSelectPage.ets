@@ -357,7 +357,7 @@ export struct BookshelfMultiSelectPage {
     .constraintSize({ minWidth: 84, minHeight: READER_ACTION_MIN_TARGET }).flexShrink(0)
     .padding(0).attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.appThemeScheme), this.appThemeScheme, 999, 999,
       this.selectionInputEnabled() && available()))
-    .enabled(this.selectionInputEnabled() && available())
+    .enabled(this.ready && !this.busy && available())
     .opacity(available() ? 1 : 0.45)
     .accessibilityText(label())
     .onClick((): void => { if (this.selectionInputEnabled() && available()) action(); });
@@ -555,6 +555,10 @@ export struct BookshelfMultiSelectPage {
     return this.selectionInputEnabled() && this.selectedVisibleCount() > 0;
   }
 
+  private canRemoveSelectionVisual(): boolean {
+    return this.ready && !this.busy && this.selectedVisibleCount() > 0;
+  }
+
   private selectedVisibleCount(): number {
     return this.visibleBooks().filter((book: ShelfBook): boolean => this.isSelected(book)).length;
   }
@@ -603,7 +607,7 @@ export struct BookshelfMultiSelectPage {
   private selectionRowAction(book: ShelfBook, surface: ResourceColor = Color.Transparent): ReaderActionAccessibility {
     const selected = this.isSelected(book);
     const enabled = this.selectionInputEnabled();
-    return new ReaderActionAccessibility(`${this.currentBook(book).title}，${selected ? '已选择' : '未选择'}`, enabled, selected,
+    return new ReaderActionAccessibility(`${this.currentBook(book).title}，${selected ? '已选择' : '未选择'}`, this.ready && !this.busy, selected,
       true, new ReaderPressFeedback(surface, this.appThemeScheme, 14, 14, enabled,
         this.pressedBookKey === this.bookKey(book), false));
   }

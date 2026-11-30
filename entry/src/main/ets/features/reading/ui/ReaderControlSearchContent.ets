@@ -686,7 +686,8 @@ export struct ReaderControlSearchContent {
     .id('reader-control-module-search')
     .attributeModifier(new ReaderPanelFrame('reader-full-card', this.appThemeScheme, false, undefined, undefined,
       isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences)))
-    .clip(true).enabled(this.currentInputEnabled() || this.currentEditorInputEnabled());
+    .clip(true)
+    .hitTestBehavior(this.currentInputEnabled() || this.currentEditorInputEnabled() ? HitTestMode.Default : HitTestMode.None);
 
     }
   }
@@ -719,7 +720,7 @@ export struct ReaderControlSearchContent {
           .responseRegion({ x: READER_CONTROL_SEARCH_CLEAR_SLOT + READER_CONTROL_SEARCH_END_INSET - SEARCH_CONTROL_MIN_TARGET,
             y: (SEARCH_CONTROL_CLEAR_ICON_SIZE - SEARCH_CONTROL_MIN_TARGET) / 2,
             width: SEARCH_CONTROL_MIN_TARGET, height: SEARCH_CONTROL_MIN_TARGET })
-          .enabled(this.currentEditorInputEnabled()).accessibilityText('清空正文搜索')
+          .accessibilityText('清空正文搜索')
           .onClick((): void => {
             if (!this.currentEditorInputEnabled()) return;
             this.onQueryChange('');
@@ -762,9 +763,9 @@ export struct ReaderControlSearchContent {
     .position({ x: this.frame().action.x, y: this.frame().action.y })
     .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
     .attributeModifier(new ReaderPressFeedback(
-      readerAppColor(this.canSearch() ? 'TOK_READ_PRIMARY' : 'TOK_READ_DISABLED_BG', this.appThemeScheme),
+      readerAppColor(this.canSubmitQuery() ? 'TOK_READ_PRIMARY' : 'TOK_READ_DISABLED_BG', this.appThemeScheme),
       this.appThemeScheme, this.frame().action.height / 2, this.frame().action.height / 2, this.canSearch()))
-    .enabled(this.canSearch()).accessibilityText('搜索正文')
+    .enabled(this.canSubmitQuery()).accessibilityText('搜索正文')
     .onClick((): void => this.submit());
   }
 
@@ -775,7 +776,7 @@ export struct ReaderControlSearchContent {
     // a transient black frame.
     ReaderControlQuickBack({ variant: 'search', scheme: this.appThemeScheme,
       actionWidth: this.frame().back.width, actionHeight: this.frame().back.height,
-      actionVisible: this.frame().back.opacity > 0, actionEnabled: this.currentInputEnabled(),
+      actionVisible: this.frame().back.opacity > 0, actionEnabled: true,
       onAction: (): void => {
         if (this.queryInputMounted && this.currentInputEnabled() && this.motionProgress === 0) this.onBack();
       },
@@ -956,8 +957,12 @@ export struct ReaderControlSearchContent {
     .position({ x: 9, y: 18.09375 + this.frame().titleHeightVp });
   }
 
+  private canSubmitQuery(): boolean {
+    return this.query.trim().length > 0 && this.currentSearchState().kind !== 'loading';
+  }
+
   private canSearch(): boolean {
-    return this.queryInputMounted && this.currentInputEnabled() && this.query.trim().length > 0 && this.currentSearchState().kind !== 'loading';
+    return this.queryInputMounted && this.currentInputEnabled() && this.canSubmitQuery();
   }
 
   private submit(): void {

@@ -272,10 +272,14 @@ export struct SourceV9GroupsPage {
   }
 
   private inputCurrent(): boolean { return this.mounted && this.inputEnabled && this.isInputAllowed(); }
-  private pageEditable(): boolean {
-    return this.inputCurrent() && this.catalog !== undefined && !this.pending && this.dialog === 'none' && !this.hasPendingRecovery();
+  private pageBusinessEditable(): boolean {
+    return this.catalog !== undefined && !this.pending && !this.hasPendingRecovery();
   }
-  private dialogEditable(): boolean { return this.inputCurrent() && !this.pending && this.dialog !== 'none'; }
+  private pageEditable(): boolean {
+    return this.inputCurrent() && this.dialog === 'none' && this.pageBusinessEditable();
+  }
+  private dialogBusinessEditable(): boolean { return !this.pending && this.dialog !== 'none'; }
+  private dialogEditable(): boolean { return this.inputCurrent() && this.dialogBusinessEditable(); }
 
   private hasPendingRecovery(): boolean {
     return this.operation.original?.blocked === true || this.operation.receipt?.receipt.confirmation === 'unknown';
@@ -686,7 +690,7 @@ export struct SourceV9GroupsPage {
       });
     }.id('reader-source-v9-groups').width('100%').height('100%')
       .accessibilityLevel(this.dialog === 'none' ? 'auto' : 'no-hide-descendants')
-      .enabled(this.dialog === 'none' && this.inputEnabled);
+      .hitTestBehavior(this.dialog === 'none' && this.inputEnabled ? HitTestMode.Default : HitTestMode.None);
   }
 
   @Builder
@@ -695,7 +699,7 @@ export struct SourceV9GroupsPage {
       if (this.catalog === undefined) {
         ReaderPageState({ title: this.catalogError.length > 0 ? '书源分组读取失败' : '正在读取书源分组',
           message: this.catalogError, loading: this.catalogError.length === 0, loadingActive: this.inputEnabled,
-          actionLabel: this.catalogError.length > 0 ? '重试' : '', actionEnabled: this.inputEnabled,
+          actionLabel: this.catalogError.length > 0 ? '重试' : '', actionEnabled: true,
           onAction: (): void => {
             if (this.inputCurrent() && this.catalog === undefined && this.catalogError.length > 0) this.onRetryCatalog();
           } })
@@ -741,8 +745,8 @@ export struct SourceV9GroupsPage {
   private actionFeedback(maxRecoveryHeight: number) {
     if (this.hasPendingRecovery()) {
       ForEach(this.recoveryKeys(), (key: string): void => {
-        ReaderRecoveryNotice({ view: this.recoveryView(), busy: this.recoveryBusy(), actionEnabled: this.inputEnabled,
-          secondaryActionEnabled: this.inputEnabled, actionLabel: '核对', secondaryActionLabel: this.continueLabel(),
+        ReaderRecoveryNotice({ view: this.recoveryView(), busy: this.recoveryBusy(), actionEnabled: true,
+          secondaryActionEnabled: true, actionLabel: '核对', secondaryActionLabel: this.continueLabel(),
           focusIdPrefix: 'reader-source-v9-group-original', maxHeightVp: maxRecoveryHeight,
           onReconcile: (generation: number): void => this.recover(key, generation, false),
           onSecondaryAction: (generation: number): void => this.recover(key, generation, true) });
@@ -770,19 +774,19 @@ export struct SourceV9GroupsPage {
   @Builder
   private headerActions() {
     if (this.detailGroupId === undefined) {
-      SourceV9AddAction({ label: '新建', actionEnabled: this.pageEditable(), controlId: 'reader-source-v9-group-create',
-        onTap: (): void => this.openDialog('create') });
+      SourceV9AddAction({ label: '新建', actionEnabled: this.pageBusinessEditable(), controlId: 'reader-source-v9-group-create',
+        onTap: (): void => { if (this.pageEditable()) this.openDialog('create'); } });
     } else if (this.detailGroupId === '') {
-      this.action('批量归组', 'soft', this.pageEditable() && this.detailCount > 0, (): void => this.batchUngrouped(), 32, 12,
-        'reader-source-v9-group-batch-ungrouped');
+      this.action('批量归组', 'soft', this.pageBusinessEditable() && this.detailCount > 0, this.pageEditable(),
+        (): void => this.batchUngrouped(), 32, 12, 'reader-source-v9-group-batch-ungrouped');
     } else {
-      SourceV9AddAction({ label: '添加', actionEnabled: this.pageEditable(), controlId: 'reader-source-v9-group-add',
-        onTap: (): void => this.openDialog('add') });
+      SourceV9AddAction({ label: '添加', actionEnabled: this.pageBusinessEditable(), controlId: 'reader-source-v9-group-add',
+        onTap: (): void => { if (this.pageEditable()) this.openDialog('add'); } });
     }
   }
 
   @Builder
-  private action(label: string, tone: GroupActionTone, enabled: boolean, run: () => void,
+  private action(label: string, tone: GroupActionTone, enabled: boolean, interactive: boolean, run: () => void,
     height: number = 32, size: number = 12, controlId: string = '') {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Text(label).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor(this.actionInk(tone))
@@ -794,11 +798,11 @@ export struct SourceV9GroupsPage {
       .id(controlId).accessibilityText(label)
       .attributeModifier(new ReaderPressFeedback(this.actionSurface(tone), this.scheme,
         readerScaledControlHeight(height, 16, this.fontScale()) / 2,
-        readerScaledControlHeight(height, 16, this.fontScale()) / 2, enabled))
+        readerScaledControlHeight(height, 16, this.fontScale()) / 2, enabled && interactive))
       .border({ width: tone === 'neutral' ? 1 : 0, color: this.color('TOK_LINE_STRONG') })
       .opacity(enabled ? 1 : 0.45).enabled(enabled).flexShrink(0)
       .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(height, 16, this.fontScale())))
-      .onClick((): void => { if (enabled && this.pageEditable()) run(); });
+      .onClick((): void => { if (enabled && interactive && this.pageEditable()) run(); });
   }
 
   @Builder
@@ -838,13 +842,13 @@ export struct SourceV9GroupsPage {
       }.id(`reader-source-v9-group-row-${group.id === '' ? 'ungrouped' : group.id}`)
         .layoutWeight(1).constraintSize({ minHeight: 44 }).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, this.pageEditable()))
-        .enabled(this.pageEditable())
+        .enabled(this.pageBusinessEditable())
         .accessibilityText(`${group.name}，共 ${group.members} 个，已启用 ${group.enabled} 个`)
-        .onClick((): void => this.openGroup(group.id));
+        .onClick((): void => { if (this.pageEditable()) this.openGroup(group.id); });
       if (group.id !== '') {
         ReaderToggle({ checkedColor: this.color('app.sourceUi.primary'), value: group.members > 0 && group.enabled === group.members, inputIdentity: group.id,
-          actionEnabled: this.pageEditable() && group.members > 0, accessibilityLabel: `启用${group.name}全部书源`,
-          onToggle: (next: boolean): void => this.toggleGroup(group.id, next) }).flexShrink(0);
+          actionEnabled: this.pageBusinessEditable() && group.members > 0, accessibilityLabel: `启用${group.name}全部书源`,
+          onToggle: (next: boolean): void => { if (this.pageEditable()) this.toggleGroup(group.id, next); } }).flexShrink(0);
       }
     }.width('100%').padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(14)
       .border({ width: 1, color: this.color('TOK_LINE') }).backgroundColor(this.color('TOK_CARD_BG'))
@@ -854,17 +858,17 @@ export struct SourceV9GroupsPage {
   @Builder
   private groupDetail(geometry: ReaderPageGeometry) {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-      this.action('整组检测', 'primary', this.pageEditable() && this.detailCount > 0, (): void => this.checkGroup(), 32, 12,
-        'reader-source-v9-group-check');
-      this.action('全部启用', 'neutral', this.pageEditable() && this.detailCount > 0,
+      this.action('整组检测', 'primary', this.pageBusinessEditable() && this.detailCount > 0, this.pageEditable(),
+        (): void => this.checkGroup(), 32, 12, 'reader-source-v9-group-check');
+      this.action('全部启用', 'neutral', this.pageBusinessEditable() && this.detailCount > 0, this.pageEditable(),
         (): void => this.toggleGroup(this.detailGroupId ?? '', true), 32, 12, 'reader-source-v9-group-enable');
-      this.action('全部停用', 'neutral', this.pageEditable() && this.detailCount > 0,
+      this.action('全部停用', 'neutral', this.pageBusinessEditable() && this.detailCount > 0, this.pageEditable(),
         (): void => this.toggleGroup(this.detailGroupId ?? '', false), 32, 12, 'reader-source-v9-group-disable');
       if (this.detailGroupId !== '') {
-        this.action('重命名', 'neutral', this.pageEditable(), (): void => this.openDialog('rename'), 32, 12,
-          'reader-source-v9-group-rename');
-        this.action('删除分组', 'danger', this.pageEditable(), (): void => this.openDialog('delete'), 32, 12,
-          'reader-source-v9-group-delete');
+        this.action('重命名', 'neutral', this.pageBusinessEditable(), this.pageEditable(),
+          (): void => this.openDialog('rename'), 32, 12, 'reader-source-v9-group-rename');
+        this.action('删除分组', 'danger', this.pageBusinessEditable(), this.pageEditable(),
+          (): void => this.openDialog('delete'), 32, 12, 'reader-source-v9-group-delete');
       }
     }.width('100%').padding({ top: geometry.content.startInset, bottom: 8 });
     Column() {
@@ -897,14 +901,14 @@ export struct SourceV9GroupsPage {
         this.memberTitle(source);
         Stack({ alignContent: Alignment.Center }) {
           SourceV9DetectButton({ tone: sourceV9ReportTone(source), checking: source.checkState === 'checking',
-            actionEnabled: this.pageEditable(), label: `${source.name}，检测`,
+            actionEnabled: this.pageBusinessEditable(), label: `${source.name}，检测`,
             controlId: `reader-source-v9-group-source-check-${source.sourceId}`,
-            onTap: (): void => this.checkMember(source.sourceId) });
+            onTap: (): void => { if (this.pageEditable()) this.checkMember(source.sourceId); } });
         }.width(28).height(28).flexShrink(0).clip(false);
         if (!this.memberActionsStacked()) this.memberActions(source);
         ReaderToggle({ checkedColor: this.color('app.sourceUi.primary'), value: source.enabled, inputIdentity: source.sourceId,
-          actionEnabled: this.pageEditable(), accessibilityLabel: `启用${source.name}`,
-          onToggle: (next: boolean): void => { if (this.rowValid(source.sourceId)) this.onToggle([source.sourceId], next); } })
+          actionEnabled: this.pageBusinessEditable(), accessibilityLabel: `启用${source.name}`,
+          onToggle: (next: boolean): void => { if (this.pageEditable() && this.rowValid(source.sourceId)) this.onToggle([source.sourceId], next); } })
           .flexShrink(0);
       }.width('100%').constraintSize({ minHeight: 44 });
       if (this.memberActionsStacked()) {
@@ -947,18 +951,18 @@ export struct SourceV9GroupsPage {
     }.id(`reader-source-v9-group-source-row-${source.sourceId}`)
       .layoutWeight(1).constraintSize({ minHeight: 44 }).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 8, 8, this.pageEditable()))
-      .enabled(this.pageEditable()).accessibilityText(`${source.name}，检测详情`)
-      .onClick((): void => this.checkMember(source.sourceId));
+      .enabled(this.pageBusinessEditable()).accessibilityText(`${source.name}，检测详情`)
+      .onClick((): void => { if (this.pageEditable()) this.checkMember(source.sourceId); });
   }
 
   @Builder
   private memberActions(source: BookSource) {
-    this.action(this.detailGroupId === '' ? '归组' : '移动', 'neutral', this.pageEditable(),
+    this.action(this.detailGroupId === '' ? '归组' : '移动', 'neutral', this.pageBusinessEditable(), this.pageEditable(),
       (): void => { if (this.rowValid(source.sourceId)) this.openMove([source.sourceId], this.sourceGroup(source)); }, 26, 11,
       `reader-source-v9-group-source-move-${source.sourceId}`);
     if (this.detailGroupId !== '') {
-      this.action('移出', 'danger', this.pageEditable(), (): void => this.removeMember(source.sourceId), 26, 11,
-        `reader-source-v9-group-source-remove-${source.sourceId}`);
+      this.action('移出', 'danger', this.pageBusinessEditable(), this.pageEditable(),
+        (): void => this.removeMember(source.sourceId), 26, 11, `reader-source-v9-group-source-remove-${source.sourceId}`);
     }
   }
 
@@ -981,10 +985,10 @@ export struct SourceV9GroupsPage {
   private groupDialogCard(width: number, height: number) {
     ReaderDialogSurface({ specId: 'source-v9-check', containerWidthVp: width,
       primarySurfaceColor: this.color('app.sourceUi.primary'), title: this.dialogTitle(),
-      actions: [new DialogActionView('cancel', '取消', 'default', this.dialogEditable(), true),
+      actions: [new DialogActionView('cancel', '取消', 'default', this.dialogBusinessEditable(), true),
         new DialogActionView('confirm', this.confirmLabel(), this.dialog === 'delete' ? 'danger' : 'primary',
           this.dialogParams() !== undefined)],
-      onAction: (id: string): void => { void this.confirmDialog(id); },
+      onAction: (id: string): void => { if (this.dialogEditable()) void this.confirmDialog(id); },
       body: (): void => { this.dialogBody(this.bodyLimit(height)); },
     });
   }
@@ -1032,7 +1036,7 @@ export struct SourceV9GroupsPage {
       .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE_STRONG') })
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13).fontColor(this.color('TOK_INK'))
       .placeholderColor(this.color('app.sourceUi.muted')).backgroundColor(this.color('app.sourceUi.field'))
-      .accessibilityText(placeholder).enabled(this.dialogEditable())
+      .accessibilityText(placeholder).enabled(this.dialogBusinessEditable())
       .onChange((next: string): void => { if (this.dialogEditable()) emit(next); });
   }
 
@@ -1057,7 +1061,7 @@ export struct SourceV9GroupsPage {
   private candidateRow(source: BookSource) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 8 }) {
-        SourceV9CircleCheck({ selected: this.selection.includes(source.sourceId), actionEnabled: this.dialogEditable(), interactive: false });
+        SourceV9CircleCheck({ selected: this.selection.includes(source.sourceId), actionEnabled: this.dialogBusinessEditable(), interactive: false });
         Column({ space: 1 }) {
           Text(source.name).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).lineHeight('18fp').maxFontScale(this.fontScale())
@@ -1074,9 +1078,9 @@ export struct SourceV9GroupsPage {
       }.width('100%');
     }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 10, 10, this.dialogEditable()))
-      .enabled(this.dialogEditable()).accessibilityText(source.name)
+      .enabled(this.dialogBusinessEditable()).accessibilityText(source.name)
       .accessibilitySelected(this.selection.includes(source.sourceId))
-      .onClick((): void => this.toggleSelection(source.sourceId));
+      .onClick((): void => { if (this.dialogEditable()) this.toggleSelection(source.sourceId); });
   }
 
   @Builder
@@ -1100,7 +1104,7 @@ export struct SourceV9GroupsPage {
   private targetOption(id: string | undefined, label: string) {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Row({ space: 8 }) {
-        SourceV9CircleCheck({ selected: this.target === id, actionEnabled: this.dialogEditable(), interactive: false });
+        SourceV9CircleCheck({ selected: this.target === id, actionEnabled: this.dialogBusinessEditable(), interactive: false });
         Text(label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
           .fontColor(this.color(id === undefined ? 'app.sourceUi.primary' : 'TOK_INK'));
@@ -1109,7 +1113,7 @@ export struct SourceV9GroupsPage {
       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .attributeModifier(new ReaderPressFeedback(this.color(id === undefined ? 'app.sourceUi.selected' : 'app.sourceUi.field'),
         this.scheme, 22, 22, this.dialogEditable()))
-      .enabled(this.dialogEditable()).accessibilityText(label).accessibilitySelected(this.target === id)
-      .onClick((): void => this.setTarget(id));
+      .enabled(this.dialogBusinessEditable()).accessibilityText(label).accessibilitySelected(this.target === id)
+      .onClick((): void => { if (this.dialogEditable()) this.setTarget(id); });
   }
 }

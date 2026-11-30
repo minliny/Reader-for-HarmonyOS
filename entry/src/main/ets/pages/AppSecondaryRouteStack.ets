@@ -298,7 +298,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number,
     },
     onShowDeleteAlert: input.actions.confirmSourceDelete,
   })
-    .enabled(input.presentations.json.opening === undefined)
+    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants')
     .onAreaChange((_old: Area, area: Area): void => {
       if (!showingTools && input.embeddedWide && input.presentations.source.isManagementCurrent(identity)) {

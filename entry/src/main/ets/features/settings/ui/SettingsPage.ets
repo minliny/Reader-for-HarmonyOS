@@ -264,7 +264,8 @@ export struct SettingsPage {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) { this.pageSurface(); }
-        .width('100%').height('100%').enabled(this.resetDialogTicket === 0)
+        .width('100%').height('100%')
+        .hitTestBehavior(this.resetDialogTicket === 0 ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.resetDialogTicket === 0 ? 'auto' : 'no-hide-descendants');
       Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         .bindContentCover(this.resetCoverVisible, this.resetDialogCover,
@@ -455,10 +456,10 @@ export struct SettingsPage {
     CategorySection({ title: '系统迁移' }) {
       ReaderFormRow({ label: '包含本地原书', showTopDivider: false,
         secondaryText: this.systemMigrationState === 'interrupted' ? '迁移待完成' : '',
-        actionEnabled: this.backupInputIsCurrent() && !this.anyBackupBusy() && !this.systemMigrationSaving,
+        actionEnabled: !this.anyBackupBusy() && !this.systemMigrationSaving,
         onLabelAction: (): void => { void this.setSystemMigrationOriginals(!this.systemMigrationOriginals); } }) {
         ReaderToggle({ value: this.systemMigrationOriginals, accessibilityLabel: '包含本地原书',
-          actionEnabled: this.backupInputIsCurrent() && !this.anyBackupBusy() && !this.systemMigrationSaving,
+          actionEnabled: !this.anyBackupBusy() && !this.systemMigrationSaving,
           onToggle: (enabled: boolean): void => { void this.setSystemMigrationOriginals(enabled); } });
       }
     }
@@ -540,7 +541,7 @@ export struct SettingsPage {
   private aboutPageContent(identity: string) {
     CategorySection({ title: '版本与构建' }) {
       ReaderFormRow({ label: '版本号', showTopDivider: false, secondaryText: readerAppBuildDisplay(this.aboutInfo),
-        actionEnabled: this.aboutPageCurrent(identity), onAction: (): void => this.tapAboutVersion(identity) });
+        actionEnabled: true, onAction: (): void => this.tapAboutVersion(identity) });
       if (this.aboutInfo.status === 'available') {
         Column({ space: 12 }) {
           Text(`版本代码：${this.aboutInfo.versionCode}`).width('100%')
@@ -555,7 +556,7 @@ export struct SettingsPage {
         }.width('100%').padding(12);
       }
       ReaderFormRow({ label: '复制完整构建信息',
-        actionEnabled: this.aboutInfo.status === 'available' && this.aboutPageCurrent(identity),
+        actionEnabled: this.aboutInfo.status === 'available',
         onAction: (): void => this.copyAboutBuild(identity) });
     }
     CategorySection({ title: '开源许可' }) {
@@ -722,15 +723,15 @@ export struct SettingsPage {
       this.subpageNavRow('消息预览', (): void => this.openMessagePreview(identity), false);
       ReaderFormRow({
         label: '显示组件边界',
-        actionEnabled: this.settingCanToggle(this.temporaryBackIdentity), isBusy: this.settingToggleBusy(),
+        actionEnabled: this.settingBusinessCanToggle(), isBusy: this.settingToggleBusy(),
         onLabelAction: (): void => this.toggleDeveloperBoundary(!this.developerModeValue, identity),
       }) {
         ReaderToggle({ value: this.developerModeValue, specId: 'standard-toggle',
           inputIdentity: `${identity}:component-bounds`, accessibilityLabel: '显示组件边界',
-          actionEnabled: this.settingCanToggle(this.temporaryBackIdentity), isBusy: this.settingToggleBusy(),
+          actionEnabled: this.settingBusinessCanToggle(), isBusy: this.settingToggleBusy(),
           onToggle: (next: boolean): void => this.toggleDeveloperBoundary(next, identity) });
       }
-      ReaderFormRow({ label: '关闭并隐藏开发者模式', actionEnabled: this.settingCanToggle(this.temporaryBackIdentity),
+      ReaderFormRow({ label: '关闭并隐藏开发者模式', actionEnabled: this.settingBusinessCanToggle(),
         onAction: (): void => this.hideDeveloperTools(identity) });
     }
     this.operationFeedback();
@@ -825,7 +826,7 @@ export struct SettingsPage {
     if (!this.hasPendingSettings() && this.recovery().canRetry) {
       ForEach(this.recoveryActionIdentities().filter((identity: string): boolean => this.recoveryActionKind(identity) === 'read'), (identity: string): void => {
         ReaderRecoveryAction({ label: '刷新设置', generation: this.recoveryActionGeneration(identity),
-          actionEnabled: this.recoveryActionCurrent(identity), onReconcile: (): void => this.dispatchRecoveryAction(identity) });
+          actionEnabled: true, onReconcile: (): void => this.dispatchRecoveryAction(identity) });
       }, (identity: string): string => identity);
     }
   }
@@ -936,7 +937,7 @@ export struct SettingsPage {
           ReaderRecoveryNotice({ grouped: true, follows: this.hasPendingSettings() || this.hasPendingAppearanceSave(),
             view: { visible: true, message: '界面外观与渲染模式的保存结果待确认。', canRetry: true, generation },
             tag: '界面与渲染', actionLabel: '重试保存', busy: this.navigationSaving,
-            actionEnabled: this.navigationPreferenceActionCurrent(generation), retainPrimaryAction: true,
+            actionEnabled: true, retainPrimaryAction: true,
             onReconcile: (): void => { void this.applyNavigationPreference(generation); },
           });
         }, (generation: number): string => `navigation-appearance:${generation}`);
@@ -999,7 +1000,7 @@ export struct SettingsPage {
     CategorySection({ title: '外观与显示' }) {
       this.appThemeStrip();
       NavigationAppearanceSettings({ generation: this.navigationGeneration,
-        actionEnabled: this.navigationPreferenceActionCurrent(this.navigationGeneration) && !this.navigationSavePending,
+        actionEnabled: !this.navigationSavePending,
         onChange: (change: ReaderNavigationPreferenceChange, generation: number): void => {
           void this.applyNavigationPreference(generation, change);
         },
@@ -1038,7 +1039,7 @@ export struct SettingsPage {
         ReaderFormRow({
           label: '宽屏控制栏默认位置',
           disclosure: true,
-          actionEnabled: this.controlPlacementCurrent(identity) && this.controlPlacementPending === 0 && !this.controlPlacementSaving,
+          actionEnabled: this.controlPlacementPending === 0 && !this.controlPlacementSaving,
           onAction: (): void => this.openControlPlacementSelection(identity),
         }) {
           Text(this.controlAlignmentLabel())
@@ -1158,11 +1159,11 @@ export struct SettingsPage {
   @Builder
   private switchRow(label: string, key: GeneralSettingsKey, secondaryText: string = '', showTopDivider: boolean = true) {
     ForEach([this.temporaryBackIdentity], (identity: string): void => {
-      ReaderFormRow({ label, secondaryText, showTopDivider, actionEnabled: this.settingCanToggle(identity, key), isBusy: this.settingToggleBusy(),
+      ReaderFormRow({ label, secondaryText, showTopDivider, actionEnabled: this.settingBusinessCanToggle(key), isBusy: this.settingToggleBusy(),
         onLabelAction: (): void => this.toggleSetting(key, !this.settingValue(key), identity) }) {
         ReaderToggle({ value: this.settingValue(key), specId: 'standard-toggle',
           inputIdentity: `${identity}:${key}`, accessibilityLabel: label,
-          actionEnabled: this.settingCanToggle(identity, key), isBusy: this.settingToggleBusy(),
+          actionEnabled: this.settingBusinessCanToggle(key), isBusy: this.settingToggleBusy(),
           onToggle: (next: boolean): void => this.toggleSetting(key, next, identity) });
       }
     }, (identity: string): string => identity);
@@ -1184,10 +1185,14 @@ export struct SettingsPage {
     return this.operation.receipt?.facts.fact === 'refreshing';
   }
 
+  private settingBusinessCanToggle(key?: GeneralSettingsKey): boolean {
+    return (key !== 'reduceMotion' || !this.systemReduceMotion) &&
+      !this.resetInFlight && !this.settingToggleBusy() && this.operation.receipt?.receipt.confirmation !== 'unknown';
+  }
+
   private settingCanToggle(identity: string, key?: GeneralSettingsKey): boolean {
     return this.settingsInputIsCurrent(identity) && ReaderRuntimeOwner.isCurrent(this.themeOwner) &&
-      (key !== 'reduceMotion' || !this.systemReduceMotion) &&
-      !this.resetInFlight && !this.settingToggleBusy() && this.operation.receipt?.receipt.confirmation !== 'unknown';
+      this.settingBusinessCanToggle(key);
   }
 
   private toggleSetting(
@@ -1256,7 +1261,7 @@ export struct SettingsPage {
         options: APP_THEME_OPTIONS,
         selectedId: this.appThemeMode === 'day' ? 'day' : this.appThemeMode === 'night' ? 'night' : 'system',
         inputIdentity: capturedIdentity,
-        actionEnabled: this.settingsInputIsCurrent() && this.appThemeControlIsCurrent(capturedIdentity),
+        actionEnabled: true,
         onSelect: (index: number): void => this.selectAppTheme(index, capturedIdentity),
       });
     }, (capturedIdentity: string): string => capturedIdentity);
@@ -1288,13 +1293,13 @@ export struct SettingsPage {
     ForEach([this.temporaryBackIdentity], (capturedIdentity: string): void => {
       ReaderFormRow({
         label: '清理阅读缓存', showTopDivider: false, secondaryText: this.cacheActionSummary(),
-        actionEnabled: this.canClearTextCache(capturedIdentity), isBusy: this.cacheCleanup?.busy === true,
+        actionEnabled: this.canClearTextCacheBusiness(), isBusy: this.cacheCleanup?.busy === true,
         onLabelAction: (): void => this.requestClearTextCache(capturedIdentity),
       }) {
         ReaderButton({ scheme: this.appThemeScheme, variant: 'tonal', visualSize: 'small',
           label: this.cacheActionLabel(),
           actionAccessibilityLabel: this.cacheActionLabel() === '清理' ? '清理文字缓存' : this.cacheActionLabel(),
-          actionEnabled: this.canClearTextCache(capturedIdentity), isBusy: this.cacheCleanup?.busy === true,
+          actionEnabled: this.canClearTextCacheBusiness(), isBusy: this.cacheCleanup?.busy === true,
           onAction: (): void => this.requestClearTextCache(capturedIdentity) });
       }
     }, (capturedIdentity: string): string => capturedIdentity);
@@ -1312,9 +1317,13 @@ export struct SettingsPage {
     }, current);
   }
 
+  private canClearTextCacheBusiness(): boolean {
+    return this.cacheCleanup?.busy !== true && !this.hasPendingCleanup();
+  }
+
   private canClearTextCache(identity: string): boolean {
     return this.settingsInputIsCurrent(identity) && this.generalConfirmationCurrent(identity) && this.isOpeningCurrent() &&
-      this.cacheCleanup?.busy !== true && !this.hasPendingCleanup();
+      this.canClearTextCacheBusiness();
   }
 
   private clearTextCache(identity: string): void {

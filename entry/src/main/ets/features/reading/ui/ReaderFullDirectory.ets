@@ -249,7 +249,7 @@ export struct ReaderFullDirectory {
       const originX = readerPageAreaLength(newValue.globalPosition.x);
       if (Number.isFinite(originX)) this.containerOriginX = originX;
       this.recordViewportArea(width, height);
-    }).enabled(!this.exitRequested)
+    }).hitTestBehavior(this.exitRequested ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.exitRequested ? 'no-hide-descendants' : 'auto');
   }
 
@@ -269,7 +269,7 @@ export struct ReaderFullDirectory {
           allowUnanchoredBrowse: this.catalogContext === 'detail',
           prepareLocalTxt: this.catalogContext === 'detail' && this.sourceId === 'local' && isReaderLocalTxtFormat(this.bookKind),
           directoryRulesRevision: this.directoryRulesRevision,
-          chapterActionsEnabled: this.interactive && !this.directoryRulesVisible && !this.exitRequested,
+          chapterActionsEnabled: true,
           chapterDownloadEnabled: this.sourceId !== 'local',
           mangaSearch: this.mangaSearch,
           expandedLayout: this.usesExpandedLayout(),
@@ -301,7 +301,6 @@ export struct ReaderFullDirectory {
       .width(this.panelWidth())
       .height(this.panelViewportHeight())
       .position({ x: this.panelLeft(), y: this.panelTop() })
-      .enabled(!this.directoryRulesVisible && this.headerLayoutReady())
       .accessibilityLevel(this.directoryRulesVisible || !this.headerLayoutReady() ? 'no-hide-descendants' : 'auto')
       .hitTestBehavior(this.directoryRulesVisible || !this.headerLayoutReady() ? HitTestMode.None : HitTestMode.Default)
       .clip(true);
@@ -311,7 +310,6 @@ export struct ReaderFullDirectory {
     }
     .width('100%')
     .height('100%')
-    .enabled(this.headerLayoutReady())
     .accessibilityLevel(this.headerLayoutReady() ? 'auto' : 'no-hide-descendants')
     .hitTestBehavior(this.headerLayoutReady() ? HitTestMode.Default : HitTestMode.None);
   }
@@ -415,7 +413,7 @@ export struct ReaderFullDirectory {
       .attributeModifier(new ReaderPanelFrame('reader', this.appThemeScheme, false, undefined,
         readerSurfaceMaterialDecision('controlPanel', this.navigationPreferences, this.appThemeScheme, this.systemScheme))).clip(true)
       .visibility(this.directoryRulesVisible ? Visibility.Visible : Visibility.None)
-      .enabled(this.directoryRulesVisible && this.interactive)
+      .enabled(this.directoryRulesVisible)
       .accessibilityLevel(this.directoryRulesVisible && this.interactive ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.directoryRulesVisible && this.interactive ? HitTestMode.Default : HitTestMode.None);
   }
@@ -427,7 +425,7 @@ export struct ReaderFullDirectory {
         transparentBackground: true,
         previewActive: this.directoryRulesVisible && this.interactive,
         availableWidthVp: this.panelWidth(), availableHeightVp: this.panelViewportHeight(),
-        interactionEnabled: this.directoryRulesVisible && this.interactive,
+        interactionEnabled: this.directoryRulesVisible,
         focusTargetId: this.directoryRulesFocusId(identity, true),
         isPresentationCurrent: (): boolean => this.directoryRulesCurrent(identity, bookId),
         onApplied: (): void => {

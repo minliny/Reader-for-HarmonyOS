@@ -202,7 +202,7 @@ export struct ReaderReadingTopBar {
         this.trailing();
       }.width('100%').height('100%')
         .padding(this.variant === 'reading' ? { left: 8, right: 8 } : 0)
-        .alignItems(VerticalAlign.Center).enabled(this.inputEnabled)
+        .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
         .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
     }.width(this.barWidth).height(this.resolvedHeight())
       .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?

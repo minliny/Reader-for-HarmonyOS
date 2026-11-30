@@ -75,7 +75,9 @@ export struct ReaderSystemNavigationBar {
           height: this.surfaceHeight,
         })
         .barFloatingStyle(this.floatingStyle())
-        .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
+        .scrollable(false).animationDuration(0)
+        .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants')
         .onContentWillChange(this.selectionHandler(this.current))
         .onTabBarClick(this.currentTapHandler(this.current));
       }, (renderKey: string): string => renderKey);
@@ -97,7 +99,9 @@ export struct ReaderSystemNavigationBar {
         .backgroundEffect(undefined).backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).shadow(undefined)
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))
-        .scrollable(false).animationDuration(0).enabled(this.inputEnabled)
+        .scrollable(false).animationDuration(0)
+        .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants')
         .onContentWillChange(this.selectionHandler(this.current))
         .onTabBarClick(this.currentTapHandler(this.current));
       }, (renderKey: string): string => renderKey);
