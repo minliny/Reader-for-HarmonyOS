@@ -31,6 +31,8 @@ interface ReaderTransientTextRegistration {
 
 // The optional observer belongs to one published generation and stays outside AppStorage.
 let transientTextRegistration: ReaderTransientTextRegistration | undefined;
+let hostPublishedKey: string = '';
+let hostPublishedAt: number = -1;
 
 export function readerTransientTextObserver(generation: number, hostId: number): ReaderTransientTextObserver | undefined {
   const registration = transientTextRegistration;
@@ -127,6 +129,30 @@ export function createReaderTransientToastState(): ReaderTransientToastState {
     key: '',
     tone: 'info',
   };
+}
+
+/** Publish a bounded Core/Host feedback intent without requiring a mounted
+ * UIContext. The normal page owners still use ReaderTransientFeedback.show.
+ * This adapter is intentionally message-only and does not own navigation or
+ * refresh work. */
+export function publishReaderTransientFeedbackFromHost(message: string, duration: 2000 | 2200,
+  key: string = message): boolean {
+  try {
+    if (AppStorage.get<boolean>('readerAppForeground') === false) return false;
+    const normalized = message.trim();
+    if (normalized.length === 0 || normalized.length > 4096) return false;
+    const now = Date.now();
+    if (hostPublishedKey === key && now >= hostPublishedAt && now - hostPublishedAt < READER_FEEDBACK_DEDUPE_MS) return false;
+    const previous = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY) ??
+      createReaderTransientToastState();
+    const generation = Number.isSafeInteger(previous.generation) ? previous.generation + 1 : 1;
+    AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
+      visible: true, generation, title: '', message: normalized, duration, key, tone: 'info',
+    });
+    hostPublishedKey = key;
+    hostPublishedAt = now;
+    return true;
+  } catch (_) { return false; }
 }
 
 export interface ReaderTransientFeedbackOptions {

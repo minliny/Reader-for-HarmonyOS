@@ -16,3 +16,11 @@ test('Batch 2 host capabilities reuse the external request id for cancellation',
   assert.match(arkWeb, /requestId\?: number/);
   assert.match(arkWeb, /interactiveRequestId/);
 });
+
+test('Legado source action intents route through the transient feedback host seam', () => {
+  assert.match(hostRegistry, /router\.register\('source\.action'/);
+  assert.match(hostRegistry, /publishReaderTransientFeedbackFromHost/);
+  assert.match(hostRegistry, /accepted: published/);
+  assert.match(hostRegistry, /accepted: false/);
+  assert.match(hostRegistry, /refresh owner unavailable/);
+});

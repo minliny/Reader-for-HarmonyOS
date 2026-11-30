@@ -1239,6 +1239,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
           'webview.evaluateJavaScript',
           'browser.interactive',
           'captcha.verify',
+          'source.action',
         ],
         platform: 'harmonyos',
       };

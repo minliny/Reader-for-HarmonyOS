@@ -30,6 +30,7 @@ import { admitReaderPublicSearchHttpFixtureRequest, readerPublicSearchHttpFixtur
 import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE, readerVmJourneyImageDataUri,
   readerVmJourneyImportDocument, readerVmJourneyResponse } from './diagnostics/ReaderVmJourneyData';
 import { READER_LOCAL_BOOK_PICKER_FILTER, isReaderLocalBookFileName } from './ReaderLocalBookFormatAdmission';
+import { publishReaderTransientFeedbackFromHost } from '../ui/feedback/ReaderTransientFeedback';
 
 type SnapshotEncoding = 'value' | 'valueBase64';
 
@@ -303,6 +304,29 @@ export class ReaderHostRegistry {
 
   createCapabilityRouter(): CapabilityRouter {
     const router = new CapabilityRouter();
+    router.register('source.action', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+      const action = event.params['action'];
+      if (typeof action !== 'string' || !['toast', 'longToast', 'refreshTocUrl', 'refreshExplore', 'reGetBook'].includes(action)) {
+        return Promise.reject(new Error('source.action action is unsupported'));
+      }
+      const sourceId = event.params['sourceId'];
+      if (sourceId !== undefined && (typeof sourceId !== 'string' || sourceId.length > 512)) {
+        return Promise.reject(new Error('source.action sourceId is invalid'));
+      }
+      const message = event.params['message'];
+      if (action === 'toast' || action === 'longToast') {
+        if (typeof message !== 'string' || message.length > 4096) {
+          return Promise.reject(new Error('source.action message is invalid'));
+        }
+        const published = publishReaderTransientFeedbackFromHost(message, action === 'longToast' ? 2200 : 2000,
+          `core:${action}:${sourceId ?? ''}:${message}`);
+        return Promise.resolve({ accepted: published, action, sourceId: sourceId ?? '' });
+      }
+      // No mounted owner currently owns source-level refresh navigation. Keep
+      // the typed intent observable and fail closed instead of pretending that
+      // a TOC/explore/book refresh was executed.
+      return Promise.resolve({ accepted: false, action, sourceId: sourceId ?? '', reason: 'refresh owner unavailable' });
+    });
     router.register('persistence.get', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
       return this.readSnapshot(event);
     });
