@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
-  readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
+  readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget,
+  resolveReaderDirectoryNavigationRowMetrics } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
 import { resolveReaderControlDirectoryGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 
@@ -50,4 +52,22 @@ test('318vp at 2× stacks compact directory sheet tools while preserving a full 
   assert.equal(middle.nominalListTop, (quick.nominalListTop + full.nominalListTop) / 2);
   assert.equal(full.nominalListTop - (full.toolbarTop + full.toolbarHeight), 2);
   assert.equal(full.toolbarComplete, true);
+});
+
+test('directory tree handoff keeps single-line rhythm and owner rowHeight without API 24 jump', () => {
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(32, false, true), { rowHeight: 32, titleMaxLines: 1 });
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(38, false, true), { rowHeight: 38, titleMaxLines: 1 });
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(44, false, true), { rowHeight: 44, titleMaxLines: 1 });
+
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(44, false, false), { rowHeight: 44, titleMaxLines: 1 });
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(50, false, false), { rowHeight: 50, titleMaxLines: 1 });
+
+  assert.deepEqual(resolveReaderDirectoryNavigationRowMetrics(58, true, false), { rowHeight: 58, titleMaxLines: 1 });
+
+  const surfaceSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets', import.meta.url),
+    'utf8',
+  );
+  assert.equal(surfaceSource.includes('readerHarmonyApi24'), false);
+  assert.equal(surfaceSource.includes('resolveReaderDirectoryNavigationRowMetrics'), true);
 });

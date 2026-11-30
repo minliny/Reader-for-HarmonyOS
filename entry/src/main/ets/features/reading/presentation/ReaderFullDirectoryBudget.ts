@@ -78,6 +78,24 @@ export function readerDirectorySheetToolbarBudget(width: number, chapterTools: b
     fieldMinimumWidth, actionsWidth };
 }
 
+export interface ReaderDirectoryNavigationRowMetrics {
+  rowHeight: number;
+  titleMaxLines: number;
+}
+
+/** Keep tree-list rows aligned with the owner's fallback row height and single-line title rhythm. */
+export function resolveReaderDirectoryNavigationRowMetrics(
+  rowHeight: number,
+  _mangaDisplay: boolean,
+  compactSheet: boolean = false,
+): ReaderDirectoryNavigationRowMetrics {
+  const normalizedHeight = Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : (compactSheet ? 38 : 44);
+  return {
+    rowHeight: normalizedHeight,
+    titleMaxLines: 1,
+  };
+}
+
 /** All standalone allocations consume the same admitted viewport. */
 export function readerFullDirectoryHeights(panelHeight: number): ReaderFullDirectoryHeights {
   const panel = Number.isFinite(panelHeight) ? Math.max(0, panelHeight) : 0;
