@@ -200,6 +200,10 @@ export class SourceOrchestrator {
   private lastReadRevision: number = -1;
   private inFlightOperations: number = 0;
   private internalMutationDepth: number = 0;
+  private prewarmPromise: Promise<void> | undefined = undefined;
+  private initialRecoveryChecked: boolean = false;
+  private cachedGroups: SourceGroupCatalogData | undefined = undefined;
+  private cachedGroupsRevision: number = -1;
   private unsubscribeSourceChanges: (() => void) | undefined = undefined;
   private externalRefreshTimer: number | undefined = undefined;
 
@@ -234,6 +238,8 @@ export class SourceOrchestrator {
   }
 
   private onExternalSourceChange(): void {
+    this.cachedGroups = undefined;
+    this.cachedGroupsRevision = -1;
     if (!this.hasRead || !this.isCurrentSession(this.session) || this.internalMutationDepth > 0) return;
     this.scheduleExternalSilentRefresh();
   }
@@ -252,6 +258,66 @@ export class SourceOrchestrator {
       if (this.owner.sourceManagementCatalogRevision() === this.lastReadRevision) return;
       void this.enqueueOperation((): Promise<void> => this.loadList(session, false, true));
     }, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS);
+  }
+
+  /** Low-priority background warmup before user entry; deduplicates concurrent calls. */
+  prewarm(): Promise<void> {
+    if (!ReaderRuntimeOwner.isCurrent(this.owner)) return Promise.resolve();
+    const currentRevision = this.owner.sourceManagementCatalogRevision();
+    if (this.hasRead && this.lastReadRevision === currentRevision &&
+      this.cachedGroups !== undefined && this.cachedGroupsRevision === currentRevision) {
+      return Promise.resolve();
+    }
+    if (this.prewarmPromise !== undefined) return this.prewarmPromise;
+    const active = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner);
+    const task = this.enqueueOperation(async (): Promise<void> => {
+      if (!active()) return;
+      if (!this.initialRecoveryChecked) {
+        try {
+          await this.gateway.recoverOriginalSource(active, false);
+          this.initialRecoveryChecked = true;
+        } catch (_) {
+          // Leave initialRecoveryChecked unchanged so entry recovery can inspect.
+        }
+        if (this.presentationIdentity !== undefined && this.isCurrentSession(this.session)) {
+          this.publishOriginal(this.session);
+        }
+      }
+      if (!active()) return;
+      const readRevision = this.owner.sourceManagementCatalogRevision();
+      if (!this.hasRead || this.lastReadRevision !== readRevision) {
+        try {
+          const sources = await this.gateway.loadSources(undefined, true, active);
+          if (!active()) return;
+          this.hasRead = true;
+          this.lastReadRevision = readRevision;
+          this.presentSources(sources);
+          if (this.presentationIdentity !== undefined && this.isCurrentSession(this.session)) {
+            this.publishRead(this.session, 'succeeded');
+            if (this.latestProjection.receipt === undefined || this.latestProjection.receipt.receipt.fact === 'confirmedCurrent') {
+              this.publishStatus('idle', '');
+            }
+          }
+        } catch (_) {
+          // Background prewarm failures never surface an unsolicited error before user entry.
+        }
+      }
+      if (!active()) return;
+      const groupRevision = this.owner.sourceManagementCatalogRevision();
+      if (this.cachedGroups === undefined || this.cachedGroupsRevision !== groupRevision) {
+        try {
+          const catalog = await this.gateway.loadSourceGroupCatalog(active);
+          if (active()) {
+            this.cachedGroups = catalog;
+            this.cachedGroupsRevision = groupRevision;
+          }
+        } catch (_) {}
+      }
+    }).finally((): void => {
+      if (this.prewarmPromise === task) this.prewarmPromise = undefined;
+    });
+    this.prewarmPromise = task;
+    return task;
   }
 
   /** Enter Source Management: reuse an up-to-date snapshot, or refresh quietly when dirty. */
@@ -276,6 +342,17 @@ export class SourceOrchestrator {
     this.cancelExternalRefreshTimer();
     this.session += 1;
     const session = this.session;
+    if (!forceReload && this.prewarmPromise !== undefined && !this.hasRead) {
+      this.checkResults.clear();
+      this.publishStatus('loading', '正在读取书源…');
+      this.publishRead(session, 'loading', undefined, explicitLoading);
+      void this.prewarmPromise.then((): void => {
+        if (!this.hasRead && this.isCurrentSession(session)) {
+          void this.enqueueOperation((): Promise<void> => this.loadList(session, true, false));
+        }
+      });
+      return;
+    }
     if (decision === 'initial-read') {
       this.checkResults.clear();
       this.publishStatus('loading', '正在读取书源…');
@@ -384,8 +461,10 @@ export class SourceOrchestrator {
 
   private async recoverOriginal(session: number, retry: boolean, expectedOperationId?: string): Promise<void> {
     if (!this.isCurrentSession(session)) return;
-    try { await this.gateway.recoverOriginalSource((): boolean => this.isCurrentSession(session), retry, expectedOperationId); }
-    catch (_) { /* Actual owner retains its exact reason and original barrier. */ }
+    try {
+      await this.gateway.recoverOriginalSource((): boolean => this.isCurrentSession(session), retry, expectedOperationId);
+      this.initialRecoveryChecked = true;
+    } catch (_) { /* Actual owner retains its exact reason and original barrier. */ }
     this.publishOriginal(session);
   }
 
@@ -411,7 +490,7 @@ export class SourceOrchestrator {
     // read, retrying only if an unrelated transaction still holds the
     // bus so a transient rejection can never leave the page permanently blank.
     if (!this.isCurrentSession(session)) return;
-    if (recover) await this.recoverOriginal(session,false);
+    if (recover && (this.originalBlocked() || !this.initialRecoveryChecked)) await this.recoverOriginal(session, false);
     if (!this.isCurrentSession(session)) return;
     const importIdentity = this.latestProjection.importIdentity;
     const readRevision = this.owner.sourceManagementCatalogRevision();
@@ -478,11 +557,11 @@ export class SourceOrchestrator {
     this.enqueueToggles([id], enabled);
   }
 
-  toggleSources(ids: string[], enabled: boolean): void {
-    this.enqueueToggles(this.selectedSourceIds(ids), enabled);
+  toggleSources(ids: string[], enabled: boolean, onApplied?: () => void): void {
+    this.enqueueToggles(this.selectedSourceIds(ids), enabled, onApplied);
   }
 
-  private enqueueToggles(ids: string[], enabled: boolean): void {
+  private enqueueToggles(ids: string[], enabled: boolean, onApplied?: () => void): void {
     if (ids.length === 0) return;
     if (!this.isCurrentSession(this.session) || (this.latestProjection.receipt?.receipt.confirmation === 'unknown' || this.originalBlocked())) return;
     const session = this.session;
@@ -494,7 +573,7 @@ export class SourceOrchestrator {
     if (tickets.length === 0) return;
     const seq = ++this.toggleSeq;
     const observation = ids.length === 1 ? this.observeToggleAdmission(tickets[0].id, enabled, seq) : undefined;
-    void this.enqueueOperation((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation))
+    void this.enqueueOperation((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation, onApplied))
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
           this.publishStatus('error', `书源启停失败：${error.message}`);
@@ -507,7 +586,7 @@ export class SourceOrchestrator {
       });
   }
 
-  deleteSources(ids: string[]): void {
+  deleteSources(ids: string[], onApplied?: () => void): void {
     const selected = this.selectedSourceIds(ids);
     if (selected.length === 0 || this.originalBlocked()) return;
     const session = this.session;
@@ -533,6 +612,7 @@ export class SourceOrchestrator {
       const readGeneration = this.latestProjection.readFacts?.generation;
       await this.loadList(session, false, this.hasRead);
       if (!this.isCurrentSession(session)) return;
+      if (result.deletedCount > 0) onApplied?.();
       if (this.pendingImportReadback !== undefined &&
         this.latestProjection.receipt?.receipt.fact === 'confirmedRefreshFailed') return;
       const message = `已删除 ${result.deletedCount} 个书源`;
@@ -564,9 +644,16 @@ export class SourceOrchestrator {
     }).finally((): void => { this.exportInFlight = false; });
   }
 
-  loadGroups(): Promise<SourceGroupCatalogData> {
+  async loadGroups(force: boolean = false): Promise<SourceGroupCatalogData> {
     const session = this.session;
-    return this.gateway.loadSourceGroupCatalog((): boolean => this.isCurrentSession(session));
+    const revision = this.owner.sourceManagementCatalogRevision();
+    if (!force && this.cachedGroups !== undefined && this.cachedGroupsRevision === revision) {
+      return this.cachedGroups;
+    }
+    const catalog = await this.gateway.loadSourceGroupCatalog((): boolean => this.isCurrentSession(session));
+    this.cachedGroups = catalog;
+    this.cachedGroupsRevision = revision;
+    return catalog;
   }
 
   mutateGroup(params: SourceGroupMutateParams): Promise<SourceGroupCatalogData> {
@@ -597,9 +684,14 @@ export class SourceOrchestrator {
           }
         }
       } finally {
+        this.cachedGroups = undefined;
+        this.cachedGroupsRevision = -1;
         if (current()) await this.loadList(session, false, this.hasRead);
       }
-      return this.gateway.loadSourceGroupCatalog(current);
+      const fresh = await this.gateway.loadSourceGroupCatalog(current);
+      this.cachedGroups = fresh;
+      this.cachedGroupsRevision = this.owner.sourceManagementCatalogRevision();
+      return fresh;
     });
   }
 
@@ -986,7 +1078,7 @@ export class SourceOrchestrator {
   }
 
   private async applyToggles(tickets: SourceToggleTicket[], enabled: boolean, seq: number, session: number,
-    observation: SourceToggleObservationIdentity | undefined): Promise<void> {
+    observation: SourceToggleObservationIdentity | undefined, onApplied?: () => void): Promise<void> {
     const changed = new Set<string>();
     let last: ConfirmedSourceToggle | undefined;
     let cleanupWarning = '';
@@ -1034,6 +1126,8 @@ export class SourceOrchestrator {
       this.publishToggleReceipt(session, confirmed.id, confirmed.confirmation, 'succeeded', observation, undefined, sources);
       if (cleanupWarning.length > 0) this.publishStatus('warning', cleanupWarning);
       else if (incomplete) this.publishStatus('warning', '部分书源未完成启停');
+      else if (tickets.length > 1) this.publishStatus('success', `已${enabled ? '启用' : '停用'} ${changed.size} 个书源`);
+      if (changed.size > 0 && !incomplete) onApplied?.();
       if (this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0) {
         this.scheduleExternalSilentRefresh();
       }

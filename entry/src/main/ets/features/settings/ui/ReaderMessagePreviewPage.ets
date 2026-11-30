@@ -171,8 +171,16 @@ export struct ReaderMessagePreviewPage {
       overlayContent: (): void => { this.previewOverlay(); } })
       .onAreaChange((_old: Area, next: Area): void => {
         if (!this.mounted) return;
-        this.hostRect = new ReaderRectVp(readerPageAreaLength(next.globalPosition.x), readerPageAreaLength(next.globalPosition.y),
-          readerPageAreaLength(next.width), readerPageAreaLength(next.height));
+        const left = readerPageAreaLength(next.globalPosition.x);
+        const top = readerPageAreaLength(next.globalPosition.y);
+        const width = readerPageAreaLength(next.width);
+        const height = readerPageAreaLength(next.height);
+        if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) || !Number.isFinite(height)) return;
+        const prev = this.hostRect;
+        if (Math.abs(left - prev.left) > 0.1 || Math.abs(top - prev.top) > 0.1 ||
+          Math.abs(width - prev.width) > 0.1 || Math.abs(height - prev.height) > 0.1) {
+          this.hostRect = new ReaderRectVp(left, top, width, height);
+        }
       });
   }
 
@@ -192,7 +200,7 @@ export struct ReaderMessagePreviewPage {
     if (this.pageActive()) {
       ForEach([this.generation], (expected: number): void => {
         ReaderButton({ variant: 'tonal', label: '结束当前预览', layout: 'full', scheme: this.appThemeScheme,
-          actionEnabled: this.admitted(), onAction: (): void => this.end(expected) });
+          actionEnabled: true, onAction: (): void => this.end(expected) });
       }, (expected: number): string => expected.toString());
     }
   }
@@ -241,7 +249,7 @@ export struct ReaderMessagePreviewPage {
 
   @Builder
   private sampleButton(label: string, action: () => void) {
-    ReaderButton({ variant: 'tonal', label, scheme: this.appThemeScheme, layout: 'full', actionEnabled: this.admitted(), onAction: action });
+    ReaderButton({ variant: 'tonal', label, scheme: this.appThemeScheme, layout: 'full', actionEnabled: true, onAction: action });
   }
 
   @Builder
@@ -253,7 +261,7 @@ export struct ReaderMessagePreviewPage {
           this.scene === 'page-empty' ? '示例内容为空，没有读取或修改真实书籍。' : '示例内容加载失败，点击重试可查看演示状态变化。',
         actionLabel: this.scene === 'page-failure' ? '重试示例' : '',
         secondaryActionLabel: this.scene === 'page-failure' ? '结束预览' : '',
-        actionEnabled: this.owns(expected), secondaryActionEnabled: this.owns(expected),
+        actionEnabled: true, secondaryActionEnabled: true,
         onAction: (): void => this.retryPage(expected), onSecondaryAction: (): void => this.end(expected) });
     }, (expected: number): string => expected.toString());
   }
@@ -272,7 +280,7 @@ export struct ReaderMessagePreviewPage {
           onReconcile: (expected: number): void => this.reconcileNotice(expected),
           onSecondaryAction: (expected: number): void => this.end(expected) });
         ReaderButton({ variant: 'tonal', visualSize: 'small', label: '结束提醒预览', scheme: this.appThemeScheme,
-          layout: 'full', actionEnabled: this.owns(opening), onAction: (): void => this.end(opening) });
+          layout: 'full', actionEnabled: true, onAction: (): void => this.end(opening) });
       }.width('100%');
     }, (opening: number): string => `preview-notice:${opening}`);
   }
@@ -286,7 +294,7 @@ export struct ReaderMessagePreviewPage {
             Text(this.taskActive() ? '任务消息示例 · 不会导入文件' : '确认弹窗示例 · 不会执行操作')
               .layoutWeight(1).fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight).fontSize(MESSAGE_META.fontSizeFp)
               .lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp)).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
-            ReaderButton({ variant: 'tonal', visualSize: 'small', label: '结束预览', scheme: this.appThemeScheme, actionEnabled: this.owns(expected),
+            ReaderButton({ variant: 'tonal', visualSize: 'small', label: '结束预览', scheme: this.appThemeScheme, actionEnabled: true,
               onAction: (): void => this.end(expected) });
           }.width('100%').padding({ left: 19, right: 19, top: 8, bottom: 8 })
             .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme));

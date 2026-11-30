@@ -863,7 +863,7 @@ export struct ReaderControlTtsContent {
                     .responseRegion(readerUnionTouchRegion('100%', 34))
                     .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
                     .trackColor(readerAppColor('TOK_TTS_TRACK', this.appScheme))
-                    .enabled(this.sharedInput()).accessibilityText('跳转朗读句子')
+                    .accessibilityText('跳转朗读句子')
                     .onChange((value: number, mode: SliderChangeMode): void => this.changeSeekSlider(value, mode));
                 }.width('100%');
               }.width('100%').padding(8)
@@ -875,7 +875,8 @@ export struct ReaderControlTtsContent {
           }.width('100%').padding({ bottom: 10 });
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
           .onDidScroll((): void => this.reportMorphActor());
-      }.width('100%').height('100%').enabled(this.configField === '' && this.currentInputEnabled())
+      }.width('100%').height('100%')
+        .hitTestBehavior(this.configField === '' && this.currentInputEnabled() ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.configField === '' ? 'auto' : 'no-hide-descendants');
     }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).clip(true)
       .bindContentCover(this.configField !== '', this.islandConfigurationCover, this.islandCoverOptions());
@@ -993,7 +994,6 @@ export struct ReaderControlTtsContent {
           .width('100%').height(34)
           .responseRegion(readerUnionTouchRegion('100%', 34))
           .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-          .enabled(this.sharedInput())
           .trackColor(readerAppColor('TOK_TTS_TRACK', this.appScheme))
           .accessibilityText('朗读语速').onChange((value: number, mode: SliderChangeMode): void => this.changeRateSlider(value, mode));
       }.width('100%');
@@ -1020,7 +1020,7 @@ export struct ReaderControlTtsContent {
     ReaderButton({ scheme: this.appScheme, label,
       layout: 'full', visualSize: 'small',
       variant: this.timerPresetIsSelected(value) ? 'reader-island-selected' : 'reader-island',
-      primary: this.timerPresetIsSelected(value), selectionSemantic: true, actionEnabled: this.currentInputEnabled(),
+      primary: this.timerPresetIsSelected(value), selectionSemantic: true, actionEnabled: true,
       onAction: (): void => this.chooseTimerPreset(value),
     }).layoutWeight(1);
   }
@@ -1094,8 +1094,8 @@ export struct ReaderControlTtsContent {
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.id(`${this.configFocusId}:${kind}`).width('100%').constraintSize({ minHeight: 44 })
       .padding({ left: 10, right: 10, top: 5, bottom: 5 }).opacity(1)
-      .attributeModifier(new ReaderIslandControlFrame(this.appScheme, this.islandConfigReady(kind)))
-      .enabled(this.islandConfigReady(kind))
+      .attributeModifier(new ReaderIslandControlFrame(this.appScheme, kind !== 'manage' || !this.serviceBusy, 'normal', 8, this.islandConfigReady(kind)))
+      .enabled(kind !== 'manage' || !this.serviceBusy)
       .accessibilityText(kind === 'manage' ? (this.manageConfigured() ? '已配置在线 TTS，编辑服务信息' : '立即配置在线 TTS') :
         `${this.fieldLabel(kind)}：${this.fieldValue(kind)}，选择配置`)
       .onClick((): void => { if (this.islandConfigReady(kind)) this.openConfiguration(kind); });
@@ -1106,7 +1106,7 @@ export struct ReaderControlTtsContent {
   }
 
   private islandConfigInk(kind: ReaderControlTtsField | 'manage'): string {
-    return readerAppColor(readerIslandControlPaint(this.islandConfigReady(kind)).ink, this.appScheme);
+    return readerAppColor(readerIslandControlPaint(kind !== 'manage' || !this.serviceBusy).ink, this.appScheme);
   }
 
   @Builder
@@ -1173,7 +1173,8 @@ export struct ReaderControlTtsContent {
             .position({ x: this.frame().detail.x, y: this.frame().detail.y })
             .translate({ y: this.fullOnlyScrollTranslation() })
             .opacity(this.frame().detail.opacity * this.presentation().contentOpacity)
-            .blur(this.presentation().contentBlur).enabled(this.fullInput())
+            .blur(this.presentation().contentBlur).enabled(this.p() > 0)
+            .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
           Column() {
             ReaderControlTtsConfigSection({
@@ -1205,14 +1206,15 @@ export struct ReaderControlTtsContent {
             .position({ x: this.frame().config.x, y: this.frame().config.y })
             .translate({ y: this.fullOnlyScrollTranslation() })
             .opacity(this.frame().config.opacity * this.presentation().contentOpacity)
-            .blur(this.presentation().contentBlur).enabled(this.fullInput())
+            .blur(this.presentation().contentBlur).enabled(this.p() > 0)
+            .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
             .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
         }.width(this.availableWidth)
           .height(Math.max(this.frame().contentHeight,
             this.availableHeight + readerControlMorphScrollExtent(this.scrollMotion)));
       }.id(this.moduleRootId()).width(this.availableWidth).height(this.availableHeight).scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None).enableScrollInteraction((this.fullInput() || this.quickMinimumScrollInput()) && this.configField === '')
-        .enabled(this.configField === '')
+        .hitTestBehavior(this.configField === '' ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.configField === '' ? 'auto' : 'no-hide-descendants')
         .onAppear((): void => this.syncMorphScroll())
         .onWillScroll((_x: number, y: number, _state: ScrollState, source: ScrollSource): OffsetResult =>
@@ -1546,7 +1548,7 @@ export struct ReaderControlTtsContent {
             .id(this.sourceOnly === 'none' ? 'reader-control-tts-seek-slider' : '')
             .attributeModifier(new ReaderPaperMaterial())
             .width(this.frame().playback.width - 32).height(44).position({ x: 16, y: this.textMinimum()?.seekY ?? 198 })
-            .selectedColor(readerAppColor('TOK_TTS_TEAL', this.appScheme)).enabled(this.fullInput()).opacity(this.p())
+            .selectedColor(readerAppColor('TOK_TTS_TEAL', this.appScheme)).enabled(this.p() > 0).opacity(this.p())
             .accessibilityText('跳转朗读句子')
             .onChange((value: number, mode: SliderChangeMode): void => {
               this.changeSeekSlider(value, mode);
@@ -1611,7 +1613,7 @@ export struct ReaderControlTtsContent {
       .responseRegion(this.transportResponse(kind))
       .attributeModifier(new ReaderTtsTransportModifier(kind, this.p(), this.appScheme,
         Math.min(this.transportPaint(kind).width, this.transportPaint(kind).height) / 2))
-      .enabled(this.sharedInput() && !this.serviceBusy && !(this.onlineServicePage() && !this.isHttpEngineSelected()) && (kind === 'toggle' ?
+      .enabled(!this.serviceBusy && !(this.onlineServicePage() && !this.isHttpEngineSelected()) && (kind === 'toggle' ?
         this.state.status !== 'stopping' : this.hasActiveQueue()))
       .opacity((kind === 'toggle' || this.displayHasActiveQueue()) ? 1 : 0.42)
       .accessibilityText(this.controlText(kind)).onClick((): void => {
@@ -1670,8 +1672,9 @@ export struct ReaderControlTtsContent {
         }.width(this.frame().quickTimerSelect.width).height(this.frame().quickTimerSelect.height)
           .padding(0)
           .position({ x: this.frame().quickTimerSelect.x, y: this.frame().quickTimerSelect.y })
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, this.frame().quickTimerSelect.height / 2))
-          .opacity(this.frame().quickTimerSelect.opacity).enabled(this.sharedInput() && this.p() === 0)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, this.frame().quickTimerSelect.height / 2,
+            this.frame().quickTimerSelect.height / 2, this.sharedInput() && this.p() === 0))
+          .opacity(this.frame().quickTimerSelect.opacity).enabled(this.p() === 0)
           .accessibilityLevel(this.sharedInput() && this.p() === 0 ? 'auto' : 'no-hide-descendants')
           .accessibilityText(`定时${this.timerCaption()}，循环切换定时预设`)
           .accessibilityRole(AccessibilityRoleType.BUTTON)
@@ -1696,7 +1699,8 @@ export struct ReaderControlTtsContent {
         }.width(this.frame().timer.width).height(this.frame().timerCard.height)
           .padding({ left: 14, right: 14, top: this.timerCardLayout().topPadding, bottom: 14 })
           .position({ x: this.frame().timerCard.x, y: this.frame().timerCard.y })
-          .opacity(this.frame().timerCard.opacity).enabled(this.fullInput())
+          .opacity(this.frame().timerCard.opacity).enabled(this.p() > 0)
+          .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
       }.width(this.frame().timer.width).height(this.frame().timer.height)
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur)
@@ -1755,14 +1759,15 @@ export struct ReaderControlTtsContent {
         }.width(Math.max(0, this.frame().speed.width - 32)).height(this.frame().speedPresets.height)
           .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
           .position({ x: this.frame().speedPresets.x, y: this.frame().speedPresets.y })
-          .opacity(this.frame().speedPresets.opacity).enabled(this.fullInput())
+          .opacity(this.frame().speedPresets.opacity).enabled(this.p() > 0)
+          .hitTestBehavior(this.fullInput() ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.fullInput() ? 'auto' : 'no-hide-descendants');
         Slider({ value: this.effectiveRate(), min: READER_TTS_RATE_MIN, max: READER_TTS_RATE_MAX,
           step: READER_TTS_RATE_STEP, style: SliderStyle.OutSet, direction: Axis.Horizontal, reverse: false })
           .attributeModifier(new ReaderPaperMaterial())
           .width(this.frame().speedTrack.width).height(44)
           .position({ x: this.frame().speedTrack.x, y: this.frame().speedTrack.y - 20 })
-          .opacity(0.001).enabled(this.sharedInput()).accessibilityText('调整朗读语速')
+          .opacity(0.001).accessibilityText('调整朗读语速')
           .onChange((value: number, mode: SliderChangeMode): void => {
             this.changeRateSlider(value, mode);
           });
@@ -1783,7 +1788,7 @@ export struct ReaderControlTtsContent {
       }.width('100%').height(this.textMinimum()?.ratePresetPaint ?? 32).padding(0)
         .responseRegion({ x: 0, y: ((this.textMinimum()?.ratePresetPaint ?? 32) - (this.textMinimum()?.ratePreset ?? 44)) / 2,
           width: '100%', height: this.textMinimum()?.ratePreset ?? 44 })
-        .attributeModifier(new ReaderActionAccessibility(`语速${rate.toFixed(2)}倍`, this.fullInput() && this.configField === '',
+        .attributeModifier(new ReaderActionAccessibility(`语速${rate.toFixed(2)}倍`, true,
           this.effectiveRate() === rate, true, new ReaderTtsPresetModifier(this.effectiveRate() === rate, this.appScheme,
             this.fullInput() && this.configField === ''), 'nativeButton'))
         .onClick((): void => this.chooseRatePreset(rate));

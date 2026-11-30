@@ -138,6 +138,8 @@ export const TYPE_SEARCH_SOURCE_INPUT = new ReaderTextStyle(
 export const TYPE_SEARCH_SOURCE_GROUP_INPUT = TYPE_SEARCH_SOURCE_INPUT;
 export const TYPE_SEARCH_DIRECTORY_INPUT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 18, undefined, 'system', 'figmaNode');
+export const TYPE_SEARCH_DIRECTORY_SHEET_INPUT = new ReaderTextStyle(
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11.5, 16, undefined, 'system', 'appBaseline');
 // The frozen complex-directory demo specifies an explicit 13/20 line box.
 export const TYPE_SEARCH_MANGA_DIRECTORY_INPUT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, MANGA_DIRECTORY_VISUAL.searchFontSize,

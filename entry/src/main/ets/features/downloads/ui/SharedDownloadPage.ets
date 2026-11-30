@@ -17,7 +17,7 @@ import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft, reader
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { prepareSharedDownloadFonts, sharedDownloadFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
-import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
+import { DOWNLOAD_VISUAL } from './SharedDownloadVisualSpec';
 import { TYPE_APP_ROW_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE } from './DownloadTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -30,13 +30,13 @@ import { readerAvailableWindowHeight, readerScaledControlHeight } from '../../..
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiAction, SharedDownloadUiIntent, SharedDownloadViewState } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 import { SharedDownloadBookList, SharedDownloadBookListOwner, SharedDownloadBookListPaint, SharedDownloadIdleFrame,
-  SharedDownloadHeader, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock, SharedDownloadStorageDock,
+  SharedDownloadHeader, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock,
   sharedDownloadChapterUnit, sharedDownloadFocusKey, sharedDownloadFontScale, sharedDownloadControlHeight,
   type SharedDownloadFrameView, type SharedDownloadBookListView, type SharedDownloadFilterField, type DownloadChoice } from './SharedDownloadBookList';
 import { SharedDownloadChapterList, SharedDownloadChapterListOwner, SharedDownloadChapterListPaint,
   type SharedDownloadChapterListView } from './SharedDownloadChapterList';
 import { SharedDownloadSheets, SharedDownloadSheetsOwner, SharedDownloadSheetsPaint, DownloadOperationsHeader,
-  DownloadOperationsBody, DownloadSheetContent, DownloadStorageCleanupIcon, DownloadConfirmationSurface, DownloadConfirmationSurfaceBody,
+  DownloadOperationsBody, DownloadSheetContent, DownloadConfirmationSurface, DownloadConfirmationSurfaceBody,
   type SharedDownloadSheetsView } from './SharedDownloadSheets';
 
 /** Native implementation of the user-approved shared-download-demo.html layout. */
@@ -169,6 +169,7 @@ export struct SharedDownloadPage {
       dockLeftInset: (): number => this.dockLeftInset(),
       dockRightInset: (): number => this.dockRightInset(),
       canEnterManaging: (): boolean => this.canEnterManaging(),
+      storageSheetOpen: (): boolean => this.sheet === 'settings',
       nativeChrome: (): boolean => this.nativeChrome(),
       setHeaderScrolled: (scrolled: boolean): void => this.setHeaderScrolled(scrolled),
       back: (): void => this.back(),
@@ -278,7 +279,6 @@ export struct SharedDownloadPage {
       operationsHeader: (opening: number): void => this.renderOperationsHeader(opening),
       operationsBody: (opening: number): void => this.renderOperationsBody(opening),
       editingSheetContent: (opening: number): void => this.renderEditingSheetContent(opening),
-      storageCleanupIcon: (): void => this.renderStorageCleanupIcon(),
       confirmationSurface: (opening: number, width: number, height: number): void =>
         this.renderConfirmationSurface(opening, width, height),
       confirmationBody: (opening: number, viewportHeight: number): void => this.renderConfirmationSurfaceBody(opening, viewportHeight),
@@ -427,9 +427,6 @@ export struct SharedDownloadPage {
   }
 
   @Builder
-  private renderStorageCleanupIcon() { DownloadStorageCleanupIcon({ owner: this.sheets }); }
-
-  @Builder
   private renderConfirmationSurface(opening: number, width: number, height: number) {
     DownloadConfirmationSurface(this.sheets, { opening, width, height });
   }
@@ -443,7 +440,7 @@ export struct SharedDownloadPage {
   private pageContent() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageBody();
-    }.width('100%').height('100%').enabled(!this.sheets.modalBlocking())
+    }.width('100%').height('100%')
       .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
       .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default);
   }
@@ -467,12 +464,8 @@ export struct SharedDownloadPage {
   private fixedDock() {
     if (this.fixedFooterDockVisible()) {
       Column() {
-        if (this.managing || this.bookList.detail() !== undefined) {
-          SharedDownloadSelectionDock({ owner: this.bookList });
-        } else {
-          SharedDownloadStorageDock({ owner: this.bookList });
-        }
-      }.width('100%').enabled(!this.sheets.modalBlocking())
+        SharedDownloadSelectionDock({ owner: this.bookList });
+      }.width('100%')
         .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default)
         .responseRegion(readerLayoutCarrierResponseRegion());
@@ -859,7 +852,7 @@ export struct SharedDownloadPage {
 
   private dockFallbackHeight(): number {
     if (!this.managing && this.bookList.detail() === undefined) {
-      return 54;
+      return 0;
     }
     const scale = this.frameView.fontScale();
     const summaryLine = (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number) * scale;
@@ -966,7 +959,7 @@ export struct SharedDownloadPage {
   private compactDockVisible(): boolean {
     if (this.managing) return false;
     const detail = this.bookList.detail();
-    return detail === undefined || !(detail.sourceId === 'local' && this.chapterList.currentChapter() === undefined);
+    return detail !== undefined && !(detail.sourceId === 'local' && this.chapterList.currentChapter() === undefined);
   }
 
   private fixedSelectionDockVisible(): boolean {

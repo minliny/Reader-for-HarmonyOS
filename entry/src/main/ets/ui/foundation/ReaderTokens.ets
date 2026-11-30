@@ -1,4 +1,5 @@
 import { readerAppColor, readerThemeDefinition } from './ReaderThemeRegistry';
+import { TOK_SCREEN_INSET } from './ReaderLayoutTokens';
 // ============================================================================
 // ReaderTokens — 共享设计令牌。墨纸青松 2.0 的日夜颜色由主题注册表发布。
 // 分类: App / Reader / Navigation / Settings / Surface / Text / Border / Spacing /
@@ -107,8 +108,8 @@ export const TOK_META_BG = readerAppColor('TOK_META_BG', 'day');
 export const TOK_SETTING_ICON_BG = readerAppColor('TOK_SETTING_ICON_BG', 'day');
 // 设置内联动作浅松绿底。
 export const TOK_SETTING_ACTION_BG = readerAppColor('TOK_SETTING_ACTION_BG', 'day');
-// HarmonyOS calibration: 首页顶部栏 (AppTopBar) 水平内边距 (Figma 标题定位 x:20)。
-export const TOK_HOME_TOP_BAR_INSET = 20;
+// HarmonyOS calibration: 首页顶部栏 (AppTopBar) 水平内边距，对齐正文卡片 16vp 边距。
+export const TOK_HOME_TOP_BAR_INSET: number = TOK_SCREEN_INSET;
 
 // ----------------------------------------------------------------------------
 // Spacing — 间距刻度 (space/*)

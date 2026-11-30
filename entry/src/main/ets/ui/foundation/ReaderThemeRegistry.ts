@@ -1,5 +1,5 @@
 // Generated from Reader-UI/theme/registry.json. Do not edit.
-// SHA256 253400936358bf4fa1b1cdc0b58e59825d2db2f650f6c9ca4bd69cff51b95c5a
+// SHA256 21a2dacc7fe9677306a0ce0fc4ba53a2b3ee6102df3300d568a29ec2561f0cdc
 import { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole } from './ReaderAppColors.ts';
 export { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole };
 export type ReaderThemeId = "day" | "warm" | "night" | "warmNight" | "paper" | "green" | "paperNight" | "greenNight";

@@ -54,6 +54,31 @@ export struct ReaderControlChapterProgressCard {
     (_revision: number): ((value: number, mode: SliderChangeMode) => void) =>
     (_value: number, _mode: SliderChangeMode): void => {};
 
+  private readonly paperMaterial: ReaderPaperMaterial = new ReaderPaperMaterial();
+  private cachedCardFrameKey: string = '';
+  private cachedCardFrame: ReaderPanelFrame | undefined = undefined;
+  private cachedAccessibilityKey: string = '';
+  private cachedAccessibility: ReaderAccessibilityActions | undefined = undefined;
+  private cachedProgressRevision: number = -1;
+  private cachedProgressCallback: ((value: number, mode: SliderChangeMode) => void) | undefined = undefined;
+
+  private cardFrameModifier(): ReaderPanelFrame {
+    const key = `${this.appScheme}:${this.frosted ? 1 : 0}`;
+    if (this.cachedCardFrame === undefined || this.cachedCardFrameKey !== key) {
+      this.cachedCardFrameKey = key;
+      this.cachedCardFrame = new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted);
+    }
+    return this.cachedCardFrame;
+  }
+
+  private boundProgressChangeHandler(): (value: number, mode: SliderChangeMode) => void {
+    if (this.cachedProgressCallback === undefined || this.cachedProgressRevision !== this.progressInputRevision) {
+      this.cachedProgressRevision = this.progressInputRevision;
+      this.cachedProgressCallback = this.progressChangeHandler(this.progressInputRevision);
+    }
+    return this.cachedProgressCallback;
+  }
+
   build() {
     Column({ space: 0 }) {
       this.chapterRow();
@@ -64,7 +89,7 @@ export struct ReaderControlChapterProgressCard {
     .id('reader-control-chapter-progress-card')
     .height(this.cardHeight)
     .alignItems(HorizontalAlign.Start)
-    .attributeModifier(new ReaderPanelFrame('reader-card', this.appScheme, false, undefined, undefined, this.frosted));
+    .attributeModifier(this.cardFrameModifier());
   }
 
   @Builder
@@ -110,12 +135,17 @@ export struct ReaderControlChapterProgressCard {
   private nextChapterFocusId(): string { return `reader-control-next-chapter:${this.actionScope}`; }
 
   private chapterAccessibility(): ReaderAccessibilityActions {
-    const scope = this.actionScope;
-    const actions: ReaderAccessibleAction[] = [];
-    if (this.previousEnabled) actions.push({ label: '上一章', run: (): void => this.onPreviousChapter() });
-    if (this.nextEnabled) actions.push({ label: '下一章', run: (): void => this.onNextChapter() });
-    return new ReaderAccessibilityActions(actions, this.nextEnabled ? this.nextChapterFocusId() : '',
-      (): boolean => this.actionScope === scope && this.chapterActionsCurrent(scope));
+    const key = `${this.actionScope}:${this.previousEnabled ? 1 : 0}:${this.nextEnabled ? 1 : 0}`;
+    if (this.cachedAccessibility === undefined || this.cachedAccessibilityKey !== key) {
+      const scope = this.actionScope;
+      const actions: ReaderAccessibleAction[] = [];
+      if (this.previousEnabled) actions.push({ label: '上一章', run: (): void => this.onPreviousChapter() });
+      if (this.nextEnabled) actions.push({ label: '下一章', run: (): void => this.onNextChapter() });
+      this.cachedAccessibilityKey = key;
+      this.cachedAccessibility = new ReaderAccessibilityActions(actions, this.nextEnabled ? this.nextChapterFocusId() : '',
+        (): boolean => this.actionScope === scope && this.chapterActionsCurrent(scope));
+    }
+    return this.cachedAccessibility;
   }
 
   @Builder
@@ -161,7 +191,7 @@ export struct ReaderControlChapterProgressCard {
           width: '100%', height: Math.max(44, this.bookmarkHeight) })
         .padding(0).backgroundColor(Color.Transparent)
         .accessibilityText(this.pageBookmarkStatus === 'bookmarked' ? '已加书签，点击移除' : '加书签')
-        .enabled(this.bookmarkInputEnabled)
+        .enabled(this.pageBookmarkEnabled)
         .onTouch(this.onBookmarkPress)
         .opacity(this.pageBookmarkEnabled ? 1 : .45)
         .onClick(this.bookmarkClickHandler(this.actionScope));
@@ -203,9 +233,10 @@ export struct ReaderControlChapterProgressCard {
       .trackColor(readerAppColor('TOK_BORDER', this.appScheme))
       .showSteps(false)
       .showTips(false)
+      .enableHapticFeedback(false)
       .accessibilityText('阅读进度')
-      .attributeModifier(new ReaderPaperMaterial())
-      .onChange(this.progressChangeHandler(this.progressInputRevision))
+      .attributeModifier(this.paperMaterial)
+      .onChange(this.boundProgressChangeHandler())
       .layoutWeight(1)
       .height(this.progressLaneHeight);
 

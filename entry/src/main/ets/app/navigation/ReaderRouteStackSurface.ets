@@ -579,7 +579,7 @@ export struct ReaderRouteStackSurface {
     .translate({ x: this.laneX(route, lane) })
     .opacity(this.laneOpacity(route, lane))
     .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
-    .enabled(this.laneAcceptsInput(route))
+    .enabled(!(route === 'detail' && this.readerDetailScene?.phase === 'retired'))
     .hitTestBehavior(this.laneAcceptsInput(route) ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants');
   }

@@ -24,7 +24,7 @@ export const TYPE_DOWNLOAD_TAG = new ReaderTextStyle(
   DOWNLOAD_VISUAL.tagFontSize, 14, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_BOOK_TITLE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, DOWNLOAD_VISUAL.fontBoldWeight,
-  15, 20, undefined, 'system', 'appBaseline');
+  14, 20, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_SECTION_LABEL = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, DOWNLOAD_VISUAL.fontMediumWeight,
   DOWNLOAD_VISUAL.bodyFontSize, 18, undefined, 'system', 'appBaseline');
@@ -78,7 +78,7 @@ export const TYPE_DOWNLOAD_LIST_TOOLS = new ReaderTextStyle(
   DOWNLOAD_VISUAL.listToolsFontSize, 16, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_SOURCE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, DOWNLOAD_VISUAL.fontRegularWeight,
-  12, 16, undefined, 'system', 'appBaseline');
+  11, 15, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_RANGE_HINT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, DOWNLOAD_VISUAL.fontRegularWeight,
   DOWNLOAD_VISUAL.rangeHintFontSize, 16, undefined, 'system', 'appBaseline');

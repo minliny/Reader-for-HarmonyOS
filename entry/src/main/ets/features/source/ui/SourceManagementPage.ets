@@ -373,7 +373,7 @@ export struct SourceManagementPage {
 
   @State @Watch('publishBackPreviewBlock') private moreMenuOpen: boolean = false;
 
-  @State @Watch('publishBackPreviewBlock') private batchMode: boolean = false;
+  @State @Watch('onBatchModeChanged') private batchMode: boolean = false;
 
   @State @Watch('publishBackPreviewBlock') private groupOpen: boolean = false;
 
@@ -510,6 +510,11 @@ export struct SourceManagementPage {
     return false;
   }
 
+  private onBatchModeChanged(): void {
+    this.publishBackPreviewBlock();
+    this.onGeometryInputsChanged();
+  }
+
   private publishBackPreviewBlock(): void {
     if (!this.mounted) return;
     const blocked = this.groupOpen || this.moreMenuOpen || this.batchMode ||
@@ -558,6 +563,7 @@ export struct SourceManagementPage {
 
   private onV9ListInputChanged(): void {
     if (!this.inputEnabled) this.filters.closeMoreMenu();
+    if (this.inputEnabled) this.list.flushPendingProjection();
     if (this.inputEnabled && this.v9Pane === 'list') this.recovery.scheduleImportStatusReadyObservation();
   }
 
@@ -735,9 +741,8 @@ export struct SourceManagementPage {
       .id('reader-source-content')
       .width('100%')
       .height('100%')
-      .enabled(this.inputEnabled && !this.groupOpen && !this.moreMenuOpen)
-      .accessibilityLevel(this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Down) this.cancelToolsReturnFocus('touch');
       })
@@ -752,9 +757,8 @@ export struct SourceManagementPage {
       .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
       .backgroundColor(this.batchMode ? Color.Transparent : readerAppColor('TOK_PAPER', this.appThemeScheme))
       .border(this.batchMode ? undefined : { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-      .enabled(this.inputEnabled && !this.groupOpen && !this.moreMenuOpen)
-      .accessibilityLevel(this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
+      .hitTestBehavior(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion());
   }
 
@@ -769,7 +773,7 @@ export struct SourceManagementPage {
         trailing: (): void => {
           this.sourceBatchHeaderAction(this.list.visibleBatchSelected() ? '取消全选' : '全选', (): void => this.list.toggleVisibleBatch());
         },
-      }).transition(this.list.batchTransition());
+      });
     } else {
       PageBackBar({
         floating: true, centered: true, elevation: 'floating',
@@ -787,7 +791,8 @@ export struct SourceManagementPage {
             selectionState: this.moreMenuOpen ? 'selected' : 'none',
             onFocused: (): void => this.onToolsEntryFocused(identity, 'header'),
             onTap: (): void => this.filters.toggleMoreMenu() });
-        }.id('reader-source-header-tools').enabled(!this.groupOpen)
+        }.id('reader-source-header-tools')
+          .hitTestBehavior(this.groupOpen ? HitTestMode.None : HitTestMode.Default)
           .accessibilityLevel(this.groupOpen ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_old: Area, area: Area): void => this.filters.recordMoreAnchor(identity, area));
       }
@@ -865,8 +870,8 @@ export struct SourceManagementPage {
     const metrics = ReaderWindowCoordinator.metrics();
     const headerInputs = JSON.stringify([this.viewportWidth > 0 ? this.viewportWidth : metrics.windowRect.width, metrics.systemFontScale,
       metrics.densityPixels, readerInteractiveSafeLeft(metrics), readerInteractiveSafeRight(metrics),
-      this.embeddedWide ? this.originX : undefined]);
-    const footerInputs = JSON.stringify([headerInputs, this.list.footerFallbackHeight()]);
+      this.embeddedWide ? this.originX : undefined, this.batchMode]);
+    const footerInputs = JSON.stringify([headerInputs, this.list.footerFallbackHeight(), this.batchMode]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
@@ -916,6 +921,7 @@ export struct SourceManagementPage {
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;
     input.contentHorizontalPadding = 16;
     input.contentHorizontalSafeArea = 'interactive';
+    input.footerSurface = this.batchMode ? 'transparent' : 'solid';
     input.contentEndInset = input.footerHeight;
     this.geometry = resolveReaderPageGeometry(input);
     this.observeVerificationGeometry();

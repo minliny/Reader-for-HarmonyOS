@@ -187,10 +187,9 @@ export struct MainTabShell {
       if (this.sharedBottomNavigationHeight >= 0) {
         Row().height(this.sharedBottomNavigationHeight).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
       } else {
-        ForEach([this.navigationGeneration], (generation: number) => {
-          ReaderBottomNavigation({ current: this.activeTab, onSelect: (key: string): void => this.requestMainTab(key, generation),
-            onCurrentTap: (key: string): void => this.requestCurrentTab(key, generation) });
-        }, (generation: number): string => generation.toString());
+        ReaderBottomNavigation({ current: this.activeTab,
+          onSelect: (key: string): void => this.requestMainTab(key, this.navigationGeneration),
+          onCurrentTap: (key: string): void => this.requestCurrentTab(key, this.navigationGeneration) });
       }
     }
   }

@@ -15,7 +15,7 @@ export struct RulesManagementSurface {
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
-  identity: string = '';
+  @Prop identity: string = '';
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string): void => {};
   onBack: () => void = (): void => {};

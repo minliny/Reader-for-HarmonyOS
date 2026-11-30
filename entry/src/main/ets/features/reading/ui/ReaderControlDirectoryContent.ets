@@ -10,6 +10,8 @@ import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryT
 import hilog from '@ohos.hilog';
 import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
 import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
@@ -85,13 +87,12 @@ class ControlDirectoryDataSource implements IDataSource {
     this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
   }
   replace(rows: ReaderControlDirectoryRow[]): void {
-    // Values can change while row identity remains stable. Notify changed
-    // rows individually; use a reload only for a structural key change.
-    const structural = rows.length !== this.rows.length ||
-      rows.some((row: ReaderControlDirectoryRow, index: number): boolean => row.key !== this.rows[index].key);
+    const oldKeys = this.rows.map((row: ReaderControlDirectoryRow): string => row.key);
+    const nextKeys: string[] = [];
     const admitted = new Map<string, ControlDirectoryRowAdmission>();
-    const changed: number[] = [];
-    rows.forEach((row: ReaderControlDirectoryRow, index: number): void => {
+    const changedKeys = new Set<string>();
+    rows.forEach((row: ReaderControlDirectoryRow): void => {
+      nextKeys.push(row.key);
       const previous = this.admitted.get(row.key);
       const bookmark = controlDirectoryBookmarkSignature(row.bookmark);
       const sameChapter = previous?.chapter === undefined || row.chapter === undefined ? previous?.chapter === row.chapter :
@@ -101,18 +102,13 @@ class ControlDirectoryDataSource implements IDataSource {
       } else {
         admitted.set(row.key, { revision: ++this.revision,
           chapter: row.chapter === undefined ? undefined : snapshotReaderDirectoryData([row.chapter])[0], bookmark });
-        changed.push(index);
+        if (previous !== undefined) changedKeys.add(row.key);
       }
     });
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
     this.admitted = admitted;
-    if (structural) {
-      for (const listener of this.listeners) listener.onDataReloaded();
-    } else {
-      for (const index of changed) {
-        for (const listener of this.listeners) listener.onDataChange(index);
-      }
-    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -921,7 +917,7 @@ export struct ReaderControlDirectoryContent {
       .id('reader-control-directory-tab-' + tab)
       .accessibilityText(title)
       .responseRegion({ x: 0, y: 0, width: this.tabWidth(), height: this.tabHeight() })
-      .attributeModifier(new ReaderActionAccessibility(title, this.tabsInteractive(), this.tab === tab, true,
+      .attributeModifier(new ReaderActionAccessibility(title, true, this.tab === tab, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, this.tabsInteractive()), 'nativeButton'))
       .onClick((): void => {
         if (!this.currentContent(presentation()) || !this.tabsInteractive()) return;
@@ -936,7 +932,7 @@ export struct ReaderControlDirectoryContent {
   private directoryToolbar(presentation: number = this.layoutPresentation ?? 0) {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderDirectoryToolbar({ editingHost: this.editingHost,
-        variant: 'full-directory', actionEnabled: this.toolbarInteractive(),
+        variant: 'full-directory', actionEnabled: true,
         naturalFieldHeightVp: this.selectedMinimum()?.full.fieldHeightVp ?? 0,
         naturalInputHeightVp: this.selectedMinimum()?.full.inputHeightVp ?? 0,
         inputMinimumWidthVp: this.selectedMinimum()?.full.inputMinimumWidthVp ?? TYPE_SEARCH_DIRECTORY_INPUT.fontSizeFp * 6 * this.fontScale(),
@@ -1031,7 +1027,7 @@ export struct ReaderControlDirectoryContent {
         readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.width(44).height(44).padding(0).margin({ right: 5, bottom: 5 }).borderRadius(8).backgroundColor(Color.Transparent)
-      .attributeModifier(new ReaderActionAccessibility(title, this.toolbarInteractive(), false, true,
+      .attributeModifier(new ReaderActionAccessibility(title, true, false, true,
         new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 8, 8, this.toolbarInteractive()), 'nativeButton'))
       .onClick((): void => {
         if (!this.currentContent(presentation) || !this.toolbarInteractive()) return;
@@ -1118,7 +1114,7 @@ export struct ReaderControlDirectoryContent {
         .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
       if (this.displaySnapshot().catalogState !== 'loading') {
         ReaderRecoveryAction({ label: this.displaySnapshot().catalogState === 'failed' ? '重试加载目录' : '加载完整目录',
-          generation: this.layoutPresentation, actionEnabled: this.currentInputEnabled(),
+          generation: this.layoutPresentation, actionEnabled: true,
           onReconcile: (expected: number): void => this.reconcileCatalog(expected, this.sessionKey) });
       }
     }.width('100%').padding({ left: 8, right: 8, top: 2, bottom: 2 });
@@ -1139,7 +1135,7 @@ export struct ReaderControlDirectoryContent {
               this.displaySnapshot().catalogState === 'loading' ? '正在加载完整目录' : '目录尚未加载完整',
             actionLabel: this.displayCatalogComplete() === false && this.displaySnapshot().catalogState !== 'loading' ?
               (this.displaySnapshot().catalogState === 'failed' ? '重试加载目录' : '加载完整目录') : '',
-            actionEnabled: this.currentInputEnabled(),
+            actionEnabled: true,
             actionGeneration: this.layoutPresentation,
             mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
             onAction: (expected: number): void => this.reconcileCatalog(expected, this.sessionKey) });
@@ -1262,7 +1258,7 @@ export struct ReaderControlDirectoryContent {
         .width(Math.max(0, this.availableWidth - 2)).height(this.toolbarHeight())
         .position({ x: 1, y: this.contentGeometry().toolbarTop }).clip(true)
         .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-        .enabled(this.queryInteractive())
+        .enabled(this.progress > 0)
         .accessibilityLevel(this.queryInteractive() ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.queryInteractive() ? HitTestMode.Default : HitTestMode.None);
       if (this.shortContent) {

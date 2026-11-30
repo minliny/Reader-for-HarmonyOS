@@ -15,7 +15,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerPageSafeLeft, readerPageSafeRight } from '../../../ui/layout/ReaderPageGeometry';
-import { DOWNLOAD_VISUAL, downloadVisualColor, sharedDownloadSheetMaxHeight } from './SharedDownloadVisualSpec';
+import { DOWNLOAD_VISUAL, sharedDownloadSheetMaxHeight } from './SharedDownloadVisualSpec';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_RANGE_HINT, TYPE_DOWNLOAD_STORAGE_TOTAL, TYPE_DOWNLOAD_STORAGE_VALUE } from './DownloadTypography';
 import { TYPE_APP_ROW_LABEL, TYPE_DOWNLOAD_BODY,
   readerLineHeightFp,
@@ -43,7 +43,7 @@ import type { SharedDownloadExpectedChapter } from '../application/SharedDownloa
 import { chooseSharedDownloadRange, editSharedDownloadRangeBound, observeSharedDownloadRangeCatalog,
   openSharedDownloadRangeDraft, resetSharedDownloadRangeDraft, sharedDownloadCustomRangeProof,
   type SharedDownloadRangeDraft } from '../application/SharedDownloadRangeDraft';
-import { SharedDownloadActionButton, sharedDownloadChapterUnit, sharedDownloadFocusKey, sharedDownloadVisualIcon, type DownloadChoice,
+import { SharedDownloadActionButton, sharedDownloadChapterUnit, sharedDownloadFocusKey, type DownloadChoice,
   sharedDownloadPrimaryInk, sharedDownloadSelectWidth, sharedDownloadControlHeight,
   sharedDownloadChapterProof, sharedDownloadChapterIsRunning, sharedDownloadCurrentChapter, type SharedDownloadFilterField, type SharedDownloadFrameView } from './SharedDownloadBookList';
 
@@ -72,7 +72,6 @@ export interface SharedDownloadSheetSlots {
   readonly operationsHeader: (opening: number) => void;
   readonly operationsBody: (opening: number) => void;
   readonly editingSheetContent: (opening: number) => void;
-  readonly storageCleanupIcon: () => void;
   readonly confirmationSurface: (opening: number, width: number, height: number) => void;
   readonly confirmationBody: (opening: number, viewportHeight: number) => void;
 }
@@ -560,10 +559,10 @@ export class SharedDownloadSheetsOwner {
     const operationsSheet = this.isOperationsSheet();
     const sheetVisible = hasSheet && (!operationsSheet || this.view.modal.confirmation().length === 0);
     const scrim = resolveReaderModalScrimSpec(this.view.input.appearancePreferences(), scheme,
-      hasSheet ? this.sheetScrimColor() : downloadVisualColor('scrim', scheme),
+      hasSheet ? this.sheetScrimColor() : readerAppColor('app.scrim.modal', scheme),
       hasSheet && this.operationsSheetUsesNativeMaterial()).scrimColor;
-    const pageInk = downloadVisualColor('ink', scheme);
-    const statusPaper = readerScrimmedOpaqueColor(downloadVisualColor('paper', scheme), scrim);
+    const pageInk = readerAppColor('TOK_INK', scheme);
+    const statusPaper = readerScrimmedOpaqueColor(readerAppColor('TOK_PAPER', scheme), scrim);
     const statusInk = readerScrimmedOpaqueColor(pageInk, scrim);
     let navigationPaper = statusPaper;
     let navigationInk = statusInk;
@@ -948,7 +947,6 @@ export function SharedDownloadSheets($$: SharedDownloadSheetsOwnerSlot) {
     ForEach([$$.owner.sheetActorAttachment], (attachment: number): void => {
       Stack() { DownloadSheetOverlay($$.owner, { attachment: attachment, ownerGeneration: $$.owner.sheetActorOwner }); }.width('100%').height('100%')
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD ? $$.owner.sheetLayoutTag() : undefined)
-        .enabled($$.owner.view.modal.confirmation().length === 0)
         .accessibilityLevel($$.owner.view.modal.confirmation().length > 0 ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior($$.owner.view.modal.confirmation().length > 0 ? HitTestMode.None : HitTestMode.Transparent);
     }, (attachment: number): string => attachment.toString());
@@ -1028,9 +1026,7 @@ function DownloadOperationsSurface(owner: SharedDownloadSheetsOwner, input: Down
       header: (): void => owner.view.sheetSlots.operationsHeader(input.opening),
       body: (): void => owner.view.sheetSlots.operationsBody(input.opening) })
       .hitTestBehavior(HitTestMode.Default);
-  }.opacity(owner.view.modal.confirmation().length > 0 ? 0 : 1)
-    .animation(owner.view.input.reduceMotion() ? readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim'))
-    .width('100%')
+  }.width('100%')
     .padding({ left: owner.sheetSafeLeft(), right: owner.sheetSafeRight() })
     .onAppear((): void => owner.onSheetActorAppeared(input.attachment, input.ownerGeneration, 'operations:' + input.opening, input.opening))
     .transition(owner.view.input.reduceMotion() ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : TransitionEffect.asymmetric(
@@ -1127,7 +1123,7 @@ function DownloadEditingSheetFooter(owner: SharedDownloadSheetsOwner, input: Dow
         }, focusTarget: '', inSheet: true, ownerGeneration: owner.view.frame.mount.presentationGeneration() });
     }.width('100%').padding({ left: resolveSheetSpec('download-sheet').horizontalInset, right: resolveSheetSpec('download-sheet').horizontalInset,
       top: TOK_SPACE_SM, bottom: owner.sheetFooterBottomInset() })
-      .border({ width: { top: TOK_BORDER_W }, color: downloadVisualColor('line', owner.view.frame.scheme()) })
+      .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) })
       .onAreaChange(owner.sheetAreaHandler('footer', input.opening));
     }
   }
@@ -1162,7 +1158,7 @@ function DownloadFilterSheet(owner: SharedDownloadSheetsOwner, input: DownloadFi
   Row({ space: DOWNLOAD_VISUAL.settingsGap }) {
     Text('下载状态').fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
       .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).layoutWeight(1);
+      .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme())).layoutWeight(1);
     ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
       value: owner.view.books.stateChoices().find((choice: DownloadChoice): boolean => choice.id === owner.view.filters().state)?.label ?? '全部状态',
       options: owner.view.books.stateChoices().map((choice: DownloadChoice): string => choice.label),
@@ -1176,11 +1172,11 @@ function DownloadFilterSheet(owner: SharedDownloadSheetsOwner, input: DownloadFi
       },
     });
   }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.settingsHeight })
-    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: downloadVisualColor('line', owner.view.frame.scheme()) });
+    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) });
   Row({ space: DOWNLOAD_VISUAL.settingsGap }) {
     Text('书源').fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
       .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).layoutWeight(1);
+      .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme())).layoutWeight(1);
     ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
       value: owner.sourceFilterLabel(),
       menuKind: 'source',
@@ -1196,7 +1192,7 @@ function DownloadFilterSheet(owner: SharedDownloadSheetsOwner, input: DownloadFi
       },
     });
   }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.settingsHeight })
-    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: downloadVisualColor('line', owner.view.frame.scheme()) });
+    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) });
 }
 
 @Builder
@@ -1242,102 +1238,138 @@ interface DownloadSettingsSheetInput {
   readonly opening: number;
 }
 
+function storageBarOccupiedTotal(summary: DownloadStorageSummary): number {
+  const retained = Math.max(0, summary.retainedBytes ?? 0);
+  const automatic = Math.max(0, summary.automaticBytes ?? 0);
+  return Math.max(summary.totalBytes ?? 0, retained + automatic);
+}
+
+function storageBarWeight(bytes: number | undefined, summary: DownloadStorageSummary): number {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return 0;
+  const total = storageBarOccupiedTotal(summary);
+  if (total <= 0) return 0;
+  return Math.max(4, Math.round(bytes / total * 100));
+}
+
 @Builder
 function DownloadSettingsSheet(owner: SharedDownloadSheetsOwner, input: DownloadSettingsSheetInput) {
   DownloadStorageSummaryContent({ owner });
+  Text('自动保存设置').width('100%').fontFamily(TYPE_DOWNLOAD_META_LINE.fontFamily).fontWeight(TYPE_DOWNLOAD_META_LINE.fontWeight)
+    .fontSize(TYPE_DOWNLOAD_META_LINE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META_LINE.lineHeightFp, TYPE_DOWNLOAD_META_LINE.fontSizeFp)).halfLeading(true)
+    .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()))
+    .margin({ top: 12, bottom: 6 });
   Column({ space: 0 }) {
-    Text('自动保存设置').width('100%').fontFamily(TYPE_DOWNLOAD_META_LINE.fontFamily).fontWeight(TYPE_DOWNLOAD_META_LINE.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_META_LINE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META_LINE.lineHeightFp, TYPE_DOWNLOAD_META_LINE.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()))
-      .margin({ top: DOWNLOAD_VISUAL.storageSettingsTitleTop });
-  Row({ space: DOWNLOAD_VISUAL.storageSettingsGap }) {
-    Text('空间上限').layoutWeight(1).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-      .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme()));
-    ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
-      value: owner.limitLabels()[owner.limitIndex()] ?? '暂不可用',
-      options: owner.limitLabels(),
-      selectedIndex: owner.limitIndex(),
-      controlWidth: owner.storageSelectWidth(),
-      actionEnabled: owner.view.input.storagePolicy() !== undefined && !owner.view.input.storagePolicyBusy(),
-      onSelect: (_index: number, value: string): void => owner.changeStoragePolicy(input.opening, 'capacity', value),
-    });
-  }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.storageSettingsHeight })
-    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: downloadVisualColor('line', owner.view.frame.scheme()) });
-  Row({ space: DOWNLOAD_VISUAL.storageSettingsGap }) {
-    Text('多久未阅读后清理').layoutWeight(1).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-      .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme()));
-    ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
-      value: owner.dayLabels()[owner.daysIndex()] ?? '暂不可用',
-      options: owner.dayLabels(),
-      selectedIndex: owner.daysIndex(),
-      controlWidth: owner.storageSelectWidth(),
-      actionEnabled: owner.view.input.storagePolicy() !== undefined && !owner.view.input.storagePolicyBusy(),
-      onSelect: (_index: number, value: string): void => owner.changeStoragePolicy(input.opening, 'expiry', value),
-    });
-  }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.storageSettingsHeight })
-    .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: downloadVisualColor('line', owner.view.frame.scheme()) });
-  }.width('100%').border({ width: { top: DOWNLOAD_VISUAL.borderWidth }, color: downloadVisualColor('line', owner.view.frame.scheme()) });
+    Row({ space: DOWNLOAD_VISUAL.storageSettingsGap }) {
+      Text('空间上限').layoutWeight(1).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
+        .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
+        .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme()));
+      ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
+        value: owner.limitLabels()[owner.limitIndex()] ?? '暂不可用',
+        options: owner.limitLabels(),
+        selectedIndex: owner.limitIndex(),
+        controlWidth: owner.storageSelectWidth(),
+        actionEnabled: owner.view.input.storagePolicy() !== undefined && !owner.view.input.storagePolicyBusy(),
+        onSelect: (_index: number, value: string): void => owner.changeStoragePolicy(input.opening, 'capacity', value),
+      });
+    }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.storageSettingsHeight })
+      .border({ width: { bottom: DOWNLOAD_VISUAL.borderWidth }, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) });
+    Row({ space: DOWNLOAD_VISUAL.storageSettingsGap }) {
+      Text('多久未阅读后清理').layoutWeight(1).fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
+        .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp)).halfLeading(true)
+        .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme()));
+      ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
+        value: owner.dayLabels()[owner.daysIndex()] ?? '暂不可用',
+        options: owner.dayLabels(),
+        selectedIndex: owner.daysIndex(),
+        controlWidth: owner.storageSelectWidth(),
+        actionEnabled: owner.view.input.storagePolicy() !== undefined && !owner.view.input.storagePolicyBusy(),
+        onSelect: (_index: number, value: string): void => owner.changeStoragePolicy(input.opening, 'expiry', value),
+      });
+    }.width('100%').constraintSize({ minHeight: DOWNLOAD_VISUAL.storageSettingsHeight });
+  }.width('100%').padding({ left: 14, right: 14 })
+    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', owner.view.frame.scheme()))
+    .borderRadius(14);
 }
 
 @Builder
 function DownloadStorageSummaryContent($$: SharedDownloadSheetsOwnerSlot) {
-  // Empty native Text has a different fallback baseline from Chromium.
-  // Preserve the same numeric actor and the approved empty line box.
-  Flex({ direction: FlexDirection.Row, alignItems: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ? ItemAlign.Start : ItemAlign.Baseline }) {
-    Text('已下载内容').layoutWeight(1).fontFamily(TYPE_DOWNLOAD_BODY.fontFamily).fontWeight(TYPE_DOWNLOAD_BODY.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_BODY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BODY.lineHeightFp, TYPE_DOWNLOAD_BODY.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', $$.owner.view.frame.scheme())).margin({ right: DOWNLOAD_VISUAL.storageSummaryGap,
-        top: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ? DOWNLOAD_VISUAL.storageUnknownSummaryLabelTop * $$.owner.view.frame.fontScale() : 0 });
-    Text(formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes))
-      .fontFeature('"tnum" 1')
-      .fontFamily(TYPE_DOWNLOAD_STORAGE_TOTAL.fontFamily).fontWeight(TYPE_DOWNLOAD_STORAGE_TOTAL.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_STORAGE_TOTAL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_STORAGE_TOTAL.lineHeightFp, TYPE_DOWNLOAD_STORAGE_TOTAL.fontSizeFp)).halfLeading(true)
-      .constraintSize({ minHeight: (TYPE_DOWNLOAD_STORAGE_TOTAL.lineHeightFp as number) * $$.owner.view.frame.fontScale() })
-      .fontColor(downloadVisualColor('ink', $$.owner.view.frame.scheme())).textAlign(TextAlign.End);
-  }.width('100%').constraintSize({ minHeight: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ?
-    DOWNLOAD_VISUAL.storageUnknownSummaryMinHeight * $$.owner.view.frame.fontScale() : 0 });
-  Column({ space: DOWNLOAD_VISUAL.storageBreakdownGap }) {
-    DownloadStorageRetentionRow($$.owner, { label: '保留下载', caption: '长期保留，仅手动删除', bytes: (): number | undefined => $$.owner.view.input.storageSummary().retainedBytes });
-    DownloadStorageRetentionRow($$.owner, { label: '自动保存', caption: '阅读时保存，按设置自动清理', bytes: (): number | undefined => $$.owner.view.input.storageSummary().automaticBytes });
-  }.width('100%').margin({ top: DOWNLOAD_VISUAL.storageBreakdownTop });
-  Row({ space: DOWNLOAD_VISUAL.storageFreeGap }) {
-    Text('设备可用空间').layoutWeight(1).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('muted', $$.owner.view.frame.scheme()));
-    Text(formatDownloadStorageBytes($$.owner.view.input.storageSummary().availableBytes))
-      .fontFeature('"tnum" 1')
-      .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
-      .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
-      .constraintSize({ minHeight: (TYPE_DOWNLOAD_META.lineHeightFp as number) * $$.owner.view.frame.fontScale() })
-      .fontColor(downloadVisualColor('muted', $$.owner.view.frame.scheme())).textAlign(TextAlign.End);
-  }.width('100%').margin({ top: DOWNLOAD_VISUAL.storageFreeTop, bottom: DOWNLOAD_VISUAL.storageFreeBottom });
+  Column({ space: 0 }) {
+    // Empty native Text has a different fallback baseline from Chromium.
+    // Preserve the same numeric actor and the approved empty line box.
+    Flex({ direction: FlexDirection.Row, alignItems: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ? ItemAlign.Start : ItemAlign.Baseline }) {
+      Text('已占用空间').layoutWeight(1).fontFamily(TYPE_DOWNLOAD_BODY.fontFamily).fontWeight(TYPE_DOWNLOAD_BODY.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_BODY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BODY.lineHeightFp, TYPE_DOWNLOAD_BODY.fontSizeFp)).halfLeading(true)
+        .fontColor(readerAppColor('TOK_INK', $$.owner.view.frame.scheme())).margin({ right: DOWNLOAD_VISUAL.storageSummaryGap,
+          top: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ? DOWNLOAD_VISUAL.storageUnknownSummaryLabelTop * $$.owner.view.frame.fontScale() : 0 });
+      Text(formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes))
+        .fontFeature('"tnum" 1')
+        .fontFamily(TYPE_DOWNLOAD_STORAGE_TOTAL.fontFamily).fontWeight(TYPE_DOWNLOAD_STORAGE_TOTAL.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_STORAGE_TOTAL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_STORAGE_TOTAL.lineHeightFp, TYPE_DOWNLOAD_STORAGE_TOTAL.fontSizeFp)).halfLeading(true)
+        .constraintSize({ minHeight: (TYPE_DOWNLOAD_STORAGE_TOTAL.lineHeightFp as number) * $$.owner.view.frame.fontScale() })
+        .fontColor(readerAppColor('TOK_INK', $$.owner.view.frame.scheme())).textAlign(TextAlign.End);
+    }.width('100%').constraintSize({ minHeight: formatDownloadStorageBytes($$.owner.view.input.storageSummary().totalBytes).length === 0 ?
+      DOWNLOAD_VISUAL.storageUnknownSummaryMinHeight * $$.owner.view.frame.fontScale() : 0 });
+    if ($$.owner.view.input.storageSummary().retainedBytes !== undefined || $$.owner.view.input.storageSummary().automaticBytes !== undefined) {
+      Row({ space: 2 }) {
+        if (storageBarWeight($$.owner.view.input.storageSummary().retainedBytes, $$.owner.view.input.storageSummary()) > 0) {
+          Row().height('100%')
+            .layoutWeight(storageBarWeight($$.owner.view.input.storageSummary().retainedBytes, $$.owner.view.input.storageSummary()))
+            .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', $$.owner.view.frame.scheme()));
+        }
+        if (storageBarWeight($$.owner.view.input.storageSummary().automaticBytes, $$.owner.view.input.storageSummary()) > 0) {
+          Row().height('100%')
+            .layoutWeight(storageBarWeight($$.owner.view.input.storageSummary().automaticBytes, $$.owner.view.input.storageSummary()))
+            .backgroundColor(readerAppColor('TOK_ACCENT', $$.owner.view.frame.scheme()));
+        }
+      }.width('100%').height(8).borderRadius(999).clip(true).margin({ top: 10 })
+        .backgroundColor(readerAppColor('TOK_LINE', $$.owner.view.frame.scheme()));
+    }
+    Column({ space: DOWNLOAD_VISUAL.storageBreakdownGap }) {
+      DownloadStorageRetentionRow($$.owner, { label: '保留下载', caption: '长期保留，仅手动删除', dotRole: 'TOK_PRIMARY_DARK', bytes: (): number | undefined => $$.owner.view.input.storageSummary().retainedBytes });
+      DownloadStorageRetentionRow($$.owner, { label: '自动保存', caption: '阅读时保存，按设置自动清理', dotRole: 'TOK_ACCENT', bytes: (): number | undefined => $$.owner.view.input.storageSummary().automaticBytes });
+    }.width('100%').margin({ top: DOWNLOAD_VISUAL.storageBreakdownTop });
+    Row({ space: DOWNLOAD_VISUAL.storageFreeGap }) {
+      Text('设备可用空间').layoutWeight(1).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+        .fontColor(readerAppColor('TOK_MUTED', $$.owner.view.frame.scheme()));
+      Text(formatDownloadStorageBytes($$.owner.view.input.storageSummary().availableBytes))
+        .fontFeature('"tnum" 1')
+        .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+        .constraintSize({ minHeight: (TYPE_DOWNLOAD_META.lineHeightFp as number) * $$.owner.view.frame.fontScale() })
+        .fontColor(readerAppColor('TOK_MUTED', $$.owner.view.frame.scheme())).textAlign(TextAlign.End);
+    }.width('100%').margin({ top: DOWNLOAD_VISUAL.storageFreeTop });
+  }.width('100%').padding(14)
+    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', $$.owner.view.frame.scheme()))
+    .borderRadius(14);
 }
 
 interface DownloadStorageRetentionRowInput {
   readonly label: string;
   readonly caption: string;
+  readonly dotRole: 'TOK_PRIMARY_DARK' | 'TOK_ACCENT';
   readonly bytes: () => number | undefined;
 }
 
 @Builder
 function DownloadStorageRetentionRow(owner: SharedDownloadSheetsOwner, input: DownloadStorageRetentionRowInput) {
   Row({ space: DOWNLOAD_VISUAL.storageRowGap }) {
+    Row().width(8).height(8).borderRadius(4).margin({ top: 6 })
+      .backgroundColor(readerAppColor(input.dotRole, owner.view.frame.scheme()));
     Column({ space: DOWNLOAD_VISUAL.storageCaptionGap }) {
       Text(input.label).width('100%').fontFamily(TYPE_DOWNLOAD_BODY.fontFamily).fontWeight(TYPE_DOWNLOAD_BODY.fontWeight)
         .fontSize(TYPE_DOWNLOAD_BODY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BODY.lineHeightFp, TYPE_DOWNLOAD_BODY.fontSizeFp)).halfLeading(true)
-        .fontColor(downloadVisualColor('ink', owner.view.frame.scheme()));
+        .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme()));
       Text(input.caption).width('100%').fontFamily(TYPE_DOWNLOAD_META_LINE.fontFamily).fontWeight(TYPE_DOWNLOAD_META_LINE.fontWeight)
         .fontSize(TYPE_DOWNLOAD_META_LINE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META_LINE.lineHeightFp, TYPE_DOWNLOAD_META_LINE.fontSizeFp)).halfLeading(true)
-        .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()));
+        .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()));
     }.layoutWeight(1);
     Text(formatDownloadStorageBytes(input.bytes()))
       .fontFeature('"tnum" 1')
       .fontFamily(TYPE_DOWNLOAD_STORAGE_VALUE.fontFamily).fontWeight(TYPE_DOWNLOAD_STORAGE_VALUE.fontWeight)
       .fontSize(TYPE_DOWNLOAD_STORAGE_VALUE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_STORAGE_VALUE.lineHeightFp, TYPE_DOWNLOAD_STORAGE_VALUE.fontSizeFp)).halfLeading(true)
       .constraintSize({ minHeight: (TYPE_DOWNLOAD_STORAGE_VALUE.lineHeightFp as number) * owner.view.frame.fontScale() })
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).textAlign(TextAlign.End);
+      .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme())).textAlign(TextAlign.End);
   }.width('100%').alignItems(VerticalAlign.Top);
 }
 
@@ -1348,16 +1380,9 @@ interface DownloadClearStorageButtonInput {
 
 @Builder
 function DownloadClearStorageButton(owner: SharedDownloadSheetsOwner, input: DownloadClearStorageButtonInput) {
-  ReaderButton({ scheme: owner.view.frame.scheme(), variant: 'tonal', visualSize: 'large', layout: 'full',
+  ReaderButton({ scheme: owner.view.frame.scheme(), variant: 'danger', visualSize: 'large', layout: 'full',
     label: owner.storageCleanLabel(), focusId: sharedDownloadFocusKey('storage-clean'), actionEnabled: owner.storageCleanupAvailable(),
-    leading: (): void => owner.view.sheetSlots.storageCleanupIcon(),
     onAction: (): void => owner.openStorageCleanup(input.ownerGeneration, input.opening) });
-}
-
-@Builder
-export function DownloadStorageCleanupIcon($$: SharedDownloadSheetsOwnerSlot) {
-  Image(sharedDownloadVisualIcon($$.owner.storageCleanupAvailable() ? 'trash' : 'trash_disabled', $$.owner.view.frame.scheme()))
-    .width(DOWNLOAD_VISUAL.storageActionIconSize).height(DOWNLOAD_VISUAL.storageActionIconSize);
 }
 
 interface DownloadRangeSheetInput {
@@ -1388,7 +1413,7 @@ function DownloadRangeSheet(owner: SharedDownloadSheetsOwner, input: DownloadRan
       .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
       .lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp, TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp))
       .halfLeading(true)
-      .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()))
+      .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()))
       .width('100%')
       .margin({ top: 4, bottom: 4 });
   }
@@ -1403,7 +1428,7 @@ function DownloadRangeSheet(owner: SharedDownloadSheetsOwner, input: DownloadRan
         .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp, TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp))
         .halfLeading(true)
-        .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()))
+        .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()))
         .width('100%')
         .margin({ top: 6 });
     }
@@ -1414,7 +1439,7 @@ function DownloadRangeSheet(owner: SharedDownloadSheetsOwner, input: DownloadRan
         .fontSize(TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_RANGE_HINT.lineHeightFp, TYPE_DOWNLOAD_RANGE_HINT.fontSizeFp))
         .halfLeading(true)
-        .fontColor(downloadVisualColor('danger', owner.view.frame.scheme()))
+        .fontColor(readerAppColor('TOK_DANGER', owner.view.frame.scheme()))
         .width('100%')
         .margin({ top: 4 });
     }
@@ -1442,7 +1467,7 @@ function DownloadRangeInputs(owner: SharedDownloadSheetsOwner, input: DownloadRa
   Row({ space: DOWNLOAD_VISUAL.actionGap }) {
     DownloadRangeBoundInput(owner, { start: true, opening: input.opening, revision: input.revision });
     Text('至').fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight).fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CONTROL.lineHeightFp, TYPE_DOWNLOAD_CONTROL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()));
+      .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()));
     DownloadRangeBoundInput(owner, { start: false, opening: input.opening, revision: input.revision });
   }.width('100%').margin({ top: DOWNLOAD_VISUAL.rangeSelectionTop });
 }
@@ -1465,13 +1490,13 @@ function DownloadRangeBoundInput(owner: SharedDownloadSheetsOwner, input: Downlo
     .layoutWeight(1).type(InputType.Number)
     .enabled(owner.paint().rangeDraft.catalog !== undefined && !owner.paint().rangeDraft.catalogChanged)
     .constraintSize({ minHeight: readerScaledControlHeight(44, DOWNLOAD_VISUAL.controlLineHeight, owner.view.frame.fontScale()) })
-    .borderRadius(10)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('TOK_LINE_STRONG', owner.view.frame.scheme()) })
+    .borderRadius(10)
     .padding({ left: 12, right: 12 })
     .placeholderColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()))
     .fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight)
     .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CONTROL.lineHeightFp, TYPE_DOWNLOAD_CONTROL.fontSizeFp))
-    .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).backgroundColor(readerAppColor('TOK_SURFACE_FIELD', owner.view.frame.scheme()))
+    .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme())).backgroundColor(readerAppColor('TOK_SURFACE_FIELD', owner.view.frame.scheme()))
     .onChange((value: string): void => owner.updateRangeBound(value, input.start, input.opening, input.revision));
 }
 
@@ -1482,15 +1507,14 @@ interface DownloadConfirmationOverlayInput {
 @Builder
 function DownloadConfirmationOverlay(owner: SharedDownloadSheetsOwner, input: DownloadConfirmationOverlayInput) {
   Stack({ alignContent: Alignment.TopStart }) {
-    // A nested confirmation keeps the sheet's existing backdrop in place.
-    if (owner.view.modal.sheet().length === 0 && !owner.paint().sheetExitPending) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
-          downloadVisualColor('scrim', owner.view.frame.scheme())))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no');
-    }
+    Stack().width('100%').height('100%')
+      .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
+        readerAppColor('app.scrim.modal', owner.view.frame.scheme())))
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+      .accessibilityLevel('no')
+      .transition(TransitionEffect.OPACITY.animation(owner.view.input.reduceMotion() ?
+        readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim')));
     ReaderDialogViewport({ host: owner.confirmationHost(), edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,
       content: (width: number, height: number): void =>
         owner.view.sheetSlots.confirmationSurface(input.opening, width, height),

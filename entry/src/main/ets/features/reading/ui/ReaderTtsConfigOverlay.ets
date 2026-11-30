@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { AnimatorResult } from '@ohos.animator';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimColor, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -24,10 +25,12 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT, ReaderLayoutOver
   from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantNativeAudit';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { READER_REDUCED_FADE_MS, READER_SHEET_CLOSE_MS } from '../../../ui/foundation/ProductMotionTiming';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '../application/ReaderOnlineTtsProfile';
-import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderTtsConfigChoice } from '../presentation/ReaderTtsConfigOptions';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { PopupSurfaceSpec, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -44,6 +47,7 @@ const FORM_GROUP_GAP = 14;
 const FORM_FIELD_GAP = 6;
 const STATUS_PADDING = 12;
 const FORMAT_GAP = 8;
+let ttsOverlayChromeSequence = 0;
 
 interface ReaderTtsPreviewMetrics {
   readonly fullWidth: number;
@@ -65,7 +69,12 @@ export struct ReaderTtsConfigOverlay {
   @StorageLink('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private surfaceOpacity: number = 1;
+  @State private scrimOpacity: number = 1;
   private mountAnimator: AnimatorResult | undefined = undefined;
+  private closeTimer: number | undefined = undefined;
+  private dismissGeneration: number = 0;
+  private readonly overlayChromeId: number = ++ttsOverlayChromeSequence;
+  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
 
   private panelLayoutKey: string = '';
   private cachedPanelLayout: ReaderTtsConfigPanelLayout | undefined = undefined;
@@ -81,6 +90,7 @@ export struct ReaderTtsConfigOverlay {
   @Prop listLoadFailed: boolean = false;
   @Prop manager: boolean = false;
   @Prop windowModal: boolean = false;
+  @Prop @Watch('onOverlayVisibleChanged') overlayVisible: boolean = true;
   @Prop closeFocusId: string = '';
   @Prop voicePicker: boolean = false;
   @Prop inlineAnchor: ReaderRectVp | undefined = undefined;
@@ -101,6 +111,7 @@ export struct ReaderTtsConfigOverlay {
   onPut: (config: ReaderTtsConfigurationDraft) => Promise<void> = (): Promise<void> => Promise.resolve();
   onDelete: (id: number) => Promise<void> = (): Promise<void> => Promise.resolve();
   onClose: (identity: string) => void = (): void => {};
+  onDismissed: (identity: string) => void = (): void => {};
   onManage: (identity: string) => void = (_identity: string): void => {};
   onBusyChange: (busy: boolean) => void = (): void => {};
   @State private draftId: number = -1;
@@ -118,6 +129,10 @@ export struct ReaderTtsConfigOverlay {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.scrimOpacity = this.windowModal && !this.reduceMotion && this.overlayVisible ? 0 : (this.overlayVisible ? 1 : 0);
+    if (this.windowModal && this.overlayVisible) {
+      this.claimChrome();
+    }
     if (this.manager && this.windowModal) {
       this.releaseKeyboardAvoidance = ReaderWindowCoordinator.acquireReaderKeyboardResize();
     }
@@ -132,9 +147,81 @@ export struct ReaderTtsConfigOverlay {
     try { animator?.cancel(); } catch (_) {}
   }
 
+  private clearCloseTimer(): void {
+    if (this.closeTimer === undefined) return;
+    clearTimeout(this.closeTimer);
+    this.closeTimer = undefined;
+  }
+
+  private chromeClaimToken(): string {
+    return `tts-config-overlay:${this.overlayChromeId}`;
+  }
+
+  private claimChrome(): void {
+    if (!this.windowModal) return;
+    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.appThemeScheme,
+      readerAppColor('app.scrim.modal', this.appThemeScheme), false, false, true, false);
+    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken(),
+      readerAppScrimmedStatusChrome(this.appThemeScheme, scrimColor), {
+        owner: this.manager ? 'tts-manager' : 'tts-config',
+        mountId: `${this.overlayChromeId}:${this.selectionId}`,
+        accepts: (): boolean => this.mounted && this.windowModal && this.overlayVisible,
+      });
+    const previousLease = this.chromeClaimLease;
+    this.chromeClaimLease = nextLease;
+    previousLease?.release();
+  }
+
+  private releaseChromeClaim(): void {
+    const lease = this.chromeClaimLease;
+    this.chromeClaimLease = undefined;
+    lease?.release();
+  }
+
+  private onOverlayVisibleChanged(): void {
+    if (!this.mounted || !this.windowModal) return;
+    if (this.overlayVisible) {
+      this.dismissGeneration += 1;
+      this.clearCloseTimer();
+      this.claimChrome();
+      this.surfaceOpacity = 1;
+      this.scrimOpacity = 1;
+      return;
+    }
+    this.beginDismissMotion();
+  }
+
+  private beginDismissMotion(): void {
+    this.stopPreview();
+    this.stopMountAnimator();
+    this.releaseChromeClaim();
+    this.clearCloseTimer();
+    const dismissGeneration = ++this.dismissGeneration;
+    const identity = this.selectionId;
+    const finish = (): void => {
+      if (!this.mounted || dismissGeneration !== this.dismissGeneration) return;
+      this.clearCloseTimer();
+      this.onDismissed(identity);
+    };
+    const closeDuration = this.reduceMotion ? READER_REDUCED_FADE_MS : READER_SHEET_CLOSE_MS;
+    this.closeTimer = setTimeout(finish, closeDuration + 120);
+    try {
+      this.getUIContext().animateTo(this.reduceMotion ? readerMotionReducedFadeParam(finish) :
+        readerMotionAnimateParam('app.sheet.scrim', false, finish), (): void => {
+        this.scrimOpacity = 0;
+        this.surfaceOpacity = 0;
+      });
+    } catch (_) {
+      finish();
+    }
+  }
+
   aboutToDisappear(): void {
+    this.dismissGeneration += 1;
+    this.clearCloseTimer();
     this.stopMountAnimator();
     this.stopPreview();
+    this.releaseChromeClaim();
     this.mounted = false;
     this.generation += 1;
     this.onBusyChange(false);
@@ -142,6 +229,8 @@ export struct ReaderTtsConfigOverlay {
     this.releaseKeyboardAvoidance = undefined;
   }
   private onIdentityChanged(): void {
+    this.dismissGeneration += 1;
+    this.clearCloseTimer();
     this.stopPreview();
     this.generation += 1;
     this.busy = false;
@@ -154,8 +243,15 @@ export struct ReaderTtsConfigOverlay {
         this.onBusyChange(false);
     });
     this.errorText = '';
+    if (this.mounted && this.windowModal && this.overlayVisible) {
+      this.claimChrome();
+    }
   }
-  private close(): void { this.stopPreview(); if (!this.busy) this.onClose(this.selectionId); }
+  private close(): void {
+    if (this.windowModal && !this.overlayVisible) return;
+    this.stopPreview();
+    if (!this.busy) this.onClose(this.selectionId);
+  }
 
   private surfaceSpec(): PopupSurfaceSpec { return resolvePopupSpec(this.boundedSpecId()); }
 
@@ -332,7 +428,12 @@ export struct ReaderTtsConfigOverlay {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack().width('100%').height('100%')
         .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
-          this.manager ? readerAppColor('app.scrim.modal', this.appThemeScheme) : Color.Transparent, false, this.manager))
+          this.windowModal || this.manager ? readerAppColor('app.scrim.modal', this.appThemeScheme) : Color.Transparent,
+          false, this.windowModal || this.manager))
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+        .opacity(this.windowModal ? this.scrimOpacity : 1)
+        .accessibilityLevel('no')
         .onClick((): void => {
           this.observePreviewInput('scrim-click');
           this.close();
@@ -340,6 +441,8 @@ export struct ReaderTtsConfigOverlay {
       this.configurationPanel();
     }.id(this.layoutOverlay?.id()).width(this.windowModal ? '100%' : this.availableWidth)
       .height(this.windowModal ? '100%' : this.availableHeight).zIndex(20)
+      .hitTestBehavior(!this.windowModal || this.overlayVisible ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(!this.windowModal || this.overlayVisible ? 'auto' : 'no-hide-descendants')
       .onTouch((event: TouchEvent): void => {
         if (event.type === TouchType.Up) this.observePreviewInput('cover-touch-up');
       })
@@ -358,11 +461,18 @@ export struct ReaderTtsConfigOverlay {
           this.layoutSurfaceHint() : undefined)
         .position({ x: this.panelLayout().rect.left - (this.windowModal ? 0 : this.inlineHost?.left ?? 0),
           y: this.panelLayout().rect.top - (this.windowModal ? 0 : this.inlineHost?.top ?? 0) })
-        .opacity(this.reduceMotion ? 1 : this.surfaceOpacity)
+        .opacity(this.surfaceOpacity)
         .hitTestBehavior(HitTestMode.Default)
         .onAppear((): void => {
+          if (this.windowModal && !this.overlayVisible) return;
           this.stopMountAnimator();
           if (!this.reduceMotion) {
+            if (this.windowModal) {
+              this.scrimOpacity = 0;
+              this.getUIContext().animateTo(readerMotionAnimateParam('app.sheet.scrim', false), (): void => {
+                if (this.mounted && this.overlayVisible) this.scrimOpacity = 1;
+              });
+            }
             if (readerTransitionFrameSamplingEnabled()) {
               this.surfaceOpacity = 0.96;
               try {
@@ -388,11 +498,12 @@ export struct ReaderTtsConfigOverlay {
             } else {
               this.surfaceOpacity = 0.96;
               this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
-                if (this.mounted) this.surfaceOpacity = 1;
+                if (this.mounted && (!this.windowModal || this.overlayVisible)) this.surfaceOpacity = 1;
               });
             }
           } else {
             this.surfaceOpacity = 1;
+            if (this.windowModal) this.scrimOpacity = 1;
           }
           if (readerTransitionsEnabled()) {
             const id = this.surfaceNativeId();

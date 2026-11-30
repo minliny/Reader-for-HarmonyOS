@@ -138,6 +138,14 @@ struct Index {
   @State private sourceOpeningGeneration: number = 0;
   @State private sourceBackPreviewBlocked: boolean = false;
   @State private sourceToolsOpeningGeneration: number = 0;
+  @State private discoverOpeningGeneration: number = 0;
+  @State private rulesOpeningGeneration: number = 0;
+  @State private syncOpeningGeneration: number = 0;
+  @State private rssOpeningGeneration: number = 0;
+  @State private rssManagementOpeningGeneration: number = 0;
+  @State private rssEditorOpeningGeneration: number = 0;
+  @State private rssSourceFeedOpeningGeneration: number = 0;
+  @State private rssEntryDetailOpeningGeneration: number = 0;
   private publishNavigation(snapshot: ReaderNavigationSnapshot): void {
     const restoringDirectory = this.route === 'reading' && snapshot.route === 'directory' &&
       snapshot.directoryReturnTarget === 'detail';
@@ -169,6 +177,14 @@ struct Index {
       const to = snapshot.route;
       if (to === 'source') this.sourceOpeningGeneration = snapshot.generation;
       else if (to === 'sourceTools') this.sourceToolsOpeningGeneration = snapshot.generation;
+      else if (to === 'discover') this.discoverOpeningGeneration = snapshot.generation;
+      else if (to === 'rulesManagement') this.rulesOpeningGeneration = snapshot.generation;
+      else if (to === 'sync') this.syncOpeningGeneration = snapshot.generation;
+      else if (to === 'rss') this.rssOpeningGeneration = snapshot.generation;
+      else if (to === 'rssSubscriptionManagement') this.rssManagementOpeningGeneration = snapshot.generation;
+      else if (to === 'rssSubscriptionEditor') this.rssEditorOpeningGeneration = snapshot.generation;
+      else if (to === 'rssSourceFeed') this.rssSourceFeedOpeningGeneration = snapshot.generation;
+      else if (to === 'rssEntryDetail') this.rssEntryDetailOpeningGeneration = snapshot.generation;
       if (fromReader && !toReader) {
         // Advance native policy with the same navigation decision, before the normal page mounts.
         ReaderWindowCoordinator.requestAppChrome();
@@ -422,7 +438,6 @@ struct Index {
       this.pageOverlays();
     }
     .width('100%').height('100%')
-    .enabled(!this.arkWebCapturesInput)
     .hitTestBehavior(this.arkWebCapturesInput ? HitTestMode.None : HitTestMode.Default)
     .accessibilityLevel(this.arkWebCapturesInput ? 'no-hide-descendants' : 'auto');
   }
@@ -714,7 +729,12 @@ struct Index {
       route: this.route, generation: this.navigationGeneration, mounting: this.detailShelfAdmissionMount,
       instance: this.journeys.rssInstanceIdentity, owner: this.journeys.runtime(), foreground: this.searchAppForeground,
       covered: this.arkWebCapturesInput, section: this.settingsSection, sourceOpening: this.sourceOpeningGeneration,
-      sourceToolsOpening: this.sourceToolsOpeningGeneration, expandedLayout: this.expandedLayout(), reduceMotion: this.appReduceMotion,
+      sourceToolsOpening: this.sourceToolsOpeningGeneration, discoverOpening: this.discoverOpeningGeneration,
+      rulesOpening: this.rulesOpeningGeneration, syncOpening: this.syncOpeningGeneration,
+      rssOpening: this.rssOpeningGeneration, rssManagementOpening: this.rssManagementOpeningGeneration,
+      rssEditorOpening: this.rssEditorOpeningGeneration, rssSourceFeedOpening: this.rssSourceFeedOpeningGeneration,
+      rssEntryDetailOpening: this.rssEntryDetailOpeningGeneration,
+      expandedLayout: this.expandedLayout(), reduceMotion: this.appReduceMotion,
       footerHeight: this.primaryTabFooterHeight, settingsScrollTop: this.settingsHomeScrollTopRequest,
     };
   }

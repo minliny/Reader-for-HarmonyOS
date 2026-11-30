@@ -1572,10 +1572,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         // The persistent launch capsule also needs its parent above the raw
         // page sibling; its own zIndex only orders children inside this host.
         .zIndex($$.overlay.sessionLaunch !== undefined ? 8 : 7)
-        // The selected demo replaces controls when the source drawer opens.
-        // Retain the real control session/close animation without painting it
-        // underneath the drawer's translucent scrim.
-        .visibility($$.view.sourceSwitchVisible() ? Visibility.Hidden : Visibility.Visible)
+        // Keep the control bar rendered beneath SourceSwitchPanel's scrim while
+        // ReaderShell disables input, focus, and accessibility on readingContent.
         .hitTestBehavior(HitTestMode.Transparent);
       if ($$.overlay.sessionLaunch !== undefined) {
         ReaderSessionLaunchStage({
@@ -1613,7 +1611,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           .opacity($$.overlay.sessionLaunch.sourceTransfer === 'presenting' ? $$.overlay.sessionLaunchStageOpacity : 0).zIndex(8)
           // Pass uncovered touches to the page. The capsule button consumes its own pointer stream.
           .hitTestBehavior(HitTestMode.Transparent)
-          .visibility($$.view.sourceSwitchVisible() || $$.view.controlObscured() ? Visibility.Hidden : Visibility.Visible)
+          .visibility($$.view.controlObscured() ? Visibility.Hidden : Visibility.Visible)
           .transition($$.view.reduceMotion() ? TransitionEffect.asymmetric(
             TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()), TransitionEffect.IDENTITY) :
             TransitionEffect.IDENTITY);
@@ -1644,7 +1642,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       // ordinary reading and while controls are presented. Cover any retained
       // page-owned information text before painting native system chrome.
       if ($$.view.windowChromeActive() &&
-        !$$.view.sourceSwitchVisible() && !$$.view.controlObscured() &&
+        !$$.view.controlObscured() &&
         ($$.chrome.windowControlsPresented || $$.chrome.readerSettingsSnapshot.hideStatusBar !== true)) {
         // Read the observed revision inside the child update function: a static
         // metrics getter alone never subscribes this paint node to later measures.

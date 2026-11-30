@@ -104,7 +104,16 @@ export struct SourceJourneySurface {
   private checkBack: (() => boolean) | undefined = undefined;
   private unsubscribe: (() => void) | undefined;
   private mounted: boolean = false;
+  private lastGroupSourcesRef: BookSource[] | undefined = undefined;
+  private lastGroupCatalogRef: SourceGroupCatalogData | undefined = undefined;
   private readonly chromeClaimToken: string = `source-journey-surface:${++sourceJourneySurfaceChromeSeq}`;
+
+  private updateProjectedRows(sources: BookSource[], catalog: SourceGroupCatalogData | undefined): void {
+    if (sources === this.lastGroupSourcesRef && catalog === this.lastGroupCatalogRef) return;
+    this.lastGroupSourcesRef = sources;
+    this.lastGroupCatalogRef = catalog;
+    this.projectedRows = sourceV9GroupRows(sources, catalog);
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -112,7 +121,7 @@ export struct SourceJourneySurface {
       if (this.showingTools ? this.presentation.tools(this.identity) !== undefined : this.presentation.isManagementCurrent(this.identity)) {
         const original = this.view.operation.original;
         this.view = view;
-        this.projectedRows = sourceV9GroupRows(view.sources, this.catalog);
+        this.updateProjectedRows(view.sources, this.catalog);
         if (!this.showingTools && original?.method === 'source.group.mutate' && original.blocked &&
           view.operation.original?.blocked !== true) void this.refreshCatalog();
       }
@@ -189,7 +198,7 @@ export struct SourceJourneySurface {
   private publishCatalog(catalog: SourceGroupCatalogData): void {
     if (this.catalog !== undefined && catalog.revision < this.catalog.revision) return;
     this.catalog = catalog;
-    this.projectedRows = sourceV9GroupRows(this.view.sources, catalog);
+    this.updateProjectedRows(this.view.sources, catalog);
   }
 
   private async mutateGroup(params: SourceGroupMutateParams): Promise<void> {
@@ -340,13 +349,16 @@ export struct SourceJourneySurface {
     if (action === 'subscriptions' || action === 'groups') this.openPane(action);
     else if (action === 'detect') this.openCheck(ids, '批量检测', true);
     else if (action === 'export') host?.exportAll(this.identity);
-    else if (action === 'enable' || action === 'disable') host?.toggleSources(ids, action === 'enable', this.identity);
-    else if (action === 'move') {
+    else if (action === 'enable' || action === 'disable') {
+      host?.toggleSources(ids, action === 'enable', this.identity, (): void => {
+        if (this.mounted && this.presentation.isManagementCurrent(this.identity)) this.batchApplied += 1;
+      });
+    } else if (action === 'move') {
       if (ids.length === 0) return;
       this.listDialogGeneration += 1;
       this.moveBack = undefined;
       this.moveCatalogError = false;
-      this.moveCatalogLoading = true;
+      this.moveCatalogLoading = this.catalog === undefined;
       this.moveSourceIds = ids.slice();
       void this.refreshCatalog();
     } else if (action === 'delete') {
@@ -384,7 +396,11 @@ export struct SourceJourneySurface {
       if (action !== 'cancel' && action !== 'delete') return;
       const ids = this.deleteSourceIds.slice();
       this.deleteSourceIds = [];
-      if (action === 'delete') this.presentation.management(this.identity)?.deleteSources(ids, this.identity);
+      if (action === 'delete') {
+        this.presentation.management(this.identity)?.deleteSources(ids, this.identity, (): void => {
+          if (this.mounted && this.presentation.isManagementCurrent(this.identity)) this.batchApplied += 1;
+        });
+      }
     } else if (action === 'cancel') {
       this.moveSourceIds = [];
       this.moveCatalogLoading = false;
@@ -453,9 +469,8 @@ export struct SourceJourneySurface {
         }.id(readerTransitionsEnabled() ? `reader-source-v9-${opening.pane}-motion` : undefined).width('100%').height('100%')
           .renderGroup(this.paneMotion?.actor === opening.pane)
           .translate({ x: this.paneTranslation(opening.pane) }).opacity(this.paneOpacity(opening.pane))
-          .enabled(this.paneMotion?.popping !== true)
-          .hitTestBehavior(this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
-          .accessibilityLevel(this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
+          .hitTestBehavior(this.paneMotion?.popping === true || this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
+          .accessibilityLevel(this.paneMotion?.popping === true || this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
       }, (opening: SourceJourneyPaneOpening): string => `${opening.pane}:${opening.generation}`);
       if (this.pane === 'list' && this.moveSourceIds.length > 0 && !this.moveCatalogDialogVisible()) {
         ForEach([this.listDialogGeneration], (generation: number): void => {
@@ -670,7 +685,7 @@ export struct SourceJourneySurface {
       onRetryLoad: (): void => {
         if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.retryLoad(this.identity);
       },
-    }).enabled(this.listIsInteractive()).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
+    }).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutDebugExcluded', this.pane !== 'list')
       .accessibilityLevel(this.listIsInteractive() ? 'auto' : 'no-hide-descendants');
   }

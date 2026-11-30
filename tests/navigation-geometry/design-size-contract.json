@@ -6,8 +6,8 @@
   "defaultDensityPxPerVp": 3.5,
   "theme": {
     "day": {
-      "TOK_PAPER": "#FFECE5D8",
-      "TOK_CARD_BG": "#FFF9F6F0",
+      "TOK_PAPER": "#FFF2EDE3",
+      "TOK_CARD_BG": "#FFFBF8F3",
       "TOK_SURFACE_ELEVATED": "#FFFFFDF9",
       "TOK_PRIMARY_DARK": "#FF1F3D31",
       "TOK_INK": "#FF1D1B18",
@@ -15,8 +15,8 @@
       "TOK_READ_SURFACE": "#FFFFFAF4"
     },
     "night": {
-      "TOK_PAPER": "#FF0F1110",
-      "TOK_CARD_BG": "#FF1B1F1C",
+      "TOK_PAPER": "#FF131514",
+      "TOK_CARD_BG": "#FF1E221F",
       "TOK_SURFACE_ELEVATED": "#FF272C28",
       "TOK_PRIMARY_DARK": "#FF7BB094",
       "TOK_INK": "#FFECE8E0",
@@ -47,11 +47,28 @@
     "sourceSwitchVisual": {
       "normalSideInset": 16,
       "bookPaddingY": 6,
+      "coverWidth": 70,
+      "coverHeight": 98,
+      "bookHeight": 110,
       "columnHeight": 32
     },
     "sourceManagement": {
       "rowMaxMinHeightInlineAt366": 60,
       "footerHeight": 40
+    },
+    "directorySheet": {
+      "tabTrackHeight": 38,
+      "tabFontSize": 12,
+      "searchFieldHeight": 30,
+      "searchFontSize": 11.5,
+      "toolButtonSize": 28,
+      "toolButtonGap": 4,
+      "toolIconSize": 13.5,
+      "toolbarChromeY": 6,
+      "rowHeight": 38,
+      "rowFontSize": 11,
+      "bookmarkRowHeight": 68,
+      "footerHeight": 38
     }
   },
   "dumpLayoutBudgets": {

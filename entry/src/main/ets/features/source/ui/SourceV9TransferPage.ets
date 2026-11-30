@@ -22,6 +22,7 @@ import { TOK_BORDER_W, TOK_CONTENT_MAX_W_TABLET, TOK_RADIUS_LG, TOK_RADIUS_MD, T
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPasteButton } from '../../../ui/controls/ReaderPasteButton';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { OPTION_STACK_FONT_SCALE, optionGroupMinRowWidth } from '../../../ui/controls/ReaderOptionGroupGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -89,6 +90,43 @@ class ImportReviewRows implements IDataSource {
         }
       }
     }
+  }
+}
+
+interface TransferFlatReviewEntry {
+  readonly key: string;
+  readonly emptyLabel?: string;
+  readonly change?: SourceV9Change;
+  readonly subscriptionName: string;
+  readonly divider: boolean;
+}
+
+class TransferLazyDataSource<T> implements IDataSource {
+  private items: T[] = [];
+  private listeners: DataChangeListener[] = [];
+  private readonly keyOf: (item: T) => string;
+
+  constructor(keyOf: (item: T) => string) { this.keyOf = keyOf; }
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): T { return this.items[index]; }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const idx = this.listeners.indexOf(listener);
+    if (idx >= 0) this.listeners.splice(idx, 1);
+  }
+
+  replace(next: T[]): void {
+    if (this.items.length === next.length &&
+      this.items.every((item: T, i: number): boolean => item === next[i] && this.keyOf(item) === this.keyOf(next[i]))) {
+      return;
+    }
+    this.items = next;
+    for (const listener of this.listeners.slice()) listener.onDataReloaded();
   }
 }
 type TransferPasteField = 'url' | 'paste' | 'subscriptionUrl';
@@ -170,6 +208,11 @@ export struct SourceV9TransferPage {
   private flow: SourceV9TransferOwner | undefined = undefined;
   private mounted: boolean = false;
   private readonly importRows = new ImportReviewRows();
+  private readonly importDetailRows: TransferLazyDataSource<SourceV9TransferItemResult> =
+    new TransferLazyDataSource<SourceV9TransferItemResult>((detail: SourceV9TransferItemResult): string =>
+      `${detail.index}:${detail.outcome}:${detail.preflightReport?.traceId ?? ''}`);
+  private readonly flattenedReviewRows: TransferLazyDataSource<TransferFlatReviewEntry> =
+    new TransferLazyDataSource<TransferFlatReviewEntry>((entry: TransferFlatReviewEntry): string => entry.key);
   private knownSourceIds = new Set<string>();
   private readonly draftPaste: ReaderClipboardDraftPaste = new ReaderClipboardDraftPaste();
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
@@ -235,6 +278,30 @@ export struct SourceV9TransferPage {
     if (next.knownSourceIds !== previous.knownSourceIds) this.knownSourceIds = new Set<string>(next.knownSourceIds);
     this.state = next;
     this.importRows.replace(next.rows, oldKnown, this.knownSourceIds);
+    this.importDetailRows.replace(next.importResult?.details ?? []);
+    const flatReviews: TransferFlatReviewEntry[] = [];
+    for (let reviewIndex = 0; reviewIndex < next.reviews.length; reviewIndex += 1) {
+      const review = next.reviews[reviewIndex];
+      if (review.rows.length === 0) {
+        flatReviews.push({
+          key: `empty:${review.subscription.id}:${reviewIndex}`,
+          emptyLabel: review.subscription.name + ' · 没有变更',
+          subscriptionName: review.subscription.name,
+          divider: reviewIndex > 0,
+        });
+        continue;
+      }
+      for (let rowIndex = 0; rowIndex < review.rows.length; rowIndex += 1) {
+        const row = review.rows[rowIndex];
+        flatReviews.push({
+          key: `${row.key}:${String(row.selected)}:${String(row.overwrite)}:${row.report?.traceId ?? 'history:' + (row.previousReport?.report.traceId ?? '')}`,
+          change: row,
+          subscriptionName: review.subscription.name,
+          divider: reviewIndex > 0 || rowIndex > 0,
+        });
+      }
+    }
+    this.flattenedReviewRows.replace(flatReviews);
     if (next.busy || next.writePending || previous.importStep !== next.importStep) this.retireClipboardPaste();
     if (next.busy || next.writePending || !this.inputCurrent()) return;
     const finishing = previous.busy;
@@ -250,7 +317,11 @@ export struct SourceV9TransferPage {
   private inputCurrent(): boolean { return this.mounted && (this.isInputAllowed?.() ?? true); }
 
   private editable(): boolean {
-    return this.inputCurrent() && !this.state.busy && !this.state.runningCheck && !this.state.writePending;
+    return this.inputCurrent() && this.businessEditable();
+  }
+
+  private businessEditable(): boolean {
+    return !this.state.busy && !this.state.runningCheck && !this.state.writePending;
   }
 
   private changePane(): void {
@@ -357,7 +428,11 @@ export struct SourceV9TransferPage {
   }
 
   private canParse(): boolean {
-    return this.editable() && (this.origin === 'file' ? this.state.fileName.length > 0 :
+    return this.inputCurrent() && this.canParseVisual();
+  }
+
+  private canParseVisual(): boolean {
+    return this.businessEditable() && (this.origin === 'file' ? this.state.fileName.length > 0 :
       this.origin === 'url' ? this.url.trim().length > 0 : this.paste.trim().length > 0);
   }
 
@@ -557,7 +632,7 @@ export struct SourceV9TransferPage {
       scrolled: this.headerScrolled,
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: background,
-      footerSolid: this.pane === 'import',
+      footerSolid: false,
     });
   }
 
@@ -652,8 +727,7 @@ export struct SourceV9TransferPage {
       if (this.pane === 'import') this.importPage();
       else this.subscriptionsPage();
     }.width('100%').height('100%').padding({ left: this.geometry.content.frame.left,
-      right: this.geometry.content.frame.right, top: this.geometry.content.startInset,
-      bottom: this.geometry.content.endInset });
+      right: this.geometry.content.frame.right });
   }
 
   @Builder
@@ -664,21 +738,22 @@ export struct SourceV9TransferPage {
 
   @Builder
   private action(label: string, tone: TransferButtonTone, enabled: boolean, run: () => void,
-    height: number = 32, width: number | undefined = undefined, weight: number | undefined = undefined, id: string = '') {
+    height: number = 32, width: number | undefined = undefined, weight: number | undefined = undefined, id: string = '',
+    interactive: boolean = enabled) {
     Button(label, { type: ButtonType.Capsule, stateEffect: false }).id(id)
       .constraintSize({ minHeight: this.scaledHeight(height) }).width(width).layoutWeight(weight)
       .padding({ left: 12, right: 12, top: 2, bottom: 2 }).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
       .fontColor(this.toneInk(tone)).attributeModifier(new ReaderPressFeedback(this.toneSurface(tone),
-        this.scheme, this.scaledHeight(height) / 2, this.scaledHeight(height) / 2, enabled))
+        this.scheme, this.scaledHeight(height) / 2, this.scaledHeight(height) / 2, interactive))
       .enabled(enabled).opacity(enabled ? 1 : 0.45).responseRegion(this.touchRegion(this.scaledHeight(height)))
-      .onClick((): void => { if (enabled && this.inputCurrent()) run(); });
+      .onClick((): void => { if (interactive && this.inputCurrent()) run(); });
   }
 
   @Builder
   private segments(choices: SourceV9SegmentChoice[], active: string, emit: (id: string) => void,
     accessibilityLabel: string, idPrefix: string, availableWidth: number = 0) {
     SourceV9SegmentedTrack({ choices: choices, selected: active, idPrefix, accessibilityLabel,
-      actionEnabled: this.editable(), availableWidth, onSelect: (id: string): void => { if (this.editable()) emit(id); } });
+      actionEnabled: this.businessEditable(), availableWidth, onSelect: (id: string): void => { if (this.editable()) emit(id); } });
   }
 
   @Builder
@@ -691,7 +766,7 @@ export struct SourceV9TransferPage {
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(13)
         .fontColor(this.color('TOK_INK')).placeholderColor(this.color('TOK_MUTED'))
         .backgroundColor(this.color('app.sourceUi.field')).accessibilityText(title)
-        .enabled(this.editable()).onChange((next: string): void => { if (this.editable()) emit(next); });
+        .enabled(this.businessEditable()).onChange((next: string): void => { if (this.editable()) emit(next); });
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
@@ -709,12 +784,12 @@ export struct SourceV9TransferPage {
           view: { message: this.state.error || this.state.status || '原操作需要核对', visible: true,
             canRetry: true, generation: this.state.pendingGeneration },
           actionLabel: '核对', secondaryActionLabel: this.state.canContinueOriginal ? '继续' : '',
-          actionEnabled: this.inputCurrent() && !this.state.busy,
-          secondaryActionEnabled: this.inputCurrent() && !this.state.busy && this.state.canContinueOriginal,
+          actionEnabled: !this.state.busy,
+          secondaryActionEnabled: !this.state.busy && this.state.canContinueOriginal,
           maxHeightVp: Math.min(this.modalBodyHeight(this.visiblePaneHeight(readerWindowMetrics())),
             Math.max(0, this.geometry.footer.top - this.geometry.content.startInset)),
-          onReconcile: (generation: number): void => { void this.flow?.recoverPending(generation, false); },
-          onSecondaryAction: (generation: number): void => { void this.flow?.recoverPending(generation, true); },
+          onReconcile: (generation: number): void => { if (this.inputCurrent()) void this.flow?.recoverPending(generation, false); },
+          onSecondaryAction: (generation: number): void => { if (this.inputCurrent()) void this.flow?.recoverPending(generation, true); },
         });
       }.width('100%').padding({ left: this.geometry.content.frame.left,
         right: this.geometry.content.frame.right, top: this.geometry.content.startInset });
@@ -723,8 +798,10 @@ export struct SourceV9TransferPage {
 
   @Builder
   private importPage() {
-    this.importStepper();
     List({ space: 10, scroller: this.importScroller }) {
+      ListItem() {
+        this.importStepper();
+      }
       ListItem() {
         Column({ space: 10 }) {
           if (!this.state.writePending && this.state.error.length > 0 && this.state.importStep < 3) {
@@ -751,7 +828,9 @@ export struct SourceV9TransferPage {
         }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
           .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
       }
-    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).cachedCount(4).contentEndOffset(18)
+    }.width('100%').layoutWeight(1).scrollBar(BarState.Off).cachedCount(4)
+      .contentStartOffset(this.geometry.content.startInset)
+      .contentEndOffset(this.geometry.content.endInset + 18)
       .onDidScroll((_dx: number, _dy: number): void => this.updateTransferScroll(this.pane === 'import', this.importScroller));
   }
 
@@ -763,7 +842,7 @@ export struct SourceV9TransferPage {
           Stack({ alignContent: Alignment.Center }) {
             if (this.state.importStep > index + 1) {
               Image(readerActionIcon('check', this.scheme)).width(11).height(11)
-                .fillColor(this.color('app.sourceUi.onPrimary')).accessibilityLevel('no');
+                .attributeModifier(readerSvgTint(this.color('app.sourceUi.onPrimary'))).accessibilityLevel('no');
             } else {
               Text(String(index + 1)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(11).maxFontScale(1.2)
                 .fontColor(this.state.importStep === index + 1 ? this.color('app.sourceUi.onPrimary') : this.color('TOK_MUTED'));
@@ -786,7 +865,7 @@ export struct SourceV9TransferPage {
   private pasteDraftButton(field: TransferPasteField) {
     ReaderPasteButton({
       scheme: this.scheme,
-      actionEnabled: this.canPasteDraft(field),
+      actionEnabled: this.businessEditable(),
       onPaste: (result: PasteButtonOnClickResult): void => this.onPasteDraft(field, result),
     });
   }
@@ -794,7 +873,7 @@ export struct SourceV9TransferPage {
   @Builder
   private importSource() {
     SourceV9SegmentedTrack({ choices: IMPORT_ORIGINS, selected: this.origin,
-      idPrefix: 'reader-source-v9-import-origin', accessibilityLabel: '导入来源', actionEnabled: this.editable(),
+      idPrefix: 'reader-source-v9-import-origin', accessibilityLabel: '导入来源', actionEnabled: this.businessEditable(),
       onSelect: (id: string): void => {
         if (!this.editable() || id === this.origin) return;
         this.retireClipboardPaste();
@@ -816,7 +895,7 @@ export struct SourceV9TransferPage {
       }.id('reader-source-v9-import-file').width('100%').padding(0)
         .attributeModifier(new ReaderPressFeedback(this.color('TOK_CARD_BG'), this.scheme, 14, 14, this.editable()))
         .border({ width: 1, style: BorderStyle.Dashed, color: this.color('TOK_PRIMARY_BORDER') })
-        .enabled(this.editable()).opacity(this.editable() ? 1 : 0.45).accessibilityText('选择本地书源文件')
+        .enabled(this.businessEditable()).opacity(this.businessEditable() ? 1 : 0.45).accessibilityText('选择本地书源文件')
         .onClick((): void => { if (this.editable()) void this.flow?.chooseFile(); });
     } else if (this.origin === 'url') {
       Column({ space: 8 }) {
@@ -829,7 +908,7 @@ export struct SourceV9TransferPage {
           this.label('同时保存为书源订阅', 13, 'TOK_INK', true);
           Blank();
           ReaderToggle({ checkedColor: this.primary(), value: this.saveAsSubscription, accessibilityLabel: '同时保存为书源订阅',
-            inputIdentity: 'source-v9-import-save-sub', actionEnabled: this.editable(), onToggle: (next: boolean): void => {
+            inputIdentity: 'source-v9-import-save-sub', actionEnabled: this.businessEditable(), onToggle: (next: boolean): void => {
               if (this.editable()) this.saveAsSubscription = next;
             } });
         }.width('100%');
@@ -847,7 +926,7 @@ export struct SourceV9TransferPage {
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(12)
           .fontColor(this.color('TOK_INK')).placeholderColor(this.color('TOK_MUTED'))
           .backgroundColor(this.color('app.sourceUi.field')).accessibilityText('JSON 内容')
-          .enabled(this.editable()).onChange((value: string): void => this.setPasteDraft('paste', value));
+          .enabled(this.businessEditable()).onChange((value: string): void => this.setPasteDraft('paste', value));
         this.pasteDraftButton('paste');
       }.width('100%').padding(13).alignItems(HorizontalAlign.Start)
         .backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
@@ -901,8 +980,8 @@ export struct SourceV9TransferPage {
         (value: string): void => { this.checkKeyword = value; });
       Row({ space: 6 }) {
         ForEach(KEYWORDS, (word: string): void => {
-          this.action(word, this.checkKeyword === word ? 'primary' : 'neutral', this.editable(),
-            (): void => { this.checkKeyword = this.checkKeyword === word ? '' : word; }, 32);
+          this.action(word, this.checkKeyword === word ? 'primary' : 'neutral', this.businessEditable(),
+            (): void => { this.checkKeyword = this.checkKeyword === word ? '' : word; }, 32, undefined, undefined, '', this.editable());
         }, (word: string): string => word);
       }.width('100%');
     }
@@ -918,7 +997,7 @@ export struct SourceV9TransferPage {
           (this.state.checkingStage ? ' · ' + this.state.checkingStage : '') : '检测进度')
           .fontSize(12).fontColor(this.color('TOK_INK')).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM);
         Progress({ value: this.state.completedChecks, total: this.state.totalChecks, type: ProgressType.Linear })
-          .width('100%').color(this.primary()).backgroundColor(this.color('app.sourceUi.field'));
+          .width('100%').height(4).style({ strokeWidth: 4 }).color(this.primary()).backgroundColor(this.color('app.sourceUi.field'));
         Text(this.state.completedChecks + ' / ' + this.state.totalChecks + ' · 通过 ' +
           (this.state.completedChecks - this.state.checkFailures - this.state.unavailableChecks) +
           ' · 未通过 ' + this.state.checkFailures)
@@ -939,7 +1018,7 @@ export struct SourceV9TransferPage {
           this.label('导入前可用性检测', 13, 'TOK_INK', true);
           Blank();
           ReaderToggle({ checkedColor: this.primary(), value: this.state.checkSupported && this.checkEnabled, accessibilityLabel: '导入前可用性检测',
-            inputIdentity: 'source-v9-import-check-toggle', actionEnabled: this.editable() && this.state.checkSupported,
+            inputIdentity: 'source-v9-import-check-toggle', actionEnabled: this.businessEditable() && this.state.checkSupported,
             onToggle: (next: boolean): void => {
               if (!this.editable()) return;
               this.checkEnabled = next;
@@ -953,13 +1032,14 @@ export struct SourceV9TransferPage {
         Row({ space: 6 }) {
           this.action(this.state.runningCheck ? '停止检测' : '开始检测',
             this.state.runningCheck ? 'danger' : 'primary',
-            this.state.runningCheck || (this.editable() && (subscription || this.selectedImportCount() > 0)),
-            (): void => this.startCheck(subscription));
+            this.state.runningCheck || (this.businessEditable() && (subscription || this.selectedImportCount() > 0)),
+            (): void => this.startCheck(subscription), 32, undefined, undefined, '',
+            this.state.runningCheck || (this.editable() && (subscription || this.selectedImportCount() > 0)));
           if (!this.state.runningCheck && this.state.completedChecks > 0) {
-            this.action('仅选通过', 'neutral', this.editable(), (): void => {
+            this.action('仅选通过', 'neutral', this.businessEditable(), (): void => {
               if (subscription) this.flow?.choosePassingReviewRows();
               else this.flow?.chooseImportRows(true, true);
-            });
+            }, 32, undefined, undefined, '', this.editable());
           }
         }.width('100%');
       } else if (!this.state.checkSupported) {
@@ -982,10 +1062,12 @@ export struct SourceV9TransferPage {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(12) } }) {
           ForEach(this.state.groups, (group: SourceGroupRecord): void => {
             this.action(group.name, this.groupId === group.groupId && !this.createGroup ? 'primary' : 'neutral',
-              this.editable(), (): void => { this.groupId = group.groupId; this.createGroup = false; }, 32);
+              this.businessEditable(), (): void => { this.groupId = group.groupId; this.createGroup = false; }, 32, undefined, undefined, '', this.editable());
           }, (group: SourceGroupRecord): string => group.groupId);
-          SourceV9AddAction({ label: '新建分组', actionEnabled: this.editable(), selected: this.createGroup,
-            controlId: 'reader-source-v9-import-new-group', onTap: (): void => { this.createGroup = true; this.groupId = ''; } });
+          SourceV9AddAction({ label: '新建分组', actionEnabled: this.businessEditable(), selected: this.createGroup,
+            controlId: 'reader-source-v9-import-new-group', onTap: (): void => {
+              if (this.editable()) { this.createGroup = true; this.groupId = ''; }
+            } });
         }.width('100%');
         if (this.createGroup) {
           this.field('新分组名称', this.groupName, '', (value: string): void => { this.groupName = value; });
@@ -1014,10 +1096,10 @@ export struct SourceV9TransferPage {
     Row({ space: 5 }) {
       this.label('已选 ' + this.selectedImportCount() + ' / ' + this.supportedImportCount(), 12, 'TOK_MUTED');
       Blank();
-      this.action('全选', 'neutral', this.editable() && this.supportedImportCount() > 0,
-        (): void => this.flow?.chooseImportRows(true), 28);
-      this.action('清空', 'text', this.editable() && this.selectedImportCount() > 0,
-        (): void => this.flow?.chooseImportRows(false), 28);
+      this.action('全选', 'neutral', this.businessEditable() && this.supportedImportCount() > 0,
+        (): void => this.flow?.chooseImportRows(true), 28, undefined, undefined, '', this.editable() && this.supportedImportCount() > 0);
+      this.action('清空', 'text', this.businessEditable() && this.selectedImportCount() > 0,
+        (): void => this.flow?.chooseImportRows(false), 28, undefined, undefined, '', this.editable() && this.selectedImportCount() > 0);
     }.width('100%');
   }
 
@@ -1042,7 +1124,7 @@ export struct SourceV9TransferPage {
   @Builder
   private importRow(row: SourceV9ImportRow, index: number) {
     Row({ space: 8 }) {
-      this.checkbox(row.selected, this.editable() && row.candidate?.supported === true,
+      this.checkbox(row.selected, this.businessEditable() && row.candidate?.supported === true,
         row.candidate?.name ?? ('第 ' + (row.index + 1) + ' 项'), (checked: boolean): void => this.flow?.chooseImportRow(row.index, checked));
       Column({ space: 3 }) {
         Row({ space: 5 }) {
@@ -1081,7 +1163,6 @@ export struct SourceV9TransferPage {
       .attributeModifier(new ReaderPressFeedback(this.color(origin === '历史' ? 'app.sourceUi.field' : report.available ? 'app.status.goodSoft' :
         'app.sourceUi.dangerSurface'), this.scheme, this.scaledHeight(28, 15) / 2, this.scaledHeight(28, 15) / 2, this.inputCurrent()))
       .responseRegion(this.touchRegion(this.scaledHeight(28, 15)))
-      .enabled(this.inputCurrent()).opacity(this.inputCurrent() ? 1 : 0.45)
       .onClick((): void => this.showReport(origin === '历史' ? name + ' · 历史报告' : name, report));
   }
 
@@ -1097,7 +1178,7 @@ export struct SourceV9TransferPage {
     Column({ space: 7 }) {
       Stack({ alignContent: Alignment.Center }) {
         Image(readerActionIcon('check', this.scheme)).width(22).height(22)
-          .fillColor(this.color('app.status.good')).accessibilityLevel('no');
+          .attributeModifier(readerSvgTint(this.color('app.status.good'))).accessibilityLevel('no');
       }.width(44).height(44).borderRadius(22).backgroundColor(this.color('app.status.goodSoft'));
       this.label('导入完成', 17, 'TOK_INK', true);
       Row({ space: 8 }) {
@@ -1122,26 +1203,30 @@ export struct SourceV9TransferPage {
           this.label('导入详情', 13, 'TOK_INK', true);
           Blank();
           Image($r('app.media.reader_chevron_down')).width(12).height(12).objectFit(ImageFit.Contain)
-            .fillColor(this.color('TOK_MUTED')).rotate({ angle: this.detailExpanded ? 180 : 0 })
+            .attributeModifier(readerSvgTint(this.color('TOK_MUTED'))).rotate({ angle: this.detailExpanded ? 180 : 0 })
             .animation(this.reduceMotion ? undefined : readerMotionAnimateParam('app.control.press', false))
             .accessibilityLevel('no');
         }.width('100%').constraintSize({ minHeight: 44 }).padding(12);
-      }.width('100%').padding(0).enabled(this.inputCurrent())
+      }.width('100%').padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, this.inputCurrent()))
         .accessibilityText(this.detailExpanded ? '收起导入详情' : '展开导入详情')
         .onClick((): void => { if (this.inputCurrent()) this.detailExpanded = !this.detailExpanded; });
       if (this.detailExpanded) {
-        Column() {
-          ForEach(this.state.importResult?.details ?? [], (detail: SourceV9TransferItemResult): void => {
-            Row({ space: 8 }) {
-              Text(detail.name).layoutWeight(1).fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-                .fontColor(this.color('TOK_INK')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-              this.label(detail.outcome, 11, detail.outcome === '新增' || detail.outcome === '更新' ? 'TOK_MUTED' : 'TOK_DANGER');
-              if (detail.preflightReport !== undefined) this.reportAction(detail.name, detail.preflightReport, '预检');
-            }.width('100%').padding(10).border({ width: { top: 1 }, color: this.color('TOK_LINE') });
-          }, (detail: SourceV9TransferItemResult): string => String(detail.index));
-        }.width('100%').transition(TransitionEffect.OPACITY.animation(
-          readerMotionAnimateParam('app.control.press', this.reduceMotion)));
+        List({ space: 0 }) {
+          LazyForEach(this.importDetailRows, (detail: SourceV9TransferItemResult): void => {
+            ListItem() {
+              Row({ space: 8 }) {
+                Text(detail.name).layoutWeight(1).fontSize(13).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                  .fontColor(this.color('TOK_INK')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                this.label(detail.outcome, 11, detail.outcome === '新增' || detail.outcome === '更新' ? 'TOK_MUTED' : 'TOK_DANGER');
+                if (detail.preflightReport !== undefined) this.reportAction(detail.name, detail.preflightReport, '预检');
+              }.width('100%').padding(10).border({ width: { top: 1 }, color: this.color('TOK_LINE') });
+            }.width('100%');
+          }, (detail: SourceV9TransferItemResult): string => `${detail.index}:${detail.outcome}`);
+        }.width('100%').constraintSize({ maxHeight: 320 }).scrollBar(BarState.Auto).cachedCount(6)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+          .transition(TransitionEffect.OPACITY.animation(
+            readerMotionAnimateParam('app.control.press', this.reduceMotion)));
       }
     }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(14)
       .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
@@ -1168,7 +1253,7 @@ export struct SourceV9TransferPage {
           .padding({ left: 12, right: 12 }).fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
           .fontColor(this.toneInk('primary')).attributeModifier(new ReaderPressFeedback(this.toneSurface('primary'),
             this.scheme, this.footerButtonHeight() / 2, this.footerButtonHeight() / 2, this.canParse()))
-          .enabled(this.canParse()).opacity(this.canParse() ? 1 : 0.45)
+          .enabled(this.canParseVisual()).opacity(this.canParseVisual() ? 1 : 0.45)
           .responseRegion(this.touchRegion(this.footerButtonHeight()))
           .onClick((): void => {
             if (this.canParse() && this.inputCurrent()) {
@@ -1178,10 +1263,11 @@ export struct SourceV9TransferPage {
       } else if (this.state.importStep === 2) {
         this.action((this.checkEnabled && this.state.completedChecks > 0 ? '导入已选 (' : '跳过检测并导入 (') +
           this.selectedImportCount() + ')', 'primary',
-          this.editable() && this.selectedImportCount() > 0 && this.targetReady(),
-          (): void => this.importSelected(), 44, undefined, 1, 'reader-source-v9-import-commit');
+          this.businessEditable() && this.selectedImportCount() > 0 && this.targetReady(),
+          (): void => this.importSelected(), 44, undefined, 1, 'reader-source-v9-import-commit',
+          this.editable() && this.selectedImportCount() > 0 && this.targetReady());
       } else {
-        this.action('继续导入', 'neutral', this.editable(), (): void => this.resetImport(), 44, undefined, 1);
+        this.action('继续导入', 'neutral', this.businessEditable(), (): void => this.resetImport(), 44, undefined, 1, '', this.editable());
         this.action('返回书源列表', 'primary', !this.state.busy, (): void => this.back(),
           44, undefined, 1, 'reader-source-v9-import-return');
       }
@@ -1197,40 +1283,45 @@ export struct SourceV9TransferPage {
 
   @Builder
   private subscriptionsPage() {
-    Scroll(this.subscriptionsScroller) {
-      Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          this.label('共 ' + this.state.subscriptions.length + ' 个订阅', 13, 'TOK_MUTED');
-          Blank();
-          this.action('全部检查更新', 'primary', this.editable() && this.activeSubscriptions().length > 0,
-            (): void => this.checkSubscriptions(this.activeSubscriptions()), 36);
+    List({ space: 10, scroller: this.subscriptionsScroller }) {
+      ListItem() {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            this.label('共 ' + this.state.subscriptions.length + ' 个订阅', 13, 'TOK_MUTED');
+            Blank();
+            this.action('全部检查更新', 'primary', this.businessEditable() && this.activeSubscriptions().length > 0,
+              (): void => this.checkSubscriptions(this.activeSubscriptions()), 36, undefined, undefined, '',
+              this.editable() && this.activeSubscriptions().length > 0);
+          }.width('100%');
+          if (this.state.partialSubscriptionApply !== undefined) {
+            this.partialSubscriptionApply(this.state.partialSubscriptionApply);
+          }
+          if (this.state.subscriptions.length === 0 && !this.state.writePending && this.state.error.length > 0) {
+            ReaderPageState({ variant: 'inline', padded: false, message: this.state.error, actionLabel: '重新读取订阅',
+              actionEnabled: this.businessEditable(),
+              onAction: (_generation: number): void => { if (this.inputCurrent()) void this.flow?.loadSubscriptions(); } });
+          }
+          if (this.state.busy) {
+            ReaderPageState({ variant: 'inline', loading: true, padded: false, message: '正在处理订阅' });
+          }
+          if (this.state.subscriptions.length === 0 && !this.state.busy && !this.state.error && !this.state.writePending) {
+            Column() {
+              ReaderPageState({ variant: 'inline', message: '暂无订阅' });
+            }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
+              .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
+          } else {
+            Column() {
+              ForEach(this.state.subscriptions, (sub: ManagedRuleSubscription, index: number): void => {
+                this.subscriptionRow(sub, index);
+              }, (sub: ManagedRuleSubscription): string => [sub.id, sub.name, sub.url, sub.type, sub.update, sub.autoUpdate].join(':'));
+            }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
+              .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
+          }
         }.width('100%');
-        if (this.state.partialSubscriptionApply !== undefined) {
-          this.partialSubscriptionApply(this.state.partialSubscriptionApply);
-        }
-        if (this.state.subscriptions.length === 0 && !this.state.writePending && this.state.error.length > 0) {
-          ReaderPageState({ variant: 'inline', padded: false, message: this.state.error, actionLabel: '重新读取订阅',
-            actionEnabled: this.editable(),
-            onAction: (_generation: number): void => { void this.flow?.loadSubscriptions(); } });
-        }
-        if (this.state.busy) {
-          ReaderPageState({ variant: 'inline', loading: true, padded: false, message: '正在处理订阅' });
-        }
-        if (this.state.subscriptions.length === 0 && !this.state.busy && !this.state.error && !this.state.writePending) {
-          Column() {
-            ReaderPageState({ variant: 'inline', message: '暂无订阅' });
-          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
-            .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
-        } else {
-          Column() {
-            ForEach(this.state.subscriptions, (sub: ManagedRuleSubscription, index: number): void => {
-              this.subscriptionRow(sub, index);
-            }, (sub: ManagedRuleSubscription): string => [sub.id, sub.name, sub.url, sub.type, sub.update, sub.autoUpdate].join(':'));
-          }.width('100%').backgroundColor(this.color('TOK_CARD_BG')).borderRadius(TOK_RADIUS_LG + 2)
-            .border({ width: TOK_BORDER_W, color: this.color('TOK_LINE') }).clip(true);
-        }
-      }.width('100%').padding({ bottom: 18 });
+      }.width('100%');
     }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      .contentStartOffset(this.geometry.content.startInset)
+      .contentEndOffset(this.geometry.content.endInset + 18)
       .onDidScroll((_dx: number, _dy: number): void =>
         this.updateTransferScroll(this.pane === 'subscriptions', this.subscriptionsScroller));
   }
@@ -1276,20 +1367,20 @@ export struct SourceV9TransferPage {
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
         ReaderToggle({ checkedColor: this.primary(), value: sub.autoUpdate, accessibilityLabel: '启用' + sub.name + '订阅',
-          inputIdentity: String(sub.id), actionEnabled: this.editable(), onToggle: (next: boolean): void => {
+          inputIdentity: String(sub.id), actionEnabled: this.businessEditable(), onToggle: (next: boolean): void => {
             if (this.editable()) void this.flow?.saveSubscription({ id: sub.id, name: sub.name,
               url: sub.url, type: sub.type, customOrder: sub.customOrder, update: sub.update, autoUpdate: next });
           } });
       }.width('100%');
       Row({ space: 5 }) {
-        this.action('检查更新', 'neutral', this.editable(),
-          (): void => this.checkSubscriptions([sub.id]), 28);
-        this.action('编辑', 'neutral', this.editable(), (): void => this.openForm(sub), 28);
+        this.action('检查更新', 'neutral', this.businessEditable(),
+          (): void => this.checkSubscriptions([sub.id]), 28, undefined, undefined, '', this.editable());
+        this.action('编辑', 'neutral', this.businessEditable(), (): void => this.openForm(sub), 28, undefined, undefined, '', this.editable());
         Blank();
-        this.action('删除', 'danger', this.editable(), (): void => {
+        this.action('删除', 'danger', this.businessEditable(), (): void => {
           this.edited = sub;
           this.dialog = 'delete';
-        }, 28);
+        }, 28, undefined, undefined, '', this.editable());
       }.width('100%');
     }.width('100%').padding(12).border({ width: { top: index === 0 ? 0 : 1 }, color: this.color('TOK_LINE') });
   }
@@ -1311,12 +1402,12 @@ export struct SourceV9TransferPage {
   @Builder
   private subscriptionReview(width: number, bodyHeight: number) {
     ReaderDialogSurface({ specId: 'source-v9-check', primarySurfaceColor: this.primary(),
-      title: '订阅更新预览', showCloseButton: true, closeEnabled: this.inputCurrent() && !this.state.busy,
+      title: '订阅更新预览', showCloseButton: true, closeEnabled: !this.state.busy,
       containerWidthVp: width,
-      onClose: (): void => { if (this.inputCurrent()) this.flow?.closeReviews(); },
-      actions: [new DialogActionView('cancel', '取消', 'default', this.inputCurrent() && !this.state.busy, true),
+      onClose: (): void => { if (this.inputCurrent() && !this.state.busy) this.flow?.closeReviews(); },
+      actions: [new DialogActionView('cancel', '取消', 'default', !this.state.busy, true),
         new DialogActionView('apply', this.applyCount() > 0 ? '应用更新 (' + this.applyCount() + ')' : '应用更新', 'primary',
-          this.editable() && this.applyCount() > 0)],
+          this.businessEditable() && this.applyCount() > 0)],
       onAction: (action: string): void => {
         if (!this.inputCurrent()) return;
         if (action === 'cancel') this.flow?.closeReviews();
@@ -1349,20 +1440,22 @@ export struct SourceV9TransferPage {
 
   @Builder
   private reviewList() {
-    Column() {
-      ForEach(this.state.reviews, (review: SourceV9SubscriptionReview, reviewIndex: number): void => {
-        if (this.currentReviewRows(review.subscription.id).length === 0) {
-          Text(review.subscription.name + ' · 没有变更').width('100%').padding(10)
-            .fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontColor(this.color('TOK_MUTED'))
-            .border({ width: { top: reviewIndex === 0 ? 0 : 1 }, color: this.color('TOK_LINE') });
-        }
-        ForEach(this.currentReviewRows(review.subscription.id), (row: SourceV9Change, rowIndex: number): void => {
-          this.reviewRow(row, review.subscription.name, reviewIndex > 0 || rowIndex > 0);
-        }, (row: SourceV9Change): string => row.key + ':' + String(row.selected) + ':' +
-          String(row.overwrite) + ':' + (row.report?.traceId ?? 'history:' + (row.previousReport?.report.traceId ?? '')));
-      }, (review: SourceV9SubscriptionReview): string => String(review.subscription.id));
-    }.id('reader-source-v9-subscription-review-list').width('100%').borderRadius(14)
-      .backgroundColor(this.color('TOK_CARD_BG'))
+    List({ space: 0 }) {
+      LazyForEach(this.flattenedReviewRows, (entry: TransferFlatReviewEntry): void => {
+        ListItem() {
+          if (entry.emptyLabel !== undefined) {
+            Text(entry.emptyLabel).width('100%').padding(10)
+              .fontSize(12).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontColor(this.color('TOK_MUTED'))
+              .border({ width: { top: entry.divider ? 1 : 0 }, color: this.color('TOK_LINE') });
+          } else if (entry.change !== undefined) {
+            this.reviewRow(entry.change, entry.subscriptionName, entry.divider);
+          }
+        }.width('100%');
+      }, (entry: TransferFlatReviewEntry): string => entry.key);
+    }.id('reader-source-v9-subscription-review-list').width('100%').constraintSize({ maxHeight: 320 })
+      .scrollBar(BarState.Auto).cachedCount(6)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+      .borderRadius(14).backgroundColor(this.color('TOK_CARD_BG'))
       .border({ width: 1, color: this.color('TOK_LINE') }).clip(true);
   }
 
@@ -1384,7 +1477,7 @@ export struct SourceV9TransferPage {
   private reviewRow(row: SourceV9Change, subscriptionName: string, divider: boolean) {
     Row({ space: 8 }) {
       this.checkbox(row.selected && (row.kind !== 'conflict' || row.overwrite),
-        this.editable() && row.selectable && (row.kind !== 'conflict' || row.overwrite),
+        this.businessEditable() && row.selectable && (row.kind !== 'conflict' || row.overwrite),
         row.name, (checked: boolean): void => this.flow?.selectReviewRow(row.key, checked));
       Column({ space: 4 }) {
         Row({ space: 5 }) {
@@ -1399,10 +1492,10 @@ export struct SourceV9TransferPage {
           this.label('暂不支持覆盖此版本，已保留本地', 11, 'TOK_MUTED');
         } else if (row.kind === 'conflict') {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(16) } }) {
-            this.action('覆盖', row.overwrite ? 'primary' : 'neutral', this.editable() && row.selectable,
-              (): void => this.flow?.resolveReviewConflict(row.key, true), 28);
-            this.action('保留本地', !row.overwrite ? 'primary' : 'neutral', this.editable() && row.selectable,
-              (): void => this.flow?.resolveReviewConflict(row.key, false), 28);
+            this.action('覆盖', row.overwrite ? 'primary' : 'neutral', this.businessEditable() && row.selectable,
+              (): void => this.flow?.resolveReviewConflict(row.key, true), 28, undefined, undefined, '', this.editable() && row.selectable);
+            this.action('保留本地', !row.overwrite ? 'primary' : 'neutral', this.businessEditable() && row.selectable,
+              (): void => this.flow?.resolveReviewConflict(row.key, false), 28, undefined, undefined, '', this.editable() && row.selectable);
           }.width('100%');
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
@@ -1416,10 +1509,10 @@ export struct SourceV9TransferPage {
   private subscriptionDialog(width: number, bodyHeight: number) {
     ReaderDialogSurface({ specId: 'source-v9-check', primarySurfaceColor: this.primary(), containerWidthVp: width,
       title: this.dialog === 'delete' ? '删除订阅' : this.edited === undefined ? '新建订阅' : '编辑订阅',
-      actions: [new DialogActionView('cancel', '取消', 'default', this.canDismissDialog(), true),
+      actions: [new DialogActionView('cancel', '取消', 'default', !this.state.busy, true),
         new DialogActionView('confirm', this.dialog === 'delete' ? '删除订阅' : '保存',
           this.dialog === 'delete' ? 'danger' : 'primary',
-          this.editable() && (this.dialog === 'delete' || (this.formName.trim().length > 0 && this.formUrl.trim().length > 0)))],
+          this.businessEditable() && (this.dialog === 'delete' || (this.formName.trim().length > 0 && this.formUrl.trim().length > 0)))],
       onAction: (action: string): void => { void this.confirmDialog(action); },
       body: (): void => {
         if (this.dialog === 'delete') this.deleteBody();
@@ -1455,7 +1548,7 @@ export struct SourceV9TransferPage {
           this.label('自动检查更新', 13, 'TOK_INK', true);
           Blank();
           ReaderToggle({ checkedColor: this.primary(), value: this.formEnabled, accessibilityLabel: '自动检查更新',
-            inputIdentity: 'source-v9-sub-form-auto', actionEnabled: this.editable(),
+            inputIdentity: 'source-v9-sub-form-auto', actionEnabled: this.businessEditable(),
             onToggle: (next: boolean): void => { if (this.editable()) this.formEnabled = next; } });
         }.width('100%');
         if (this.state.error.length > 0 && !this.state.writePending) {
@@ -1479,9 +1572,9 @@ export struct SourceV9TransferPage {
   @Builder
   private reportDialog(width: number, bodyHeight: number) {
     ReaderDialogSurface({ specId: 'source-v9-check', primarySurfaceColor: this.primary(),
-      title: '检测详情', showCloseButton: true, closeEnabled: this.inputCurrent(), containerWidthVp: width,
+      title: '检测详情', showCloseButton: true, closeEnabled: true, containerWidthVp: width,
       onClose: (): void => { if (this.inputCurrent()) this.visibleReport = undefined; },
-      actions: [new DialogActionView('close', '关闭', 'default', this.inputCurrent(), true)],
+      actions: [new DialogActionView('close', '关闭', 'default', true, true)],
       onAction: (_action: string): void => { if (this.inputCurrent()) this.visibleReport = undefined; },
       body: (): void => { this.reportBody(bodyHeight); },
     });

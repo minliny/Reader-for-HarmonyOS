@@ -150,7 +150,8 @@ export struct RetainedReaderScene {
         onCloseSourceSwitch: this.ports.sourceSwitch.close, onRetrySourceSwitch: this.ports.sourceSwitch.retry,
         onRefreshSourceSwitch: this.ports.sourceSwitch.refresh, onStopSourceSwitch: this.ports.sourceSwitch.stop,
         onPickSource: this.ports.sourceSwitch.select, onRollbackSourceSwitch: this.ports.sourceSwitch.rollback,
-      }).clip(true).enabled(this.inputAllowed)
+      }).clip(true)
+        .hitTestBehavior(this.inputAllowed ? HitTestMode.Default : HitTestMode.None)
         .accessibilityLevel(this.inputAllowed ? 'auto' : 'no-hide-descendants');
     }
   }

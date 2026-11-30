@@ -104,9 +104,11 @@ export class BookshelfReadPresentation {
         if (snapshot.filter.sourceKind !== filter.sourceKind ||
           (snapshot.filter.contentKind ?? 'all') !== (filter.contentKind ?? 'all')) return;
         const newlyAdmitted = !this.snapshot.visualAdmitted && snapshot.visualAdmitted;
-        this.snapshot = snapshot;
         this.deliveredIdentity = identity;
-        this.failed = snapshot.facts?.fact === 'failed' || (snapshot.facts?.fact === 'partial' && !snapshot.visualAdmitted);
+        if (this.snapshot !== snapshot) {
+          this.snapshot = snapshot;
+          this.failed = snapshot.facts?.fact === 'failed' || (snapshot.facts?.fact === 'partial' && !snapshot.visualAdmitted);
+        }
         if (newlyAdmitted) ports.ready();
       },
       failed: (error: Error): void => hilog.warn(DOMAIN, 'Reader', 'Bookshelf projection: %{private}s', error.message),
@@ -125,20 +127,43 @@ export class BookshelfReadPresentation {
   }
 
   refresh(filterOnly: boolean = false): void {
+    void this.performRefresh(filterOnly);
+  }
+
+  async refreshAndWait(timeoutMs: number = 120): Promise<boolean> {
+    const refreshPromise = this.performRefresh(false);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return refreshPromise;
+    }
+    let timer = -1;
+    const timeoutPromise = new Promise<boolean>((resolve): void => {
+      timer = setTimeout((): void => {
+        timer = -1;
+        resolve(false);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([refreshPromise, timeoutPromise]);
+    } finally {
+      if (timer >= 0) clearTimeout(timer);
+    }
+  }
+
+  private async performRefresh(filterOnly: boolean): Promise<boolean> {
     this.attach();
     const owner = this.owner, binding = this.binding, ports = this.ports;
-    if (owner === undefined || binding === undefined || !binding.current()) return;
+    if (owner === undefined || binding === undefined || !binding.current()) return false;
     let startedAt = -1;
     try { startedAt = ports.beginRead(); } catch (_) {}
-    void owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
-      !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty, filterOnly)
-      .then((result): void => {
-        if (this.binding !== binding || !binding.current()) return;
-        try {
-          if (result?.facts.fact === 'current' || result?.facts.fact === 'empty') ports.endRead(startedAt, 'ready');
-          else if (result?.facts.fact === 'failed' || result?.facts.fact === 'refreshFailed') ports.endRead(startedAt, 'failed');
-        } catch (_) {}
-      });
+    const result = await owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
+      !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty, filterOnly);
+    if (this.binding !== binding || !binding.current()) return false;
+    try {
+      if (result?.facts.fact === 'current' || result?.facts.fact === 'empty') ports.endRead(startedAt, 'ready');
+      else if (result?.facts.fact === 'failed' || result?.facts.fact === 'refreshFailed') ports.endRead(startedAt, 'failed');
+    } catch (_) {}
+    return result !== undefined && !result.presentationFailed &&
+      (result.facts.fact === 'current' || result.facts.fact === 'empty');
   }
 
   refreshMembership(): void {

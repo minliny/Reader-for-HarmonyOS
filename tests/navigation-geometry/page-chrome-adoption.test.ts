@@ -98,6 +98,7 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'features/search/ui/SearchPage.ets',
     'features/search/ui/ReaderLibrarySearchSurface.ets',
     'features/downloads/ui/SharedDownloadSheets.ets',
+    'features/reading/ui/ReaderTtsConfigOverlay.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -488,4 +489,63 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
 
   const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
   assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');
+
+  const ttsOverlay = readEts('features/reading/ui/ReaderTtsConfigOverlay.ets');
+  assert.match(ttsOverlay, /this\.windowModal\s*\|\|\s*this\.manager[\s\S]*app\.scrim\.modal/,
+    'ReaderTtsConfigOverlay must apply semantic scrim when windowModal is true');
+  assert.match(ttsOverlay, /\.expandSafeArea\s*\(\s*\[\s*SafeAreaType\.SYSTEM,\s*SafeAreaType\.CUTOUT\s*\]/,
+    'ReaderTtsConfigOverlay scrim must expand across system and cutout safe areas');
+});
+
+test('native scrolled main headers share canvas-matched material, 1px hairline animation, 16vp inset, and RSS home parity', () => {
+  const surfaceSpecs = readEts('ui/surfaces/ReaderSurfaceSpecs.ets');
+  assert.equal(surfaceSpecs.includes('#B3FBF8F2'), false, 'Day native scrolled header must not jump to mismatched ivory #B3FBF8F2');
+  assert.equal(surfaceSpecs.includes('#B81E2521'), false, 'Night native scrolled header must not jump to green-tinted #B81E2521');
+  assert.match(surfaceSpecs, /export function readerNativeScrolledHeaderSolid\([^)]*\):\s*string\s*\{\s*return readerAppColor\('TOK_PAPER',\s*scheme\);/);
+
+  const tokensSource = readEts('ui/foundation/ReaderTokens.ets');
+  assert.match(tokensSource, /export const TOK_HOME_TOP_BAR_INSET(?:\s*:\s*number)?\s*=\s*TOK_SCREEN_INSET;/);
+
+  const searchSurface = readEts('features/search/ui/ReaderLibrarySearchSurface.ets');
+  assert.match(searchSurface, /this\.nativeIdle\(\)[\s\S]*?\.height\('1px'\)/);
+  assert.match(searchSurface, /this\.nativeIdle\(\)[\s\S]*?\.animation\(/);
+  assert.equal(
+    /if\s*\(this\.nativeIdle\(\)\)\s*\{\s*return\s+this\.headerScrolled\s*\?\s*\{\s*width:\s*\{\s*bottom:\s*1\s*\}/.test(searchSurface),
+    false,
+    'ReaderLibrarySearchSurface nativeIdle must not use 1vp bottom border',
+  );
+
+  const rssPage = readEts('features/rss/ui/RssPage.ets');
+  const rssHeaderMatch = rssPage.match(/private rssHeader\(\)\s*\{[\s\S]*?\n\s*\}/);
+  assert.ok(rssHeaderMatch, 'RssPage must define rssHeader()');
+  assert.equal(rssHeaderMatch[0].includes('searchBar('), false, 'RssPage rssHeader() must keep searchBar in scrollable body');
+  assert.equal(rssHeaderMatch[0].includes('statusTabs('), false, 'RssPage rssHeader() must keep statusTabs in scrollable body');
+  assert.match(rssPage, /Text\('RSS'\)[\s\S]*?TYPE_APP_HOME_TITLE\.fontSizeFp/);
+  assert.match(rssPage, /Text\('RSS'\)[\s\S]*?readerAppColor\('TOK_INK',\s*this\.appThemeScheme\)/);
+  assert.match(rssPage, /READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP/);
+});
+
+test('source management menus and subpages use SRC_IN stroke SVG tinting and clean clip/shadow split', () => {
+  for (const rel of [
+    'ui/surfaces/ReaderActionMenuSurface.ets',
+    'features/source/ui/SourceManagementListRow.ets',
+    'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
+    'features/source/ui/SourceV9GroupsPage.ets',
+    'features/source/ui/SourceV9Chrome.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+  ]) {
+    const src = readEts(rel);
+    assert.equal(src.includes('.fillColor('), false, `${rel} must not use .fillColor(...) on stroke SVGs`);
+    assert.match(src, /readerSvgTint\(/, `${rel} must tint stroke SVGs with readerSvgTint(...)`);
+  }
+
+  const filtersSheet = readEts('features/source/ui/SourceManagementFiltersAndGroupSheet.ets');
+  const moreMenuStart = filtersSheet.indexOf('export function SourceManagementMoreMenu');
+  assert.ok(moreMenuStart >= 0, 'SourceManagementMoreMenu must be defined');
+  const moreMenuBody = filtersSheet.slice(moreMenuStart, filtersSheet.indexOf('@Builder', moreMenuStart + 1));
+  assert.equal(/rotate\(\{\s*angle:\s*45\s*\}\)/.test(moreMenuBody), false,
+    'SourceManagementMoreMenu must not draw rotated diamond pointer');
+  assert.match(moreMenuBody, /\.clip\(true\)/, 'SourceManagementMoreMenu inner Column must clip content');
+  assert.match(moreMenuBody, /\.shadow\([\s\S]*\.clip\(false\)/,
+    'SourceManagementMoreMenu outer Stack must keep .clip(false) around .shadow(...)');
 });

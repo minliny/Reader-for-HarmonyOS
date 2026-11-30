@@ -1,4 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -6,18 +8,18 @@ import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceR
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
+import { DOWNLOAD_VISUAL } from './SharedDownloadVisualSpec';
 import { TYPE_SECTION_HEADING,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import { TYPE_DOWNLOAD_CHAPTER_TITLE, TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG } from './DownloadTypography';
+import { TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_CHAPTER_TITLE, TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG } from './DownloadTypography';
 import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget } from '../presentation/SharedDownloadProjection';
-import { describeDownloadReadingTarget, downloadChapterDetailLabel } from '../presentation/SharedDownloadProjection';
+import { describeDownloadReadingTarget, downloadChapterBookTitle, downloadChapterDetailLabel, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
-import { SharedDownloadCompactDock, SharedDownloadBookRow, SharedDownloadIdleFrame, SharedDownloadMoreButton, sharedDownloadChapterUnit, sharedDownloadFocusKey,
-  sharedDownloadVisualIcon, sharedDownloadSelectWidth, sharedDownloadPrimaryInk, sharedDownloadCurrentChapter,
+import { SharedDownloadCompactDock, SharedDownloadIdleFrame, SharedDownloadMoreButton, sharedDownloadChapterUnit, sharedDownloadFocusKey,
+  sharedDownloadSelectWidth, sharedDownloadPrimaryInk, sharedDownloadCurrentChapter,
   sharedDownloadChapterProof, sharedDownloadChapterIsRunning, type SharedDownloadFrameView, type SharedDownloadBookListOwner } from './SharedDownloadBookList';
 
 export interface SharedDownloadChapterFacts {
@@ -76,22 +78,27 @@ class DownloadChapterDataSource implements IDataSource {
     this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
 
+  private keyOf(chapter: DownloadChapterView): string {
+    return JSON.stringify([chapter.key, chapter.chapterId]);
+  }
+
   replace(next: DownloadChapterView[]): void {
     const previous = this.rows;
     if (previous === next) return;
-    this.rows = next;
-    const structureChanged = next.length !== previous.length || next.some(
-      (chapter: DownloadChapterView, index: number): boolean =>
-        chapter.key !== previous[index]?.key || chapter.chapterId !== previous[index]?.chapterId);
-    for (const listener of this.listeners) {
-      if (structureChanged) {
-        listener.onDataReloaded();
-        continue;
-      }
-      for (let index = 0; index < next.length; index += 1) {
-        if (next[index] !== previous[index]) listener.onDataChange(index);
-      }
+    const oldKeys = previous.map((chapter: DownloadChapterView): string => this.keyOf(chapter));
+    const prevByKey = new Map<string, DownloadChapterView>();
+    for (const chapter of previous) prevByKey.set(this.keyOf(chapter), chapter);
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const chapter of next) {
+      const key = this.keyOf(chapter);
+      nextKeys.push(key);
+      const prev = prevByKey.get(key);
+      if (prev !== undefined && prev !== chapter) changedKeys.add(key);
     }
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    this.rows = next;
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -151,27 +158,19 @@ export class SharedDownloadChapterListOwner {
     if (chapter.queueState === 'failed' && !chapter.localComplete) {
       return readerAppColor('app.action.destructiveSoft', scheme);
     }
-    if (chapter.localComplete || sharedDownloadChapterIsRunning(chapter) || chapter.queueState === 'paused') {
-      return downloadVisualColor('softGreen', scheme);
+    if (sharedDownloadChapterIsRunning(chapter)) {
+      return readerAppColor('TOK_PRIMARY_DARK', scheme);
     }
-    return readerAppColor('TOK_PAPER', scheme);
-  }
-
-  chapterButtonBorder(chapter: DownloadChapterView): string {
-    const scheme = this.view.frame.scheme();
-    if (chapter.queueState === 'failed' && !chapter.localComplete) {
-      return downloadVisualColor('danger', scheme);
-    }
-    if (chapter.localComplete || sharedDownloadChapterIsRunning(chapter) || chapter.queueState === 'paused') {
-      return readerAppColor('TOK_LINE_STRONG', scheme);
-    }
-    return readerAppColor('app.border.control', scheme);
+    return readerAppColor('TOK_PRIMARY_SOFT', scheme);
   }
 
   chapterButtonInk(chapter: DownloadChapterView): string {
     const scheme = this.view.frame.scheme();
     if (chapter.queueState === 'failed' && !chapter.localComplete) {
-      return downloadVisualColor('danger', scheme);
+      return readerAppColor('TOK_DANGER', scheme);
+    }
+    if (sharedDownloadChapterIsRunning(chapter)) {
+      return readerAppColor('TOK_ON_PRIMARY', scheme);
     }
     return sharedDownloadPrimaryInk(scheme);
   }
@@ -460,7 +459,7 @@ function DownloadChapterToolbar(owner: SharedDownloadChapterListOwner, input: Do
   Row({ space: DOWNLOAD_VISUAL.chapterToolbarGap }) {
     Text('章节内容').fontFamily(TYPE_SECTION_HEADING.fontFamily).fontWeight(TYPE_SECTION_HEADING.fontWeight)
       .fontSize(TYPE_SECTION_HEADING.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SECTION_HEADING.lineHeightFp, TYPE_SECTION_HEADING.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).layoutWeight(1);
+      .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme())).layoutWeight(1);
     if (owner.view.frame.mount.managing()) {
       ReaderInlineSelect({ reduceMotion: owner.view.input.reduceMotion(),
         value: '快速选择',
@@ -476,9 +475,58 @@ function DownloadChapterToolbar(owner: SharedDownloadChapterListOwner, input: Do
       Text(input.book().totalChapters === undefined ? '' : `共 ${input.book().totalChapters}${sharedDownloadChapterUnit(input.book())}`)
         .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
         .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
-        .fontColor(downloadVisualColor('muted', owner.view.frame.scheme()));
+        .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()));
     }
   }.width('100%').alignItems(VerticalAlign.Center).padding({ top: 4, bottom: 8 });
+}
+
+function downloadChapterSummaryMeta(chromeOwner: SharedDownloadBookListOwner, book: DownloadBookView): string {
+  const parts: string[] = [];
+  const count = chromeOwner.downloadCount(book, false);
+  if (count.length > 0) parts.push(count);
+  if (book.sourceId !== 'local' && book.bytes !== undefined) parts.push(formatDownloadStorageBytes(book.bytes));
+  if (book.stateLabel === '下载失败') parts.push('下载失败');
+  return parts.join(' · ');
+}
+
+interface DownloadChapterSummaryCardInput {
+  readonly book: () => DownloadBookView;
+}
+
+@Builder
+function DownloadChapterSummaryCard(chromeOwner: SharedDownloadBookListOwner, input: DownloadChapterSummaryCardInput) {
+  Row({ space: 10 }) {
+    Column({ space: 2 }) {
+      Text(downloadChapterBookTitle(input.book()))
+        .fontFamily(TYPE_DOWNLOAD_BOOK_TITLE.fontFamily).fontWeight(TYPE_DOWNLOAD_BOOK_TITLE.fontWeight)
+        .fontSize(TYPE_DOWNLOAD_BOOK_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BOOK_TITLE.lineHeightFp, TYPE_DOWNLOAD_BOOK_TITLE.fontSizeFp)).halfLeading(true)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor(readerAppColor('TOK_INK', chromeOwner.view.frame.scheme())).width('100%');
+      if (downloadChapterSummaryMeta(chromeOwner, input.book()).length > 0) {
+        Text(downloadChapterSummaryMeta(chromeOwner, input.book()))
+          .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
+          .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(readerAppColor(input.book().stateLabel === '下载失败' ? 'TOK_DANGER' : 'TOK_MUTED', chromeOwner.view.frame.scheme()))
+          .width('100%');
+      }
+    }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+    Button({ type: ButtonType.Capsule, stateEffect: true }) {
+      Text('返回列表')
+        .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
+        .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontColor(readerAppColor('TOK_PRIMARY_DARK', chromeOwner.view.frame.scheme()));
+    }.flexShrink(0)
+      .constraintSize({ minHeight: readerScaledControlHeight(30, 15, chromeOwner.view.frame.fontScale()) })
+      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(30, 15, chromeOwner.view.frame.fontScale())))
+      .padding({ left: 12, right: 12 })
+      .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', chromeOwner.view.frame.scheme()))
+      .onClick((): void => chromeOwner.view.chrome.back());
+  }.width('100%').alignItems(VerticalAlign.Center).padding(12)
+    .backgroundColor(readerAppColor('TOK_CARD_BG', chromeOwner.view.frame.scheme()))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', chromeOwner.view.frame.scheme()) })
+    .borderRadius(14);
 }
 
 interface SharedDownloadChapterListInput {
@@ -490,7 +538,7 @@ interface SharedDownloadChapterListInput {
 @Builder
 export function SharedDownloadChapterList(owner: SharedDownloadChapterListOwner, input: SharedDownloadChapterListInput) {
   List({ scroller: owner.chapterScroller }) {
-    ListItem() { Column() { SharedDownloadBookRow(input.chromeOwner, { book: input.book, secondary: true, ownerGeneration: input.ownerGeneration }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
+    ListItem() { Column() { DownloadChapterSummaryCard(input.chromeOwner, { book: input.book }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
     ListItem() { Column() { DownloadChapterToolbar(owner, { book: input.book, ownerGeneration: input.ownerGeneration }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }); }
     if (input.book().projectionStatus === 'unloaded' && input.book().chapters.length === 0) {
       ListItem() { Column() { ReaderPageState({ title: '正在读取章节下载情况…', loading: true }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }); }
@@ -548,7 +596,7 @@ function DownloadChapterGroup(owner: SharedDownloadChapterListOwner, input: Down
   Row() {
     Text(input.chapter().title).fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight)
       .fontSize(TYPE_DOWNLOAD_CONTROL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CONTROL.lineHeightFp, TYPE_DOWNLOAD_CONTROL.fontSizeFp)).halfLeading(true)
-      .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).layoutWeight(1);
+      .fontColor(readerAppColor('TOK_INK', owner.view.frame.scheme())).layoutWeight(1);
     if (owner.view.frame.mount.managing()) {
       Button({ type: ButtonType.Normal }) {
         Text('选择本卷').fontFamily(TYPE_DOWNLOAD_CONTROL.fontFamily).fontWeight(TYPE_DOWNLOAD_CONTROL.fontWeight)
@@ -569,8 +617,8 @@ function DownloadChapterGroup(owner: SharedDownloadChapterListOwner, input: Down
     }
   }.width('100%').alignItems(VerticalAlign.Center).constraintSize({ minHeight: 34 }).padding({ left: 12, right: 12, top: 7, bottom: 7 })
     .margin({ top: 10, bottom: 6 })
-    .backgroundColor(readerAppColor('app.segment.surface', owner.view.frame.scheme()))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.contentCard', owner.view.frame.scheme()) })
+    .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', owner.view.frame.scheme()))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) })
     .borderRadius(10);
 }
 
@@ -587,12 +635,13 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
     if (owner.view.frame.mount.managing()) {
       Stack({ alignContent: Alignment.Center }) {
       Checkbox().select(owner.chapterSelected(input.chapter())).width(18).height(18)
+        .shape(CheckBoxShape.CIRCLE)
         .accessibilityText(`选择章节：${input.chapter().title}，${input.book().title}`)
         .responseRegion(readerActionTouchRegion(18, 18))
         .enabled(input.chapter().chapterId.length > 0)
-        .selectedColor(downloadVisualColor('green', owner.view.frame.scheme()))
-        .unselectedColor(downloadVisualColor('muted', owner.view.frame.scheme()))
-        .mark({ strokeColor: downloadVisualColor('greenInk', owner.view.frame.scheme()) })
+        .selectedColor(readerAppColor('TOK_PRIMARY_DARK', owner.view.frame.scheme()))
+        .unselectedColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme()))
+        .mark({ strokeColor: readerAppColor('TOK_ON_PRIMARY', owner.view.frame.scheme()) })
         .onChange((selected: boolean): void => {
           const current = owner.eventChapter(input.book, input.chapter, input.ownerGeneration);
           if (current !== undefined) owner.toggleChapter(current, selected);
@@ -605,7 +654,7 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
         Text(input.chapter().title).fontFamily(TYPE_DOWNLOAD_CHAPTER_TITLE.fontFamily).fontWeight(TYPE_DOWNLOAD_CHAPTER_TITLE.fontWeight)
           .fontSize(TYPE_DOWNLOAD_CHAPTER_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_CHAPTER_TITLE.lineHeightFp, TYPE_DOWNLOAD_CHAPTER_TITLE.fontSizeFp)).halfLeading(true)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(downloadVisualColor(!input.chapter().localComplete && input.chapter().queueState === 'inProgress' ? 'green' : 'ink', owner.view.frame.scheme())).flexGrow(1).flexShrink(0).flexBasis(owner.chapterTextMinimum())
+          .fontColor(readerAppColor(!input.chapter().localComplete && input.chapter().queueState === 'inProgress' ? 'TOK_PRIMARY_DARK' : 'TOK_INK', owner.view.frame.scheme())).flexGrow(1).flexShrink(0).flexBasis(owner.chapterTextMinimum())
           .id(sharedDownloadFocusKey(owner.chapterReadingFocusKey(input.chapter(), 'title'))).focusable(!owner.view.frame.mount.managing())
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText(`打开章节：${input.chapter().title}，${input.book().title}`)
@@ -616,33 +665,32 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
         if (sharedDownloadCurrentChapter(input.book())?.key === input.chapter().key) {
           Text('当前阅读').fontFamily(TYPE_DOWNLOAD_TAG.fontFamily).fontWeight(TYPE_DOWNLOAD_TAG.fontWeight)
             .fontSize(TYPE_DOWNLOAD_TAG.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_TAG.lineHeightFp, TYPE_DOWNLOAD_TAG.fontSizeFp)).halfLeading(true)
-            .fontColor(downloadVisualColor('green', owner.view.frame.scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(0)
+            .fontColor(readerAppColor('TOK_PRIMARY_DARK', owner.view.frame.scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(0)
             .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-            .backgroundColor(downloadVisualColor('softGreen', owner.view.frame.scheme())).borderRadius(4);
+            .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', owner.view.frame.scheme())).borderRadius(5);
         }
       }.width('100%');
       Text(downloadChapterDetailLabel(input.book().contentKind, input.chapter())).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
         .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
-        .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).width('100%')
+        .fontColor(readerAppColor('TOK_MUTED', owner.view.frame.scheme())).width('100%')
         .constraintSize({ minHeight: Math.ceil(15 * owner.view.frame.fontScale()) }).margin({ top: 2 });
     }.flexGrow(1).flexShrink(owner.view.frame.mount.managing() || owner.chapterRowWrap() === FlexWrap.NoWrap ? 1 : 0)
       .flexBasis(owner.chapterTextMinimum())
       .constraintSize({ minWidth: owner.chapterTextMinimum() }).alignItems(HorizontalAlign.Start);
     if (!owner.view.frame.mount.managing()) {
       Row({ space: 6 }) {
-      Button({ type: ButtonType.Normal }) {
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
         Text(input.book().sourceId === 'local' ? '阅读' : owner.chapterButtonLabel(input.chapter())).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
           .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(owner.chapterButtonInk(input.chapter()));
       }.constraintSize({
         minHeight: readerScaledControlHeight(28, 15, owner.view.frame.fontScale()),
         minWidth: 48,
       }).responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(28, 15, owner.view.frame.fontScale())))
         .id(input.chapter().localComplete || input.book().sourceId === 'local' ? sharedDownloadFocusKey(owner.chapterReadingFocusKey(input.chapter(), 'action')) : '')
-        .fontColor(owner.chapterButtonInk(input.chapter()))
         .backgroundColor(owner.chapterButtonSurface(input.chapter()))
-        .border({ width: TOK_BORDER_W, color: owner.chapterButtonBorder(input.chapter()) })
-        .padding({ left: 10, right: 10, top: 4, bottom: 4 }).borderRadius(999)
+        .padding({ left: 12, right: 12 })
         .enabled(input.book().sourceId === 'local' || input.chapter().queueState !== 'unknown' || input.chapter().localComplete)
         .onClick((): void => {
           const currentBook = owner.view.books.eventBook(input.book, input.ownerGeneration);
@@ -676,13 +724,10 @@ function DownloadChapterRow(owner: SharedDownloadChapterListOwner, input: Downlo
         bottom: TOK_BORDER_W,
       },
       color: {
-        left: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
-        right: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
-        top: readerAppColor('app.border.contentCard', owner.view.frame.scheme()),
-        bottom: readerAppColor(
-          owner.chapterGroupEnd(input.book(), input.chapter()) ? 'app.border.contentCard' : 'TOK_LINE_STRONG',
-          owner.view.frame.scheme(),
-        ),
+        left: readerAppColor('TOK_LINE', owner.view.frame.scheme()),
+        right: readerAppColor('TOK_LINE', owner.view.frame.scheme()),
+        top: readerAppColor('TOK_LINE', owner.view.frame.scheme()),
+        bottom: readerAppColor('TOK_LINE', owner.view.frame.scheme()),
       },
     })
     .borderRadius({

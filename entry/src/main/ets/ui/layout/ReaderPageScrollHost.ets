@@ -1,6 +1,7 @@
 import { ReaderScrollLayout, readerScrollBottomPadding, readerScrollTopPadding } from './ReaderScrollLayout';
 import { ReaderEditingVisibility } from './ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
+import { READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP } from '../foundation/ReaderHeaderSpecs';
 
 /** Standard-page Scroll host. It owns only vertical inset application; page
  * content, horizontal frame and scrolling state remain with the page. */
@@ -17,7 +18,7 @@ export struct ReaderPageScrollHost {
   @Builder private emptySlot() {}
 
   aboutToAppear(): void {
-    this.lastScrolled = Number.isFinite(this.initialScrollY) && this.initialScrollY > 4;
+    this.lastScrolled = Number.isFinite(this.initialScrollY) && this.initialScrollY > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
     if (this.lastScrolled) this.onScrolledChange(true);
   }
 
@@ -39,7 +40,7 @@ export struct ReaderPageScrollHost {
       .onDidScroll((): void => {
         try {
           const offset = this.scroller.currentOffset()?.yOffset;
-          const next = typeof offset === 'number' && Number.isFinite(offset) && offset > 4;
+          const next = typeof offset === 'number' && Number.isFinite(offset) && offset > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
           if (next !== this.lastScrolled) {
             this.lastScrolled = next;
             this.onScrolledChange(next);

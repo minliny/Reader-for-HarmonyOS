@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
+import { READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { RssOriginalMutationIdentity, RssOriginalMutationProjection } from '../application/RssMutationRecoveryContract';
@@ -18,7 +19,7 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
-import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_ERROR_REASON, TYPE_RSS_HOME_TITLE, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_REFRESH_STATUS, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE, TYPE_RSS_STATE_ACTION, TYPE_RSS_STATE_BODY, TYPE_RSS_STATE_TITLE, TYPE_RSS_UNREAD_COUNT,
+import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_HOME_TITLE, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_ACTION, TYPE_RSS_ENTRY_DESCRIPTION, TYPE_RSS_ENTRY_TITLE, TYPE_RSS_ERROR_REASON, TYPE_RSS_LINK_ACTION, TYPE_RSS_META, TYPE_RSS_REFRESH_STATUS, TYPE_RSS_SECTION_HEADING, TYPE_RSS_SOURCE_TITLE, TYPE_RSS_STATE_ACTION, TYPE_RSS_STATE_BODY, TYPE_RSS_STATE_TITLE, TYPE_RSS_UNREAD_COUNT,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -64,9 +65,6 @@ import {
 // Authored Day colors and opacity are retained in the shared App registry.
 // Figma 暂停源整行降透明度 62%
 const STATUS_PAUSED_OPACITY = 0.62;
-const RSS_STATUS_TABS_HEIGHT = 36;
-const RSS_CO_LOCATED_HEADER_HEIGHT = APP_HEADER_BAR_HEIGHT + SEARCH_CAPSULE_HEIGHT + TOK_SPACE_XS;
-const RSS_FLOATING_HEADER_HEIGHT = APP_HEADER_BAR_HEIGHT + SEARCH_CAPSULE_HEIGHT + RSS_STATUS_TABS_HEIGHT + TOK_SPACE_XS * 2;
 const RSS_MODE_CHOICES: ReaderOptionChoice[] = [
   { id: 'sources', label: '源列表' },
   { id: 'all', label: '全部' },
@@ -135,8 +133,9 @@ export struct RssPage {
         const window = ReaderWindowCoordinator.metrics().windowRect;
         return new ReaderRectVp(0, 0, window.width, window.height);
       },
-      // The header is fixed. The native editor scrolls its own query to the caret.
-      scroll: (_delta: number): void => {},
+      scroll: (delta: number): void => {
+        try { this.rssScroller.scrollBy(0, delta); } catch (_detached) {}
+      },
     });
   }
 
@@ -147,7 +146,7 @@ export struct RssPage {
 
   private updateRssScroll(): void {
     try {
-      const next = (this.rssScroller.currentOffset()?.yOffset ?? 0) > 4;
+      const next = (this.rssScroller.currentOffset()?.yOffset ?? 0) > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
       if (this.headerScrolled !== next) this.headerScrolled = next;
     } catch (_detached) {}
   }
@@ -160,6 +159,11 @@ export struct RssPage {
       onMainTab: (key: string): void => this.onMainTab(key),
       header: (): void => { this.rssHeader(); },
       content: (): void => { this.rssContent(); },
+      onHeaderHeightChange: (height: number): void => {
+        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.measuredHeaderHeight) > 0.1) {
+          this.measuredHeaderHeight = height;
+        }
+      },
     });
   }
 
@@ -198,21 +202,12 @@ export struct RssPage {
       if (this.isRailActive()) { Blank().width(readerMainRailLeading()); }
       Column() {
         this.topBar();
-        if (this.useCoLocatedToolbar()) {
-          this.coLocatedSearchAndTabs();
-        } else {
-          this.searchBar();
-          this.statusTabs();
-        }
-      }.layoutWeight(1).constraintSize({ minHeight: this.useCoLocatedToolbar()
-        ? RSS_CO_LOCATED_HEADER_HEIGHT
-        : RSS_FLOATING_HEADER_HEIGHT }).alignItems(HorizontalAlign.Start)
-        .onAreaChange((_old: Area, next: Area): void => { this.measuredHeaderHeight = this.numericAreaLength(next.height); });
+      }.layoutWeight(1).constraintSize({ minHeight: APP_HEADER_BAR_HEIGHT }).alignItems(HorizontalAlign.Start);
     }.width('100%');
   }
 
   // 页私有 (不用 AppTopBar): Figma 2305:29 容器 justify-end → 刷新/管理胶囊簇靠右,
-  // RSS 标题左 20vp。SpaceBetween 复现 justify-end (管理右缘 = 栏宽 - 20vp 内缩)。
+  // RSS 标题左 16vp，并与主页面标题字阶及墨色对齐。
   @Builder
   private topBar() {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center,
@@ -220,11 +215,11 @@ export struct RssPage {
       Text('RSS')
         .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'header-content', id: 'rss-title', wrapPart: 'leading' } as LayoutInvariantTag : undefined)
-        .fontFamily(TYPE_RSS_HOME_TITLE.fontFamily)
-        .fontWeight(TYPE_RSS_HOME_TITLE.fontWeight)
-        .fontSize(TYPE_RSS_HOME_TITLE.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_RSS_HOME_TITLE.lineHeightFp, TYPE_RSS_HOME_TITLE.fontSizeFp))
-        .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
+        .fontFamily(TYPE_APP_HOME_TITLE.fontFamily)
+        .fontWeight(TYPE_APP_HOME_TITLE.fontWeight)
+        .fontSize(TYPE_APP_HOME_TITLE.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_APP_HOME_TITLE.lineHeightFp, TYPE_APP_HOME_TITLE.fontSizeFp))
+        .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .margin({ left: this.headerLeftInset() });
 
@@ -243,7 +238,7 @@ export struct RssPage {
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: 'fixed-header', id: 'rss-top-bar', expectedHeightVp: APP_HEADER_BAR_HEIGHT,
         expectedTopGapVp: 0, wrapGapVp: TOK_SPACE_XS } as LayoutInvariantTag : undefined)
-    .padding({ right: this.headerRightInset() });
+    .padding({ top: 6, right: this.headerRightInset() });
   }
 
   private headerLeftInset(): number {
@@ -356,6 +351,18 @@ export struct RssPage {
   }
 
   @Builder
+  private rssScrollToolbar() {
+    if (this.useCoLocatedToolbar()) {
+      this.coLocatedSearchAndTabs();
+    } else {
+      Column({ space: TOK_SPACE_XS }) {
+        this.searchBar();
+        this.statusTabs();
+      }.width('100%');
+    }
+  }
+
+  @Builder
   private coLocatedSearchAndTabs() {
     Row({ space: TOK_SPACE_SM }) {
       ReaderOptionGroup({
@@ -376,9 +383,8 @@ export struct RssPage {
         });
       }.layoutWeight(1).alignItems(VerticalAlign.Center);
     }
-    .width(this.contentFrame().width)
-    .alignItems(VerticalAlign.Center)
-    .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
+    .width('100%')
+    .alignItems(VerticalAlign.Center);
   }
 
   @Builder
@@ -389,9 +395,8 @@ export struct RssPage {
         placeholder: '搜索订阅内容', accessibilityLabel: '搜索订阅源、文章标题或分组',
         onTextChange: (value: string): void => { this.query = value; },
       });
-    }.width(this.contentFrame().width)
-      .alignItems(VerticalAlign.Center)
-      .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
+    }.width('100%')
+      .alignItems(VerticalAlign.Center);
   }
 
   @Builder
@@ -407,9 +412,8 @@ export struct RssPage {
         onSelect: (id: string): void => this.onModeRequested(id as RssMode),
       });
     }
-    .width(this.contentFrame().width)
-    .alignItems(VerticalAlign.Center)
-    .margin({ top: TOK_SPACE_XS, left: this.contentFrame().left });
+    .width('100%')
+    .alignItems(VerticalAlign.Center);
   }
 
   @Builder
@@ -457,6 +461,7 @@ export struct RssPage {
   private articleModeContent() {
     Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
+        this.rssScrollToolbar();
         this.readFeedback();
         if (this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length > 0) {
           this.articleList((): RssSubscription[] => RssPresentationProjection.subscriptions(this.presentation),
@@ -479,6 +484,7 @@ export struct RssPage {
   private feedScroll(subscriptions: () => RssSubscription[], recentUnread: () => RssItem[], refreshing: boolean) {
     Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
+        this.rssScrollToolbar();
         this.readFeedback();
         if (refreshing) {
           this.refreshingRow();
@@ -824,6 +830,7 @@ export struct RssPage {
   private emptyUnreadScroll(subscriptions: () => RssSubscription[]) {
     Scroll(this.rssScroller) {
       Column({ space: TOK_SPACE_XS }) {
+        this.rssScrollToolbar();
         this.readFeedback();
         this.subscriptionSection(subscriptions);
         this.emptyUnreadSection();
@@ -856,8 +863,9 @@ export struct RssPage {
 
   @Builder
   private errorContent() {
-    Scroll() {
-      Column() {
+    Scroll(this.rssScroller) {
+      Column({ space: TOK_SPACE_XS }) {
+        this.rssScrollToolbar();
         this.stateCard(
           (): Resource => (this.appThemeScheme === 'night' ? $r('app.media.rss_error_theme_night') : $r('app.media.rss_error')),
           'RSS 暂时无法载入',
@@ -866,17 +874,17 @@ export struct RssPage {
           '重试刷新',
           (): void => this.onRefresh());
       }
-      .width('100%')
+      .width(this.contentFrame().width)
       .padding({
         top: this.pageGeometry().content.startInset,
         bottom: this.pageGeometry().content.endInset,
-        left: this.contentFrame().left,
-        right: this.contentFrame().right,
       });
     }
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
+    .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
+    .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll())
     .scrollBar(BarState.Off);
   }
 
@@ -1014,18 +1022,13 @@ export struct RssPage {
     const metrics = ReaderWindowCoordinator.metrics();
     const input = new ReaderPageGeometryInput(metrics);
     input.viewportWidth = this.effectiveViewportWidth();
-    input.headerHeight = Math.max(RSS_FLOATING_HEADER_HEIGHT, this.measuredHeaderHeight);
+    input.headerHeight = Math.max(APP_HEADER_BAR_HEIGHT + Math.max(0, this.headerTopSafeInset), this.measuredHeaderHeight);
     input.contentGap = TOK_SPACE_XS;
     input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentLeadingRail = this.isRailActive() ? readerMainRailLeading() : 0;
     input.contentEndInset = this.bottomContentInset();
-    const resolved = resolveReaderPageGeometry(input);
-    if (this.canCoLocateToolbarForWidth(resolved.content.frame.width)) {
-      input.headerHeight = Math.max(RSS_CO_LOCATED_HEADER_HEIGHT, this.measuredHeaderHeight);
-      return resolveReaderPageGeometry(input);
-    }
-    return resolved;
+    return resolveReaderPageGeometry(input);
   }
 
   private contentFrame(): SurfaceHorizontalFrame {

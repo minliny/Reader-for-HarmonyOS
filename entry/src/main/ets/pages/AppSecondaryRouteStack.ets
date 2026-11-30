@@ -41,6 +41,14 @@ export interface AppSecondaryScope {
   readonly section: SettingsSection;
   readonly sourceOpening: number;
   readonly sourceToolsOpening: number;
+  readonly discoverOpening: number;
+  readonly rulesOpening: number;
+  readonly syncOpening: number;
+  readonly rssOpening: number;
+  readonly rssManagementOpening: number;
+  readonly rssEditorOpening: number;
+  readonly rssSourceFeedOpening: number;
+  readonly rssEntryDetailOpening: number;
   readonly expandedLayout: boolean;
   readonly reduceMotion: boolean;
   readonly footerHeight: number;
@@ -137,6 +145,14 @@ export function AppWideSettingsRoute($$: AppWideSettingsRouteInput) {
   });
 }
 
+function rssRouteOpening(scope: AppSecondaryScope, paint: ReaderRoute): number {
+  if (paint === 'rssSubscriptionManagement') return scope.rssManagementOpening;
+  if (paint === 'rssSubscriptionEditor') return scope.rssEditorOpening;
+  if (paint === 'rssSourceFeed') return scope.rssSourceFeedOpening;
+  if (paint === 'rssEntryDetail') return scope.rssEntryDetailOpening;
+  return scope.rssOpening;
+}
+
 /** Paint the selected route using its owning presentation and its original opening key. */
 @Builder
 export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
@@ -169,28 +185,25 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
     });
   } else if (isReaderProductSurfaceEnabled('rss') && ($$.paint === 'rss' || $$.paint === 'rssSubscriptionManagement' ||
     $$.paint === 'rssSubscriptionEditor' || $$.paint === 'rssSourceFeed' || $$.paint === 'rssEntryDetail')) {
-    ForEach([$$.scope.generation], (generation: number): void => {
-      RssJourneySurface({ presentation: $$.presentations.rss, route: $$.paint as RssRoute, generation, owner: $$.scope.owner,
-        mounting: $$.scope.mounting,
-        identity: $$.paint === 'rssSubscriptionEditor' ? $$.presentations.rss.rssEditorPresentationIdentity :
-          $$.presentations.rss.rssPresentationIdentity,
-        expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
-        onBookshelf: $$.actions.showBookshelf,
-        onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
-        .enabled($$.presentations.json.opening === undefined)
-        .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
-    }, (generation: number): string => generation.toString());
+    RssJourneySurface({ presentation: $$.presentations.rss, route: $$.paint as RssRoute,
+      generation: rssRouteOpening($$.scope, $$.paint), owner: $$.scope.owner,
+      mounting: $$.scope.mounting,
+      identity: $$.paint === 'rssSubscriptionEditor' ? $$.presentations.rss.rssEditorPresentationIdentity :
+        $$.presentations.rss.rssPresentationIdentity,
+      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
+      onBookshelf: $$.actions.showBookshelf,
+      onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
+      .hitTestBehavior($$.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
   } else if (isReaderProductSurfaceEnabled('discover') && $$.paint === 'discover') {
-    ForEach([$$.scope.generation], (generation: number): void => {
-      DiscoverSurface({
-        presentation: $$.presentations.discover,
-        identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, generation, 'discover'),
-        expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
-        onBack: $$.actions.showBookshelf,
-        onRss: (): void => $$.presentations.rss.openRss(), onSettings: $$.actions.showSettings,
-        onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook(generation, book),
-      });
-    }, (generation: number): string => generation.toString());
+    DiscoverSurface({
+      presentation: $$.presentations.discover,
+      identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
+      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
+      onBack: $$.actions.showBookshelf,
+      onRss: (): void => $$.presentations.rss.openRss(), onSettings: $$.actions.showSettings,
+      onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),
+    });
   } else if ($$.paint === 'downloads') {
     SharedDownloadScene({
       presentation: $$.presentations.downloads, reduceMotion: $$.scope.reduceMotion,
@@ -207,9 +220,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       onFeedback: $$.actions.downloadFeedback,
     });
   } else if ($$.paint === 'rulesManagement') {
-    ForEach([$$.scope.generation], (generation: number): void => {
-      SecondaryRulesScene($$, $$.actions.rulesIdentity(generation, $$.scope.mounting));
-    }, (generation: number): string => generation.toString());
+    SecondaryRulesScene($$, $$.actions.rulesIdentity($$.scope.rulesOpening, $$.scope.mounting));
   } else if ($$.paint === 'source' || $$.paint === 'sourceTools') {
     // Advancing the navigation generation retires business actions before the
     // route changes. Preserve the covered lane's viewport until a real return.
@@ -220,15 +231,13 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       }, (generation: number): string =>
         $$.actions.sourceIdentity(generation, $$.scope.mounting, $$.paint === 'sourceTools' ? 'sourceTools' : 'source'));
   } else if (isReaderProductSurfaceEnabled('sync') && $$.paint === 'sync') {
-    ForEach([$$.scope.generation], (generation: number): void => {
-      SyncSurface({
-        presentation: $$.presentations.sync,
-        identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, generation, 'sync'),
-        expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
-        headerTopSafeInset: $$.headerTopSafeInset,
-        onBack: $$.actions.returnToSettings,
-      });
-    }, (generation: number): string => generation.toString());
+    SyncSurface({
+      presentation: $$.presentations.sync,
+      identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.syncOpening, 'sync'),
+      expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
+      headerTopSafeInset: $$.headerTopSafeInset,
+      onBack: $$.actions.returnToSettings,
+    });
   }
 }
 
@@ -271,9 +280,14 @@ function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
       input.actions.registerTemporaryBack('rulesManagement', current.generation, current.owner, handler, bridgeIdentity, blocksSettingsSwitch);
     },
     onBack: input.actions.returnFromRules,
-    onImport: (): void => input.presentations.json.openRuleBundle(input.presentations.rules, identity,
-      rulesManagementImportFocus(identity, input.embeddedWide)),
-  }).enabled(input.presentations.json.opening === undefined)
+    onImport: (): void => {
+      const scope = input.actions.current();
+      const activeIdentity = input.actions.rulesIdentity(scope.rulesOpening, scope.mounting);
+      input.presentations.json.openRuleBundle(input.presentations.rules, activeIdentity,
+        rulesManagementImportFocus(activeIdentity, input.embeddedWide));
+    },
+  })
+    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
 }
 
@@ -304,7 +318,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number,
     },
     onShowDeleteAlert: input.actions.confirmSourceDelete,
   })
-    .enabled(input.presentations.json.opening === undefined)
+    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
     .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants')
     .onAreaChange((_old: Area, area: Area): void => {
       if (!showingTools && input.embeddedWide && input.presentations.source.isManagementCurrent(identity)) {

@@ -3364,7 +3364,7 @@
       },
       "baseAsset": "rc_autopage.svg",
       "baseSha256": "9f93ede22fde39e2e052d14fd309a6d293c9bebde2dc79a463615dea01b59f93",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "50a3cfa00648e2107b8742946247799a9347d790d2a5e65119bbdf6cf5eddbdd"
     },
     {
@@ -3389,7 +3389,7 @@
           "app.icon.rc_autopage.332C25"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "9f93ede22fde39e2e052d14fd309a6d293c9bebde2dc79a463615dea01b59f93"
     },
     {
@@ -3549,7 +3549,7 @@
       },
       "baseAsset": "rc_headphones.svg",
       "baseSha256": "311ef668c5913a288d7c0e896955b3082d00c5b12da5d20b1ae942668af9e236",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "266fe1c68af6264aafe84d93e90e2d1a3a7cd2047105e178f7080b6bea010c72"
     },
     {
@@ -3574,7 +3574,7 @@
           "app.icon.rc_headphones.2F6373"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "311ef668c5913a288d7c0e896955b3082d00c5b12da5d20b1ae942668af9e236"
     },
     {
@@ -3649,7 +3649,7 @@
       },
       "baseAsset": "rc_palette.svg",
       "baseSha256": "eeceda5d619eec41b3e0b83bc00559c61795d75b0a555557ce253aecf7432f66",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "db5a3e6542be7470a10b418881ea36d79cd2645243374aac88fb4bae5a8107e2"
     },
     {
@@ -3674,7 +3674,7 @@
           "app.icon.rc_palette.2F6373"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "eeceda5d619eec41b3e0b83bc00559c61795d75b0a555557ce253aecf7432f66"
     },
     {
@@ -3789,7 +3789,7 @@
       },
       "baseAsset": "rc_settings.svg",
       "baseSha256": "897a2b4d5b5050169e4f7166bba1cdf906b9ceca5f65ebc4903f0be0e473cfb2",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "60d542021b8a4d4f50bb8e7a1c5719c4dbb4f0a260621db639b9e2457090624b"
     },
     {
@@ -3814,7 +3814,7 @@
           "app.icon.rc_settings.2F6373"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "897a2b4d5b5050169e4f7166bba1cdf906b9ceca5f65ebc4903f0be0e473cfb2"
     },
     {
@@ -4726,7 +4726,7 @@
       },
       "baseAsset": "reader_appearance_nav_active.svg",
       "baseSha256": "8c3a66f7ec717bbd50878855d14e1dee25c3fb2a619be4447504dde57025b573",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "cef813e31c5f0d547fc2cbe042821b406502744c7c0f563bc514bad2414b1522"
     },
     {
@@ -4751,7 +4751,7 @@
           "app.icon.reader_appearance_nav_active.FFFAF4"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "8c3a66f7ec717bbd50878855d14e1dee25c3fb2a619be4447504dde57025b573"
     },
     {
@@ -5044,7 +5044,7 @@
           "app.control.onPrimary"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "baseAsset": "rc_autopage.svg",
       "baseSha256": "9f93ede22fde39e2e052d14fd309a6d293c9bebde2dc79a463615dea01b59f93",
       "sha256": "3090cbfce6f13841d54d9ecd61d59f5dc52cb248559fd4bd012543d918c32bce"
@@ -5069,10 +5069,142 @@
           "app.control.onPrimary"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "baseAsset": "rc_autopage.svg",
       "baseSha256": "9f93ede22fde39e2e052d14fd309a6d293c9bebde2dc79a463615dea01b59f93",
       "sha256": "4504a14b2707f3b61a24682a30f0eda3ddd0c57869ce90896a602005ed6f9d72"
+    },
+    {
+      "file": "reader_c1_autopage_theme_night.svg",
+      "semanticRole": "reader_c1_autopage night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_autopage.svg",
+      "sourceSha256": "2dda4ba96269aca0caac219520dedcb5fdb929a5934d3d52af9bbcce8c006ef8",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_PRIMARY"
+        ]
+      },
+      "baseAsset": "reader_c1_autopage.svg",
+      "baseSha256": "13b114be7000c4812f512b9688bb5100546fe7ec27da7b23e995506a985ae649",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "9611168291f06cb731934fd677994d38e9054bbefe1a4cf15709547cece9c20f"
+    },
+    {
+      "file": "reader_c1_autopage.svg",
+      "semanticRole": "reader C1 auto page badge",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_autopage.svg",
+      "sourceSha256": "2dda4ba96269aca0caac219520dedcb5fdb929a5934d3d52af9bbcce8c006ef8",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "13b114be7000c4812f512b9688bb5100546fe7ec27da7b23e995506a985ae649"
+    },
+    {
+      "file": "reader_c1_pause_theme_night.svg",
+      "semanticRole": "reader_c1_pause night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_pause.svg",
+      "sourceSha256": "d129b2a56d4817220ed1b5de638be579b5a2688cf948afa0779fff353fdf7e96",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_ON_PRIMARY"
+        ]
+      },
+      "baseAsset": "reader_c1_pause.svg",
+      "baseSha256": "63cf937f4159e602ec580d25b9a363713d4e5bfd84e9845f3dceea369d8a2eda",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "1ee968fc2cffd1ab24d776b71eedd19e98682e1fcc45f41d38bb3ce8938eb1e2"
+    },
+    {
+      "file": "reader_c1_pause.svg",
+      "semanticRole": "reader C1 pause orb glyph",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_pause.svg",
+      "sourceSha256": "d129b2a56d4817220ed1b5de638be579b5a2688cf948afa0779fff353fdf7e96",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "63cf937f4159e602ec580d25b9a363713d4e5bfd84e9845f3dceea369d8a2eda"
+    },
+    {
+      "file": "reader_c1_play_theme_night.svg",
+      "semanticRole": "reader_c1_play night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_play.svg",
+      "sourceSha256": "c868013b2f037cf65f9031d6c9c061deb778b1c54d1095c1583052eefe693ae8",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_ON_PRIMARY"
+        ]
+      },
+      "baseAsset": "reader_c1_play.svg",
+      "baseSha256": "2d7ea39fbb1f1eefd79c96a7e2fe769d82f1ae2f64c32ee9ad76c0ead918e18a",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "4911da3e368efda3e1f2f7fb64ed5d7034175c364270d72300a99ad5641ce658"
+    },
+    {
+      "file": "reader_c1_play.svg",
+      "semanticRole": "reader C1 play orb glyph",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_play.svg",
+      "sourceSha256": "c868013b2f037cf65f9031d6c9c061deb778b1c54d1095c1583052eefe693ae8",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "2d7ea39fbb1f1eefd79c96a7e2fe769d82f1ae2f64c32ee9ad76c0ead918e18a"
+    },
+    {
+      "file": "reader_c1_waveline_theme_night.svg",
+      "semanticRole": "reader_c1_waveline night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_waveline.svg",
+      "sourceSha256": "11fbbf5e6568b94f9b6900dd98eba8565a7d09828dec40f0190a060c96703bc7",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_PRIMARY"
+        ]
+      },
+      "baseAsset": "reader_c1_waveline.svg",
+      "baseSha256": "f62ecf78d503c593ca27fca58b5cc7eb7428c771d24f95cf63750bf5d36c15ee",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "4757f07752cdf801f80a25f4fcd6ff673ce86c5d957b2fdb3e010680844cab14"
+    },
+    {
+      "file": "reader_c1_waveline.svg",
+      "semanticRole": "reader C1 slider wave badge",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_c1_waveline.svg",
+      "sourceSha256": "11fbbf5e6568b94f9b6900dd98eba8565a7d09828dec40f0190a060c96703bc7",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "f62ecf78d503c593ca27fca58b5cc7eb7428c771d24f95cf63750bf5d36c15ee"
     },
     {
       "file": "reader_chevron_down_primary_theme_night.svg",
@@ -6520,6 +6652,171 @@
       "sha256": "ab0389e2523fc21b6c793407592b91822367fd65da7b3c7baaf5117e46977b40"
     },
     {
+      "file": "reader_flip_cover_theme_night.svg",
+      "semanticRole": "reader_flip_cover night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_cover.svg",
+      "sourceSha256": "6700bce776cf46ec0657dc189d20892495ae8d31b4a8112e6442cf9c50e55a84",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_INK"
+        ]
+      },
+      "baseAsset": "reader_flip_cover.svg",
+      "baseSha256": "bdd57077f1d0f1ec2686a4bb546ad3032e2aad1c30a5b6a4fb608dd0e90e72e8",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "f8d1792b5315121fcb5cb429e78371ed1e4d1fca41ad1a4cf92363f97ff1a4bc"
+    },
+    {
+      "file": "reader_flip_cover.svg",
+      "semanticRole": "reader settings flip cover",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_cover.svg",
+      "sourceSha256": "6700bce776cf46ec0657dc189d20892495ae8d31b4a8112e6442cf9c50e55a84",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "bdd57077f1d0f1ec2686a4bb546ad3032e2aad1c30a5b6a4fb608dd0e90e72e8"
+    },
+    {
+      "file": "reader_flip_curl_theme_night.svg",
+      "semanticRole": "reader_flip_curl night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_curl.svg",
+      "sourceSha256": "0bad88d571164400bc81a52754eec53711e39358756732b98180c59052f42213",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_INK"
+        ]
+      },
+      "baseAsset": "reader_flip_curl.svg",
+      "baseSha256": "be7aecf514f88c63a8d6eb11062b3b139dcda163a5ef6951440dd3dbf34277c9",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "ad6e5a9ea1067f152bb73fea58fb0201633399d9f8e98278a5dbea38043b020f"
+    },
+    {
+      "file": "reader_flip_curl.svg",
+      "semanticRole": "reader settings flip curl",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_curl.svg",
+      "sourceSha256": "0bad88d571164400bc81a52754eec53711e39358756732b98180c59052f42213",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "be7aecf514f88c63a8d6eb11062b3b139dcda163a5ef6951440dd3dbf34277c9"
+    },
+    {
+      "file": "reader_flip_none_theme_night.svg",
+      "semanticRole": "reader_flip_none night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_none.svg",
+      "sourceSha256": "ab262f3f2d089a9a643927c3c5d390d18441d8c84bc81a42d99dfa081cd4bc4c",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_INK"
+        ]
+      },
+      "baseAsset": "reader_flip_none.svg",
+      "baseSha256": "4c15ea64d5090d12886f29b5ecf849be42bf86c5e7b37c317608c36a4625100c",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "1a3e72b851b8720e70218a381cd263360a91389d7c9c3594fc3cdae4a7f9e98a"
+    },
+    {
+      "file": "reader_flip_none.svg",
+      "semanticRole": "reader settings flip none",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_none.svg",
+      "sourceSha256": "ab262f3f2d089a9a643927c3c5d390d18441d8c84bc81a42d99dfa081cd4bc4c",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "4c15ea64d5090d12886f29b5ecf849be42bf86c5e7b37c317608c36a4625100c"
+    },
+    {
+      "file": "reader_flip_scroll_theme_night.svg",
+      "semanticRole": "reader_flip_scroll night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_scroll.svg",
+      "sourceSha256": "543ee88189df8a155e932666c82942f9c6b48bf1da5da390fe69b5c3746fa6ea",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_INK"
+        ]
+      },
+      "baseAsset": "reader_flip_scroll.svg",
+      "baseSha256": "fe9b3952e5d00b4c74b3943a5fb0d3a748ac271d53cb021d1a46d17fd78bbdd0",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "dc8288018ef412b0f14e782f175f34d1aeadf2d8079ad977ddfee4b694cdd471"
+    },
+    {
+      "file": "reader_flip_scroll.svg",
+      "semanticRole": "reader settings flip scroll",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_scroll.svg",
+      "sourceSha256": "543ee88189df8a155e932666c82942f9c6b48bf1da5da390fe69b5c3746fa6ea",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "fe9b3952e5d00b4c74b3943a5fb0d3a748ac271d53cb021d1a46d17fd78bbdd0"
+    },
+    {
+      "file": "reader_flip_slide_theme_night.svg",
+      "semanticRole": "reader_flip_slide night app palette",
+      "originType": "theme-palette-derived",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_slide.svg",
+      "sourceSha256": "d9bbed729debdb7e6a559f22219922454c407e8a159bb020f8112a7421a4e0a0",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "TOK_READ_INK"
+        ]
+      },
+      "baseAsset": "reader_flip_slide.svg",
+      "baseSha256": "ab0fbd8adbe8f3d2ae960f88e92e1563855ebdd3ebc91925d8bd7024f5666478",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
+      "sha256": "63f84e674762a1c6c858c918d6ba1c07568f48900d271d0ab982a32e284be7f0"
+    },
+    {
+      "file": "reader_flip_slide.svg",
+      "semanticRole": "reader settings flip slide",
+      "originType": "reader-theme-svg",
+      "license": "Reader project design",
+      "sourceFile": "docs/ui-design/svg-provenance/reader-control/reader_flip_slide.svg",
+      "sourceSha256": "d9bbed729debdb7e6a559f22219922454c407e8a159bb020f8112a7421a4e0a0",
+      "sourceCommit": "4a94a8cfdebec98284f18b1d03b4d52dba2b38af",
+      "transform": {
+        "pathMutation": "none"
+      },
+      "sha256": "ab0fbd8adbe8f3d2ae960f88e92e1563855ebdd3ebc91925d8bd7024f5666478"
+    },
+    {
       "file": "reader_image_unavailable_theme_night.svg",
       "semanticRole": "approved C17 unavailable image icon",
       "originType": "lucide-static-svg-derived",
@@ -6945,7 +7242,7 @@
       },
       "baseAsset": "reader_settings_nav_active.svg",
       "baseSha256": "42b9a5fca808255095f68b75423b8da1aaa29de448ea5ffadb01c376ebf98227",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "70db3dde9132232ec933d56247ff516fe5cbbc7d781d6fbc6993ff8a0d3dd471"
     },
     {
@@ -6970,7 +7267,7 @@
           "app.icon.reader_settings_nav_active.FFFAF4"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "42b9a5fca808255095f68b75423b8da1aaa29de448ea5ffadb01c376ebf98227"
     },
     {
@@ -7715,7 +8012,7 @@
       },
       "baseAsset": "reader_tts_nav_active.svg",
       "baseSha256": "a8f75a2b5cc0743538b5024162a5cb7877e3f73e9c8dee8a8fd41a59056c2ff3",
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "94782bdc530a6431f5e07cfce00fbdc2d44d6282bfae56ef6eabe45f9b0a2430"
     },
     {
@@ -7740,7 +8037,7 @@
           "app.icon.reader_tts_nav_active.FFFAF4"
         ]
       },
-      "themeRegistrySha256": "bdedf34414cfff488b87726dfe08530b32905fb949a8b24b4045b3eff68c7990",
+      "themeRegistrySha256": "262195305b0408702c0dc04e5c883f229c1038d243e9c41a4c11fbec058bafa5",
       "sha256": "a8f75a2b5cc0743538b5024162a5cb7877e3f73e9c8dee8a8fd41a59056c2ff3"
     },
     {

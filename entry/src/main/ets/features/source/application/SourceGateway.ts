@@ -225,6 +225,9 @@ export class SourceGateway {
 
   async loadSources(sourceId?: string, includeReports: boolean = false, current?: () => boolean): Promise<BookSource[]> {
     const params: JsonObject = sourceId === undefined ? {} : { sourceId };
+    if (!ReaderUIVerificationProbe.enabled() && this.runtimeOwner.supportsCoreCapability('source.list.summary.v1')) {
+      params['includeBookSource'] = false;
+    }
     const reportVersion = !includeReports ? undefined :
       this.runtimeOwner.supportsCoreCapability('source.check.report.v2') ? 2 :
       this.runtimeOwner.supportsCoreCapability('source.check.report.v1') ? 1 : undefined;
@@ -248,17 +251,27 @@ export class SourceGateway {
       const name = this.optionalString(source, 'name');
       const baseUrl = this.optionalString(source, 'baseUrl');
       const rawBookSource = source['bookSource'];
-      let loginUrl: string | undefined = undefined;
+      let loginUrl: string | undefined = this.optionalString(source, 'loginUrl');
       let group: string | undefined = undefined;
-      let bookSourceType: unknown = undefined;
+      const topLevelGroup = this.optionalString(source, 'bookSourceGroup');
+      if (topLevelGroup !== undefined && topLevelGroup.trim().length > 0) {
+        group = topLevelGroup.trim();
+      }
+      let bookSourceType: unknown = source['bookSourceType'];
       if (rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource)) {
         const bookSource = rawBookSource as JsonObject;
-        loginUrl = this.optionalString(bookSource, 'loginUrl');
-        const sourceGroup = this.optionalString(bookSource, 'bookSourceGroup');
-        if (sourceGroup !== undefined && sourceGroup.trim().length > 0) {
-          group = sourceGroup.trim();
+        if (loginUrl === undefined) {
+          loginUrl = this.optionalString(bookSource, 'loginUrl');
         }
-        bookSourceType = bookSource['bookSourceType'];
+        if (group === undefined) {
+          const sourceGroup = this.optionalString(bookSource, 'bookSourceGroup');
+          if (sourceGroup !== undefined && sourceGroup.trim().length > 0) {
+            group = sourceGroup.trim();
+          }
+        }
+        if (bookSourceType === undefined) {
+          bookSourceType = bookSource['bookSourceType'];
+        }
       }
       if (sourceId === undefined || name === undefined) {
         throw new Error('source.list returned a source without its identity or name');

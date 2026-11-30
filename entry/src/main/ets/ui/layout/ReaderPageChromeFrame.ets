@@ -51,25 +51,13 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
   const alignment: ReaderFrameAlignment = options.alignment ?? 'topStart';
 
   if (nativeChrome) {
-    if (!options.scrolled) {
-      return readerFrameStyle({
-        backgroundColor: options.backgroundColor,
-        alignment,
-        safeArea,
-        headerTransparent: true,
-        headerBackground: options.backgroundColor,
-        headerTopSafeInset: topSafeInset,
-        footerBackground,
-        footerSolid: options.footerSolid,
-      });
-    }
     const blur = isReaderRealtimeBlurEnabled(options.navigationPreferences);
     const veil = readerNativeScrolledHeaderMaterial(options.appThemeScheme);
     return readerFrameStyle({
       backgroundColor: options.backgroundColor,
       alignment,
       safeArea,
-      headerTransparent: false,
+      headerTransparent: !options.scrolled,
       headerBackground: readerNativeScrolledHeaderSolid(options.appThemeScheme),
       headerBlurRadius: blur ? veil.radius : 0,
       headerBlurSaturation: blur ? (veil.saturation ?? 1) : 1,
@@ -77,6 +65,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
       headerBlurColor: blur ? `${veil.color}` : '',
       headerBottomDividerColor: readerNativeScrolledHeaderDivider(options.appThemeScheme),
       headerTopSafeInset: topSafeInset,
+      headerBackdropOpacity: options.scrolled ? 1 : 0,
+      headerPreserveBackdropPaint: true,
       footerBackground,
       footerSolid: options.footerSolid,
     });

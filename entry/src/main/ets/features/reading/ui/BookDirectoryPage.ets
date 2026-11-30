@@ -327,7 +327,7 @@ export struct BookDirectoryPage {
           editingCurrent: (): boolean => this.directoryInputIsCurrent(identity) && !this.selectionBusy,
           variant: 'standalone-catalog', text: this.searchDraft, placeholder: '搜索章名或序号',
           availableWidthVp: this.geometry.content.frame.width,
-          actionEnabled: this.interactive && !this.selectionBusy,
+          actionEnabled: !this.selectionBusy,
           ascending: this.ascending, mangaFontScale: this.mangaFontScale(),
           onTextChange: (value: string): void => {
             if (this.directoryInputIsCurrent(identity)) { this.searchDraft = value; this.applySearch(value); }

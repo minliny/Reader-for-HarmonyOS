@@ -13,6 +13,8 @@ export class ReaderHeaderFrameStyle {
   readonly blurColor: string;
   readonly bottomDividerColor: string;
   readonly topSafeInset: number;
+  readonly backdropOpacity: number;
+  readonly preserveBackdropPaint: boolean;
 
   constructor(
     transparent: boolean,
@@ -23,16 +25,21 @@ export class ReaderHeaderFrameStyle {
     blurSaturation: number = 1,
     blurBrightness: number = 1,
     topSafeInset: number = 0,
+    backdropOpacity: number = transparent ? 0 : 1,
+    preserveBackdropPaint: boolean = false,
   ) {
     this.transparent = transparent;
     this.clip = !transparent;
-    this.backgroundColor = transparent ? '#00000000' : backgroundColor;
-    this.blurRadius = transparent ? 0 : blurRadius;
-    this.blurSaturation = transparent ? 1 : blurSaturation;
-    this.blurBrightness = transparent ? 1 : blurBrightness;
-    this.blurColor = transparent ? '' : blurColor;
-    this.bottomDividerColor = transparent ? '' : bottomDividerColor;
+    this.preserveBackdropPaint = preserveBackdropPaint;
+    const clearPaint = transparent && !preserveBackdropPaint;
+    this.backgroundColor = clearPaint ? '#00000000' : backgroundColor;
+    this.blurRadius = clearPaint ? 0 : blurRadius;
+    this.blurSaturation = clearPaint ? 1 : blurSaturation;
+    this.blurBrightness = clearPaint ? 1 : blurBrightness;
+    this.blurColor = clearPaint ? '' : blurColor;
+    this.bottomDividerColor = clearPaint ? '' : bottomDividerColor;
     this.topSafeInset = Math.max(0, topSafeInset);
+    this.backdropOpacity = Number.isFinite(backdropOpacity) ? Math.max(0, Math.min(1, backdropOpacity)) : (transparent ? 0 : 1);
   }
 }
 
@@ -80,15 +87,18 @@ export interface ReaderFrameStyleOptions {
   headerBlurColor?: string;
   headerBottomDividerColor?: string;
   headerTopSafeInset?: number;
+  headerBackdropOpacity?: number;
+  headerPreserveBackdropPaint?: boolean;
   footerBackground: string;
   footerSolid?: boolean;
 }
 
 export function readerFrameStyle(options: ReaderFrameStyleOptions): ReaderFrameStyle {
+  const transparent = options.headerTransparent === true;
   return new ReaderFrameStyle(options.backgroundColor, options.clip !== false,
     options.alignment ?? 'topStart', options.safeArea ?? 'none',
     new ReaderHeaderFrameStyle(
-      options.headerTransparent === true,
+      transparent,
       options.headerBackground,
       options.headerBlurRadius ?? 0,
       options.headerBlurColor ?? '',
@@ -96,6 +106,8 @@ export function readerFrameStyle(options: ReaderFrameStyleOptions): ReaderFrameS
       options.headerBlurSaturation ?? 1,
       options.headerBlurBrightness ?? 1,
       options.headerTopSafeInset ?? 0,
+      options.headerBackdropOpacity ?? (transparent ? 0 : 1),
+      options.headerPreserveBackdropPaint === true,
     ),
     new ReaderFooterFrameStyle(options.footerSolid === true, options.footerBackground));
 }

@@ -55,6 +55,7 @@ export class SharedDownloadStorageGateway {
   private summaryRevision: number = 0;
   private summaryRead?: { revision: number; current: () => boolean; work: Promise<DownloadStorageSummary>; };
   private imageBookBytes: Map<string, number | undefined> = new Map();
+  private indexedHasUnattributedImages: boolean = true;
   private indexedInventory: ReadingImageStorageSnapshot | undefined;
   private settingsCoreAcknowledgement: SettingsTextCleanupJournal | undefined;
 
@@ -97,7 +98,9 @@ export class SharedDownloadStorageGateway {
 
   bookImageBytes(sourceId: string, bookId: string): number | undefined {
     if (this.indexedInventory === undefined || !this.disk.isReadingStorageInventoryCurrent(this.indexedInventory)) return undefined;
-    return this.imageBookBytes.get(JSON.stringify([sourceId, bookId]));
+    const key = JSON.stringify([sourceId, bookId]);
+    if (this.imageBookBytes.has(key)) return this.imageBookBytes.get(key);
+    return this.indexedHasUnattributedImages ? undefined : 0;
   }
 
   async confirmExplicitDeletion(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {
@@ -175,6 +178,7 @@ export class SharedDownloadStorageGateway {
     const images = await this.disk.readingStorageSummary(snapshot, chapter => ({
       retained: chapter.sourceId === 'local' || retained.has(this.key(chapter)), inUse: protectedKeys.has(this.key(chapter)) }));
     this.imageBookBytes = await this.disk.readingStorageBookIndex(snapshot);
+    this.indexedHasUnattributedImages = this.disk.hasUnattributedReadingStorageFiles(snapshot);
     this.indexedInventory = snapshot;
     return { totalBytes: this.sum(core['totalBytes'], images.totalBytes),
       retainedBytes: this.sum(core['retainedBytes'], images.retainedBytes),

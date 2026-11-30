@@ -6,6 +6,7 @@ import type { LocalReadingTocEntry, LocalReadingBookmark } from '../application/
  * the published snapshot and keep their existing business-owner checks. */
 export class ReaderDirectoryDataPublication {
   private entries: LocalReadingTocEntry[] = [];
+  private readableEntries: LocalReadingTocEntry[] = [];
   private byIndex: Map<number, LocalReadingTocEntry> = new Map<number, LocalReadingTocEntry>();
   private readableRanks: Map<number, number> = new Map<number, number>();
   private readableCount: number = 0;
@@ -20,12 +21,16 @@ export class ReaderDirectoryDataPublication {
       sourceRevision === this.lastSourceRevision) return this.revision;
     if (!sameReaderDirectoryData(this.entries, entries)) {
       this.entries = snapshotReaderDirectoryData(entries);
+      this.readableEntries = [];
       this.byIndex.clear();
       this.readableRanks.clear();
       this.readableCount = 0;
       for (const entry of this.entries) {
         this.byIndex.set(entry.index, entry);
-        if (entry.navigable !== false) this.readableRanks.set(entry.index, this.readableCount++);
+        if (entry.navigable !== false) {
+          this.readableRanks.set(entry.index, this.readableCount++);
+          this.readableEntries.push(entry);
+        }
       }
       this.revision += 1;
     }
@@ -34,6 +39,7 @@ export class ReaderDirectoryDataPublication {
     return this.revision;
   }
   entriesAt(_revision: number): LocalReadingTocEntry[] { return this.entries; }
+  readableEntriesAt(_revision: number): LocalReadingTocEntry[] { return this.readableEntries; }
   entryAt(_revision: number, index: number): LocalReadingTocEntry | undefined { return this.byIndex.get(index); }
   readableRankAt(_revision: number, index: number): number | undefined { return this.readableRanks.get(index); }
   readableCountAt(_revision: number): number { return this.readableCount; }

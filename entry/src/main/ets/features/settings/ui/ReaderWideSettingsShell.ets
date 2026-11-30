@@ -76,7 +76,7 @@ export struct ReaderWideSettingsShell {
                 .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
                 .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
                   this.scheme, 999, 999, this.interactive))
-                .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏').enabled(this.interactive)
+                .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏')
                 .onClick((): void => { if (this.interactive) this.onToggle(); });
             }.width(44).height(44).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
           }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 });
@@ -135,6 +135,6 @@ export struct ReaderWideSettingsShell {
         this.scheme, 0, 0, this.interactive))
       .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) })
       .id(item.actionId ?? '').accessibilityText(item.label).accessibilitySelected(this.pane === item.id)
-      .enabled(this.interactive).onClick((): void => { if (this.interactive) this.onPane(item.id); });
+      .onClick((): void => { if (this.interactive) this.onPane(item.id); });
   }
 }

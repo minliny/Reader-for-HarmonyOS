@@ -10,7 +10,8 @@ import {
 
 // One threshold for raised shelf/detail chrome; consumers only publish a
 // material change when content crosses this logical distance.
-const RAISED_HEADER_SCROLL_THRESHOLD_VP: number = 4;
+export const READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP: number = 8;
+const RAISED_HEADER_SCROLL_THRESHOLD_VP: number = READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
 
 /**
  * Bookshelf floating header contract. The bar, its top inset and the gap below

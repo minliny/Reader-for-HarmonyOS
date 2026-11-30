@@ -23,6 +23,8 @@ import type { RemoteReadingPositionScope } from '../application/RemoteReadingPos
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { LengthMetrics } from '@kit.ArkUI';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { util } from '@kit.ArkTS';
 import { readerDirectoryObserveScrollCommand, readerDirectoryObserveScrollIntent, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
   type ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
@@ -77,6 +79,11 @@ interface ReaderDirectoryNavigationItem {
   key: string;
   node?: ReaderDirectoryNavigationNode;
   index: number;
+}
+
+interface ReaderDirectoryResidentNodes {
+  readonly keys: string[];
+  readonly byKey: Map<string, ReaderDirectoryNavigationNode>;
 }
 
 interface ReaderDirectoryNavigationPendingPage {
@@ -204,8 +211,37 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
   unregisterDataChangeListener(listener: DataChangeListener): void {
     this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
+  private residentOrderedNodes(): ReaderDirectoryResidentNodes | undefined {
+    const total = this.totalCount();
+    if (total <= 0) return undefined;
+    const keys: string[] = [];
+    const byKey = new Map<string, ReaderDirectoryNavigationNode>();
+    for (let offset = 0; offset < total; offset += DIRECTORY_PAGE_SIZE) {
+      if (!this.admittedPages.has(offset)) return undefined;
+      const page = this.pages.get(offset);
+      const expected = Math.min(DIRECTORY_PAGE_SIZE, total - offset);
+      if (page === undefined || page.length < expected) return undefined;
+      for (let i = 0; i < expected; i += 1) {
+        const node = page[i];
+        keys.push(node.nodeId);
+        byKey.set(node.nodeId, node);
+      }
+    }
+    const result: ReaderDirectoryResidentNodes = { keys, byKey };
+    return result;
+  }
+
+  private directoryNodeChanged(prev: ReaderDirectoryNavigationNode, next: ReaderDirectoryNavigationNode): boolean {
+    return prev.expanded !== next.expanded || prev.title !== next.title || prev.displayTitle !== next.displayTitle ||
+      prev.isVip !== next.isVip || prev.isPay !== next.isPay || prev.contextTitle !== next.contextTitle ||
+      prev.parentTitle !== next.parentTitle || prev.readableDescendantCount !== next.readableDescendantCount ||
+      prev.depth !== next.depth || prev.kind !== next.kind || prev.hasChildren !== next.hasChildren ||
+      prev.chapterIndex !== next.chapterIndex;
+  }
+
   replace(view: ReaderDirectoryNavigationReady): void {
     if (this.view?.viewId === view.viewId) return;
+    const previousResident = this.residentOrderedNodes();
     this.itemsById.clear();
     this.deferredChanges.clear();
     this.view = view;
@@ -223,6 +259,20 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
     for (const offset of this.admittedPages) {
       const nodes = this.pages.get(offset);
       if (nodes !== undefined) this.indexPage(offset, nodes);
+    }
+    const nextResident = this.residentOrderedNodes();
+    if (previousResident !== undefined && nextResident !== undefined) {
+      const changedKeys = new Set<string>();
+      for (const key of nextResident.keys) {
+        const prevNode = previousResident.byKey.get(key);
+        const nextNode = nextResident.byKey.get(key);
+        if (prevNode !== undefined && nextNode !== undefined && this.directoryNodeChanged(prevNode, nextNode)) {
+          changedKeys.add(key);
+        }
+      }
+      const ops = diffKeyedList(previousResident.keys, nextResident.keys, changedKeys);
+      notifyKeyedListDiff(this.listeners, ops);
+      return;
     }
     for (const listener of this.listeners) listener.onDataReloaded();
   }
@@ -315,7 +365,7 @@ struct ReaderDirectoryTreeTitle {
       .backgroundColor(readerPressSurface(Color.Transparent, this.scheme, this.pressed, this.reduceMotion))
       .scale(readerPressScale(this.pressed, this.reduceMotion)).opacity(readerPressOpacity(this.pressed, this.reduceMotion))
       .accessibilityText(this.label).responseRegion(readerActionTouchRegion('100%', '100%'))
-      .attributeModifier(new ReaderActionAccessibility(this.label, this.inputEnabled, false))
+      .attributeModifier(new ReaderActionAccessibility(this.label, !this.dimmed, false))
       .onTouch((event: TouchEvent): void => {
         this.delayedPress.observe(event, 'title', this.inputEnabled);
       })
@@ -743,11 +793,15 @@ export struct ReaderDirectoryNavigationList {
     if (changed.size > 0) this.rowPresentationRevision += 1;
   }
 
-  private bookmarkActionEnabled(chapter: LocalReadingTocEntry | undefined): boolean {
-    return this.directoryInputCurrent() && this.bookmarkActionsEnabled && chapter !== undefined &&
-      (this.chapterInputCurrent?.(chapter) ?? true) &&
+  private bookmarkActionVisual(chapter: LocalReadingTocEntry | undefined): boolean {
+    return this.bookmarkActionsEnabled && chapter !== undefined &&
       chapter.navigable !== false && chapter.bookmarks !== undefined &&
       (chapter.bookmarks.length > 0 || this.chapterStartBookmarkCreationEnabled);
+  }
+
+  private bookmarkActionEnabled(chapter: LocalReadingTocEntry | undefined): boolean {
+    return this.directoryInputCurrent() && (this.chapterInputCurrent?.(chapter!) ?? true) &&
+      this.bookmarkActionVisual(chapter);
   }
 
   private marker(chapter: LocalReadingTocEntry): void {
@@ -768,8 +822,8 @@ export struct ReaderDirectoryNavigationList {
     this.onToggleNode(node);
   }
 
-  private canDownloadTarget(node: ReaderDirectoryNavigationNode, admitted?: LocalReadingTocEntry): boolean {
-    if (!this.directoryInputCurrent() || !this.chapterDownloadEnabled || node.kind !== 'target' || node.chapterIndex === undefined) return false;
+  private canDownloadTargetVisual(node: ReaderDirectoryNavigationNode, admitted?: LocalReadingTocEntry): boolean {
+    if (!this.chapterDownloadEnabled || node.kind !== 'target' || node.chapterIndex === undefined) return false;
     if (this.mangaDisplay) {
       const revision = this.rowPresentationRevision;
       const current = this.dataSource.loadedItemById(node.nodeId)?.node;
@@ -781,10 +835,16 @@ export struct ReaderDirectoryNavigationList {
       if (index === undefined || this.dataSource.displayIndex(index) === undefined) return false;
     }
     const chapter = admitted ?? this.chapterEntry(node.chapterIndex);
-    return chapter !== undefined && (this.chapterInputCurrent?.(chapter) ?? true) && chapter.navigable !== false &&
+    return chapter !== undefined && chapter.navigable !== false &&
       (this.chapterDownloadActionsEnabled && chapter.downloadState !== 'unknown' ||
         chapter.downloadState === 'missing' || chapter.downloadState === 'cached' ||
         chapter.downloadState === 'failed' || chapter.downloadState === 'cancelled');
+  }
+
+  private canDownloadTarget(node: ReaderDirectoryNavigationNode, admitted?: LocalReadingTocEntry): boolean {
+    if (!this.directoryInputCurrent() || !this.canDownloadTargetVisual(node, admitted)) return false;
+    const chapter = admitted ?? this.chapterEntry(node.chapterIndex!);
+    return chapter !== undefined && (this.chapterInputCurrent?.(chapter) ?? true);
   }
 
   private downloadTarget(node: ReaderDirectoryNavigationNode): void {
@@ -1348,7 +1408,7 @@ export struct ReaderDirectoryNavigationList {
           .fontColor(this.mangaColor('accent')).textAlign(TextAlign.Center).accessibilityLevel('no');
       }.padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
-        .accessibilityText('清除搜索').enabled(this.interactionEnabled)
+        .accessibilityText('清除搜索')
         .attributeModifier(new MangaDirectoryPressFeedback(this.interactionEnabled, true, this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme, 'nativeButton'))
         .onClick((): void => {
           if (this.mounted && this.interactionEnabled && this.mangaSearchActive &&
@@ -1436,12 +1496,12 @@ export struct ReaderDirectoryNavigationList {
                   $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
                 .width(12).height(12).accessibilityLevel('no');
             }.width(MANGA_DIRECTORY_VISUAL.downloadGridWidth).height(this.mangaCellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2)
-              .padding(0).borderRadius(0).backgroundColor(Color.Transparent).enabled(this.canDownloadTarget(this.currentPaintNode(item.node)))
+              .padding(0).borderRadius(0).backgroundColor(Color.Transparent).enabled(this.canDownloadTargetVisual(this.currentPaintNode(item.node)))
               .accessibilityText(this.chapterDownloadActionsEnabled ? `管理${this.mangaTitle(item.node)}下载` :
                 this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节')
       .responseRegion( readerActionTouchRegion(MANGA_DIRECTORY_VISUAL.downloadGridWidth, this.mangaCellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2))
       .attributeModifier(new ReaderActionAccessibility(this.chapterDownloadActionsEnabled ? `管理${this.mangaTitle(item.node)}下载` :
-                this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节', this.canDownloadTarget(this.currentPaintNode(item.node)), false))
+                this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节', this.canDownloadTargetVisual(this.currentPaintNode(item.node)), false))
               .onClick((): void => { if (item.node !== undefined) this.downloadTarget(this.currentPaintNode(item.node)); });
             }.width(MANGA_DIRECTORY_VISUAL.downloadGridWidth).height(this.mangaCellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2)
               .focusable(false).accessibilityLevel('no').onClick((): void => {});
@@ -1460,11 +1520,8 @@ export struct ReaderDirectoryNavigationList {
         .backgroundColor(readerPressSurface(this.mangaColor(this.isCurrentMangaNode(item) ? 'active' : 'soft'),
           this.mangaPressScheme(), this.chapterPressKey === item.key, this.reduceMotion))
         .scale(readerPressScale(this.chapterPressKey === item.key, this.reduceMotion))
-        .opacity(readerPressOpacity(this.chapterPressKey === item.key, this.reduceMotion,
-          this.interactionEnabled ? 1 : MANGA_DIRECTORY_VISUAL.disabledOpacity))
-        .enabled(this.interactionEnabled)
-        .attributeModifier(new ReaderActionAccessibility(this.mangaRowAccessibility(item, true), this.interactionEnabled, false, true, new MangaDirectoryPressFeedback(this.interactionEnabled, true, this.mangaPressScheme(), 'custom', true)))
-        .enabled(this.interactionEnabled)
+        .opacity(readerPressOpacity(this.chapterPressKey === item.key, this.reduceMotion, 1))
+        .attributeModifier(new ReaderActionAccessibility(this.mangaRowAccessibility(item, true), true, false, true, new MangaDirectoryPressFeedback(this.interactionEnabled, true, this.mangaPressScheme(), 'custom', true)))
         .accessibilityText(this.mangaRowAccessibility(item, true))
       .responseRegion( readerActionTouchRegion(this.mangaCellWidth(item), this.mangaCellHeight()))
         .onTouch((event: TouchEvent): void => this.observeChapterPress(event, item.key, this.interactionEnabled))
@@ -1488,7 +1545,7 @@ export struct ReaderDirectoryNavigationList {
             .rotate({ angle: this.reduceMotion || this.mangaGroupNode(item.node).expanded ? 0 : -90 })
             .animation(readerMotionAnimateParam('manga.directory.fold', this.reduceMotion)).accessibilityLevel('no');
         }.width(44).height(44).padding(0).borderRadius(0).backgroundColor(Color.Transparent).margin({ left: 8, right: 8 })
-          .enabled(this.interactionEnabled && !this.mangaSearchActive)
+          .enabled(!this.mangaSearchActive)
           .attributeModifier(new MangaDirectoryPressFeedback(this.interactionEnabled && !this.mangaSearchActive, true, this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme, 'nativeButton'))
           .accessibilityText(`${this.currentPaintNode(item.node).title}，展开或收起子目录`)
       .responseRegion( readerActionTouchRegion(44, 44))
@@ -1563,10 +1620,10 @@ export struct ReaderDirectoryNavigationList {
             .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
             .accessibilityText(this.chapterDownloadActionsEnabled ? '管理本章下载' :
               this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节')
-            .enabled(this.canDownloadTarget(this.currentPaintNode(item.node)))
+            .enabled(this.canDownloadTargetVisual(this.currentPaintNode(item.node)))
       .responseRegion( readerActionTouchRegion(44, Math.max(44, MANGA_DIRECTORY_VISUAL.namedLineHeight * this.mangaFontScale())))
       .attributeModifier(new ReaderActionAccessibility(this.chapterDownloadActionsEnabled ? '管理本章下载' :
-              this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节', this.canDownloadTarget(this.currentPaintNode(item.node)), false, true,
+              this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节', this.canDownloadTargetVisual(this.currentPaintNode(item.node)), false, true,
               new ReaderPressFeedback(Color.Transparent, this.mangaPressScheme(), 0, 0,
                 this.canDownloadTarget(this.currentPaintNode(item.node)),
                 this.chapterPressKey === `manga-dl:${item.key}`, false), 'nativeButton'))
@@ -1587,7 +1644,7 @@ export struct ReaderDirectoryNavigationList {
           }.width(44).height(44).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
             .accessibilityText(`${this.mangaGroupNode(item.node).expanded ? '折叠' : '展开'}${this.mangaGroupNode(item.node).title}子目录`)
             .responseRegion(readerActionTouchRegion(44, 44))
-            .attributeModifier(new ReaderActionAccessibility(`${this.mangaGroupNode(item.node).expanded ? '折叠' : '展开'}${this.mangaGroupNode(item.node).title}子目录`, this.interactionEnabled && !this.mangaSearchActive, false, true,
+            .attributeModifier(new ReaderActionAccessibility(`${this.mangaGroupNode(item.node).expanded ? '折叠' : '展开'}${this.mangaGroupNode(item.node).title}子目录`, !this.mangaSearchActive, false, true,
               new ReaderPressFeedback(Color.Transparent, this.mangaPressScheme(), 0, 0,
                 this.interactionEnabled && !this.mangaSearchActive,
                 this.chapterPressKey === `manga-fold:${item.key}`, false), 'nativeButton'))
@@ -1626,10 +1683,10 @@ export struct ReaderDirectoryNavigationList {
       .visibility(this.mangaRowAdmitted(item) ? Visibility.Visible : Visibility.Hidden)
       .scale(readerPressScale(this.chapterPressKey === item.key, this.reduceMotion))
       .opacity(readerPressOpacity(this.chapterPressKey === item.key, this.reduceMotion,
-        item.node?.kind === 'disabled' || !this.interactionEnabled ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1))
+        item.node?.kind === 'disabled' ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1))
 
-      .enabled(this.interactionEnabled && item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive))
-      .attributeModifier(new ReaderActionAccessibility(this.mangaRowAccessibility(item, false), this.interactionEnabled && item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive), false, true, new MangaDirectoryPressFeedback(this.interactionEnabled && item.node?.kind !== 'disabled' &&
+      .enabled(item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive))
+      .attributeModifier(new ReaderActionAccessibility(this.mangaRowAccessibility(item, false), item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive), false, true, new MangaDirectoryPressFeedback(this.interactionEnabled && item.node?.kind !== 'disabled' &&
         (item.node?.kind !== 'group' || !this.mangaSearchActive),
         item.node?.kind !== 'group' || this.interactionEnabled && !this.mangaSearchActive,
         this.mangaPressScheme(), 'custom', true)))
@@ -1708,14 +1765,14 @@ export struct ReaderDirectoryNavigationList {
           .accessibilityText(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`)
           .responseRegion(readerActionTouchRegion(44, '100%'))
           .attributeModifier(new ReaderActionAccessibility(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`,
-            this.interactionEnabled, false, true,
+            true, false, true,
             new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.interactionEnabled,
               this.chapterPressKey === `text-fold:${node.nodeId}`, false), 'nativeButton'))
           .onTouch((event: TouchEvent): void => {
             this.observeChapterPress(event, `text-fold:${node.nodeId}`, this.interactionEnabled);
           })
           .onClick((): void => {
-            if (this.view.viewId !== viewId) return;
+            if (!this.interactionEnabled || this.view.viewId !== viewId) return;
             const current = this.dataSource.loadedItemById(node.nodeId)?.node;
             if (current !== undefined) this.toggleNode(current);
           });
@@ -1745,9 +1802,9 @@ export struct ReaderDirectoryNavigationList {
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
           .width(15).height(15).accessibilityLevel('no');
       }.width(44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-        .accessibilityText(this.downloadLabel(entry)).enabled(this.canDownloadTarget(node, entry))
+        .accessibilityText(this.downloadLabel(entry)).enabled(this.canDownloadTargetVisual(node, entry))
         .responseRegion(readerActionTouchRegion(44, '100%'))
-        .attributeModifier(new ReaderActionAccessibility(this.downloadLabel(entry), this.canDownloadTarget(node, entry), false, true,
+        .attributeModifier(new ReaderActionAccessibility(this.downloadLabel(entry), this.canDownloadTargetVisual(node, entry), false, true,
           new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.canDownloadTarget(node, entry),
             this.chapterPressKey === `text-dl:${node.nodeId}`, false), 'nativeButton'))
         .onTouch((event: TouchEvent): void => {
@@ -1766,9 +1823,9 @@ export struct ReaderDirectoryNavigationList {
           (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark')))
           .width(15).height(15).accessibilityLevel('no');
       }.width(44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-        .accessibilityText(this.bookmarkLabel(entry)).enabled(this.bookmarkActionEnabled(entry))
+        .accessibilityText(this.bookmarkLabel(entry)).enabled(this.bookmarkActionVisual(entry))
         .responseRegion(readerActionTouchRegion(44, '100%'))
-        .attributeModifier(new ReaderActionAccessibility(this.bookmarkLabel(entry), this.bookmarkActionEnabled(entry), false, true,
+        .attributeModifier(new ReaderActionAccessibility(this.bookmarkLabel(entry), this.bookmarkActionVisual(entry), false, true,
           new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.bookmarkActionEnabled(entry),
             this.chapterPressKey === `text-bm:${node.nodeId}`, false), 'nativeButton'))
         .onTouch((event: TouchEvent): void => {

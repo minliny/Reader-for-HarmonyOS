@@ -1,6 +1,7 @@
 import { ReaderPageScaffold } from './ReaderPageScaffold';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
+import { READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP } from '../foundation/ReaderHeaderSpecs';
 import { ReaderMeasurementStore } from './ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader, readerPageSafeLeft,
   readerPageSafeRight, resolveReaderPageGeometry } from './ReaderPageGeometry';
@@ -68,7 +69,7 @@ export struct ReaderStandardPage {
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.headerScrolled = Number.isFinite(this.initialScrollY) && this.initialScrollY > 4;
+    this.headerScrolled = Number.isFinite(this.initialScrollY) && this.initialScrollY > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
     this.onLayoutInputsChanged();
   }
 
@@ -243,7 +244,7 @@ export struct ReaderStandardPage {
         .onDidScroll((): void => {
           try {
             const offset = this.scroller.currentOffset()?.yOffset;
-            const next = typeof offset === 'number' && Number.isFinite(offset) && offset > 4;
+            const next = typeof offset === 'number' && Number.isFinite(offset) && offset > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
             if (next !== this.headerScrolled) this.headerScrolled = next;
           } catch (_detached) {}
         })

@@ -13,7 +13,7 @@ export struct SyncSurface {
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
-  identity: string = '';
+  @Prop identity: string = '';
   onBack: () => void = (): void => {};
 
   build() {

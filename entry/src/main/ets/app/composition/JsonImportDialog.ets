@@ -200,7 +200,7 @@ export struct JsonImportDialog {
             .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
           ReaderPasteButton({
             scheme: this.appThemeScheme,
-            actionEnabled: this.foreground && this.inputIsCurrent(),
+            actionEnabled: true,
             onPaste: (result: PasteButtonOnClickResult): void => this.pasteUrlDraft(result),
           });
         }.width('100%');

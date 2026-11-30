@@ -335,6 +335,7 @@ export struct ReaderControlPanel {
         case 'layout': this.motion.onLayoutChanged(); break;
         case 'bookmark': this.onPageBookmarkStatusChanged(); break;
         case 'brightness': this.quickHome.onBrightnessConfirmed(); break;
+        case 'progress': this.quickHome.onProgressDocumentChanged(); break;
         case 'recovery': this.topBarOwner.recoveryIdentityChanged(); break;
       }
     });
@@ -503,8 +504,8 @@ export struct ReaderControlPanel {
           .id('reader-control-motion-content-clip')
           .borderRadius(8 + 4 * this.motion.layoutFrame().progress)
           .clip(true).opacity(this.motion.layoutFrame().content.opacity)
-          .enabled(this.motion.contentInputEnabled())
-          .hitTestBehavior(this.motionPaint.visualVisibilityProgress > 0 ? HitTestMode.Default : HitTestMode.None);
+          .enabled(this.motionPaint.visualVisibilityProgress > 0)
+          .hitTestBehavior(this.motion.contentInputEnabled() ? HitTestMode.Default : HitTestMode.None);
         // Strokes stay above opaque scrolling rows. Each remains paired with
         // its own source surface rather than borrowing the other actor's rect.
         Stack()
@@ -533,10 +534,11 @@ export struct ReaderControlPanel {
           // Default admits the child collapse action and masks lower siblings.
           // Block here would skip every child, leaving a visible but dead button.
           .zIndex(2)
-          .hitTestBehavior(this.currentFacts().geometry.temporary.layer === '' && (this.motion.layoutFrame().header.opacity > 0 || this.motion.contentLocation().module === 'replace') ?
+          .hitTestBehavior(this.currentFacts().geometry.inputEnabled && this.motionPaint.visualVisibilityProgress > 0 &&
+            this.motionPaint.visualHeldPointerId < 0 && this.currentFacts().geometry.temporary.layer === '' &&
+            (this.motion.layoutFrame().header.opacity > 0 || this.motion.contentLocation().module === 'replace') ?
             HitTestMode.Default : HitTestMode.None)
-          .enabled(this.currentFacts().geometry.inputEnabled && this.motionPaint.visualVisibilityProgress > 0 && this.motionPaint.visualHeldPointerId < 0 &&
-            (this.currentFacts().geometry.temporary.layer === '' || this.currentFacts().geometry.temporary.layer === 'moreMenu') &&
+          .enabled(this.motionPaint.visualVisibilityProgress > 0 &&
             (this.motion.layoutFrame().header.opacity > 0 || this.motion.contentLocation().module === 'replace'))
           .accessibilityLevel((this.currentFacts().geometry.temporary.layer !== '') ? 'no-hide-descendants' : 'auto');
         ReaderControlHeaderAction({ scene: this.headerScene });
@@ -546,21 +548,21 @@ export struct ReaderControlPanel {
           .opacity(this.motion.layoutFrame().brightness.opacity)
           // HitTestMode.None excludes only this container, not its children.
           // Retain the authored actors, but retire the whole faded subtree.
-          .enabled(this.motion.contentInputEnabled() && (this.currentFacts().geometry.temporary.layer === '' || this.currentFacts().geometry.temporary.layer === 'moreMenu') &&
-            this.motion.layoutFrame().brightness.opacity > 0)
-          .hitTestBehavior(this.currentFacts().geometry.temporary.layer === '' && this.motion.layoutFrame().brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
+          .enabled(this.motionPaint.visualVisibilityProgress > 0 && this.motion.layoutFrame().brightness.opacity > 0)
+          .hitTestBehavior(this.motion.contentInputEnabled() && this.currentFacts().geometry.temporary.layer === '' && this.motion.layoutFrame().brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.motion.contentInputEnabled() && this.currentFacts().geometry.temporary.layer === '' &&
             this.motion.layoutFrame().brightness.opacity > 0 ? 'auto' : 'no-hide-descendants');
         Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar(); }
           .width(this.motion.layoutFrame().navigation.width).height(this.motion.layoutFrame().navigation.height)
           .position({ x: this.motion.layoutFrame().navigation.x, y: this.motion.layoutFrame().navigation.y })
           .opacity(this.motion.layoutFrame().navigation.opacity)
-          // The modal Popup owns background input. Keep the native Button
-          // paint stable while dispatch and accessibility are suspended.
-          .enabled(this.motion.navigationInputEnabled(true))
+          // Keep the native Button paint stable while dispatch and accessibility are suspended.
+          .enabled(this.motionPaint.visualVisibilityProgress > 0 && this.motion.layoutFrame().navigation.opacity > 0 &&
+            this.motion.layoutFrame().navigation.height > 0)
           .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() &&
             this.motion.layoutFrame().navigation.opacity > 0 ? 'auto' : 'no-hide-descendants')
-          .hitTestBehavior(this.motion.layoutFrame().navigation.opacity > 0 ? HitTestMode.Default : HitTestMode.None);
+          .hitTestBehavior(this.motion.navigationInputEnabled() && this.motion.layoutFrame().navigation.opacity > 0 ?
+            HitTestMode.Default : HitTestMode.None);
         // The cap and central grabber retain their one gesture owner.
         if (this.currentFacts().geometry.fixedIsland) {
           Row()
@@ -610,7 +612,7 @@ export struct ReaderControlPanel {
         .onTouch((event: TouchEvent): void => this.motion.onDockPlacementTouch(event))
         // A held pointer may reach the hidden endpoint before UP. Retiring
         // its ancestor here loses UP/CANCEL and leaves the runtime held.
-        .enabled(this.currentFacts().geometry.inputEnabled && (this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0))
+        .enabled(this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0)
           .hitTestBehavior(this.currentFacts().geometry.inputEnabled && (this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0) ?
           HitTestMode.Transparent : HitTestMode.None);
       }
@@ -705,30 +707,33 @@ export struct ReaderControlPanel {
   private chapterProgress() {
     ReaderControlChapterProgressCard({
       appScheme: this.appScheme, frosted: this.surfaceMaterial('controlPanel').frosted,
-      chapterTitle: this.minimumHost.presentedHomeChapterTitle(),
+      chapterTitle: this.quickHome.effectiveChapterTitle(this.minimumHost.presentedHomeChapterTitle()),
       titleHeight: this.quickHome.homeMetric('chapterTitleHeight', 34), titleLaneHeight: this.quickHome.chapterTitleLaneHeight(),
       cardHeight: this.quickHome.homeChapterCardHeight(), totalChapters: this.minimumHost.presentedHomeTotalChapters(),
-      readableChapterPosition: this.currentFacts().document.readableChapterPosition, menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
-      previousEnabled: this.quickHome.progressInputEnabled(true) && this.quickHome.canStepChapter(-1),
-      nextEnabled: this.quickHome.progressInputEnabled(true) && this.quickHome.canStepChapter(1),
+      readableChapterPosition: this.quickHome.effectiveReadableChapterPosition(this.currentFacts().document.readableChapterPosition),
+      menuOccludesActions: this.topBarOwner.menuVisible() || this.currentFacts().geometry.temporary.layer === 'moreMenu',
+      previousEnabled: this.quickHome.canStepChapter(-1),
+      nextEnabled: this.quickHome.canStepChapter(1),
       actionScope: this.motion.controlActionScope(),
       chapterActionsCurrent: (scope: string): boolean => this.motion.controlActionScope() === scope &&
         this.quickHome.progressInputEnabled(true) && !this.topBarOwner.menuVisible() && this.currentFacts().geometry.temporary.layer === '',
       bookmarkLaneHeight: this.quickHome.bookmarkLaneHeight(), bookmarkWidth: this.quickHome.bookmarkPillWidth(), bookmarkHeight: this.quickHome.bookmarkPillHeight(),
       pageBookmarkStatus: this.currentFacts().document.bookmarks.pageStatus, pageBookmarkEnabled: this.currentFacts().document.bookmarks.pageEnabled,
-      bookmarkInputEnabled: this.currentFacts().document.bookmarks.pageEnabled && this.quickHome.progressInputEnabled(true),
+      bookmarkInputEnabled: this.currentFacts().document.bookmarks.pageEnabled,
       quickOrModulePress: $quickOrModulePress, pageBookmarkFill: $pageBookmarkFill, pageBookmarkTuck: $pageBookmarkTuck,
       sessionFontScale: this.currentFacts().geometry.fontScale, reduceMotion: this.currentFacts().geometry.reduceMotion,
       progressPercent: this.quickHome.effectiveProgressPercent(), progressLabelWidth: this.quickHome.homeMetric('percentWidth', 26.23),
       progressLaneHeight: this.quickHome.progressLaneHeight(), progressInputRevision: this.quickHomePaint.progressInputRevision,
       onPreviousChapter: (): void => {
         if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(-1)) {
+          this.quickHome.clearCommittedProgress();
           this.onIntent({ kind: 'inputActivity' });
           this.onIntent({ kind: 'previousChapter' });
         }
       },
       onNextChapter: (): void => {
         if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(1)) {
+          this.quickHome.clearCommittedProgress();
           this.onIntent({ kind: 'inputActivity' });
           this.onIntent({ kind: 'nextChapter' });
         }
@@ -753,7 +758,7 @@ export struct ReaderControlPanel {
       labelHeight: this.minimumHost.selectedMinimumProfile()?.navigationLabelHeight ?? 13.889,
       hasMeasuredProfile: this.minimumHost.selectedMinimumProfile() !== undefined,
       ttsUnavailable: this.currentFacts().playback.speech.state.status === 'unavailable', quickOrModulePress: $quickOrModulePress,
-      reduceMotion: this.currentFacts().geometry.reduceMotion, actionEnabled: this.motion.navigationInputEnabled(true),
+      reduceMotion: this.currentFacts().geometry.reduceMotion, actionEnabled: true,
       actionScope: this.motion.controlActionScope(),
       onModulePress: (event: TouchEvent, module: ReaderControlNavigationModule): void =>
         this.observeQuickOrModulePress(event, module, this.motion.navigationInputEnabled(true)),

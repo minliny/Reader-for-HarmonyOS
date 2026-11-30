@@ -1527,8 +1527,10 @@ export struct ReadingExperience {
     appScheme: (): string => this.readerAppScheme,
     windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
     readableTocCount: (): number => this.documentIndex.readingTocEntries().length,
-    currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.currentChapterIndex()),
-    currentChapter: (): number => this.currentChapterIndex(),
+    currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.presentedControlChapterIndex()),
+    currentChapter: (): number => this.presentedControlChapterIndex(),
+    chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
+      (this.measuredPage.chapter === undefined && this.chapterPresentation.retainedChapterFrame() !== undefined),
     controlInputEnabled: (): boolean => this.controlInteraction.isControlInputEnabled(),
     controlObscured: (): boolean => this.controlObscured,
     chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
@@ -1664,6 +1666,11 @@ export struct ReadingExperience {
 
   private currentChapterIndex(): number {
     return this.measuredPage.chapter === undefined ? -1 : this.measuredPage.chapter.chapterIndex;
+  }
+
+  private presentedControlChapterIndex(): number {
+    return this.measuredPage.chapter?.chapterIndex ??
+      this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
   }
 
   private captureControlPlaybackPresentation(): ReaderControlPlaybackPresentation {

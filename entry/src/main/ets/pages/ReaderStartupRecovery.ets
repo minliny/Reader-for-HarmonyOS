@@ -49,7 +49,9 @@ struct ReaderStartupRecovery {
         }, (publication: number): string => publication.toString());
       }.width('100%').constraintSize({ minHeight: this.availableHeight() })
         .justifyContent(FlexAlign.Center).padding(this.recoveryPadding());
-    }.width('100%').height('100%').scrollBar(BarState.Off).enabled(this.appForeground)
+    }.width('100%').height('100%').scrollBar(BarState.Off)
+      .hitTestBehavior(this.appForeground ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.appForeground ? 'auto' : 'no-hide-descendants')
       .backgroundColor(readerAppColor('app.window.background', this.scheme));
   }
 

@@ -19,6 +19,13 @@ export class ReaderHeaderFrameModifier implements AttributeModifier<CommonAttrib
   private readonly style: ReaderHeaderFrameStyle;
   constructor(style: ReaderHeaderFrameStyle) { this.style = style; }
   applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.style.preserveBackdropPaint) {
+      instance.clip(this.style.clip)
+        .backgroundColor(Color.Transparent)
+        .backgroundEffect(undefined)
+        .zIndex(10);
+      return;
+    }
     const blurred = !this.style.transparent && this.style.blurRadius > 0 && this.style.blurColor.length > 0;
     instance.clip(this.style.clip)
       .backgroundColor(blurred ? Color.Transparent : this.style.backgroundColor)
@@ -30,6 +37,25 @@ export class ReaderHeaderFrameModifier implements AttributeModifier<CommonAttrib
         policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
       } : undefined)
       .zIndex(10);
+  }
+}
+
+/** Dedicated backdrop paint/blur carrier so native header fade animates opacity smoothly. */
+export class ReaderHeaderBackdropModifier implements AttributeModifier<CommonAttribute> {
+  private readonly style: ReaderHeaderFrameStyle;
+  constructor(style: ReaderHeaderFrameStyle) { this.style = style; }
+  applyNormalAttribute(instance: CommonAttribute): void {
+    const blurred = this.style.blurRadius > 0 && this.style.blurColor.length > 0;
+    instance
+      .backgroundColor(blurred ? Color.Transparent : this.style.backgroundColor)
+      .backgroundEffect(blurred ? {
+        radius: this.style.blurRadius,
+        saturation: this.style.blurSaturation,
+        brightness: this.style.blurBrightness,
+        color: this.style.blurColor,
+        policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+      } : undefined)
+      .opacity(this.style.backdropOpacity);
   }
 }
 

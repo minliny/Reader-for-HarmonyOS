@@ -21,6 +21,7 @@ import { readerSourceCategoryLabel } from '../../source/application/ReaderSource
 
 import { MainTabShell } from '../../shell/MainTabShell';
 import { readerMainNavigationMode, readerMainRailLeading, readerMainRailBottomInset } from '../../shell/MainNavigationSpec';
+import { READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerPageContentStartInset } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -186,7 +187,7 @@ export struct DiscoverPage {
     .scrollBar(BarState.Off)
     .onDidScroll((_dx: number, _dy: number): void => {
       try {
-        const next = (this.discoverScroller.currentOffset()?.yOffset ?? 0) > 4;
+        const next = (this.discoverScroller.currentOffset()?.yOffset ?? 0) > READER_NATIVE_HEADER_SCROLL_THRESHOLD_VP;
         if (this.headerScrolled !== next) this.headerScrolled = next;
       } catch (_detached) {}
     });

@@ -5,7 +5,7 @@ import type { RemoteReadingPositionScope } from '../application/RemoteReadingPos
 import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
 import type { ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 import type { ReaderControlVerificationOrigin, ReaderControlVerificationSession } from './ReaderControlVerificationSession';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
@@ -94,6 +94,7 @@ export interface ReaderControlDocumentSnapshot<SearchPublication> {
     readonly name: string;
   };
   readonly progressPercent: number;
+  readonly chapterSelectionPending: boolean;
   readonly totalChapters: number;
   readonly readableChapterPosition: number;
   readonly chapterIndex: number;
@@ -115,6 +116,7 @@ export interface ReaderControlDocumentSnapshot<SearchPublication> {
     readonly chapterCount: number;
     readonly position: number;
     readonly defaultEntries: LocalReadingTocEntry[];
+    readonly contentMetrics?: LocalReadingContentMetrics;
   };
   readonly search: {
     readonly query: string;
@@ -336,6 +338,7 @@ export type ReaderControlFactWatch =
   | 'layout'
   | 'bookmark'
   | 'brightness'
+  | 'progress'
   | 'recovery';
 
 /** Delivers the native Panel's former one-way resets in declaration order.
@@ -457,7 +460,16 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
       current.document.source.bookId = next.document.source.bookId;
       current.document.source.name = next.document.source.name;
       current.document.inBookshelf = next.document.inBookshelf;
-      current.document.progressPercent = next.document.progressPercent;
+      let progressChanged = false;
+      if (current.document.progressPercent !== next.document.progressPercent) {
+        current.document.progressPercent = next.document.progressPercent;
+        progressChanged = true;
+      }
+      if (current.document.chapterSelectionPending !== next.document.chapterSelectionPending) {
+        current.document.chapterSelectionPending = next.document.chapterSelectionPending;
+        progressChanged = true;
+      }
+      if (progressChanged) watch('progress');
       if (current.document.totalChapters !== next.document.totalChapters) {
         current.document.totalChapters = next.document.totalChapters;
         watch('measure');
@@ -494,6 +506,7 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
         current.document.catalog.position = next.document.catalog.position;
         watch('minimumFacts');
       }
+      current.document.catalog.contentMetrics = next.document.catalog.contentMetrics;
       if (current.document.chapterIndex !== next.document.chapterIndex) {
         current.document.chapterIndex = next.document.chapterIndex;
         watch('minimumFacts');

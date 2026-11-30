@@ -47,7 +47,7 @@ import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/
 import { motionSegment } from '../../../ui/foundation/MotionTimeline';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve, MotionSpecEntry } from '../../../ui/foundation/MotionSpec';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
-import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
@@ -753,7 +753,7 @@ export struct ReaderLibrarySearchSurface {
     return Math.max(4, this.nativeHorizontalInset(true) - 12);
   }
   private nativeMoreX(): number {
-    return Math.max(0, this.barOuterWidth() - Math.max(8, this.nativeHorizontalInset(false) - 10) - bookshelfHeaderSpec().actionExtent);
+    return Math.max(0, this.barOuterWidth() - Math.max(4, this.nativeHorizontalInset(false) - 10) - bookshelfHeaderSpec().actionExtent);
   }
   private nativeIdleActionTop(): number {
     return 6 + (this.barHeight() - 6 - bookshelfHeaderSpec().actionExtent) / 2;
@@ -838,7 +838,9 @@ export struct ReaderLibrarySearchSurface {
     };
   }
   private moreAction(identity: number, generation: number, mounting: number, moreIdentity: string): () => void {
-    return (): void => this.onMore(identity, generation, mounting, moreIdentity);
+    return (): void => {
+      if (this.moreInteractive()) this.onMore(identity, generation, mounting, moreIdentity);
+    };
   }
   private backAction(identity: number, generation: number, mounting: number): () => void {
     return (): void => this.onBack(identity, generation, mounting);
@@ -1148,25 +1150,27 @@ export struct ReaderLibrarySearchSurface {
         }.width(Math.max(0, this.cardContentWidth() - 2 * bookshelfHeaderSpec().titleSideInset)).height(this.barHeight())
           .position({ x: bookshelfHeaderSpec().titleSideInset, y: 0 });
       }
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        this.headerActionGlyph('more');
-      }.headerActionFrame().padding(0).backgroundColor(Color.Transparent)
+      Stack({ alignContent: Alignment.Center }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          this.headerActionGlyph('more');
+        }.headerActionFrame().padding(0).backgroundColor(Color.Transparent)
+          .id(this.moreIdentity)
+          .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
+            this.mode === 'idle' && this.layoutInvariantHeaderStable()
+          ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined)
+          .attributeModifier(new ReaderActionAccessibility('更多', !this.presentedSearch(), false, true,
+            new ReaderPressFeedback(Color.Transparent, this.scheme, bookshelfHeaderSpec().retainedActionRadius,
+              bookshelfHeaderSpec().retainedActionRadius, this.moreInteractive()), 'nativeButton'))
+          .accessibilityLevel(this.mode === 'idle' ? 'auto' : 'no-hide-descendants')
+          .onClick(this.moreAction(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity));
+      }.headerActionFrame()
         .position(this.nativeChrome() ?
           { x: this.nativeMoreX(), y: this.nativeIdleActionTop() } :
           { x: Math.max(0, this.cardContentWidth() - bookshelfHeaderSpec().actionExtent -
             bookshelfHeaderSpec().retainedTrailingInset),
             y: this.headerActionTop() })
         .opacity(1 - this.surfaceValue())
-        .id(this.moreIdentity)
-        .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
-          this.mode === 'idle' && this.layoutInvariantHeaderStable()
-        ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined)
-        .hitTestBehavior(this.moreInteractive() ? HitTestMode.Default : HitTestMode.None)
-        .attributeModifier(new ReaderActionAccessibility('更多', this.moreInteractive(), false, true,
-          new ReaderPressFeedback(Color.Transparent, this.scheme, bookshelfHeaderSpec().retainedActionRadius,
-            bookshelfHeaderSpec().retainedActionRadius, this.moreInteractive()), 'nativeButton'))
-        .accessibilityLevel(this.mode === 'idle' ? 'auto' : 'no-hide-descendants')
-        .onClick(this.moreAction(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity));
+        .hitTestBehavior(this.moreInteractive() ? HitTestMode.Default : HitTestMode.None);
       if (this.searchMounted && this.model.currentOwner() !== 0) {
         Stack({ alignContent: Alignment.TopStart }) {
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
@@ -1192,7 +1196,7 @@ export struct ReaderLibrarySearchSurface {
                 onFocusChanged: this.focusAction(this.model.currentOwner(), key) })
                 .width(this.searchHeaderField().width)
                 .height(this.controlHeight())
-                .enabled(this.presentedSearch() && !this.model.panelOwnsInput)
+                .enabled(this.presentedSearch())
                 .hitTestBehavior(this.inputInteractive() ? HitTestMode.Default : HitTestMode.None)
                 .accessibilityLevel(this.inputInteractive() ? 'auto' : 'no-hide-descendants');
             }, (key: string): string => `search-field:${key}`);
@@ -1224,8 +1228,8 @@ export struct ReaderLibrarySearchSurface {
                 this.layoutInvariantHeaderStable() && (this.mode === 'results' ? this.resultsProgress() >= 1 : this.historyProgress() >= 1)
         ? { role: 'key-control', id: 'search-submit', unavailable: !this.model.canSubmit && !this.model.sweeping } as LayoutInvariantTag : undefined)
               .backgroundColor(Color.Transparent)
-              .enabled(this.actionInteractive())
-              .hitTestBehavior(this.actionInteractive() ? HitTestMode.Default : HitTestMode.None)
+              .enabled(this.presentedSearch() && this.submitButtonActive())
+              .hitTestBehavior(this.submitButtonActive() ? HitTestMode.Default : HitTestMode.None)
               .accessibilityRole(AccessibilityRoleType.BUTTON)
               .accessibilityText(this.model.sweeping ? '停止搜索' : '搜索')
               .accessibilityLevel(this.inputInteractive() ? 'auto' : 'no-hide-descendants')
@@ -1253,7 +1257,7 @@ export struct ReaderLibrarySearchSurface {
         .id(this.mode === 'idle' ? 'reader-bookshelf-search-entry' : READER_LIBRARY_SEARCH_BACK_FOCUS_ID)
         .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.layoutInvariantHeaderStable()
         ? { role: 'key-control', id: 'search-entry-back' } as LayoutInvariantTag : undefined)
-        .attributeModifier(new ReaderActionAccessibility(this.presentedSearch() ? '返回' : '搜索书籍', !this.model.panelOwnsInput,
+        .attributeModifier(new ReaderActionAccessibility(this.presentedSearch() ? '返回' : '搜索书籍', true,
           false, true, new ReaderPressFeedback(Color.Transparent, this.scheme, bookshelfHeaderSpec().retainedActionRadius,
             bookshelfHeaderSpec().retainedActionRadius, !this.model.panelOwnsInput), 'nativeButton'))
         .accessibilityLevel(this.model.panelOwnsInput ? 'no-hide-descendants' : 'auto')
@@ -1346,18 +1350,14 @@ export struct ReaderLibrarySearchSurface {
   }
   private headerSurfaceBackground(): ResourceColor {
     if (this.nativeIdle()) {
-      if (!this.headerScrolled) return Color.Transparent;
-      return isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
-        Color.Transparent : readerNativeScrolledHeaderSolid(this.scheme);
+      return Color.Transparent;
     }
     if (this.nativeFullPageSearch()) return readerAppColor('TOK_PAPER', this.scheme);
     return this.headerMaterial()?.native ? Color.Transparent : readerAppColor('app.search.panelSurface', this.scheme);
   }
   private headerSurfaceBorder(): BorderOptions {
     if (this.nativeIdle()) {
-      return this.headerScrolled ?
-        { width: { bottom: 1 }, color: readerNativeScrolledHeaderDivider(this.scheme) } :
-        { width: 0, color: Color.Transparent };
+      return { width: 0, color: Color.Transparent };
     }
     if (this.nativeFullPageSearch()) {
       return this.mode === 'results' ?
@@ -1370,7 +1370,22 @@ export struct ReaderLibrarySearchSurface {
   }
   @Builder
   private header() {
-    Stack({ alignContent: Alignment.TopStart }) {
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (this.nativeIdle()) {
+        Row() {}
+          .width('100%')
+          .height(this.nativeTopSafeInset() + this.barHeight())
+          .position({ x: 0, y: 0 })
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP])
+          .backgroundColor(isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
+            Color.Transparent : readerNativeScrolledHeaderSolid(this.scheme))
+          .backgroundEffect(isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
+            readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
+          .opacity(this.headerScrolled ? 1 : 0)
+          .animation(this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.scrim', false))
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }
       Column() {
       this.bar();
       if (this.searchMounted) {
@@ -1386,20 +1401,30 @@ export struct ReaderLibrarySearchSurface {
         }.width('100%').height(this.historyViewportHeight() * this.historyProgress()).clip(true)
           .id('reader-search-history-viewport')
           .opacity(this.historyProgress() * this.reducedSearchOpacity)
-          .enabled(this.historyInteractive())
+          .enabled(this.historyProgress() > 0)
           .hitTestBehavior(this.historyInteractive() ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.historyInteractive() ? 'auto' : 'no-hide-descendants');
       }
       }.width('100%')
+        .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } : 0)
         .borderRadius(this.nativeChrome() ? 0 : Math.max(0, this.headerMaterialRadius() - this.spec.borderWidth)).clip(true);
+      if (this.nativeIdle()) {
+        Row() {}
+          .width('100%')
+          .height('1px')
+          .backgroundColor(readerNativeScrolledHeaderDivider(this.scheme))
+          .opacity(this.headerScrolled ? 1 : 0)
+          .animation(this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.scrim', false))
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }
     }.width('100%').clip(false)
-      .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } :
+      .padding(this.nativeChrome() ? 0 :
         this.headerMaterial()?.native ? this.spec.borderWidth : 0)
       .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
         this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
       .backgroundColor(this.headerSurfaceBackground())
-      .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
-        readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
+      .backgroundEffect(undefined)
       .border(this.headerSurfaceBorder())
       .borderRadius(this.headerMaterialRadius()).hitTestBehavior(HitTestMode.Default)
       .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.headerMaterial()?.native ? undefined : this.headerStackShadow())
