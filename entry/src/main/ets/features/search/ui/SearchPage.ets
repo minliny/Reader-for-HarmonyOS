@@ -1,74 +1,56 @@
-import { LengthMetrics } from '@kit.ArkUI';
-import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
-import type { SearchHistoryStatus, SearchOperationFacts } from '../presentation/SearchPresentation';
-import { TYPE_APP_FILTER_OPTION, TYPE_APP_INHERITED_BODY, TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_SEARCH_BOOK_INPUT, TYPE_SEARCH_FIELD_ACTION, TYPE_SEARCH_FIELD_ACTION_WIDE, TYPE_SEARCH_PROGRESS_META, TYPE_SEARCH_RESULT_COUNT, TYPE_SEARCH_RETRY_ACTION, TYPE_SEARCH_SCOPE_LABEL, TYPE_SEARCH_SCOPE_SELECTED, TYPE_SEARCH_SUGGESTION_BODY, TYPE_SEARCH_SUGGESTION_HEADING,
-  readerLineHeightFp,
-} from '../../../ui/foundation/ReaderTypography';
+import type { SearchOperationFacts } from '../presentation/SearchPresentation';
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { SearchResultProjection } from '../presentation/SearchResultProjection';
 import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
-import { ReaderSearchFilterPanel } from './ReaderSearchFilterPanel';
-import { ReaderSearchFilterTrigger } from './ReaderSearchFilterTrigger';
-import { ReaderSearchTaskPanel } from './ReaderSearchTaskPanel';
-import { ReaderSearchTaskTrigger } from './ReaderSearchTaskTrigger';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { ReaderLibrarySearchModel, READER_LIBRARY_SEARCH_BACK_FOCUS_ID } from '../presentation/ReaderLibrarySearchModel';
+import { ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
 import { SearchViewState, type SearchContentType } from '../presentation/SearchViewState';
 import { SearchPublication } from '../presentation/SearchPublication';
-import { formatSearchInitialEmptyHint } from '../presentation/SearchSourceDisplay';
-import type { SearchEntrySourceReadObservation, SearchPresentation } from '../presentation/SearchPresentation';
+import type { SearchPresentation } from '../presentation/SearchPresentation';
 import type { SearchBook } from '../application/SearchGateway';
 import type { ShelfBook } from '../../../app/ReaderCoreGateway';
-import { readerSourceCategoryIsText, readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
-import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
-import { readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
-import { resolveSheetSpec, type SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerScrimmedOpaqueColor } from '../../../ui/surfaces/ReaderScrimColor';
+import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
+import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { type SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerSearchControlHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import {
-  SurfaceHorizontalFrame,
-  SurfaceWidthSpec,
-  resolveHorizontalFrame,
-} from '../../../ui/layout/SurfaceHorizontalGeometry';
-import {
-  readerInteractiveSafeLeft,
-  readerInteractiveSafeRight,
-} from '../../../ui/foundation/ReaderWindowMetrics';
-import {
-  TOK_BORDER_W,
-  TOK_CONTENT_RAIL_W_TABLET,
-  TOK_SPACE_CONTROL_INLINE,
-  TOK_SPACE_MD,
-  TOK_SPACE_SM,
-  TOK_SPACE_XS,
-} from '../../../ui/foundation/ReaderTokens';
+import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { SearchHeaderSpec, searchHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import {
-  SearchBookGroup,
-  SearchLayoutFrame,
-  SearchResultDataSource,
-  type SearchFilterEvidence,
-  type SearchNativePanel,
-  type SearchNoticeFacts,
-  type SearchPageEvidence,
-  type SearchPanelKind,
-  type SearchProjectionEvidence,
-  type SearchVerificationProjection,
+  SearchBookGroup, SearchLayoutFrame, SearchResultDataSource,
+  type SearchNativePanel, type SearchNoticeFacts, type SearchPageEvidence,
+  type SearchPanelKind, type SearchProjectionEvidence, type SearchVerificationProjection,
 } from './SearchResultDataSource';
 import { SearchResultCard } from './SearchResultCard';
-
-const SEARCH_LOCAL_SCOPE = '本地';
-let nextSearchSurfaceOwner: number = 0;
+import {
+  SEARCH_LOCAL_SCOPE, buildSearchFilterAppliedEvidence, buildSearchPageProjectionEvidence,
+  resolveSearchContentFrame, resolveSearchFrameStyle, resolveSearchPageGeometry,
+  resolveSearchPanelChromeStyle, resolveSearchSheetWidth, searchCaptureNoticeFacts,
+  searchFailureMessage, searchFailureTitle, searchFilteredEmptyMessage, searchHasActiveRequest,
+  searchHasIncompleteSources, searchHasSession, searchIncompleteMessage, searchIsStoppedEmpty,
+  searchIsSweeping, searchNoticeFactsMatch, searchNoticeMessageText, searchNoticeRetryKindFor,
+  searchOperationFacts, searchProgressFraction, searchProgressText, searchProjectionVerificationState,
+  searchSourceRequiredReason, searchStatusColor, searchStatusLabel,
+} from './SearchPageModel';
+import {
+  bindSearchSurfaceModel, handleResultScrollIndex, handleSearchListScrollStop,
+  handleSearchListTouch, handleSearchListWillScroll, publishSearchSurfaceModel,
+  rememberSearchAnchorNeighbors, restoreSearchClosedPanelFocus, restoreSearchResultFocus,
+  saveSearchScrollAnchor, scheduleDeferredSearchResults, scheduleMoreSearchResults,
+  scheduleSearchScrollRestore, searchResultNativeIndex,
+  type SearchPageScrollPort, type SearchPageSurfacePort,
+} from './SearchPageScrollHost';
+import {
+  SearchEmptyStateView, SearchErrorStateView, SearchMainNoticesView,
+  SearchResultSheetsView, SearchSourceLoadErrorView, SearchSourceRequiredView,
+} from './SearchPageStateViews';
 
 
 /**
@@ -184,6 +166,74 @@ export struct SearchPage {
   @State private resultNoticeFacts: SearchNoticeFacts | undefined = undefined;
   private observedProjection: SearchProjectionEvidence | undefined;
   private observedPagePublication: number = -1;
+  private readonly scrollPort: SearchPageScrollPort = {
+    uiContext: (): UIContext => this.getUIContext(), scroller: (): Scroller => this.resultScroller,
+    viewState: (): SearchViewState => this.viewState, presentation: (): SearchPresentation => this.presentation,
+    visibleGroups: (): SearchBookGroup[] => this.visibleGroups, ownsPageQuery: (): boolean => this.ownsPageQuery(),
+    ownsList: (): boolean => this.ownsList(), pageInputCurrent: (): boolean => this.pageInputCurrent(),
+    isPresentationVisible: (): boolean => this.isPresentationVisible(),
+    searchPanelOwnsInput: (): boolean => this.searchPanelOwnsInput(),
+    retainedViewportPending: (): boolean => this.retainedViewportPending,
+    setRetainedViewportPending: (pending: boolean): void => { this.retainedViewportPending = pending; },
+    headerAnchorPending: (): boolean => this.headerAnchorPending, userScrolling: (): boolean => this.userScrolling,
+    scrollRestored: (): boolean => this.scrollRestored,
+    setScrollRestored: (restored: boolean): void => { this.scrollRestored = restored; },
+    restoreCancelled: (): boolean => this.restoreCancelled,
+    setRestoreCancelled: (cancelled: boolean): void => { this.restoreCancelled = cancelled; },
+    restoreScheduled: (): boolean => this.restoreScheduled,
+    setRestoreScheduled: (scheduled: boolean): void => { this.restoreScheduled = scheduled; },
+    restoreEpoch: (): number => this.restoreEpoch, advanceRestoreEpoch: (): number => ++this.restoreEpoch,
+    pageEpoch: (): number => this.pageEpoch, listEpoch: (): number => this.listEpoch,
+    restoreKey: (): string => this.restoreKey, restoreOffset: (): number => this.restoreOffset,
+    restoreItemY: (): number => this.restoreItemY, startPositionedQuery: (): number => this.startPositionedQuery,
+    setStartPositionedQuery: (revision: number): void => { this.startPositionedQuery = revision; },
+    moreResultsQueued: (): boolean => this.moreResultsQueued,
+    setMoreResultsQueued: (queued: boolean): void => { this.moreResultsQueued = queued; },
+    visibleStart: (): number => this.visibleStart, visibleEnd: (): number => this.visibleEnd,
+    pendingPanelFocus: (): string => this.pendingPanelFocus,
+    setPendingPanelFocus: (focus: string): void => { this.pendingPanelFocus = focus; },
+    pendingResultFocus: (): string => this.pendingResultFocus,
+    setPendingResultFocus: (focus: string): void => { this.pendingResultFocus = focus; },
+    lastOpenedPanel: (): SearchPanelKind | undefined => this.lastOpenedPanel,
+    clearLastOpenedPanel: (): void => { this.lastOpenedPanel = undefined; },
+    panelIdentity: (kind: SearchPanelKind): string =>
+      kind === 'filter' ? this.filterPresentationIdentity() : this.taskStatusIdentity(),
+    panelTriggerFocusId: (kind: SearchPanelKind): string => this.panelTriggerFocusId(kind),
+    searchContentStartInset: (): number => this.searchContentStartInset(),
+    searchContentEndInset: (): number => this.searchContentEndInset(),
+    resultGroupKey: (group: SearchBookGroup): string => this.resultGroupKey(group.book),
+    resultFocusId: (key: string): string => this.resultFocusId(key), resultViewportId: (): string => this.resultViewportId(),
+    publishVisibleGroups: (start: number, end: number): void => this.publishVisibleGroups(start, end),
+    requestMoreResults: (): void => this.requestMoreResults(),
+    observePageAnchor: (action: string): void => this.observePageAnchor(action),
+  };
+  private readonly surfacePort: SearchPageSurfacePort = {
+    scrollPort: (): SearchPageScrollPort => this.scrollPort, surfaceModel: (): ReaderLibrarySearchModel | undefined => this.surfaceModel,
+    publication: (): SearchPublication => this.publication, publicationRevision: (): number => this.publicationRevision,
+    surfaceOwner: (): number => this.surfaceOwner, setSurfaceOwner: (owner: number): void => { this.surfaceOwner = owner; },
+    ownsSurface: (): boolean => this.ownsSurface(), surfaceInputCurrent: (): boolean => this.surfaceInputCurrent(),
+    keyword: (): string => this.keyword, setKeyword: (keyword: string): void => { this.keyword = keyword; },
+    hasActiveSearchRequest: (): boolean => this.hasActiveSearchRequest(), hasSearchSession: (): boolean => this.hasSearchSession(),
+    canSubmit: (): boolean => this.canSubmit(), focusInputOnAppear: (): boolean => this.focusInputOnAppear,
+    spinnerRunKey: (): number => this.spinnerRunKey, searchProgressText: (): string => this.searchProgressText(),
+    filtersExpanded: (): boolean => this.filtersExpanded, taskStatusExpanded: (): boolean => this.taskStatusExpanded,
+    filterIdentity: (): string => this.filterPresentationIdentity(), taskIdentity: (): string => this.taskStatusIdentity(),
+    dismissTaskStatus: (identity: string): void => this.dismissTaskStatus(identity),
+    dismissSearchFilters: (identity: string): void => this.dismissSearchFilters(identity),
+    cancelSearchFocusRestore: (): void => this.cancelSearchFocusRestore(),
+    pageEvidence: (): SearchPageEvidence => this.pageEvidence(), observePageAction: (action: string): void => this.observePageAction(action),
+    submitSearch: (keyword?: string): void => this.submitSearch(keyword), onStop: (): void => this.onStop(),
+    onClearHistory: (): void => this.onClearHistory(), onRetryHistory: (): void => this.onRetryHistory(),
+    onDeleteHistory: (keyword: string): void => this.onDeleteHistory(keyword),
+    pageMounted: (): boolean => this.pageMounted, userInteracting: (): boolean => this.userInteracting,
+    setUserInteracting: (active: boolean): void => { this.userInteracting = active; },
+    setUserScrolling: (scrolling: boolean): void => { this.userScrolling = scrolling; },
+    resultsDeferred: (): boolean => this.resultsDeferred,
+    setResultsDeferred: (deferred: boolean): void => { this.resultsDeferred = deferred; },
+    advanceResultFlushEpoch: (): number => ++this.resultFlushEpoch, currentResultFlushEpoch: (): number => this.resultFlushEpoch,
+    advanceDisplayIdleRevision: (): void => { this.displayIdleRevision += 1; },
+    refreshVisibleResults: (): void => this.refreshVisibleResults(),
+  };
 
   private acceptPublication(): void {
     if (!this.ownsPageQuery()) return;
@@ -282,9 +332,7 @@ export struct SearchPage {
   }
 
   private resultProjectionState(): SearchVerificationProjection {
-    if (this.presentation.kind === 'empty' && this.presentation.stopped !== true && !this.isStoppedEmpty()) return 'empty';
-    if (this.presentation.kind === 'results' && this.presentation.stopped !== true) return 'results';
-    return 'pending';
+    return searchProjectionVerificationState(this.presentation);
   }
 
   private observeResultProjection(): void {
@@ -313,33 +361,11 @@ export struct SearchPage {
   private observePageProjection(): void {
     const verification = this.surfaceModel?.verification;
     if (verification?.enabled() !== true) return;
-    const p = this.presentation, operation = this.operation(), evidence = this.pageEvidence();
-    evidence.projection = p.kind;
-    evidence.operation = operation?.fact;
-    evidence.operationGeneration = operation?.generation;
-    evidence.publicationRevision = this.publicationRevision;
-    evidence.viewportId = this.hasSearchSession() ? this.resultViewportId() : undefined;
-    evidence.searchActive = this.hasActiveSearchRequest();
-    evidence.resultCount = p.kind === 'results' ? p.results.length : 0;
-    evidence.visibleCount = this.visibleGroups.length;
-    evidence.sourceRequiredReason = p.kind === 'sourceRequired' ? p.reason : undefined;
-    const entrySourceRead = this.publication.entrySourceReadAt(this.publicationRevision);
-    if ((p.kind === 'initial' && entrySourceRead?.outcome === 'ready') ||
-      (p.kind === 'sourceRequired' && entrySourceRead?.outcome === p.reason) ||
-      (p.kind === 'sourceLoadError' && entrySourceRead?.outcome === 'failed')) {
-      evidence.entrySourceRead = entrySourceRead;
-    }
-    evidence.historyCount = p.history?.length ?? 0;
-    evidence.historyStatus = p.historyStatus;
-    if (p.kind === 'results' || p.kind === 'empty' || p.kind === 'error') {
-      evidence.incompleteCount = p.incompleteSourceCount ?? 0;
-      evidence.failedCount = p.failedSourceCount ?? 0;
-      evidence.skippedCount = p.skippedSourceCount ?? 0;
-      evidence.stopped = p.kind !== 'error' && p.stopped === true;
-      evidence.localFailed = p.localSearchFailed === true;
-      evidence.sourceListFailed = p.sourceListFailed === true;
-      evidence.moreSources = p.kind === 'results' && p.hasMoreSources === true;
-    }
+    const evidence = buildSearchPageProjectionEvidence(
+      this.pageEvidence(), this.presentation, this.publicationRevision,
+      this.resultViewportId(), this.visibleGroups.length,
+      this.publication.entrySourceReadAt(this.publicationRevision),
+    );
     verification.emit('search-page-projection', 'business', evidence);
   }
 
@@ -376,80 +402,11 @@ export struct SearchPage {
   }
 
   private bindSurface(): void {
-    const model = this.surfaceModel;
-    if (model === undefined) return;
-    this.surfaceOwner = ++nextSearchSurfaceOwner;
-    model.claim(this.surfaceOwner);
-    model.onTemporaryBack = (): boolean => {
-      if (!this.surfaceInputCurrent()) return false;
-      if (this.taskStatusExpanded) {
-        this.dismissTaskStatus(this.taskStatusIdentity());
-        return true;
-      }
-      if (this.filtersExpanded) {
-        this.dismissSearchFilters(this.filterPresentationIdentity());
-        return true;
-      }
-      // Keep Back in the modal scope until the closing cover disappears.
-      return this.searchPanelOwnsInput();
-    };
-    model.onFieldFocused = (): void => { if (this.surfaceInputCurrent()) this.cancelSearchFocusRestore(); };
-    model.onText = (value: string): void => {
-      if (!this.surfaceInputCurrent()) return;
-      this.keyword = value; this.viewState.keywordDraft = value; this.publishSurface();
-      const verification = model.verification;
-      if (verification?.enabled() === true) {
-        const evidence = this.pageEvidence();
-        evidence.length = this.viewState.keywordDraft.length;
-        verification.emit('search-draft-accepted', 'business', evidence);
-      }
-    };
-    model.onSubmit = (): void => {
-      if (!this.surfaceInputCurrent() || this.searchPanelOwnsInput()) return;
-      if (this.hasActiveSearchRequest()) { this.observePageAction('stop'); this.onStop(); } else this.submitSearch();
-    };
-    model.onAction = (): void => {
-      if (!this.surfaceInputCurrent() || this.searchPanelOwnsInput()) return;
-      if (this.hasActiveSearchRequest()) { this.observePageAction('stop'); this.onStop(); } else this.submitSearch();
-    };
-    model.onClearHistory = (): void => { if (this.surfaceInputCurrent()) this.onClearHistory(); };
-    model.onRetryHistory = (): void => { if (this.surfaceInputCurrent()) this.onRetryHistory(); };
-    model.onHistory = (keyword: string): void => {
-      if (this.surfaceInputCurrent()) this.submitSearch(keyword);
-    };
-    model.onDeleteHistory = (keyword: string): void => {
-      if (this.surfaceInputCurrent()) this.onDeleteHistory(keyword);
-    };
-    model.activate(this.surfaceOwner);
-    this.publishSurface();
+    bindSearchSurfaceModel(this.surfacePort);
   }
 
   private publishSurface(): void {
-    const model = this.surfaceModel;
-    if (model === undefined || this.surfaceOwner === 0 || !this.ownsSurface()) return;
-    const presentation = this.presentation;
-    model.keyword = this.keyword;
-    // History owns an independent revision and remains publishable while a query is retained.
-    model.history = presentation.history ?? [];
-    model.historyStatus = presentation.historyStatus;
-    const entryRead = this.publication.entrySourceReadAt(this.publicationRevision);
-    const sources = this.publication.sourcesAt(this.publicationRevision);
-    const enabledCount = entryRead?.outcome === 'ready' && entryRead.sourceCount !== undefined
-      ? entryRead.sourceCount
-      : (sources.length > 0 ? sources.length : undefined);
-    model.emptyHistoryHint = formatSearchInitialEmptyHint(enabledCount);
-    model.hasSession = this.hasSearchSession();
-    model.sourceRecoveryVisible = presentation.kind === 'sourceRequired' || presentation.kind === 'sourceLoadError';
-    const sourceReadPending = presentation.kind === 'initial' &&
-      this.publication.sourcesAt(this.publicationRevision).length === 0;
-    const noSources = presentation.kind === 'sourceRequired' && presentation.reason === 'noSources';
-    model.setFieldKeyboardOnFocus(this.surfaceOwner, sourceReadPending ? undefined : !noSources);
-    model.sweeping = this.hasActiveSearchRequest();
-    model.canSubmit = this.canSubmit();
-    model.fieldSubmitEnabled = presentation.kind !== 'loading';
-    model.focusOnAppear = this.focusInputOnAppear;
-    model.spinnerRunKey = this.spinnerRunKey;
-    model.progressText = this.searchProgressText();
+    publishSearchSurfaceModel(this.surfacePort);
   }
 
   private ownsList(): boolean { return this.ownsPageQuery() && this.listMounted; }
@@ -471,10 +428,7 @@ export struct SearchPage {
   }
 
   private frameStyle(): ReaderFrameStyle {
-    const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
-    return readerFrameStyle({ backgroundColor: '#00000000',
-      headerBackground: pageBackground,
-      headerTransparent: true, footerBackground: pageBackground });
+    return resolveSearchFrameStyle(this.appThemeScheme);
   }
 
   private sourceRecoveryVisible(): boolean {
@@ -492,61 +446,61 @@ export struct SearchPage {
         geometry: this.pageGeometry(),
         content: (): void => { this.stateContent(); },
       });
-      this.resultSheets();
+      SearchResultSheetsView({
+        appThemeScheme: this.appThemeScheme,
+        reduceMotion: this.reduceMotion,
+        filterSheetIdentity: this.filterSheetIdentity,
+        filtersExpanded: this.filtersExpanded,
+        filterSheetWidth: this.resultSheetWidth('search-result-filter'),
+        filterIdentity: this.filterPresentationIdentity(),
+        selectedGroupName: this.selectedGroupName,
+        selectedContentType: this.selectedContentType,
+        taskSheetIdentity: this.taskSheetIdentity,
+        taskStatusExpanded: this.taskStatusExpanded,
+        taskSheetWidth: this.resultSheetWidth('search-task-status'),
+        taskIdentity: this.taskStatusIdentity(),
+        progressText: this.displayedSearchNoticeFacts().progressText,
+        searching: this.displayedSearchNoticeFacts().searching,
+        partialText: this.displayedSearchNoticeFacts().partialText,
+        failed: this.displayedSearchNoticeFacts().failed,
+        skipped: this.displayedSearchNoticeFacts().skipped,
+        failedText: this.searchNoticeText('failed'),
+        skippedText: this.searchNoticeText('skipped'),
+        canRetry: this.hasSearchNoticeRetry(),
+        retryIdentity: this.searchNoticeActionKey(this.searchNoticeRetryKind()),
+        onOpenFilter: (identity: string): void => this.acceptNativePanel('filter', identity),
+        onDismissFilter: (identity: string): void => this.dismissSearchFilters(identity),
+        onClosedFilter: (identity: string): void => {
+          if (identity !== this.filterSheetIdentity) return;
+          this.dismissSearchFilters(identity);
+          this.filterSheetIdentity = '';
+          this.finishNativePanel('filter', identity);
+        },
+        onResetFilters: (identity: string): void => this.resetSearchFilters(identity),
+        onSelectGroup: (value: string, identity: string): void => {
+          if (!this.acceptsFilter(identity) || this.selectedGroupName === value) return;
+          this.selectGroup(value);
+          if (this.surfaceModel?.verification?.enabled() === true) this.observeFilterApplied('scope', identity);
+        },
+        onSelectType: (value: SearchContentType, identity: string): void => {
+          if (this.acceptsFilter(identity)) this.selectContentType(value);
+        },
+        onOpenTask: (identity: string): void => this.acceptNativePanel('task', identity),
+        onDismissTask: (identity: string): void => this.dismissTaskStatus(identity),
+        onClosedTask: (identity: string): void => {
+          if (identity !== this.taskSheetIdentity) return;
+          this.dismissTaskStatus(identity);
+          this.taskSheetIdentity = '';
+          this.finishNativePanel('task', identity);
+        },
+        onRetryTask: (identity: string, retryIdentity: string): void => this.retryTaskStatus(identity, retryIdentity),
+      });
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
   }
 
   private resultSheetWidth(id: SheetSpecId): number {
     this.readerWindowMetricsRevision;
-    return Math.min(resolveSheetSpec(id).maxWidth, readerOverlayViewport(ReaderWindowCoordinator.metrics()).width);
-  }
-
-  private openPanelAction(kind: SearchPanelKind, identity: string): () => void {
-    return (): void => this.acceptNativePanel(kind, identity);
-  }
-
-  private dismissPanelAction(kind: SearchPanelKind, identity: string): () => void {
-    return (): void => {
-      if (kind === 'filter') this.dismissSearchFilters(identity);
-      else this.dismissTaskStatus(identity);
-    };
-  }
-
-  private closePanelAction(kind: SearchPanelKind, identity: string): () => void {
-    const dismiss = this.dismissPanelAction(kind, identity);
-    return (): void => {
-      if (identity !== (kind === 'filter' ? this.filterSheetIdentity : this.taskSheetIdentity)) return;
-      dismiss();
-      if (kind === 'filter') this.filterSheetIdentity = '';
-      else this.taskSheetIdentity = '';
-      this.finishNativePanel(kind, identity);
-    };
-  }
-
-  @Builder
-  private resultSheets() {
-    if (this.filterSheetIdentity.length > 0) {
-      ForEach([this.filterSheetIdentity], (identity: string): void => {
-        ReaderBottomSheet({ visible: this.filtersExpanded, specId: 'search-result-filter',
-          surfaceWidth: this.resultSheetWidth('search-result-filter'), scheme: this.appThemeScheme,
-          reduceMotion: this.reduceMotion, nativeId: 'reader-search-sheet:filter', drainPendingClose: true,
-          onOpening: this.openPanelAction('filter', identity),
-          onRequestClose: this.dismissPanelAction('filter', identity),
-          onClosed: this.closePanelAction('filter', identity),
-          content: (): void => { this.filterSheetContent(); } });
-      }, (identity: string): string => identity);
-    }
-    if (this.taskSheetIdentity.length > 0) {
-      ForEach([this.taskSheetIdentity], (identity: string): void => {
-        ReaderBottomSheet({ visible: this.taskStatusExpanded, specId: 'search-task-status',
-          surfaceWidth: this.resultSheetWidth('search-task-status'), scheme: this.appThemeScheme,
-          reduceMotion: this.reduceMotion, nativeId: 'reader-search-sheet:task', drainPendingClose: true,
-          onOpening: this.openPanelAction('task', identity),
-          onRequestClose: this.dismissPanelAction('task', identity),
-          onClosed: this.closePanelAction('task', identity),
-          content: (): void => { this.taskSheetContent(); } });
-      }, (identity: string): string => identity);
-    }
+    return resolveSearchSheetWidth(id, ReaderWindowCoordinator.metrics());
   }
 
   private filterPresentationIdentity(): string {
@@ -609,18 +563,11 @@ export struct SearchPage {
     const operation = this.operation();
     if (verification === undefined || !this.ownsSurface() || this.nativePanel?.kind !== 'filter' ||
       this.nativePanel.identity !== identity || this.presentation.kind !== 'results' || operation === undefined) return;
-    const scope = this.selectedGroupName === '全部' ? 'all' :
-      this.selectedGroupName === SEARCH_LOCAL_SCOPE ? 'local' : 'online';
-    const content = this.selectedContentType === '全部类型' ? 'all' :
-      this.selectedContentType === '漫画' ? 'comic' : 'novel';
-    const page = this.pageEvidence();
-    const observation: SearchFilterEvidence = {
-      queryRevision: page.queryRevision, owner: page.owner, page: page.page,
-      panelGeneration: this.filterGeneration, workGeneration: operation.generation,
-      viewportId: this.resultViewportId(), action, scope, content,
-      resultCount: this.presentation.results.length, visibleCount: this.visibleGroups.length,
-    };
-    verification.emit('search-filter-applied','business',observation);
+    const observation = buildSearchFilterAppliedEvidence(
+      this.pageEvidence(), this.filterGeneration, operation.generation, this.resultViewportId(),
+      action, this.selectedGroupName, this.selectedContentType, this.presentation.results.length, this.visibleGroups.length,
+    );
+    verification.emit('search-filter-applied', 'business', observation);
   }
 
   private taskStatusIdentity(): string {
@@ -681,13 +628,7 @@ export struct SearchPage {
     this.publishSurfacePanelInput();
     if (!chromeClaimed) return;
     this.observePageAction('panel-open', kind);
-    const spec = resolveSheetSpec(kind === 'filter' ? 'search-result-filter' : 'search-task-status');
-    const mask = readerAppColor(spec.hostMaskRole, this.appThemeScheme);
-    const paper = readerScrimmedOpaqueColor(readerAppColor('app.window.background', this.appThemeScheme), mask);
-    const ink = readerScrimmedOpaqueColor(readerAppColor('app.window.foreground', this.appThemeScheme), mask);
-    const style = new ReaderWindowChromeStyle(paper, this.appThemeScheme === 'night' ? 'light' : 'dark', ink, '', true);
-    style.navigationUnderlayColor = '#00000000';
-    style.navigationContentColor = readerAppColor('app.window.foreground', this.appThemeScheme);
+    const style = resolveSearchPanelChromeStyle(kind === 'filter' ? 'search-result-filter' : 'search-task-status', this.appThemeScheme);
     const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`search-panel:${kind}:${identity}`, style, {
       owner: 'search-panel',
       routeGeneration: this.pageEpoch,
@@ -728,27 +669,7 @@ export struct SearchPage {
   }
 
   private restoreClosedPanelFocus(kind: SearchPanelKind, identity: string): void {
-    const matchingPanel = (): boolean => !this.searchPanelOwnsInput() &&
-      identity === (kind === 'filter' ? this.filterPresentationIdentity() : this.taskStatusIdentity());
-    const current = (): boolean => this.pageInputCurrent() && this.ownsList() && !this.retainedViewportPending &&
-      AppStorage.get<boolean>('readerAppForeground') !== false && matchingPanel();
-    if (this.lastOpenedPanel !== kind || !matchingPanel()) return;
-    this.lastOpenedPanel = undefined;
-    if (!current()) return;
-    const focus = `${kind}:${identity}`;
-    this.pendingPanelFocus = focus;
-    try {
-      this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), (): void => {
-        if (this.pendingPanelFocus !== focus) return;
-        this.cancelSearchFocusRestore();
-        if (!current()) return;
-        try {
-          const controller = this.getUIContext().getFocusController();
-          try { controller.requestFocus(this.panelTriggerFocusId(kind)); }
-          catch (_unavailableTrigger) { controller.requestFocus(READER_LIBRARY_SEARCH_BACK_FOCUS_ID); }
-        } catch (_unavailableFocus) { /* Focus controller is unavailable once the search page detaches; panel focus restore is best-effort. */ }
-      }));
-    } catch (_unmounted) { this.cancelSearchFocusRestore(); }
+    restoreSearchClosedPanelFocus(this.scrollPort, kind, identity);
   }
 
   private acceptSearchHeaderHeight(height: number, presentedKey: number): void {
@@ -771,8 +692,7 @@ export struct SearchPage {
   }
 
   private hasSearchSession(): boolean {
-    return this.presentation.kind === 'loading' || this.presentation.kind === 'results' ||
-      this.presentation.kind === 'empty' || this.presentation.kind === 'error';
+    return searchHasSession(this.presentation);
   }
 
   private searchSummaryHeight(): number {
@@ -803,14 +723,10 @@ export struct SearchPage {
   }
 
   private pageGeometry(): ReaderPageGeometry {
-    const metrics = ReaderWindowCoordinator.metrics();
-    const input = new ReaderPageGeometryInput(metrics);
-    input.viewportWidth = metrics.windowRect.width;
-    input.measurementRevision = this.measurementRevision;
-    input.headerHeight = this.resolvedHeaderHeight();
-    input.contentEndInset = this.searchBottomInset();
-    input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
-    return resolveReaderPageGeometry(input);
+    return resolveSearchPageGeometry(
+      ReaderWindowCoordinator.metrics(), this.measurementRevision,
+      this.resolvedHeaderHeight(), this.searchBottomInset(),
+    );
   }
 
   private scrollLayout(): ReaderScrollLayout {
@@ -842,11 +758,7 @@ export struct SearchPage {
   }
 
   private operation(): SearchOperationFacts | undefined {
-    const presentation = this.presentation;
-    if (presentation.kind === 'loading' || presentation.kind === 'results' || presentation.kind === 'empty' || presentation.kind === 'error') {
-      return presentation.operation;
-    }
-    return undefined;
+    return searchOperationFacts(this.presentation);
   }
 
   private retryOperation(): void {
@@ -859,12 +771,11 @@ export struct SearchPage {
   }
 
   private isSweeping(): boolean {
-    return this.presentation.kind === 'loading' ||
-      (this.presentation.kind === 'results' && this.presentation.searching);
+    return searchIsSweeping(this.presentation);
   }
 
   private hasActiveSearchRequest(): boolean {
-    return this.isSweeping() || (this.presentation.kind === 'results' && this.presentation.continuing === true);
+    return searchHasActiveRequest(this.presentation);
   }
 
   /** The pill is the stop control while sweeping and always active there. */
@@ -877,7 +788,7 @@ export struct SearchPage {
 
   /** Reads the presentation directly so minimal-update re-render tracks it. */
   private isStoppedEmpty(): boolean {
-    return this.presentation.kind === 'empty' && (this.operation()?.fact === 'cancelled' || this.presentation.stopped === true);
+    return searchIsStoppedEmpty(this.presentation);
   }
 
   private submitSearch(value: string = this.keyword): void {
@@ -925,14 +836,7 @@ export struct SearchPage {
   }
 
   private filteredEmptyMessage(): string {
-    const selection = `${this.selectedGroupName} · ${this.selectedContentType}`;
-    if (this.presentation.kind === 'results' && this.presentation.searching) {
-      return `当前筛选（${selection}）下暂无结果，搜索仍在继续。`;
-    }
-    if (this.presentation.kind === 'results' && this.presentation.stopped === true) {
-      return `搜索已停止，已返回的结果中没有符合当前筛选（${selection}）的书籍。可切换范围或内容类型。`;
-    }
-    return `已返回的结果中没有符合当前筛选（${selection}）的书籍，可切换范围或内容类型。`;
+    return searchFilteredEmptyMessage(this.presentation, this.selectedGroupName, this.selectedContentType);
   }
 
   @Builder
@@ -949,9 +853,28 @@ export struct SearchPage {
         Column() {
           Column({ space: 0 }) {
             if (this.presentation.kind === 'sourceRequired') {
-              this.sourceRequiredContent();
+              SearchSourceRequiredView({
+                appThemeScheme: this.appThemeScheme,
+                reason: this.sourceRequiredReason(),
+                verificationEnabled: this.surfaceModel?.verification?.enabled() === true,
+                onManageSources: (): void => {
+                  if (this.pageInputCurrent() && this.presentation.kind === 'sourceRequired') this.onManageSources();
+                },
+                onBack: (): void => {
+                  if (this.pageInputCurrent() && this.sourceRecoveryVisible()) this.onBack();
+                },
+              });
             } else {
-              this.sourceLoadErrorContent();
+              SearchSourceLoadErrorView({
+                appThemeScheme: this.appThemeScheme,
+                verificationEnabled: this.surfaceModel?.verification?.enabled() === true,
+                onRetry: (): void => {
+                  if (this.pageInputCurrent() && this.presentation.kind === 'sourceLoadError') this.retryOperation();
+                },
+                onBack: (): void => {
+                  if (this.pageInputCurrent() && this.sourceRecoveryVisible()) this.onBack();
+                },
+              });
             }
           }.width(this.searchResultWidth() > 0 ? this.searchResultWidth() : '100%')
             .alignItems(HorizontalAlign.Center)
@@ -965,7 +888,7 @@ export struct SearchPage {
   }
 
   private sourceRequiredReason(): string {
-    return this.presentation.kind === 'sourceRequired' ? this.presentation.reason : 'noSources';
+    return searchSourceRequiredReason(this.presentation);
   }
 
   @Builder
@@ -1041,56 +964,19 @@ export struct SearchPage {
   }
 
   private scheduleDeferredResults(): void {
-    if (!this.resultsDeferred || !this.pageMounted || this.userInteracting || this.userScrolling) return;
-    const flush = ++this.resultFlushEpoch;
-    const page = this.pageEpoch;
-    const query = this.viewState.revision;
-    this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), (): void => {
-      if (flush !== this.resultFlushEpoch || !this.pageMounted || page !== this.pageEpoch ||
-        query !== this.viewState.revision || this.userInteracting || this.userScrolling) return;
-      if (this.resultsDeferred) this.refreshVisibleResults();
-    }));
+    scheduleDeferredSearchResults(this.surfacePort);
   }
 
   private onListTouch(type: TouchType): void {
-    if (!this.ownsList()) return;
-    if (type === TouchType.Down) {
-      if (!this.pageInputCurrent()) return;
-      this.cancelSearchFocusRestore();
-      this.userInteracting = true;
-      this.resultFlushEpoch += 1;
-      this.cancelScrollRestoreForUser();
-    } else if (type === TouchType.Up || type === TouchType.Cancel) {
-      this.userInteracting = false;
-      // The click dispatch still owns its pressed identity until this event
-      // completes. Do not replace native rows in the Up handler itself.
-      this.scheduleDeferredResults();
-      if (!this.userScrolling) this.displayIdleRevision += 1;
-    }
+    handleSearchListTouch(this.surfacePort, type);
   }
 
   private onListScrollStop(): void {
-    if (!this.ownsList()) return;
-    const userScrolled = this.userScrolling;
-    this.userScrolling = false;
-    this.saveScrollAnchor();
-    if (userScrolled && this.pageInputCurrent()) this.observePageAnchor('user-scroll-settled');
-    if (this.viewState.anchorAtStart) this.resultsDeferred = true;
-    this.scheduleDeferredResults();
-    if (!this.userInteracting) this.displayIdleRevision += 1;
+    handleSearchListScrollStop(this.surfacePort);
   }
 
   private onListWillScroll(offset: number, source: ScrollSource): void {
-    if (!this.pageInputCurrent() || !this.ownsList()) return;
-    const userInput = source === ScrollSource.DRAG || source === ScrollSource.FLING ||
-      source === ScrollSource.OTHER_USER_INPUT || source === ScrollSource.SCROLL_BAR ||
-      source === ScrollSource.SCROLL_BAR_FLING;
-    if (!userInput || !Number.isFinite(offset) || Math.abs(offset) < .01) return;
-    this.cancelSearchFocusRestore();
-    if (this.filtersExpanded) this.dismissSearchFilters(this.filterPresentationIdentity());
-    this.userScrolling = true;
-    this.resultFlushEpoch += 1;
-    this.cancelScrollRestoreForUser();
+    handleSearchListWillScroll(this.surfacePort, offset, source);
   }
 
   private onCardDisplayFactsChange(): void {
@@ -1105,131 +991,28 @@ export struct SearchPage {
     this.scheduleScrollRestore();
   }
 
-  @Builder
-  private resultSummary() {
-    Row({ space: 8 }) {
-      Flex({ direction: this.searchSummaryStacked() ? FlexDirection.Column : FlexDirection.Row,
-        alignItems: this.searchSummaryStacked() ? ItemAlign.Start : ItemAlign.Center }) {
-        Text() {
-          Span('搜索结果 · ');
-          Span(`${this.presentation.kind === 'results' ? this.visibleGroups.length : 0}`).fontWeight(FontWeight.Medium);
-        }.fontFamily(TYPE_SEARCH_RESULT_COUNT.fontFamily).fontWeight(TYPE_SEARCH_RESULT_COUNT.fontWeight)
-          .fontSize(TYPE_SEARCH_RESULT_COUNT.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_COUNT.lineHeightFp, TYPE_SEARCH_RESULT_COUNT.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .minFontScale(Math.min(1, this.searchFontScale())).maxFontScale(Math.max(1, this.searchFontScale()))
-          .layoutWeight(this.searchSummaryStacked() ? 0 : 1);
-      }.layoutWeight(1);
-      ReaderSearchFilterTrigger({ expanded: this.filtersExpanded,
-        presentationIdentity: this.filterPresentationIdentity(),
-        triggerFocusId: this.panelTriggerFocusId('filter'),
-        selectedGroup: this.selectedGroupName, selectedType: this.selectedContentType,
-        onToggle: (identity: string, expanded: boolean): void => this.toggleSearchFilters(identity, expanded) });
-    }.width('100%').constraintSize({ minHeight: this.searchSummaryHeight() });
-  }
-
-  @Builder
-  private filterSheetContent() {
-    ReaderSearchFilterPanel({ expanded: this.filtersExpanded, presentationIdentity: this.filterPresentationIdentity(),
-      surfaceWidth: this.resultSheetWidth('search-result-filter'),
-      selectedGroup: this.selectedGroupName, selectedType: this.selectedContentType,
-      onReset: (identity: string): void => this.resetSearchFilters(identity),
-      onDismiss: (identity: string): void => this.dismissSearchFilters(identity),
-      onGroup: (value: string, identity: string): void => {
-        if (!this.acceptsFilter(identity) || this.selectedGroupName === value) return;
-        this.selectGroup(value);
-        if (this.surfaceModel?.verification?.enabled() === true) this.observeFilterApplied('scope', identity);
-      },
-      onType: (value: SearchContentType, identity: string): void => {
-        if (this.acceptsFilter(identity)) this.selectContentType(value);
-      } });
-  }
-
   private searchProgressFraction(): number {
-    if (this.presentation.kind !== 'results') return this.isSweeping() ? 0 : 1;
-    const total = this.presentation.totalSourceCount;
-    return total > 0 ? Math.min(1, Math.max(0, this.presentation.completedSourceCount / total)) : 0;
-  }
-
-  @Builder
-  private resultProgress() {
-    Row() {
-      Blank().width(`${this.searchProgressFraction() * 100}%`).height(2)
-        .backgroundColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
-    }.width('100%').height(2).backgroundColor(readerAppColor('TOK_BORDER', this.appThemeScheme))
-      .borderRadius(1);
+    return searchProgressFraction(this.presentation);
   }
 
   private searchStatusColor(): string {
-    if (this.hasIncompleteSearch()) return readerAppColor('app.search.partialStatus', this.appThemeScheme);
-    if (this.presentation.kind === 'error') return readerAppColor('app.search.failedStatus', this.appThemeScheme);
-    if (this.isSweeping()) return readerAppColor('TOK_GREEN', this.appThemeScheme);
-    if (this.hasSearchNotice('partial') || this.hasSearchNotice('failed')) return readerAppColor('app.search.partialStatus', this.appThemeScheme);
-    return readerAppColor('TOK_MUTED', this.appThemeScheme);
-  }
-
-  private searchStopped(): boolean {
-    return (this.presentation.kind === 'results' || this.presentation.kind === 'empty') &&
-      (this.operation()?.fact === 'cancelled' || this.presentation.stopped === true);
+    return searchStatusColor(this.presentation, this.appThemeScheme, this.captureSearchNoticeFacts());
   }
 
   private searchStatusLabel(): string {
-    if (this.searchStopped()) return '已停止';
-    if (this.isSweeping()) return '';
-    if (this.hasIncompleteSearch()) return '结果未确认';
-    if (this.presentation.kind === 'error') return '搜索失败';
-    if (this.presentation.kind === 'results' && this.presentation.hasMoreSources && this.presentation.failedSourceCount === 0 &&
-      !this.presentation.localSearchFailed && !this.presentation.sourceListFailed) return '已取得结果';
-    if (this.hasSearchNotice('partial') || this.hasSearchNotice('failed')) return '部分失败';
-    return this.presentation.kind === 'results' && (this.presentation.hasMoreSources || (this.presentation.incompleteSourceCount ?? 0) > 0) ? '已取得结果' : '搜索完成';
+    return searchStatusLabel(this.presentation, this.captureSearchNoticeFacts());
   }
 
   private searchProgressText(): string {
-    const presentation = this.presentation;
-    if (presentation.kind === 'loading') return '正在搜索本地与在线书籍…';
-    if (presentation.kind === 'results') {
-      if (presentation.totalSourceCount <= 0) return this.isSweeping() ?
-        '正在搜索本地与在线书籍…' : this.searchStopped() ? '已停止搜索' : '本次搜索已结束';
-      const progress = `${presentation.completedSourceCount}/${presentation.totalSourceCount} 个书源`;
-      return (presentation.exhaustedSourceCount === presentation.totalSourceCount ? `已处理 ${progress}` : `已取得首轮结果 · ${progress}`) +
-        ((presentation.incompleteSourceCount ?? 0) > 0 ? ` · ${presentation.incompleteSourceCount} 个书源后续结果未确认` : '');
-    }
-    if (presentation.kind === 'empty' || presentation.kind === 'error') {
-      if ((presentation.incompleteSourceCount ?? 0) > 0) return `已处理首轮 ${presentation.searchedSourceCount} 个书源 · ${presentation.incompleteSourceCount} 个书源结果未确认`;
-      if (presentation.searchedSourceCount > 0) return `已处理 ${presentation.searchedSourceCount} 个书源`;
-      return this.searchStopped() ? '已停止搜索' : presentation.kind === 'error' ? '本次搜索未完成' : '本次搜索已结束';
-    }
-    return '';
-  }
-
-  private hasSearchNotice(kind: string): boolean {
-    const facts = this.captureSearchNoticeFacts();
-    if (kind === 'partial') return facts.partial;
-    if (kind === 'failed') return facts.failed > 0;
-    return facts.skipped > 0;
+    return searchProgressText(this.presentation);
   }
 
   private hasDisplayedSearchNotice(kind: string): boolean {
-    const facts = this.displayedSearchNoticeFacts();
-    if (kind === 'partial') return facts.partial;
-    if (kind === 'failed') return facts.failed > 0;
-    return facts.skipped > 0;
+    return searchNoticeFactsMatch(this.displayedSearchNoticeFacts(), kind);
   }
 
   private captureSearchNoticeFacts(): SearchNoticeFacts {
-    const presentation = this.presentation;
-    const facts: SearchNoticeFacts = { queryRevision: this.viewState.revision,
-      progressText: this.searchProgressText(), searching: this.isSweeping(),
-      operationGeneration: this.operation()?.generation, partial: false,
-      partialText: '', failed: 0, skipped: 0, canRetry: false };
-    if (presentation.kind === 'results' || presentation.kind === 'empty' || presentation.kind === 'error') {
-      facts.partial = presentation.localSearchFailed === true || presentation.sourceListFailed === true ||
-        (presentation.incompleteSourceCount ?? 0) > 0;
-      facts.partialText = facts.partial ? this.partialSearchFailure() : '';
-      facts.failed = presentation.failedSourceCount ?? 0;
-      facts.skipped = presentation.skippedSourceCount ?? 0;
-      facts.canRetry = this.operation()?.canRetry === true;
-    }
-    return facts;
+    return searchCaptureNoticeFacts(this.presentation, this.viewState.revision);
   }
 
   private displayedSearchNoticeFacts(): SearchNoticeFacts {
@@ -1261,26 +1044,19 @@ export struct SearchPage {
   }
 
   private searchNoticeText(kind: string): string {
-    const facts = this.displayedSearchNoticeFacts();
-    if (kind === 'partial') return facts.partialText;
-    if (kind === 'failed') return `${facts.failed} 个书源本次搜索失败。`;
-    return `已跳过 ${facts.skipped} 个暂不可用的书源。`;
+    return searchNoticeMessageText(this.displayedSearchNoticeFacts(), kind);
   }
 
   private searchNoticeActionEnabled(kind: string): boolean {
     const displayed = this.displayedSearchNoticeFacts();
     const current = this.captureSearchNoticeFacts();
     if (displayed.queryRevision !== current.queryRevision || displayed.operationGeneration !== current.operationGeneration) return false;
-    const available = kind === 'partial' ? current.partial :
-      kind === 'failed' ? current.failed > 0 : kind === 'skipped' && current.skipped > 0;
+    const available = searchNoticeFactsMatch(current, kind);
     return available && !this.hasActiveSearchRequest() && current.canRetry;
   }
 
   private searchNoticeRetryKind(): string {
-    const facts = this.displayedSearchNoticeFacts();
-    if (facts.partial) return 'partial';
-    if (facts.failed > 0) return 'failed';
-    return facts.skipped > 0 ? 'skipped' : '';
+    return searchNoticeRetryKindFor(this.displayedSearchNoticeFacts());
   }
 
   private searchNoticeOffersRetry(kind: string): boolean {
@@ -1305,51 +1081,70 @@ export struct SearchPage {
     return `${this.pageEpoch}:${facts.queryRevision}:${facts.operationGeneration}:${kind}`;
   }
 
-  @Builder
-  private searchProgressDetails() {
-    ReaderSearchTaskTrigger({ expanded: this.taskStatusExpanded, presentationIdentity: this.taskStatusIdentity(),
-      triggerFocusId: this.panelTriggerFocusId('task'),
-      triggerWidth: Math.max(0, this.searchResultWidth() - SEARCH_RESULT_GEOMETRY.filterActionSize - 8),
-      progressText: this.displayedSearchNoticeFacts().progressText, statusLabel: this.searchStatusLabel(),
-      partialText: this.displayedSearchNoticeFacts().partialText,
-      failed: this.displayedSearchNoticeFacts().failed, skipped: this.displayedSearchNoticeFacts().skipped,
-      onToggle: (identity: string, expanded: boolean): void => this.toggleTaskStatus(identity, expanded) });
-  }
-
-  @Builder
-  private taskSheetContent() {
-    ReaderSearchTaskPanel({ expanded: this.taskStatusExpanded, presentationIdentity: this.taskStatusIdentity(),
-      progressText: this.displayedSearchNoticeFacts().progressText, searching: this.displayedSearchNoticeFacts().searching,
-      partialText: this.displayedSearchNoticeFacts().partialText,
-      failed: this.displayedSearchNoticeFacts().failed, skipped: this.displayedSearchNoticeFacts().skipped,
-      failedText: this.searchNoticeText('failed'), skippedText: this.searchNoticeText('skipped'),
-      canRetry: this.hasSearchNoticeRetry(), retryIdentity: this.searchNoticeActionKey(this.searchNoticeRetryKind()),
-      onDismiss: (identity: string): void => this.dismissTaskStatus(identity),
-      onRetry: (identity: string, retryIdentity: string): void => this.retryTaskStatus(identity, retryIdentity) });
-  }
-
-  @Builder
-  private mainSearchNotices() {
-    Column() { this.resultSummary(); this.searchProgressDetails(); this.resultProgress(); }
-      .width('100%').padding({ bottom: 8 })
-      .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme));
-  }
-
   // ArkUI does not track mutable @Builder value parameters. Read state at
   // the consuming nodes so category changes and stop both update in place.
   @Builder
   private resultsContent() {
         List({ scroller: this.resultScroller }) {
           // The permanent result header is native index zero in every state.
-          ListItem() { this.mainSearchNotices(); }.id('search-main-notices');
+          ListItem() {
+            SearchMainNoticesView({
+              appThemeScheme: this.appThemeScheme,
+              resultCount: this.presentation.kind === 'results' ? this.visibleGroups.length : 0,
+              summaryHeight: this.searchSummaryHeight(),
+              summaryStacked: this.searchSummaryStacked(),
+              fontScale: this.searchFontScale(),
+              progressFraction: this.searchProgressFraction(),
+              filtersExpanded: this.filtersExpanded,
+              filterIdentity: this.filterPresentationIdentity(),
+              filterFocusId: this.panelTriggerFocusId('filter'),
+              selectedGroupName: this.selectedGroupName,
+              selectedContentType: this.selectedContentType,
+              taskStatusExpanded: this.taskStatusExpanded,
+              taskIdentity: this.taskStatusIdentity(),
+              taskFocusId: this.panelTriggerFocusId('task'),
+              triggerWidth: this.searchResultWidth(),
+              progressText: this.displayedSearchNoticeFacts().progressText,
+              statusLabel: this.searchStatusLabel(),
+              partialText: this.displayedSearchNoticeFacts().partialText,
+              failed: this.displayedSearchNoticeFacts().failed,
+              skipped: this.displayedSearchNoticeFacts().skipped,
+              onToggleFilter: (identity: string, expanded: boolean): void => this.toggleSearchFilters(identity, expanded),
+              onToggleTask: (identity: string, expanded: boolean): void => this.toggleTaskStatus(identity, expanded),
+            });
+          }.id('search-main-notices');
           if (this.presentation.kind === 'loading') {
             ListItem() { this.loadingContent(); }
           } else if (this.presentation.kind === 'empty') {
-            ListItem() { this.emptyContent(
-              (): string => this.presentation.kind === 'empty' ? this.presentation.keyword : '',
-              (): number => this.presentation.kind === 'empty' ? this.presentation.searchedSourceCount : 0); }
+            ListItem() {
+              SearchEmptyStateView({
+                appThemeScheme: this.appThemeScheme,
+                keyword: this.presentation.kind === 'empty' ? this.presentation.keyword : '',
+                searchedSourceCount: this.presentation.kind === 'empty' ? this.presentation.searchedSourceCount : 0,
+                stoppedEmpty: this.isStoppedEmpty(),
+                incomplete: searchHasIncompleteSources(this.presentation),
+                incompleteMessage: searchIncompleteMessage(this.presentation),
+                bottomInset: this.searchBottomInset(40),
+                verificationEnabled: this.surfaceModel?.verification?.enabled() === true,
+                showRetry: !this.hasSearchNoticeRetry(),
+                onManageSources: (): void => this.onManageSources(),
+                onRetry: (): void => this.retryOperation(),
+              });
+            }
           } else if (this.presentation.kind === 'error') {
-            ListItem() { this.errorContent(this.presentation.searchedSourceCount); }
+            ListItem() {
+              SearchErrorStateView({
+                appThemeScheme: this.appThemeScheme,
+                title: searchFailureTitle(this.presentation),
+                message: searchFailureMessage(this.presentation, this.hasAnySearchNotice()),
+                bottomInset: this.searchBottomInset(40),
+                verificationEnabled: this.surfaceModel?.verification?.enabled() === true,
+                showRetry: !this.hasSearchNoticeRetry(),
+                canRetry: this.operation()?.canRetry !== false,
+                onRetry: (): void => this.retryOperation(),
+                onManageSources: (): void => this.onManageSources(),
+              });
+            }
           } else if (this.visibleGroups.length === 0) {
             ListItem() {
               ReaderPageState({ message: this.filteredEmptyMessage(), actionLabel: this.hasSearchFilters() ? '重置筛选' : '',
@@ -1473,44 +1268,11 @@ export struct SearchPage {
   }
 
   private saveScrollAnchor(): void {
-    if (!this.ownsList() || !this.scrollRestored || this.headerAnchorPending) return;
-    try {
-      const offset = this.resultScroller.currentOffset().yOffset;
-      if (!Number.isFinite(offset)) return;
-      this.viewState.anchorOffset = offset;
-    } catch (_error) { return; }
-    try {
-      const prefix = this.resultScroller.getItemRect(0);
-      if (Number.isFinite(prefix.y) && prefix.height > 0)
-        this.viewState.anchorAtStart = prefix.y >= this.searchContentStartInset() - .5;
-    } catch (_error) {
-      if (this.userScrolling) this.viewState.anchorAtStart = false;
-    }
-    if (this.viewState.anchorKey.length === 0) return;
-    try { this.viewState.anchorItemY = this.resultScroller.getItemRect(this.resultNativeIndex(this.viewState.anchorIndex)).y; }
-    catch (_error) { /* A lazy row can be between layout passes. */ }
+    saveSearchScrollAnchor(this.scrollPort);
   }
 
   private scheduleMoreResults(): void {
-    if (this.moreResultsQueued || !this.ownsPageQuery() || (!this.ownsList() && this.visibleGroups.length > 0)) return;
-    const revision = this.viewState.revision;
-    this.moreResultsQueued = true;
-    void Promise.resolve().then((): void => {
-      this.moreResultsQueued = false;
-      const state = this.presentation;
-      if (!this.ownsPageQuery() || (!this.ownsList() && this.visibleGroups.length > 0) || !this.isPresentationVisible() || revision !== this.viewState.revision ||
-        state.kind !== 'results' || state.searching || state.stopped || state.hasMoreSources !== true) return;
-      if (this.visibleGroups.length === 0) { this.requestMoreResults(); return; }
-      const visibleCount = Math.max(1, this.visibleEnd - this.visibleStart + 1);
-      if (this.visibleEnd + Math.max(2, visibleCount) >= this.visibleGroups.length - 1) { this.requestMoreResults(); return; }
-      // First layout can precede onScrollIndex, including a non-scrolling list.
-      try {
-        const last = this.resultScroller.getItemRect(this.resultNativeIndex(this.visibleGroups.length - 1));
-        const viewport = this.getUIContext().getComponentUtils().getRectangleById(this.resultViewportId());
-        const height = this.getUIContext().px2vp(viewport.size.height);
-        if (height > 0 && last.height > 0 && last.y < height) this.requestMoreResults();
-      } catch (_) { /* Result rect may not be laid out yet; onScrollIndex will request more results later. */ }
-    });
+    scheduleMoreSearchResults(this.scrollPort);
   }
 
   private requestMoreResults(): void {
@@ -1518,42 +1280,14 @@ export struct SearchPage {
     this.onNeedMore();
   }
 
-  private resultNativeIndex(bookIndex: number): number { return bookIndex + 1; }
+  private resultNativeIndex(bookIndex: number): number { return searchResultNativeIndex(bookIndex); }
 
   private onResultScrollIndex(start: number, end: number): void {
-    if (!this.ownsList()) return;
-    this.publishVisibleGroups(Math.max(0, start - 1), end - 1);
-    if (!this.scrollRestored) return;
-    // While the notice prefix/top edge owns the viewport, retain the page
-    // offset instead of hiding newly admitted notices behind a book anchor.
-    if (start === 0 || this.resultScroller.currentOffset().yOffset <= .5) {
-      this.viewState.anchorKey = '';
-      this.viewState.anchorIndex = 0;
-      this.viewState.anchorItemY = 0;
-      this.viewState.anchorNeighbors = [];
-      this.saveScrollAnchor();
-      return;
-    }
-    const index = start - 1;
-    this.viewState.anchorAtStart = false;
-    const group = this.visibleGroups[index];
-    if (group === undefined) return;
-    this.viewState.anchorIndex = index;
-    this.viewState.anchorKey = this.resultGroupKey(group.book);
-    this.saveScrollAnchor();
+    handleResultScrollIndex(this.scrollPort, start, end);
   }
 
   private rememberAnchorNeighbors(): void {
-    if (!this.ownsPageQuery()) return;
-    const index = this.visibleGroups.findIndex((group: SearchBookGroup): boolean =>
-      this.resultGroupKey(group.book) === this.viewState.anchorKey);
-    if (index < 0) return;
-    const neighbors: string[] = [];
-    for (let distance = 1; distance < this.visibleGroups.length; distance++) {
-      if (index + distance < this.visibleGroups.length) neighbors.push(this.resultGroupKey(this.visibleGroups[index + distance].book));
-      if (index - distance >= 0) neighbors.push(this.resultGroupKey(this.visibleGroups[index - distance].book));
-    }
-    this.viewState.anchorNeighbors = neighbors;
+    rememberSearchAnchorNeighbors(this.scrollPort);
   }
 
   private cancelScrollRestoreForUser(): void {
@@ -1564,92 +1298,8 @@ export struct SearchPage {
     this.retainedViewportPending = false;
   }
 
-  private restoreMeasuredAnchor(index: number, key: string): boolean {
-    try {
-      const rect = this.resultScroller.getItemRect(this.resultNativeIndex(index));
-      if (!Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0) return false;
-      const offset = Math.max(1 - rect.height,
-        Math.min(this.searchContentStartInset(), this.restoreItemY));
-      const displacement = rect.y - offset;
-      if (Math.abs(displacement) > .5) this.resultScroller.scrollBy(0, displacement);
-      this.viewState.anchorKey = key;
-      this.viewState.anchorIndex = index;
-      return true;
-    } catch (_error) { return false; }
-  }
-
-  private finishScrollRestore(current: () => boolean, waitForLayout: boolean = false): void {
-    const publish = (): void => {
-      if (!current()) return;
-      this.restoreScheduled = false;
-      this.scrollRestored = true;
-      this.retainedViewportPending = false;
-      this.saveScrollAnchor();
-      this.observePageAnchor('anchor-restored');
-      if (this.pendingResultFocus.length > 0) this.restoreResultFocus(current);
-    };
-    // Keep a remounted offscreen list out of the presented surface until one
-    // extra layout frame has applied an offscreen scrollToIndex jump.
-    if (this.retainedViewportPending && waitForLayout) {
-      this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), publish));
-    } else {
-      publish();
-    }
-  }
-
   private scheduleScrollRestore(attempt: number = 0): void {
-    if (!this.ownsList() || this.headerAnchorPending || this.restoreCancelled || this.restoreScheduled) return;
-    this.scrollRestored = false;
-    this.restoreScheduled = true;
-    const restore = ++this.restoreEpoch;
-    const page = this.pageEpoch;
-    const list = this.listEpoch;
-    const query = this.viewState.revision;
-    const current = (): boolean => this.ownsList() && !this.restoreCancelled &&
-      restore === this.restoreEpoch && page === this.pageEpoch && page === this.viewState.pageRevision &&
-      list === this.listEpoch && query === this.viewState.revision;
-    this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), (): void => {
-      if (!current()) return;
-      let key = this.viewState.resolveKey(this.restoreKey);
-      let index = this.visibleGroups.findIndex((group: SearchBookGroup): boolean => this.resultGroupKey(group.book) === key);
-      if (index < 0 && this.restoreKey.length > 0) for (const neighbor of this.viewState.anchorNeighbors) {
-        key = this.viewState.resolveKey(neighbor);
-        index = this.visibleGroups.findIndex((group: SearchBookGroup): boolean => this.resultGroupKey(group.book) === key);
-        if (index >= 0) break;
-      }
-      if (index < 0) {
-        if (this.viewState.anchorAtStart || this.restoreKey.length > 0) {
-          // List offset zero can consume contentStartOffset. The permanent
-          // header's native START is the semantic beginning of a fresh query.
-          if (this.startPositionedQuery !== query) {
-            this.resultScroller.scrollToIndex(0, false, ScrollAlign.START);
-            this.startPositionedQuery = query;
-          }
-          this.viewState.anchorAtStart = true;
-        } else {
-          let actual = 0;
-          try { actual = this.resultScroller.currentOffset().yOffset; } catch (_error) { /* Scroller not yet bound; offset stays 0 and restore is retried. */ }
-          if (Math.abs(actual - this.restoreOffset) > .5)
-            this.resultScroller.scrollTo({ xOffset: 0, yOffset: this.restoreOffset });
-        }
-        this.finishScrollRestore(current);
-        return;
-      }
-      // A realized row already has an authoritative position. Do not jump it
-      // to START and then correct it in the next frame for every metadata tick.
-      if (this.restoreMeasuredAnchor(index, key) || attempt >= 2) {
-        this.finishScrollRestore(current, attempt > 0);
-        return;
-      }
-      // Realize an offscreen anchor once with exact target extraOffset.
-      if (attempt === 0) {
-        const targetY = Math.min(this.searchContentStartInset(), this.restoreItemY);
-        this.resultScroller.scrollToIndex(this.resultNativeIndex(index), false, ScrollAlign.START,
-          { extraOffset: LengthMetrics.vp(this.searchContentStartInset() - targetY) });
-      }
-      this.restoreScheduled = false;
-      this.scheduleScrollRestore(attempt + 1);
-    }));
+    scheduleSearchScrollRestore(this.scrollPort, attempt);
   }
 
   private resultGroupKey(book: SearchBook): string {
@@ -1667,267 +1317,14 @@ export struct SearchPage {
   }
 
   private restoreResultFocus(current: () => boolean): void {
-    const key = this.pendingResultFocus;
-    try {
-      this.getUIContext().postFrameCallback(new SearchLayoutFrame(this.getUIContext(), (): void => {
-        if (this.pendingResultFocus !== key || !current()) return;
-        this.pendingResultFocus = '';
-        if (!this.pageInputCurrent() || this.searchPanelOwnsInput()) return;
-        const resolved = this.viewState.resolveKey(key);
-        try {
-          const context = this.getUIContext();
-          const controller = context.getFocusController();
-          const index = this.visibleGroups.findIndex((group: SearchBookGroup): boolean => this.resultGroupKey(group.book) === resolved);
-          if (index >= 0) {
-            // The retained viewport can settle before onScrollIndex reports
-            // the new range. Read the realized row and viewport in this frame.
-            try {
-              const target = this.resultFocusId(resolved);
-              if (context.getFrameNodeById(target) !== null) {
-                const row = this.resultScroller.getItemRect(this.resultNativeIndex(index));
-                const viewport = context.getComponentUtils().getRectangleById(this.resultViewportId());
-                const top = this.searchContentStartInset();
-                const bottom = context.px2vp(viewport.size.height) - this.searchContentEndInset();
-                if (Number.isFinite(row.y) && Number.isFinite(row.height) && row.height > 0 && Number.isFinite(bottom) &&
-                  bottom > top && row.y + row.height > top && row.y < bottom) {
-                  controller.requestFocus(target);
-                  return;
-                }
-              }
-            } catch (_unavailableResult) { /* Result row not laid out; fall through to focusing the back button. */ }
-          }
-          controller.requestFocus(READER_LIBRARY_SEARCH_BACK_FOCUS_ID);
-        } catch (_unavailableFocus) { /* Focus controller is unavailable once the search page detaches; focus restore is best-effort. */ }
-      }));
-    } catch (_unmounted) { this.pendingResultFocus = ''; }
+    restoreSearchResultFocus(this.scrollPort, current);
   }
 
   private normalizedBookKey(title: string, author: string, proof?: BookAuthorIdentityProof, sourceVersion?: string): string {
     return bookTitleAuthorKey(title, author, proof, sourceVersion);
   }
 
-  private partialSearchFailure(): string {
-    if (this.presentation.kind !== 'results' && this.presentation.kind !== 'empty' && this.presentation.kind !== 'error') return '';
-    const messages: string[] = [];
-    if (this.presentation.localSearchFailed) messages.push(`本地检索：${this.presentation.localFailureMessage ?? '读取未完成，请重试'}`);
-    if (this.presentation.sourceListFailed) messages.push(`书源列表：${this.presentation.sourceListFailureMessage ?? '读取未完成，请重试'}`);
-    const incomplete = this.incompleteSearchMessage();
-    if (incomplete.length > 0) messages.push(incomplete);
-    if (messages.length > 0) return messages.join('；');
-    const failed = (this.presentation.failedSourceCount ?? 0) > 0 ?
-      `${this.presentation.failedSourceCount} 个书源请求失败，可重试或检查书源状态` : '';
-    const skipped = (this.presentation.skippedSourceCount ?? 0) > 0 ?
-      `${this.presentation.skippedSourceCount} 个暂不可用的书源已跳过` : '';
-    return [failed, skipped].filter((message: string): boolean => message.length > 0).join('；');
-  }
-
-  private searchFailureTitle(): string {
-    if (this.presentation.kind !== 'error') return '搜索失败';
-    if (this.presentation.localSearchFailed) return '本地检索未完成';
-    if (this.hasIncompleteSearch()) return '搜索结果未确认';
-    return this.presentation.sourceListFailed ? '书源列表加载失败' : '书源搜索失败';
-  }
-
-  private searchFailureMessage(): string {
-    if (this.presentation.kind !== 'error') return '';
-    if (this.hasIncompleteSearch()) return this.partialSearchFailure();
-    return this.hasAnySearchNotice() ? '' : this.partialSearchFailure();
-  }
-
-  private hasIncompleteSearch(): boolean {
-    const presentation = this.presentation;
-    return (presentation.kind === 'results' || presentation.kind === 'empty' || presentation.kind === 'error') &&
-      (presentation.incompleteSourceCount ?? 0) > 0;
-  }
-
-  private incompleteSearchMessage(): string {
-    const presentation = this.presentation;
-    if ((presentation.kind !== 'results' && presentation.kind !== 'empty' && presentation.kind !== 'error') ||
-      (presentation.incompleteSourceCount ?? 0) <= 0) return '';
-    const reasons: string[] = [];
-    for (const source of presentation.incompleteSources ?? []) {
-      let reason = '响应有效性尚未确认';
-      if (source.reason === 'unverifiedEmpty') reason = '空结果的有效性尚未确认';
-      else if (source.reason === 'noProgress' || source.reason === 'noNewCandidates') reason = '后续页没有取得新的结果';
-      else if (source.reason === 'urlGuard') reason = '书源搜索请求尚未执行';
-      else if (source.reason === 'legacyReceipt') reason = '当前接口未提供后续页确认';
-      if (!reasons.includes(reason)) reasons.push(reason);
-    }
-    return `${presentation.incompleteSourceCount} 个书源结果未确认` +
-      (reasons.length > 0 ? `：${reasons.join('；')}` : '') + '。可重试未完成的书源，已取得结果会保留。';
-  }
-
-  @Builder
-  private emptyContent(keyword: () => string, searchedSourceCount: () => number) {
-        Column() {
-          ReaderPageState({ title: this.isStoppedEmpty() ? '搜索已停止' : '没有找到相关书籍', padded: false,
-            message: this.hasIncompleteSearch() ? this.incompleteSearchMessage() : this.isStoppedEmpty()
-            ? (searchedSourceCount() > 0
-              ? `已搜索 ${searchedSourceCount()} 个书源后停止，未找到「${keyword()}」的相关结果`
-              : '停止前尚未返回结果，可继续搜索')
-            : `已搜索 ${searchedSourceCount()} 个书源，未找到「${keyword()}」的相关结果`,
-            leading: (): void => { this.searchStateIllustration(false); }, customActions: true,
-            actionContent: (): void => { this.emptyStateActions(); } });
-        }.width('100%').padding({ top: 50, bottom: this.searchBottomInset(40) });
-  }
-
-  @Builder
-  private emptyStateActions() {
-    Column({ space: 0 }) {
-      Column({ space: 0 }) {
-        Text('搜索建议')
-          .width('100%')
-          .fontFamily(TYPE_SEARCH_SUGGESTION_HEADING.fontFamily)
-          .fontWeight(TYPE_SEARCH_SUGGESTION_HEADING.fontWeight)
-          .fontSize(TYPE_SEARCH_SUGGESTION_HEADING.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_SEARCH_SUGGESTION_HEADING.lineHeightFp, TYPE_SEARCH_SUGGESTION_HEADING.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        this.suggestion('检查书名拼写是否正确');
-        this.suggestion('尝试更短的关键词或作者名');
-        this.suggestion('前往书源管理添加或启用更多书源');
-      }
-      .width('100%').constraintSize({ maxWidth: 320 })
-      .padding({ left: 18.5, right: 18.5, top: 14.5, bottom: 14.5 })
-      .margin({ top: 10 })
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_BORDER', this.appThemeScheme) })
-      .borderRadius(12)
-      .alignItems(HorizontalAlign.Start)
-      .alignSelf(ItemAlign.Center);
-
-      Row({ space: TOK_SPACE_CONTROL_INLINE }) {
-        this.primaryPill('添加更多书源', (): void => this.onManageSources());
-        if (!this.hasSearchNoticeRetry()) { this.secondaryPill('重新搜索', (): void => this.retryOperation(), 'reader-search-retry'); }
-      }
-      .margin({ top: 20 })
-      .alignSelf(ItemAlign.Center);
-    }.width('100%');
-  }
-  /**
-   * P0 add-source flow extension state: no source can search online books.
-   * The search bar still accepts local-book queries. Layout reuses the Empty
-   * surface (illustration, title/description, primary+secondary pill row).
-   */
-  @Builder
-  private sourceRequiredContent() {
-    ForEach([this.sourceRequiredReason()], (reason: string): void => {
-      ReaderPageState({ title: reason === 'noSources' ? '还没有可用书源' : '没有可搜索书籍的书源',
-        message: reason === 'noSources' ? '添加书源后可搜索在线书籍；本地导入的书仍可在上方搜索' :
-          '启用可搜索书籍的书源；本地导入的书仍可在上方搜索', padded: false,
-        leading: (): void => { this.searchStateIllustration(false); }, customActions: true,
-        actionContent: (): void => {
-          this.sourceRecoveryActions(reason === 'noSources' ? '添加书源' : '管理书源', (): void => {
-            if (this.pageInputCurrent() && this.presentation.kind === 'sourceRequired' &&
-              this.presentation.reason === reason) this.onManageSources();
-          });
-        } });
-    }, (reason: string): string => reason);
-  }
-
-  @Builder
-  private sourceLoadErrorContent() {
-    ReaderPageState({ title: '书源列表加载失败', message: '在线书源暂不可用；本地导入的书仍可在上方搜索',
-      padded: false, leading: (): void => { this.searchStateIllustration(true); }, customActions: true,
-      actionContent: (): void => {
-        this.sourceRecoveryActions('重试加载', (): void => {
-          if (this.pageInputCurrent() && this.presentation.kind === 'sourceLoadError') this.retryOperation();
-        });
-      } });
-  }
-
-  @Builder
-  private sourceRecoveryActions(primaryLabel: string, onPrimary: () => void) {
-    Row({ space: TOK_SPACE_CONTROL_INLINE }) {
-      this.primaryPill(primaryLabel, onPrimary, 'reader-search-source-recovery-primary');
-      this.secondaryPill('返回书架', (): void => {
-        if (this.pageInputCurrent() && this.sourceRecoveryVisible()) this.onBack();
-      });
-    }.margin({ top: 8 }).alignSelf(ItemAlign.Center);
-  }
-
-  @Builder
-  private primaryPill(label: string, onTap: () => void, verificationId: string = '') {
-    ReaderButton({ scheme: this.appThemeScheme, specId: 'search-primary', label, primary: true, onAction: onTap,
-      focusId: this.surfaceModel?.verification?.enabled() === true ? verificationId : '' });
-  }
-
-  @Builder
-  private secondaryPill(label: string, onTap: () => void, verificationId: string = '') {
-    ReaderButton({ scheme: this.appThemeScheme, specId: 'search-secondary', label, onAction: onTap,
-      focusId: this.surfaceModel?.verification?.enabled() === true ? verificationId : '' });
-  }
-
-  @Builder
-  private suggestion(text: string) {
-    Row({ space: 6 }) {
-      Text('·')
-        .fontFamily(TYPE_SEARCH_PROGRESS_META.fontFamily)
-        .fontWeight(TYPE_SEARCH_PROGRESS_META.fontWeight)
-        .fontSize(TYPE_SEARCH_PROGRESS_META.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_SEARCH_PROGRESS_META.lineHeightFp, TYPE_SEARCH_PROGRESS_META.fontSizeFp))
-        .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
-      Text(text)
-        .fontFamily(TYPE_SEARCH_SUGGESTION_BODY.fontFamily)
-        .fontWeight(TYPE_SEARCH_SUGGESTION_BODY.fontWeight)
-        .fontSize(TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_SEARCH_SUGGESTION_BODY.lineHeightFp, TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp))
-        .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
-    }
-    .width('100%')
-    .margin({ top: TOK_SPACE_XS })
-    .alignItems(VerticalAlign.Top);
-  }
-
-  @Builder
-  private errorContent(searchedSourceCount: number) {
-    // Figma Error (2635:59125): content is top-anchored at 96, retry is a solid
-    // primary pill (not the outline used before the rebuild). The "检查书源"
-    // secondary action is a P0 add-source flow addition.
-      Column() {
-        ReaderPageState({ title: this.searchFailureTitle(), message: this.searchFailureMessage(), padded: false,
-          leading: (): void => { this.searchStateIllustration(true); }, customActions: true,
-          actionContent: (): void => { this.searchErrorActions(); } });
-      }.width('100%').padding({ top: 96, bottom: this.searchBottomInset(40) });
-  }
-
-  @Builder
-  private searchErrorActions() {
-    Column() {
-      if (!this.hasSearchNoticeRetry()) {
-        ReaderButton({ scheme: this.appThemeScheme, specId: 'search-error-retry', label: '重新搜索',
-          actionEnabled: this.operation()?.canRetry !== false, onAction: (): void => this.retryOperation(),
-          focusId: this.surfaceModel?.verification?.enabled() === true ? 'reader-search-retry' : '' });
-      }
-      ReaderButton({ scheme: this.appThemeScheme, specId: 'search-error-source', label: '检查书源', onAction: (): void => this.onManageSources() });
-    }.width('100%');
-  }
-
-  @Builder
-  private searchStateIllustration(failed: boolean) {
-    if (failed) {
-      Image((this.appThemeScheme === 'night' ? $r('app.media.search_error_theme_night') : $r('app.media.search_error')))
-        .width(80).height(80).margin({ bottom: 8 });
-    } else {
-      Image((this.appThemeScheme === 'night' ? $r('app.media.search_empty_theme_night') : $r('app.media.search_empty')))
-        .width(128).height(120).margin({ bottom: 16 });
-    }
-  }
-
   private contentFrame(): SurfaceHorizontalFrame {
-    // 手机为全宽 (Figma 2635:58749/2635:58985 各层 Container 均横跨整 390 画布:
-    // 搜索栏 x:0 w:390、结果卡 x:0 w:390), 故用 '100%' 自适应而非固定 390; 平板收敛到内容 rail。
-    if (this.readerWindowMetricsRevision < 0) {
-      return new SurfaceHorizontalFrame(0, 0, 0);
-    }
-    const metrics = ReaderWindowCoordinator.metrics();
-    return resolveHorizontalFrame(
-      metrics.windowRect.width,
-      readerInteractiveSafeLeft(metrics),
-      readerInteractiveSafeRight(metrics),
-      new SurfaceWidthSpec(TOK_CONTENT_RAIL_W_TABLET),
-    );
+    return resolveSearchContentFrame(this.readerWindowMetricsRevision, ReaderWindowCoordinator.metrics());
   }
 }
