@@ -6,7 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { type JsonObject, type ReaderCoreAssetBridge } from '@reader/core-harmony';
 import { CookieSessionStore } from './CookieSessionStore';
 import { HttpActiveRequests, HttpDnsHopQueue, HttpDnsPinOwnership, waitForHttpDnsMutation } from './HttpRequestOwnership';
-import { errorMessageOf } from '../../app/ErrorMessage';
+import { errorMessageOf } from '../../common/ErrorMessage';
 import {
   allowNextRedirect,
   httpUrlHostname,

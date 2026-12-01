@@ -16,7 +16,7 @@ import { ReaderRecoveryNotice, type ReaderRecoveryBodyPresentation, type ReaderR
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { sourceReadLoadingFrame, SOURCE_READ_FAILURE_TITLE } from './SourceReadLoadingVerification';
-import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../../../pages/ReaderSourceTextMetrics';
+import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
 import { sourceVerificationOpening, type SourceVerificationOpening, type SourceProjectionState, type SourceRecoveryBranch, type SourceRecoveryTitleObservation, type SourceImportStatusActionObservation, type SourceRecoveryVerificationFacts } from './SourceManagementVerification';
 import { TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import type { SourceTextLayoutScope } from './SourceManagementListRow';

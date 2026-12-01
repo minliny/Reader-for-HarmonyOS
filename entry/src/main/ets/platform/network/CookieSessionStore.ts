@@ -10,8 +10,8 @@ import {
   normalizeCookieHost,
 } from './CookieSecurityPolicy';
 import { CookiePersistenceQueue } from './CookiePersistenceQueue';
-import { errorMessageOf } from '../../app/ErrorMessage';
-import { READER_PUBLIC_FIXTURE_IDS, type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../app/diagnostics/ReaderPublicFixtureScope';
+import { errorMessageOf } from '../../common/ErrorMessage';
+import { READER_PUBLIC_FIXTURE_IDS, type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
 
 const LOG_DOMAIN = 0x5244;
 const LOG_TAG = 'Reader';

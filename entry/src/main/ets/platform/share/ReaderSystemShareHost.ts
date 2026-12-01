@@ -4,7 +4,7 @@ import { url } from '@kit.ArkTS';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import lazy { systemShare } from '@kit.ShareKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostCacheDirectory } from '../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostCacheDirectory } from '../../common/diagnostics/ReaderPublicFixtureScope';
 import { readerVmJourneyDocumentsEnabled } from '../../app/diagnostics/ReaderVmJourneyDocuments';
 import type { ReaderShareFile, ReaderShareImage, ReaderShareRecord, SystemSharePort, SystemShareResult } from '../contracts/ReaderShareHostContract';
 
