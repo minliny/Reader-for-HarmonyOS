@@ -234,7 +234,7 @@ export class MangaImageGraphicsHost implements MangaImageGraphicsAdapter {
       packer = image.createImagePacker();
       if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'graphics', event: 'open', resource: 'packer' });
       const encoded = plan.format === 'png'
-        ? await packer.packToData(output, { format: 'image/png', bufferSize: MAX_BYTES })
+        ? await packer.packToData(output, { format: 'image/png', quality: 100, bufferSize: MAX_BYTES })
         : await packer.packToData(output, { format: 'image/jpeg', quality: 90, bufferSize: MAX_BYTES });
       this.current(current);
       const result = new Uint8Array(encoded);

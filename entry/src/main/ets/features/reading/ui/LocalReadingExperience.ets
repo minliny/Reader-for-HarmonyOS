@@ -284,6 +284,7 @@ export struct ReadingExperience {
   @Prop @Watch('onReaderIdentityChanged') sourceId: string = LOCAL_READING_SOURCE_ID;
   @Prop @Watch('onReaderIdentityChanged') bookId: string;
   @Prop bookKind: string | undefined = undefined;
+  @Prop inBookshelf: boolean = true;
   @Prop @Watch('onRemoteCatalogChanged') remoteSession: RemoteReadingSession | undefined = undefined;
   @Prop remoteBookSeed: RemoteReadingBookSeed | undefined = undefined;
   isReaderIdentityCurrent: () => boolean = (): boolean => true;
@@ -349,6 +350,9 @@ export struct ReadingExperience {
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
     (_chapterIndex: number, _chapterTitle: string): void => {};
   onOpenBookInfo: () => void = (): void => {};
+  onOpenDownloads: () => void = (): void => {};
+  onToggleShelf: () => void = (): void => {};
+  onOpenGroup: (focusId?: string) => void = (): void => {};
   onSwitchSource: (focusId?: string) => void = (): void => {};
   onDeleteBookmarks: (bookmarkTimes: number[]) => void = (_bookmarkTimes: number[]): void => {};
   onDownloadChapter: (chapterIndex: number) => void = (_chapterIndex: number): void => {};

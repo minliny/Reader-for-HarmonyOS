@@ -88,6 +88,11 @@ interface ReaderDirectoryNavigationItem {
   index: number;
 }
 
+interface ReaderDirectoryResidentNodes {
+  readonly keys: string[];
+  readonly byKey: Map<string, ReaderDirectoryNavigationNode>;
+}
+
 interface ReaderDirectoryNavigationPendingPage {
   offset: number;
   page: ReaderDirectoryNavigationPage;
@@ -213,7 +218,7 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
   unregisterDataChangeListener(listener: DataChangeListener): void {
     this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
-  private residentOrderedNodes(): { keys: string[]; byKey: Map<string, ReaderDirectoryNavigationNode> } | undefined {
+  private residentOrderedNodes(): ReaderDirectoryResidentNodes | undefined {
     const total = this.totalCount();
     if (total <= 0) return undefined;
     const keys: string[] = [];
@@ -229,7 +234,8 @@ class ReaderDirectoryNavigationDataSource implements IDataSource {
         byKey.set(node.nodeId, node);
       }
     }
-    return { keys, byKey };
+    const result: ReaderDirectoryResidentNodes = { keys, byKey };
+    return result;
   }
 
   private directoryNodeChanged(prev: ReaderDirectoryNavigationNode, next: ReaderDirectoryNavigationNode): boolean {

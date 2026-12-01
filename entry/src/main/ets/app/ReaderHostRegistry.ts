@@ -309,10 +309,11 @@ export class ReaderHostRegistry {
       if (typeof action !== 'string' || !['toast', 'longToast', 'refreshTocUrl', 'refreshExplore', 'reGetBook'].includes(action)) {
         return Promise.reject(new Error('source.action action is unsupported'));
       }
-      const sourceId = event.params['sourceId'];
-      if (sourceId !== undefined && (typeof sourceId !== 'string' || sourceId.length > 512)) {
+      const sourceIdValue = event.params['sourceId'];
+      if (sourceIdValue !== undefined && (typeof sourceIdValue !== 'string' || sourceIdValue.length > 512)) {
         return Promise.reject(new Error('source.action sourceId is invalid'));
       }
+      const sourceId = typeof sourceIdValue === 'string' ? sourceIdValue : undefined;
       const message = event.params['message'];
       if (action === 'toast' || action === 'longToast') {
         if (typeof message !== 'string' || message.length > 4096) {

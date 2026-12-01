@@ -481,7 +481,7 @@ export struct LocalImportDialog {
           Text(item().fileName).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
             .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .ellipsisMode(deviceInfo.distributionOSApiVersion >= 240000 && deviceInfo.apiAvailable('24.0.0') ?
+            .ellipsisMode(deviceInfo.distributionOSApiVersion >= 260000 && deviceInfo.apiAvailable('26.0.0') ?
               EllipsisMode.MULTILINE_CENTER : EllipsisMode.END)
             .fontColor(readerAppColor('TOK_MESSAGE_INK', this.appThemeScheme));
           Text(item().state === 'success' ? (item().disposition === 'created' ? '新增成功' :

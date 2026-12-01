@@ -809,4 +809,14 @@ export struct BookshelfMultiSelectPage {
     this.readerWindowMetricsRevision;
     return Math.max(12, readerStableInteractiveSafeBottom(ReaderWindowCoordinator.metrics()));
   }
+
+  private leftSafeInset(): number {
+    this.readerWindowMetricsRevision;
+    return readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics());
+  }
+
+  private rightSafeInset(): number {
+    this.readerWindowMetricsRevision;
+    return readerInteractiveSafeRight(ReaderWindowCoordinator.metrics());
+  }
 }

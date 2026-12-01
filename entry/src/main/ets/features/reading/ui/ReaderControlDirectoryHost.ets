@@ -75,6 +75,7 @@ export class ReaderControlDirectorySession {
   private visit: number = 0;
   private readonly lifecycle: ReaderControlDirectoryLifecycle;
   private controlPanelFrame: ReaderControlPanelFrame | undefined = undefined;
+  private controlPanelFrameEpoch: number = 0;
   private readonly hiddenTtsState: ReaderTtsState = createReaderTtsState(false);
 
   constructor(initial: ReaderControlSessionState, lifecycle: ReaderControlDirectoryLifecycle) {
@@ -88,9 +89,17 @@ export class ReaderControlDirectorySession {
 
   panelFrame(input: ReaderNativeControlFrameInput): ReaderControlPanelFrame {
     const frame = readerNativeControlFrame(input, this.controlPanelFrame, this.hiddenTtsState);
+    if (frame !== this.controlPanelFrame) this.controlPanelFrameEpoch += 1;
     this.controlPanelFrame = frame;
     return frame;
   }
+
+  syncPanelFrame(input: ReaderNativeControlFrameInput): number {
+    this.panelFrame(input);
+    return this.controlPanelFrameEpoch;
+  }
+
+  currentPanelFrame(): ReaderControlPanelFrame | undefined { return this.controlPanelFrame; }
 
 
   beginMount(): void {
@@ -188,18 +197,21 @@ export class ReaderControlDirectorySession {
 export struct ReaderControlDirectoryHost {
   owner: ReaderControlDirectorySession | undefined = undefined;
   onIntent: ReaderControlIntentHandler = defaultReaderControlIntent;
-  @ObjectLink frame: ReaderControlPanelFrame;
   @Prop @Watch('onFrameSyncChanged') frameSync: number = 0;
+  @State private panelFrame: ReaderControlPanelFrame | undefined = undefined;
   @State @Watch('onNativeControlSessionChanged') private controlSession: ReaderControlSessionState = createReaderControlSessionState();
   private detach: (() => void) | undefined = undefined;
 
   private onFrameSyncChanged(): void {
     this.frameSync;
+    const next = this.owner?.currentPanelFrame();
+    if (next !== undefined && next !== this.panelFrame) this.panelFrame = next;
     this.onNativeControlSessionChanged();
   }
 
   aboutToAppear(): void {
     if (this.owner === undefined) return;
+    this.onFrameSyncChanged();
     this.controlSession = this.owner.read();
     this.detach = this.owner.connect((session: ReaderControlSessionState): void => { this.controlSession = session; });
   }
@@ -214,11 +226,13 @@ export struct ReaderControlDirectoryHost {
   }
 
   build() {
-    ReaderControlPanel({
-      panelFrame: this.frame,
-      controlSession: $controlSession,
-      onIntent: this.onIntent,
-    });
+    if (this.panelFrame !== undefined) {
+      ReaderControlPanel({
+        panelFrame: this.panelFrame,
+        controlSession: $controlSession,
+        onIntent: this.onIntent,
+      });
+    }
   }
 }
 

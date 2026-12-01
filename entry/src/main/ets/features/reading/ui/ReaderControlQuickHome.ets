@@ -35,8 +35,15 @@ import {
   readerBrightnessAutoImpulsePeak, readerBrightnessAutoRingTargetDiameter, readerBrightnessAutoScale,
   readerBrightnessTrackWidth, sampleBrightnessOverscroll, sampleBrightnessSunVisual,
 } from './ReaderBrightnessRailMotion';
+import { readableReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
 import {
-  createReaderControlProgressSliderState, reduceReaderControlProgressSlider,
+  commitReaderControlPendingProgress, createReaderControlPendingProgressState,
+  createReaderControlProgressHapticState, createReaderControlProgressSliderState,
+  effectiveReaderControlProgressPercent, reconcileReaderControlPendingProgress,
+  reduceReaderControlProgressHaptic, reduceReaderControlProgressSlider,
+  resolveReaderControlProgressChapterPreview,
+  type ReaderControlPendingProgressState, type ReaderControlProgressChapterLookup,
+  type ReaderControlProgressChapterPreview, type ReaderControlProgressHapticState,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
 } from '../presentation/ReaderControlSelectionRouting';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -55,6 +62,7 @@ interface ReaderQuickHomeGeometry {
   readonly scheme: () => string;
   readonly reducedMotion: () => boolean;
   readonly fontScale: () => number;
+  readonly frosted: () => boolean;
 }
 
 interface ReaderQuickHomeReading {
@@ -142,6 +150,9 @@ export class ReaderControlQuickHomeOwner {
   private cachedSunColorScheme: string = '';
   private cachedSunColor: string = '';
   private progressSliderState: ReaderControlProgressSliderState = createReaderControlProgressSliderState();
+  private progressHapticState: ReaderControlProgressHapticState = createReaderControlProgressHapticState();
+  private pendingProgressState: ReaderControlPendingProgressState = createReaderControlPendingProgressState();
+  private progressCommittedFallbackTimer: number = -1;
 
   constructor(host: ReaderControlQuickHomeEnvironment) { this.host = host; }
 
