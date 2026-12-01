@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
@@ -59,7 +60,7 @@ export class SettingsGateway {
   }
   private publish(snapshot: SettingsSnapshot): void {
     for (const listener of SettingsGateway.listeners) {
-      try { listener(this.copySnapshot(snapshot)); } catch (_) {}
+      try { listener(this.copySnapshot(snapshot)); } catch (error) { hilog.warn(0x5244, 'Reader', 'Settings snapshot listener failed: %{private}s', error instanceof Error ? error.message : String(error)); }
     }
   }
   current(): SettingsSnapshot | undefined {

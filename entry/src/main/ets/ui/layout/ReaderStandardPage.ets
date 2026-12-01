@@ -245,7 +245,7 @@ export struct ReaderStandardPage {
             const offset = this.scroller.currentOffset()?.yOffset;
             const next = typeof offset === 'number' && Number.isFinite(offset) && offset > 4;
             if (next !== this.headerScrolled) this.headerScrolled = next;
-          } catch (_detached) {}
+          } catch (_detached) { /* Scroller may be detached during teardown; header state stays unchanged. */ }
         })
         .width('100%').height('100%')
         .contentStartOffset(this.geometry.content.startInset)

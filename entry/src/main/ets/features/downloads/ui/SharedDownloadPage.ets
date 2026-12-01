@@ -497,7 +497,7 @@ export struct SharedDownloadPage {
     }
     if (!this.mounted || !this.presentationIsCurrent() || this.books.length === 0 || !this.error || this.error === this.lastErrorFeedback) return;
     this.lastErrorFeedback = this.error;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.error, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.presentationIsCurrent()); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.error, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.presentationIsCurrent()); } catch (_) { /* Error toast is best-effort; the error stays visible in page state if the UI context is gone. */ }
   }
 
   private onBooksChanged(): void {
@@ -515,7 +515,7 @@ export struct SharedDownloadPage {
     const identity = JSON.stringify([book.key, message]);
     if (identity === this.lastChapterFeedback) return;
     this.lastChapterFeedback = identity;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.presentationIsCurrent()); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.presentationIsCurrent()); } catch (_) { /* Chapter-availability toast is best-effort; page may have unmounted. */ }
   }
 
   private raisedDockShapeIdentity(selection: boolean): string {
@@ -599,10 +599,10 @@ export struct SharedDownloadPage {
           try {
             this.getUIContext().getFocusController().requestFocus(sharedDownloadFocusKey(candidate));
             return;
-          } catch (_missingOrDisabledTarget) {}
+          } catch (_missingOrDisabledTarget) { /* Target not mounted or disabled; try the next focus candidate. */ }
         }
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* UI context is gone after unmount; deferred focus restore is moot. */ }
   }
 
   private onPresentationIdentityChanged(): void {

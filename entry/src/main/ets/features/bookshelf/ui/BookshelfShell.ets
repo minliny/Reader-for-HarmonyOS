@@ -217,7 +217,7 @@ export struct BookshelfShell {
     if (!current) return;
     if (action !== undefined) action();
     else if (focusTarget.length > 0) {
-      try { this.getUIContext().getFocusController().requestFocus(focusTarget); } catch (_) {}
+      try { this.getUIContext().getFocusController().requestFocus(focusTarget); } catch (_) { /* Focus target may be unmounted after the more sheet closed; restore is best-effort. */ }
     }
   }
 
@@ -379,7 +379,7 @@ export struct BookshelfShell {
     if (view?.visible !== true) { this.lastReadFeedback = ''; return; }
     if (!this.mounted || !this.feedbackEnabled || !this.populated || view.message === this.lastReadFeedback) return;
     this.lastReadFeedback = view.message;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message: view.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.feedbackEnabled && this.populated); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message: view.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.feedbackEnabled && this.populated); } catch (_) { /* Read-recovery toast is advisory; the banner state remains authoritative. */ }
   }
 
   private requestMainTab(key: string, generation: number): void {

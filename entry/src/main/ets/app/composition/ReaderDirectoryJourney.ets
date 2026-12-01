@@ -156,7 +156,7 @@ export class ReaderDirectoryJourney {
 
 function logDirectoryOperation(kind: ReaderDirectoryDiagnostic, error: Error): void {
   if (kind === 'bookmarkDelivery') {
-    try { hilog.error(DOMAIN, 'Reader', 'Directory delivery failed: %{private}s', error.message); } catch (_) {}
+    try { hilog.error(DOMAIN, 'Reader', 'Directory delivery failed: %{private}s', error.message); } catch (_) { /* hilog itself failed; there is no further sink for the delivery error. */ }
   } else if (kind === 'bookmarkOperation') hilog.error(DOMAIN, 'Reader', 'Bookmark operation/projection: %{private}s', error.message);
   else if (kind === 'offlineDelivery') hilog.warn(DOMAIN, 'Reader', 'Offline presentation delivery failed: %{private}s', error.message);
   else if (kind === 'sourceCleanup') hilog.warn(DOMAIN, 'Reader', 'Old source book cache cleanup failed: %{private}s', error.message);

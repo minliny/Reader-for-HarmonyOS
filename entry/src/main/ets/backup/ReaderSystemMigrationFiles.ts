@@ -101,5 +101,5 @@ export async function finishSystemMigration(pending: string, expected: ReaderSys
   await fileIo.unlink(`${pending}/${READER_SYSTEM_MIGRATION_MANIFEST}`);
   const folder = await fileIo.open(pending, fileIo.OpenMode.READ_ONLY);
   try { await fileIo.fsync(folder.fd); } finally { await fileIo.close(folder); }
-  try { await fileIo.unlink(systemMigrationPendingPayload(pending, manifest)); } catch (_) {}
+  try { await fileIo.unlink(systemMigrationPendingPayload(pending, manifest)); } catch (_) { /* Manifest removal already committed completion; leftover payload is reclaimed by later cleanup. */ }
 }

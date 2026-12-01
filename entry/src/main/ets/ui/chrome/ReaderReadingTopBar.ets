@@ -31,7 +31,7 @@ export function readerReadingTopBarHeight(context: UIContext, variant: ReaderRea
         fontFamily: family, fontWeight: weight, lineHeight: line === undefined ? undefined : `${line}fp`, maxLines: 1 });
       const value = context.px2vp(Number(measured.height));
       if (Number.isFinite(value) && value > 0) return value;
-    } catch (_) {}
+    } catch (_) { /* Text measurement may be unavailable; falls back to the scaled estimate. */ }
     return (line ?? size * 1.5) * readerReadableFontScale(readerWindowMetrics().systemFontScale);
   };
   if (variant === 'manga') return Math.max(minimumHeight, 44,

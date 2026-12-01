@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SourceSwitchPublicationFlush } from './SourceSwitchPublicationFlush';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
@@ -1023,11 +1024,11 @@ export class SourceSwitchHost {
   private publish(): void {
     if (!this.currentLease()) return;
     // An observer failure must not turn a confirmed Core write into failure.
-    try { this.lease?.changed(this.snapshot); } catch (_) {}
+    try { this.lease?.changed(this.snapshot); } catch (error) { hilog.warn(0x5244, 'Reader', 'Source switch snapshot observer failed: %{private}s', errorMessageOf(error)); }
   }
   private deliver(effect: SourceSwitchEffect): void {
     if (!this.currentLease()) return;
-    try { this.lease?.effect(effect); } catch (_) {}
+    try { this.lease?.effect(effect); } catch (error) { hilog.warn(0x5244, 'Reader', 'Source switch effect delivery failed: %{private}s', errorMessageOf(error)); }
   }
   private hide(): void {
     this.stopDiscovery(); this.snapshot = { ...this.snapshot, visible: false, state: { kind: 'discovering' }, failureMessage: '' };

@@ -245,7 +245,7 @@ export class MangaOfflineNetworkProbe {
     this.revision++;
     const value = this.snapshot();
     try { this.report(value); } catch (_) { /* Observation never affects ownership. */ }
-    for (const listener of this.listeners) { try { listener(value); } catch (_) {} }
+    for (const listener of this.listeners) { try { listener(value); } catch (_) { /* A detached probe listener must not block other listeners (module is also loaded by Node host tests, so no hilog). */ } }
   }
 
   private validIdentity(value: string): boolean {

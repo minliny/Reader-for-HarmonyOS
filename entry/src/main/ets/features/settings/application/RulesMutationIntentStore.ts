@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import fileIo from '@ohos.file.fs';
@@ -131,7 +132,7 @@ export class RulesMutationIntentStore {
       catch (error) {
         // Preserve an already qualified terminal receipt across warm handoff
         // and, when IO permits, cold restart. Unknown cleanup cannot revoke it.
-        if (warm?.terminal !== undefined) { try { await this.write(warm); } catch (_) {} }
+        if (warm?.terminal !== undefined) { try { await this.write(warm); } catch (writeError) { hilog.warn(0x5244, 'Reader', 'Rules terminal receipt re-persist failed: %{private}s', writeError instanceof Error ? writeError.message : String(writeError)); } }
         throw error;
       }
       this.assertCurrent();

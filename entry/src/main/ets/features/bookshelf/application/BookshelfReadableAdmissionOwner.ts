@@ -115,12 +115,12 @@ export class BookshelfReadableAdmissionOwner {
   private effect(task: ReadableAdmissionTask, duplicate: boolean, admitted: () => boolean,
     completed: (effect: BookshelfReadableAdmissionEffect) => void): void {
     this.update(task); this.publish();
-    if (this.live() && this.allowed(admitted)) { try { completed({snapshot: task.snapshot, duplicate}); } catch (_presentation) {} }
+    if (this.live() && this.allowed(admitted)) { try { completed({snapshot: task.snapshot, duplicate}); } catch (_presentation) { /* Presentation callback failure cannot change the admitted task state. */ } }
   }
   private publish(): void {
     if (!this.live()) return;
     const snapshots = this.current();
-    this.subscribers.forEach((emit): void => { try { emit(snapshots); } catch (_presentation) {} });
+    this.subscribers.forEach((emit): void => { try { emit(snapshots); } catch (_presentation) { /* A failing subscriber must not block snapshot delivery to the others. */ } });
   }
   private trim(): void {
     // Active accepted work is never evicted. Only the latest 32 settled button

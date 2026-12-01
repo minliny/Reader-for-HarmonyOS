@@ -683,7 +683,7 @@ export struct ReaderDirectoryNavigationList {
       this.prefixChangeIdentity = this.boundPrefixIdentity;
       this.prefixChangeOffset = 0;
       if (this.prefixChangeHadHeader && !this.prefixRevealActive) {
-        try { this.prefixChangeOffset = Math.max(0, this.scroller?.currentOffset().yOffset ?? 0); } catch (_error) {}
+        try { this.prefixChangeOffset = Math.max(0, this.scroller?.currentOffset().yOffset ?? 0); } catch (_error) { /* Unbound scroller keeps offset 0, which restores to the prefix top. */ }
       }
       this.prefixChangePending = true;
     }
@@ -703,7 +703,7 @@ export struct ReaderDirectoryNavigationList {
         try {
           if (count > 0) this.scroller?.scrollTo({ xOffset: 0, yOffset: Math.min(prefixOffset, Math.max(0, this.prefixHeight)) });
           else if (this.view.visibleTotal > 0) this.scroller?.scrollToIndex(0, false, ScrollAlign.START);
-        } catch (_error) {}
+        } catch (_error) { /* Scroller may be unbound during list rebuild; the next layout re-anchors. */ }
       } else {
         this.positionPlan = this.planPosition();
         this.initialPositionPending = this.positionPlan !== undefined;

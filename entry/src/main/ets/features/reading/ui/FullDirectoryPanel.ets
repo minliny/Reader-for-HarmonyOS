@@ -1373,7 +1373,7 @@ export struct FullDirectoryPanel {
         this.listScroller.scrollTo({ xOffset: 0, yOffset: offset,
           animation: { duration: 0, curve: Curve.Linear } });
         this.projectionRestoreOffset = undefined;
-      } catch (_error) {}
+      } catch (_error) { /* Scroller unbound after panel close; pending restore offset is retained. */ }
     }, 0);
   }
 
@@ -1495,7 +1495,7 @@ export struct FullDirectoryPanel {
         // anchor maintenance, not a new open or a current-chapter recenter.
         this.listScroller.scrollTo({ xOffset: 0, yOffset: offset,
           animation: { duration: 0, curve: Curve.Linear } });
-      } catch (_error) {}
+      } catch (_error) { /* Scroller unbound after panel close; anchor maintenance is best-effort. */ }
     }, 0);
   }
 

@@ -994,8 +994,7 @@ export class ReadingBodyImageHost {
         if (isCurrent?.() === false) return;
         await fs.unlink(path);
       }
-    } catch (_) {
-    }
+    } catch (_) { /* Best-effort image file removal; a missing or locked file is harmless. */ }
   }
 
   private async ensureDirectory(path: string): Promise<void> {

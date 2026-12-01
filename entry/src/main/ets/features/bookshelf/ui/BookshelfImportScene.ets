@@ -52,10 +52,10 @@ export struct BookshelfImportScene {
         if (!restore.isCurrent() || !this.canRestoreFocus()) return;
         const focus = context.getFocusController();
         if (restore.target !== undefined && restore.target.length > 0) {
-          try { focus.requestFocus(restore.target); return; } catch (_unavailableTarget) {}
+          try { focus.requestFocus(restore.target); return; } catch (_unavailableTarget) { /* Return target may be unmounted; fall back to the search entry. */ }
         }
-        try { focus.requestFocus('reader-bookshelf-search-entry'); } catch (_unavailableFallback) {}
+        try { focus.requestFocus('reader-bookshelf-search-entry'); } catch (_unavailableFallback) { /* Search entry may be absent after leaving the shelf; focus restore is best-effort. */ }
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* UI context is detached after the import sheet disappeared; nothing to restore. */ }
   }
 }

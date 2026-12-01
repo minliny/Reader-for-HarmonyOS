@@ -43,7 +43,7 @@ export function registerReaderSourceActionHandler(handler: ReaderSourceActionHan
 
 export function publishReaderSourceActionFromHost(action: string, sourceId: string | undefined): boolean {
   for (const handler of sourceActionHandlers) {
-    try { if (handler(action, sourceId)) return true; } catch (_) {}
+    try { if (handler(action, sourceId)) return true; } catch (_) { /* A failing handler falls through to the next registered handler (module is also loaded by Node host tests, so no hilog). */ }
   }
   return false;
 }
@@ -60,7 +60,7 @@ export function readerTransientTextObserver(generation: number, hostId: number):
 
 function notifyTransientTextRetired(registration: ReaderTransientTextRegistration | undefined): void {
   if (registration === undefined) return;
-  try { registration.observer.onRetired(registration.generation, registration.durationMs); } catch (_) {}
+  try { registration.observer.onRetired(registration.generation, registration.durationMs); } catch (_) { /* Retirement observer is diagnostic; its failure must not affect the toast. */ }
 }
 
 /** Claims one announcement attempt across every foreground presentation host. */
@@ -235,7 +235,7 @@ export class ReaderTransientFeedback {
           } else if (transientTextRegistration === registration) {
             transientTextRegistration = previousText;
           }
-        } catch (_) {}
+        } catch (_) { /* Publication observers are diagnostic; the toast is already published. */ }
       }
       return true;
     } catch (_) {

@@ -289,7 +289,7 @@ export class ReaderReadingContentMutationHost {
       try {
         this.transientFeedback.show(() => this.view.uiContext(), { message },
           (): boolean => current() && this.view.foreground() && this.view.windowChromeActive());
-      } catch (_) {}
+      } catch (_) { /* Conversion toast is best-effort; UI context may be gone. */ }
     });
   }
 

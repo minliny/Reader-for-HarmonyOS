@@ -74,7 +74,7 @@ export class BookshelfCatalogOwner {
   private admitted(binding: BookshelfCatalogBinding): boolean { try { return this.ownsRuntime() && binding.current(); } catch (_) { return false; } }
   private publish(): void { const binding = this.binding; if (binding !== undefined && this.current(binding))
     try { binding.emit(this.value); } catch (_) { /* Presentation cannot replace the accepted catalog facts. */ } }
-  private diagnose(binding: BookshelfCatalogBinding, message: string): void { if (this.current(binding)) try { binding.diagnostic(message); } catch (_) {} }
+  private diagnose(binding: BookshelfCatalogBinding, message: string): void { if (this.current(binding)) try { binding.diagnostic(message); } catch (_) { /* Diagnostic sink failure must not affect accepted catalog facts. */ } }
   private syncSourceRegistryRevision(): void {
     try {
       const revision = this.owner.bookAcquisitions?.().sourceRegistryRevision?.();
@@ -84,7 +84,7 @@ export class BookshelfCatalogOwner {
         }
         this.lastSourceRegistryRevision = revision;
       }
-    } catch (_) {}
+    } catch (_) { /* Revision probe is optional; without it the failed-check backoff just persists until it expires. */ }
   }
   private recordBookOutcome(book: ShelfBook, outcome: BookshelfCatalogBookOutcome): void {
     const key = bookshelfCatalogBookKey(book);
@@ -165,7 +165,7 @@ export class BookshelfCatalogOwner {
       // Explicit user refresh preempts background catalog work immediately.
       this.automaticEpoch += 1;
       this.pendingAutomatic = undefined;
-      try { this.owner.bookAcquisitions?.().visibilityChanged?.(); } catch (_) {}
+      try { this.owner.bookAcquisitions?.().visibilityChanged?.(); } catch (_) { /* Visibility nudge to acquisitions is advisory; the manual refresh proceeds regardless. */ }
     }
     const generation = this.value.generation + 1;
     this.activeKind = 'manual';

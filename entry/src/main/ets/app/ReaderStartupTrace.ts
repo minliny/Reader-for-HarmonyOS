@@ -202,7 +202,7 @@ export class ReaderStartupTrace {
     if (operationId !== undefined) sample.operationId = operationId;
     if (capacity !== undefined) sample.capacity = capacity;
     // Diagnostic delivery must never alter startup or entry admission.
-    try { this.record(sample); } catch (_) {}
+    try { this.record(sample); } catch (_) { /* Startup diagnostic sink failure must not alter startup or entry admission. */ }
   }
 }
 

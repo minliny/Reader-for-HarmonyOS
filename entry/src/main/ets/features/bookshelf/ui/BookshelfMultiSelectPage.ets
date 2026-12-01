@@ -810,7 +810,7 @@ export struct BookshelfMultiSelectPage {
           constraintWidth: `${this.selectionHeaderContentWidth()}vp`,
         }).height));
         if (Number.isFinite(measured) && measured > 0) heading = Math.max(heading, measured);
-      } catch (_unavailableMeasure) {}
+      } catch (_unavailableMeasure) { /* Text measurement unavailable during layout; keep the default heading height. */ }
     }
     const action = Math.max(READER_ACTION_MIN_TARGET,
       (TYPE_SHELF_SELECTION_ACTION.lineHeightFp as number) * this.fontScale());

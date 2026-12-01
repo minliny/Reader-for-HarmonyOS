@@ -746,7 +746,7 @@ export struct SearchPage {
           const controller = this.getUIContext().getFocusController();
           try { controller.requestFocus(this.panelTriggerFocusId(kind)); }
           catch (_unavailableTrigger) { controller.requestFocus(READER_LIBRARY_SEARCH_BACK_FOCUS_ID); }
-        } catch (_unavailableFocus) {}
+        } catch (_unavailableFocus) { /* Focus controller is unavailable once the search page detaches; panel focus restore is best-effort. */ }
       }));
     } catch (_unmounted) { this.cancelSearchFocusRestore(); }
   }
@@ -1509,7 +1509,7 @@ export struct SearchPage {
         const viewport = this.getUIContext().getComponentUtils().getRectangleById(this.resultViewportId());
         const height = this.getUIContext().px2vp(viewport.size.height);
         if (height > 0 && last.height > 0 && last.y < height) this.requestMoreResults();
-      } catch (_) {}
+      } catch (_) { /* Result rect may not be laid out yet; onScrollIndex will request more results later. */ }
     });
   }
 
@@ -1628,7 +1628,7 @@ export struct SearchPage {
           this.viewState.anchorAtStart = true;
         } else {
           let actual = 0;
-          try { actual = this.resultScroller.currentOffset().yOffset; } catch (_error) {}
+          try { actual = this.resultScroller.currentOffset().yOffset; } catch (_error) { /* Scroller not yet bound; offset stays 0 and restore is retried. */ }
           if (Math.abs(actual - this.restoreOffset) > .5)
             this.resultScroller.scrollTo({ xOffset: 0, yOffset: this.restoreOffset });
         }
@@ -1694,10 +1694,10 @@ export struct SearchPage {
                   return;
                 }
               }
-            } catch (_unavailableResult) {}
+            } catch (_unavailableResult) { /* Result row not laid out; fall through to focusing the back button. */ }
           }
           controller.requestFocus(READER_LIBRARY_SEARCH_BACK_FOCUS_ID);
-        } catch (_unavailableFocus) {}
+        } catch (_unavailableFocus) { /* Focus controller is unavailable once the search page detaches; focus restore is best-effort. */ }
       }));
     } catch (_unmounted) { this.pendingResultFocus = ''; }
   }

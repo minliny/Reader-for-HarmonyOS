@@ -825,7 +825,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
         cookiesCleared = true;
       } catch (_) { /* The outcome separates a failed credential write from the report write. */ }
       let report: 'cleared' | 'unsupported' | 'failed' = 'failed';
-      try { report = await clearReport() ? 'cleared' : 'unsupported'; } catch (_) {}
+      try { report = await clearReport() ? 'cleared' : 'unsupported'; } catch (_) { /* A failed report write stays recorded as 'failed' in the outcome. */ }
       return { cookiesCleared, report };
     };
     await ArkWebExecutor.instance.openInteractive(

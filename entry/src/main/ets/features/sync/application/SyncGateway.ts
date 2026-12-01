@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SyncWriteObservation, type SyncPresentationFacts } from './SyncOperationProjection';
 import { SyncHostConfigurationGateway } from './SyncHostConfiguration';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -254,7 +255,7 @@ export class SyncGateway {
       const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
       autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
       includeOriginals = await readWebDavIncludeOriginals(ctx);
-    } catch (_) {}
+    } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup preferences read failed: %{private}s', this.errorMessage(error)); }
     this.assertOwner();
     return { url: saved.config?.url ?? '', user: saved.config?.user ?? '',
       directory: saved.config?.directory ?? DEFAULT_WEBDAV_DIRECTORY,
@@ -340,7 +341,7 @@ export class SyncGateway {
           try {
             const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
             await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256);
-          } catch (_) {}
+          } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup success record failed: %{private}s', this.errorMessage(error)); }
         }
         return published;
       } finally {
@@ -396,7 +397,7 @@ export class SyncGateway {
                 if (!current()) break;
                 await provider.transport.deleteBackupArchive(name).catch((): void => {});
               }
-            } catch (_) {}
+            } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention prune failed: %{private}s', this.errorMessage(error)); }
             result = 'exported';
           } else {
             result = published.state === 'cancelled' ? 'skipped' : 'failed';
@@ -1518,7 +1519,7 @@ export class SyncGateway {
   }
 
   private async unlinkDirectoryRecursive(dirPath: string): Promise<void> {
-    try { await fileIo.rmdir(dirPath); } catch (_) {}
+    try { await fileIo.rmdir(dirPath); } catch (_) { /* Temporary work directory cleanup; a leftover directory is harmless. */ }
   }
 
   private reuseSecret(

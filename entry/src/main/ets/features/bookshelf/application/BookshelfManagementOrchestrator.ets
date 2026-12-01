@@ -374,7 +374,7 @@ export class BookshelfManagementOrchestrator {
       await operation();
     });
     this.operationTail = accepted.catch((error: Error): void => {
-      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) {}
+      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) { /* hilog itself failing must not break the write queue tail. */ }
     }).finally((): void => { this.writeReserved = false; this.publish({ busy: false }); });
     return this.operationTail;
   }
@@ -457,7 +457,7 @@ export class BookshelfManagementOrchestrator {
       if (!ReaderRuntimeOwner.isCurrent(this.owner)) return;
       await operation();
     }).catch((error: Error): void => {
-      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) {}
+      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) { /* hilog itself failing must not break the read queue tail. */ }
     }).finally((): void => {
       this.readReservations -= 1; this.publish({ busy: false });
     });
@@ -481,7 +481,7 @@ export class BookshelfManagementOrchestrator {
       batchGroupResults: patch.batchGroupResults ?? this.snapshot.batchGroupResults,
     };
     if (this.isCurrentSession(this.session)) { try { this.emit(this.copySnapshot(this.snapshot)); } catch (error) {
-      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf observer failed: %{private}s', (error as Error).message); } catch (_) {}
+      try { hilog.error(DOMAIN, 'Reader', 'Bookshelf observer failed: %{private}s', (error as Error).message); } catch (_) { /* hilog itself failing must not break snapshot publication. */ }
     } }
   }
 

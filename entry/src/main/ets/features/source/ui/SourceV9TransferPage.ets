@@ -597,7 +597,7 @@ export struct SourceV9TransferPage {
     let offset = 0;
     try {
       offset = scroller.currentOffset()?.yOffset ?? 0;
-    } catch (_unbound) {}
+    } catch (_unbound) { /* Scroller may be unbound before layout; offset stays 0. */ }
     const scrolled = offset > 4;
     if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
   }

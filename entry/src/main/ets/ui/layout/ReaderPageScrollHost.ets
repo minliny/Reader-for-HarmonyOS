@@ -44,7 +44,7 @@ export struct ReaderPageScrollHost {
             this.lastScrolled = next;
             this.onScrolledChange(next);
           }
-        } catch (_detached) {}
+        } catch (_detached) { /* Per-scroll callback; scroller may be detached during teardown. */ }
       })
       .initialOffset({ xOffset: 0, yOffset: this.initialScrollY })
       .width('100%').height('100%').align(Alignment.TopStart).scrollBar(BarState.Off);

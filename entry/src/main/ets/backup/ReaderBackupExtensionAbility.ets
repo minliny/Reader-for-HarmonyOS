@@ -76,19 +76,19 @@ export default class ReaderBackupExtensionAbility extends BackupExtensionAbility
     const work = `${this.context.filesDir}/${READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY}`;
     try {
       if ((await fileIo.lstat(work)).isDirectory() && generation === this.generation) await fileIo.rmdir(work);
-    } catch (_) {}
+    } catch (_) { /* Export work directory may be absent or non-empty; released-archive cleanup is best-effort. */ }
     if (generation !== this.generation) return;
     const directory = `${this.context.getApplicationContext().filesDir}/${READER_SYSTEM_MIGRATION_DIRECTORY}`;
     try { if (!(await fileIo.lstat(directory)).isDirectory()) return; }
     catch (_) { return; }
     let stages: string[] = [];
     try { stages = (await fileIo.listFile(directory)).filter((name: string): boolean => /^library-[a-zA-Z0-9-]{1,64}\.stage$/.test(name)); }
-    catch (_) {}
+    catch (_) { /* Unlistable migration directory leaves no stage files to clean; manifest/payload paths still tried. */ }
     const paths = [`${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`, systemMigrationPayload(directory),
       ...stages.map((name: string): string => `${directory}/${name}`)];
     for (const path of paths) {
       if (generation !== this.generation) return;
-      try { if ((await fileIo.lstat(path)).isFile() && generation === this.generation) await fileIo.unlink(path); } catch (_) {}
+      try { if ((await fileIo.lstat(path)).isFile() && generation === this.generation) await fileIo.unlink(path); } catch (_) { /* Released archive file may already be gone; cleanup is best-effort. */ }
     }
   }
 }

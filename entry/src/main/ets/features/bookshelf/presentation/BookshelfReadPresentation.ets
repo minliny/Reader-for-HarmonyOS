@@ -144,7 +144,7 @@ export class BookshelfReadPresentation {
     const owner = this.owner, binding = this.binding, ports = this.ports;
     if (owner === undefined || binding === undefined || !binding.current()) return Promise.resolve(false);
     let startedAt = -1;
-    try { startedAt = ports.beginRead(); } catch (_) {}
+    try { startedAt = ports.beginRead(); } catch (_) { /* Read timing diagnostic is optional; startedAt stays -1 and refresh proceeds. */ }
     return owner.refresh(this.filter(), binding, ports.scene()?.route === 'bookshelf' &&
       !this.snapshot.visualAdmitted && !this.snapshot.coreEmpty, filterOnly)
       .then((result): boolean => {
@@ -152,7 +152,7 @@ export class BookshelfReadPresentation {
         try {
           if (result?.facts.fact === 'current' || result?.facts.fact === 'empty') ports.endRead(startedAt, 'ready');
           else if (result?.facts.fact === 'failed' || result?.facts.fact === 'refreshFailed') ports.endRead(startedAt, 'failed');
-        } catch (_) {}
+        } catch (_) { /* Read timing diagnostic is optional and must not change refresh result. */ }
         return result?.facts.fact === 'current' || result?.facts.fact === 'empty';
       })
       .catch((): boolean => false);

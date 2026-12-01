@@ -127,7 +127,7 @@ export struct DiscoverPage {
     const operation = this.presentation.operation;
     if (this.presentation.loading || this.presentation.books.length === 0 ||
       (operation?.fact !== 'refreshFailed' && operation?.fact !== 'partial')) return;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery().message, duration: READER_FEEDBACK_EXTENDED_MS }, (): boolean => this.mounted); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery().message, duration: READER_FEEDBACK_EXTENDED_MS }, (): boolean => this.mounted); } catch (_) { /* Recovery toast is best-effort; recovery banner still shows the message. */ }
   }
 
   build() {
@@ -188,7 +188,7 @@ export struct DiscoverPage {
       try {
         const next = (this.discoverScroller.currentOffset()?.yOffset ?? 0) > 4;
         if (this.headerScrolled !== next) this.headerScrolled = next;
-      } catch (_detached) {}
+      } catch (_detached) { /* Scroller may be detached mid-scroll; header shadow state is cosmetic. */ }
     });
   }
 

@@ -149,7 +149,7 @@ export struct RssPage {
     try {
       const next = (this.rssScroller.currentOffset()?.yOffset ?? 0) > 4;
       if (this.headerScrolled !== next) this.headerScrolled = next;
-    } catch (_detached) {}
+    } catch (_detached) { /* RSS scroller may be detached; header elevation is cosmetic. */ }
   }
 
   build() {

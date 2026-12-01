@@ -612,7 +612,7 @@ export struct ReadingExperience {
       this.clearReadingRecordTimer();
       void this.flushReadingRecord().catch((error: Error): void => {
         try { hilog.error(0x5244, 'Reader', '%{private}s', `Reading duration: ${this.errorMessage(error)}`); }
-        catch (_) {}
+        catch (_) { /* hilog itself failed; there is no further sink for the duration flush error. */ }
       });
     },
     admitRetainedRecency: (): void => this.mountHost.admitRetainedReadingRecency(),

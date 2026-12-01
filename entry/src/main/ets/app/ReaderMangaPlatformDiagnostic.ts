@@ -188,7 +188,7 @@ export class ReaderMangaPlatformDiagnostic {
       this.exportStackLine(pending, event);
       this.emit(position < stat.size ? 'log-truncated' : 'log-complete', event);
     } catch (_) { this.emit('log-unavailable', event); }
-    finally { if (file !== undefined) { try { await fs.close(file); } catch (_) {} } }
+    finally { if (file !== undefined) { try { await fs.close(file); } catch (_) { /* Closing the faultlog handle is diagnostic teardown; the read outcome is already emitted. */ } } }
   }
 
   private exportStackText(text: string, event: PlatformDiagnosticEvent): void {
@@ -218,7 +218,7 @@ export class ReaderMangaPlatformDiagnostic {
   stop(): void {
     if (!this.active) return;
     this.active = false;
-    for (const watcher of this.watchers) { try { hiAppEvent.removeWatcher(watcher); } catch (_) {} }
+    for (const watcher of this.watchers) { try { hiAppEvent.removeWatcher(watcher); } catch (_) { /* Watcher may already be removed; diagnostic teardown continues for the rest. */ } }
     this.watchers.length = 0;
     // Join the configuration completion before restoring platform defaults;
     // a late stack-only ACK cannot outlive this debug Ability's owner.

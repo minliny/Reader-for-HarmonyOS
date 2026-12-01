@@ -223,7 +223,7 @@ export class ReaderReadingImageResources {
       this.allocator.releaseReadingImage(resource.fileUri, resource.pixelMap);
     } catch (error) {
       this.failedReleaseCount += 1;
-      try { this.onReleaseError(error as Error); } catch (_diagnosticError) {}
+      try { this.onReleaseError(error as Error); } catch (_diagnosticError) { /* Diagnostic emitter failure must not mask the counted release failure. */ }
     }
   }
 

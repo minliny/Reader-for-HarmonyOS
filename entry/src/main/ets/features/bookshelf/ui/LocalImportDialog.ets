@@ -179,7 +179,7 @@ export struct LocalImportDialog {
           if (attempt === 0) this.requestSelectionFocus(1);
         }
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* UIContext may be detached as the dialog closes; selection focus is optional. */ }
   }
 
   private selectFiles(): void {
@@ -705,7 +705,7 @@ export struct LocalImportDialog {
     if (!this.recovery.visible || !this.recovery.canRetry || this.pendingImport()) { this.lastRecoveryFeedback = ''; return; }
     if (!this.mounted || this.recovery.message === this.lastRecoveryFeedback) return;
     this.lastRecoveryFeedback = this.recovery.message;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted); } catch (_) { /* Transient recovery toast is best-effort; the recovery panel still shows the message. */ }
   }
 
   private resultCountText(): string {

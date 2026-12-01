@@ -370,7 +370,7 @@ export struct RulesManagementPage {
         { message, duration: extended ? READER_FEEDBACK_EXTENDED_MS : READER_FEEDBACK_BRIEF_MS },
         (): boolean => this.inputAllowed(),
       );
-    } catch (_unavailable) {}
+    } catch (_unavailable) { /* Rules feedback toast is best-effort; UI context may be gone. */ }
   }
 
   private draftKey(kind: RulesTabKind): string {
@@ -584,7 +584,7 @@ export struct RulesManagementPage {
           if (!this.inputAllowed()) return;
           if (id === 'replace' || id === 'txt' || id === 'dict' || id === 'subscription') {
             this.activeTab = id;
-            try { this.pageScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+            try { this.pageScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Page scroller may not be bound yet; scroll-to-top on tab switch is cosmetic. */ }
           }
         },
       });

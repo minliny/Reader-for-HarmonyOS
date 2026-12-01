@@ -48,7 +48,11 @@ export class SettingsOrchestrator {
     this.presentationIdentity = identity; this.emit = emit; this.isCurrent = current; this.emitOperation = operation;
     this.canonical = this.gateway.current() ?? this.canonical;
     this.present(this.session, this.writeGeneration);
-    if (this.isPresentationCurrent(identity)) { try { operation(this.latestOperation); } catch (_) {} }
+    if (this.isPresentationCurrent(identity)) {
+      try { operation(this.latestOperation); } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'Settings operation projection publish failed: %{private}s', (error as Error).message);
+      }
+    }
     return this.isPresentationCurrent(identity);
   }
   detachPresentation(identity: string): void {
@@ -249,7 +253,9 @@ export class SettingsOrchestrator {
       canRetryAccepted: !this.retrying && this.queuedWrites === 0 && this.gateway.writeFacts().pendingReconciliation && !this.gateway.writeFacts().busy,
       readFacts: projectOperationFacts({ phase, value: this.canonical, canRetry: phase === 'failed',
         generation: ++settingsProjectionGeneration, message }) };
-    try { this.emitOperation(this.latestOperation); } catch (_) {}
+    try { this.emitOperation(this.latestOperation); } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Settings read projection publish failed: %{private}s', (error as Error).message);
+    }
   }
 
   private publishReceipt(session: number, write: number, confirmation: 'confirmed' | 'unknown' | 'undispatched',
@@ -260,11 +266,19 @@ export class SettingsOrchestrator {
       receipt: projectPersistedReceipt({ confirmation, readback, value: this.canonical, refreshError,
         canRetry: confirmation !== 'undispatched' && readback !== 'reading' && (readback === 'failed' || confirmation === 'unknown'),
         generation: ++settingsProjectionGeneration }) };
-    if (this.isCurrentSession(session, write)) { try { this.emitOperation(this.latestOperation); } catch (_) {} }
+    if (this.isCurrentSession(session, write)) {
+      try { this.emitOperation(this.latestOperation); } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'Settings receipt projection publish failed: %{private}s', (error as Error).message);
+      }
+    }
   }
 
   private present(session: number, write: number): void {
-    if (this.isCurrentSession(session, write)) { try { this.emit(this.canonical); } catch (_) {} }
+    if (this.isCurrentSession(session, write)) {
+      try { this.emit(this.canonical); } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'Settings snapshot publish failed: %{private}s', (error as Error).message);
+      }
+    }
   }
 
   private isCurrentSession(session: number, expectedWrite: number): boolean {

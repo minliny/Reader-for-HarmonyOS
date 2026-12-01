@@ -185,7 +185,7 @@ export class ReaderReadingProgressHost {
         const label = phase === 'speech' ? 'Reading TTS stop' : `Reading ${phase} handoff`;
         hilog.error(0x5244, 'Reader', '%{private}s', `${label}: ${error.message}`);
       }
-    } catch (_) {}
+    } catch (_) { /* Exit diagnostics must never interrupt the exit handoff. */ }
   }
 
   private handoffExitProgress(lifecycle: number, spoken: ReaderTtsProgressCommit | undefined): void {

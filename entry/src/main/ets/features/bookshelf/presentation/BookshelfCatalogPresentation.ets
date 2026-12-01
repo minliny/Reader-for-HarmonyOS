@@ -91,6 +91,6 @@ export class BookshelfCatalogPresentation {
     const key = `${facts.generation}:${message}`;
     if (key === this.feedbackKey) return;
     this.feedbackKey = key;
-    try { this.ports.feedback(message, current); } catch (_) {}
+    try { this.ports.feedback(message, current); } catch (_) { /* Refresh-failure toast is best-effort; the shelf keeps its existing rows. */ }
   }
 }

@@ -140,7 +140,7 @@ export class ReadingRecordGateway {
   private noteFailure(error: Error): void {
     const diagnostic = this.diagnosticError('recovery', error).diagnostic;
     if (diagnostic !== this.lastError) {
-      try { hilog.warn(0x5244, 'Reader', 'Reading duration recovery: %{public}s', diagnostic); } catch (_logError) {}
+      try { hilog.warn(0x5244, 'Reader', 'Reading duration recovery: %{public}s', diagnostic); } catch (_logError) { /* hilog itself failing must not break recovery bookkeeping. */ }
     }
     this.lastError = diagnostic;
     this.dirty = true;

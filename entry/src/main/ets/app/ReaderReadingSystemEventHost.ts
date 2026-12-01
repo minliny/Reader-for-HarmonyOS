@@ -121,12 +121,10 @@ export class ReaderReadingSystemEventHost {
     }
     try {
       inputConsumer.off('keyPressed', this.volumeUpListener);
-    } catch (_error) {
-    }
+    } catch (_error) { /* Volume-up subscriber may already be released by the input service. */ }
     try {
       inputConsumer.off('keyPressed', this.volumeDownListener);
-    } catch (_error) {
-    }
+    } catch (_error) { /* Volume-down subscriber may already be released by the input service. */ }
     this.volumeRegistered = false;
   }
 

@@ -251,7 +251,7 @@ export class SharedDownloadHost {
 
   private async readStoragePolicy(current: () => boolean): Promise<boolean> {
     let measured: DownloadStoragePolicyView | undefined;
-    try { measured = await this.owner.getDownloadStorageGateway?.().readPolicy(); } catch (_) {}
+    try { measured = await this.owner.getDownloadStorageGateway?.().readPolicy(); } catch (_) { /* An unreadable policy leaves measured undefined, which is projected and returned as false below. */ }
     if (!current()) return false;
     const policy = measured !== undefined && Number.isSafeInteger(measured.capacityBytes) && measured.capacityBytes >= 0 &&
       Number.isSafeInteger(measured.expiryDays) && measured.expiryDays > 0 ? measured : undefined;

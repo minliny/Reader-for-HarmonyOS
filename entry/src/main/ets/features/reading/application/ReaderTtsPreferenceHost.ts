@@ -216,6 +216,6 @@ export class ReaderTtsPreferenceHost {
     if (!current() || error.message === 'TTS_PREFERENCE_OWNER_SUPERSEDED') return;
     this.view.notice(this.store.writeFacts().pendingReconciliation ?
       '朗读设置保存尚未确认，当前选择已保留。' : '朗读设置未能保存，当前选择已保留，请重试保存。', true);
-    try { this.view.log('preference-save-pending', error); } catch (_diagnosticError) {}
+    try { this.view.log('preference-save-pending', error); } catch (_diagnosticError) { /* Diagnostic sink failure must not mask the user-visible pending notice. */ }
   }
 }

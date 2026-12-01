@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import connection from '@ohos.net.connection';
 import { httpUrlHostname, isPrivateNetworkTarget, isWebDavLanAddress } from './HttpTransportPolicy';
 
@@ -202,7 +203,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
   }
   if (synthetic.length > 0) {
     let ownsRoute = false;
-    try { ownsRoute = await hasSyntheticSystemRoute(network.handle, synthetic); } catch (_) {}
+    try { ownsRoute = await hasSyntheticSystemRoute(network.handle, synthetic); } catch (error) { hilog.warn(0x5244, 'Reader', 'Synthetic system route probe failed: %{private}s', error instanceof Error ? error.message : String(error)); }
     if (!ownsRoute) throw new NetworkEnvironmentError('route', '代理合成地址缺少可用的系统网络路由，请检查代理连接后重试');
   }
   // Do not admit DNS from a network that was replaced while it was resolving.

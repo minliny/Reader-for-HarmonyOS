@@ -555,7 +555,7 @@ export default class EntryAbility extends UIAbility {
     // Configuration can change while Display density and window size stay fixed.
     const stage = this.activeWindowStage;
     if (stage !== undefined) {
-      try { ReaderWindowCoordinator.refreshConfiguration(newConfig, stage.getMainWindowSync()); } catch (_error) {}
+      try { ReaderWindowCoordinator.refreshConfiguration(newConfig, stage.getMainWindowSync()); } catch (error) { hilog.warn(0x5244, 'Reader', 'Window configuration refresh failed: %{private}s', errorMessageOf(error)); }
     }
   }
 

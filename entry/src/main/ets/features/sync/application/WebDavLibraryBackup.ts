@@ -693,10 +693,10 @@ export class WebDavLibraryBackup {
   }
 
   private async unlinkQuietly(path: string): Promise<void> {
-    try { await fileIo.unlink(path); } catch (_) {}
+    try { await fileIo.unlink(path); } catch (_) { /* Temp file may already be absent; quiet cleanup by contract. */ }
   }
 
   private async rmdirQuietly(path: string): Promise<void> {
-    try { await fileIo.rmdir(path); } catch (_) {}
+    try { await fileIo.rmdir(path); } catch (_) { /* Temp directory may be absent or non-empty; quiet cleanup by contract. */ }
   }
 }

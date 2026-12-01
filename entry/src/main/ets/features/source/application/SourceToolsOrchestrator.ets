@@ -837,7 +837,7 @@ export class SourceToolsOrchestrator {
     try {
       recovered = await this.gateway.recoverOriginalSource((): boolean => this.isCurrentSession(session),
         retry, expectedOperationId);
-    } catch (_) {}
+    } catch (error) { hilog.warn(0x5244, 'Reader', 'Original source recovery failed: %{private}s', (error as Error).message); }
     // Project the original receipt while the same operation still owns its
     // editor or list readback. The caller publishes the terminal busy state.
     if (this.isCurrentSession(session)) this.publish({});

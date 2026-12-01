@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
@@ -405,10 +406,10 @@ export class ReadingPrefetchHost {
       const prior = directory[position], updated: LocalReadingTocEntry = { ...prior, downloadState: entry.downloadState };
       next[position] = updated;
     }
-    if (next !== undefined && current()) { try { lease.projected(next); } catch (_) {} }
+    if (next !== undefined && current()) { try { lease.projected(next); } catch (error) { hilog.warn(0x5244, 'Reader', 'Prefetch directory download-state projection failed: %{private}s', errorMessageOf(error)); } }
   }
   private diagnostic(lease: ReadingPrefetchLease, stage: 'window' | 'catalog', message: string): void {
-    try { lease.diagnostic(stage, message); } catch (_) {}
+    try { lease.diagnostic(stage, message); } catch (_) { /* Diagnostic sink failure must not disturb prefetch progress. */ }
   }
   /** These are existing eligibility deadlines, not a cache age/LRU budget.
    * A backwards clock or a still-settling native refresh is never expiry proof. */

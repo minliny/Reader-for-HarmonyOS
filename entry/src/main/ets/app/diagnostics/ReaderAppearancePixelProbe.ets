@@ -189,7 +189,7 @@ export class ReaderAppearancePixelProbe {
     } catch (_) {
       phase.failures += 1;
     } finally {
-      try { await snapshot?.release(); } catch (_) {}
+      try { await snapshot?.release(); } catch (_) { /* Snapshot release is probe-frame teardown; the sample outcome is already recorded. */ }
       ReaderAppearancePixelProbe.reading = false;
     }
   }
@@ -245,10 +245,10 @@ export class ReaderAppearancePixelProbe {
         sourcePixelFormat: sample.sourcePixelFormat, roiPixelFormat: 'BGRA_8888',
       }));
     } finally {
-      try { if (file !== undefined) await fileIo.close(file); } catch (_) {}
-      try { if (created && !published) await fileIo.unlink(path); } catch (_) {}
-      try { await packer?.release(); } catch (_) {}
-      try { await map.release(); } catch (_) {}
+      try { if (file !== undefined) await fileIo.close(file); } catch (_) { /* Closing the strip file only runs on a failed write path; the probe already retires. */ }
+      try { if (created && !published) await fileIo.unlink(path); } catch (_) { /* Removing an unpublished partial strip is best-effort cache cleanup. */ }
+      try { await packer?.release(); } catch (_) { /* Image packer release is teardown of a probe-only native object. */ }
+      try { await map.release(); } catch (_) { /* PixelMap release is teardown of a probe-only buffer. */ }
     }
   }
 }

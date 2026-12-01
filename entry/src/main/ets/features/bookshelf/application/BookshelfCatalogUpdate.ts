@@ -112,7 +112,7 @@ export class BookshelfCatalogUpdate {
       // Acquired fresh catalog and optional body preparation are two facts.
       result.succeeded = 1;
       if (current()) {
-        try { onBookOutcome?.(book, 'succeeded'); } catch (_error) {}
+        try { onBookOutcome?.(book, 'succeeded'); } catch (_error) { /* Outcome observer is UI-side; its failure must not change the recorded success. */ }
       }
       if (!current()) { result.cancelled = true; return result; }
       if (!automatic) {
@@ -123,7 +123,7 @@ export class BookshelfCatalogUpdate {
     } catch (_error) {
       if (current()) {
         result.failed = 1;
-        try { onBookOutcome?.(book, 'failed'); } catch (_callbackError) {}
+        try { onBookOutcome?.(book, 'failed'); } catch (_callbackError) { /* Outcome observer is UI-side; its failure must not change the recorded failure. */ }
       } else {
         result.cancelled = true;
       }

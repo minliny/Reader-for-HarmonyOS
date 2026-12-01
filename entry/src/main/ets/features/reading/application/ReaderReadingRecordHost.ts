@@ -68,5 +68,5 @@ export class ReaderReadingRecordHost {
   flush(): Promise<void> { this.handoff(); return Promise.resolve(); }
   flushForExit(): Promise<void> { return this.flush(); }
 
-  private diagnose(error: Error): void { try { this.log(error); } catch (_diagnosticError) {} }
+  private diagnose(error: Error): void { try { this.log(error); } catch (_diagnosticError) { /* Diagnostic logger failure must not affect reading-record handoff. */ } }
 }

@@ -125,7 +125,7 @@ export class BookshelfMutationPresentation {
     try {
       this.scope.feedback(message, (): boolean => !this.scope.retired() &&
         !this.scope.readingActive() && this.scope.isCurrentOwner(owner) && this.scope.owner() === owner);
-    } catch (_) {}
+    } catch (_) { /* Mutation toast is advisory; the mutation snapshot already carries the outcome. */ }
   }
 
   restore(): void {

@@ -167,7 +167,7 @@ export struct ReaderToggle {
         if (keyboardFocused) this.restoreKeyboardFocus(identity, revision);
         else this.restoreAccessibilityFocus(identity, revision);
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* UIContext may be detached before the focus-restore frame is posted. */ }
   }
 
   private restoreAccessibilityFocus(identity: string, revision: number): void {
@@ -185,7 +185,7 @@ export struct ReaderToggle {
         if (this.accessibilityFocusedRevision !== revision - 1 && this.accessibilityFocusedRevision !== revision) return;
         this.sendAccessibilityFocus(identity, revision);
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* UIContext may be detached before the accessibility-focus frame is posted. */ }
   }
 
   private clearAccessibilityFocusRetry(): void {
@@ -226,7 +226,7 @@ export struct ReaderToggle {
             if (this.accessibilityFocusedRevision === revision - 1) this.sendAccessibilityFocus(identity, revision, false);
           }, 100);
         });
-    } catch (_unavailable) {}
+    } catch (_unavailable) { /* Accessibility service may be unavailable; the focus announcement is optional. */ }
   }
 
   private continueKeyboardAfterAccessibility(identity: string, revision: number): void {
@@ -238,7 +238,7 @@ export struct ReaderToggle {
       this.getUIContext().postFrameCallback(new ReaderToggleFocusFrame((): void => {
         if (this.accessibilityFocusedRevision === revision) this.restoreKeyboardFocus(identity, revision);
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* UIContext may be detached before the keyboard-after-accessibility frame is posted. */ }
   }
 
   private restoreKeyboardFocus(identity: string, revision: number, attempt: number = 0): void {
@@ -255,7 +255,7 @@ export struct ReaderToggle {
       if (attempt === 0) {
         try {
           this.getUIContext().postFrameCallback(new ReaderToggleFocusFrame((): void => this.restoreKeyboardFocus(identity, revision, 1)));
-        } catch (_detached) {}
+        } catch (_detached) { /* UIContext may be detached; the keyboard-focus retry frame is optional. */ }
       }
     }
   }

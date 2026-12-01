@@ -64,7 +64,7 @@ export class ReaderEditableTarget implements ReaderEditingTarget {
       const caret = this.controller?.getCaretOffset();
       if (caret !== undefined && caret !== null && Number.isInteger(caret.index) && caret.index >= 0)
         this.controller?.scrollToVisible({ start: caret.index, end: caret.index });
-    } catch (_detached) {}
+    } catch (_detached) { /* Text controller may be detached; caret reveal is best-effort. */ }
   }
   afterLayout(action: () => void): boolean {
     const context = this.context, revision = this.revision;

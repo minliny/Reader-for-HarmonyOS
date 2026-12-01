@@ -171,9 +171,9 @@ export class SourceSwitchPresentation {
       focus.postFrame((): void => {
         if (generation !== this.surfaceFocusGeneration || focus !== this.surfaceFocus || !this.visible ||
           !this.surfaceIsCurrent(attachment, scope) || !actorCurrent() || !focus.current()) return;
-        try { focus.request(target); } catch (_) {}
+        try { focus.request(target); } catch (_) { /* Surface action may be unmounted by this frame; focus is best-effort. */ }
       });
-    } catch (_) {}
+    } catch (_) { /* Frame callback unavailable once the surface host is detached. */ }
 
   }
 
@@ -185,7 +185,7 @@ export class SourceSwitchPresentation {
         if (generation !== this.surfaceFocusGeneration || focus !== this.surfaceFocus || scope !== this.scopeId ||
           this.isSurfacePresented() || !focus.current()) return;
         this.surfaceFocus = undefined;
-        try { focus.restore(); } catch (_) {}
+        try { focus.restore(); } catch (_) { /* Prior focus owner may be gone after the surface closed; restore is best-effort. */ }
       });
     } catch (_) { this.surfaceFocus = undefined; }
 

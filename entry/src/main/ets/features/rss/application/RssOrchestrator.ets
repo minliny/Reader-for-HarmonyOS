@@ -30,11 +30,11 @@ const DOMAIN = 0x5244;
 let rssProjectionGeneration: number = 0;
 
 function logRssError(format: string, ...values: string[]): void {
-  try { hilog.error(DOMAIN, 'Reader', format, ...values); } catch (_) {}
+  try { hilog.error(DOMAIN, 'Reader', format, ...values); } catch (_) { /* hilog itself failed; there is no further sink for this RSS error. */ }
 }
 
 function logRssWarning(format: string, ...values: string[]): void {
-  try { hilog.warn(DOMAIN, 'Reader', format, ...values); } catch (_) {}
+  try { hilog.warn(DOMAIN, 'Reader', format, ...values); } catch (_) { /* hilog itself failed; there is no further sink for this RSS warning. */ }
 }
 
 function delay(millis: number): Promise<void> {

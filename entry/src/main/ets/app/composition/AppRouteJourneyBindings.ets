@@ -531,7 +531,7 @@ export class AppRouteJourneyBindings {
       bookshelfGroup: (): boolean => this.shelfGroupPresentation.back(),
       temporaryOwner: (): ReaderRuntimeOwner | undefined => this.currentReadingRuntime(),
       onTemporaryFailure: (error: Error): void => {
-        try { hilog.error(DOMAIN, 'Reader', 'Temporary surface Back failed: %{private}s', errorMessageOf(error)); } catch (_) {}
+        try { hilog.error(DOMAIN, 'Reader', 'Temporary surface Back failed: %{private}s', errorMessageOf(error)); } catch (_) { /* hilog itself failing must not break the temporary-surface Back path. */ }
       },
       shelfPreparation: this.readingEntryActions.shelfPreparing ? (): void => this.cancelShelfReadingPreparation() : undefined,
       destination: (target: ReaderBackTarget): void => this.dispatchBackDestination(target),
@@ -654,14 +654,14 @@ export class AppRouteJourneyBindings {
         this.performSourceSwitchSeam(book, session, chapterIndex),
       chapterStartFeedback: (current: () => boolean): void => {
         try { this.transientFeedback.show(() => this.getUIContext(), { message: '已从本章开头继续' },
-          (): boolean => this.searchAppForeground && current()); } catch (_) {}
+          (): boolean => this.searchAppForeground && current()); } catch (_) { /* Chapter-start toast is advisory; the source switch already committed. */ }
       },
       refreshShelf: (): void => this.refreshBookshelf(),
       showReaderFailure: (): void => this.sourceSwitchJourney.presentReaderFailure(),
       savedRecovery: (message: string, current: () => boolean): void => {
         try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
           (): boolean => this.journeyRecoveryInputAllowed() && current()); }
-        catch (_) {}
+        catch (_) { /* Saved-recovery toast is advisory; UI context may be gone after route change. */ }
       },
       recovery: (message: string, label: string, retry: (() => void) | undefined, current: () => boolean): void =>
         this.showIndexRecoveryNotice(message, label, retry, current),
@@ -698,7 +698,7 @@ export class AppRouteJourneyBindings {
           this.transientFeedback.show(() => this.getUIContext(), { message },
             (): boolean => this.searchAppForeground && !this.shelfReceiptRetired &&
             this.isCurrentRuntime(this.mountedRuntimeOwner) && this.readingEntry.book === book);
-        } catch (_) {}
+        } catch (_) { /* Bookmark toast is advisory; the bookmark mutation already settled. */ }
       },
     };
   }
@@ -1081,7 +1081,7 @@ export class AppRouteJourneyBindings {
       // The native notice is a separate platform outcome. A durable import,
       // deletion or read ACK must survive a synchronous presentation failure.
       try { hilog.warn(DOMAIN, 'Reader', 'Native Alert presentation failed: %{private}s', errorMessageOf(error)); }
-      catch (_) {}
+      catch (_) { /* Logging the alert failure is best-effort; the durable outcome is already kept. */ }
       return undefined;
     }
   }
@@ -1362,9 +1362,9 @@ export class AppRouteJourneyBindings {
           try {
             const rect = this.getUIContext().getComponentUtils().getRectangleById(focusId);
             if (rect.size.width > 0 && rect.size.height > 0) { focus.requestFocus(focusId); return; }
-          } catch (_) {}
+          } catch (_) { /* Original focus target may be unmounted; fall through to the fallback target. */ }
         }
-        try { focus.requestFocus(fallback); } catch (_) {}
+        try { focus.requestFocus(fallback); } catch (_) { /* Fallback focus target may be absent after teardown; focus restore is best-effort. */ }
       },
     });
   }
@@ -1397,7 +1397,7 @@ export class AppRouteJourneyBindings {
         this.showIndexRecoveryNotice(message, label, action, admitted),
       feedback: (message: string, admitted: () => boolean): void => {
         try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
-          (): boolean => this.journeyRecoveryInputAllowed() && admitted()); } catch (_) {}
+          (): boolean => this.journeyRecoveryInputAllowed() && admitted()); } catch (_) { /* Cached-chapter recovery toast is advisory; refresh choice proceeds regardless. */ }
       },
     };
     return this.readingEntry.chooseCachedChapterRefresh(error, current, ports);
@@ -1406,7 +1406,7 @@ export class AppRouteJourneyBindings {
   private showReadingFailure(title: string, message: string): void {
     const detail = this.readingEntry.projectAdmissionFailure(message, this.route === 'detail' && !this.readingEntry.sessionActive);
     try { this.transientFeedback.show(() => this.getUIContext(), { message: `${title}：${detail}`, duration: READER_FEEDBACK_EXTENDED_MS },
-      (): boolean => this.searchAppForeground && this.currentReadingRuntime() !== undefined); } catch (_) {}
+      (): boolean => this.searchAppForeground && this.currentReadingRuntime() !== undefined); } catch (_) { /* Reading-failure toast is advisory; UI context may already be detached. */ }
   }
 
   private showIndexRecoveryNotice(message: string, actionLabel: string = '', action?: () => void,

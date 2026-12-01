@@ -215,6 +215,6 @@ export class ReaderSystemFileOpenNavigationHost {
   private notice(message: string): void {
     // An unavailable notification surface cannot turn a saved book into an
     // import failure or block safe queue/exit settlement.
-    try { this.adapter.notice(message); } catch (_) {}
+    try { this.adapter.notice(message); } catch (_) { /* Notice surface may be unavailable; the saved import result stands. */ }
   }
 }

@@ -144,7 +144,7 @@ export struct BookshelfSettingsPage {
     try {
       this.transientFeedback.show(() => this.getUIContext(), { message: view.message, duration: READER_FEEDBACK_BRIEF_MS },
         this.currentFeedbackGuard());
-    } catch (_) {}
+    } catch (_) { /* Settings recovery toast is best-effort; the page may have lost its UI context. */ }
   }
   private lastModeFeedback: string = '';
   @State private modeLoadBusy: boolean = false;
@@ -158,7 +158,7 @@ export struct BookshelfSettingsPage {
     try {
       this.transientFeedback.show(() => this.getUIContext(), { message: view.message, duration: READER_FEEDBACK_BRIEF_MS },
         this.currentFeedbackGuard());
-    } catch (_) {}
+    } catch (_) { /* View-mode recovery toast is best-effort; the page may have lost its UI context. */ }
   }
 
   private currentFeedbackGuard(): () => boolean {
