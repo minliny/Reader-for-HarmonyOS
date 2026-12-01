@@ -85,6 +85,7 @@ export class SourceHost {
     const host = this.admitted(identity);
     return host === undefined ? Promise.reject(new Error('书源页面已关闭')) : host.submitLoginForm(id, generation, action);
   }
+  cancelLoginForm(identity: string): void { this.admitted(identity)?.cancelLoginForm(); }
   importBookSources(onlineUrl: string | undefined,
     onComplete: (completion: SourceImportCompletion) => void, onFailure: (error: Error) => void, identity: string): void {
     this.admitted(identity)?.importBookSources(onlineUrl, onComplete, onFailure);

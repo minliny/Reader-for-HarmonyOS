@@ -92,7 +92,8 @@ export struct SourceJourneySurface {
   @State @Watch('publishBackPreviewOwnership') private checkSourceIds: string[] = [];
   @State private checkTitle: string = '';
   @State private checkBatch: boolean = false;
-  @State private loginForm: SourceLoginFormState | undefined = undefined;
+  @State @Watch('publishBackPreviewOwnership') private loginForm: SourceLoginFormState | undefined = undefined;
+  @State private loginError: string = '';
   @State private batchApplied: number = 0;
   @State private ungroupedBatchIds: string[] = [];
   private catalogGeneration: number = 0;
@@ -227,6 +228,8 @@ export struct SourceJourneySurface {
     }
     if (this.loginForm !== undefined) {
       this.loginForm = undefined;
+      this.loginError = '';
+      this.presentation.management(this.identity)?.cancelLoginForm(this.identity);
       this.publishBackPreviewOwnership();
       return true;
     }
@@ -355,13 +358,19 @@ export struct SourceJourneySurface {
     if (!this.managementInputIsCurrent()) return;
     const host = this.presentation.management(this.identity);
     if (host === undefined) return;
+    this.loginError = '';
     try {
       const form = await host.inspectLogin(id, this.identity);
       if (!this.managementInputIsCurrent()) return;
       if (form.mode === 'webview') host.loginSource(id, form.loginUrl ?? loginUrl, this.identity);
       else if (form.mode === 'form') this.loginForm = form;
+      else if ((form.loginUrl ?? loginUrl).trim().length > 0) host.loginSource(id, form.loginUrl ?? loginUrl, this.identity);
+      else this.loginError = '此书源没有可用的登录入口';
     } catch (_) {
-      if (this.managementInputIsCurrent()) host.loginSource(id, loginUrl, this.identity);
+      if (this.managementInputIsCurrent()) {
+        if (loginUrl.trim().length > 0) host.loginSource(id, loginUrl, this.identity);
+        else this.loginError = '此书源没有可用的登录入口';
+      }
     }
   }
 
@@ -371,18 +380,33 @@ export struct SourceJourneySurface {
     if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
     try {
       this.loginForm = host.updateLoginFormValue(form.sourceId, form.generation, name, value, this.identity);
-    } catch (_) { this.loginForm = undefined; }
+    } catch (error) {
+      this.loginForm = undefined;
+      this.loginError = errorMessageOf(error);
+    }
   }
 
   private submitLogin(action?: string): void {
     const form = this.loginForm;
     const host = this.presentation.management(this.identity);
     if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
+    this.loginError = '';
+    this.loginForm = {
+      sourceId: form.sourceId,
+      mode: form.mode,
+      loginUrl: form.loginUrl,
+      fields: form.fields.slice(),
+      values: form.values,
+      generation: form.generation,
+      submitting: true,
+    };
     void host.submitLoginForm(form.sourceId, form.generation, action, this.identity).then((): void => {
       if (!this.managementInputIsCurrent()) return;
       this.loginForm = undefined;
+      this.loginError = '';
+      host.cancelLoginForm(this.identity);
       host.checkSource(form.sourceId, this.identity);
-    }).catch((): void => {
+    }).catch((error: Error): void => {
       if (this.managementInputIsCurrent()) this.loginForm = {
         sourceId: form.sourceId,
         mode: form.mode,
@@ -392,6 +416,7 @@ export struct SourceJourneySurface {
         generation: form.generation,
         submitting: false,
       };
+      if (this.managementInputIsCurrent()) this.loginError = errorMessageOf(error);
     });
   }
 
@@ -556,6 +581,17 @@ export struct SourceJourneySurface {
           onClose: (): void => { this.checkSourceIds = []; },
           onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => { this.checkBack = handler; },
         });
+      }
+      if (this.loginForm !== undefined) {
+        SourceLoginOverlay({ state: this.loginForm, errorMessage: this.loginError, reduceMotion: this.reduceMotion,
+          inputEnabled: this.managementInputIsCurrent(),
+          onValueChange: (name: string, value: string): void => this.updateLoginValue(name, value),
+          onSubmit: (action?: string): void => this.submitLogin(action),
+          onCancel: (): void => {
+            this.loginForm = undefined;
+            this.loginError = '';
+            this.presentation.management(this.identity)?.cancelLoginForm(this.identity);
+          } });
       }
     }.width('100%').height('100%').clip(true)
       .onAreaChange((_previous: Area, next: Area): void => {
@@ -741,12 +777,6 @@ export struct SourceJourneySurface {
     }).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
       .customProperty('readerLayoutDebugExcluded', this.pane !== 'list')
       .accessibilityLevel(this.listIsInteractive() ? 'auto' : 'no-hide-descendants');
-    if (this.loginForm !== undefined) {
-      SourceLoginOverlay({ state: this.loginForm, reduceMotion: this.reduceMotion, inputEnabled: this.managementInputIsCurrent(),
-        onValueChange: (name: string, value: string): void => this.updateLoginValue(name, value),
-        onSubmit: (action?: string): void => this.submitLogin(action),
-        onCancel: (): void => { this.loginForm = undefined; } });
-    }
   }
 
   @Builder

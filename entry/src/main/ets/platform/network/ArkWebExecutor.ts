@@ -194,7 +194,8 @@ export class ArkWebExecutor {
     const job = this.active;
     if (current && job?.interactive === true) this.observeInteractiveHost(job, url);
     this.emitDiagnostic(current ? 'pageBegin' : 'pageBeginDiscarded', surface, url);
-    if (current && job?.interactive === true && job.pinnedHost !== undefined && httpUrlHostname(url) === job.pinnedHost) {
+    if (current && job?.interactive === true && httpUrlHostname(url) !== undefined &&
+      job.observedHosts.has(httpUrlHostname(url)!)) {
       job.pageReadyAt = 0;
       job.interactiveLoadingUrl = url;
     }
@@ -286,13 +287,11 @@ export class ArkWebExecutor {
     const host = httpUrlHostname(value);
     if (job?.interactive === true && host !== undefined && !isPrivateNetworkTarget(host)) {
       // A user-triggered login/browser surface may follow a public SSO
-      // redirect. Main-frame hops extend the observed set. Subresources stay
-      // exact-host to avoid granting cookies to an unvisited CDN.
-      if (mainFrame) {
-        job.observedHosts.add(host);
-        return false;
-      }
-      if (job.observedHosts.has(host)) return false;
+      // redirect. Main-frame hops extend the observed set. Public child
+      // resources are allowed for CDN styles, scripts, images and challenges,
+      // but are never added to the cookie-domain observation set.
+      if (mainFrame) job.observedHosts.add(host);
+      return false;
     }
     const disposition = arkWebUrlDisposition(value, this.active?.pinnedHost, mainFrame);
     if (disposition === 'denyPage' && this.active !== undefined) {
@@ -412,8 +411,9 @@ export class ArkWebExecutor {
       return undefined;
     }
     const job = this.active;
-    if (!mainFrame || job === undefined || !job.loadStarted || job.nativeFailure !== undefined ||
-      httpUrlHostname(url) !== job.pinnedHost) return undefined;
+    if (!mainFrame || job === undefined || !job.loadStarted || job.nativeFailure !== undefined) return undefined;
+    const host = httpUrlHostname(url);
+    if (host === undefined || (job.interactive ? !job.observedHosts.has(host) : host !== job.pinnedHost)) return undefined;
     return job;
   }
 
@@ -824,6 +824,9 @@ export class ArkWebExecutor {
       job.pageReadyAt = 0;
       const resourceCapture = job.resourceUrlMatcherJavaScript === undefined ? undefined : this.prepareResourceCapture(job);
       job.loadStarted = true;
+      if (job.interactive && resourceCapture === undefined) {
+        this.publishPresentation(job, true, job.presentationTitle);
+      }
       if (job.document.kind === 'url') {
         controller.loadUrl(job.document.url!, job.headers);
       } else {
@@ -844,7 +847,6 @@ export class ArkWebExecutor {
         await this.waitForStablePage(job);
         if (job.interactive) {
           this.assertCurrent(job);
-          this.publishPresentation(job, true, job.presentationTitle);
           while (!job.userFinished && job.clearRequested !== true) {
             this.assertCurrent(job);
             await delay(100);

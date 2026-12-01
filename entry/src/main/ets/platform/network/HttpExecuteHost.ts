@@ -1620,7 +1620,8 @@ export class HttpExecuteHost {
    * servers send unusable charset values, and legacy pages omit the header
    * entirely — so the attempt list walks declared charsets first, then
    * UTF-8, then GBK for undeclared GB-family pages. All candidates failing
-   * still throws, keeping the Host fail-closed.
+   * falls back to a replacement decode using the first candidate so a valid
+   * HTML response with an isolated malformed byte remains usable.
    */
   private decodeTextStrictly(
     bytes: Uint8Array,
@@ -1646,9 +1647,18 @@ export class HttpExecuteHost {
         failures.push(`${candidate}: ${message}`);
       }
     }
-    throw new Error(
-      `http.execute: cannot decode response (tried ${candidates.join(', ')}): ${failures.join('; ')}`,
-    );
+    const fallback = candidates[0] ?? 'utf-8';
+    try {
+      return util.TextDecoder.create(fallback, { fatal: false }).decodeToString(bytes);
+    } catch (_) {
+      try {
+        return util.TextDecoder.create('utf-8', { fatal: false }).decodeToString(bytes);
+      } catch (_) {
+        throw new Error(
+          `http.execute: cannot decode response (tried ${candidates.join(', ')}): ${failures.join('; ')}`,
+        );
+      }
+    }
   }
 
   private parseCharset(value: unknown): string | undefined {

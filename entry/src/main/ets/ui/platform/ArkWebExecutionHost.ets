@@ -543,6 +543,7 @@ export struct ArkWebExecutionHost {
           ReaderTransientToast({ priority: 10, bounded: true })
             .width(this.safeWidth()).height(this.safeHeight())
             .position({ x: this.safeLeft(), y: this.safeTop() })
+            .hitTestBehavior(HitTestMode.None)
             .onAppear((): void => {
               this.feedbackHostSurface = surface;
               this.showClearFeedback(surface);

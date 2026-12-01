@@ -262,6 +262,11 @@ export class SourceOrchestrator {
     }
   }
 
+  cancelLoginForm(): void {
+    this.loginFormState = undefined;
+    this.loginFormGeneration += 1;
+  }
+
   private beginLoginForm(inspection: SourceLoginInspection): SourceLoginFormState {
     const values: Record<string, string> = {};
     for (const field of inspection.fields) if (field.default !== undefined) values[field.name] = field.default;
@@ -929,7 +934,8 @@ export class SourceOrchestrator {
   /** Open the source-owned login/challenge URL on the shared Host session. */
   loginSource(id: string, loginUrl: string): void {
     const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === id);
-    if (source === undefined || source.loginUrl !== loginUrl || loginUrl.trim().length === 0 ||
+    if (source === undefined || loginUrl.trim().length === 0 ||
+      (source.loginUrl !== undefined && source.loginUrl.trim() !== loginUrl.trim()) ||
       this.gateway.originalMutationSnapshot()?.blocked === true ||
       this.latestProjection.receipt?.receipt.confirmation === 'unknown') return;
     const capture = this.captureSourceCheck(id);

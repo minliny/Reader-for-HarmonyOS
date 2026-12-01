@@ -7,6 +7,8 @@ import {
   isInteractiveCookieDomainScope,
 } from '../../entry/src/main/ets/platform/network/CookieSecurityPolicy.ts';
 
+const arkWebSource = readFileSync(new URL('../../entry/src/main/ets/platform/network/ArkWebExecutor.ts', import.meta.url), 'utf8');
+
 test('interactive SSO derives only finite exact and parent scopes from observed hosts', () => {
   const observed = ['login.jjwxc.net', 'sso.qq.com'];
   assert.deepEqual(interactiveCookieDomainScopes(observed).sort(),
@@ -35,4 +37,10 @@ test('interactive cookie capture is restricted to interactive jobs and profile-s
   assert.match(arkWeb, /(?:job\?\.)?interactive === true/);
   assert.match(arkWeb, /interactiveCookieDomainScopes/);
   assert.match(arkWeb, /reconcileArkWebCookies\(profileId, seeds, observed, expectedGeneration,\s*observedHosts\)/);
+});
+
+test('interactive public subresources are admitted without expanding cookie observation hosts', () => {
+  const admission = arkWebSource.slice(arkWebSource.indexOf('blockNetworkUrl('), arkWebSource.indexOf('private async pinDocumentTarget'));
+  assert.match(admission, /if \(mainFrame\) job\.observedHosts\.add\(host\);\s*return false;/);
+  assert.doesNotMatch(admission, /!mainFrame[\s\S]*observedHosts\.add\(host\)/);
 });

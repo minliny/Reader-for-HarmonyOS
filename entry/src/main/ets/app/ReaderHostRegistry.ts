@@ -310,7 +310,8 @@ export class ReaderHostRegistry {
         return Promise.reject(new Error('source.action action is unsupported'));
       }
       const sourceIdValue = event.params['sourceId'];
-      if (sourceIdValue !== undefined && (typeof sourceIdValue !== 'string' || sourceIdValue.length > 512)) {
+      if (sourceIdValue !== undefined && sourceIdValue !== null &&
+        (typeof sourceIdValue !== 'string' || sourceIdValue.length > 512)) {
         return Promise.reject(new Error('source.action sourceId is invalid'));
       }
       const sourceId = typeof sourceIdValue === 'string' ? sourceIdValue : undefined;
@@ -401,7 +402,8 @@ export class ReaderHostRegistry {
     router.register('browser.interactive',
       (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
         const url = event.params['url'];
-        const profileId = event.params['profileId'];
+        const profileIdValue = event.params['profileId'];
+        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
         const title = event.params['title'];
         if (typeof url !== 'string' || typeof profileId !== 'string') {
           return Promise.reject(new Error('browser.interactive requires url and profileId'));
@@ -421,7 +423,8 @@ export class ReaderHostRegistry {
     router.register('captcha.verify',
       async (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
         const imageUrl = event.params['imageUrl'] ?? event.params['url'];
-        const profileId = event.params['profileId'];
+        const profileIdValue = event.params['profileId'];
+        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
         if (typeof imageUrl !== 'string' || typeof profileId !== 'string') {
           throw new Error('captcha.verify requires imageUrl and profileId');
         }
