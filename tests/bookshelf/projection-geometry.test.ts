@@ -167,14 +167,19 @@ test('BookshelfPage drives view-mode switching with native animateTo without per
     new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets', import.meta.url),
     'utf8',
   );
-  assert.equal(/\bReversibleMotionTimeline\b/.test(source), false);
-  assert.equal(/\bcaptureViewSwitchRanks\b/.test(source), false);
-  assert.equal(/\bscheduleViewSwitchFrame\b/.test(source), false);
-  assert.equal(/\bmeasureBookOrigin\b/.test(source), false);
+  const slotHostsSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfRowSlotHosts.ets', import.meta.url),
+    'utf8',
+  );
+  const combinedSource = `${source}\n${slotHostsSource}`;
+  assert.equal(/\bReversibleMotionTimeline\b/.test(combinedSource), false);
+  assert.equal(/\bcaptureViewSwitchRanks\b/.test(combinedSource), false);
+  assert.equal(/\bscheduleViewSwitchFrame\b/.test(combinedSource), false);
+  assert.equal(/\bmeasureBookOrigin\b/.test(combinedSource), false);
   assert.match(source, /private\s+startViewSwitch\([^)]*\)\s*:\s*void[\s\S]*context\.animateTo\(/);
-  assert.equal(/\.renderGroup\s*\(/.test(source), false,
+  assert.equal(/\.renderGroup\s*\(/.test(combinedSource), false,
     'BookshelfPage must not enable .renderGroup() on cover actors');
-  const coverMatch = /private\s+projectionBookCover\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(source);
+  const coverMatch = /private\s+projectionBookCover\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(slotHostsSource);
   assert.ok(coverMatch, 'projectionBookCover must exist');
   const layerCalls = coverMatch[1].match(/this\.projectionBookCoverLayer\s*\(/g) ?? [];
   assert.equal(layerCalls.length, 1, 'projectionBookCover must mount a single cover layer');

@@ -145,9 +145,13 @@ test('BookshelfPage avoids navigationGeneration ForEach remounts and uses direct
     new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets', import.meta.url),
     'utf8',
   );
+  const slotHostsSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfRowSlotHosts.ets', import.meta.url),
+    'utf8',
+  );
   assert.equal(bookshelfSource.includes('ForEach([this.navigationGeneration]'), false);
-  assert.doesNotMatch(bookshelfSource, /struct BookshelfRowSlotHost[\s\S]*@BuilderParam/);
-  assert.doesNotMatch(bookshelfSource, /struct BookshelfBookSlotHost[\s\S]*@BuilderParam/);
-  assert.match(bookshelfSource, /struct BookshelfRowSlotHost[\s\S]*@ObjectLink slot:\s*BookshelfRowSlot/);
-  assert.match(bookshelfSource, /struct BookshelfBookSlotHost[\s\S]*@ObjectLink bookSlot:\s*BookshelfBookSlot/);
+  assert.doesNotMatch(slotHostsSource, /struct BookshelfRowSlotHost[\s\S]*@BuilderParam/);
+  assert.doesNotMatch(slotHostsSource, /struct BookshelfBookSlotHost[\s\S]*@BuilderParam/);
+  assert.match(slotHostsSource, /struct BookshelfRowSlotHost[\s\S]*@ObjectLink slot:\s*BookshelfRowSlot/);
+  assert.match(slotHostsSource, /struct BookshelfBookSlotHost[\s\S]*@ObjectLink bookSlot:\s*BookshelfBookSlot/);
 });

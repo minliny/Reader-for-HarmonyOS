@@ -26,16 +26,21 @@ test('BookshelfPage disables renderGroup, mounts a single cover layer, avoids gr
     new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets', import.meta.url),
     'utf8',
   );
+  const slotHostsSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/bookshelf/ui/BookshelfRowSlotHosts.ets', import.meta.url),
+    'utf8',
+  );
+  const combinedSource = `${source}\n${slotHostsSource}`;
 
-  assert.equal(/\.renderGroup\s*\(/.test(source), false,
+  assert.equal(/\.renderGroup\s*\(/.test(combinedSource), false,
     'BookshelfPage must not enable .renderGroup() on cover actors');
 
-  const coverMatch = /private\s+projectionBookCover\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(source);
+  const coverMatch = /private\s+projectionBookCover\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(slotHostsSource);
   assert.ok(coverMatch, 'projectionBookCover must exist');
   const layerCalls = coverMatch[1].match(/this\.projectionBookCoverLayer\s*\(/g) ?? [];
   assert.equal(layerCalls.length, 1, 'projectionBookCover must mount a single cover layer');
 
-  const layerMatch = /private\s+projectionBookCoverLayer\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(source);
+  const layerMatch = /private\s+projectionBookCoverLayer\([^\n]*\)\s*\{([\s\S]*?)\n  \}/.exec(slotHostsSource);
   assert.ok(layerMatch, 'projectionBookCoverLayer must exist');
   assert.equal(/TOK_PRIMARY_GRADIENT_START|TOK_PRIMARY_DARK/.test(layerMatch[1]), false,
     'projectionBookCoverLayer must not paint green primary gradient behind covers');
