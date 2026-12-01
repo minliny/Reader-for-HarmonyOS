@@ -1,17 +1,12 @@
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../presentation/ReaderDirectoryDataSnapshot';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
-import { DIRECTORY_TOOL_SIZE, readerFullDirectoryHeights, readerDirectoryToolbarBudget, type ReaderFullDirectoryHeights } from '../presentation/ReaderFullDirectoryBudget';
-import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
+import { type ReaderFullDirectoryHeights } from '../presentation/ReaderFullDirectoryBudget';
+import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
-import { mangaDirectoryContextEntries } from '../../manga/ui/MangaDirectoryState';
-import { mangaDirectoryPresentation } from '../../manga/presentation/MangaDirectoryPresentation';
-import { TYPE_READER_DIRECTORY_CURRENT_CAPTION, TYPE_READER_DIRECTORY_COLLAPSE, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_HEADING, TYPE_READER_DIRECTORY_POSITION_INTER, TYPE_READER_DIRECTORY_TAB, TYPE_SEARCH_DIRECTORY_INPUT,
-  readerLineHeightFp,
-} from '../../../ui/foundation/ReaderTypography';
+import { TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';
 import { readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -25,7 +20,43 @@ import {
 
 import { registerReaderFonts, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
-import { ReaderDirectoryToolbar } from './ReaderDirectoryToolbar';
+import { FullDirectoryBookmarkBody, FullDirectoryCatalogEmptyState, FullDirectoryCatalogFooter, FullDirectoryFlatChapterList, FullDirectoryPanelHeader, FullDirectoryPanelTabs, FullDirectorySearchControls, FullDirectoryStatusFooter, FullDirectoryTabButton } from './FullDirectoryPanelChrome';
+import {
+  buildOpenListViewport,
+  applyFullDirectoryMotionState,
+  clampControlProgress,
+  createFullDirectoryMotionState,
+  computeBookmarkBodyViewportHeight,
+  computeBookmarkContentHeightAt,
+  computeBookmarkContentWidthAt,
+  computeBookmarkListHeight,
+  computeBookmarkPaddingXAt,
+  computeBookmarkRowWidth,
+  computeBookmarkViewportHeightAt,
+  computeBookmarkVisualRowHeight,
+  computeChapterListHeight,
+  computeCollapseHeight,
+  computeDirectoryHeights,
+  computeDirectoryPaddingXAt,
+  computeDirectoryRowHeight,
+  computeInnerWidth,
+  computeListRowHeight,
+  computePanelHeaderHeight,
+  computePanelHeight,
+  computePanelWidth,
+  computeQueryHeight,
+  computeSearchControlsHeight,
+  computeStandaloneAvailableHeight,
+  computeStandaloneEditorHeight,
+  computeStandaloneEditorNaturalHeight,
+  computeTabHeight,
+  directoryFontScale,
+  formatDirectoryCurrentTitle,
+  lerpControlValue,
+  rebuildFullDirectoryProjectionOps,
+  type FullDirectoryGeometrySpec,
+  type FullDirectoryMotionState,
+} from './FullDirectoryPanelModel';
 import { ReaderDirectoryQuickActions, readerDirectoryQuickActionsHeight } from './ReaderDirectoryQuickActions';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -33,25 +64,15 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
 import {
-  projectReaderBookmarkRows,
   readerBookmarkEmptyCopy,
-  readerBookmarkLoadState,
   type ReaderBookIdentity,
   type ReaderBookmarkRowModel,
 } from '../presentation/ReaderBookmarkProjection';
-import { ReaderDirectoryList } from './ReaderDirectoryList';
-import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
+
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
-import { ReaderBookmarkList } from './ReaderBookmarkList';
-import { ReaderBookmarkEmptyState } from './ReaderBookmarkEmptyState';
-import { ReaderBookmarkLoadingState } from './ReaderBookmarkLoadingState';
-import { ReaderBookmarkErrorState } from './ReaderBookmarkErrorState';
 import { BOOKMARK_ROW_HEIGHT, measureReaderStandaloneBookmark, type ReaderStandaloneBookmarkSize } from './ReaderBookmarkRow';
-import { sampleReaderControlBookmark } from './ReaderControlBookmarkGeometry';
 import {
   beginReaderControlListOpen,
   commitReaderControlListPosition,
@@ -59,12 +80,7 @@ import {
   endReaderControlListOpen,
   markReaderControlListUserScrolled,
   prepareReaderControlListPosition,
-  readerControlDirectoryTargetRow,
   readerControlListPositionIsCurrent,
-  readerControlNearestBookmarkRow,
-  readerControlUniformListViewport,
-  type ReaderControlBookmarkPosition,
-  type ReaderControlDirectoryPosition,
   type ReaderControlListPositioningState,
 } from './ReaderControlListPositioning';
 
@@ -92,24 +108,31 @@ export struct FullDirectoryPanel {
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   private readonly editingScroller: Scroller = new Scroller();
-  private standaloneAvailableHeight(): number {
-    if (this.detailPage) return this.panelHeight();
-    return Math.max(0, this.standaloneShort() ? this.panelHeight() - 12 : this.contentHeight());
+  private geometrySpec(): FullDirectoryGeometrySpec {
+    this.readerWindowMetricsRevision;
+    return {
+      embeddedInControl: this.embeddedInControl, standaloneCatalog: this.standaloneCatalog, detailPage: this.detailPage,
+      expandedLayout: this.expandedLayout, activeTab: this.activeTab, motionProgress: this.motionProgress,
+      motionDirectionIncreasing: this.motion.motionDirectionIncreasing, panelWidthOverride: this.panelWidthOverride,
+      panelHeightOverride: this.panelHeightOverride, controlQuickContentWidth: this.controlQuickContentWidth,
+      controlFullContentWidth: this.controlFullContentWidth, controlQuickContentHeight: this.controlQuickContentHeight,
+      controlFullContentHeight: this.controlFullContentHeight, quickListWidth: this.quickListWidth,
+      fullListWidth: this.fullListWidth, quickListHeight: this.quickListHeight, fullListHeight: this.fullListHeight,
+      systemFontScale: readerWindowMetrics().systemFontScale, toolbarInputMinWidth: this.toolbarInputMinimumWidth(),
+      standaloneFooterHeight: this.standaloneFooterHeight(), standaloneShort: this.standaloneShort(),
+      standaloneBookmarkRowHeight: this.standaloneBookmarkSize()?.rowHeight,
+      motionStableDirectoryRowHeight: this.motion.motionStableDirectoryRowHeight,
+      motionStableDirectoryViewportHeight: this.motion.motionStableDirectoryViewportHeight,
+      motionStableDirectoryPaddingX: this.motion.motionStableDirectoryPaddingX,
+      motionStableBookmarkRowHeight: this.motion.motionStableBookmarkRowHeight,
+      motionStableBookmarkViewportWidth: this.motion.motionStableBookmarkViewportWidth,
+      motionStableBookmarkViewportHeight: this.motion.motionStableBookmarkViewportHeight,
+      motionStableBookmarkPaddingX: this.motion.motionStableBookmarkPaddingX,
+    };
   }
-  private standaloneEditorNaturalHeight(): number {
-    const headerHeight = this.detailPage ? 0 : this.panelHeaderHeight() + TOK_SPACE_XS;
-    const tabStripHeight = this.detailPage ? 0 : this.tabStripHeight();
-    return headerHeight + tabStripHeight + this.searchControlsHeight() + 2;
-  }
-  private standaloneEditorHeight(): number {
-    const minimumRowHeight = this.detailPage && this.activeTab === 'bookmarks' ? this.listRowHeight('bookmarks') : this.directoryRowHeight();
-    const available = this.standaloneAvailableHeight();
-    if (!this.standaloneShort()) return Math.min(available, this.standaloneEditorNaturalHeight());
-    const flowFooter = this.flowCatalogFooter();
-    const editorMinimum = Math.min(44, flowFooter ? available / 2 : available);
-    const listMinimum = flowFooter ? Math.min(available / 2, minimumRowHeight) : minimumRowHeight;
-    return Math.min(this.standaloneEditorNaturalHeight(), Math.max(editorMinimum, available - listMinimum));
-  }
+  private standaloneAvailableHeight(): number { return computeStandaloneAvailableHeight(this.geometrySpec()); }
+  private standaloneEditorNaturalHeight(): number { return computeStandaloneEditorNaturalHeight(this.geometrySpec()); }
+  private standaloneEditorHeight(): number { return computeStandaloneEditorHeight(this.geometrySpec()); }
   @StorageProp('readerWindowMetricsRevision') @Watch('onMotionProgressChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
@@ -231,21 +254,7 @@ export struct FullDirectoryPanel {
   // real directory rows at the transition's source endpoint while p is
   // between 0 and 1; switch once at the settled endpoint and correct the
   // leading-row anchor there. The viewport/sheet still morphs continuously.
-  private motionStableDirectoryRowHeight: number = 44;
-  private motionStableDirectoryViewportHeight: number = 141;
-  private motionStableDirectoryPaddingX: number = 16;
-  // Bookmarks follow the same virtual-list rule. The card actors keep their
-  // live motion sample, while native List geometry is held at one endpoint
-  // until the transition settles. Endpoint values are computed from the
-  // current control frame (or future parent-provided bounds), never from a
-  // phone-only constant.
-  private motionStableBookmarkRowHeight: number = BOOKMARK_ROW_HEIGHT;
-  private motionStableBookmarkViewportWidth: number = 0;
-  private motionStableBookmarkViewportHeight: number = 0;
-  private motionStableBookmarkPaddingX: number = 10;
-  private bookmarkMotionDirection: number = 0;
-  private previousMotionProgress: number = 0;
-  private motionDirectionIncreasing: boolean = true;
+  private readonly motion: FullDirectoryMotionState = createFullDirectoryMotionState(BOOKMARK_ROW_HEIGHT);
   private motionLayoutRevision: number = 0;
   private projectionRestoreOffset: number | undefined = undefined;
   @State private admittedEntries: LocalReadingTocEntry[] = [];
@@ -289,15 +298,15 @@ export struct FullDirectoryPanel {
     this.motionActive = this.controlProgress() > 0 && this.controlProgress() < 1;
     const tab = this.initialTab === 'bookmarks' ? 'bookmarks' : 'directory';
     this.activeTab = tab;
-    this.motionStableDirectoryRowHeight = this.directoryRowHeight();
-    this.motionStableDirectoryViewportHeight = this.directoryViewportHeightAt(this.controlProgress());
-    this.motionStableDirectoryPaddingX = this.directoryPaddingXAt(this.controlProgress());
-    this.motionStableBookmarkRowHeight = this.bookmarkVisualRowHeight(this.controlProgress());
-    this.motionStableBookmarkViewportWidth = this.bookmarkViewportWidthAt(this.controlProgress());
-    this.motionStableBookmarkViewportHeight = this.bookmarkViewportHeightAt(this.controlProgress());
-    this.motionStableBookmarkPaddingX = this.bookmarkPaddingXAt(this.controlProgress());
-    this.bookmarkMotionDirection = 0;
-    this.previousMotionProgress = this.controlProgress();
+    this.motion.motionStableDirectoryRowHeight = this.directoryRowHeight();
+    this.motion.motionStableDirectoryViewportHeight = this.directoryViewportHeightAt(this.controlProgress());
+    this.motion.motionStableDirectoryPaddingX = this.directoryPaddingXAt(this.controlProgress());
+    this.motion.motionStableBookmarkRowHeight = this.bookmarkVisualRowHeight(this.controlProgress());
+    this.motion.motionStableBookmarkViewportWidth = this.bookmarkViewportWidthAt(this.controlProgress());
+    this.motion.motionStableBookmarkViewportHeight = this.bookmarkViewportHeightAt(this.controlProgress());
+    this.motion.motionStableBookmarkPaddingX = this.bookmarkPaddingXAt(this.controlProgress());
+    this.motion.bookmarkMotionDirection = 0;
+    this.motion.previousMotionProgress = this.controlProgress();
     this.rebuildProjection(tab, this.ascending, this.searchQuery);
     this.beginListPositioning(tab);
   }
@@ -347,10 +356,29 @@ export struct FullDirectoryPanel {
       Scroll(this.editingScroller) {
         Column({ space: 0 }) {
           if (!this.detailPage) {
-            this.panelHeader();
+            FullDirectoryPanelHeader({
+              activeTab: this.activeTab,
+              appThemeScheme: this.appThemeScheme,
+              panelHeaderHeightValue: this.panelHeaderHeight(),
+              collapseHeightValue: this.collapseHeight(),
+              innerWidthValue: this.innerWidth(),
+              expandedLayout: this.expandedLayout,
+              inputEnabled: this.panelInputCurrent(),
+              onExit: (): void => { if (this.panelInputCurrent()) this.onExit(); },
+            });
             Blank().height(TOK_SPACE_XS);
           }
-          if (!this.detailPage) this.tabs();
+          if (!this.detailPage) {
+            FullDirectoryPanelTabs({
+              activeTab: this.activeTab,
+              appThemeScheme: this.appThemeScheme,
+              tabStripHeightValue: this.tabStripHeight(),
+              tabHeightValue: this.tabHeight(),
+              activeTabLineWidthValue: this.activeTabLineWidth(),
+              inputEnabled: this.panelInputCurrent(),
+              onChooseTab: (tab: string): void => { this.choosePanelTab(tab); },
+            });
+          }
           this.searchControls();
         }.width(this.innerWidth()).height(this.standaloneEditorNaturalHeight());
       }.width(this.innerWidth()).height(this.standaloneEditorHeight()).clip(true).scrollBar(BarState.Off)
@@ -400,18 +428,18 @@ export struct FullDirectoryPanel {
 
   @Builder
   private standaloneCatalogState() {
-    ReaderPageState({ loading: this.catalogBusy && this.entries.length === 0,
+    FullDirectoryCatalogEmptyState({
+      loading: this.catalogBusy && this.entries.length === 0,
       message: this.catalogBusy && this.entries.length === 0 ? '正在加载目录' : this.catalogEmptyMessage(),
       actionLabel: this.catalogClearSearchVisible() ? '清除搜索' : this.catalogRetryVisible() ? '重试加载目录' : '',
-      mutedColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
+      appThemeScheme: this.appThemeScheme,
       onAction: (): void => {
         if (!this.panelInputCurrent()) return;
         if (this.catalogClearSearchVisible()) this.clearCatalogSearch();
         else if (this.catalogRetryVisible()) this.onRetryCatalog();
-      } });
+      },
+    });
   }
-
-
 
   /**
    * Restored directory node 1689:1616 supplies these local actor endpoints.
@@ -423,14 +451,30 @@ export struct FullDirectoryPanel {
   private embeddedBody() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) {
-        this.directoryTab();
+        FullDirectoryTabButton({
+          tab: 'directory',
+          activeTab: this.activeTab,
+          appThemeScheme: this.appThemeScheme,
+          tabHeightValue: this.tabHeight(),
+          activeTabLineWidthValue: this.activeTabLineWidth(),
+          inputEnabled: this.panelInputCurrent(),
+          onSelect: (): void => { this.choosePanelTab('directory'); },
+        });
       }
       .width(this.embeddedTabWidth())
       .height(this.tabHeight())
       .position({ x: this.controlValue(this.activeTab === 'bookmarks' ? 15 : 16, 9),
         y: this.controlValue(this.activeTab === 'bookmarks' ? 12 : 13, 6) });
       Stack({ alignContent: Alignment.TopStart }) {
-        this.bookmarkTab();
+        FullDirectoryTabButton({
+          tab: 'bookmarks',
+          activeTab: this.activeTab,
+          appThemeScheme: this.appThemeScheme,
+          tabHeightValue: this.tabHeight(),
+          activeTabLineWidthValue: this.activeTabLineWidth(),
+          inputEnabled: this.panelInputCurrent(),
+          onSelect: (): void => { this.choosePanelTab('bookmarks'); },
+        });
       }
       .width(this.embeddedTabWidth())
       .height(this.tabHeight())
@@ -499,74 +543,6 @@ export struct FullDirectoryPanel {
     .clip(true);
   }
 
-  @Builder
-  private panelHeader() {
-    Row() {
-      Row({ space: TOK_SPACE_XS }) {
-        if (this.activeTab === 'bookmarks') {
-          Image((this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark')))
-            .width(16)
-            .height(16);
-        } else {
-          Image((this.appThemeScheme === 'night' ? $r('app.media.reader_directory_directory_theme_night') : $r('app.media.reader_directory_directory')))
-            .width(16)
-            .height(16);
-        }
-        Text(this.activeTab === 'bookmarks' ? '书签' : '目录')
-          .fontFamily(TYPE_READER_DIRECTORY_HEADING.fontFamily)
-          .fontWeight(TYPE_READER_DIRECTORY_HEADING.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_HEADING.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_HEADING.lineHeightFp, TYPE_READER_DIRECTORY_HEADING.fontSizeFp)).halfLeading(true)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-      }
-      .layoutWeight(1)
-      .height(this.panelHeaderHeight())
-      .alignItems(VerticalAlign.Center);
-
-      if (this.expandedLayout) {
-        Stack({ alignContent: Alignment.Center }) {
-          this.collapseLabel();
-        }
-        .constraintSize({ minWidth: 44 }).height(this.collapseHeight()).flexShrink(0)
-        .padding({ left: 10, right: 10, top: 0, bottom: 0 })
-        .responseRegion(readerActionTouchRegion('100%', this.collapseHeight()))
-        .attributeModifier(new ReaderActionAccessibility('收起目录', true, false, true,
-          new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
-            this.appThemeScheme, 8, 8, this.panelInputCurrent())))
-        .onClick((): void => { if (this.panelInputCurrent()) this.onExit(); });
-      } else {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          this.collapseLabel();
-        }
-        .constraintSize({ minWidth: 44 }).height(this.collapseHeight()).flexShrink(0)
-        .padding({ left: 10, right: 10, top: 0, bottom: 0 })
-        .responseRegion(readerActionTouchRegion('100%', this.collapseHeight()))
-        .attributeModifier(new ReaderActionAccessibility('收起目录', true, false, true,
-          new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
-            this.appThemeScheme, 8, 8, this.panelInputCurrent()), 'nativeButton'))
-        .onClick((): void => { if (this.panelInputCurrent()) this.onExit(); });
-      }
-    }
-    .width(this.innerWidth())
-    .height(this.panelHeaderHeight())
-    .alignItems(VerticalAlign.Center);
-  }
-
-  @Builder
-  private collapseLabel() {
-    Text('收起')
-      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .fontFamily(TYPE_READER_DIRECTORY_COLLAPSE.fontFamily)
-      .fontWeight(TYPE_READER_DIRECTORY_COLLAPSE.fontWeight)
-      .fontSize(TYPE_READER_DIRECTORY_COLLAPSE.fontSizeFp)
-      .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_COLLAPSE.lineHeightFp, TYPE_READER_DIRECTORY_COLLAPSE.fontSizeFp))
-      .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
-      .textAlign(TextAlign.Center)
-      .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-  }
-
-
-
   private catalogEmptyMessage(): string {
     if (this.entries.length > 0) return '没有匹配的章节';
     if (this.catalogMessage.trim().length > 0) return this.catalogMessage;
@@ -584,108 +560,6 @@ export struct FullDirectoryPanel {
       this.searchQuery.length > 0;
   }
 
-  @Builder
-  private tabs() {
-    Column({ space: 0 }) {
-      Row() {
-        this.directoryTab();
-        this.bookmarkTab();
-      }
-      .width('100%')
-      .height(this.tabStripHeight() - 1)
-      .padding({ left: TOK_SPACE_XS, right: TOK_SPACE_XS, top: 5 });
-      Text('')
-        .width('100%')
-        .height(1)
-        .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-    }
-    .width('100%')
-    .height(this.tabStripHeight());
-  }
-
-  @Builder
-  private directoryTab() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Stack({ alignContent: Alignment.Bottom }) { this.directoryTabContent(); }
-        .width('100%').height(this.tabHeight())
-        .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-    }.layoutWeight(1).height(this.tabHeight()).padding(0)
-      .attributeModifier(new ReaderActionAccessibility('目录', true, this.activeTab === 'directory', true,
-        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.panelInputCurrent()), 'nativeButton'))
-      .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
-      .onClick((): void => { this.choosePanelTab('directory'); });
-  }
-
-  @Builder
-  private directoryTabContent() {
-      Row() {
-        Text('目录')
-          .fontFamily(TYPE_READER_DIRECTORY_TAB.fontFamily)
-          .fontWeight(TYPE_READER_DIRECTORY_TAB.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_TAB.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_TAB.lineHeightFp, TYPE_READER_DIRECTORY_TAB.fontSizeFp)).halfLeading(true)
-          .fontColor(this.activeTab === 'directory' ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .textAlign(TextAlign.Center);
-      }
-      .width('100%')
-      .height(this.tabHeight())
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center);
-      if (this.activeTab === 'directory') {
-        Text('')
-          .width(this.activeTabLineWidth())
-          .height(2)
-          .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
-          .borderRadius(Math.min(this.activeTabLineWidth(), 2) / 2);
-      }
-  }
-
-  @Builder
-  private bookmarkTab() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Stack({ alignContent: Alignment.Bottom }) { this.bookmarkTabContent(); }
-        .width('100%').height(this.tabHeight())
-        .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-    }.layoutWeight(1).height(this.tabHeight()).padding(0)
-      .attributeModifier(new ReaderActionAccessibility('书签', true, this.activeTab === 'bookmarks', true,
-        new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.panelInputCurrent()), 'nativeButton'))
-      .responseRegion(readerActionTouchRegion('100%', this.tabHeight()))
-      .onClick((): void => { this.choosePanelTab('bookmarks'); });
-  }
-
-  @Builder
-  private bookmarkTabContent() {
-      Row({ space: 5 }) {
-        if (this.activeTab === 'bookmarks') {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_page_bookmark_filled_theme_night') :
-            $r('app.media.reader_page_bookmark_filled'))
-            .width(14)
-            .height(14);
-        } else {
-          Image((this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark')))
-            .width(14)
-            .height(14);
-        }
-        Text('书签')
-          .fontFamily(TYPE_READER_DIRECTORY_TAB.fontFamily)
-          .fontWeight(TYPE_READER_DIRECTORY_TAB.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_TAB.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_READER_DIRECTORY_TAB.lineHeightFp, TYPE_READER_DIRECTORY_TAB.fontSizeFp)).halfLeading(true)
-          .fontColor(this.activeTab === 'bookmarks' ? readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-      }
-      .width('100%')
-      .height(this.tabHeight())
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center);
-      if (this.activeTab === 'bookmarks') {
-        Text('')
-          .width(this.activeTabLineWidth())
-          .height(2)
-          .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
-          .borderRadius(Math.min(this.activeTabLineWidth(), 2) / 2);
-      }
-  }
-
   private choosePanelTab(tab: string): void {
     if (!this.panelInputCurrent()) return;
     if (this.activeTab === tab) {
@@ -698,35 +572,32 @@ export struct FullDirectoryPanel {
 
   @Builder
   private searchControls() {
-    Column({ space: 0 }) {
-      ReaderDirectoryToolbar({ editingHost: this.editingHost,
-        editingCurrent: (): boolean => this.panelInputCurrent(),
-        variant: this.catalogToolbar() ? 'standalone-catalog' : 'full-directory',
-        readingPalette: !this.standaloneCatalog || this.embeddedInControl,
-        text: this.searchDraft, placeholder: this.searchPlaceholder(),
-        ascending: this.ascending, showChapterTools: this.activeTab === 'directory',
-        availableWidthVp: this.innerWidth(), inputMinimumWidthVp: this.toolbarInputMinimumWidth(),
-        naturalFieldHeightVp: this.queryHeight(), naturalToolbarHeightVp: this.searchControlsHeight() - (this.embeddedInControl ? 0 : 1),
-        onTextChange: (value: string): void => {
-          if (!this.panelInputCurrent()) return;
-          this.searchDraft = value;
-          this.applySearch(value);
-        },
-        onSearch: (): void => this.handleControl('search'),
-        onTop: (): void => this.handleControl('top'),
-        onBottom: (): void => this.handleControl('bottom'),
-        onToggleSort: (): void => this.handleControl('sort'),
-        onOpenCacheManagement: (): void => { if (this.panelInputCurrent()) this.onOpenCacheManagement(); },
-      });
-      if (!this.embeddedInControl) {
-        Text('')
-          .width('100%')
-          .height(1)
-          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-      }
-    }
-    .width('100%')
-    .height(this.searchControlsHeight());
+    FullDirectorySearchControls({
+      editingHost: this.editingHost,
+      editingCurrent: (): boolean => this.panelInputCurrent(),
+      catalogToolbar: this.catalogToolbar(),
+      readingPalette: !this.standaloneCatalog || this.embeddedInControl,
+      embeddedInControl: this.embeddedInControl,
+      searchDraft: this.searchDraft,
+      searchPlaceholder: this.searchPlaceholder(),
+      ascending: this.ascending,
+      showChapterTools: this.activeTab === 'directory',
+      availableWidthVp: this.innerWidth(),
+      inputMinimumWidthVp: this.toolbarInputMinimumWidth(),
+      naturalFieldHeightVp: this.queryHeight(),
+      searchControlsHeightValue: this.searchControlsHeight(),
+      appThemeScheme: this.appThemeScheme,
+      onTextChange: (value: string): void => {
+        if (!this.panelInputCurrent()) return;
+        this.searchDraft = value;
+        this.applySearch(value);
+      },
+      onSearch: (): void => this.handleControl('search'),
+      onTop: (): void => this.handleControl('top'),
+      onBottom: (): void => this.handleControl('bottom'),
+      onToggleSort: (): void => this.handleControl('sort'),
+      onOpenCacheManagement: (): void => { if (this.panelInputCurrent()) this.onOpenCacheManagement(); },
+    });
   }
 
   @Builder
@@ -797,46 +668,36 @@ export struct FullDirectoryPanel {
 
   @Builder
   private flatChapterList() {
-    ReaderDirectoryList({
-        entries: this.projectedEntries,
-        prefixHeight: this.standalonePrefixHeight(),
-        prefixBuilder: (): void => { this.standalonePrefix(); },
-        emptyBuilder: (): void => { if (this.embeddedInControl || this.flowCatalogFooter()) this.standaloneCatalogState(); },
-        tailHeight: this.flowCatalogFooter() ? this.standaloneFooterHeight() : 0,
-        tailBuilder: (): void => { this.catalogFooter(); },
-        deferEntriesDuringMotion: this.embeddedInControl && this.controlProgress() > 0 && this.controlProgress() < 1,
-        rowHeight: this.directoryListRowHeight(),
-        expandedLayout: this.expandedLayout && this.detailPage,
-        listPaddingX: this.directoryListPaddingX(),
-        listPaddingY: this.embeddedInControl ? 0 : 5,
-        edgeEffectMode: EdgeEffect.Spring,
-        scroller: this.listScroller,
-        onViewportChanged: (_width: number, height: number): void => this.onListViewportChanged(height),
-        onFirstLayout: (): void => this.onListFirstLayout(),
-        onUserScrollIntent: (): void => this.onListUserScroll(),
-        onGeometryProbe: (event: string): void => this.onGeometryProbe(`p=${this.controlProgress()} ${event}`),
-        geometryProbeEnabled: this.geometryProbeEnabled,
-        rowBuilder: (repeatItem: RepeatItem<LocalReadingTocEntry>) => {
-          this.chapterRow(repeatItem.item);
-        },
-    });
-  }
-
-  @Builder
-  private chapterRow(entry: LocalReadingTocEntry) {
-    ReaderDirectoryChapterRow({ variant: 'standalone', entry: entry, rowHeight: this.directoryListRowHeight(),
+    FullDirectoryFlatChapterList({
+      projectedEntries: this.projectedEntries,
+      prefixHeight: this.standalonePrefixHeight(),
+      showEmpty: this.embeddedInControl || this.flowCatalogFooter(),
+      tailHeight: this.flowCatalogFooter() ? this.standaloneFooterHeight() : 0,
+      deferEntriesDuringMotion: this.embeddedInControl && this.controlProgress() > 0 && this.controlProgress() < 1,
+      rowHeight: this.directoryListRowHeight(),
       expandedLayout: this.expandedLayout && this.detailPage,
-      currentChapterIndex: this.currentChapterIndex, chapterDownloadEnabled: this.chapterDownloadEnabled,
+      listPaddingX: this.directoryListPaddingX(),
+      listPaddingY: this.embeddedInControl ? 0 : 5,
+      currentChapterIndex: this.currentChapterIndex,
+      chapterDownloadEnabled: this.chapterDownloadEnabled,
       chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
       bookmarkActionsEnabled: this.bookmarkActionsEnabled,
-      canActOnEntry: (current: LocalReadingTocEntry): boolean =>
-        sameReaderDirectoryData([current], [entry]) && this.flatChapterIsCurrent(entry),
+      geometryProbeEnabled: this.geometryProbeEnabled,
+      motionProgress: this.controlProgress(),
+      listScroller: this.listScroller,
+      prefixBuilder: (): void => { this.standalonePrefix(); },
+      emptyBuilder: (): void => { this.standaloneCatalogState(); },
+      tailBuilder: (): void => { this.catalogFooter(); },
+      canActOnEntry: (entry: LocalReadingTocEntry): boolean => this.flatChapterIsCurrent(entry),
+      onViewportChanged: (height: number): void => this.onListViewportChanged(height),
+      onFirstLayout: (): void => this.onListFirstLayout(),
+      onUserScrollIntent: (): void => this.onListUserScroll(),
+      onGeometryProbe: (event: string): void => this.onGeometryProbe(event),
       onSelectChapter: (index: number): void => this.onSelectChapter(index),
       onDownloadChapter: (index: number): void => this.onDownloadChapter(index),
-      onDeleteBookmarks: (times: number[]): void => { if (this.bookmarkActionsEnabled) this.onDeleteBookmarks(times); },
-      onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
-        if (this.bookmarkActionsEnabled) this.onCreateChapterStartBookmark(request);
-      },
+      onDeleteBookmarks: (times: number[]): void => this.onDeleteBookmarks(times),
+      onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void =>
+        this.onCreateChapterStartBookmark(request),
     });
   }
 
@@ -879,84 +740,58 @@ export struct FullDirectoryPanel {
 
   @Builder
   private bookmarkBody() {
-    Column() {
-      if (this.standaloneShort() && (this.bookmarkLoadFailed || this.bookmarkTabLoading || this.projectedBookmarks.length === 0)) {
-        List({ space: 0, scroller: this.listScroller }) {
-          ListItem() {
-            ReaderPageState({ loading: this.bookmarkTabLoading && !this.bookmarkLoadFailed,
-              variant: !this.bookmarkLoadFailed && !this.bookmarkTabLoading && this.searchQuery.length > 0 ? 'inline' : 'default',
-              padded: this.bookmarkLoadFailed || this.bookmarkTabLoading || this.searchQuery.length === 0,
-              title: this.bookmarkLoadFailed ? '书签载入失败' : this.bookmarkTabLoading ? '' : readerBookmarkEmptyCopy(this.searchQuery.length > 0).title,
-              message: this.bookmarkLoadFailed ? this.bookmarkLoadMessage : this.bookmarkTabLoading ? '书签载入中…' :
-                readerBookmarkEmptyCopy(this.searchQuery.length > 0).message,
-              actionLabel: this.bookmarkLoadFailed ? '重试' : this.bookmarkTabLoading ? '' : readerBookmarkEmptyCopy(this.searchQuery.length > 0).action,
-              actionGeneration: this.shortBookmarkStateActionKey(),
-              onAction: (generation: number): void => this.shortBookmarkStateAction(generation) });
-          }.width('100%').constraintSize({ minHeight: 44 });
-        }.width('100%').height('100%').scrollBar(BarState.Off);
-      } else if (this.bookmarkLoadFailed) {
-        ReaderBookmarkErrorState({
-          message: this.bookmarkLoadMessage.length > 0 ? this.bookmarkLoadMessage : '书签载入失败，请稍后重试',
-          onRetry: (): void => { if (this.panelInputCurrent()) this.onRetryBookmarkLoad(); },
-        });
-      } else if (this.bookmarkTabLoading) {
-        ReaderBookmarkLoadingState();
-      } else if (this.projectedBookmarks.length === 0) {
-        ReaderBookmarkEmptyState({
-          filtered: this.searchQuery.length > 0, actionGeneration: this.listPositioning.listOpenRevision,
-          onAction: (generation: number, filtered: boolean): void => this.bookmarkEmptyAction(generation, filtered),
-        });
-      } else {
-        ReaderBookmarkList({
-          rows: this.projectedBookmarks,
-          embeddedInControl: this.embeddedInControl,
-          motionProgress: this.controlProgress(),
-          rowWidth: this.bookmarkRowWidth(),
-          standaloneSize: this.standaloneBookmarkSize(),
-          prefixHeight: this.standalonePrefixHeight(),
-          prefixBuilder: (): void => { this.standalonePrefix(); },
-          listPaddingX: this.embeddedInControl ? this.controlValue(15, 10) : TOK_SPACE_CONTROL_INLINE,
-          listPaddingY: this.embeddedInControl ? 0 : 4,
-          layoutRowHeight: this.bookmarkListLayoutRowHeight(),
-          layoutViewportWidth: this.bookmarkListLayoutViewportWidth(),
-          layoutViewportHeight: this.bookmarkListLayoutViewportHeight(),
-          layoutPaddingX: this.bookmarkListLayoutPaddingX(),
-          scroller: this.listScroller,
-          onViewportChanged: (_width: number, height: number): void => this.onListViewportChanged(height),
-          onFirstLayout: (): void => this.onListFirstLayout(),
-          onUserScrollIntent: (): void => this.onListUserScroll(),
-          onSelectBookmark: (bookmarkId: string, chapterIndex: number, chapterOffset: number, positionScope?: RemoteReadingPositionScope): void => {
-            this.selectBookmark(bookmarkId, chapterIndex, chapterOffset, positionScope);
-          },
-        })
-        // Bookmark cards are persistent actors as well; only their input is
-        // gated until the initial positioning command is committed.
-        .opacity(this.projectedBookmarks.length > 0 ? 1 : 0)
-        .accessibilityLevel(this.standaloneShort() || this.initialListPositionReady ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior((this.standaloneShort() ? this.chapterActionsEnabled : this.initialListPositionReady) ? HitTestMode.Default : HitTestMode.None);
-      }
-    }
-    .width('100%')
-    .height(this.bookmarkBodyViewportHeight())
-    // The inner native List may stay at its endpoint viewport during a morph;
-    // this live wrapper owns the visible clip and therefore never unmounts or
-    // asks AceList to recompute 1,000+ rows for every progress sample.
-    .clip(this.embeddedInControl);
+    FullDirectoryBookmarkBody({
+      standaloneShort: this.standaloneShort(),
+      bookmarkLoadFailed: this.bookmarkLoadFailed,
+      bookmarkTabLoading: this.bookmarkTabLoading,
+      bookmarkLoadMessage: this.bookmarkLoadMessage,
+      searchQuery: this.searchQuery,
+      projectedBookmarks: this.projectedBookmarks,
+      shortActionKey: this.shortBookmarkStateActionKey(),
+      listOpenRevision: this.listPositioning.listOpenRevision,
+      embeddedInControl: this.embeddedInControl,
+      motionProgress: this.controlProgress(),
+      rowWidth: this.bookmarkRowWidth(),
+      standaloneSize: this.standaloneBookmarkSize(),
+      prefixHeight: this.standalonePrefixHeight(),
+      listPaddingX: this.embeddedInControl ? this.controlValue(15, 10) : TOK_SPACE_CONTROL_INLINE,
+      listPaddingY: this.embeddedInControl ? 0 : 4,
+      layoutRowHeight: this.bookmarkListLayoutRowHeight(),
+      layoutViewportWidth: this.bookmarkListLayoutViewportWidth(),
+      layoutViewportHeight: this.bookmarkListLayoutViewportHeight(),
+      layoutPaddingX: this.bookmarkListLayoutPaddingX(),
+      initialListPositionReady: this.initialListPositionReady,
+      chapterActionsEnabled: this.chapterActionsEnabled,
+      bodyViewportHeight: this.bookmarkBodyViewportHeight(),
+      listScroller: this.listScroller,
+      prefixBuilder: (): void => { this.standalonePrefix(); },
+      onShortAction: (generation: number): void => this.shortBookmarkStateAction(generation),
+      onRetryBookmarkLoad: (): void => { if (this.panelInputCurrent()) this.onRetryBookmarkLoad(); },
+      onEmptyAction: (generation: number, filtered: boolean): void => this.bookmarkEmptyAction(generation, filtered),
+      onViewportChanged: (height: number): void => this.onListViewportChanged(height),
+      onFirstLayout: (): void => this.onListFirstLayout(),
+      onUserScrollIntent: (): void => this.onListUserScroll(),
+      onSelectBookmark: (bookmarkId: string, chapterIndex: number, chapterOffset: number, positionScope?: RemoteReadingPositionScope): void => {
+        this.selectBookmark(bookmarkId, chapterIndex, chapterOffset, positionScope);
+      },
+    });
   }
 
   @Builder
   private catalogFooter() {
-    Column() {
-      ReaderDirectoryQuickActions({
-        title: this.currentTitle(), positionLabel: this.currentPosition() === '—' ? '' : this.currentPosition(),
-        scheme: this.appThemeScheme, fontScale: this.fontScale(),
-        locateEnabled: this.panelInputCurrent() && this.currentEntry() !== undefined,
-        edgeEnabled: this.panelInputCurrent() && (this.projectedEntries.length > 0 || this.navigationActive),
-        onLocateCurrent: (): void => this.locateCurrent(),
-        onTop: (): void => this.handleControl('top'),
-        onBottom: (): void => this.handleControl('bottom'),
-      }).width(Math.min(540, this.innerWidth()));
-    }.width('100%').height(this.standaloneFooterHeight()).alignItems(HorizontalAlign.Center);
+    FullDirectoryCatalogFooter({
+      title: this.currentTitle(),
+      positionLabel: this.currentPosition() === '—' ? '' : this.currentPosition(),
+      appThemeScheme: this.appThemeScheme,
+      fontScaleValue: this.fontScale(),
+      locateEnabled: this.panelInputCurrent() && this.currentEntry() !== undefined,
+      edgeEnabled: this.panelInputCurrent() && (this.projectedEntries.length > 0 || this.navigationActive),
+      innerWidthValue: this.innerWidth(),
+      footerHeightValue: this.standaloneFooterHeight(),
+      onLocateCurrent: (): void => this.locateCurrent(),
+      onTop: (): void => this.handleControl('top'),
+      onBottom: (): void => this.handleControl('bottom'),
+    });
   }
 
   private locateCurrent(): void {
@@ -970,44 +805,12 @@ export struct FullDirectoryPanel {
 
   @Builder
   private statusFooter() {
-    Column({ space: 0 }) {
-      Text('')
-        .width('100%')
-        .height(1)
-        .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-      Row({ space: TOK_SPACE_CONTROL_INLINE }) {
-        Text('当前章节')
-          .flexShrink(0)
-          .fontFamily(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontFamily).fontWeight(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontWeight).fontSize(TYPE_READER_DIRECTORY_CURRENT_CAPTION.fontSizeFp)
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(this.currentTitle())
-          .layoutWeight(1)
-          .constraintSize({ minWidth: 0 })
-          .fontFamily(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontFamily)
-          .fontWeight(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontSizeFp)
-          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
-
-        Text(this.currentPosition())
-          .flexShrink(0)
-          .fontFamily(TYPE_READER_DIRECTORY_POSITION_INTER.fontFamily)
-          .fontWeight(TYPE_READER_DIRECTORY_POSITION_INTER.fontWeight)
-          .fontSize(TYPE_READER_DIRECTORY_POSITION_INTER.fontSizeFp)
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .textAlign(TextAlign.End);
-      }
-      .width('100%')
-      .height(this.standaloneFooterHeight() - 1)
-      .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
-      .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme))
-      .alignItems(VerticalAlign.Center);
-    }
-    .width('100%')
-    .height(this.standaloneFooterHeight());
+    FullDirectoryStatusFooter({
+      title: this.currentTitle(),
+      positionLabel: this.currentPosition(),
+      appThemeScheme: this.appThemeScheme,
+      footerHeightValue: this.standaloneFooterHeight(),
+    });
   }
 
   private applySearch(value: string = this.searchDraft): void {
@@ -1235,7 +1038,7 @@ export struct FullDirectoryPanel {
     this.admitStandaloneLayout();
     const previousTab = this.positioningTab;
     this.positioningTab = tab;
-    this.previousRowHeight = this.listRowHeight(tab);
+    this.motion.previousRowHeight = this.listRowHeight(tab);
     this.projectionScrollGeneration += 1;
     this.motionLayoutRevision += 1;
     this.leadingRowAnchor = undefined;
@@ -1309,34 +1112,12 @@ export struct FullDirectoryPanel {
         openRevision !== this.listPositioning.listOpenRevision || this.listViewportHeight <= 0 ||
         this.navigationActive || this.listPositioning.status !== 'pending') return;
       const tab = this.positioningTab;
-      const ordinalByChapter = this.catalogOrdinals;
-      const directoryRows: ReaderControlDirectoryPosition[] = [];
-      const bookmarkRows: ReaderControlBookmarkPosition[] = [];
-      if (tab === 'bookmarks') {
-        for (const row of this.projectedBookmarks) {
-          bookmarkRows.push({
-            chapterOrdinal: ordinalByChapter.get(row.chapterIndex) ?? -1,
-            chapterOffset: row.chapterOffset,
-          });
-        }
-      } else {
-        for (const row of this.projectedEntries) {
-          directoryRows.push({ chapterOrdinal: ordinalByChapter.get(row.index) ?? -1 });
-        }
-      }
-      const target = tab === 'bookmarks' ?
-        readerControlNearestBookmarkRow(bookmarkRows, this.listPositioning.currentChapterOrdinal) :
-        readerControlDirectoryTargetRow(directoryRows, this.listPositioning.currentChapterOrdinal);
-      const padding = this.embeddedInControl ? 0 : (tab === 'bookmarks' ? 4 : 5);
-      const viewport = target === undefined ? undefined : readerControlUniformListViewport({
-        rowCount: tab === 'bookmarks' ? bookmarkRows.length : directoryRows.length,
-        rowIndex: target,
-        rowHeight: this.listRowHeight(tab),
-        rowSpacing: 0,
-        paddingTop: padding + this.standalonePrefixHeight(),
-        paddingBottom: padding + (tab === 'directory' && this.flowCatalogFooter() ? this.standaloneFooterHeight() : 0),
-        viewportHeight: this.listViewportHeight,
-      });
+      const viewport = buildOpenListViewport(
+        tab, this.embeddedInControl, this.flowCatalogFooter(), this.standalonePrefixHeight(),
+        this.standaloneFooterHeight(), this.listRowHeight(tab), this.listViewportHeight,
+        this.listPositioning.currentChapterOrdinal, this.catalogOrdinals,
+        this.projectedEntries, this.projectedBookmarks,
+      );
       const prepared = prepareReaderControlListPosition(this.listPositioning, openRevision,
         tab !== 'bookmarks' || (!this.bookmarkTabLoading && !this.bookmarkLoadFailed), viewport);
       this.listPositioning = prepared.state;
@@ -1425,55 +1206,17 @@ export struct FullDirectoryPanel {
   }
 
   private applyMotionProgress(progress: number): void {
-    const previousProgress = this.previousMotionProgress;
-    const directionIncreasing = progress >= previousProgress;
-    this.motionDirectionIncreasing = directionIncreasing;
-    this.previousMotionProgress = progress;
-    const rowHeight = this.listRowHeight(this.positioningTab);
-    const previousHeight = this.previousRowHeight;
-    // Do not feed a continuously changing row height into AceList. Its
-    // ChildrenMainSize update resets the virtual extent (prevTotalHeight=0)
-    // and causes a visible black flash for large TOCs. One endpoint update is
-    // enough; the sheet viewport itself continues to follow p.
-    const intermediate = progress > 0 && progress < 1;
-    if (this.embeddedInControl && this.positioningTab === 'bookmarks' && intermediate) {
-      // Lock the bookmark List to the transition's first observed direction.
-      // A deliberate reversal may change this once, but ordinary VSync
-      // samples never write a new ChildrenMainSize value.
-      const delta = progress - previousProgress;
-      const direction = delta === 0 ? this.bookmarkMotionDirection : (delta > 0 ? 1 : -1);
-      if (direction !== 0 && direction !== this.bookmarkMotionDirection) {
-        this.bookmarkMotionDirection = direction;
-        const endpoint = direction > 0 ? 1 : 0;
-        this.motionStableBookmarkRowHeight = this.bookmarkVisualRowHeight(endpoint);
-        this.motionStableBookmarkViewportWidth = this.bookmarkViewportWidthAt(endpoint);
-        this.motionStableBookmarkViewportHeight = this.bookmarkViewportHeightAt(endpoint);
-        this.motionStableBookmarkPaddingX = this.bookmarkPaddingXAt(endpoint);
-      }
-      return;
-    }
-    if (this.embeddedInControl && this.positioningTab === 'directory' && progress > 0 && progress < 1) {
-      // Change the native List viewport once at transition start, then keep it
-      // fixed while the outer Stack clips/reveals the expanding window.
-      this.motionStableDirectoryViewportHeight = this.directoryViewportHeightAt(
-        directionIncreasing ? 1 : 0);
-      this.motionStableDirectoryPaddingX = this.directoryPaddingXAt(directionIncreasing ? 1 : 0);
-      return;
-    }
-    this.previousRowHeight = rowHeight;
-    if (this.embeddedInControl && this.positioningTab === 'directory') {
-      this.motionStableDirectoryRowHeight = rowHeight;
-      this.motionStableDirectoryPaddingX = this.directoryPaddingXAt(progress);
-    }
-    if (this.embeddedInControl && this.positioningTab === 'bookmarks') {
-      this.motionStableBookmarkRowHeight = this.bookmarkVisualRowHeight(progress);
-      this.motionStableBookmarkViewportWidth = this.bookmarkViewportWidthAt(progress);
-      this.motionStableBookmarkViewportHeight = this.bookmarkViewportHeightAt(progress);
-      this.motionStableBookmarkPaddingX = this.bookmarkPaddingXAt(progress);
-      this.bookmarkMotionDirection = 0;
-    }
+    const res = applyFullDirectoryMotionState(
+      this.motion, progress, this.embeddedInControl, this.positioningTab, this.geometrySpec(),
+      this.directoryRowHeight(),
+      (p: number): number => this.directoryViewportHeightAt(p),
+      (p: number): number => this.directoryPaddingXAt(p),
+    );
+    if (res.shouldReturnEarly) return;
+    const rowHeight = res.rowHeight;
+    const previousHeight = res.previousHeight;
     if (!this.positioningMounted || !this.embeddedInControl ||
-      this.listPositioning.status === 'pending' || previousHeight === rowHeight) return;
+      this.listPositioning.status === 'pending' || !res.rowHeightChanged) return;
     if (this.leadingRowAnchor === undefined) {
       const offset = this.readListOffset();
       if (offset === undefined) return;
@@ -1507,29 +1250,16 @@ export struct FullDirectoryPanel {
   private rebuildProjection(tab: string, ascending: boolean, query: string,
     treeActive: boolean = this.navigationActive): void {
     if (tab === 'directory' && treeActive) return;
-    // Use the admitted snapshot, never the transient prop value. The host
-    // intentionally sends an empty sentinel while the control is hidden; the
-    // snapshot keeps the already-painted directory rows alive until a real
-    // data/session commit reaches a stable endpoint.
-    if (this.mangaSearch && this.mangaContextSource !== this.admittedEntries) {
-      this.mangaContextSource = this.admittedEntries;
-      this.mangaContextEntries = mangaDirectoryContextEntries(this.admittedEntries, mangaDirectoryPresentation(this.admittedEntries));
-    }
-    const sourceEntries = this.mangaSearch ? this.mangaContextEntries : this.admittedEntries;
-    if (tab === 'bookmarks') {
-      this.projectedEntries = [];
-      this.projectedByIndex.clear();
-      this.bookmarkTabLoading = readerBookmarkLoadState(sourceEntries) === 'loading';
-      this.projectedBookmarks = projectReaderBookmarkRows(
-        sourceEntries, query, this.bookmarkIdentity);
-      return;
-    }
-    const projected = projectReaderDirectoryEntries(sourceEntries, query, ascending, this.mangaSearch);
-    this.projectedByIndex.clear();
-    for (const entry of projected) this.projectedByIndex.set(entry.index, entry);
-    this.projectedEntries = projected;
-    this.projectedBookmarks = [];
-    this.bookmarkTabLoading = false;
+    const res = rebuildFullDirectoryProjectionOps(
+      this.admittedEntries, this.mangaContextSource, this.mangaContextEntries,
+      this.mangaSearch, tab, ascending, query, this.bookmarkIdentity,
+    );
+    this.mangaContextSource = res.mangaContextSource;
+    this.mangaContextEntries = res.mangaContextEntries;
+    this.projectedEntries = res.projectedEntries;
+    this.projectedBookmarks = res.projectedBookmarks;
+    this.bookmarkTabLoading = res.bookmarkTabLoading;
+    this.projectedByIndex = res.projectedByIndex;
   }
 
   private scheduleProjectionTopScroll(): void {
@@ -1552,37 +1282,14 @@ export struct FullDirectoryPanel {
     return this.activeTab === 'bookmarks' ? '搜索书签内容' : '搜索章节名称';
   }
 
-  private panelWidth(): number {
-    if (this.panelWidthOverride > 0) {
-      return this.panelWidthOverride;
-    }
-    return this.embeddedInControl ? this.controlValue(286, 338) : (this.expandedLayout ? 720 : 364);
-  }
-
-  private innerWidth(): number {
-    if (this.embeddedInControl || this.detailPage) return this.panelWidth();
-    return Math.max(0, this.panelWidth() - 26);
-  }
-
-  private panelHeight(): number {
-    if (this.panelHeightOverride >= 0) {
-      return this.panelHeightOverride;
-    }
-    return this.embeddedInControl ? this.controlValue(190, 666) : (this.expandedLayout ? 852 : 736);
-  }
-
-  private fontScale(): number {
-    this.readerWindowMetricsRevision;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
-  }
-  private panelHeaderHeight(): number { return readerScaledControlHeight(30, 20, this.fontScale()); }
-  private collapseHeight(): number {
-    return readerScaledControlHeight(26, TYPE_READER_DIRECTORY_COLLAPSE.lineHeightFp as number, this.fontScale());
-  }
+  private panelWidth(): number { return computePanelWidth(this.geometrySpec()); }
+  private innerWidth(): number { return computeInnerWidth(this.geometrySpec()); }
+  private panelHeight(): number { return computePanelHeight(this.geometrySpec()); }
+  private fontScale(): number { this.readerWindowMetricsRevision; return directoryFontScale(readerWindowMetrics().systemFontScale); }
+  private panelHeaderHeight(): number { return computePanelHeaderHeight(this.fontScale()); }
+  private collapseHeight(): number { return computeCollapseHeight(this.fontScale()); }
   private catalogToolbar(): boolean { return this.standaloneCatalog && !this.embeddedInControl && this.activeTab === 'directory'; }
-  private queryHeight(): number {
-    return readerCompactSearchHeight(DIRECTORY_TOOL_SIZE, TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number, this.fontScale());
-  }
+  private queryHeight(): number { return computeQueryHeight(this.fontScale()); }
   private tabStripHeight(): number { return this.tabHeight() + 6; }
   private toolbarInputMinimumWidth(): number {
     const scale = this.fontScale();
@@ -1600,258 +1307,81 @@ export struct FullDirectoryPanel {
     this.toolbarInputWidthCached = width;
     return width;
   }
-  private searchControlsHeight(): number {
-    const catalog = this.catalogToolbar();
-    return readerDirectoryToolbarBudget(this.innerWidth(), this.activeTab === 'directory',
-      this.queryHeight(), this.toolbarInputMinimumWidth(), 0, catalog).height + (this.embeddedInControl ? 0 : 1);
-  }
-  private embeddedToolbarGrowth(): number {
-    return (this.searchControlsHeight() - 52) * this.controlProgress();
-  }
-  private heights(): ReaderFullDirectoryHeights {
-    const heights = readerFullDirectoryHeights(this.panelHeight());
-    const headerGrowth = this.panelHeaderHeight() - 30;
-    const queryGrowth = this.searchControlsHeight() - (this.embeddedInControl ? 52 : 51);
-    const tabGrowth = this.tabStripHeight() - 42;
-    return { panel: heights.panel, content: heights.content, body: Math.max(0, heights.body - headerGrowth),
-      chapterList: Math.max(0, heights.chapterList - headerGrowth - queryGrowth - tabGrowth - this.standaloneFooterHeight() + 48),
-      bookmarkList: Math.max(0, heights.bookmarkList - headerGrowth - queryGrowth - tabGrowth) };
-  }
-
-  private contentHeight(): number {
-    return this.heights().content;
-  }
-
-  private bodyContentHeight(): number {
-    if (this.embeddedInControl) return this.panelHeight();
-    return this.heights().body;
-  }
-
-  private chapterListHeight(): number {
-    if (this.standaloneShort()) return Math.max(0, this.standaloneAvailableHeight() - this.standaloneEditorHeight());
-    if (this.detailPage) return Math.max(0, this.panelHeight() - this.standaloneEditorHeight() - this.standaloneFooterHeight());
-    if (this.embeddedInControl) {
-      return Math.max(0, this.panelHeight() - this.controlValue(48, 99) - this.embeddedToolbarGrowth() - 48 * this.controlProgress() - 1);
-    }
-    return this.heights().chapterList;
-  }
-
-  private bookmarkListHeight(): number {
-    if (this.standaloneShort()) return Math.max(0, this.standaloneAvailableHeight() - this.standaloneEditorHeight());
-    if (this.detailPage) return Math.max(0, this.panelHeight() - this.standaloneEditorHeight());
-    if (this.embeddedInControl) return Math.max(0, this.panelHeight() - this.controlValue(47, 99) - this.embeddedToolbarGrowth() - 1);
-    return this.heights().bookmarkList;
-  }
-
-  private bookmarkBodyViewportHeight(): number {
-    if (!this.embeddedInControl) return this.bookmarkListHeight();
-    // Empty/loading/error states center inside their parent's height. Keep
-    // that parent inside the visible Quick/Full clip, not the Full mount box.
-    return Math.max(0, this.bookmarkContentHeightAt(this.controlProgress()) - this.controlValue(47, 99) - this.embeddedToolbarGrowth() - 1);
-  }
-
-  private gripLeft(): number {
-    const figmaLeft = this.expandedLayout ? 489 : 134;
-    return Math.min(figmaLeft, Math.max(0, this.panelWidth() - 42));
-  }
-
-  private controlProgress(): number {
-    return Number.isFinite(this.motionProgress) ? Math.max(0, Math.min(1, this.motionProgress)) : 1;
-  }
-
-  private controlValue(quick: number, full: number): number {
-    return quick + (full - quick) * this.controlProgress();
-  }
-
-  private directoryRowHeight(): number {
-    const base = this.detailPage ? 48 : 44;
-    return this.detailPage ? Math.max(base, readerScaledControlHeight(base, 20, this.fontScale())) : readerScaledControlHeight(base, 20, this.fontScale());
-  }
-
+  private searchControlsHeight(): number { return computeSearchControlsHeight(this.geometrySpec()); }
+  private embeddedToolbarGrowth(): number { return (this.searchControlsHeight() - 52) * this.controlProgress(); }
+  private heights(): ReaderFullDirectoryHeights { return computeDirectoryHeights(this.geometrySpec()); }
+  private contentHeight(): number { return this.heights().content; }
+  private bodyContentHeight(): number { return this.embeddedInControl ? this.panelHeight() : this.heights().body; }
+  private chapterListHeight(): number { return computeChapterListHeight(this.geometrySpec()); }
+  private bookmarkListHeight(): number { return computeBookmarkListHeight(this.geometrySpec()); }
+  private bookmarkBodyViewportHeight(): number { return computeBookmarkBodyViewportHeight(this.geometrySpec()); }
+  private gripLeft(): number { return Math.min(this.expandedLayout ? 489 : 134, Math.max(0, this.panelWidth() - 42)); }
+  private controlProgress(): number { return clampControlProgress(this.motionProgress); }
+  private controlValue(quick: number, full: number): number { return lerpControlValue(quick, full, this.motionProgress); }
+  private directoryRowHeight(): number { return computeDirectoryRowHeight(this.geometrySpec()); }
   private directoryListRowHeight(): number {
     const progress = this.controlProgress();
-    return this.embeddedInControl && progress > 0 && progress < 1 ?
-      this.motionStableDirectoryRowHeight : this.directoryRowHeight();
+    return this.embeddedInControl && progress > 0 && progress < 1 ? this.motion.motionStableDirectoryRowHeight : this.directoryRowHeight();
   }
-
   private directoryViewportHeightAt(progress: number): number {
     if (!this.embeddedInControl) return this.chapterListHeight();
     return progress >= 1 ? Math.max(0, this.fullListHeight) : Math.max(0, this.quickListHeight);
   }
-
   private directoryListViewportHeight(): number {
     const progress = this.controlProgress();
-    return this.embeddedInControl && progress > 0 && progress < 1 ?
-      this.motionStableDirectoryViewportHeight : this.directoryViewportHeightAt(progress);
+    return this.embeddedInControl && progress > 0 && progress < 1 ? this.motion.motionStableDirectoryViewportHeight : this.directoryViewportHeightAt(progress);
   }
-
   private directoryListWidth(): number {
     if (!this.embeddedInControl) return this.innerWidth();
     const progress = this.controlProgress();
     const endpoint = progress >= 1 ? this.fullListWidth : this.quickListWidth;
-    return progress > 0 && progress < 1 ?
-      (this.motionDirectionIncreasing ? this.fullListWidth : this.quickListWidth) : endpoint;
+    return progress > 0 && progress < 1 ? (this.motion.motionDirectionIncreasing ? this.fullListWidth : this.quickListWidth) : endpoint;
   }
-
-  private directoryPaddingXAt(progress: number): number {
-    if (!this.embeddedInControl) return TOK_SPACE_CONTROL_INLINE;
-    return progress >= 1 ? 10 : 16;
-  }
-
+  private directoryPaddingXAt(progress: number): number { return computeDirectoryPaddingXAt(this.embeddedInControl, progress); }
   private directoryListPaddingX(): number {
     const progress = this.controlProgress();
-    return this.embeddedInControl && progress > 0 && progress < 1 ?
-      this.motionStableDirectoryPaddingX : this.directoryPaddingXAt(progress);
+    return this.embeddedInControl && progress > 0 && progress < 1 ? this.motion.motionStableDirectoryPaddingX : this.directoryPaddingXAt(progress);
   }
-
-  /**
-   * Resolve the bookmark content width at an arbitrary progress without
-   * reading a future frame from the reactive host. ReaderControlPanel passes
-   * the live content width; when endpoint props are not wired yet, the source
-   * width track (252 -> 316 row width, i.e. 52vp panel delta) is extrapolated
-   * from that current sample. This keeps the fallback responsive on phones
-   * and tablets instead of baking one device's pixel values into the List.
-   */
-  private bookmarkContentWidthAt(progress: number): number {
-    if (!this.embeddedInControl) return this.innerWidth();
-    const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
-    const currentProgress = this.controlProgress();
-    const currentWidth = this.panelWidthOverride > 0 ? this.panelWidthOverride : this.controlValue(286, 338);
-    const quick = this.controlQuickContentWidth > 0 ? this.controlQuickContentWidth :
-      (this.panelWidthOverride > 0 ? currentWidth - 52 * currentProgress : 286);
-    const full = this.controlFullContentWidth > 0 ? this.controlFullContentWidth :
-      (this.panelWidthOverride > 0 ? currentWidth + 52 * (1 - currentProgress) : 338);
-    return Math.max(0, quick + (full - quick) * p);
-  }
-
-  private bookmarkContentHeightAt(progress: number): number {
-    if (!this.embeddedInControl) return this.panelHeight();
-    const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
-    const currentProgress = this.controlProgress();
-    const quick = this.controlQuickContentHeight > 0 ? this.controlQuickContentHeight : 190;
-    let full = this.controlFullContentHeight;
-    if (!(full > 0)) {
-      const currentHeight = this.panelHeightOverride > 0 ? this.panelHeightOverride :
-        (this.expandedLayout ? 782 : 666);
-      // The content track is linear. Infer the Full endpoint from any
-      // non-zero sample; use the design fallback only at the exact Quick
-      // endpoint where division would be undefined.
-      full = currentProgress > 0.0001 ?
-        quick + (currentHeight - quick) / currentProgress : (this.expandedLayout ? 782 : 666);
-    }
-    return Math.max(0, quick + (full - quick) * p);
-  }
-
-  private bookmarkVisualRowWidthAt(progress: number): number {
-    const contentWidth = this.bookmarkContentWidthAt(progress);
-    const padding = this.embeddedInControl ? this.bookmarkPaddingXAt(progress) : TOK_SPACE_CONTROL_INLINE;
-    return Math.max(0, contentWidth - 2 - 2 * padding);
-  }
-
-  private bookmarkVisualRowHeight(progress: number): number {
-    return this.embeddedInControl ?
-      sampleReaderControlBookmark(progress, this.bookmarkVisualRowWidthAt(progress)).card.height : BOOKMARK_ROW_HEIGHT;
-  }
-
-  private bookmarkViewportWidthAt(progress: number): number {
-    return this.embeddedInControl ? Math.max(0, this.bookmarkContentWidthAt(progress) - 2) : 0;
-  }
-
-  private bookmarkViewportHeightAt(progress: number): number {
-    if (!this.embeddedInControl) return 0;
-    const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
-    return Math.max(0, this.bookmarkContentHeightAt(p) - this.controlValueAt(47, 99, p) - 1);
-  }
-
-  private bookmarkPaddingXAt(progress: number): number {
-    if (!this.embeddedInControl) return TOK_SPACE_CONTROL_INLINE;
-    const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
-    return 15 + (10 - 15) * p;
-  }
-
-  private controlValueAt(quick: number, full: number, progress: number): number {
-    const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 1));
-    return quick + (full - quick) * p;
-  }
-
+  private bookmarkContentHeightAt(progress: number): number { return computeBookmarkContentHeightAt(this.geometrySpec(), progress); }
+  private bookmarkVisualRowHeight(progress: number): number { return computeBookmarkVisualRowHeight(this.geometrySpec(), progress); }
+  private bookmarkViewportWidthAt(progress: number): number { return this.embeddedInControl ? Math.max(0, computeBookmarkContentWidthAt(this.geometrySpec(), progress) - 2) : 0; }
+  private bookmarkViewportHeightAt(progress: number): number { return computeBookmarkViewportHeightAt(this.geometrySpec(), progress); }
+  private bookmarkPaddingXAt(progress: number): number { return computeBookmarkPaddingXAt(this.embeddedInControl, progress); }
   private bookmarkListLayoutRowHeight(): number {
     if (!this.embeddedInControl) return 0;
     const progress = this.controlProgress();
-    return progress > 0 && progress < 1 ? this.motionStableBookmarkRowHeight :
-      this.bookmarkVisualRowHeight(progress);
+    return progress > 0 && progress < 1 ? this.motion.motionStableBookmarkRowHeight : this.bookmarkVisualRowHeight(progress);
   }
-
   private bookmarkListLayoutViewportWidth(): number {
     if (!this.embeddedInControl) return 0;
     const progress = this.controlProgress();
-    return progress > 0 && progress < 1 ? this.motionStableBookmarkViewportWidth :
-      this.bookmarkViewportWidthAt(progress);
+    return progress > 0 && progress < 1 ? this.motion.motionStableBookmarkViewportWidth : this.bookmarkViewportWidthAt(progress);
   }
-
   private bookmarkListLayoutViewportHeight(): number {
     if (!this.embeddedInControl) return 0;
     const progress = this.controlProgress();
-    return progress > 0 && progress < 1 ? this.motionStableBookmarkViewportHeight :
-      this.bookmarkViewportHeightAt(progress);
+    return progress > 0 && progress < 1 ? this.motion.motionStableBookmarkViewportHeight : this.bookmarkViewportHeightAt(progress);
   }
-
   private bookmarkListLayoutPaddingX(): number {
     if (!this.embeddedInControl) return -1;
     const progress = this.controlProgress();
-    return progress > 0 && progress < 1 ? this.motionStableBookmarkPaddingX : this.bookmarkPaddingXAt(progress);
+    return progress > 0 && progress < 1 ? this.motion.motionStableBookmarkPaddingX : this.bookmarkPaddingXAt(progress);
   }
-
-  private bookmarkRowWidth(): number {
-    return Math.max(0, this.innerWidth() - 2 -
-      2 * (this.embeddedInControl ? this.controlValue(15, 10) : TOK_SPACE_CONTROL_INLINE));
-  }
-
+  private bookmarkRowWidth(): number { return computeBookmarkRowWidth(this.geometrySpec()); }
   private standaloneBookmarkSize(): ReaderStandaloneBookmarkSize | undefined {
     if (this.embeddedInControl || this.readerWindowMetricsRevision < 0) return undefined;
     return measureReaderStandaloneBookmark(this.getUIContext(), this.bookmarkRowWidth(), this.fontScale());
   }
-
-  private listRowHeight(tab: string): number {
-    if (tab !== 'bookmarks') return this.directoryRowHeight();
-    return this.embeddedInControl ?
-      sampleReaderControlBookmark(this.controlProgress(), this.bookmarkRowWidth()).card.height :
-      this.standaloneBookmarkSize()?.rowHeight ?? BOOKMARK_ROW_HEIGHT;
-  }
-
-  private tabHeight(): number {
-    return readerScaledControlHeight(this.embeddedInControl ? 36 : 44,
-      TYPE_READER_DIRECTORY_TAB.lineHeightFp as number, this.fontScale());
-  }
-
-  private embeddedTabWidth(): number {
-    return Math.min(this.controlValue(127, 160), Math.max(0, (this.panelWidth() - 18) / 2));
-  }
-
-  private activeTabLineWidth(): number {
-    const figmaWidth = this.expandedLayout ? 176 : 83;
-    return Math.min(figmaWidth, Math.max(0, (this.innerWidth() - TOK_SPACE_XS * 2) / 2));
-  }
-
-  private isCurrent(entry: LocalReadingTocEntry): boolean {
-    return entry.index === this.currentChapterIndex;
-  }
-
-  private currentEntry(): LocalReadingTocEntry | undefined {
-    return this.directoryPublication.entryAt(this.directoryDataRevision, this.currentChapterIndex);
-  }
-
-  private currentTitle(): string {
-    const entry = this.currentEntry();
-    if (entry === undefined) return '尚未开始阅读';
-    return entry.title.trim().length > 0 && entry.title.trim() !== '第话' && entry.title.trim() !== '第 话' ?
-      entry.title : `第${Math.max(1, entry.index + 1)}话`;
-  }
-
+  private listRowHeight(tab: string): number { return computeListRowHeight(this.geometrySpec(), tab); }
+  private tabHeight(): number { return computeTabHeight(this.embeddedInControl, this.fontScale()); }
+  private embeddedTabWidth(): number { return Math.min(this.controlValue(127, 160), Math.max(0, (this.panelWidth() - 18) / 2)); }
+  private activeTabLineWidth(): number { return Math.min(this.expandedLayout ? 176 : 83, Math.max(0, (this.innerWidth() - TOK_SPACE_XS * 2) / 2)); }
+  private isCurrent(entry: LocalReadingTocEntry): boolean { return entry.index === this.currentChapterIndex; }
+  private currentEntry(): LocalReadingTocEntry | undefined { return this.directoryPublication.entryAt(this.directoryDataRevision, this.currentChapterIndex); }
+  private currentTitle(): string { return formatDirectoryCurrentTitle(this.currentEntry()); }
   private currentPosition(): string {
     const entry = this.currentEntry();
-    if (entry === undefined) {
-      return '—';
-    }
+    if (entry === undefined) return '—';
     const ordinal = this.directoryPublication.readableRankAt(this.directoryDataRevision, entry.index);
     const count = this.directoryPublication.readableCountAt(this.directoryDataRevision);
     return ordinal === undefined ? '' : `${ordinal + 1} / ${count}`;
