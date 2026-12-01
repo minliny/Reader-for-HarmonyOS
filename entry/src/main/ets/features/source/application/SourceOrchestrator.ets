@@ -143,9 +143,9 @@ export class SourceOrchestrator {
     this.emit = emit; this.isCurrent = current; this.emitStatus = status; this.emitProjection = projection;
     this.unsubscribeSourceChanges?.();
     this.unsubscribeSourceChanges = this.owner.observeSourceManagementChanges((): void => this.onExternalSourceChange());
-    if (this.hasRead) { try { emit(this.sources); } catch (_) {} }
+    if (this.hasRead) { try { emit(this.sources); } catch (_) { /* Detached source list subscriber must not block attach. */ } }
     if (!this.isCurrentSession(session)) return true;
-    try { projection(this.latestProjection); } catch (_) {}
+    try { projection(this.latestProjection); } catch (_) { /* Detached projection subscriber must not block attach. */ }
     const receipt = this.latestProjection.receipt;
     if (receipt !== undefined && this.isCurrentSession(session)) {
       this.publishStatus(
@@ -397,7 +397,9 @@ export class SourceOrchestrator {
             this.cachedGroups = catalog;
             this.cachedGroupsRevision = groupRevision;
           }
-        } catch (_) {}
+        } catch (error) {
+          hilog.warn(DOMAIN, 'Reader', 'Prewarm group catalog failed: %{private}s', errorMessageOf(error));
+        }
       }
     }).finally((): void => {
       if (this.prewarmPromise === task) this.prewarmPromise = undefined;
@@ -561,7 +563,7 @@ export class SourceOrchestrator {
     this.latestProjection = { action: previous.action, sourceId: previous.sourceId, receipt: previous.receipt,
       readFacts: previous.readFacts, confirmedParts: previous.confirmedParts, importIdentity: previous.importIdentity,
       original: this.gateway.originalMutationSnapshot(), explicitLoading: previous.explicitLoading };
-    try {this.emitProjection(this.latestProjection);} catch (_) {}
+    try {this.emitProjection(this.latestProjection);} catch (_) { /* Detached projection subscriber is ignored. */ }
   }
   private originalBlocked(): boolean { return this.gateway.originalMutationSnapshot()?.blocked===true; }
   retryLoad(): void {
@@ -1043,7 +1045,9 @@ export class SourceOrchestrator {
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
           this.publishStatus('error', `书源导入失败：${error.message}`);
-          try { onFailure(error); } catch (_) {}
+          try { onFailure(error); } catch (callbackError) {
+            hilog.warn(DOMAIN, 'Reader', 'Source import failure callback threw: %{private}s', errorMessageOf(callbackError));
+          }
         }
         hilog.error(DOMAIN, 'Reader',
           'Book-source import failed; page kept unchanged: %{private}s', error.message);
@@ -1323,7 +1327,7 @@ export class SourceOrchestrator {
       readFacts: projectOperationFacts({ phase,
       value: this.hasRead ? this.sources : undefined, canRetry: phase === 'failed',
       generation: ++sourceProjectionGeneration, message }) };
-    try { this.emitProjection(this.latestProjection); } catch (_) {}
+    try { this.emitProjection(this.latestProjection); } catch (_) { /* Detached projection subscriber is ignored. */ }
   }
 
   private publishReceipt(session: number, action: string, sourceId: string,
@@ -1341,7 +1345,7 @@ export class SourceOrchestrator {
       confirmedParts: confirmedParts ?? retainedParts, importIdentity, original,
       explicitLoading: previous.explicitLoading };
     if (this.isCurrentSession(session)) {
-      try { this.emitProjection(this.latestProjection); } catch (_) {}
+      try { this.emitProjection(this.latestProjection); } catch (_) { /* Detached projection subscriber is ignored. */ }
     }
     if (this.isCurrentSession(session) && this.latestProjection.receipt === receipt) {
       this.publishStatus(readback === 'reading' ? 'loading' : readback === 'failed' || confirmation !== 'confirmed' ? 'warning' : 'idle',
@@ -1590,13 +1594,13 @@ export class SourceOrchestrator {
     if (next === this.sources) return;
     this.sources = next;
     this.sourceIndex = new SourceListIndex(next);
-    if (this.isCurrentSession(this.session)) { try { this.emit(this.sources); } catch (_) {} }
+    if (this.isCurrentSession(this.session)) { try { this.emit(this.sources); } catch (_) { /* Detached source list subscriber is ignored. */ } }
   }
 
   private publishStatus(kind: SourceManagementStatusKind, message: string): void {
     if (this.isCurrentSession(this.session)) {
       const original=this.gateway.originalMutationSnapshot();
-      try { this.emitStatus(original?.blocked ? 'warning' : kind,original?.blocked ? original.message : message); } catch (_) {}
+      try { this.emitStatus(original?.blocked ? 'warning' : kind,original?.blocked ? original.message : message); } catch (_) { /* Detached status subscriber is ignored. */ }
     }
   }
 }

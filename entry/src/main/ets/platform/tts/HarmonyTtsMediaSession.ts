@@ -195,14 +195,14 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   private static release(session: avSession.AVSession): Promise<void> {
     const task = HarmonyTtsMediaSession.releaseTail.then(async (): Promise<void> => {
       if (HarmonyTtsMediaSession.released.has(session)) return;
-      try { session.off('play'); } catch (_) {}
-      try { session.off('pause'); } catch (_) {}
-      try { session.off('stop'); } catch (_) {}
-      try { session.off('playNext'); } catch (_) {}
-      try { session.off('playPrevious'); } catch (_) {}
+      try { session.off('play'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
+      try { session.off('pause'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
+      try { session.off('stop'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
+      try { session.off('playNext'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
+      try { session.off('playPrevious'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
       const speedListener = HarmonyTtsMediaSession.speedListeners.get(session);
       if (speedListener !== undefined) {
-        try { session.off('setSpeed', speedListener); } catch (_) {}
+        try { session.off('setSpeed', speedListener); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
       }
       try { await session.deactivate(); } catch (_) { /* Destroy supplies the authoritative receipt. */ }
       // The retired owner retains this exact identity until destroy succeeds.
