@@ -297,17 +297,17 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.keyboardOverride = undefined;
     ReaderWindowCoordinator.desiredReaderWindowOwner = undefined;
     if (win !== undefined && ReaderWindowCoordinator.windowSizeListener !== undefined) {
-      try { win.off('windowSizeChange', ReaderWindowCoordinator.windowSizeListener); } catch (_error) {}
+      try { win.off('windowSizeChange', ReaderWindowCoordinator.windowSizeListener); } catch (_error) { /* Teardown ignores detached window listener. */ }
     }
     if (win !== undefined && ReaderWindowCoordinator.avoidAreaListener !== undefined) {
-      try { win.off('avoidAreaChange', ReaderWindowCoordinator.avoidAreaListener); } catch (_error) {}
+      try { win.off('avoidAreaChange', ReaderWindowCoordinator.avoidAreaListener); } catch (_error) { /* Teardown ignores detached avoid-area listener. */ }
     }
     if (win !== undefined && ReaderWindowCoordinator.windowRectListener !== undefined) {
-      try { win.off('windowRectChange', ReaderWindowCoordinator.windowRectListener); } catch (_error) {}
-      try { win.off('rectChangeInGlobalDisplay', ReaderWindowCoordinator.windowRectListener); } catch (_error) {}
+      try { win.off('windowRectChange', ReaderWindowCoordinator.windowRectListener); } catch (_error) { /* Teardown ignores unsupported rect listener. */ }
+      try { win.off('rectChangeInGlobalDisplay', ReaderWindowCoordinator.windowRectListener); } catch (_error) { /* Teardown ignores unsupported global rect listener. */ }
     }
     if (ReaderWindowCoordinator.displayChangeListener !== undefined) {
-      try { display.off('change', ReaderWindowCoordinator.displayChangeListener); } catch (_error) {}
+      try { display.off('change', ReaderWindowCoordinator.displayChangeListener); } catch (_error) { /* Teardown ignores detached display listener. */ }
     }
     ReaderWindowCoordinator.windowRectListener = undefined;
     ReaderWindowCoordinator.displayChangeListener = undefined;
@@ -539,9 +539,9 @@ export class ReaderWindowCoordinator {
     };
     // Position-only moves and same-size rotation need a refresh too. Snapshot
     // equality below deduplicates overlapping size/rect/avoid notifications.
-    try { win.on('windowRectChange', ReaderWindowCoordinator.windowRectListener); } catch (_error) {}
-    try { win.on('rectChangeInGlobalDisplay', ReaderWindowCoordinator.windowRectListener); } catch (_error) {}
-    try { display.on('change', ReaderWindowCoordinator.displayChangeListener); } catch (_error) {}
+    try { win.on('windowRectChange', ReaderWindowCoordinator.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'windowRectChange listener unavailable: %{private}s', String(error)); }
+    try { win.on('rectChangeInGlobalDisplay', ReaderWindowCoordinator.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'rectChangeInGlobalDisplay listener unavailable: %{private}s', String(error)); }
+    try { display.on('change', ReaderWindowCoordinator.displayChangeListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'display.change listener unavailable: %{private}s', String(error)); }
   }
 
   private static nextWindowPolicyRevision(): number {
@@ -922,7 +922,7 @@ export class ReaderWindowCoordinator {
       try {
         const rect = win.getWindowAvoidAreaIgnoringVisibility(window.AvoidAreaType.TYPE_SYSTEM).topRect;
         if (rect.height > 0) return ReaderWindowCoordinator.rectVp(rect, density);
-      } catch (_error) {}
+      } catch (_error) { /* Ignore avoid-area fallback failure on unsupported/unmounted windows. */ }
     }
     return ReaderWindowCoordinator.topAvoidRectVp(window.AvoidAreaType.TYPE_SYSTEM, density);
   }
@@ -940,7 +940,7 @@ export class ReaderWindowCoordinator {
           (corner.position.y + (info.y ?? 0)) / density - globalRect.top,
           Math.max(0, corner.radius / density));
       }
-    } catch (_error) {}
+    } catch (_error) { /* Display cutout metadata is optional across device classes. */ }
     return result;
   }
 

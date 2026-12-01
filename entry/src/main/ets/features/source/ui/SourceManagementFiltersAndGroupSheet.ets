@@ -358,10 +358,10 @@ export class SourceManagementFiltersOwner {
             !this.ownsGroupSelection(selection) || this.paint().groupClosing : this.host.presentation.groupOpen())) return;
         const controller = this.host.native.getUIContext().getFocusController();
         for (const target of targets) {
-          try { controller.requestFocus(target); return; } catch (_unavailableTarget) {}
+          try { controller.requestFocus(target); return; } catch (_unavailableTarget) { /* Probe next candidate focus target if node is absent. */ }
         }
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* Group sheet focus scheduling skips when UI context is unmounted. */ }
   }
 
   recordMoreAnchor(identity: string, area: Area): void {
@@ -398,9 +398,9 @@ export class SourceManagementFiltersOwner {
       context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
         if (!this.host.opening.managementBackIsCurrent(identity) || !this.host.opening.managementInputIsCurrent() || this.host.presentation.groupOpen() ||
           this.host.presentation.batchMode() || this.host.view.v9Pane() !== 'list' || revision !== this.moreFocusRevision) return;
-        try { context.getFocusController().requestFocus(id); } catch (_unbound) {}
+        try { context.getFocusController().requestFocus(id); } catch (_unbound) { /* Focus restore ignores absent or detached row target. */ }
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* More-focus callback scheduling skips when UI context is unmounted. */ }
   }
 
   moreActions(): ReaderMenuActionView[] {
@@ -525,10 +525,10 @@ export class SourceManagementFiltersOwner {
             density: scope.density, systemFontScale: scope.systemFontScale, fontScale: scope.fontScale,
             rowAnchor: scope.rowAnchor, lane, phase, revision, labels,
           });
-        } catch (_detached) {}
+        } catch (_detached) { /* Post-frame filter measurement skips if sheet detached. */ }
       };
       context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
-    } catch (_detached) {}
+    } catch (_detached) { /* Filter measurement scheduling skips when UI context is detached. */ }
   }
 
   private prepareVerificationGroupText(): void {
@@ -577,10 +577,10 @@ export class SourceManagementFiltersOwner {
             rowAnchor: scope.rowAnchor, scope: 'group-menu', phase, selectionId: identity,
             revision, labels,
           });
-        } catch (_detached) {}
+        } catch (_detached) { /* Post-frame group-menu measurement skips if sheet detached. */ }
       };
       context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
-    } catch (_detached) {}
+    } catch (_detached) { /* Group-menu measurement scheduling skips when UI context is detached. */ }
   }
 
   private normalizedSourceGroup(source: BookSource): string {

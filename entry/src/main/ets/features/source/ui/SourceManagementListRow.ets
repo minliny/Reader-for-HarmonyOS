@@ -404,7 +404,7 @@ export class SourceManagementListOwner {
       (): number => this.host.native.geometry().content.startInset);
     this.listMounted = true;
     if (this.pendingScroll === undefined && this.pendingSourceAnchor.length === 0) {
-      try { this.sourceScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+      try { this.sourceScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Unbound scroller during initial mount is ignored. */ }
     } else this.scheduleSourceAnchorRestore();
   }
 
@@ -431,7 +431,7 @@ export class SourceManagementListOwner {
     let offset = 0;
     try {
       offset = this.sourceScroller.currentOffset()?.yOffset ?? 0;
-    } catch (_unbound) {}
+    } catch (_unbound) { /* Unbound scroller defaults header scrolled state to index check. */ }
     this.host.presentation.setHeaderScrolled(this.firstVisibleListIndex > 0 || offset > 4);
   }
 
@@ -547,7 +547,7 @@ export class SourceManagementListOwner {
               pending.layoutKey === this.scrollLayoutKey()) {
               this.sourceScroller.scrollTo({ xOffset: 0, yOffset: pending.offset, animation: false });
             } else this.sourceScroller.scrollEdge(Edge.Top);
-          } catch (_unbound) {}
+          } catch (_unbound) { /* Scroll restore skips safely if scroller detached before callback. */ }
           this.cancelScrollRestore();
           return;
         }
@@ -572,7 +572,7 @@ export class SourceManagementListOwner {
               if (rect.height > 0 && Number.isFinite(rect.y)) this.sourceScroller.scrollBy(0, rect.y - desired);
               this.firstVisibleListIndex = index + 1;
             }
-          } catch (_unbound) {}
+          } catch (_unbound) { /* Anchor restore skips safely if scroller detached before measurement. */ }
           this.cancelScrollRestore();
           this.observeRestoredScroll(pending);
         }));
@@ -632,7 +632,7 @@ export class SourceManagementListOwner {
         const measured = this.readCurrentScroll();
         if (measured !== undefined) this.observeVerificationScroll('restored', measured, saved);
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* Post-frame scroll verification skips once component unmounts. */ }
   }
 
   sourceAnchorReadPending(): boolean {
@@ -936,7 +936,7 @@ export class SourceManagementListOwner {
         layoutMatchesSaved: saved !== undefined && saved.layoutKey === scroll.layoutKey,
         filterMatchesSaved: saved !== undefined && saved.filterKey === scroll.filterKey };
       ReaderUIVerificationProbe.emit('source.scroll', 'business', observation);
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* Verification emission skips safely when window or context unmounts. */ }
   }
 
   verificationTextLayoutScope(scope: 'default' | 'group' | 'surface' | 'reserved' = 'default'): SourceTextLayoutScope | undefined {
@@ -995,7 +995,7 @@ export class SourceManagementListOwner {
             density: scope.density, systemFontScale: scope.systemFontScale, fontScale: scope.fontScale,
             rowAnchor: scope.rowAnchor, labels,
           });
-        } catch (_detached) {}
+        } catch (_detached) { /* Verification text-frame probe skips once row detaches. */ }
       };
       context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
       if (reserved) {
@@ -1004,7 +1004,7 @@ export class SourceManagementListOwner {
         this.verificationTextFrameKey = key;
         if (this.view.typography.filtersPrepared()) this.view.typography.measureInitialFilters();
       }
-    } catch (_detached) {}
+    } catch (_detached) { /* Verification scheduling skips cleanly when UI context is detached. */ }
   }
 
   onBatchApplied(): void { this.endBatch(); }
@@ -1091,7 +1091,7 @@ export class SourceManagementListOwner {
         const scroller = this.sourceScroller;
         setTimeout((): void => {
           if (!this.host.opening.mounted() || !this.listMounted) return;
-          try { scroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+          try { scroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Deferred top scroll ignores unbound scroller after teardown. */ }
         }, 0);
       }
     } else this.scheduleSourceAnchorRestore();
@@ -1123,7 +1123,7 @@ export class SourceManagementListOwner {
           Math.abs(this.host.native.geometry().content.startInset - previousTop) <= .5) return;
         try {
           if (stillAtPreviousTop()) this.sourceScroller.scrollEdge(Edge.Top);
-        } catch (_unbound) {}
+        } catch (_unbound) { /* Post-inset scroll adjustment ignores unbound scroller. */ }
       }));
     } catch (_detached) {
       this.headerTopAlignmentScheduled = false;

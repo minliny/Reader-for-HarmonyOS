@@ -639,7 +639,7 @@ export class ReadingEntryHost {
       if (!current() || (shelf !== undefined && shelf.projectionRevision !== revision)) return undefined;
       return shelf?.books.filter(book => book.contentKind === undefined || book.contentKind === 'text').map(book =>
         ({ sourceId: book.sourceId, bookId: book.bookId, ...(book.contentKind === undefined ? {} : { contentKind: book.contentKind }) }));
-    }, allowed).catch(error => { if (allowed()) { try { context.diagnostic(errorMessageOf(error)); } catch (_) {} } });
+    }, allowed).catch(error => { if (allowed()) { try { context.diagnostic(errorMessageOf(error)); } catch (_) { /* Best-effort diagnostic emission must not reject caller. */ } } });
   }
   preparationVisibilityChanged(context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds): void {
     if (!this.runtimeCurrent() || !context.isCurrent()) return;
@@ -747,7 +747,11 @@ export class ReadingEntryHost {
       if (changed || this.state.verdict !== 'readable') void this.probe(scope);
       void this.projectDirectory(scope);
       void this.resolveSourceName(refreshed, scope, lease);
-      if (this.state.inBookshelf) { try { lease.refreshShelf(); } catch (_) {} }
+      if (this.state.inBookshelf) {
+        try { lease.refreshShelf(); } catch (error) {
+          hilog.warn(0x5244, 'Reader', 'Reading entry shelf refresh callback failed: %{private}s', errorMessageOf(error));
+        }
+      }
     } catch (error) { if (current()) this.backgroundFailure(scope, lease, 'detail-refresh', error); }
   }
   private async readMembership(session: RemoteReadingSession, scope: number, lease: ReadingEntryLease): Promise<void> {
@@ -800,7 +804,9 @@ export class ReadingEntryHost {
     if (membership.generation !== this.membershipGeneration) {
       this.state = { ...this.state, inBookshelf: membership.value };
     }
-    try { lease.changed(this.snapshot()); } catch (_) {}
+    try { lease.changed(this.snapshot()); } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Reading entry snapshot listener failed: %{private}s', errorMessageOf(error));
+    }
   }
   private setVerdict(verdict: RemoteContentVerdict, scope: number, lease: ReadingEntryLease): void {
     if (!this.current(scope, lease)()) return; this.state = { ...this.state, verdict }; this.publish(scope, lease);
@@ -808,7 +814,9 @@ export class ReadingEntryHost {
   private backgroundFailure(scope: number, lease: ReadingEntryLease, stage: string, error: unknown): void {
     this.state = { ...this.state, backgroundError: errorMessageOf(error) }; this.publish(scope, lease); this.diagnostic(lease, stage, error);
   }
-  private diagnostic(lease: ReadingEntryLease, stage: string, error: unknown): void { try { lease.diagnostic(stage, errorMessageOf(error)); } catch (_) {} }
+  private diagnostic(lease: ReadingEntryLease, stage: string, error: unknown): void {
+    try { lease.diagnostic(stage, errorMessageOf(error)); } catch (_) { /* Diagnostic emission cannot fail entry recovery. */ }
+  }
   private admissionDiagnostic(scope: number, lease: ReadingEntryLease,
     identity: { sourceId: string; bookId: string }, startedAt: number, mode?: string): void {
     if (!this.current(scope, lease)()) return;
@@ -824,7 +832,9 @@ export class ReadingEntryHost {
       }
     } catch (_) { /* Diagnostics cannot change acquired catalog/body facts. */ }
   }
-  private notice(lease: ReadingEntryLease, title: string, message: string): void { try { lease.notice(title, message); } catch (_) {} }
+  private notice(lease: ReadingEntryLease, title: string, message: string): void {
+    try { lease.notice(title, message); } catch (_) { /* Detached notice listener must not throw into state machine. */ }
+  }
   private sameBook(session: RemoteReadingSession | undefined, book: { sourceId: string; bookId: string }): boolean {
     return session?.identity.sourceId === book.sourceId && session.identity.bookId === book.bookId;
   }

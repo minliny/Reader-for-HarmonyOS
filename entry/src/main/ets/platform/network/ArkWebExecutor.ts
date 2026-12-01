@@ -216,7 +216,7 @@ export class ArkWebExecutor {
   private emitDiagnostic(kind: string, job?: ArkWebJob | ArkWebSurface, url?: string): void {
     // Optional observer is mounted only by the guarded diagnostic page. It
     // must never change production completion or selection behavior.
-    try { this.diagnosticObserver?.({ kind, at: Date.now(), requestId: job?.requestId, url }); } catch (_) {}
+    try { this.diagnosticObserver?.({ kind, at: Date.now(), requestId: job?.requestId, url }); } catch (_) { /* Diagnostic observer failure must not affect ArkWeb execution. */ }
   }
 
   attachPresentation(listener: (presentation: ArkWebPresentation) => void): void {
@@ -254,7 +254,7 @@ export class ArkWebExecutor {
   attachController(surface: ArkWebSurface): void {
     const lease = this.surfaceLease;
     if (lease?.surface !== surface || lease.retired || this.active?.surface !== surface || this.active.cancelled) {
-      try { surface.controller.stop(); } catch (_) {}
+      try { surface.controller.stop(); } catch (_) { /* Controller may already be detached or destroyed. */ }
       return;
     }
     lease.attached = true;
@@ -297,7 +297,7 @@ export class ArkWebExecutor {
     if (disposition === 'denyPage' && this.active !== undefined) {
       this.active.networkDenied = true;
       this.rejectResourceCapture(this.active, this.hostFailure('NETWORK_POLICY_DENIED', '书源网页请求了不允许的网络地址', false, { phase: 'resource' }));
-      try { surface.controller.stop(); } catch (_) {}
+      try { surface.controller.stop(); } catch (_) { /* Controller may already be detached during deny cleanup. */ }
     }
     return disposition !== 'allow';
   }
@@ -421,7 +421,7 @@ export class ArkWebExecutor {
     job.nativeFailure = failure;
     this.rejectResourceCapture(job, failure);
     job.pendingWaitReject?.(failure);
-    try { job.surface?.controller.stop(); } catch (_) {}
+    try { job.surface?.controller.stop(); } catch (_) { /* Controller may already be detached after failure. */ }
   }
 
   /** Event-driven admission has no extra polling delay on every request. */
@@ -908,7 +908,7 @@ export class ArkWebExecutor {
       this.rejectResourceCapture(job, this.hostFailure('CANCELLED', 'ArkWeb job ended', false, { phase: 'resource' }));
       job.resourceCapture = undefined;
       if (job.interactive) {
-        try { this.publishPresentation(job, false, ''); } catch (_) {}
+        try { this.publishPresentation(job, false, ''); } catch (_) { /* Interactive presentation teardown ignores detached listeners. */ }
       }
       try {
         controller?.stop();
@@ -934,7 +934,7 @@ export class ArkWebExecutor {
           // disappear ACK retires an attached surface; an unmounted request can
           // be withdrawn immediately. Late attach is then rejected by identity.
           if (!lease.attached) lease.retired = true;
-          try { this.surfaceListener?.(undefined); } catch (_) {}
+          try { this.surfaceListener?.(undefined); } catch (_) { /* Teardown ignores detached surface listeners. */ }
         }
         if (job.proxyLease !== undefined) this.releaseProxyLease(job.proxyLease);
       }
