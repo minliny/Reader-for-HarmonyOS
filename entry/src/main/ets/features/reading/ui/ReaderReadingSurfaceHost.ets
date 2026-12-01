@@ -22,21 +22,11 @@ import { readerRenderStageKind } from './ReaderRenderStageSpec';
 import { ReaderControlDirectoryHost, type ReaderNativeControlFrameInput } from './ReaderControlDirectoryHost';
 import type { ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
 import { ReaderSourceSwitchOverlay } from './ReadingSourceSwitchOverlayHost';
-import { ReaderSmartGestureShortcut } from '../../../platform/interaction/HarmonySmartGestureHost';
 import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
-import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
-import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
-import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/ReaderHardwareKeyboard';
-import { HarmonySmartGestureHost } from '../../../platform/interaction/HarmonySmartGestureHost';
-import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
-  type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
-import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
-import { readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
-import { readerControlContentLocation } from './ReaderControlSessionState';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
 import type { ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
@@ -47,427 +37,86 @@ import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirect
 import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
 import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
-import { resolveMeasuredReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import { sameReaderAppearanceLayout } from './ReaderAppearanceRenderStyle';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementCoordinator';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
-import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
-import { READER_PHONE_REFERENCE_HEIGHT, READER_PHONE_REFERENCE_WIDTH,
-  READER_TABLET_REFERENCE_HEIGHT, READER_TABLET_REFERENCE_WIDTH } from './ReaderLayoutGeometry';
-import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
-import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
 import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderBookTurnSurface } from './ReaderBookTurnSurface';
-import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID } from './ReaderPageTurnNativeHost';
-import { ReaderBookmarkPaperWell } from './ReaderBookmarkFeedbackPaint';
-import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
 import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
-import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
-import { ReaderPageInteractionLayer } from './ReaderPageInteractionLayer';
-import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
 import { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderNativeParagraphRecipe } from './ReaderNativeParagraph';
-import type { ReaderPageGestureDecision, ReaderPageGestureState, ReaderPageTapIntent, ReaderPageTurnOutcome } from './ReaderPageGestureState';
-import { ReaderContinuousReadingStage, type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
+import type { ReaderPageTurnDirection, ReaderPageTurnOutcome } from './ReaderPageGestureState';
+import { type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { ReaderContinuousReadingProjection, type ReaderContinuousHighlight } from './ReaderContinuousReadingProjection';
 import { materializeReaderContinuousImage, materializeReaderContinuousText, materializeReaderContinuousTitle, ReaderContinuousTextStyleContext } from './ReaderContinuousFragmentMaterializer';
 import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
 import { type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
-import { ReaderBookmarkCornerFeedback, type ReaderBookmarkInteractionHost, type ReaderBookmarkRenderProjection } from './ReaderBookmarkInteractionHost';
-import { createReaderControlSessionState, type ReaderControlSessionState, type ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
-import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
+import { ReaderBookmarkCornerFeedback, type ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
-import { type ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import { type LocalReadingContentMetrics, type LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
-import { type ReaderPageTurnDirection } from './ReaderPageGestureState';
-import { ReaderPageTurnStage, type ReaderPageTurnRenderPage, type ReaderPageTurnSlot } from './ReaderPageTurnStage';
-import { ReaderBookmarkRibbonFrame } from '../presentation/ReaderPageBookmarkModel';
-import { type ReaderControlNavigationIntent } from './ReaderControlPresentationCoordinator';
-import { type ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
-import { batteryInfo } from '@kit.BasicServicesKit';
-import { formatReaderPageClock } from '../application/ReaderPageClock';
-import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
-import { createReaderTtsState, READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
-import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
-import { type ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
-import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot, type ReaderPageTurnStyle } from '../application/ReaderSettingsState';
-import type { ReadingPhase, ReadingOptionalRenderValue } from '../application/ReadingExperienceRenderSnapshots';
+import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
+import type { ReaderTtsState } from '../application/ReaderTtsState';
+import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../../../platform/interaction/HarmonySmartGestureHost';
+import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/ReaderHardwareKeyboard';
+import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
+import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
+import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
+  type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
+import { readerControlContentLocation } from './ReaderControlSessionState';
+import { readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
+import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
+import {
+  ReadingChromeRenderSnapshot,
+  ReadingOverlayRenderSnapshot,
+  ReadingPageTurnRenderSnapshot,
+  ReadingSessionRenderSnapshot,
+  type ReadingChromeRenderUpdate,
+  type ReadingOverlayRenderUpdate,
+  type ReadingPageTurnRenderUpdate,
+  type ReadingSessionRenderUpdate,
+} from './ReadingRenderSnapshots';
+import {
+  ReaderReadingViewportHost,
+  type ReaderReadingViewportEffects,
+  type ReaderReadingViewportScope,
+  type ReaderReadingViewportView,
+} from './ReaderReadingViewportHost';
+import {
+  ReaderContinuousReadingPaint,
+  ReaderMountedReadingGestures,
+  ReaderPagedReadingPaint,
+  type ReaderContinuousReadingPaintFacts,
+  type ReaderMountedReadingInput,
+  type ReaderPagedReadingPaintFacts,
+  type ReaderReadingStageActors,
+} from './ReaderReadingPaintBuilders';
 
-function readBatteryPercentSafe(): number {
-  try {
-    return Number.isFinite(batteryInfo.batterySOC) && batteryInfo.batterySOC >= 0 ?
-      Math.max(0, Math.min(100, Math.round(batteryInfo.batterySOC))) : -1;
-  } catch (_error) {
-    return -1;
-  }
-}
-
-export interface ReadingChromeRenderUpdate {
-  readonly controlSession?: ReaderControlSessionState;
-  readonly chapterTitle?: string;
-  readonly showChapterTitle?: boolean;
-  readonly continuousChromeProgressText?: string;
-  readonly viewportWidth?: number;
-  readonly viewportHeight?: number;
-  readonly controlBookmarkLoadFailed?: boolean;
-  readonly controlOpenRevision?: number;
-  readonly controlTemporaryLayerPresented?: ReaderControlTemporaryInputKind;
-  readonly dismissControlTemporaryRevision?: number;
-  readonly retireControlTemporaryRevision?: number;
-  readonly quickSearchQuery?: string;
-  readonly quickSearchRevision?: number;
-  readonly brightnessPercent?: number;
-  readonly brightnessAutomatic?: boolean;
-  readonly brightnessRevision?: number;
-  readonly controlReplaceState?: ReaderControlReplaceState;
-  readonly appearanceSnapshot?: ReaderAppearanceSnapshot;
-  readonly chineseConversionMode?: ReaderChineseConversionMode;
-  readonly chineseConversionOperationId?: string;
-  readonly readerSettingsSnapshot?: ReaderSettingsSnapshot;
-  readonly pageChromeClockText?: string;
-  readonly pageChromeBatteryPercent?: number;
-  readonly sessionCapsuleMeasurement?: ReadingOptionalRenderValue<ReadingCapsuleMeasurement>;
-  readonly sessionControlClosing?: boolean;
-  readonly windowControlsPresented?: boolean;
-  readonly controlMinimumRevision?: number;
-  readonly controlDirectoryEntriesRevision?: number;
-  readonly controlMinimumReady?: boolean;
-  readonly controlPresentationReceipt?: ReadingOptionalRenderValue<ReaderControlPresentationReceipt>;
-  readonly controlNavigationIntent?: ReadingOptionalRenderValue<ReaderControlNavigationIntent>;
-  readonly readerWindowPolicyPending?: boolean;
-  readonly tocEntries?: LocalReadingTocEntry[];
-}
-
-/** Visible chrome geometry and accepted reader preferences. */
-@Observed
-export class ReadingChromeRenderSnapshot {
-  @Track readonly controlSession: ReaderControlSessionState;
-  @Track readonly chapterTitle: string;
-  @Track readonly showChapterTitle: boolean;
-  @Track readonly continuousChromeProgressText: string;
-  @Track readonly viewportWidth: number;
-  @Track readonly viewportHeight: number;
-  @Track readonly controlBookmarkLoadFailed: boolean;
-  @Track readonly controlOpenRevision: number;
-  @Track readonly controlTemporaryLayerPresented: ReaderControlTemporaryInputKind;
-  @Track readonly dismissControlTemporaryRevision: number;
-  @Track readonly retireControlTemporaryRevision: number;
-  @Track readonly quickSearchQuery: string;
-  @Track readonly quickSearchRevision: number;
-  @Track readonly brightnessPercent: number;
-  @Track readonly brightnessAutomatic: boolean;
-  @Track readonly brightnessRevision: number;
-  @Track readonly controlReplaceState: ReaderControlReplaceState;
-  @Track readonly appearanceSnapshot: ReaderAppearanceSnapshot;
-  @Track readonly chineseConversionMode: ReaderChineseConversionMode;
-  @Track readonly chineseConversionOperationId: string;
-  @Track readonly readerSettingsSnapshot: ReaderSettingsSnapshot;
-  @Track readonly pageChromeClockText: string;
-  @Track readonly pageChromeBatteryPercent: number;
-  @Track readonly sessionCapsuleMeasurement: ReadingCapsuleMeasurement | undefined;
-  @Track readonly sessionControlClosing: boolean;
-  @Track readonly windowControlsPresented: boolean;
-  @Track readonly controlMinimumRevision: number;
-  @Track readonly controlDirectoryEntriesRevision: number;
-  @Track readonly controlMinimumReady: boolean;
-  @Track readonly controlPresentationReceipt: ReaderControlPresentationReceipt | undefined;
-  @Track readonly controlNavigationIntent: ReaderControlNavigationIntent | undefined;
-  @Track readonly readerWindowPolicyPending: boolean;
-  @Track readonly tocEntries: LocalReadingTocEntry[];
-
-  constructor(previous?: ReadingChromeRenderSnapshot, update?: ReadingChromeRenderUpdate) {
-    this.controlSession = update?.controlSession ?? previous?.controlSession ?? createReaderControlSessionState();
-    this.chapterTitle = update?.chapterTitle ?? previous?.chapterTitle ?? '';
-    this.showChapterTitle = update?.showChapterTitle ?? previous?.showChapterTitle ?? false;
-    this.continuousChromeProgressText = update?.continuousChromeProgressText ?? previous?.continuousChromeProgressText ?? '';
-    this.viewportWidth = update?.viewportWidth ?? previous?.viewportWidth ?? 0;
-    this.viewportHeight = update?.viewportHeight ?? previous?.viewportHeight ?? 0;
-    this.controlBookmarkLoadFailed = update?.controlBookmarkLoadFailed ?? previous?.controlBookmarkLoadFailed ?? false;
-    this.controlOpenRevision = update?.controlOpenRevision ?? previous?.controlOpenRevision ?? 0;
-    this.controlTemporaryLayerPresented = update?.controlTemporaryLayerPresented ?? previous?.controlTemporaryLayerPresented ?? '';
-    this.dismissControlTemporaryRevision = update?.dismissControlTemporaryRevision ?? previous?.dismissControlTemporaryRevision ?? 0;
-    this.retireControlTemporaryRevision = update?.retireControlTemporaryRevision ?? previous?.retireControlTemporaryRevision ?? 0;
-    this.quickSearchQuery = update?.quickSearchQuery ?? previous?.quickSearchQuery ?? '';
-    this.quickSearchRevision = update?.quickSearchRevision ?? previous?.quickSearchRevision ?? 0;
-    this.brightnessPercent = update?.brightnessPercent ?? previous?.brightnessPercent ?? 50;
-    this.brightnessAutomatic = update?.brightnessAutomatic ?? previous?.brightnessAutomatic ?? true;
-    this.brightnessRevision = update?.brightnessRevision ?? previous?.brightnessRevision ?? 0;
-    this.controlReplaceState = update?.controlReplaceState ?? previous?.controlReplaceState ?? createReaderControlReplaceState();
-    this.appearanceSnapshot = update?.appearanceSnapshot ?? previous?.appearanceSnapshot ?? createDefaultReaderAppearanceSnapshot();
-    this.chineseConversionMode = update?.chineseConversionMode ?? previous?.chineseConversionMode ?? 'none';
-    this.chineseConversionOperationId = update?.chineseConversionOperationId ?? previous?.chineseConversionOperationId ?? '';
-    this.readerSettingsSnapshot = update?.readerSettingsSnapshot ?? previous?.readerSettingsSnapshot ?? createDefaultReaderSettingsSnapshot();
-    this.pageChromeClockText = update?.pageChromeClockText ?? previous?.pageChromeClockText ?? formatReaderPageClock(Date.now());
-    this.pageChromeBatteryPercent = update?.pageChromeBatteryPercent ?? previous?.pageChromeBatteryPercent ?? readBatteryPercentSafe();
-    this.sessionCapsuleMeasurement = update?.sessionCapsuleMeasurement === undefined ? previous?.sessionCapsuleMeasurement : update.sessionCapsuleMeasurement.value;
-    this.sessionControlClosing = update?.sessionControlClosing ?? previous?.sessionControlClosing ?? false;
-    this.windowControlsPresented = update?.windowControlsPresented ?? previous?.windowControlsPresented ?? false;
-    this.controlMinimumRevision = update?.controlMinimumRevision ?? previous?.controlMinimumRevision ?? 0;
-    this.controlDirectoryEntriesRevision = update?.controlDirectoryEntriesRevision ?? previous?.controlDirectoryEntriesRevision ?? 0;
-    this.controlMinimumReady = update?.controlMinimumReady ?? previous?.controlMinimumReady ?? false;
-    this.controlPresentationReceipt = update?.controlPresentationReceipt === undefined ? previous?.controlPresentationReceipt : update.controlPresentationReceipt.value;
-    this.controlNavigationIntent = update?.controlNavigationIntent === undefined ? previous?.controlNavigationIntent : update.controlNavigationIntent.value;
-    this.readerWindowPolicyPending = update?.readerWindowPolicyPending ?? previous?.readerWindowPolicyPending ?? false;
-    this.tocEntries = update?.tocEntries ?? previous?.tocEntries ?? [];
-  }
-}
-
-export interface ReadingPageTurnRenderUpdate {
-  readonly visibleFragments?: ReadingSurfacePageFragment[];
-  readonly continuousRenderRevision?: number;
-  readonly pageTurnOffsetX?: number;
-  readonly pageTurnPresentationWidth?: number;
-  readonly pageTurnDirection?: ReadingOptionalRenderValue<ReaderPageTurnDirection>;
-  readonly pageTurnCurrentSlot?: ReaderPageTurnSlot;
-  readonly pageTurnSettlementActive?: boolean;
-  readonly bookmarkPageOffsetY?: number;
-  readonly bookmarkRibbonFrame?: ReadingOptionalRenderValue<ReaderBookmarkRibbonFrame>;
-  readonly bookmarkPullHintOpacity?: number;
-  readonly bookmarkPendingTarget?: string;
-  readonly bookmarkPreviewChanged?: boolean;
-  readonly bookmarkPresentationRevision?: number;
-  readonly bookTurnSurfaceOpacity?: number;
-  readonly pageTurnInputOwned?: boolean;
-  readonly textSelectionActive?: boolean;
-  readonly pageTurnInputRevision?: number;
-  readonly pageTurnReadinessRevision?: number;
-  readonly pageTurnRenderRevision?: number;
-  readonly measurementEpoch?: number;
-  readonly bookTurnRuntimeFailed?: boolean;
-  readonly pageTurnSessionCapsuleFrozen?: boolean;
-  readonly chapterPresentationRevision?: number;
-}
-
-/** Mounted page, document revisions and the in-flight turn surface. */
-@Observed
-export class ReadingPageTurnRenderSnapshot implements ReaderBookmarkRenderProjection {
-  @Track readonly visibleFragments: ReadingSurfacePageFragment[];
-  @Track readonly continuousRenderRevision: number;
-  @Track readonly pageTurnOffsetX: number;
-  @Track readonly pageTurnPresentationWidth: number;
-  @Track readonly pageTurnDirection: ReaderPageTurnDirection | undefined;
-  @Track readonly pageTurnCurrentSlot: ReaderPageTurnSlot;
-  @Track readonly pageTurnSettlementActive: boolean;
-  @Track readonly bookmarkPageOffsetY: number;
-  @Track readonly bookmarkRibbonFrame: ReaderBookmarkRibbonFrame | undefined;
-  @Track readonly bookmarkPullHintOpacity: number;
-  @Track readonly bookmarkPendingTarget: string;
-  @Track readonly bookmarkPreviewChanged: boolean;
-  @Track readonly bookmarkPresentationRevision: number;
-  @Track readonly bookTurnSurfaceOpacity: number;
-  @Track readonly pageTurnInputOwned: boolean;
-  @Track readonly textSelectionActive: boolean;
-  @Track readonly pageTurnInputRevision: number;
-  @Track readonly pageTurnReadinessRevision: number;
-  @Track readonly pageTurnRenderRevision: number;
-  @Track readonly measurementEpoch: number;
-  @Track readonly bookTurnRuntimeFailed: boolean;
-  @Track readonly pageTurnSessionCapsuleFrozen: boolean;
-  @Track readonly chapterPresentationRevision: number;
-
-  constructor(previous?: ReadingPageTurnRenderSnapshot, update?: ReadingPageTurnRenderUpdate) {
-    this.visibleFragments = update?.visibleFragments ?? previous?.visibleFragments ?? [];
-    this.continuousRenderRevision = update?.continuousRenderRevision ?? previous?.continuousRenderRevision ?? 0;
-    this.pageTurnOffsetX = update?.pageTurnOffsetX ?? previous?.pageTurnOffsetX ?? 0;
-    this.pageTurnPresentationWidth = update?.pageTurnPresentationWidth ?? previous?.pageTurnPresentationWidth ?? 0;
-    this.pageTurnDirection = update?.pageTurnDirection === undefined ? previous?.pageTurnDirection : update.pageTurnDirection.value;
-    this.pageTurnCurrentSlot = update?.pageTurnCurrentSlot ?? previous?.pageTurnCurrentSlot ?? 'a';
-    this.pageTurnSettlementActive = update?.pageTurnSettlementActive ?? previous?.pageTurnSettlementActive ?? false;
-    this.bookmarkPageOffsetY = update?.bookmarkPageOffsetY ?? previous?.bookmarkPageOffsetY ?? 0;
-    this.bookmarkRibbonFrame = update?.bookmarkRibbonFrame === undefined ? previous?.bookmarkRibbonFrame : update.bookmarkRibbonFrame.value;
-    this.bookmarkPullHintOpacity = update?.bookmarkPullHintOpacity ?? previous?.bookmarkPullHintOpacity ?? 0;
-    this.bookmarkPendingTarget = update?.bookmarkPendingTarget ?? previous?.bookmarkPendingTarget ?? '';
-    this.bookmarkPreviewChanged = update?.bookmarkPreviewChanged ?? previous?.bookmarkPreviewChanged ?? false;
-    this.bookmarkPresentationRevision = update?.bookmarkPresentationRevision ?? previous?.bookmarkPresentationRevision ?? 0;
-    this.bookTurnSurfaceOpacity = update?.bookTurnSurfaceOpacity ?? previous?.bookTurnSurfaceOpacity ?? 1;
-    this.pageTurnInputOwned = update?.pageTurnInputOwned ?? previous?.pageTurnInputOwned ?? false;
-    this.textSelectionActive = update?.textSelectionActive ?? previous?.textSelectionActive ?? false;
-    this.pageTurnInputRevision = update?.pageTurnInputRevision ?? previous?.pageTurnInputRevision ?? 0;
-    this.pageTurnReadinessRevision = update?.pageTurnReadinessRevision ?? previous?.pageTurnReadinessRevision ?? 0;
-    this.pageTurnRenderRevision = update?.pageTurnRenderRevision ?? previous?.pageTurnRenderRevision ?? 0;
-    this.measurementEpoch = update?.measurementEpoch ?? previous?.measurementEpoch ?? 0;
-    this.bookTurnRuntimeFailed = update?.bookTurnRuntimeFailed ?? previous?.bookTurnRuntimeFailed ?? false;
-    this.pageTurnSessionCapsuleFrozen = update?.pageTurnSessionCapsuleFrozen ?? previous?.pageTurnSessionCapsuleFrozen ?? false;
-    this.chapterPresentationRevision = update?.chapterPresentationRevision ?? previous?.chapterPresentationRevision ?? 0;
-  }
-}
-
-export interface ReadingOverlayRenderUpdate {
-  readonly sourceSwitchRevealOpacity?: number;
-  readonly sourceSwitchVisualSelectionToken?: number;
-  readonly bookmarkUnavailableMessage?: string;
-  readonly failureCode?: string;
-  readonly failureHint?: string;
-  readonly readerRecoveryRequested?: boolean;
-  readonly readerRecoveryView?: ReaderRecoveryView;
-  readonly readerRecoveryActionLabel?: string;
-  readonly readerSettingsRecovery?: ReaderRecoveryView;
-  readonly ttsPreferencesRecovery?: ReaderRecoveryView;
-  readonly readerSettingsRecoveryBusy?: boolean;
-  readonly appearanceSaveRecovery?: ReaderRecoveryView;
-  readonly appearanceSaveRecoveryBusy?: boolean;
-  readonly ttsPreferencesRecoveryBusy?: boolean;
-  readonly ttsConfigurationLoading?: boolean;
-  readonly ttsConfigurationLoadFailed?: boolean;
-  readonly ttsConfigurationRecovery?: ReaderRecoveryView;
-  readonly replaceRecovery?: ReaderRecoveryView;
-  readonly sessionLaunch?: ReadingOptionalRenderValue<ReaderSessionLaunchTransaction>;
-  readonly sessionLaunchControlSource?: ReadingOptionalRenderValue<ReaderControlLaunchSource>;
-  readonly sessionLaunchStageOpacity?: number;
-  readonly sessionLaunchFooterExiting?: boolean;
-  readonly sessionLaunchFooterOffset?: number;
-  readonly sessionLaunchFooterExitProgress?: number;
-  readonly sessionLaunchFooterOpacity?: number;
-}
-
-/** Recovery, source-switch and session-launch effects above the paper. */
-@Observed
-export class ReadingOverlayRenderSnapshot {
-  @Track readonly sourceSwitchRevealOpacity: number;
-  @Track readonly sourceSwitchVisualSelectionToken: number;
-  @Track readonly bookmarkUnavailableMessage: string;
-  @Track readonly failureCode: string;
-  @Track readonly failureHint: string;
-  @Track readonly readerRecoveryRequested: boolean;
-  @Track readonly readerRecoveryView: ReaderRecoveryView;
-  @Track readonly readerRecoveryActionLabel: string;
-  @Track readonly readerSettingsRecovery: ReaderRecoveryView;
-  @Track readonly ttsPreferencesRecovery: ReaderRecoveryView;
-  @Track readonly readerSettingsRecoveryBusy: boolean;
-  @Track readonly appearanceSaveRecovery: ReaderRecoveryView;
-  @Track readonly appearanceSaveRecoveryBusy: boolean;
-  @Track readonly ttsPreferencesRecoveryBusy: boolean;
-  @Track readonly ttsConfigurationLoading: boolean;
-  @Track readonly ttsConfigurationLoadFailed: boolean;
-  @Track readonly ttsConfigurationRecovery: ReaderRecoveryView;
-  @Track readonly replaceRecovery: ReaderRecoveryView;
-  @Track readonly sessionLaunch: ReaderSessionLaunchTransaction | undefined;
-  @Track readonly sessionLaunchControlSource: ReaderControlLaunchSource | undefined;
-  @Track readonly sessionLaunchStageOpacity: number;
-  @Track readonly sessionLaunchFooterExiting: boolean;
-  @Track readonly sessionLaunchFooterOffset: number;
-  @Track readonly sessionLaunchFooterExitProgress: number;
-  @Track readonly sessionLaunchFooterOpacity: number;
-
-  constructor(previous?: ReadingOverlayRenderSnapshot, update?: ReadingOverlayRenderUpdate) {
-    this.sourceSwitchRevealOpacity = update?.sourceSwitchRevealOpacity ?? previous?.sourceSwitchRevealOpacity ?? 0;
-    this.sourceSwitchVisualSelectionToken = update?.sourceSwitchVisualSelectionToken ?? previous?.sourceSwitchVisualSelectionToken ?? -1;
-    this.bookmarkUnavailableMessage = update?.bookmarkUnavailableMessage ?? previous?.bookmarkUnavailableMessage ?? '';
-    this.failureCode = update?.failureCode ?? previous?.failureCode ?? '';
-    this.failureHint = update?.failureHint ?? previous?.failureHint ?? readingFailureHint('');
-    this.readerRecoveryRequested = update?.readerRecoveryRequested ?? previous?.readerRecoveryRequested ?? false;
-    this.readerRecoveryView = update?.readerRecoveryView ?? previous?.readerRecoveryView ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.readerRecoveryActionLabel = update?.readerRecoveryActionLabel ?? previous?.readerRecoveryActionLabel ?? '重试';
-    this.readerSettingsRecovery = update?.readerSettingsRecovery ?? previous?.readerSettingsRecovery ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.ttsPreferencesRecovery = update?.ttsPreferencesRecovery ?? previous?.ttsPreferencesRecovery ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.readerSettingsRecoveryBusy = update?.readerSettingsRecoveryBusy ?? previous?.readerSettingsRecoveryBusy ?? false;
-    this.appearanceSaveRecovery = update?.appearanceSaveRecovery ?? previous?.appearanceSaveRecovery ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.appearanceSaveRecoveryBusy = update?.appearanceSaveRecoveryBusy ?? previous?.appearanceSaveRecoveryBusy ?? false;
-    this.ttsPreferencesRecoveryBusy = update?.ttsPreferencesRecoveryBusy ?? previous?.ttsPreferencesRecoveryBusy ?? false;
-    this.ttsConfigurationLoading = update?.ttsConfigurationLoading ?? previous?.ttsConfigurationLoading ?? false;
-    this.ttsConfigurationLoadFailed = update?.ttsConfigurationLoadFailed ?? previous?.ttsConfigurationLoadFailed ?? false;
-    this.ttsConfigurationRecovery = update?.ttsConfigurationRecovery ?? previous?.ttsConfigurationRecovery ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.replaceRecovery = update?.replaceRecovery ?? previous?.replaceRecovery ?? { message: '', visible: false, canRetry: false, generation: 0 };
-    this.sessionLaunch = update?.sessionLaunch === undefined ? previous?.sessionLaunch : update.sessionLaunch.value;
-    this.sessionLaunchControlSource = update?.sessionLaunchControlSource === undefined ?
-      previous?.sessionLaunchControlSource : update.sessionLaunchControlSource.value;
-    this.sessionLaunchStageOpacity = update?.sessionLaunchStageOpacity ?? previous?.sessionLaunchStageOpacity ?? 1;
-    this.sessionLaunchFooterExiting = update?.sessionLaunchFooterExiting ?? previous?.sessionLaunchFooterExiting ?? false;
-    this.sessionLaunchFooterOffset = update?.sessionLaunchFooterOffset ?? previous?.sessionLaunchFooterOffset ?? 0;
-    this.sessionLaunchFooterExitProgress = update?.sessionLaunchFooterExitProgress ?? previous?.sessionLaunchFooterExitProgress ?? 0;
-    this.sessionLaunchFooterOpacity = update?.sessionLaunchFooterOpacity ?? previous?.sessionLaunchFooterOpacity ?? 1;
-  }
-}
-
-export interface ReadingSessionRenderUpdate {
-  readonly phase?: ReadingPhase;
-  readonly autoPageRevision?: number;
-  readonly ttsState?: ReaderTtsState;
-  readonly ttsTimerMode?: ReaderTtsTimerMode;
-  readonly ttsTimerMinutes?: number;
-  readonly ttsTimerSeconds?: number;
-  readonly ttsFollowHighlight?: boolean;
-  readonly ttsPauseOnInterruption?: boolean;
-  readonly ttsAllowMixing?: boolean;
-  readonly ttsBackgroundPlayback?: boolean;
-  readonly ttsKeepScreenOn?: boolean;
-  readonly ttsFailurePolicy?: 'skip' | 'stop';
-  readonly ttsEngine?: string;
-  readonly ttsHttpEngines?: ReaderHttpTtsConfig[];
-  readonly ttsVoiceOptions?: ReaderTtsVoiceOption[];
-  readonly ttsLanguage?: string;
-  readonly ttsPerson?: number;
-  readonly entryCatalogLoading?: boolean;
-  readonly entryCatalogLoadFailed?: boolean;
-  readonly contentMetrics?: ReadingOptionalRenderValue<LocalReadingContentMetrics>;
-  readonly loadingChapterIndex?: ReadingOptionalRenderValue<number>;
-  readonly mounted?: boolean;
-  readonly exitRequested?: boolean;
-}
-
-/** Mounted route, body readiness and playback facts. */
-@Observed
-export class ReadingSessionRenderSnapshot {
-  @Track readonly phase: ReadingPhase;
-  @Track readonly autoPageRevision: number;
-  @Track readonly ttsState: ReaderTtsState;
-  @Track readonly ttsTimerMode: ReaderTtsTimerMode;
-  @Track readonly ttsTimerMinutes: number;
-  @Track readonly ttsTimerSeconds: number;
-  @Track readonly ttsFollowHighlight: boolean;
-  @Track readonly ttsPauseOnInterruption: boolean;
-  @Track readonly ttsAllowMixing: boolean;
-  @Track readonly ttsBackgroundPlayback: boolean;
-  @Track readonly ttsKeepScreenOn: boolean;
-  @Track readonly ttsFailurePolicy: 'skip' | 'stop';
-  @Track readonly ttsEngine: string;
-  @Track readonly ttsHttpEngines: ReaderHttpTtsConfig[];
-  @Track readonly ttsVoiceOptions: ReaderTtsVoiceOption[];
-  @Track readonly ttsLanguage: string;
-  @Track readonly ttsPerson: number;
-  @Track readonly entryCatalogLoading: boolean;
-  @Track readonly entryCatalogLoadFailed: boolean;
-  @Track readonly contentMetrics: LocalReadingContentMetrics | undefined;
-  @Track readonly loadingChapterIndex: number | undefined;
-  @Track readonly mounted: boolean;
-  @Track readonly exitRequested: boolean;
-
-  constructor(previous?: ReadingSessionRenderSnapshot, update?: ReadingSessionRenderUpdate) {
-    this.phase = update?.phase ?? previous?.phase ?? 'loading';
-    this.autoPageRevision = update?.autoPageRevision ?? previous?.autoPageRevision ?? 0;
-    this.ttsState = update?.ttsState ?? previous?.ttsState ?? createReaderTtsState(false);
-    this.ttsTimerMode = update?.ttsTimerMode ?? previous?.ttsTimerMode ?? 'duration';
-    this.ttsTimerMinutes = update?.ttsTimerMinutes ?? previous?.ttsTimerMinutes ?? READER_TTS_TIMER_DEFAULT_MINUTES;
-    this.ttsTimerSeconds = update?.ttsTimerSeconds ?? previous?.ttsTimerSeconds ?? 0;
-    this.ttsFollowHighlight = update?.ttsFollowHighlight ?? previous?.ttsFollowHighlight ?? true;
-    this.ttsPauseOnInterruption = update?.ttsPauseOnInterruption ?? previous?.ttsPauseOnInterruption ?? true;
-    this.ttsAllowMixing = update?.ttsAllowMixing ?? previous?.ttsAllowMixing ?? false;
-    this.ttsBackgroundPlayback = update?.ttsBackgroundPlayback ?? previous?.ttsBackgroundPlayback ?? true;
-    this.ttsKeepScreenOn = update?.ttsKeepScreenOn ?? previous?.ttsKeepScreenOn ?? false;
-    this.ttsFailurePolicy = update?.ttsFailurePolicy ?? previous?.ttsFailurePolicy ?? 'stop';
-    this.ttsEngine = update?.ttsEngine ?? previous?.ttsEngine ?? 'system';
-    this.ttsHttpEngines = update?.ttsHttpEngines ?? previous?.ttsHttpEngines ?? [];
-    this.ttsVoiceOptions = update?.ttsVoiceOptions ?? previous?.ttsVoiceOptions ?? [];
-    this.ttsLanguage = update?.ttsLanguage ?? previous?.ttsLanguage ?? 'zh-CN';
-    this.ttsPerson = update?.ttsPerson ?? previous?.ttsPerson ?? 0;
-    this.entryCatalogLoading = update?.entryCatalogLoading ?? previous?.entryCatalogLoading ?? false;
-    this.entryCatalogLoadFailed = update?.entryCatalogLoadFailed ?? previous?.entryCatalogLoadFailed ?? false;
-    this.contentMetrics = update?.contentMetrics === undefined ? previous?.contentMetrics : update.contentMetrics.value;
-    this.loadingChapterIndex = update?.loadingChapterIndex === undefined ? previous?.loadingChapterIndex : update.loadingChapterIndex.value;
-    this.mounted = update?.mounted ?? previous?.mounted ?? false;
-    this.exitRequested = update?.exitRequested ?? previous?.exitRequested ?? false;
-  }
-}
+export {
+  ReadingChromeRenderSnapshot,
+  ReadingOverlayRenderSnapshot,
+  ReadingPageTurnRenderSnapshot,
+  ReadingSessionRenderSnapshot,
+  ReaderReadingViewportHost,
+  ReaderContinuousReadingPaint,
+  ReaderMountedReadingGestures,
+  ReaderPagedReadingPaint,
+};
+export type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+export type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+export type {
+  ReadingChromeRenderUpdate,
+  ReadingOverlayRenderUpdate,
+  ReadingPageTurnRenderUpdate,
+  ReadingSessionRenderUpdate,
+  ReaderReadingViewportEffects,
+  ReaderReadingViewportScope,
+  ReaderReadingViewportView,
+  ReaderContinuousReadingPaintFacts,
+  ReaderMountedReadingInput,
+  ReaderPagedReadingPaintFacts,
+  ReaderReadingStageActors,
+};
 
 export interface ReaderContinuousSurfaceView {
   readonly retainedChrome: () => ReaderPageChromeSnapshot | undefined;
@@ -814,480 +463,6 @@ export class ReaderReadingSurfaceHost {
     } catch (_) {
       return { kind: 'busy' };
     }
-  }
-}
-
-export interface ReaderReadingStageActors {
-  readonly surface: ReaderReadingSurfaceHost;
-  readonly bookmark: ReaderBookmarkInteractionHost;
-  readonly input: ReaderPageTurnInputHost;
-  readonly turn: ReaderPageTurnPresentation<PreparedReaderPageTurn>;
-  readonly preparation: () => ReaderPageTurnPreparationHost;
-  readonly releaseDeferredPointer: () => void;
-  readonly framePresented: (revision: number) => void;
-  readonly openControl: (origin: 'continuous-tap' | 'paged-tap') => void;
-  readonly manualInteraction: () => void;
-  readonly gestureDecision: (decision: ReaderPageGestureDecision) => ReaderPageGestureDecision;
-  readonly interactionEnabled: () => boolean;
-  readonly textSelectionEnabled: () => boolean;
-  readonly inputRevision: () => number;
-  readonly tapOnly: () => boolean;
-  readonly currentPage: () => ReaderPageTurnRenderPage;
-  readonly neighbourPage: (direction: ReaderPageTurnDirection) => ReaderPageTurnRenderPage | undefined;
-  readonly selectionActivity: (owner: string, active: boolean) => void;
-  readonly quoteCard: ReaderQuoteCardAction;
-}
-
-interface ReaderReadingBodyPaint {
-  readonly projection: ReadingPageTurnRenderSnapshot;
-  readonly actors: ReaderReadingStageActors;
-  readonly layout: ReaderReadingLayoutSnapshot;
-  readonly appearance: ReaderAppearanceSnapshot;
-  readonly textSelectionEnabled: boolean;
-  readonly autoHighlightStart: number | undefined;
-  readonly autoHighlightEnd: number | undefined;
-}
-
-export interface ReaderContinuousReadingPaintFacts extends ReaderReadingBodyPaint {
-  readonly interactionEnabled: boolean;
-  readonly facingChapter: ReaderFacingChapter | undefined;
-  readonly rangeObserved: (start: number, end: number, progress: number) => void;
-}
-
-export interface ReaderPagedReadingPaintFacts extends ReaderReadingBodyPaint {
-  readonly showCornerFeedback: boolean;
-  readonly reducedMotion: boolean;
-  readonly simulation: boolean;
-  readonly pageTurnStyle: ReaderPageTurnStyle;
-  readonly pageTurnViewportWidth: number;
-  readonly ttsHighlightStart: number | undefined;
-  readonly ttsHighlightEnd: number | undefined;
-  readonly mountBookTurnSurface: boolean;
-  readonly bookTurnSurfaceId: string;
-}
-
-export interface ReaderMountedReadingInput {
-  readonly projection: ReadingPageTurnRenderSnapshot;
-  readonly actors: ReaderReadingStageActors;
-  readonly interactionEnabled: boolean;
-  readonly textSelectionEnabled: boolean;
-  readonly tapOnly: boolean;
-  readonly width: number;
-  readonly height: number;
-  readonly systemLeft: number;
-  readonly systemRight: number;
-  readonly systemBottom: number;
-}
-
-@Builder
-export function ReaderContinuousReadingPaint($$: ReaderContinuousReadingPaintFacts) {
-  ReaderContinuousReadingStage({
-    inputRevision: $$.projection.pageTurnInputRevision,
-    inputCurrent: (revision: number): boolean =>
-      revision === $$.actors.inputRevision() && !$$.projection.textSelectionActive && $$.actors.interactionEnabled(),
-    onInputLost: (revision: number): void => {
-      if (revision === $$.actors.inputRevision()) $$.actors.input.retirePointer();
-    },
-    contentRevision: $$.projection.continuousRenderRevision,
-    frameProvider: (): ReaderContinuousRenderFrame => $$.actors.surface.continuousRenderFrame(),
-    onProgrammaticScrollReady: (begin: (() => void) | undefined): void => {
-      $$.actors.surface.continuousProgrammaticScrollIntent = begin;
-    },
-    layout: $$.layout,
-    appearance: $$.appearance,
-    ttsHighlightStart: $$.actors.surface.continuousTtsHighlight($$.projection.continuousRenderRevision)?.start,
-    ttsHighlightEnd: $$.actors.surface.continuousTtsHighlight($$.projection.continuousRenderRevision)?.end,
-    autoPageHighlightStart: $$.autoHighlightStart,
-    autoPageHighlightEnd: $$.autoHighlightEnd,
-    longPressSelectText: $$.textSelectionEnabled,
-    selectionInputCurrent: $$.actors.textSelectionEnabled,
-    quoteCardAction: $$.actors.quoteCard,
-    onSelectionActivity: $$.actors.selectionActivity,
-    interactionEnabled: $$.interactionEnabled,
-    onVisibleRangeChanged: $$.rangeObserved,
-    onScrollStopped: (): void => $$.actors.surface.onContinuousScrollStopped(),
-    onReachStart: (): void => $$.actors.surface.onContinuousReachStart(),
-    onReachEnd: (): void => $$.actors.surface.onContinuousReachEnd(),
-    onBoundaryDrag: (direction: ReaderPageTurnDirection): void => $$.actors.surface.onContinuousBoundaryDrag(direction),
-    onTurn: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => $$.actors.input.request(direction),
-    onOpenControl: (): void => $$.actors.openControl('continuous-tap'),
-    onManualInteraction: (): void => $$.actors.surface.onContinuousManualInteraction(),
-    onPointerStart: (pointer: number): boolean => $$.actors.input.acquirePointer(pointer),
-    onPointerEnd: (pointer: number): void => $$.actors.input.releasePointer(pointer),
-    onAnchorSamplerReady: (sample: (() => void) | undefined): void => {
-      $$.actors.surface.continuousAnchorSampler = sample;
-    },
-    onScrollerReady: (scroller: Scroller | undefined): void => {
-      $$.actors.surface.continuousScroller = scroller;
-    },
-  });
-  ReaderFacingChapterColumn({ chapter: $$.facingChapter, layout: $$.layout, appearance: $$.appearance });
-}
-
-@Builder
-export function ReaderPagedReadingPaint($$: ReaderPagedReadingPaintFacts) {
-  if ($$.actors.bookmark.pullOffset() > 0) {
-    ReaderBookmarkPaperWell({
-      paperTop: $$.actors.bookmark.pullPaperTop(), offset: $$.actors.bookmark.pullOffset(),
-      paperColor: readerThemeDefinition($$.appearance.activeTheme).paperStart,
-      day: readerThemeDefinition($$.appearance.activeTheme).scheme === 'day',
-      theme: $$.appearance.activeTheme,
-      viewportWidth: $$.layout.viewportWidth,
-      viewportHeight: $$.layout.viewportHeight,
-      expanded: $$.layout.widthClass === 'expanded',
-    });
-    ReaderBookmarkCornerFeedback({
-      host: $$.actors.bookmark, paperWell: true, visible: $$.showCornerFeedback,
-      continuous: false, reducedMotion: $$.reducedMotion, revision: $$.projection.pageTurnRenderRevision,
-    });
-  }
-  ReaderPageTurnStage({
-    contentRevision: $$.projection.pageTurnRenderRevision,
-    bookmarkPresentationRevision: $$.projection.bookmarkPresentationRevision,
-    currentPageProvider: $$.actors.currentPage,
-    currentPageSlot: $$.projection.pageTurnCurrentSlot,
-    currentPageSnapshotId: $$.simulation ? READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID : '',
-    previousPageProvider: (): ReaderPageTurnRenderPage | undefined => $$.actors.neighbourPage('previous'),
-    nextPageProvider: (): ReaderPageTurnRenderPage | undefined => $$.actors.neighbourPage('next'),
-    pageTurnStyle: $$.pageTurnStyle,
-    turnDirection: $$.projection.pageTurnDirection,
-    offsetX: $$.projection.pageTurnOffsetX,
-    viewportWidth: $$.pageTurnViewportWidth,
-    layout: $$.layout,
-    appearance: $$.appearance,
-    topInfoMovesWithPage: true,
-    bookmarkMode: $$.actors.bookmark.feedbackMode($$.projection.pageTurnRenderRevision),
-    bookmarkOpacity: $$.actors.bookmark.feedbackOpacity(),
-    bookmarkRibbon: $$.actors.bookmark.ribbonFrame($$.projection.pageTurnRenderRevision),
-    ttsHighlightStart: $$.ttsHighlightStart,
-    ttsHighlightEnd: $$.ttsHighlightEnd,
-    autoPageHighlightStart: $$.autoHighlightStart,
-    autoPageHighlightEnd: $$.autoHighlightEnd,
-    longPressSelectText: $$.textSelectionEnabled,
-    selectionInputCurrent: $$.actors.textSelectionEnabled,
-    quoteCardAction: $$.actors.quoteCard,
-    onSelectionActivity: $$.actors.selectionActivity,
-    translateY: $$.actors.bookmark.pullOffset(),
-    bookmarkPaperTop: $$.actors.bookmark.pullOffset() > 0 ? $$.actors.bookmark.pullPaperTop() : undefined,
-    onCurrentPagePresented: $$.actors.framePresented,
-    onCurrentPageContentReady: (revision: number): void => $$.actors.turn.onContentReady(revision),
-    onDynamicHighlights: (identity: string, rects: ReaderDynamicHighlightRect[]): void =>
-      $$.actors.turn.updateHighlights(identity, rects),
-  });
-  if ($$.mountBookTurnSurface) {
-    ReaderBookTurnSurface({
-      componentId: $$.bookTurnSurfaceId,
-      surfaceOpacity: $$.simulation ? $$.projection.bookTurnSurfaceOpacity : 0,
-      onSurfaceLoaded: (): void => $$.actors.turn.surfaceLoaded(),
-    });
-  }
-}
-
-@Builder
-export function ReaderMountedReadingGestures($$: ReaderMountedReadingInput) {
-  ReaderPageInteractionLayer({
-    inputRevision: $$.projection.pageTurnInputRevision,
-    inputCurrent: (revision: number): boolean =>
-      revision === $$.actors.inputRevision() && !$$.projection.textSelectionActive && $$.actors.interactionEnabled(),
-    onInputLost: (revision: number): void => {
-      if (revision === $$.actors.inputRevision()) $$.actors.input.retirePointer();
-    },
-    onRegrab: (width: number, height: number, x: number, y: number, time: number,
-      direction: ReaderPageTurnDirection): ReaderPageGestureState | undefined =>
-      $$.actors.input.regrab(width, height, x, y, time, direction),
-    readinessRevision: $$.projection.pageTurnReadinessRevision + $$.projection.pageTurnRenderRevision,
-    onPreparationNeeded: (direction: ReaderPageTurnDirection): void => $$.actors.preparation().prepareHeld(direction),
-    interactionEnabled: $$.interactionEnabled,
-    tapOnly: $$.tapOnly,
-    currentTapOnly: $$.actors.tapOnly,
-    viewportWidth: $$.width,
-    viewportHeight: $$.height,
-    allowTextSelection: $$.textSelectionEnabled,
-    systemGestureLeftInset: $$.systemLeft,
-    systemGestureRightInset: $$.systemRight,
-    systemGestureBottomInset: $$.systemBottom,
-    onTurn: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => $$.actors.input.request(direction),
-    canStartTurn: (direction: ReaderPageTurnDirection): boolean => $$.actors.input.canStart(direction),
-    canStartBookmark: (): boolean => $$.actors.bookmark.canStartGesture(),
-    onBookmarkStateChange: (state: ReaderPageGestureState): void => $$.actors.bookmark.updateGesture(state),
-    onBookmarkRelease: (changed: boolean): void => $$.actors.bookmark.releaseGesture(changed),
-    onBookmarkUnavailable: (reason: 'busy' | 'unavailable'): void => $$.actors.bookmark.gestureUnavailable(reason),
-    onOpenControl: (): void => $$.actors.openControl('paged-tap'),
-    onManualInteraction: $$.actors.manualInteraction,
-    onPointerStart: (pointer: number): boolean => $$.actors.input.acquirePointer(pointer),
-    onPointerEnd: (pointer: number): void => $$.actors.input.releasePointer(pointer),
-    onDeferredSegmentStart: (): boolean => $$.actors.input.reserveDeferred(),
-    onDeferredSegmentResolve: (intent: ReaderPageTapIntent | undefined): void => $$.actors.input.resolveDeferred(intent),
-    onDeferredSegmentPromote: $$.actors.releaseDeferredPointer,
-    onGestureStateChange: (state: ReaderPageGestureState): void => $$.actors.input.gestureChanged(state),
-    onGestureDecision: $$.actors.gestureDecision,
-  });
-}
-
-export interface ReaderReadingViewportScope {
-  readonly sourceId: string;
-  readonly bookId: string;
-}
-
-export interface ReaderReadingViewportView {
-  readonly scope: () => ReaderReadingViewportScope;
-  readonly chrome: () => ReadingChromeRenderSnapshot;
-  readonly projection: () => ReadingPageTurnRenderSnapshot;
-  readonly phase: () => ReadingPhase;
-  readonly lifecycle: () => number;
-  readonly expanded: () => boolean;
-  readonly paneWidth: () => number;
-  readonly paneHeight: () => number;
-  readonly bookTitle: () => string;
-  readonly context: () => UIContext;
-  readonly observeWindowMetrics: () => void;
-  readonly paginationSignature: () => string;
-  readonly hasCurrentChapter: () => boolean;
-}
-
-export interface ReaderReadingViewportEffects {
-  readonly measured: () => ReaderMeasuredPagePublication;
-  readonly runtime: () => ReaderPageTurnRuntimeHost;
-  readonly surface: () => ReaderReadingSurfaceHost;
-  readonly preferences: () => ReaderReadingPreferencesHost;
-  readonly auxiliary: () => ReaderAuxiliarySessionHost;
-  readonly publishChrome: (update: ReadingChromeRenderUpdate) => void;
-  readonly publishTurn: (update: ReadingPageTurnRenderUpdate) => void;
-}
-
-/** Owns native window-space geometry and admits a reflow against a complete
- * published viewport. Running turns retain their prior frozen layout. */
-export class ReaderReadingViewportHost {
-  readonly geometry: ReaderPageGeometryHost = new ReaderPageGeometryHost();
-  private readonly view: ReaderReadingViewportView;
-  private readonly effects: ReaderReadingViewportEffects;
-
-  constructor(view: ReaderReadingViewportView, effects: ReaderReadingViewportEffects) {
-    this.view = view;
-    this.effects = effects;
-  }
-
-  admitInitialWindowGeometry(): void {
-    const metrics = ReaderWindowCoordinator.metrics();
-    // Use the containing pane when it has already measured. The child Area
-    // callback remains authoritative for all later reflow.
-    if (!metrics.ready || metrics.windowRect.width <= 0 || metrics.windowRect.height <= 0) return;
-    this.effects.publishChrome({ viewportWidth: this.view.paneWidth() > 0 ? this.view.paneWidth() : metrics.windowRect.width });
-    this.effects.publishChrome({ viewportHeight: this.view.paneHeight() > 0 ? this.view.paneHeight() : metrics.windowRect.height });
-  }
-
-  admitReaderViewportSize(width: number, height: number, lifecycleToken: number): void {
-    if (width <= 0 || height <= 0) {
-      return;
-    }
-    if (this.effects.runtime().inputPhase() !== 'idle') {
-      this.effects.runtime().settlement.pageTurn.deferViewport(width, height);
-      if (this.view.projection().pageTurnSettlementActive) this.admitPageTurnPresentationWidth(width);
-      this.effects.runtime().rollbackForDeferredMutation();
-      return;
-    }
-    if (Math.abs(width - this.view.chrome().viewportWidth) < 0.01 &&
-      Math.abs(height - this.view.chrome().viewportHeight) < 0.01) {
-      return;
-    }
-    this.effects.runtime().invalidate(true);
-    const previousLayoutSignature = this.hasMeasuredViewport() ? this.view.paginationSignature() : undefined;
-    this.effects.publishChrome({ viewportWidth: width });
-    this.effects.publishChrome({ viewportHeight: height });
-    this.effects.auxiliary().reconcileCapsuleLayout();
-    if (this.effects.runtime().usesBookTurnSimulation()) {
-      this.effects.runtime().presentation.session.configure(width, height);
-    }
-    this.effects.measured().measurementCoordinator.rememberWindowLayout(this.windowMetricsLayoutInput());
-    if (previousLayoutSignature !== undefined && previousLayoutSignature !== this.view.paginationSignature()) {
-      // A reflow invalidates both the continuous draft and every complete
-      // manifest measured under the predecessor geometry. The new signature
-      // can never accidentally address those physical page boundaries.
-      this.effects.measured().physicalPagination.index.invalidateLayout(
-        this.view.scope().sourceId,
-        this.view.scope().bookId,
-        previousLayoutSignature,
-      );
-      this.effects.measured().resetPaginationDraft();
-    }
-    if (this.view.hasCurrentChapter() && this.view.phase() !== 'failed') {
-      // The hidden Text layout and its initial Core write are one atomic
-      // generation. Starting another one here would race two writes against
-      // the same Core snapshot revision.
-      if (this.effects.measured().measurementCompleting) {
-        this.effects.measured().measurementCoordinator.deferMeasurement();
-        return;
-      }
-      this.effects.measured().beginMeasurement(lifecycleToken);
-    }
-  }
-
-  pageTurnStageViewportWidth(): number {
-    return this.view.projection().pageTurnPresentationWidth > 0 ? this.view.projection().pageTurnPresentationWidth : this.view.chrome().viewportWidth;
-  }
-
-  reflowAfterWindowGeometryChange(): void {
-    this.effects.measured().measurementCoordinator.reflowWindow({
-      hasTurnInFlight: (): boolean => this.effects.runtime().inputPhase() !== 'idle',
-      deferForTurn: (): void => {
-        // The turn's layout is frozen until the transaction joins.
-        this.effects.runtime().settlement.pageTurn.deferWindowReflow();
-        this.effects.runtime().rollbackForDeferredMutation();
-      },
-      windowLayout: (): ReadingWindowLayoutInput => this.windowMetricsLayoutInput(),
-      invalidateTurn: (): void => this.effects.runtime().invalidate(true),
-      invalidatePagination: (): void => {
-        this.effects.measured().physicalPagination.index.invalidateBook(this.view.scope().sourceId, this.view.scope().bookId);
-        this.effects.measured().resetPaginationDraft();
-      },
-      applyChrome: (): void => this.effects.preferences().applyWindowChrome(),
-      hasMaterializedChapter: (): boolean => this.view.hasCurrentChapter() && this.view.phase() !== 'failed',
-      isCompleting: (): boolean => this.effects.measured().measurementCompleting,
-      deferMeasurement: (): void => { this.effects.measured().measurementCoordinator.deferMeasurement(); },
-      beginMeasurement: (): void => this.effects.measured().beginMeasurement(this.view.lifecycle()),
-    });
-  }
-
-  effectiveViewportWidth(): number {
-    return this.view.chrome().viewportWidth > 0 ? this.view.chrome().viewportWidth :
-      (this.view.expanded() ? READER_TABLET_REFERENCE_WIDTH : READER_PHONE_REFERENCE_WIDTH);
-  }
-
-  hasMeasuredViewport(): boolean {
-    return this.view.chrome().viewportWidth > 0 && this.view.chrome().viewportHeight > 0;
-  }
-
-  effectiveViewportHeight(): number {
-    return this.view.chrome().viewportHeight > 0 ? this.view.chrome().viewportHeight :
-      (this.view.expanded() ? READER_TABLET_REFERENCE_HEIGHT : READER_PHONE_REFERENCE_HEIGHT);
-  }
-
-  readingLayout(): ReaderReadingLayoutSnapshot {
-    this.view.observeWindowMetrics();
-    const settlementLayout = this.effects.runtime().settlement.layout;
-    if (settlementLayout !== undefined) return settlementLayout;
-    const frozen = this.effects.runtime().settlement.pageTurn.frozen(this.view.projection().pageTurnRenderRevision);
-    if (frozen !== undefined) return frozen.layout;
-    const width = this.effectiveViewportWidth();
-    const height = this.effectiveViewportHeight();
-    const metrics = ReaderWindowCoordinator.metrics();
-    return this.geometry.readingLayout(width, height, metrics, this.view.expanded(), this.view.chrome().readerSettingsSnapshot,
-      this.view.chrome().appearanceSnapshot.pageMarginOffset ?? 0, (): number =>
-        Math.max(this.effects.auxiliary().sessionCapsuleMetrics('autoPage').paintHeight, this.effects.auxiliary().sessionCapsuleMetrics('tts').paintHeight),
-      (): UIContext => this.view.context(), (): string => this.view.bookTitle(), (): string => this.view.chrome().pageChromeClockText);
-  }
-
-  windowMetricsLayoutInput(): ReadingWindowLayoutInput {
-    return {
-      layout: this.readingLayout(),
-      extendIntoCutout: this.view.chrome().readerSettingsSnapshot.extendIntoCutout,
-      hideNavigationBar: this.view.chrome().readerSettingsSnapshot.hideNavigationBar,
-    };
-  }
-
-  readerSystemGestureLeftInset(): number {
-    this.view.observeWindowMetrics();
-    const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(16, metrics.gestureInsets.left, metrics.navigationInsets.left);
-  }
-
-  readerSystemGestureRightInset(): number {
-    this.view.observeWindowMetrics();
-    const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(16, metrics.gestureInsets.right, metrics.navigationInsets.right);
-  }
-
-  readerSystemGestureBottomInset(): number {
-    this.view.observeWindowMetrics();
-    const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(24, metrics.gestureInsets.bottom, metrics.navigationInsets.bottom);
-  }
-
-  numericAreaLength(value: Length): number {
-    if (typeof value === 'number') {
-      return Number.isFinite(value) ? value : 0;
-    }
-    if (typeof value === 'string') {
-      // Physical-device Area callbacks may expose a concrete vp length as a
-      // string (for example `365.71vp`). Dropping that value leaves pagination
-      // on the 390x844 Figma fallback and produces page boundaries that do not
-      // match the actual touch surface.
-      const parsed = Number.parseFloat(value);
-      return Number.isFinite(parsed) ? parsed : 0;
-    }
-    return 0;
-  }
-
-  private admitPageTurnPresentationWidth(width: number): void {
-    if (!Number.isFinite(width) || width <= 0) {
-      return;
-    }
-    this.effects.publishTurn({ pageTurnPresentationWidth: width });
-    if (this.effects.runtime().prepared.prepared !== undefined && this.view.projection().pageTurnDirection !== undefined) {
-      // The durable anchor is still measured under the frozen logical width,
-      // but the actual ArkUI parent has already resized. Snap the presentation
-      // endpoint to the new live width so the moving old page cannot cover a
-      // strip of the destination while the Core commit is still in flight.
-      this.effects.publishTurn({ pageTurnOffsetX: this.view.projection().pageTurnDirection === 'next' ? -width : width });
-    } else if (this.view.projection().pageTurnSettlementActive) {
-      // A rollback after a resize may safely finish visually at the admitted
-      // page while its existing completion callback closes the state machine.
-      this.effects.publishTurn({ pageTurnOffsetX: 0 });
-    }
-  }
-
-  admitAppearanceSnapshot(snapshot: ReaderAppearanceSnapshot): void {
-    const previous = this.view.chrome().appearanceSnapshot;
-    const layoutChanged = !sameReaderAppearanceLayout(previous, snapshot);
-    const themeChanged = previous.activeTheme !== snapshot.activeTheme;
-    if ((layoutChanged || themeChanged) && this.effects.runtime().inputPhase() !== 'idle') {
-      this.effects.runtime().pageTurn.deferAppearance(snapshot);
-      this.effects.runtime().rollbackForDeferredMutation();
-      return;
-    }
-    if (layoutChanged || themeChanged) {
-      this.effects.runtime().invalidate(true);
-    }
-    const previousLayoutSignature = layoutChanged && this.hasMeasuredViewport() ?
-      this.view.paginationSignature() : undefined;
-    const measured = this.effects.measured();
-    const page = measured.page;
-    const currentVisibleAnchor = this.view.chrome().readerSettingsSnapshot.navigationMode === 'continuous' ?
-      this.effects.surface().continuousVisibleScalar : page !== undefined &&
-      measured.selection === measured.materializedChapterSelectionToken ? page.startScalar : measured.desiredChapterOffset;
-
-    this.effects.publishChrome({ appearanceSnapshot: snapshot });
-    if (layoutChanged || themeChanged) this.effects.auxiliary().reconcileCapsuleLayout();
-    this.effects.preferences().applyWindowChrome();
-    if (!layoutChanged) {
-      if (themeChanged && this.view.hasCurrentChapter() && this.view.phase() === 'ready') {
-        this.effects.runtime().preparation.schedule();
-      }
-      return;
-    }
-    if (previousLayoutSignature !== undefined && previousLayoutSignature !== this.view.paginationSignature()) {
-      this.effects.measured().physicalPagination.index.invalidateLayout(this.view.scope().sourceId, this.view.scope().bookId, previousLayoutSignature);
-    }
-    this.effects.measured().resetPaginationDraft();
-    if (!this.view.hasCurrentChapter() || this.view.phase() === 'failed') {
-      return;
-    }
-    const scalarCount = this.effects.measured().requireChapterLayoutMap().scalarCount();
-    this.effects.measured().desiredChapterOffset = Math.max(0, Math.min(scalarCount, currentVisibleAnchor));
-    this.effects.measured().desiredChapterProgress = scalarCount === 0 ? 0 : this.effects.measured().desiredChapterOffset / scalarCount;
-    if (this.effects.measured().measurementCompleting) {
-      this.effects.measured().measurementCoordinator.deferMeasurement(true);
-      return;
-    }
-    this.effects.measured().beginMeasurement(this.view.lifecycle());
-  }
-
-  visibleReadingAppearance(): ReaderAppearanceSnapshot {
-    return this.pageReadingAppearance(this.effects.measured().page);
-  }
-
-  pageReadingAppearance(page: PhysicalReadingPage | undefined): ReaderAppearanceSnapshot {
-    return resolveMeasuredReaderAppearanceSnapshot(page?.measuredAppearance, this.view.chrome().appearanceSnapshot);
   }
 }
 
