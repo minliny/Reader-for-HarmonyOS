@@ -6,7 +6,6 @@ import {
   createReaderTtsState,
   readerTtsChapterKey,
   readerTtsCoreRateForMultiplier,
-  isReaderTtsSupportedPlaybackRate,
   type ReaderTtsContentVersion,
   type ReaderTtsPauseReason,
   type ReaderTtsSessionIdentity,
@@ -23,15 +22,11 @@ import {
 } from './ReaderTtsGateway.ts';
 import {
   DEFAULT_START_CALLBACK_TIMEOUT_MS,
-  TTS_RATE_MAX,
-  TTS_RATE_MIN,
   createHostTtsTransportState,
   type ActiveSession,
   type CorrelatedUtterance,
   type HostTtsTransportState,
-  type ReaderTtsAuditionCode,
   type ReaderTtsAuditionInput,
-  type ReaderTtsAuditionOutcome,
   type ReaderTtsAuditionPhase,
   type ReaderTtsAuditionReceipt,
   type ReaderTtsAuditionSession,
@@ -50,17 +45,35 @@ import {
   TtsUtteranceCorrelationWindow,
   assertTtsStartInput,
   firstTtsSliceIndex,
-  isValidTtsAuditionInput,
   logTtsCoordinatorEvent,
-  nextTtsAuditionOperationId,
   nextTtsCoordinatorOwnerToken,
   nextTtsGeneration,
   reportCorrelatedTtsCallback,
-  reportTtsAudition,
   resolveTtsPublishedPlaybackState,
   resolveTtsSnapshotStatus,
-  traceTtsAudition,
 } from './ReaderTtsSessionHelpers.ts';
+import {
+  probeTtsAvailability,
+  startTtsVoiceAudition,
+  stopTtsVoiceAudition,
+  type TtsAuditionAndProbePort,
+} from './ReaderTtsAuditionAndProbe.ts';
+import {
+  dispatchTtsHostEvent,
+  handleTtsUtteranceFailureCallback,
+  type TtsHostEventRouterPort,
+} from './ReaderTtsHostEventRouter.ts';
+import {
+  ReaderTtsPreferenceController,
+  type TtsPreferenceTransitionPort,
+} from './ReaderTtsPreferenceTransitions.ts';
+import {
+  executeTtsAdvanceOrComplete,
+  executeTtsSeek,
+  executeTtsSkipToAdjacent,
+  executeTtsStopAfterCoreFailure,
+  type TtsNavigationPort,
+} from './ReaderTtsNavigationAndCompletion.ts';
 
 export type {
   HostTtsTransportState,
@@ -100,15 +113,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
   private userPauseAttempt: ReaderTtsUserPauseAttempt | undefined = undefined;
   private nativeStopReceipt: ReaderTtsNativeStopReceipt | undefined = undefined;
   private controlGeneration: number = 0;
-  private voicePreferenceGeneration: number = 0;
-  private idleVoicePreparationGeneration: number = 0;
-  private pendingVoicePreference: number | undefined = undefined;
-  private mixingPreferenceGeneration: number = 0;
-  private pendingMixingPreference: number | undefined = undefined;
-  private mixingNeedsReconciliation: boolean = false;
-  private pendingVoiceChoice: { active: ActiveSession; control: number; language: string; person: number;
-    result: Promise<boolean> } | undefined = undefined;
-  private pendingMixingChoice: { active: ActiveSession; value: boolean; result: Promise<boolean> } | undefined = undefined;
+  private readonly preferences: ReaderTtsPreferenceController = new ReaderTtsPreferenceController();
   private audition: ReaderTtsAuditionSession | undefined = undefined;
   private timerHandle: number = -1;
   private timerGeneration: number = 0;
@@ -147,222 +152,161 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
     }, this.ownerToken);
   }
 
-  private routeHostEvent(event: ReaderTtsHostEvent): void {
-    if (this.disposed) return;
-    if (event.type === 'backgroundLeaseRevoked') {
-      // Platform background eligibility is mandatory, independent from the
-      // user's optional interruption preference. Router admits this event
-      // only while the app is actually in background.
-      this.voidLogged(this.stopAudition(), 'audition.background-lease-revoked');
-      this.voidLogged(this.pauseForBackground(), 'background-lease-revoked');
-      return;
-    }
-    const audition = this.audition;
-    if (audition !== undefined) {
-      if ('requestId' in event && event.requestId === audition.requestId) {
-        if (event.type === 'start' && !audition.started) {
-          audition.started = true;
-          reportTtsAudition(audition, 'started');
-        } else if (event.type === 'error') {
-          this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'native-error' },
-            new Error(event.message)), 'audition.error');
-        } else if (event.type === 'stop') {
-          this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'native-stop' },
-            new Error('试听已停止，请重试')), 'audition.stop');
-        } else if (event.type === 'complete' && event.completion === 'audio') {
-          traceTtsAudition(audition, 'audio-complete-callback');
-          this.voidLogged(this.finishAudition(audition, { state: 'completed' }), 'audition.complete');
-        }
-        return; // Audition callbacks never enter Core's book queue or progress path.
-      }
-      // The audition owns the audio session until it settles. AudioKit's
-      // resume and continue hints preserve it, without resuming the book queue.
-      if (event.type === 'interruption') {
-        if (event.action === 'pause' || event.action === 'stop') {
-          const paused = event.action === 'pause';
-          this.voidLogged(this.finishAudition(audition,
-            { state: 'failed', code: paused ? 'audio-session-paused' : 'audio-session-stopped' },
-            new Error(paused ? '系统音频会话已暂停，请重试试听' : '系统音频会话已停止，请重试试听')), 'audition.interruption');
-        } else if (event.action === 'resume') {
-          traceTtsAudition(audition, 'audio-session-resumed');
-        }
-        return;
-      }
-      if (event.type === 'deviceChange') {
-        if (event.action === 'stop') {
-          this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'output-device-stopped' },
-            new Error('音频输出设备已切换，请重试试听')), 'audition.deviceChange');
-        } else {
-          traceTtsAudition(audition, 'output-device-continue');
-        }
-        return;
-      }
-    }
-    if (event.type === 'mediaControl') {
-      if (event.action === 'play') this.resumeFromHost('mediaPlay');
-      else if (event.action === 'pause') this.voidLogged(this.pause(), 'mediaControl.pause');
-      else if (event.action === 'stop') this.voidLogged(this.stop('user'), 'mediaControl.stop');
-      else if (event.action === 'next') this.voidLogged(this.next(), 'mediaControl.next');
-      else this.voidLogged(this.previous(), 'mediaControl.previous');
-      return;
-    }
-    if (event.type === 'mediaRate') {
-      const active = this.active;
-      if (active !== undefined && active.plan !== undefined && this.isSessionCurrent(active.identity) &&
-        audition === undefined && isReaderTtsSupportedPlaybackRate(event.rate)) {
-        if (this.onMediaRate !== undefined) this.onMediaRate(event.rate);
-        else this.voidLogged(this.setRate(event.rate), 'mediaControl.rate');
-      }
-      return;
-    }
-    if (event.type === 'interruption') {
-      if (event.action === 'pause' || event.action === 'stop') {
-        if (this.active?.input.pauseOnInterruption ?? true) {
-          this.voidLogged(this.pauseForReason('systemInterruption'), 'interruption.pause');
-        } else {
-          this.voidLogged(this.stop('systemInterruption'), 'interruption.stop');
-        }
-      } else if (event.action === 'resume') {
-        this.resumeFromHost('interruptionResume');
-      }
-      return;
-    }
-    if (event.type === 'deviceChange') {
-      if (event.action === 'stop') {
-        this.voidLogged(this.pauseForReason('deviceChange'), 'deviceChange.stop');
-      }
-      return;
-    }
-    this.voidLogged(this.enqueue(async (): Promise<void> => this.handleHostEvent(event)), `callback.${event.type}`);
+  private auditionPort(): TtsAuditionAndProbePort {
+    return {
+      isDisposed: (): boolean => this.disposed,
+      getHost: (): ReaderTtsHost => this.host,
+      getGateway: (): ReaderTtsCoordinatorGateway => this.gateway,
+      getActive: (): ActiveSession | undefined => this.active,
+      getProbedConfig: (): ReaderTtsConfig | undefined => this.probedConfig,
+      setProbedConfig: (config: ReaderTtsConfig | undefined): void => { this.probedConfig = config; },
+      getState: (): ReaderTtsState => this.state,
+      setState: (state: ReaderTtsState): void => { this.setState(state); },
+      getTransport: (): HostTtsTransportState => this.transport,
+      setTransport: (transport: HostTtsTransportState): void => { this.transport = transport; },
+      getAudition: (): ReaderTtsAuditionSession | undefined => this.audition,
+      setAudition: (session: ReaderTtsAuditionSession | undefined): void => { this.audition = session; },
+      pause: (): Promise<void> => this.pause(),
+      stopHostTransportImmediately: (): Promise<Error | undefined> => this.stopHostTransportImmediately(),
+      enqueue: (operation: () => Promise<void>): Promise<void> => this.enqueue(operation),
+      voidLogged: (promise: Promise<void>, stage: string): void => { this.voidLogged(promise, stage); },
+    };
   }
 
-  private resumeFromHost(origin: ReaderTtsHostResumeOrigin): void {
-    const stage = origin === 'mediaPlay' ? 'mediaControl.play' : 'interruption.resume';
-    if (this.admitHostResume === undefined) {
-      this.voidLogged(this.resume(), stage);
-      return;
-    }
-    const active = this.resumableSession();
-    if (active === undefined || !this.isSessionCurrent(active.identity)) return;
-    try {
-      if (this.admitHostResume(origin) && this.resumableSession() === active && this.isSessionCurrent(active.identity)) {
-        this.voidLogged(this.resume(), stage);
-      }
-    } catch (error) {
-      logTtsCoordinatorEvent(stage, errorMessageOf(error));
-    }
+  private hostEventPort(): TtsHostEventRouterPort {
+    return {
+      isDisposed: (): boolean => this.disposed,
+      getActive: (): ActiveSession | undefined => this.active,
+      getGateway: (): ReaderTtsCoordinatorGateway => this.gateway,
+      getHost: (): ReaderTtsHost => this.host,
+      getState: (): ReaderTtsState => this.state,
+      getUtterances: (): TtsUtteranceCorrelationWindow => this.utterances,
+      getAudition: (): ReaderTtsAuditionSession | undefined => this.audition,
+      getAuditionPort: (): TtsAuditionAndProbePort => this.auditionPort(),
+      getProgressCommitTail: (): Promise<void> => this.progressCommitTail,
+      getAdmitHostResume: (): ((origin: ReaderTtsHostResumeOrigin) => boolean) | undefined => this.admitHostResume,
+      getOnMediaRate: (): ((rate: number) => void) | undefined => this.onMediaRate,
+      stopAudition: (): Promise<void> => this.stopAudition(),
+      pause: (): Promise<void> => this.pause(),
+      pauseForBackground: (): Promise<void> => this.pauseForBackground(),
+      pauseForReason: (reason: ReaderTtsPauseReason): Promise<void> => this.pauseForReason(reason),
+      stop: (reason): Promise<void> => this.stop(reason),
+      resume: (): Promise<void> => this.resume(),
+      next: (): Promise<void> => this.next(),
+      previous: (): Promise<void> => this.previous(),
+      setRate: (rate: number): Promise<void> => this.setRate(rate),
+      resumableSession: (): ActiveSession | undefined => this.resumableSession(),
+      isSessionCurrent: (identity: ReaderTtsSessionIdentity): boolean => this.isSessionCurrent(identity),
+      isUtteranceCurrent: (token: ReaderTtsUtteranceToken): boolean => this.isUtteranceCurrent(token),
+      isCorrelatedSessionCurrent: (correlated: CorrelatedUtterance): boolean => this.isCorrelatedSessionCurrent(correlated),
+      isUtteranceContinuationCurrent: (correlated: CorrelatedUtterance): boolean => this.isUtteranceContinuationCurrent(correlated),
+      markStartConfirmed: (requestId: string): void => {
+        this.clearStartWatchdog();
+        this.awaitingStartToken = undefined;
+        this.startConfirmedRequestId = requestId;
+      },
+      applyCoreSnapshot: (snapshot, errorMessage, pauseReason, confirmedStart): void => {
+        this.applyCoreSnapshot(snapshot, errorMessage, pauseReason, confirmedStart);
+      },
+      resolveStartWaiters: (started: boolean): void => { this.resolveStartWaiters(started); },
+      rememberCoreSnapshot: (active: ActiveSession, snapshot: ReaderTtsQueueSnapshot): void => {
+        this.rememberCoreSnapshot(active, snapshot);
+      },
+      queueProgressCommit: (progress: ReaderTtsProgressCommit): void => { this.queueProgressCommit(progress); },
+      prepareChapterAdvance: (snapshot: ReaderTtsQueueSnapshot): void => { this.prepareChapterAdvance(snapshot); },
+      advanceOrComplete: (active, snapshot, continuationCurrent): Promise<void> =>
+        this.advanceOrComplete(active, snapshot, continuationCurrent),
+      speakSlice: (active, index, status, voice): Promise<boolean> => this.speakSlice(active, index, status, voice),
+      requireSnapshotIndex: (snapshot, command): number => this.requireSnapshotIndex(snapshot, command),
+      handleSessionUtteranceFailure: (active, token, message): Promise<void> =>
+        this.handleSessionUtteranceFailure(active, token, message),
+      terminateToError: (message, stopReason): Promise<void> => this.terminateToError(message, stopReason),
+      stopAfterCoreFailure: (snapshot, message): Promise<void> => this.stopAfterCoreFailure(snapshot, message),
+      enqueue: (operation: () => Promise<void>): Promise<void> => this.enqueue(operation),
+      voidLogged: (promise: Promise<void>, stage: string): void => { this.voidLogged(promise, stage); },
+    };
+  }
+
+  private preferencePort(): TtsPreferenceTransitionPort {
+    return {
+      isDisposed: (): boolean => this.disposed,
+      getHost: (): ReaderTtsHost => this.host,
+      getGateway: (): ReaderTtsCoordinatorGateway => this.gateway,
+      getActive: (): ActiveSession | undefined => this.active,
+      getAudition: (): ReaderTtsAuditionSession | undefined => this.audition,
+      getState: (): ReaderTtsState => this.state,
+      setState: (state: ReaderTtsState): void => { this.setState(state); },
+      getTransport: (): HostTtsTransportState => this.transport,
+      getControlGeneration: (): number => this.controlGeneration,
+      retireControlIntent: (): number => this.retireControlIntent(),
+      isSessionCurrent: (identity: ReaderTtsSessionIdentity): boolean => this.isSessionCurrent(identity),
+      stopAudition: (): Promise<void> => this.stopAudition(),
+      stopHostTransportImmediately: (): Promise<Error | undefined> => this.stopHostTransportImmediately(),
+      rememberCoreSnapshot: (active: ActiveSession, snapshot: ReaderTtsQueueSnapshot): void => {
+        this.rememberCoreSnapshot(active, snapshot);
+      },
+      prepareIntentQueue: (active, index, paused, current): Promise<ReaderTtsQueueSnapshot | undefined> =>
+        this.prepareIntentQueue(active, index, paused, current),
+      applyCoreSnapshot: (snapshot): void => { this.applyCoreSnapshot(snapshot); },
+      speakSlice: (active, index, status, voice): Promise<boolean> => this.speakSlice(active, index, status, voice),
+      terminateToError: (message, stopReason): Promise<void> => this.terminateToError(message, stopReason),
+      enqueue: (operation: () => Promise<void>): Promise<void> => this.enqueue(operation),
+      voidLogged: (promise: Promise<void>, stage: string): void => { this.voidLogged(promise, stage); },
+    };
+  }
+
+  private navigationPort(): TtsNavigationPort {
+    return {
+      getHost: (): ReaderTtsHost => this.host,
+      getGateway: (): ReaderTtsCoordinatorGateway => this.gateway,
+      getActive: (): ActiveSession | undefined => this.active,
+      setActive: (active: ActiveSession | undefined): void => { this.active = active; },
+      getCoreSnapshot: (): ReaderTtsQueueSnapshot | undefined => this.coreSnapshot,
+      setCoreSnapshot: (snapshot: ReaderTtsQueueSnapshot | undefined): void => { this.coreSnapshot = snapshot; },
+      getState: (): ReaderTtsState => this.state,
+      setState: (state: ReaderTtsState): void => { this.setState(state); },
+      getTransport: (): HostTtsTransportState => this.transport,
+      setTransport: (transport: HostTtsTransportState): void => { this.transport = transport; },
+      getControlGeneration: (): number => this.controlGeneration,
+      retireControlIntent: (): number => this.retireControlIntent(),
+      getChapterAdvance: (): ((chapter: ReaderTtsChapterRef) => Promise<ReaderTtsChapterAdvanceInput | undefined>) | undefined =>
+        this.chapterAdvance,
+      isSessionCurrent: (identity: ReaderTtsSessionIdentity): boolean => this.isSessionCurrent(identity),
+      sessionIdentity: (contentVersion: ReaderTtsContentVersion, chapterKey: string): ReaderTtsSessionIdentity =>
+        this.sessionIdentity(contentVersion, chapterKey),
+      stopHostTransportImmediately: (): Promise<Error | undefined> => this.stopHostTransportImmediately(),
+      rememberCoreSnapshot: (active: ActiveSession, snapshot: ReaderTtsQueueSnapshot): void => {
+        this.rememberCoreSnapshot(active, snapshot);
+      },
+      prepareIntentQueue: (active, index, paused, current, forceSeek): Promise<ReaderTtsQueueSnapshot | undefined> =>
+        this.prepareIntentQueue(active, index, paused, current, forceSeek),
+      applyCoreSnapshot: (snapshot): void => { this.applyCoreSnapshot(snapshot); },
+      prepareChapterAdvance: (snapshot): void => { this.prepareChapterAdvance(snapshot); },
+      speakSlice: (active, index, status): Promise<boolean> => this.speakSlice(active, index, status),
+      requireSnapshotIndex: (snapshot, command): number => this.requireSnapshotIndex(snapshot, command),
+      terminateToError: (message, stopReason): Promise<void> => this.terminateToError(message, stopReason),
+      clearTimer: (): void => { this.clearTimer(); },
+      clearStartWatchdog: (): void => { this.clearStartWatchdog(); },
+      clearStartConfirmation: (): void => {
+        this.awaitingStartToken = undefined;
+        this.startConfirmedRequestId = undefined;
+      },
+      invalidateUtterance: (): void => { this.invalidateUtterance(); },
+      resolveStartWaiters: (started: boolean): void => { this.resolveStartWaiters(started); },
+      enqueue: (operation: () => Promise<void>): Promise<void> => this.enqueue(operation),
+    };
+  }
+
+  private routeHostEvent(event: ReaderTtsHostEvent): void {
+    dispatchTtsHostEvent(this.hostEventPort(), event);
   }
 
   auditionVoice(input: ReaderTtsAuditionInput): Promise<void> {
-    if (this.disposed || !isValidTtsAuditionInput(input)) {
-      return Promise.reject(new Error('试听参数无效'));
-    }
-    const previous = this.stopAudition();
-    const pause = this.pause();
-    let resolve: () => void = (): void => {};
-    let reject: (error: Error) => void = (_error: Error): void => {};
-    const completed = new Promise<void>((accept, fail): void => { resolve = accept; reject = fail; });
-    // Core Speech Kit accepts alphanumeric request IDs. One process-wide
-    // sequence identifies the native preview and its diagnostic receipt.
-    const operationId = nextTtsAuditionOperationId();
-    const session: ReaderTtsAuditionSession = {
-      requestId: `ReaderTtsAudition${operationId}`,
-      operationId,
-      started: false,
-      observe: input.observe,
-      trace: input.trace,
-      restoreEngine: this.active?.config?.engine ?? this.probedConfig?.engine,
-      timer: -1, resolve, reject,
-    };
-    this.audition = session;
-    traceTtsAudition(session, 'admitted');
-    session.timer = globalThis.setTimeout((): void => {
-      traceTtsAudition(session, 'timeout');
-      this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'timeout' },
-        new Error('试听超时，请重试')), 'audition.timeout');
-    }, 15000) as number;
-    const current = (): boolean => this.audition === session && !this.disposed;
-    const prepare = this.enqueue(async (): Promise<void> => {
-      let stage: ReaderTtsAuditionCode = 'book-pause';
-      try {
-        await previous;
-        await pause;
-        if (!current()) return;
-        traceTtsAudition(session, 'book-paused');
-        stage = 'engine-selection';
-        const selected = await this.host.selectEngine(input.engine ?? session.restoreEngine);
-        if (!current()) return;
-        if (!selected) throw new Error('当前试听引擎不可用');
-        traceTtsAudition(session, 'engine-selected');
-        stage = 'voice-probe';
-        const probe = await this.host.probe(input.language, input.person, true);
-        if (!current()) return;
-        if (!probe.available && probe.unavailableCode !== undefined) {
-          this.voidLogged(this.finishAudition(session, { state: 'unavailable', code: probe.unavailableCode },
-            new Error(probe.reason ?? '当前音色不可用')), 'audition.probe');
-          return;
-        }
-        if (!probe.available) throw new Error(probe.reason ?? '当前音色不可用');
-        traceTtsAudition(session, 'voice-probed');
-        stage = 'audio-session';
-        this.host.setBackgroundPlaybackEnabled?.(false);
-        await this.host.activateAudioSession(false);
-        if (!current()) return;
-        traceTtsAudition(session, 'audio-activated');
-        // Speaking is an owned transport operation. Its completion is delivered by
-        // the existing Host listener; a missing acceptance ACK must not hold
-        // the config lane and prevent cancellation/engine restoration.
-        stage = 'native-speak';
-        traceTtsAudition(session, 'speak-dispatched');
-        void this.host.speak({ requestId: session.requestId, exactVoice: true,
-          text: '这是音色试听。愿你在阅读中，发现更广阔的世界。',
-          language: input.language, person: input.person, rate: input.rate ?? 1,
-          pitch: input.pitch ?? 1, engine: input.engine ?? session.restoreEngine })
-          .catch((error: Error): void => {
-            this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'native-speak' }, error), 'audition.speak');
-          });
-      } catch (error) {
-        // Release after this operation returns; awaiting our own queued cleanup would deadlock.
-        this.voidLogged(this.finishAudition(session, { state: 'failed', code: stage },
-          new Error(errorMessageOf(error))), 'audition.prepare');
-      }
-    });
-    void prepare.catch((error: Error): void => {
-      this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'book-pause' }, error), 'audition.prepare');
-    });
-    return completed;
+    return startTtsVoiceAudition(this.auditionPort(), input);
   }
 
   stopAudition(): Promise<void> {
-    const session = this.audition;
-    if (session === undefined) return Promise.resolve();
-    traceTtsAudition(session, 'owner-cancelled');
-    return this.finishAudition(session);
-  }
-
-  private finishAudition(session: ReaderTtsAuditionSession, outcome?: ReaderTtsAuditionOutcome,
-    failure?: Error): Promise<void> {
-    if (this.audition !== session) return Promise.resolve();
-    this.audition = undefined;
-    globalThis.clearTimeout(session.timer);
-    const stopping = this.stopHostTransportImmediately();
-    return this.enqueue(async (): Promise<void> => {
-      let result = failure;
-      let terminal = outcome;
-      try {
-        const stopError = await stopping;
-        if (stopError !== undefined) throw stopError;
-        await this.host.deactivateAudioSession();
-        if (!await this.host.selectEngine(session.restoreEngine)) throw new Error('试听后恢复朗读引擎失败');
-      } catch (error) {
-        logTtsCoordinatorEvent('audition.cleanup', errorMessageOf(error));
-        result ??= new Error(errorMessageOf(error));
-        terminal = { state: 'failed', code: 'cleanup' };
-      }
-      if (terminal !== undefined) reportTtsAudition(session, terminal.state, terminal.code);
-      if (result === undefined) session.resolve();
-      else session.reject(result);
-    });
+    return stopTtsVoiceAudition(this.auditionPort());
   }
 
   getState(): ReaderTtsState {
@@ -419,80 +363,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
 
   private async probeAvailabilityInternal(publishPlaybackState: boolean = true,
     isAdmitted: () => boolean = (): boolean => true): Promise<boolean> {
-    // Public stop/start intents update transport state synchronously before
-    // entering the operation tail.  Capture the generation here so a probe
-    // that is already awaiting a platform call cannot publish idle/unavailable
-    // state over that newer intent when its callback resumes.
-    const probeGeneration = this.transport.sessionGeneration;
-    const isProbeCurrent = (): boolean => !this.disposed && isAdmitted() &&
-      this.transport.sessionGeneration === probeGeneration;
-    const hadActiveSession = this.active !== undefined;
-    if (publishPlaybackState && !hadActiveSession && isProbeCurrent()) {
-      this.setState({ ...this.state, status: 'probing' });
-    }
-    try {
-      const config = await this.gateway.getConfig();
-      if (!isProbeCurrent()) return false;
-      // A session may have been admitted while getConfig awaited. Do not
-      // select another engine in that case: the session's prepare transaction
-      // owns the router, and probing the already-selected Host is sufficient.
-      if (this.active !== undefined) {
-        const probe = await this.host.probe();
-        if (!isProbeCurrent()) return false;
-        return probe.available;
-      }
-      this.probedConfig = config;
-      await this.host.selectEngine(config?.engine);
-      if (!isProbeCurrent()) return false;
-      // start() can be called while selectEngine is awaiting a platform
-      // response. Its prepare transaction will select the correct engine;
-      // avoid publishing the stale probe's engine classification.
-      if (this.active !== undefined) {
-        const probe = await this.host.probe();
-        if (!isProbeCurrent()) return false;
-        return probe.available;
-      }
-      this.transport = {
-        ...this.transport,
-        engine: config?.engine?.startsWith('http-tts:') ? 'http' : 'system',
-      };
-      const probe = await this.host.probe();
-      if (!isProbeCurrent()) return false;
-      if (!probe.available) {
-        if (publishPlaybackState && this.active === undefined && isProbeCurrent()) {
-          this.setState({
-            ...this.state,
-            status: 'unavailable',
-            stopReason: 'engineUnavailable',
-            errorMessage: probe.reason ?? '当前朗读引擎不可用',
-          });
-        }
-        return false;
-      }
-      if (publishPlaybackState && this.active === undefined && isProbeCurrent()) {
-        const wasEngineUnavailable = this.state.stopReason === 'engineUnavailable';
-        this.setState({
-          ...this.state,
-          status: 'idle',
-          stopReason: wasEngineUnavailable ? undefined : this.state.stopReason,
-          errorMessage: wasEngineUnavailable ? undefined : this.state.errorMessage,
-        });
-      }
-      return true;
-    } catch (error) {
-      const detail = errorMessageOf(error);
-      logTtsCoordinatorEvent('probe', detail);
-      if (!publishPlaybackState) throw error;
-      if (this.active === undefined && isProbeCurrent()) {
-        this.setState({
-          ...this.state,
-          status: 'unavailable',
-          stopReason: 'engineUnavailable',
-          errorMessage: detail.length > 0 ? detail : '朗读可用性探测失败',
-        });
-      }
-      return false;
-    }
+    return probeTtsAvailability(this.auditionPort(), publishPlaybackState, isAdmitted);
   }
 
   start(input: ReaderTtsStartInput, desiredPlaying: boolean = true,
@@ -671,111 +542,19 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
   }
 
   next(): Promise<void> {
-    return this.skipToAdjacent('next');
+    return executeTtsSkipToAdjacent(this.navigationPort(), 'next');
   }
 
   previous(): Promise<void> {
-    return this.skipToAdjacent('previous');
+    return executeTtsSkipToAdjacent(this.navigationPort(), 'previous');
   }
 
   seek(sliceIndex: number): Promise<void> {
-    if (!Number.isSafeInteger(sliceIndex) || sliceIndex < 0) {
-      return Promise.reject(new Error('Reader TTS seek requires a non-negative safe slice index'));
-    }
-    const active = this.active;
-    if (active === undefined || active.plan === undefined) return Promise.resolve();
-    const wasPaused = this.state.status === 'paused' || this.state.status === 'interrupted';
-    const controlGeneration = this.retireControlIntent();
-    const positionGeneration = nextTtsGeneration(this.state.positionGeneration ?? 0);
-    this.setState({ ...this.state, positionGeneration,
-      charStart: undefined, charEnd: undefined, requestId: undefined });
-    const identity = active.identity;
-    const hostStopTask = this.stopHostTransportImmediately();
-    return this.enqueue(async (): Promise<void> => {
-      const hostStopError = await hostStopTask;
-      if (hostStopError !== undefined) throw hostStopError;
-      if (!this.isSessionCurrent(identity)) return;
-      const current = (): boolean => this.isSessionCurrent(identity) && this.controlGeneration === controlGeneration &&
-        this.state.positionGeneration === positionGeneration;
-      const snapshot = await this.prepareIntentQueue(active, sliceIndex, wasPaused, current, true);
-      if (snapshot === undefined || !current()) return;
-      this.applyCoreSnapshot(snapshot);
-      if (wasPaused || snapshot.state === 'paused') return;
-      await this.speakSlice(active, this.requireSnapshotIndex(snapshot, 'tts.queue.seek'), 'preparing');
-    });
+    return executeTtsSeek(this.navigationPort(), sliceIndex);
   }
 
   setRate(rate: number): Promise<void> {
-    const active = this.active;
-    const priorRate = this.state.rate;
-    if (!Number.isFinite(rate) || rate < TTS_RATE_MIN || rate > TTS_RATE_MAX) {
-      return Promise.reject(new Error('Reader TTS rate must be between 0.5 and 2.0'));
-    }
-    // Re-selecting the current rate must retain the in-flight utterance token.
-    if (priorRate === rate) return Promise.resolve();
-    if (active === undefined || active.plan === undefined || this.state.sliceIndex === undefined) {
-      if (active !== undefined) active.input = { ...active.input, rate };
-      this.setState({ ...this.state, rate });
-      return Promise.resolve();
-    }
-    const priorInputRate = active.input.rate;
-    const priorState = { ...this.state };
-    const identity = active.identity;
-    const index = this.state.sliceIndex;
-    const controlGeneration = this.retireControlIntent();
-    const current = (): boolean => this.isSessionCurrent(identity) && this.controlGeneration === controlGeneration;
-    this.setState({ ...this.state, status: 'preparing', rate: priorRate, requestId: undefined,
-      errorMessage: undefined });
-    const hostStopTask = this.stopHostTransportImmediately();
-    return this.enqueue(async (): Promise<void> => {
-      try {
-        const hostStopError = await hostStopTask;
-        if (hostStopError !== undefined) throw hostStopError;
-        if (!current()) return;
-        const accepted = await this.gateway.setRate(active.input.chapter, readerTtsCoreRateForMultiplier(rate));
-        this.rememberCoreSnapshot(active, accepted);
-        if (!current()) return;
-        const paused = priorState.status === 'paused' || priorState.status === 'interrupted';
-        // Commit the candidate only after Core accepted the precise rate.
-        active.input = { ...active.input, rate };
-        this.setState({ ...this.state, rate });
-        const snapshot = await this.prepareIntentQueue(active, index, paused, current);
-        if (snapshot === undefined || !current()) return;
-        this.applyCoreSnapshot(snapshot);
-        if (paused || snapshot.state === 'paused') return;
-        await this.speakSlice(active, index, 'preparing');
-      } catch (error) {
-        if (!current()) throw error;
-        active.input = { ...active.input, rate: priorInputRate };
-        let restored = true;
-        // Core may have accepted the mutation before the transport reported
-        // an error. Restore the old value before exposing the failure.
-        try {
-          const restoredSnapshot = await this.gateway.setRate(active.input.chapter, readerTtsCoreRateForMultiplier(priorRate));
-          this.rememberCoreSnapshot(active, restoredSnapshot);
-        } catch (_) {
-          restored = false;
-        }
-        if (!current()) throw error;
-        if (!restored) {
-          await this.terminateToError(`语速切换失败：${errorMessageOf(error)}`, 'utteranceFailed');
-        } else if (priorState.status === 'playing' || priorState.status === 'preparing' ||
-          priorState.status === 'resuming') {
-          const snapshot = await this.prepareIntentQueue(active, index, false, current);
-          if (snapshot === undefined || !current()) throw error;
-          this.setState({ ...this.state, rate: priorRate, status: priorState.status, errorMessage: `语速切换失败：${errorMessageOf(error)}` });
-          try {
-            await this.speakSlice(active, index, 'preparing');
-          } catch (recoveryError) {
-            if (!current()) throw error;
-            await this.terminateToError(`语速切换失败：${errorMessageOf(recoveryError)}`, 'utteranceFailed');
-          }
-        } else {
-          this.setState({ ...this.state, rate: priorRate, status: priorState.status, errorMessage: `语速切换失败：${errorMessageOf(error)}` });
-        }
-        throw error;
-      }
-    });
+    return this.preferences.setRate(this.preferencePort(), rate);
   }
 
   setTimer(durationMs: number | undefined): void {
@@ -783,41 +562,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
   }
 
   setAllowMixing(allowMixing: boolean): Promise<boolean> {
-    const active = this.active;
-    if (active === undefined) return Promise.resolve(true);
-    if (this.pendingMixingChoice?.active === active && this.pendingMixingChoice.value === allowMixing)
-      return this.pendingMixingChoice.result;
-    if (this.pendingMixingPreference === undefined && !this.mixingNeedsReconciliation &&
-      (active.input.allowMixing ?? false) === allowMixing) return Promise.resolve(true);
-    const request = nextTtsGeneration(this.mixingPreferenceGeneration);
-    this.mixingPreferenceGeneration = request;
-    this.pendingMixingPreference = request;
-    const generation = active.identity.sessionGeneration;
-    const current = (): boolean => this.active === active && this.transport.sessionGeneration === generation &&
-      this.isSessionCurrent(active.identity) && request === this.mixingPreferenceGeneration;
-    let accepted = false;
-    const result = this.enqueue(async (): Promise<void> => {
-      if (!current()) return;
-      if (this.transport.audioSession === 'active') {
-        this.mixingNeedsReconciliation = true;
-        await this.host.activateAudioSession(allowMixing);
-      }
-      if (current()) {
-        active.input = { ...active.input, allowMixing };
-        this.mixingNeedsReconciliation = false;
-        accepted = true;
-      }
-    }).then((): boolean => accepted).catch((error: Error): boolean => {
-      if (!current()) return false;
-      throw error;
-    }).finally((): void => {
-      if (this.pendingMixingPreference === request) {
-        this.pendingMixingPreference = undefined;
-        this.pendingMixingChoice = undefined;
-      }
-    });
-    this.pendingMixingChoice = { active, value: allowMixing, result };
-    return result;
+    return this.preferences.setAllowMixing(this.preferencePort(), allowMixing);
   }
 
   setFailurePolicy(failurePolicy: 'skip' | 'stop'): void {
@@ -836,101 +581,11 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
   /** Saved metadata can arrive after first play. Reconcile its desired voice
    * at the next speech boundary without stealing an accepted seek or pause. */
   setVoiceForNextSpeech(language: string, person: number, isAdmitted: () => boolean = (): boolean => true): void {
-    const normalizedLanguage = language.trim();
-    if (normalizedLanguage.length === 0 || !Number.isSafeInteger(person) || person < 0)
-      throw new Error('Reader TTS voice requires a language and non-negative person');
-    if (!isAdmitted()) return;
-    if (this.active !== undefined) {
-      this.active.input = { ...this.active.input, language: normalizedLanguage, person };
-      return;
-    }
-    const generation = nextTtsGeneration(this.idleVoicePreparationGeneration);
-    this.idleVoicePreparationGeneration = generation;
-    this.voidLogged(this.enqueue(async (): Promise<void> => {
-      if (this.disposed || this.active !== undefined || this.audition !== undefined ||
-        this.transport.engine !== 'system' || generation !== this.idleVoicePreparationGeneration || !isAdmitted()) return;
-      // Prepare only the device voice. Explicit play still owns audio and speech.
-      await this.host.probe(normalizedLanguage, person);
-    }), 'voice.prepare');
+    this.preferences.setVoiceForNextSpeech(this.preferencePort(), language, person, isAdmitted);
   }
 
   setVoice(language: string, person: number): Promise<boolean> {
-    const normalizedLanguage = language.trim();
-    if (normalizedLanguage.length === 0 || !Number.isSafeInteger(person) || person < 0) {
-      return Promise.reject(new Error('Reader TTS voice requires a language and non-negative person'));
-    }
-    const active = this.active;
-    if (active === undefined) return Promise.resolve(true);
-    if (this.pendingVoiceChoice?.active === active && this.pendingVoiceChoice.control === this.controlGeneration &&
-      this.pendingVoiceChoice.language === normalizedLanguage && this.pendingVoiceChoice.person === person)
-      return this.pendingVoiceChoice.result;
-    if (this.pendingVoicePreference === undefined &&
-      (active.input.language ?? 'zh-CN') === normalizedLanguage && (active.input.person ?? 0) === person)
-      return Promise.resolve(true);
-    this.voidLogged(this.stopAudition(), 'audition.voice-change');
-    const request = nextTtsGeneration(this.voicePreferenceGeneration);
-    this.voicePreferenceGeneration = request;
-    const priorLanguage = active.input.language;
-    const priorPerson = active.input.person;
-    const priorState = { ...this.state };
-    if (active.plan === undefined || this.state.sliceIndex === undefined ||
-      this.state.status === 'paused' || this.state.status === 'interrupted') {
-      // No transport transaction is needed. Merge only these live settings
-      // now so preparation/automatic handoff can read them before speaking.
-      active.input = { ...active.input, language: normalizedLanguage, person };
-      this.pendingVoicePreference = undefined;
-      this.pendingVoiceChoice = undefined;
-      return Promise.resolve(true);
-    }
-    const identity = active.identity;
-    const index = this.state.sliceIndex;
-    const controlGeneration = this.retireControlIntent();
-    this.pendingVoicePreference = request;
-    const current = (): boolean => this.isSessionCurrent(identity) && this.controlGeneration === controlGeneration &&
-      request === this.voicePreferenceGeneration;
-    this.setState({ ...this.state, status: 'preparing', requestId: undefined, errorMessage: undefined });
-    const hostStopTask = this.stopHostTransportImmediately();
-    let accepted = false;
-    const result = this.enqueue(async (): Promise<void> => {
-      try {
-        const hostStopError = await hostStopTask;
-        if (hostStopError !== undefined) throw hostStopError;
-        if (!current()) return;
-        const snapshot = await this.prepareIntentQueue(active, index, false, current);
-        if (snapshot === undefined || !current()) return;
-        this.applyCoreSnapshot(snapshot);
-        // Do not expose a tentative voice as the accepted consumer value:
-        // a newer intent may retire this native request while it awaits ACK.
-        const spoken = await this.speakSlice(active, index, 'preparing', { language: normalizedLanguage, person });
-        if (!current()) return;
-        if (!spoken) throw new Error('Reader TTS replacement voice was not admitted');
-        active.input = { ...active.input, language: normalizedLanguage, person };
-        accepted = true;
-      } catch (error) {
-        if (!current()) return;
-        active.input = { ...active.input, language: priorLanguage, person: priorPerson };
-        this.setState({ ...this.state, status: priorState.status, errorMessage: `音色切换失败：${errorMessageOf(error)}` });
-        try {
-          if (priorState.status === 'playing' || priorState.status === 'preparing' ||
-            priorState.status === 'resuming') {
-            const snapshot = await this.prepareIntentQueue(active, index, false, current);
-            if (snapshot === undefined || !current()) throw error;
-            await this.speakSlice(active, index, 'preparing');
-          }
-        } catch (recoveryError) {
-          if (!current()) throw error;
-          await this.terminateToError(`音色切换失败：${errorMessageOf(recoveryError)}`, 'utteranceFailed');
-        }
-        throw error;
-      }
-    }).then((): boolean => accepted).finally((): void => {
-      if (this.pendingVoicePreference === request) {
-        this.pendingVoicePreference = undefined;
-        this.pendingVoiceChoice = undefined;
-      }
-    });
-    this.pendingVoiceChoice = { active, control: controlGeneration, language: normalizedLanguage, person, result };
-    return result;
+    return this.preferences.setVoice(this.preferencePort(), language, person);
   }
 
   stop(reason: 'user' | 'timer' | 'lifecycle' | 'contentChanged' | 'screenOff' |
@@ -1374,311 +1029,24 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
     await this.terminateToError('语音引擎未在规定时间内开始播放', 'startTimeout');
   }
 
-  private async handleHostEvent(event: ReaderTtsHostEvent): Promise<void> {
-    if (event.type === 'mediaControl' || event.type === 'mediaRate' || event.type === 'interruption' || event.type === 'deviceChange' ||
-      event.type === 'backgroundLeaseRevoked') {
-      return;
-    }
-    const active = this.active;
-    const correlated = this.utterances.get(event.requestId);
-    if (correlated === undefined) return;
-    const token: ReaderTtsUtteranceToken = {
-      ...correlated.identity,
-      utteranceGeneration: this.state.requestId === event.requestId ? this.state.utteranceGeneration : -1,
-      requestId: event.requestId,
-      chapterIndex: correlated.chapter.chapterIndex,
-      sliceIndex: correlated.sliceIndex,
-    };
-    try {
-      if (event.type === 'start') {
-        const result = await reportCorrelatedTtsCallback(this.gateway, correlated, event.requestId, 'start', 'speaking');
-        if (active !== undefined && result.callbackDisposition === 'applied' &&
-          this.isUtteranceCurrent(token)) {
-          this.clearStartWatchdog();
-          this.awaitingStartToken = undefined;
-          this.startConfirmedRequestId = event.requestId;
-          this.applyCoreSnapshot(result.snapshot, undefined, undefined, {
-            status: 'playing', consecutiveFailures: 0, audioStarted: true,
-          });
-          const nextSlice = active.plan?.slices[correlated.sliceIndex + 1];
-          if (nextSlice !== undefined) {
-            try {
-              this.host.prefetchNext?.({
-                requestId: `prefetch-after-${event.requestId}`,
-                text: nextSlice.text,
-                rate: active.input.rate ?? 1,
-                pitch: active.input.pitch ?? 1,
-                language: active.input.language ?? 'zh-CN',
-                person: active.input.person ?? 0,
-                engine: active.config?.engine,
-              });
-            } catch (error) {
-              logTtsCoordinatorEvent('prefetch', errorMessageOf(error));
-            }
-          }
-          this.resolveStartWaiters(true);
-        }
-        return;
-      }
-      if (event.type === 'complete') {
-        if (event.completion !== 'audio') return;
-        const result = await reportCorrelatedTtsCallback(this.gateway, correlated, event.requestId, 'done', 'done');
-        if (active === undefined || result.callbackDisposition !== 'applied' ||
-          !this.isCorrelatedSessionCurrent(correlated)) return;
-        // Keep only a bounded late-callback window.  The first completion is
-        // still present while its progress/next-slice work runs, so a
-        // duplicate event queued by the Host can reach Core exactly as before.
-        this.utterances.retain(event.requestId);
-        this.rememberCoreSnapshot(active, result.snapshot);
-        // Core accepted a real, already heard slice. Keep that fact even if
-        // pause/rate/seek retired its transport while the ACK was in flight.
-        this.queueProgressCommit({ chapter: correlated.chapter, charEnd: correlated.charEnd });
-        if (!this.isUtteranceContinuationCurrent(correlated)) return;
-        if (result.snapshot.state === 'completed') this.prepareChapterAdvance(result.snapshot);
-        else this.applyCoreSnapshot(result.snapshot);
-        // The old chapter must be durable before the next chapter becomes the
-        // visible progress owner. Ordinary adjacent slices can speak while the
-        // same ordered commit tail writes the preceding scalar position.
-        if (result.snapshot.state === 'completed') await this.progressCommitTail;
-        if (!this.isCorrelatedSessionCurrent(correlated) || !this.isUtteranceContinuationCurrent(correlated)) return;
-        if (result.snapshot.state === 'completed') {
-          await this.advanceOrComplete(active, result.snapshot, (): boolean => this.isUtteranceContinuationCurrent(correlated));
-          return;
-        }
-        await this.speakSlice(
-          active,
-          this.requireSnapshotIndex(result.snapshot, 'tts.queue.report-callback'),
-          'preparing',
-        );
-        return;
-      }
-      if (event.type === 'error') {
-        if (active === undefined) {
-          await reportCorrelatedTtsCallback(this.gateway, correlated, event.requestId, 'error', 'failed');
-        } else {
-          await this.handleSessionUtteranceFailure(active, token, event.message);
-        }
-      }
-    } catch (error) {
-      const detail = errorMessageOf(error);
-      logTtsCoordinatorEvent(`callback.${event.type}`, detail);
-      if (event.type === 'stop') return;
-      // A failed callback must never leave a ghost `playing`/`preparing` state:
-      // stop the current utterance and land in a retryable error.
-      if (this.isCorrelatedSessionCurrent(correlated) && this.isUtteranceContinuationCurrent(correlated)) {
-        await this.terminateToError(
-          `朗读回调处理失败：${detail}`,
-          this.state.audioStarted ? 'utteranceFailed' : 'startFailed',
-        );
-      }
-      return;
-    }
-    // `stop` is an acknowledgement only. Pause/skip/stop intents already
-    // invalidated this request before asking the engine to stop.
-  }
-
   private async handleUtteranceFailure(
     active: ActiveSession,
     token: ReaderTtsUtteranceToken,
     message: string,
   ): Promise<void> {
-    const correlated = this.utterances.get(token.requestId);
-    if (correlated === undefined) return;
-    const result = await reportCorrelatedTtsCallback(this.gateway, correlated, token.requestId, 'error', 'failed');
-    if (result.callbackDisposition === 'applied') {
-      this.utterances.remove(token.requestId);
-      this.rememberCoreSnapshot(active, result.snapshot);
-    }
-    if (result.callbackDisposition !== 'applied' || !this.isCorrelatedSessionCurrent(correlated) ||
-      !this.isUtteranceContinuationCurrent(correlated)) return;
-    if (result.snapshot.state === 'completed') this.prepareChapterAdvance(result.snapshot);
-    else this.applyCoreSnapshot(result.snapshot, message);
-    if (result.failureAction === 'stop' || result.snapshot.state === 'stopped') {
-      await this.stopAfterCoreFailure(result.snapshot, message);
-      return;
-    }
-    if (result.snapshot.state === 'completed') {
-      await this.advanceOrComplete(active, result.snapshot, (): boolean => this.isUtteranceContinuationCurrent(correlated));
-      return;
-    }
-    await this.speakSlice(
-      active,
-      this.requireSnapshotIndex(result.snapshot, 'tts.queue.report-callback'),
-      'preparing',
-    );
+    await handleTtsUtteranceFailureCallback(this.hostEventPort(), active, token, message);
   }
 
   private async advanceOrComplete(active: ActiveSession, snapshot: ReaderTtsQueueSnapshot,
     continuationCurrent: () => boolean): Promise<void> {
-    // The chapter identity changes during our own admitted handoff. The
-    // initiating position/transport ticket must stay fixed across that change.
-    const current = (): boolean => this.active === active && this.isSessionCurrent(active.identity) && continuationCurrent();
-    if (!current()) return;
-    const loader = this.chapterAdvance;
-    if (loader === undefined) {
-      await this.completeSession();
-      return;
-    }
-    try {
-      const next = await loader(active.input.chapter);
-      if (!current()) return;
-      const transition = await this.gateway.chapterPlan(
-        active.input.chapter,
-        next?.chapter,
-        snapshot.drainBehavior,
-      );
-      if (!current()) return;
-      if (next === undefined || transition.next === undefined || transition.drainBehavior !== 'advance-to-next') {
-        await this.completeSession();
-        return;
-      }
-      const nextPlan = await this.gateway.slice(next.chapter, next.content, 'paragraph-then-sentence');
-      if (!current()) return;
-      const firstSlice = nextPlan.slices[0];
-      const firstRange: ReaderTtsChapterAdvanceRange | undefined = firstSlice === undefined ? undefined :
-        { charStart: firstSlice.charStart, charEnd: firstSlice.charEnd };
-      const alignedRange = next.onAdmitted?.(firstRange) === true ? firstRange : undefined;
-      if (!current()) return;
-      const nextChapterKey = this.chapterKey(next.chapter);
-      this.setState({
-        ...this.state,
-        status: 'preparing',
-        contentVersion: next.contentVersion,
-        chapterKey: nextChapterKey,
-        chapterIndex: next.chapter.chapterIndex,
-        sliceIndex: 0,
-        totalSlices: nextPlan.slices.length,
-        charStart: alignedRange?.charStart,
-        charEnd: alignedRange?.charEnd,
-        requestId: undefined,
-        consecutiveFailures: 0,
-        pauseReason: undefined,
-        stopReason: undefined,
-        errorMessage: undefined,
-      });
-      active.input = {
-        ...active.input,
-        chapter: next.chapter,
-        content: next.content,
-        contentVersion: next.contentVersion,
-        scalarPosition: 0,
-      };
-      active.identity = this.sessionIdentity(next.contentVersion, nextChapterKey);
-      active.plan = nextPlan;
-      this.coreSnapshot = undefined;
-      const nextSnapshot = await this.gateway.play(nextPlan, 0);
-      this.rememberCoreSnapshot(active, nextSnapshot);
-      if (!current()) return;
-      const ratedSnapshot = await this.gateway.setRate(
-        next.chapter,
-        readerTtsCoreRateForMultiplier(active.input.rate ?? 1),
-      );
-      this.rememberCoreSnapshot(active, ratedSnapshot);
-      if (!current()) return;
-      this.applyCoreSnapshot(ratedSnapshot);
-      await this.speakSlice(active, this.requireSnapshotIndex(nextSnapshot, 'tts.queue.play'), 'preparing');
-    } catch (error) {
-      const detail = errorMessageOf(error);
-      logTtsCoordinatorEvent('chapter.advance', detail);
-      // A new start or stop can replace ownership while the old chapter is
-      // still loading. Its failure must not stop the replacement session.
-      if (!current()) return;
-      await this.terminateToError(`章节推进失败：${detail}`, 'utteranceFailed');
-    }
-  }
-
-  private async completeSession(): Promise<void> {
-    this.clearTimer();
-    this.invalidateUtterance();
-    this.setState({
-      ...this.state,
-      status: 'completed',
-      requestId: undefined,
-      timerDeadlineMs: undefined,
-      stopReason: 'completed',
-    });
-    this.active = undefined;
-    await this.host.deactivateAudioSession();
-    this.transport = { ...this.transport, audioSession: 'inactive', focus: 'none' };
+    await executeTtsAdvanceOrComplete(this.navigationPort(), active, snapshot, continuationCurrent);
   }
 
   private async stopAfterCoreFailure(
     snapshot: ReaderTtsQueueSnapshot,
     message: string,
   ): Promise<void> {
-    const generation = this.transport.sessionGeneration;
-    this.clearTimer();
-    this.clearStartWatchdog();
-    this.awaitingStartToken = undefined;
-    this.active = undefined;
-    this.startConfirmedRequestId = undefined;
-    await this.host.stop();
-    await this.host.deactivateAudioSession();
-    // Cleanup still runs in order, but a newer intent owns the state and
-    // its onStart waiters by the time the platform acknowledges release.
-    if (generation !== this.transport.sessionGeneration) return;
-    this.transport = { ...this.transport, audioSession: 'inactive', focus: 'none', currentRequestId: undefined };
-    this.setState({
-      ...this.state,
-      status: 'error',
-      requestId: undefined,
-      audioStarted: false,
-      consecutiveFailures: snapshot.consecutiveFailures,
-      stopReason: snapshot.consecutiveFailures >= snapshot.failureLimit ? 'failureLimit' : 'utteranceFailed',
-      errorMessage: message.length > 0 ? message : 'Harmony system TTS failed',
-    });
-    this.resolveStartWaiters(false);
-  }
-
-  private skipToAdjacent(direction: 'next' | 'previous'): Promise<void> {
-    const active = this.active;
-    if (active === undefined || active.plan === undefined) return Promise.resolve();
-    const index = this.state.sliceIndex ?? this.coreSnapshot?.currentSliceIndex;
-    if (index === undefined) return Promise.resolve();
-    const target = direction === 'next' ? index + 1 : index - 1;
-    if (target < 0) return Promise.reject(new Error('Reader TTS previous rejected: already at first slice'));
-    const wasPaused = this.state.status === 'paused' || this.state.status === 'interrupted';
-    const controlGeneration = this.retireControlIntent();
-    const positionGeneration = nextTtsGeneration(this.state.positionGeneration ?? 0);
-    this.setState({ ...this.state, status: 'preparing', requestId: undefined, errorMessage: undefined,
-      positionGeneration,
-      charStart: undefined, charEnd: undefined });
-    const identity = active.identity;
-    const hostStopTask = this.stopHostTransportImmediately();
-    return this.enqueue(async (): Promise<void> => {
-      const hostStopError = await hostStopTask;
-      if (hostStopError !== undefined) throw hostStopError;
-      if (!this.isSessionCurrent(identity)) return;
-      const current = (): boolean => this.isSessionCurrent(identity) && this.controlGeneration === controlGeneration &&
-        this.state.positionGeneration === positionGeneration;
-      if (!current()) return;
-      let snapshot: ReaderTtsQueueSnapshot | undefined;
-      if (target >= active.plan!.slices.length && this.coreSnapshot?.state === 'completed') {
-        snapshot = this.coreSnapshot;
-      } else if (this.coreSnapshot?.currentSliceIndex === index &&
-        (this.coreSnapshot.state === 'playing' || this.coreSnapshot.state === 'paused')) {
-        snapshot = direction === 'next'
-          ? await this.gateway.skip(active.input.chapter)
-          : await this.gateway.previous(active.input.chapter);
-        this.rememberCoreSnapshot(active, snapshot);
-      } else {
-        snapshot = await this.prepareIntentQueue(active, Math.min(target, active.plan!.slices.length - 1), wasPaused, current, true);
-        if (snapshot !== undefined && target >= active.plan!.slices.length && current()) {
-          snapshot = await this.gateway.skip(active.input.chapter);
-          this.rememberCoreSnapshot(active, snapshot);
-        }
-      }
-      if (snapshot === undefined || !current()) return;
-      if (snapshot.state === 'completed') this.prepareChapterAdvance(snapshot);
-      else this.applyCoreSnapshot(snapshot);
-      if (snapshot.state === 'completed') {
-        await this.advanceOrComplete(active, snapshot,
-          (): boolean => this.controlGeneration === controlGeneration && this.state.positionGeneration === positionGeneration);
-        return;
-      }
-      if (wasPaused || snapshot.state === 'paused') return;
-      await this.speakSlice(active, this.requireSnapshotIndex(snapshot, `tts.queue.${direction}`), 'preparing');
-    });
+    await executeTtsStopAfterCoreFailure(this.navigationPort(), snapshot, message);
   }
 
   private requireSnapshotIndex(snapshot: ReaderTtsQueueSnapshot, command: string): number {
