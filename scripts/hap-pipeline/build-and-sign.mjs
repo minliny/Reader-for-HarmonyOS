@@ -29,6 +29,7 @@ import { publishStorageDeliveryContract, storageBootstrapIdentityBytes,
 import { hapStageReceipt } from '../lib/hap-stage-receipt.mjs';
 import { APP_IDENTITY_SCHEMA, packagedAppVersion, assertAppVersion } from '../lib/app-build-identity.mjs';
 import { prepareAppIdentity, assertAppIdentityUnchanged } from '../lib/app-build-context.mjs';
+import { computeCoreDependencyUpdate, readCoreRustToolchain } from '../lib/core-dependency-sync.mjs';
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
 import { DEFAULT_ARTIFACT_ROOT, DEFAULT_RETAIN_RUNS, acquireHapBuildWorkspace, applyHapRetention,
   planHapRetention, timestampId, writeJson } from './locks-and-retention.mjs';
@@ -991,19 +992,36 @@ export function syncNative(env = process.env) {
   const stagedSdk = join(stage, 'sdk');
   const stagedNative = join(stage, 'libreader_core_napi.so');
   const stagedBootstrap = join(stage, STORAGE_BOOTSTRAP_RESOURCE);
+  const stagedLock = join(stage, 'core-dependency.json');
   const sdk = resolve(REPO_ROOT, 'entry/vendor/core-harmony');
   const native = resolve(REPO_ROOT, 'entry/libs', abi, 'libreader_core_napi.so');
   const bootstrap = resolve(REPO_ROOT, 'entry/src/main/resources/rawfile', STORAGE_BOOTSTRAP_RESOURCE);
+  const lockPath = resolve(REPO_ROOT, 'scripts/core-dependency.json');
   const sdkBackup = join(stage, 'previous-sdk');
   const nativeBackup = join(stage, 'previous-native.so');
   const bootstrapBackup = join(stage, 'previous-storage-bootstrap.json');
-  let sdkMoved = false, nativeMoved = false, sdkInstalled = false, nativeInstalled = false, bootstrapMoved = false, bootstrapInstalled = false;
+  const lockBackup = join(stage, 'previous-core-dependency.json');
+  let sdkMoved = false, nativeMoved = false, sdkInstalled = false, nativeInstalled = false, bootstrapMoved = false, bootstrapInstalled = false, lockMoved = false, lockInstalled = false;
   try {
     if (!lstatSync(inputs.nativeSo).isFile()) fail('Native package must contain a regular SO');
     cpSync(packageRoot, stagedSdk, { recursive: true,
       filter: path => relative(packageRoot, path).split(sep)[0] !== 'libs' });
     copyFileSync(inputs.nativeSo, stagedNative);
-    writeFileSync(stagedBootstrap, storageBootstrapIdentityBytes(JSON.parse(readFileSync(inputs.storageContract, 'utf8'))), { flag: 'wx', mode: 0o644 });
+    const coreIdentity = JSON.parse(readFileSync(inputs.identity, 'utf8'));
+    const coreInputSnapshot = JSON.parse(readFileSync(inputs.inputSnapshot, 'utf8'));
+    const storageContract = JSON.parse(readFileSync(inputs.storageContract, 'utf8'));
+    writeFileSync(stagedBootstrap, storageBootstrapIdentityBytes(storageContract), { flag: 'wx', mode: 0o644 });
+    const depUpdate = computeCoreDependencyUpdate({
+      lockPath,
+      coreIdentity,
+      coreInputSnapshot,
+      storageContract,
+      abi,
+      rustToolchain: readCoreRustToolchain(CORE_ROOT),
+    });
+    if (depUpdate.updated) {
+      writeFileSync(stagedLock, depUpdate.nextBytes, { flag: 'wx', mode: 0o644 });
+    }
     const args = nativeProvenanceArguments(env);
     args[args.indexOf('--app-native-so') + 1] = stagedNative;
     args[args.indexOf('--harmony-vendor') + 1] = stagedSdk;
@@ -1028,15 +1046,25 @@ export function syncNative(env = process.env) {
       if (!lstatSync(bootstrap).isFile()) fail('storage bootstrap expectation must be a regular file');
       renameSync(bootstrap, bootstrapBackup); bootstrapMoved = true;
     }
+    if (depUpdate.updated && existsSync(lockPath)) {
+      if (!lstatSync(lockPath).isFile()) fail('scripts/core-dependency.json must be a regular file');
+      renameSync(lockPath, lockBackup); lockMoved = true;
+    }
     renameSync(stagedSdk, sdk); sdkInstalled = true;
     renameSync(stagedNative, native); nativeInstalled = true;
     renameSync(stagedBootstrap, bootstrap); bootstrapInstalled = true;
+    if (depUpdate.updated) {
+      renameSync(stagedLock, lockPath); lockInstalled = true;
+    }
     console.log(JSON.stringify({ status: 'PASS', operation: 'sync-native', abi,
-      nativeSha256: fileRecord(native).sha256, recovery: stage }));
+      nativeSha256: fileRecord(native).sha256, coreDependencyUpdated: depUpdate.updated,
+      coreDependencyReason: depUpdate.reason, recovery: stage }));
   } catch (error) {
+    if (lockInstalled) rmSync(lockPath);
     if (bootstrapInstalled) rmSync(bootstrap);
     if (nativeInstalled) rmSync(native);
     if (sdkInstalled) rmSync(sdk, { recursive: true });
+    if (lockMoved) renameSync(lockBackup, lockPath);
     if (nativeMoved) renameSync(nativeBackup, native);
     if (sdkMoved) renameSync(sdkBackup, sdk);
     if (bootstrapMoved) renameSync(bootstrapBackup, bootstrap);
