@@ -2,7 +2,7 @@ import http from '@ohos.net.http';
 import url from '@ohos.url';
 import util from '@ohos.util';
 import { encodeSharedText, type JsonObject } from '@reader/core-harmony';
-import { errorMessageOf } from '../../app/ErrorMessage';
+import { errorMessageOf } from '../../common/ErrorMessage';
 import {
   isPrivateNetworkTarget,
   isWebDavLanAddress,

@@ -30,7 +30,7 @@ export interface SourceManagementLayout {
 
 export const SOURCE_ROW_ICON_WIDTH = 34;
 export const SOURCE_STATUS_CHIP_GAP = 5;
-export const SOURCE_FOOTER_ACTION_HEIGHT = 40;
+export { SOURCE_FOOTER_ACTION_HEIGHT } from '../../../ui/foundation/ReaderLayoutTokens';
 const SOURCE_ROW_GAP = 8;
 const SOURCE_ROW_CARD_INSETS = 16;
 export const SOURCE_ROW_ACTION_GAP = 10;

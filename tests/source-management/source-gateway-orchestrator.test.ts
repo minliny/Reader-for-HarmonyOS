@@ -66,7 +66,7 @@ function loadSourceGatewayModule(opts: { probeEnabled?: boolean } = {}) {
     'classifyReaderSource',
     'RulesMutationOwner',
     'ReaderUIVerificationProbe',
-    'sourceVerificationOfflineDetectFixture',
+    'matchesSourceOfflineDetectFixture',
     'storedSourceTransferEvidence',
     stripped('features/source/application/SourceGateway.ts') +
       '; return { SourceGateway };',

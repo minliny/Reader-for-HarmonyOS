@@ -3,7 +3,7 @@ import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { readerIslandControlPaint } from '../foundation/ReaderIslandControlPaint';
 import { SEARCH_CONTROL_MIN_TARGET, SEARCH_HISTORY_HORIZONTAL_PADDING, SEARCH_HISTORY_VISUAL_HEIGHT } from '../foundation/ReaderSearchControlGeometry';
 import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
-import { SOURCE_FOOTER_ACTION_HEIGHT } from '../../features/source/presentation/SourceManagementLayout';
+import { SOURCE_FOOTER_ACTION_HEIGHT } from '../foundation/ReaderLayoutTokens';
 import {
   TYPE_APP_FILTER_OPTION, TYPE_SEARCH_FIELD_ACTION_WIDE, TYPE_SEARCH_HISTORY_KEYWORD, TYPE_SEARCH_PROGRESS_META, TYPE_SEARCH_RETRY_ACTION, TYPE_SEARCH_SCOPE_LABEL, TYPE_SEARCH_SCOPE_SELECTED, TYPE_DISCOVER_CATEGORY, TYPE_SYNC_BACKUP_ACTION,
   ReaderTextStyle, ReaderInheritedTextStyle, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_PLACEHOLDER, TYPE_FORM_HINT, TYPE_SOURCE_TOOLS_ACTION,

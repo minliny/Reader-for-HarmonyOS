@@ -1,4 +1,5 @@
 import type { BookSource } from '../application/SourceGateway';
+import { registerSourceOfflineDetectMatcher, type OfflineDetectSourceLike } from '../application/SourceOfflineDetectHook';
 import type { JsonObject } from '@reader/core-harmony';
 
 /** Identity fields already owned by the source journey's normal page opening. */
@@ -153,7 +154,7 @@ const PUBLIC_OFFLINE_DETECT_GROUP: string = 'Phase1 Offline Detect';
 export const OFFLINE_DETECT_CORE_REASON: string =
   'L2: cannot build search request: cannot auto-build searchRequest: source.searchUrl is empty';
 
-export function sourceVerificationOfflineDetectFixture(source: BookSource, raw: JsonObject): boolean {
+export function sourceVerificationOfflineDetectFixture(source: OfflineDetectSourceLike, raw: JsonObject): boolean {
   return source.sourceId === PUBLIC_OFFLINE_DETECT_SOURCE_URL && source.baseUrl === PUBLIC_OFFLINE_DETECT_SOURCE_URL &&
     source.name === PUBLIC_OFFLINE_DETECT_SOURCE_NAME && source.group === PUBLIC_OFFLINE_DETECT_GROUP &&
     !source.enabled && !source.enabledExplore && (source.sourceVersion?.length ?? 0) > 0 &&
@@ -161,6 +162,8 @@ export function sourceVerificationOfflineDetectFixture(source: BookSource, raw: 
     raw['bookSourceGroup'] === PUBLIC_OFFLINE_DETECT_GROUP && raw['bookSourceType'] === 0 &&
     raw['enabled'] === false && raw['enabledExplore'] === false && Object.keys(raw).length === 6;
 }
+
+registerSourceOfflineDetectMatcher(sourceVerificationOfflineDetectFixture);
 
 export interface SourceOfflineDetectIdentity {
   readonly owner: SourceVerificationOpening;

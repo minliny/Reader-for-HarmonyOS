@@ -11,7 +11,7 @@ import { classifyReaderSource, type ReaderSourceCategory } from './ReaderSourceC
 import { RulesMutationOwner, type RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
 import type { RuleSubscriptionStep } from '../../settings/application/RulesMutationIntentStore';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { sourceVerificationOfflineDetectFixture } from '../ui/SourceManagementVerification';
+import { matchesSourceOfflineDetectFixture } from './SourceOfflineDetectHook';
 import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceTransferPublication';
 
 export type BookSource = {
@@ -407,7 +407,7 @@ export class SourceGateway {
       if (sourceVersion !== undefined) entry.sourceVersion = sourceVersion;
       if (sourceId === 'https://offline-detect.reader-phase1.invalid/' && ReaderUIVerificationProbe.enabled() &&
         rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource) &&
-        sourceVerificationOfflineDetectFixture(entry, rawBookSource as JsonObject) &&
+        matchesSourceOfflineDetectFixture(entry, rawBookSource as JsonObject) &&
         this.runtimeOwner.supportsCoreCapability('source.check.mode.v1')) {
         entry.offlineDetectReportVersion = this.runtimeOwner.supportsCoreCapability('source.check.report.v2') ? 2 :
           this.runtimeOwner.supportsCoreCapability('source.check.report.v1') ? 1 : undefined;

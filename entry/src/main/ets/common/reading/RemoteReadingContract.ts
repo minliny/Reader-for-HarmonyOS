@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { catalogCurrentChapterRecoveryMessage, errorMessageOf, isNetworkEnvironmentFailure } from '../../app/ErrorMessage.ts';
+import { catalogCurrentChapterRecoveryMessage, errorMessageOf, isNetworkEnvironmentFailure } from '../ErrorMessage.ts';
 
 export const READING_CATALOG_SOURCE_SWITCH_PENDING = '正在处理换源，请在换源完成后重试打开目录。';
 

@@ -1,4 +1,4 @@
-import { readerHostFilesDirectory } from '../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../common/diagnostics/ReaderPublicFixtureScope';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import util from '@ohos.util';

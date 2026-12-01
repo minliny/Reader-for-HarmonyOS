@@ -1,6 +1,6 @@
 import type { audio } from '@kit.AudioKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../app/ErrorMessage.ts';
+import { errorMessageOf } from '../../common/ErrorMessage.ts';
 
 interface AudioListener {
   event: string;

@@ -3,7 +3,7 @@ import { HarmonyTtsAudioListenerRegistry } from './HarmonyTtsAudioListenerRegist
 import { audio } from '@kit.AudioKit';
 import { media } from '@kit.MediaKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../app/ErrorMessage.ts';
+import { errorMessageOf } from '../../common/ErrorMessage.ts';
 import {
   type ReaderTtsHost,
   type ReaderTtsHostEvent,

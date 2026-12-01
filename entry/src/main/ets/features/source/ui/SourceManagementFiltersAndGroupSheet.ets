@@ -25,7 +25,7 @@ import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { type BookSource } from '../application/SourceGateway';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { ReaderSourceTextMetrics } from '../../../pages/ReaderSourceTextMetrics';
+import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';
 import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
