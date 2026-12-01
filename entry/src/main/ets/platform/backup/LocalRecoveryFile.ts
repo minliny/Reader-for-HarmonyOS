@@ -37,9 +37,13 @@ export function recoveryText(bytes: Uint8Array): string {
 }
 
 export async function recoveryDigest(bytes: Uint8Array): Promise<string> {
-  const md = crypto.createMd('SHA256');
-  await md.update({ data: bytes });
-  return hex((await md.digest()).data);
+  try {
+    const md = crypto.createMd('SHA256');
+    await md.update({ data: bytes });
+    return hex((await md.digest()).data);
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 function hex(bytes: Uint8Array): string {
@@ -49,23 +53,31 @@ function hex(bytes: Uint8Array): string {
 export async function recoveryRead(fd: number, length: number): Promise<Uint8Array> {
   const bytes = new Uint8Array(length);
   let cursor = 0;
-  while (cursor < length) {
-    const part = new ArrayBuffer(Math.min(CHUNK_BYTES, length - cursor));
-    const read = await fileIo.read(fd, part);
-    if (read <= 0 || read > part.byteLength) throw new LocalRecoveryFileError('rejected');
-    bytes.set(new Uint8Array(part, 0, read), cursor);
-    cursor += read;
+  try {
+    while (cursor < length) {
+      const part = new ArrayBuffer(Math.min(CHUNK_BYTES, length - cursor));
+      const read = await fileIo.read(fd, part);
+      if (read <= 0 || read > part.byteLength) throw new LocalRecoveryFileError('rejected');
+      bytes.set(new Uint8Array(part, 0, read), cursor);
+      cursor += read;
+    }
+    return bytes;
+  } catch (error) {
+    throw error as Error;
   }
-  return bytes;
 }
 
 async function write(fd: number, bytes: Uint8Array): Promise<void> {
   let cursor = 0;
-  while (cursor < bytes.length) {
-    const part = bytes.slice(cursor, cursor + CHUNK_BYTES);
-    const written = await fileIo.write(fd, part.buffer);
-    if (written <= 0 || written > part.length) throw new Error('Recovery destination stopped accepting bytes');
-    cursor += written;
+  try {
+    while (cursor < bytes.length) {
+      const part = bytes.slice(cursor, cursor + CHUNK_BYTES);
+      const written = await fileIo.write(fd, part.buffer);
+      if (written <= 0 || written > part.length) throw new Error('Recovery destination stopped accepting bytes');
+      cursor += written;
+    }
+  } catch (error) {
+    throw error as Error;
   }
 }
 
@@ -80,7 +92,12 @@ export async function recoveryOutput(path: string, output: (emit: ChunkSink) => 
 /** Close once on both paths. A close failure can invalidate a successful
  * operation but cannot replace its rejection or cancellation. */
 export async function recoveryWithFile<T>(path: string, mode: number, action: (file: fileIo.File) => Promise<T>): Promise<T> {
-  const file = await fileIo.open(path, mode);
+  let file: fileIo.File;
+  try {
+    file = await fileIo.open(path, mode);
+  } catch (error) {
+    throw error as Error;
+  }
   let completed = false;
   try {
     const result = await action(file);
@@ -94,15 +111,19 @@ export async function recoveryWithFile<T>(path: string, mode: number, action: (f
 
 export async function recoveryCopyBytes(fd: number, size: number, emit: ChunkSink,
   current: () => boolean): Promise<string> {
-  const digest = crypto.createMd('SHA256');
-  for (let remaining = size; remaining > 0;) {
-    if (!current()) throw new LocalRecoveryFileError('cancelled');
-    const bytes = await recoveryRead(fd, Math.min(remaining, CHUNK_BYTES));
-    await digest.update({ data: bytes });
-    await emit(bytes);
-    remaining -= bytes.length;
+  try {
+    const digest = crypto.createMd('SHA256');
+    for (let remaining = size; remaining > 0;) {
+      if (!current()) throw new LocalRecoveryFileError('cancelled');
+      const bytes = await recoveryRead(fd, Math.min(remaining, CHUNK_BYTES));
+      await digest.update({ data: bytes });
+      await emit(bytes);
+      remaining -= bytes.length;
+    }
+    return hex((await digest.digest()).data);
+  } catch (error) {
+    throw error as Error;
   }
-  return hex((await digest.digest()).data);
 }
 
 export async function recoveryHashFile(path: string): Promise<string> {
@@ -124,29 +145,39 @@ export async function recoveryVisitFile(path: string, emit: ChunkSink, current: 
 }
 
 export async function recoveryReserve(directory: string, bytes: number): Promise<void> {
-  if (await statvfs.getFreeSize(directory) < bytes + 16 * CHUNK_BYTES) {
+  let freeBytes: number;
+  try {
+    freeBytes = await statvfs.getFreeSize(directory);
+  } catch (error) {
+    throw error as Error;
+  }
+  if (freeBytes < bytes + 16 * CHUNK_BYTES) {
     throw new Error('Insufficient space for local recovery staging');
   }
 }
 
 async function cipher(passphrase: string, header: Uint8Array, tag?: Uint8Array): Promise<crypto.Cipher> {
-  const keySpec: crypto.PBKDF2Spec = {
-    algName: 'PBKDF2', password: passphrase, salt: header.slice(MAGIC.length, MAGIC.length + SALT_BYTES),
-    iterations: 600000, keySize: 32,
-  };
-  const material = await crypto.createKdf('PBKDF2|SHA256').generateSecret(keySpec);
   try {
-    const gcm = crypto.createCipher('AES256|GCM|NoPadding');
-    const spec: crypto.GcmParamsSpec = {
-      algName: 'GcmParamsSpec',
-      iv: { data: header.slice(MAGIC.length + SALT_BYTES) },
-      aad: { data: header },
-      authTag: { data: tag ?? new Uint8Array(TAG_BYTES) },
+    const keySpec: crypto.PBKDF2Spec = {
+      algName: 'PBKDF2', password: passphrase, salt: header.slice(MAGIC.length, MAGIC.length + SALT_BYTES),
+      iterations: 600000, keySize: 32,
     };
-    const key = await crypto.createSymKeyGenerator('AES256').convertKey(material);
-    await gcm.init(tag === undefined ? crypto.CryptoMode.ENCRYPT_MODE : crypto.CryptoMode.DECRYPT_MODE, key, spec);
-    return gcm;
-  } finally { material.data.fill(0); }
+    const material = await crypto.createKdf('PBKDF2|SHA256').generateSecret(keySpec);
+    try {
+      const gcm = crypto.createCipher('AES256|GCM|NoPadding');
+      const spec: crypto.GcmParamsSpec = {
+        algName: 'GcmParamsSpec',
+        iv: { data: header.slice(MAGIC.length + SALT_BYTES) },
+        aad: { data: header },
+        authTag: { data: tag ?? new Uint8Array(TAG_BYTES) },
+      };
+      const key = await crypto.createSymKeyGenerator('AES256').convertKey(material);
+      await gcm.init(tag === undefined ? crypto.CryptoMode.ENCRYPT_MODE : crypto.CryptoMode.DECRYPT_MODE, key, spec);
+      return gcm;
+    } finally { material.data.fill(0); }
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export async function sealRecoveryFile(path: string, passphrase: string,
@@ -154,22 +185,26 @@ export async function sealRecoveryFile(path: string, passphrase: string,
   if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const header = new Uint8Array(MAGIC.length + SALT_BYTES + IV_BYTES);
   header.set(recoveryUtf8(MAGIC));
-  header.set((await crypto.createRandom().generateRandom(SALT_BYTES + IV_BYTES)).data, MAGIC.length);
-  const gcm = await cipher(passphrase, header);
-  await recoveryOutput(path, async (emit): Promise<void> => {
-    await emit(header);
-    let total = header.length + TAG_BYTES;
-    await contents(async (bytes): Promise<void> => {
-      total += bytes.length;
-      if (total > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
-      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-        const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
-        const result = await gcm.update({ data: chunk });
-        if (result !== null) await emit(result.data);
-      }
+  try {
+    header.set((await crypto.createRandom().generateRandom(SALT_BYTES + IV_BYTES)).data, MAGIC.length);
+    const gcm = await cipher(passphrase, header);
+    await recoveryOutput(path, async (emit): Promise<void> => {
+      await emit(header);
+      let total = header.length + TAG_BYTES;
+      await contents(async (bytes): Promise<void> => {
+        total += bytes.length;
+        if (total > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+        for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+          const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
+          const result = await gcm.update({ data: chunk });
+          if (result !== null) await emit(result.data);
+        }
+      });
+      await emit((await gcm.doFinal(null)).data);
     });
-    await emit((await gcm.doFinal(null)).data);
-  });
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 /** Decryption writes only into private quarantine. No caller can read it until the tag verifies. */
@@ -177,7 +212,12 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
   current: () => boolean): Promise<void> {
   if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const headerBytes = MAGIC.length + SALT_BYTES + IV_BYTES;
-  const size = (await fileIo.stat(path)).size;
+  let size: number;
+  try {
+    size = (await fileIo.stat(path)).size;
+  } catch (error) {
+    throw error as Error;
+  }
   if (size <= headerBytes + TAG_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
     throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
   }
@@ -216,29 +256,38 @@ export async function detectRecoveryFileFormat(path: string): Promise<LocalRecov
 
 export async function sealPlainRecoveryFile(path: string,
   contents: (emit: ChunkSink) => Promise<void>): Promise<void> {
-  const header = recoveryUtf8(PLAIN_MAGIC);
-  const md = crypto.createMd('SHA256');
-  await md.update({ data: header });
-  await recoveryOutput(path, async (emit): Promise<void> => {
-    await emit(header);
-    let total = header.length + PLAIN_DIGEST_BYTES;
-    await contents(async (bytes): Promise<void> => {
-      total += bytes.length;
-      if (total > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
-      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
-        const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
-        await md.update({ data: chunk });
-        await emit(chunk);
-      }
+  try {
+    const header = recoveryUtf8(PLAIN_MAGIC);
+    const md = crypto.createMd('SHA256');
+    await md.update({ data: header });
+    await recoveryOutput(path, async (emit): Promise<void> => {
+      await emit(header);
+      let total = header.length + PLAIN_DIGEST_BYTES;
+      await contents(async (bytes): Promise<void> => {
+        total += bytes.length;
+        if (total > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+        for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+          const chunk = bytes.slice(offset, offset + CHUNK_BYTES);
+          await md.update({ data: chunk });
+          await emit(chunk);
+        }
+      });
+      await emit((await md.digest()).data);
     });
-    await emit((await md.digest()).data);
-  });
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export async function openPlainRecoveryFile(path: string, plaintext: string,
   current: () => boolean): Promise<void> {
   const headerBytes = PLAIN_MAGIC.length;
-  const size = (await fileIo.stat(path)).size;
+  let size: number;
+  try {
+    size = (await fileIo.stat(path)).size;
+  } catch (error) {
+    throw error as Error;
+  }
   if (!Number.isSafeInteger(size) || size <= headerBytes + PLAIN_DIGEST_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
     throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
   }
@@ -269,17 +318,29 @@ export async function openPlainRecoveryFile(path: string, plaintext: string,
 }
 
 export async function compressToZip(sourcePath: string, zipPath: string): Promise<void> {
-  await zlib.compressFile(sourcePath, zipPath, {
-    level: zlib.CompressLevel.COMPRESS_LEVEL_BEST_COMPRESSION,
-  });
+  try {
+    await zlib.compressFile(sourcePath, zipPath, {
+      level: zlib.CompressLevel.COMPRESS_LEVEL_BEST_COMPRESSION,
+    });
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export async function zipOriginalSize(zipPath: string): Promise<number> {
-  return zlib.getOriginalSize(zipPath);
+  try {
+    return await zlib.getOriginalSize(zipPath);
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export async function decompressFromZip(zipPath: string, targetDir: string): Promise<void> {
-  await zlib.decompressFile(zipPath, targetDir);
+  try {
+    await zlib.decompressFile(zipPath, targetDir);
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export async function selectRecoveryDocument(context: common.UIAbilityContext, save: boolean):
