@@ -9,9 +9,12 @@ import {
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
 import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
-import { readerTtsLanguageLabel } from '../presentation/ReaderTtsConfigOptions';
+import { readerTtsLanguageLabel, type ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
 import { readerControlTtsSessionLabel } from './ReaderControlTtsMinimum';
 import type { ReaderControlTtsField, ReaderControlTtsToggle } from './ReaderControlTtsModifiers';
+import type { ReaderControlActorFrame } from './ReaderControlActorGeometry';
+import { readerControlActor, readerControlPaidResponses } from './ReaderControlActorGeometry';
+import type { ReaderControlTransportKind, ReaderControlTtsFrame } from './ReaderControlPlaybackGeometry';
 
 export interface TtsTimerUpdate {
   minutes: number;
@@ -159,4 +162,147 @@ export function ttsControlText(
 export function ttsHasActiveQueue(state: ReaderTtsState): boolean {
   return state.status === 'preparing' || state.status === 'playing' ||
     state.status === 'paused' || state.status === 'resuming' || state.status === 'interrupted';
+}
+
+export function ttsIsActivelySpeaking(displayState: ReaderTtsState): boolean {
+  return displayState.status === 'preparing' || displayState.status === 'playing' || displayState.status === 'resuming';
+}
+
+export function ttsStripProgress(displayState: ReaderTtsState): number {
+  const total = displayState.totalSlices;
+  const index = displayState.sliceIndex ?? 0;
+  if (total <= 1) return 0;
+  return Math.min(100, Math.max(0, Math.round((index / (total - 1)) * 100)));
+}
+
+export function nextTtsIslandTimerPreset(
+  timerMode: ReaderTtsTimerMode,
+  timerMinutes: number,
+  timerSeconds: number,
+): number | 'chapterEnd' {
+  const current: number | 'chapterEnd' | -1 = timerMode === 'chapterEnd' ? 'chapterEnd' :
+    timerSeconds === 0 && (timerMinutes === 0 || timerMinutes === 15 || timerMinutes === 30) ? timerMinutes : -1;
+  const presets: Array<number | 'chapterEnd'> = [0, 15, 30, 'chapterEnd'];
+  const idx = current === -1 ? -1 : presets.indexOf(current);
+  return idx >= 0 ? presets[(idx + 1) % presets.length] : 15;
+}
+
+export function ttsTimerPresetIsSelected(
+  minutes: number | 'chapterEnd',
+  mode: ReaderTtsTimerMode,
+  timerMinutes: number,
+  timerSeconds: number,
+): boolean {
+  if (minutes === 'chapterEnd') return mode === 'chapterEnd';
+  if (mode === 'off') return minutes === 0;
+  return mode === 'duration' && timerMinutes === minutes && timerSeconds === 0;
+}
+
+export function ttsTimerStepAvailable(
+  minutes: boolean,
+  delta: number,
+  mode: ReaderTtsTimerMode,
+  timerMinutes: number,
+  timerSeconds: number,
+): boolean {
+  if (mode !== 'duration') return true;
+  const value = minutes ? timerMinutes : timerSeconds;
+  const maximum = minutes ? READER_TTS_TIMER_MAX_MINUTES : READER_TTS_TIMER_MAX_SECONDS;
+  return delta < 0 ? value > READER_TTS_TIMER_MIN : value < maximum;
+}
+
+export function ttsTransportAsset(kind: ReaderControlTransportKind, activelySpeaking: boolean): string {
+  if (kind === 'previous') return 'reader_tts_make_previous';
+  if (kind === 'next') return 'reader_tts_make_next';
+  if (kind === 'stop') return 'reader_tts_make_stop';
+  return activelySpeaking ? 'reader_tts_make_pause' : 'reader_tts_make_play';
+}
+
+export function ttsTransportAvailable(
+  kind: ReaderControlTransportKind,
+  state: ReaderTtsState,
+  serviceBusy: boolean,
+  onlinePage: boolean,
+  httpSelected: boolean,
+  hasActiveQueue: boolean,
+): boolean {
+  if (serviceBusy || (onlinePage && !httpSelected)) return false;
+  if (kind === 'toggle') return state.status !== 'stopping';
+  if (!hasActiveQueue) return false;
+  if (kind === 'stop') return true;
+  const index = state.sliceIndex;
+  if (index === undefined) return false;
+  return kind === 'next' || index > 0;
+}
+
+export function ttsTransportActor(frame: ReaderControlTtsFrame, kind: ReaderControlTransportKind): ReaderControlActorFrame {
+  if (kind === 'previous') return frame.previous;
+  if (kind === 'toggle') return frame.toggle;
+  if (kind === 'stop') return frame.stop;
+  return frame.next;
+}
+
+export function ttsTransportPaint(
+  kind: ReaderControlTransportKind,
+  progress: number,
+  target: ReaderControlActorFrame,
+  stopLabelHeight: number | undefined,
+  stopLabelWidth: number | undefined,
+): ReaderControlActorFrame {
+  const width = Math.min(target.width, kind === 'toggle' ? 36 + 22 * progress : kind === 'stop' ?
+    Math.max(28 + 29 * progress, 10 + (18 + (stopLabelWidth ?? 24)) * progress) : 28 + 14 * progress);
+  const height = Math.min(target.height, kind === 'toggle' ? 36 + 22 * progress : kind === 'stop' ?
+    Math.max(28 - 7 * progress, ((stopLabelHeight ?? 14) + 7) * progress) : 28 + 14 * progress);
+  return { x: (target.width - width) / 2, y: (target.height - height) / 2, width: width, height: height, opacity: 1 };
+}
+
+export function ttsTransportResponse(
+  kind: ReaderControlTransportKind,
+  progress: number,
+  frame: ReaderControlTtsFrame,
+  stopLabelHeight: number | undefined,
+  stopLabelWidth: number | undefined,
+): Rectangle {
+  const paints = [frame.previous, frame.toggle, frame.stop, frame.next];
+  const allocation = readerControlPaidResponses(paints, readerControlActor(0, 0, frame.playback.width, frame.playback.height));
+  const index = kind === 'previous' ? 0 : kind === 'toggle' ? 1 : kind === 'stop' ? 2 : 3;
+  const target = paints[index];
+  const paint = ttsTransportPaint(kind, progress, target, stopLabelHeight, stopLabelWidth);
+  const response = allocation[index].response;
+  return { x: response.x - target.x - paint.x, y: response.y - target.y - paint.y,
+    width: response.width, height: response.height };
+}
+
+export function ttsTransportGlyphSize(
+  kind: ReaderControlTransportKind,
+  progress: number,
+  activelySpeaking: boolean,
+): number {
+  if (kind === 'toggle') return activelySpeaking ? 13 + 7 * progress : 14 + 8 * progress;
+  return kind === 'stop' ? 10 : 17 + 9 * progress;
+}
+
+export function ttsConfigurationSelectedId(
+  configField: ReaderTtsConfigField | 'manage' | '',
+  engine: string,
+  language: string,
+  person: number,
+  allowMixing: boolean,
+  failurePolicy: 'skip' | 'stop',
+): string {
+  if (configField === 'engine' || configField === 'manage') return engine;
+  if (configField === 'language') return language;
+  if (configField === 'voice') return `voice:${language}:${person}`;
+  if (configField === 'session') return allowMixing ? 'mix' : 'exclusive';
+  return failurePolicy;
+}
+
+export function ttsConfigurationMessage(
+  configField: ReaderTtsConfigField | 'manage' | '',
+  onlinePage: boolean,
+  voiceCount: number,
+): string {
+  if (configField !== 'voice' && configField !== 'language') return '';
+  if (onlinePage) return '音色和语言由在线服务的配置决定，可在“管理在线 TTS”中编辑。';
+  return voiceCount === 0 ? '当前没有可用的系统音色，请先在系统中安装或启用语音服务，也可以配置在线 TTS。' : '';
 }
