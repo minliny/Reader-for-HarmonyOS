@@ -3,7 +3,12 @@ import asset from '@ohos.security.asset';
 import url from '@ohos.url';
 import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
-import { isCookieVisibleToScript, isExactCookieDomainScope } from './CookieSecurityPolicy';
+import {
+  isCookieVisibleToScript,
+  isExactCookieDomainScope,
+  isInteractiveCookieDomainScope,
+  normalizeCookieHost,
+} from './CookieSecurityPolicy';
 import { CookiePersistenceQueue } from './CookiePersistenceQueue';
 import { errorMessageOf } from '../../app/ErrorMessage';
 import { READER_PUBLIC_FIXTURE_IDS, type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../app/diagnostics/ReaderPublicFixtureScope';
@@ -297,7 +302,7 @@ export class CookieSessionStore {
   }
 
   /** Seed ArkWeb's incognito jar without exposing cookies to ArkUI. */
-  async arkWebSeeds(sessionId: string): Promise<ArkWebCookieSeed[]> {
+  async arkWebSeeds(sessionId: string, allowedDomains?: readonly string[]): Promise<ArkWebCookieSeed[]> {
     await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
     const now = Date.now();
@@ -305,6 +310,10 @@ export class CookieSessionStore {
     const seeds: ArkWebCookieSeed[] = [];
     for (const cookie of this.cookies) {
       if (cookie.sessionId !== normalizedSessionId) {
+        continue;
+      }
+      if (allowedDomains !== undefined && !allowedDomains.some((domain: string): boolean =>
+        normalizeCookieHost(domain) === cookie.domain)) {
         continue;
       }
       const attributes: string[] = [`${cookie.name}=${cookie.value}`, `Path=${cookie.path}`];
@@ -344,6 +353,7 @@ export class CookieSessionStore {
     seeds: ArkWebCookieSeed[],
     observed: ArkWebObservedCookie[],
     expectedGeneration?: number,
+    observedHosts?: readonly string[],
   ): Promise<void> {
     await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
@@ -364,6 +374,10 @@ export class CookieSessionStore {
     for (const record of observed) {
       try {
         const domain = this.normalizeDomain(record.domain);
+        if (observedHosts !== undefined && !observedHosts.some((host: string): boolean =>
+          isInteractiveCookieDomainScope(host, domain, observedHosts))) {
+          continue;
+        }
         const path = this.normalizePath(record.path);
         const sameSite = this.normalizeSameSite(record.sameSite);
         if (sameSite === 'None' && !record.secure || !this.isSafeCookieValue(record.value)) {
@@ -379,10 +393,10 @@ export class CookieSessionStore {
           secure: record.secure,
           httpOnly: record.httpOnly,
           sameSite,
-          // ArkWeb has already applied its mature RFC6265 parser. Reader keeps
-          // the captured credential exact-host to avoid persisting cross-host
-          // scope without a platform Public Suffix API.
-          hostOnly: true,
+          // Interactive jobs may retain an ArkWeb parent-domain cookie, but
+          // only when its domain was derived from a host observed by that same
+          // user-triggered job. Ordinary HTTP responses remain exact-host.
+          hostOnly: observedHosts === undefined ? true : record.hostOnly,
           createdAt: this.nextCreationSequence(),
         };
         persistentChanged = this.upsert(cookie) || persistentChanged;
@@ -1053,7 +1067,7 @@ export class CookieSessionStore {
         Number.isFinite(cookie.expiresAtMs) && cookie.expiresAtMs >= 0) &&
       typeof cookie.secure === 'boolean' && typeof cookie.httpOnly === 'boolean' &&
       (cookie.sameSite === null || cookie.sameSite === 'Strict' || cookie.sameSite === 'Lax' ||
-        cookie.sameSite === 'None') && cookie.hostOnly === true &&
+        cookie.sameSite === 'None') && typeof cookie.hostOnly === 'boolean' &&
       typeof cookie.createdAt === 'number' && Number.isFinite(cookie.createdAt);
   }
 }

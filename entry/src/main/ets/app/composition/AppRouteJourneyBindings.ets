@@ -66,6 +66,7 @@ import {
 import { readerSourceSwitchActions, type ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
 import type { ReaderSurfaceRect } from '../../ui/layout/ReaderSurfaceRect';
 import type { ReadingBookDetail } from '../../features/reading/presentation/ReadingBookDetail';
+import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../features/reading/presentation/ChapterPayActionPolicy';
 import {
   ReadingEntryPresentation,
   type ReadingEntryPorts,
@@ -580,6 +581,14 @@ export class AppRouteJourneyBindings {
       afterOpening: (project: () => void): void => project(),
       postFrame: (action: () => void): void => this.getUIContext().postFrameCallback(new ReaderNavigationBackfillFrame(action)),
       refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number): void => this.readingCommits.refreshNearEnd(session, chapterIndex),
+      confirmChapterPay: (title: string, contentKind: 'text' | 'manga', current: () => boolean, accept: () => void): void => {
+        this.showIndexAlert('confirmation-cancelable', {
+          title: chapterPayConfirmationTitle(contentKind),
+          message: chapterPayConfirmationMessage(title, contentKind),
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: { value: '继续阅读', action: accept },
+        }, current);
+      },
     };
   }
 

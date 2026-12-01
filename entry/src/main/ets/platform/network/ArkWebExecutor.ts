@@ -10,6 +10,10 @@ import {
   type ArkWebObservedCookie,
   CookieSessionStore,
 } from './CookieSessionStore';
+import {
+  interactiveCookieDomainScopes,
+  isInteractiveCookieDomainScope,
+} from './CookieSecurityPolicy';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 10 * 60 * 1000;
@@ -79,6 +83,8 @@ type ArkWebJob = {
   userFinished: boolean;
   resourceUrlMatcherJavaScript?: string;
   resourceCapture?: ArkWebResourceCapture;
+  /** Main-frame hosts observed by this one user-triggered interactive job. */
+  observedHosts: Set<string>;
 };
 
 export type ArkWebPresentation = {
@@ -185,8 +191,9 @@ export class ArkWebExecutor {
 
   observeDiagnosticPageBegin(url: string, surface: ArkWebSurface): void {
     const current = this.isSurfaceCurrent(surface);
-    this.emitDiagnostic(current ? 'pageBegin' : 'pageBeginDiscarded', surface, url);
     const job = this.active;
+    if (current && job?.interactive === true) this.observeInteractiveHost(job, url);
+    this.emitDiagnostic(current ? 'pageBegin' : 'pageBeginDiscarded', surface, url);
     if (current && job?.interactive === true && job.pinnedHost !== undefined && httpUrlHostname(url) === job.pinnedHost) {
       job.pageReadyAt = 0;
       job.interactiveLoadingUrl = url;
@@ -196,7 +203,10 @@ export class ArkWebExecutor {
   onSameDocumentNavigation(url: string, surface: ArkWebSurface): void {
     const job = this.active;
     if (!this.isSurfaceCurrent(surface) || job?.interactive !== true ||
-      job.pinnedHost === undefined || httpUrlHostname(url) !== job.pinnedHost) return;
+      job.pinnedHost === undefined) return;
+    this.observeInteractiveHost(job, url);
+    const host = httpUrlHostname(url);
+    if (host !== job.pinnedHost && (host === undefined || !job.observedHosts.has(host))) return;
     job.finalUrl = url;
     job.interactiveLoadingUrl = undefined;
     if (job.pageReadyAt === 0) job.pageReadyAt = Date.now() + PAGE_SETTLE_MS + job.settleDelayMillis;
@@ -272,6 +282,18 @@ export class ArkWebExecutor {
    */
   blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
+    const job = this.active;
+    const host = httpUrlHostname(value);
+    if (job?.interactive === true && host !== undefined && !isPrivateNetworkTarget(host)) {
+      // A user-triggered login/browser surface may follow a public SSO
+      // redirect. Main-frame hops extend the observed set. Subresources stay
+      // exact-host to avoid granting cookies to an unvisited CDN.
+      if (mainFrame) {
+        job.observedHosts.add(host);
+        return false;
+      }
+      if (job.observedHosts.has(host)) return false;
+    }
     const disposition = arkWebUrlDisposition(value, this.active?.pinnedHost, mainFrame);
     if (disposition === 'denyPage' && this.active !== undefined) {
       this.active.networkDenied = true;
@@ -285,6 +307,7 @@ export class ArkWebExecutor {
     this.requireHttpUrl(value);
     const host = httpUrlHostname(value)!;
     job.pinnedHost = host;
+    if (job.interactive) job.observedHosts.add(host);
     // IP literals still select the system route. Otherwise a public literal
     // could accidentally bypass PAC/exclusion handling in the Web transport.
     const target = await this.waitForOperation(job, prepareNetworkTarget(value));
@@ -521,6 +544,7 @@ export class ArkWebExecutor {
     if (url.trim().length === 0 || url === 'about:blank') {
       return false;
     }
+    if (job.interactive) this.observeInteractiveHost(job, url);
     // ArkWeb can end an interrupted load after Stop. Wait for a new load
     // before accepting page-end readiness for the interrupted URL.
     if (job.interactiveStoppedUrl === url && job.interactiveLoadingUrl !== url) return false;
@@ -782,13 +806,15 @@ export class ArkWebExecutor {
       if (seedUrl !== undefined) await this.pinDocumentTarget(job, seedUrl);
       await this.configureProxy(job);
       if (job.profileId !== undefined && seedUrl !== undefined) {
+        const allowedDomains = job.interactive ? interactiveCookieDomainScopes([...job.observedHosts]) : undefined;
         const sessionSeeds = await this.waitForOperation(job,
-          CookieSessionStore.instance.arkWebSeeds(job.profileId), 'session');
+          CookieSessionStore.instance.arkWebSeeds(job.profileId, allowedDomains), 'session');
         this.assertCurrent(job);
-        // Cookie capture is exact-host scoped. Reconciliation must use that
-        // same seed scope, so a page cannot delete credentials on unvisited
-        // hosts that happen to belong to the same source profile.
-        seeds = sessionSeeds.filter((seed: ArkWebCookieSeed): boolean =>
+        // Ordinary evaluation remains exact-host. Interactive login may seed
+        // only the finite domains derived from this job's observed hosts.
+        seeds = sessionSeeds.filter((seed: ArkWebCookieSeed): boolean => job.interactive ?
+          job.observedHosts.size > 0 && [...job.observedHosts].some((host: string): boolean =>
+            isInteractiveCookieDomainScope(host, seed.domain, [...job.observedHosts])) :
           this.normalizeCookieHost(seed.domain) === job.pinnedHost);
         for (const seed of seeds) {
           webview.WebCookieManager.configCookieSync(seed.url, seed.header, true, true);
@@ -1021,9 +1047,13 @@ export class ArkWebExecutor {
     if (normalizedAdmittedHost === undefined) {
       return;
     }
+    const interactive = job?.interactive === true;
+    const observedHosts = interactive ? [...job.observedHosts] : undefined;
     for (const record of records) {
       const normalizedDomain = this.normalizeCookieHost(record.domain);
-      if (normalizedDomain === undefined || normalizedDomain !== normalizedAdmittedHost) {
+      const allowed = normalizedDomain !== undefined && (interactive ? observedHosts!.some((host: string): boolean =>
+        isInteractiveCookieDomainScope(host, normalizedDomain, observedHosts!)) : normalizedDomain === normalizedAdmittedHost);
+      if (!allowed) {
         continue;
       }
       const sameSite = this.sameSite(record.samesitePolicy);
@@ -1044,7 +1074,14 @@ export class ArkWebExecutor {
       }
       observed.push(cookie);
     }
-    await CookieSessionStore.instance.reconcileArkWebCookies(profileId, seeds, observed, expectedGeneration);
+    await CookieSessionStore.instance.reconcileArkWebCookies(profileId, seeds, observed, expectedGeneration,
+      observedHosts);
+  }
+
+  private observeInteractiveHost(job: ArkWebJob, value: string): void {
+    if (job.interactive !== true) return;
+    const host = httpUrlHostname(value);
+    if (host !== undefined && !isPrivateNetworkTarget(host)) job.observedHosts.add(host);
   }
 
   private normalizeCookieHost(value: string): string | undefined {
@@ -1125,6 +1162,7 @@ export class ArkWebExecutor {
       interactive: false,
       presentationTitle: '',
       userFinished: false,
+      observedHosts: new Set<string>(),
     };
   }
 

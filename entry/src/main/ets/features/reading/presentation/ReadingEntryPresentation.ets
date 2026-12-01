@@ -25,6 +25,7 @@ import { readingFailureHint } from './ReadingFailurePresentation';
 import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
+import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';
 
 const DOMAIN = 0x5244;
 
@@ -208,6 +209,12 @@ export class ReadingEntryPresentation {
     this.requestedBookmarkAnchor = undefined;
     this.resetDirectoryPosition();
     this.startReading(owner);
+  }
+
+  chapterRequiresPayConfirmation(chapterIndex: number | undefined): boolean {
+    const entry = chapterIndex === undefined ? this.toc.find((item: LocalReadingTocEntry): boolean => item.navigable !== false) :
+      this.toc.find((item: LocalReadingTocEntry): boolean => item.index === chapterIndex);
+    return needsChapterPayConfirmation(this.contentKind, entry);
   }
 
   endReading(owner?: ReaderRuntimeOwner): void {
