@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkArchitectureRatchet, DEFAULT_BASELINE_RELATIVE, scanArchitectureMetrics } from '../../scripts/check-architecture-ratchet.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+
+function makeSyntheticRepo(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-ratchet-'));
+  const etsRoot = join(dir, 'entry/src/main/ets');
+  for (const [relPath, content] of Object.entries(files)) {
+    const full = join(etsRoot, relPath);
+    mkdirSync(join(full, '..'), { recursive: true });
+    writeFileSync(full, content, 'utf8');
+  }
+  return dir;
+}
+
+test('HarmonyOS repository passes its committed architecture ratchet baseline', () => {
+  const baseline = JSON.parse(readFileSync(join(REPO_ROOT, DEFAULT_BASELINE_RELATIVE), 'utf8'));
+  const result = checkArchitectureRatchet(REPO_ROOT, baseline);
+  assert.equal(result.ok, true, result.violations.join('\n'));
+});
+
+test('ratchet rejects new UI -> platform/Gateway imports and cross-feature growth', () => {
+  const baselineDir = makeSyntheticRepo({
+    'features/manga/ui/MangaPage.ets': "import { helper } from '../data/Helper';\n",
+    'features/manga/data/Helper.ts': 'export const helper = 1;\n',
+    'platform/network/Client.ts': 'export const client = 1;\n',
+    'features/reading/data/Session.ts': 'export const session = 1;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(baselineDir);
+    writeFileSync(
+      join(baselineDir, 'entry/src/main/ets/features/manga/ui/MangaPage.ets'),
+      "import { client } from '../../../platform/network/Client';\n" +
+      "import { session } from '../../reading/data/Session';\n" +
+      'export const used = [client, session];\n',
+    );
+    const result = checkArchitectureRatchet(baselineDir, baseline);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some(v => v.includes('UI -> platform/* | *Gateway')));
+    assert.ok(result.violations.some(v => v.includes('cross-feature')));
+  } finally {
+    rmSync(baselineDir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet rejects bare empty catches, allows explained catches, and rewards reductions', () => {
+  const dir = makeSyntheticRepo({
+    'app/Sample.ts': 'export function a() { try { return 1; } catch (_) {} }\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.bareEmptyCatches.total, 1);
+
+    // Adding a second bare catch fails
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/app/Sample.ts'),
+      'export function a() { try { return 1; } catch (_) {} }\n' +
+      'export function b() { try { return 2; } catch {} }\n',
+    );
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('Bare empty catch count increased in app/Sample.ts: 2 > 1')));
+
+    // Replacing the bare catch with a rationale comment passes and leaves headroom
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/app/Sample.ts'),
+      'export function a() { try { return 1; } catch (_) { /* best-effort teardown */ } }\n',
+    );
+    const improved = checkArchitectureRatchet(dir, baseline);
+    assert.equal(improved.ok, true);
+    assert.equal(improved.headroom.bareEmptyCatches, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
