@@ -5,7 +5,7 @@ import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPr
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import { readBookSearchTiming } from '../../../app/library/BookSearchTiming';
 import type { SearchBook } from '../../search/application/SearchGateway';
-import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
+import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingBookDetail } from '../../reading/presentation/ReadingBookDetail';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
 import type { ReadingEntryPresentation } from '../../reading/presentation/ReadingEntryPresentation';
@@ -13,7 +13,7 @@ import { SourceSwitchHost, type SourceSwitchContext, type SourceSwitchEffect, ty
   type SourceSwitchPendingTransaction, type SourceSwitchSnapshot, type SourceSwitchAnchor } from '../application/SourceSwitchHost';
 import type { SourceSwitchPanelState } from './SourceSwitchPresentationState';
 import { sourceSwitchCandidateKey, type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../application/SourceSwitchGateway';
-import type { RemoteReadingIdentity } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { MangaSwitchRecoveryItem } from '../../manga/application/MangaSourceSwitchIntents';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 

@@ -13,7 +13,7 @@ import { ReadingSessionFlowGateway } from '../../reading/application/ReadingSess
 import { RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingProgressState,
   type RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
 import { remoteReadingFailureKindOf } from '../../reading/application/RemoteContentAdmission';
-import type { RemoteReadingIdentity } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, retainSourceSwitchSearchTiming, sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,

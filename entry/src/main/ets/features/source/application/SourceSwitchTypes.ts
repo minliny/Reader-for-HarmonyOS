@@ -2,7 +2,7 @@ import { type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMet
 import { bookSearchDuration, readBookSearchTiming } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { type RemoteReadingVariable } from '../../reading/application/RemoteReadingContract';
+import { type RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
 import { type ReaderSourceCategory } from './ReaderSourceCategory';
 

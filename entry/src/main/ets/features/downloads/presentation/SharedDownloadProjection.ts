@@ -1,5 +1,5 @@
 import type { ShelfBook, ShelfReadingPosition } from '../../../app/ReaderCoreGatewayTypes';
-import type { LocalReadingDownloadState } from '../../reading/application/LocalReadingFlowTypes';
+import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 
 export type DownloadContentKind = 'novel' | 'manga';

@@ -10,7 +10,7 @@ import type { RemoteReadingEntryInput } from '../../reading/application/ReadingE
 import { readingEntryInputForShelfSnapshot } from '../../reading/presentation/ReadingEntryDto';
 import { readingFailureHint } from '../../reading/presentation/ReadingFailurePresentation';
 import type { RemoteReadingBookSeed } from '../../reading/application/RemoteReadingFlowGateway';
-import type { RemoteReadingVariable } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { readerSourceCategoryIsText } from '../../source/application/ReaderSourceCategory';
 import { ReaderLibrarySearchModel } from './ReaderLibrarySearchModel';
 import { SearchHost } from '../application/SearchHost';

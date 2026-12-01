@@ -23,7 +23,7 @@ import type {
 import type { SearchBookPatch } from './SearchBookProjection';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
-import type { RemoteReadingIdentity } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';

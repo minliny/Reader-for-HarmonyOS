@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { MangaChapterResult, MangaLocation, MangaPreparedEntry } from './MangaContract';

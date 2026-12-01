@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { errorMessageOf } from '../../../app/ErrorMessage';
@@ -6,11 +6,11 @@ import type { SourceSwitchPresentation } from '../../source/presentation/SourceS
 import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';
 import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchGateway, type SourceSwitchProbeQuery } from '../../source/application/SourceSwitchGateway';
 import { RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
-import type { LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { remoteReadingSeedForSession, type ReadingBookDetail } from '../../reading/presentation/ReadingBookDetail';
 import type { ReadingEntryPresentation } from '../../reading/presentation/ReadingEntryPresentation';
-import type { RemoteReadingIdentity } from '../../reading/application/RemoteReadingContract';
-import type { RemoteReadingPositionScope } from '../../reading/application/RemoteReadingPositionMigration';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { MangaSessionGateway } from '../application/MangaSessionGateway';
 import { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired, type MangaSwitchProposal } from '../application/MangaSourceSwitchGateway';
 import { MangaSwitchRecoveryError } from '../application/MangaSourceSwitchIntents';

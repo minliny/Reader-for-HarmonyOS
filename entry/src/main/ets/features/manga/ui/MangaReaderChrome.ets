@@ -28,7 +28,7 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { MangaDownloadOperationsPanel } from './MangaDownloadOperationsPanel';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
-import { readerBrightnessControlPercent, readerBrightnessWindowValue } from '../../reading/ui/ReaderBrightnessCurve';
+import { readerBrightnessControlPercent, readerBrightnessWindowValue } from '../../../common/reading/ReaderBrightnessCurve';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';

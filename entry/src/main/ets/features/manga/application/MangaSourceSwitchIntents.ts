@@ -6,7 +6,7 @@ import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@re
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { RemoteReadingIdentity } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { MANGA_SWITCH_RECEIPT_CAPABILITY, mangaSwitchCommitParams, MangaSourceSwitchGateway,
   type MangaSwitchCommitParams, type MangaSwitchOperationId, type MangaSwitchProposal } from './MangaSourceSwitchGateway';
 

@@ -1,4 +1,4 @@
-import type { LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 
 export interface MangaDirectoryRowPresentation {
   parentTitle?: string;

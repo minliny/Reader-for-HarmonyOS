@@ -1,4 +1,4 @@
-import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
+import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { MangaDirectoryRowPresentation } from '../presentation/MangaDirectoryPresentation';
 import { MANGA_DIRECTORY_VISUAL, mangaDirectoryScale } from './MangaDirectoryVisual.ts';
 
