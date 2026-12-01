@@ -72,3 +72,12 @@ SKILL.md
 /.reader-artifacts/
 
 /entry/src/main/resources/rawfile/reader-core-storage-identity.v1.json
+
+# Shared CJK fonts synced from Reader-UI/fonts/ (run: node ../Reader-UI/scripts/sync-fonts.mjs --write --target harmony)
+/fonts-pack/NotoSansSC-VF.otf
+/fonts-pack/NotoSerifSC-Regular.ttf
+/fonts-pack/NotoSerifSC-Bold.ttf
+/fonts-pack/SarasaMonoSC-Regular.ttf
+/fonts-pack/LXGWWenKaiGBLite-Regular.ttf
+/fonts-pack/LXGWWenKaiLite-Regular.ttf
+/fonts-pack/ZhuqueFangsong-Regular.ttf

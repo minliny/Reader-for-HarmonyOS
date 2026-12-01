@@ -162,12 +162,20 @@ export function buildFontPacks({
   const copiedLicenses = new Set();
   const packs = [];
 
+  const allowReaderUiFallback = resolve(fontsPackDir) === DEFAULT_FONTS_PACK_DIR;
+  const readerUiFontsDir = resolve(process.env.READER_UI_DIR || resolve(REPO_ROOT, '..', 'Reader-UI'), 'fonts');
+
   for (const item of inventory) {
     const fileName = item.file;
     const meta = SLOT_METADATA_BY_FILE[fileName];
-    const sourceFont = join(fontsPackDir, fileName);
-    if (!existsSync(sourceFont)) {
-      throw new Error(`Missing source font binary: ${sourceFont}`);
+    const localFont = join(fontsPackDir, fileName);
+    const fallbackFont = allowReaderUiFallback ? join(readerUiFontsDir, fileName) : '';
+    const sourceFont = existsSync(localFont) ? localFont :
+      (fallbackFont && existsSync(fallbackFont) ? fallbackFont : '');
+    if (!sourceFont) {
+      throw new Error(
+        `Missing source font binary: ${localFont}. Run: node ../Reader-UI/scripts/sync-fonts.mjs --write --target harmony`,
+      );
     }
     assertValidSfntHeader(sourceFont);
     const destFont = join(outFontsDir, fileName);
