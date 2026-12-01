@@ -33,7 +33,7 @@ export function emitViewModeFeedback(
   if (view.message === lastMessage) return lastMessage;
   try {
     transientFeedback.show(contextProvider, { message: view.message, duration: READER_FEEDBACK_BRIEF_MS }, isEnabled);
-  } catch (_) {}
+  } catch (_) { /* View-mode recovery toast is advisory; UI context may already be detached. */ }
   return view.message;
 }
 

@@ -144,7 +144,7 @@ export struct ReaderTtsConfigOverlay {
   private stopMountAnimator(): void {
     const animator = this.mountAnimator;
     this.mountAnimator = undefined;
-    try { animator?.cancel(); } catch (_) {}
+    try { animator?.cancel(); } catch (_) { /* Mount animator may already be finished or detached; cancel is teardown-only. */ }
   }
 
   private clearCloseTimer(): void {

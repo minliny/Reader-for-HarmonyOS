@@ -65,7 +65,7 @@ export function readHarmonyDistributionVersion(read: () => number): number {
   try {
     const version = read();
     if (Number.isSafeInteger(version) && version > 0) return version;
-  } catch (_) {}
+  } catch (_) { /* Version probe failure means unknown distribution; 0 disables all API-gated features. */ }
   return 0;
 }
 
@@ -85,7 +85,7 @@ export function probeHarmonyCapabilities(port: HarmonyCapabilityPort): ReaderHar
       if (supported === 'adaptive' || supported === 'immersive') {
         nativeMaterial = api26 && supported === 'immersive' ? 'immersive' : 'adaptive';
       }
-    } catch (_) {}
+    } catch (_) { /* Material probe failure keeps the conservative "unavailable" material, like readCapability. */ }
   }
   const immersiveSurfaceMaterial = api26 && port.surfaceMaterial !== undefined && readCapability(port.surfaceMaterial);
   return { distributionVersion: version, api23, api24, api26, nativeNavigation, nativeMaterial,

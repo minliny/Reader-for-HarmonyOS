@@ -408,7 +408,7 @@ export function readerNativeControlIntent(actors: ReaderNativeControlActors,
         const active = intent.active;
         if (active && !other.reduceMotion()) {
           try { void vibrator.startVibration({ type: 'time', duration: 10 }, { usage: 'touch' }).catch((): void => {}); }
-          catch (_) {}
+          catch (_) { /* Haptic reorder feedback is optional; vibrator may be unavailable or denied. */ }
         }
         return;
       }

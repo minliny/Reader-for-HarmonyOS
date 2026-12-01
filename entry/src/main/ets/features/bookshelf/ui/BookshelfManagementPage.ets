@@ -124,7 +124,7 @@ export struct BookshelfManagementPage {
     const message = view.visible ? view.message : this.snapshot.statusMessage;
     if (!message || message === this.lastFeedback) return;
     this.lastFeedback = message;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: 2000 }, (): boolean => this.feedbackMounted); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: 2000 }, (): boolean => this.feedbackMounted); } catch (_) { /* Transient toast is best-effort; the status stays in the page snapshot. */ }
   }
   private recovery(): ReaderRecoveryView {
     const view = readerRecoveryView(this.snapshot.receipt, this.snapshot.readFacts);

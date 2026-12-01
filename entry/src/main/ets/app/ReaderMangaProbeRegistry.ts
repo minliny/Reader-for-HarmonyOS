@@ -90,7 +90,7 @@ export class ReaderMangaProbeRegistry {
     this.detachBodyObserver = undefined; this.releaseObserver = undefined;
     detach?.(); unsubscribe?.();
     if (detach !== undefined) {
-      try { this.network?.observeBodyState(this.body().diagnosticState(true, 'debug')); } catch (_) {}
+      try { this.network?.observeBodyState(this.body().diagnosticState(true, 'debug')); } catch (_) { /* Final body-state snapshot is diagnostic-only during detach. */ }
     }
   }
 
@@ -112,7 +112,7 @@ export class ReaderMangaProbeRegistry {
     const finish = (): void => {
       if (this.imageScope !== scope) return;
       this.imageScope = undefined;
-      try { probe?.observeBodyState(this.body().diagnosticState(true, 'debug')); } catch (_) {}
+      try { probe?.observeBodyState(this.body().diagnosticState(true, 'debug')); } catch (_) { /* Probe body-state snapshot is diagnostic-only; image scope is already released. */ }
     };
     try { return await run(); }
     finally {

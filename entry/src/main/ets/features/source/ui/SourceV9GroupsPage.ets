@@ -625,7 +625,7 @@ export struct SourceV9GroupsPage {
     let offset = 0;
     try {
       offset = scroller.currentOffset()?.yOffset ?? 0;
-    } catch (_unbound) {}
+    } catch (_unbound) { /* Unbound scroller reads as top (offset 0) for header state. */ }
     const scrolled = offset > 4;
     if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
   }

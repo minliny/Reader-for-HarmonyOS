@@ -299,7 +299,7 @@ export class SharedDownloadBookListOwner {
         textContent: text, fontSize: fontSizeFp, fontFamily, fontWeight,
       });
       if (Number.isFinite(measured) && measured > 0) return Math.ceil(context.px2vp(measured));
-    } catch (_unbound) {}
+    } catch (_unbound) { /* Measure utils unavailable before attach; fall back to the estimate below. */ }
     return Math.ceil(text.length * fontSizeFp * this.view.frame.fontScale());
   }
 
@@ -843,7 +843,7 @@ export function SharedDownloadBookList(owner: SharedDownloadBookListOwner, input
       try {
         const offset = owner.listScroller.currentOffset()?.yOffset;
         owner.view.chrome.setHeaderScrolled(typeof offset === 'number' && Number.isFinite(offset) && offset > 4);
-      } catch (_detached) {}
+      } catch (_detached) { /* List scroller may be detached mid-scroll; header state is cosmetic. */ }
     })
     .id(owner.editingScroll.id)
     .onAppear((): void => owner.editingScroll.mount(owner.view.frame.getUIContext(), owner.editingHost, owner.listScroller,

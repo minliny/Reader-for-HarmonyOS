@@ -132,7 +132,7 @@ export struct SettingsShell {
 
   private onActiveSectionChanged(): void {
     if (this.activeSection === 'general') {
-      try { this.generalScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+      try { this.generalScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* General scroller not bound until the section mounts; reset is best-effort. */ }
     }
   }
 

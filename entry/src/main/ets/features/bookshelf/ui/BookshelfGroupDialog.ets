@@ -200,11 +200,11 @@ export struct BookshelfGroupDialog {
         if (!this.foreground || !current()) return;
         const focus = this.getUIContext().getFocusController();
         if (preferred.length > 0) {
-          try { focus.requestFocus(preferred); return; } catch (_unavailableTarget) {}
+          try { focus.requestFocus(preferred); return; } catch (_unavailableTarget) { /* Preferred target may not be mounted; fall through to the fallback. */ }
         }
-        try { focus.requestFocus(fallback); } catch (_unavailableFallback) {}
+        try { focus.requestFocus(fallback); } catch (_unavailableFallback) { /* Fallback target may be gone after dialog teardown; focus is best-effort. */ }
       }));
-    } catch (_detached) {}
+    } catch (_detached) { /* Dialog may be detached before the focus frame can be scheduled. */ }
   }
 
   @Builder

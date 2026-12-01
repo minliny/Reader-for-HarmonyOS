@@ -12,7 +12,7 @@ import {
 
 const DOMAIN = 0x5244;
 function logEditorError(error: Error): void {
-  try { hilog.error(DOMAIN, 'Reader', '%{private}s', error.message); } catch (_error) {}
+  try { hilog.error(DOMAIN, 'Reader', '%{private}s', error.message); } catch (_error) { /* hilog itself failing must not mask the editor error path. */ }
 }
 let editorProjectionGeneration: number = 0;
 interface RssEditorReceipt { confirmation: CommitConfirmationKind; subscriptionId: string; revision: number; projection: PersistedReceiptProjection<RssSubscription>; }

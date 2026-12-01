@@ -633,10 +633,10 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
         const targets = opening ? [target] : [target, this.panelTriggerFocusId('more')];
         for (const focusId of targets) {
           try { this.scene.window.getUIContext().getFocusController().requestFocus(focusId); return; }
-          catch (_unavailableTrigger) {}
+          catch (_unavailableTrigger) { /* Trigger not mounted yet; try the next focus candidate. */ }
         }
       }));
-    } catch (_retiredSurface) {}
+    } catch (_retiredSurface) { /* Reader window UI context is retired; panel focus is best-effort. */ }
   }
   ownsDownloadActions(generation: number): boolean {
     return generation === this.state.downloadActionsGeneration && this.scene.book.downloadEnabled && this.readerPanelForeground();

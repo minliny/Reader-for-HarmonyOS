@@ -1248,7 +1248,7 @@ export struct SourceToolsPage {
     try {
       this.transientFeedback.show(() => this.getUIContext(), { message, duration: 2200 },
         (): boolean => this.mounted && (this.isOpeningCurrent?.() ?? true));
-    } catch (_) {}
+    } catch (_) { /* Status toast is best-effort; the page may have lost its UI context. */ }
   }
 
   private syncListDataSources(): void {

@@ -505,6 +505,7 @@ export async function performAtomicFileWrite(
     try {
       await fileIo.unlink(tmpPath);
     } catch (_) {
+      // Temp file may not exist yet; the original write error is handled below.
     }
     if ((error as BusinessError).code === FILE_SYSTEM_NO_SPACE_ERROR) {
       throw new ReadingOfflineMaterializationError(

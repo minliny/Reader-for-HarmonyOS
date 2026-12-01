@@ -125,7 +125,7 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
     this.pendingSnapshot = undefined;
     this.stopPendingSnapshotTrim?.();
     this.stopPendingSnapshotTrim = undefined;
-    if (pending !== undefined) { try { pending.pixelMap.release(); } catch (_) {} }
+    if (pending !== undefined) { try { pending.pixelMap.release(); } catch (_) { /* PixelMap may already be released during teardown. */ } }
   }
 
   setEventListener(listener: (event: BookTurnNativeEvent) => void): void {

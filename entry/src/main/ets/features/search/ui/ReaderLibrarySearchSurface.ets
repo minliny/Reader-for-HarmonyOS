@@ -821,7 +821,7 @@ export struct ReaderLibrarySearchSurface {
       hideTextInput: (): Promise<void> => {
         // Back can take focus before the native keyboard finishes closing.
         this.automaticInputFocusAllowed = false;
-        try { this.getUIContext().getFocusController().clearFocus(); } catch (_unavailableFocus) {}
+        try { this.getUIContext().getFocusController().clearFocus(); } catch (_unavailableFocus) { /* Focus controller may be unavailable; hideTextInput still runs. */ }
         return inputMethod.getController().hideTextInput();
       },
       onFailure: (error: Error): void => {

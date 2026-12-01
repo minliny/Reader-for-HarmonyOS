@@ -312,7 +312,7 @@ export struct ReaderBottomSheet {
       this.reportLayoutModal();
     } else if (entering && this.visible && this.coverVisible && this.coverReady && !this.opened) {
       this.opened = true;
-      try { this.getUIContext().getFocusController().requestFocus(this.transitionNativeId()); } catch (_) {}
+      try { this.getUIContext().getFocusController().requestFocus(this.transitionNativeId()); } catch (_) { /* Sheet focus target may not be mounted yet; opening proceeds without focus. */ }
       this.onOpened();
     }
   }

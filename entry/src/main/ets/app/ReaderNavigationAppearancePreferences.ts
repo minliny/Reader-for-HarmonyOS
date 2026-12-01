@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
@@ -123,7 +124,7 @@ export class ReaderNavigationAppearancePreferences {
     const raw = await store.get(SNAPSHOT_KEY, '');
     let decoded: ReaderNavigationPreferencesSnapshot | undefined;
     if (typeof raw === 'string' && raw.length > 0) {
-      try { decoded = JSON.parse(raw) as ReaderNavigationPreferencesSnapshot; } catch (_) {}
+      try { decoded = JSON.parse(raw) as ReaderNavigationPreferencesSnapshot; } catch (error) { hilog.warn(0x5244, 'Reader', 'Navigation preferences snapshot parse failed: %{private}s', error instanceof Error ? error.message : String(error)); }
     }
     return normalizeReaderNavigationPreferences(decoded);
   }

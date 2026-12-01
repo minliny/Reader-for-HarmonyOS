@@ -172,7 +172,7 @@ export class ReaderBookmarkInteractionHost {
     this.ports.publishProjection({ bookmarkPreviewChanged: state.bookmarkPreviewChanged });
     if (justArmed && !this.ports.reduceMotion()) {
       try { void vibrator.startVibration({ type: 'time', duration: 10 }, { usage: 'touch' }).catch((): void => {}); }
-      catch (_) {}
+      catch (_) { /* Haptic arm feedback is optional; vibrator may be unavailable or denied. */ }
     }
   }
 
@@ -321,7 +321,7 @@ export class ReaderBookmarkInteractionHost {
       try {
         animator.onFrame = (_value: number): void => {};
         animator.cancel();
-      } catch (_) {}
+      } catch (_) { /* Rollback animator may already be finished or destroyed. */ }
     }
     this.gesture = undefined;
     this.clearMotion();
@@ -583,7 +583,7 @@ export class ReaderBookmarkInteractionHost {
       try {
         this.transientFeedback.show(this.ports.uiContext, { message }, (): boolean =>
           this.ports.feedbackCurrent() && generation === this.unavailableGeneration && owner === this.feedbackOwner());
-      } catch (_) {}
+      } catch (_) { /* Unavailable-bookmark toast is best-effort; UI context may be gone. */ }
       return;
     }
     this.ports.publishUnavailableMessage(message);

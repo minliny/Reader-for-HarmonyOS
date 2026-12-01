@@ -19,7 +19,7 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
     const directory = await fileIo.open(parent, fileIo.OpenMode.READ_ONLY);
     try { await fileIo.fsync(directory.fd); } finally { await fileIo.close(directory); }
   } catch (error) {
-    if (!finishing) { try { writer.failWrite(); } catch (_) {} }
+    if (!finishing) { try { writer.failWrite(); } catch (_) { /* Abort is best-effort; the original write error is rethrown below. */ } }
     throw error as Error;
   }
 }

@@ -361,11 +361,11 @@ export class SourceManagementRecoveryOwner {
             statusRevision: fact.statusRevision, presentation: fact.presentation,
             expansionRevision: fact.expansionRevision, labels,
           });
-        } catch (_detached) {}
+        } catch (_detached) { /* Verification text probe ran after the surface detached; diagnostic-only. */ }
       };
       context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
       this.verificationSurfaceTextFrameKeys.set(bucket, key);
-    } catch (_detached) {}
+    } catch (_detached) { /* Cannot post layout frame on a detached context; diagnostic-only probe. */ }
   }
 
   statusListAction(opening: string): (generation: number) => void {
@@ -732,11 +732,11 @@ export class SourceManagementRecoveryOwner {
     if (message.length === 0 || message.startsWith('正在') || message === this.lastToastMessage) return;
     this.lastToastMessage = message;
     let textObserver: ReaderTransientTextObserver | undefined;
-    try { if (this.diagnostics.hasTypographyProbe()) textObserver = this.transientTextObserver(message); } catch (_) {}
+    try { if (this.diagnostics.hasTypographyProbe()) textObserver = this.transientTextObserver(message); } catch (_) { /* Typography probe is diagnostic-only; toast proceeds without a text observer. */ }
     try {
       this.transientFeedback.show(() => this.host.native.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS, textObserver },
         (): boolean => this.host.opening.mounted());
-    } catch (_) {}
+    } catch (_) { /* Status toast is best-effort; message remains in the management status line. */ }
   }
 
   verificationLoadingObserver(): ((ratio: number) => void) | undefined {

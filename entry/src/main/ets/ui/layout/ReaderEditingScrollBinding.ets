@@ -32,7 +32,7 @@ export class ReaderEditingScrollBinding {
             Math.max(0, context.px2vp(info.size.height) - top));
         } catch (_detached) { return undefined; }
       },
-      scroll: (delta: number): void => { try { scroller.scrollBy(0, delta); } catch (_detached) {} },
+      scroll: (delta: number): void => { try { scroller.scrollBy(0, delta); } catch (_detached) { /* Scroller may be detached while the editor reveals the caret. */ } },
     });
   }
   unmount(scope?: string): void {

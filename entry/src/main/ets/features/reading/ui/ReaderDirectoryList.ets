@@ -186,7 +186,7 @@ export struct ReaderDirectoryList {
       this.onGeometryProbe(`${event} row=${this.rowHeight} viewport=${this.measuredHeight}` +
         ` offset=${this.scroller.currentOffset().yOffset} first=${this.firstVisibleIndex}` +
         ` rectY=${rect.y} rectH=${rect.height}`);
-    } catch (_error) {}
+    } catch (_error) { /* Geometry probe is diagnostic-only; the scroller may be unbound. */ }
   }
 
   build() {

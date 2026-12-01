@@ -295,9 +295,9 @@ export function restoreBookActionFocusOp(params: RestoreBookActionFocusParams): 
             focus.requestFocus(params.target);
             return;
           }
-        } catch (_unavailableTarget) {}
+        } catch (_unavailableTarget) { /* Restored book target may be unmounted; falls back to the search entry. */ }
       }
-      try { focus.requestFocus('reader-bookshelf-search-entry'); } catch (_unavailableFallback) {}
+      try { focus.requestFocus('reader-bookshelf-search-entry'); } catch (_unavailableFallback) { /* Search entry may not be laid out yet; focus restoration is optional. */ }
     }));
-  } catch (_detached) {}
+  } catch (_detached) { /* UIContext may be detached before the focus frame is posted. */ }
 }

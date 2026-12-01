@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { LocalBookSelectionFailure } from '../../../app/LocalImportFailure';
@@ -258,6 +259,6 @@ export class BookshelfOperationOwner {
   private publish(): void {
     if (!this.liveRuntime()) return;
     // The UI/diagnostic adapter cannot turn a validated write into failure.
-    for (const emit of this.subscribers) { try { emit(this.snapshot); } catch (_) {} }
+    for (const emit of this.subscribers) { try { emit(this.snapshot); } catch (error) { hilog.warn(0x5244, 'Reader', 'Bookshelf operation subscriber publish failed: %{private}s', error instanceof Error ? error.message : String(error)); } }
   }
 }

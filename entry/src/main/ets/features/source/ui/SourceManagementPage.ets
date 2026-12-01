@@ -603,7 +603,7 @@ export struct SourceManagementPage {
         this.toolsFocusAttempt = 0;
         this.scheduleToolsReturnFocus();
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* UI context is gone after unmount; deferred tools focus restore is moot. */ }
   }
 
   private observeV9ListTransition(view: SourceV9ListReturnView, phase: 'enter' | 'return', revision: number,

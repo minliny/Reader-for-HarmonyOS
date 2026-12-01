@@ -51,7 +51,7 @@ export async function probeReaderAtomicSnapshot(debug: boolean, mode: string,
   } catch (error) {
     const code = error === null || error === undefined ? undefined : (error as BusinessError).code;
     let elapsed = 0;
-    try { elapsed = Math.max(0, now() - started); } catch (_) {}
+    try { elapsed = Math.max(0, now() - started); } catch (_) { /* Clock failure leaves elapsed 0; the unverified report must still be emitted. */ }
     report({ phase, status: 'unverified', characters, elapsedMs: elapsed,
       errorCode: typeof code === 'number' && Number.isFinite(code) ? code : undefined }, record);
   }

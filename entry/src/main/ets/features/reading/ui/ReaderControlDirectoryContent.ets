@@ -502,7 +502,7 @@ export struct ReaderControlDirectoryContent {
     if (this.leadingRow !== undefined) this.queueLeadingCorrection();
     if (this.pendingFlatTop) {
       this.pendingFlatTop = false;
-      try { this.scroller.scrollEdge(Edge.Top); } catch (_) {}
+      try { this.scroller.scrollEdge(Edge.Top); } catch (_) { /* Directory scroller may not be bound yet; top alignment is cosmetic. */ }
     }
     if (this.catalogComplete && this.pendingCatalogAction.length > 0) {
       const lifecycle = this.lifecycle, key = this.sessionKey;
@@ -797,7 +797,7 @@ export struct ReaderControlDirectoryContent {
   private async endDirectoryNavigationEditing(): Promise<void> {
     if (!this.mounted) return;
     this.dismissDirectoryEditing();
-    try { await inputMethod.getController().hideTextInput(); } catch (_) {}
+    try { await inputMethod.getController().hideTextInput(); } catch (_) { /* Input method may already be hidden or detached; dismissal is best-effort. */ }
   }
   private dismissDirectoryEditing(): void {
     if (!this.mounted) return;

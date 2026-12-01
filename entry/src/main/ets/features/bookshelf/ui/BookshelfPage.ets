@@ -502,7 +502,7 @@ export struct BookshelfPage {
   private onScrollToTopRequested(): void {
     if (!this.mounted || this.scrollToTopToken <= 0) return;
     this.viewState.anchorKey = ''; this.viewState.anchorCaptured = false; this.viewState.anchorOffset = 0;
-    try { this.shelfScroller.scrollEdge(Edge.Top); } catch (_error) {}
+    try { this.shelfScroller.scrollEdge(Edge.Top); } catch (_error) { /* Shelf scroller may be detached; scroll-to-top is cosmetic. */ }
   }
 
   private onFilterContentMeasured(height: number): void {

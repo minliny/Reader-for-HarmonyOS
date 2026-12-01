@@ -146,7 +146,7 @@ export class ReaderReadingPreferencesHost {
     try {
       this.view.publishEntryAppearance(this.appearanceGateway.current());
       this.hasEntryAppearance = true;
-    } catch (_) {}
+    } catch (error) { hilog.warn(0x5244, 'Reader', 'Reader entry appearance publication failed: %{private}s', errorMessageOf(error)); }
     const settings = this.readerSettingsGateway.current();
     this.hasLoadedReaderSettings = settings !== undefined;
     if (settings !== undefined) this.view.publishSettings(settings);
@@ -498,7 +498,7 @@ export class ReaderReadingPreferencesHost {
   }
 
   private showReaderSettingsFailure(message: string, error: Error): void {
-    try { hilog.warn(0x5244, 'Reader', '%{private}s', `Reader settings operation: ${error.message}`); } catch (_) {}
+    try { hilog.warn(0x5244, 'Reader', '%{private}s', `Reader settings operation: ${error.message}`); } catch (_) { /* Logging must never block the settings failure feedback below. */ }
     try {
       this.transientFeedback.show(() => this.window.uiContext(), { message },
         (): boolean => this.currentFeedbackOwner());
@@ -520,7 +520,7 @@ export class ReaderReadingPreferencesHost {
     if (!current() || error.message === 'READER_SETTINGS_OWNER_SUPERSEDED') return;
     this.setReaderSettingsRecovery(this.readerSettingsGateway.writeFacts().pendingReconciliation ?
       '阅读设置保存尚未确认，当前效果已保留。' : '阅读设置未能保存，当前效果已保留，请重试保存。', true);
-    try { hilog.warn(0x5244, 'Reader', '%{private}s', error.message); } catch (_) {}
+    try { hilog.warn(0x5244, 'Reader', '%{private}s', error.message); } catch (_) { /* Logging must never disturb the already-recorded recovery state. */ }
   }
 
   private async persistReaderSettingsSnapshot(snapshot: ReaderSettingsSnapshot, current: () => boolean): Promise<void> {

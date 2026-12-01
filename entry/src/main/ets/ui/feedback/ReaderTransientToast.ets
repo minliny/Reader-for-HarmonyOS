@@ -207,12 +207,12 @@ export struct ReaderTransientToast {
             retry = false;
             context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
           }
-        } catch (_) {}
+        } catch (_) { /* Per-frame text layout observer is diagnostic; context may be destroyed. */ }
       };
       try {
         context.postFrameCallback(new ReaderPostLayoutFrame(context, observe));
         this.textLayoutGeneration = generation;
-      } catch (_) {}
+      } catch (_) { /* Cannot post frame callback on a destroyed context; observer is diagnostic-only. */ }
     };
   }
 

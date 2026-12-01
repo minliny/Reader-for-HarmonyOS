@@ -617,7 +617,7 @@ export class RssGateway {
         onDispatch: (): void => {
           evidence?.dispatched();
           // Observer delivery cannot change an already admitted write.
-          try { onWriteDispatched(); } catch (_error) {}
+          try { onWriteDispatched(); } catch (_error) { /* Write-dispatch observer failure cannot change the admitted write. */ }
         },
       });
     } catch (error) {

@@ -39,7 +39,7 @@ export class HarmonySmartGestureHost {
               default: return new GestureHandlingResolution(false);
             }
             let action: ReaderSmartGestureAction = 'block';
-            try { action = callbacks.decide(gesture); } catch (_) {}
+            try { action = callbacks.decide(gesture); } catch (_) { /* Decider failure keeps the safe default 'block' action. */ }
             if (action === 'pass') return new GestureHandlingResolution(false);
             if (action !== 'block') {
               void Promise.resolve().then((): void => {
@@ -51,8 +51,8 @@ export class HarmonySmartGestureHost {
             return resolution;
           };
           this.release = (): void => {
-            try { controller.unregisterMonitor(monitor); } catch (_) {}
-            try { controller.enableSmartTapAndSlideGestures(false); } catch (_) {}
+            try { controller.unregisterMonitor(monitor); } catch (_) { /* Monitor may already be unregistered during release. */ }
+            try { controller.enableSmartTapAndSlideGestures(false); } catch (_) { /* Smart gesture controller may already be torn down during release. */ }
           };
           controller.enableSmartTapAndSlideGestures(true);
           controller.registerMonitor(monitor);

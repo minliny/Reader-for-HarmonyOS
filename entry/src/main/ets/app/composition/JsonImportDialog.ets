@@ -134,11 +134,11 @@ export struct JsonImportDialog {
               // API 23 returns void; an unavailable or unfocusable actor may throw.
               focus.requestFocus(target);
               return;
-            } catch (_unavailableTarget) {}
+            } catch (_unavailableTarget) { /* Target may be unmounted or unfocusable; the loop tries the fallback target. */ }
           }
-        } catch (_retiredContext) {}
+        } catch (_retiredContext) { /* UIContext retired before the frame ran; focus restoration is optional. */ }
       }));
-    } catch (_detachedContext) {}
+    } catch (_detachedContext) { /* UIContext may be detached while the dialog closes; focus restoration is optional. */ }
   }
 
   build() {

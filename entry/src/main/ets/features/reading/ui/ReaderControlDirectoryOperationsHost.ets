@@ -424,7 +424,7 @@ export class ReaderControlDirectoryOperationsHost {
         this.transientFeedback.show((): UIContext => this.view.uiContext(), {
           message: '该位置的正文版本暂时无法确认，已保留原书签和阅读位置，请从目录打开章节',
         }, (): boolean => this.feedbackCurrent());
-      } catch (_) {}
+      } catch (_) { /* Bookmark guard toast is best-effort; the bookmark is left unchanged. */ }
       return;
     }
     this.actions.clearChapterEndTimer();

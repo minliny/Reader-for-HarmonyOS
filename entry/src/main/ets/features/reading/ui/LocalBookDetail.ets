@@ -569,9 +569,9 @@ export struct LocalBookDetail {
           }
         }
         this.pendingDirectoryFocus = '';
-        try { context.getFocusController().requestFocus(this.detailBackFocusKey()); } catch (_unavailableBack) {}
+        try { context.getFocusController().requestFocus(this.detailBackFocusKey()); } catch (_unavailableBack) { /* Detail back button may be unmounted; focus restoration is best-effort. */ }
       }));
-    } catch (_unmounted) {}
+    } catch (_unmounted) { /* Detail page may be unmounted before the focus frame can be scheduled. */ }
   }
 
   private onDetailScroll(identity: string): void {
@@ -670,9 +670,9 @@ export struct LocalBookDetail {
       const context = this.getUIContext();
       context.postFrameCallback(new DetailDirectoryFocusFrame((): void => {
         if (!this.acceptsDetailInput() || revision !== this.moreRevision) return;
-        try { context.getFocusController().requestFocus(id); } catch (_) {}
+        try { context.getFocusController().requestFocus(id); } catch (_) { /* More-menu trigger may be gone after the revision settles; focus is best-effort. */ }
       }));
-    } catch (_) {}
+    } catch (_) { /* Detail page may be unmounted before the focus frame can be scheduled. */ }
   }
 
   private detailMenuActions(): ReaderMenuActionView[] {

@@ -669,7 +669,7 @@ export struct SettingsPage {
     this.backupBusy = false;
     this.webdavBackupBusy = false;
     if (this.activeSection === 'backup') {
-      try { this.backupScroller.scrollEdge(Edge.Top); } catch (_unbound) {}
+      try { this.backupScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Backup Scroll may not be bound yet when the section switches. */ }
     }
     this.onAppearanceSaveHostChanged();
     this.appThemeControlGeneration += 1;
@@ -758,7 +758,7 @@ export struct SettingsPage {
   private openHomeDestination(pane: SettingsPane): void {
     // Read before the destination retires this opening and detaches its Scroll.
     try { this.onHomeScrollDeparture(this.homeScroller.currentOffset().yOffset); }
-    catch (_detached) {}
+    catch (_detached) { /* Home Scroll may already be detached; departure offset is optional. */ }
     switch (pane) {
       case 'general':
       case 'backup':
@@ -992,7 +992,7 @@ export struct SettingsPage {
     const current = (): boolean => this.activeSection === section && this.navigationGeneration === generation &&
       this.settingsInputIsCurrent(identity);
     if (message.length === 0 || !current()) return;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS }, current); } catch (_) {}
+    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS }, current); } catch (_) { /* Feedback toast is best-effort; the page may have lost its UI context. */ }
   }
 
   @Builder
@@ -1508,9 +1508,9 @@ export struct SettingsPage {
       context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
         if (!this.settingsInputIsCurrent(identity) || this.activeSection !== 'general' ||
           this.resetDialogTicket > 0 || this.resetInFlight) return;
-        try { context.getFocusController().requestFocus(this.resetTriggerId(identity)); } catch (_) {}
+        try { context.getFocusController().requestFocus(this.resetTriggerId(identity)); } catch (_) { /* Reset trigger may be gone after the dialog closes; focus is best-effort. */ }
       }));
-    } catch (_) {}
+    } catch (_) { /* Page may be unmounted before the post-layout frame can be scheduled. */ }
   }
 
   private closeResetDialog(ticket: number): void {

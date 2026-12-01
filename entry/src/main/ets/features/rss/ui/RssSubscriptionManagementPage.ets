@@ -415,7 +415,7 @@ export struct RssSubscriptionManagementPage {
     setTimeout((): void => {
       try {
         this.pageScroller.scrollToIndex(index, false);
-      } catch (_) {}
+      } catch (_) { /* Scroller may be unbound if the page left before the timer; scrolling is best-effort. */ }
     }, 0);
   }
 

@@ -95,7 +95,7 @@ export class ReaderPreparationNetworkHost {
     const observer = this.observer;
     this.observer = undefined;
     if (observer !== undefined) {
-      try { observer.unregister((): void => {}); } catch (_) {}
+      try { observer.unregister((): void => {}); } catch (_) { /* Network observer may already be unregistered during close. */ }
     }
   }
 }

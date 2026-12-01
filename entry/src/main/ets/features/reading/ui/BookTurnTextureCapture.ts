@@ -155,7 +155,7 @@ export class BookTurnTextureCapture<TPage extends BookTurnTexturePage, TBitmap> 
           // surface still own the pixels. Preserve only the one exact bitmap.
           this.cache.retainPendingSnapshot(page.textureIdentity, pageGeneration, bitmap);
         } else {
-          try { this.host.release(bitmap); } catch (_) {}
+          try { this.host.release(bitmap); } catch (_) { /* Bitmap may already be released with its surface; release is teardown-only. */ }
         }
       }
     }

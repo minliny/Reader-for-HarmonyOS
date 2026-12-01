@@ -181,7 +181,7 @@ export class ReaderControlTopBarOwner {
     if (!current) return;
     if (action !== undefined) action();
     else {
-      try { this.view.uiContext().getFocusController().requestFocus(triggerId); } catch (_) {}
+      try { this.view.uiContext().getFocusController().requestFocus(triggerId); } catch (_) { /* More-menu trigger may be unmounted after the menu closed; focus is best-effort. */ }
     }
   }
 

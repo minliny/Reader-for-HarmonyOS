@@ -526,7 +526,7 @@ export function SharedDownloadChapterList(owner: SharedDownloadChapterListOwner,
       try {
         const offset = owner.chapterScroller.currentOffset()?.yOffset;
         input.chromeOwner.view.chrome.setHeaderScrolled(typeof offset === 'number' && Number.isFinite(offset) && offset > 4);
-      } catch (_detached) {}
+      } catch (_detached) { /* Scroller may be detached mid-scroll; header shadow state is cosmetic. */ }
     })
     .onTouch((event: TouchEvent): void => owner.view.books.onListTouch(event))
     .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void =>

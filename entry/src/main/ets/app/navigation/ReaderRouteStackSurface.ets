@@ -266,7 +266,7 @@ export struct ReaderRouteStackSurface {
   private stopRouteAnimator(): void {
     const animator = this.routeAnimator;
     this.routeAnimator = undefined;
-    try { animator?.cancel(); } catch (_) {}
+    try { animator?.cancel(); } catch (_) { /* Route animator may already be finished or its native proxy destroyed. */ }
   }
 
   private clearRouteDeadline(): void {
