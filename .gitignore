@@ -53,6 +53,7 @@ SKILL.md
 **/.github/prompts/
 **/.github/instructions/
 **/.github/copilot-instructions.md
+!.github/copilot-instructions.md
 /branch-archives/
 
 # Raw history and locally built Native inputs stay on FnOS.
