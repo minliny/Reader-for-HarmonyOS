@@ -463,6 +463,7 @@ export struct ReaderIslandTimerMoreRow {
   @Prop timerText: string = '关闭';
   @Prop moreText: string = '更多配置';
   @Prop enabledInput: boolean = true;
+  @Prop timerEnabledInput: boolean = true;
   @Prop reduceMotion: boolean = false;
   @Prop timerButtonId: string = '';
   @Prop moreButtonId: string = '';
@@ -477,9 +478,9 @@ export struct ReaderIslandTimerMoreRow {
     this.pressedPointer = -1;
   }
 
-  private observeTouch(event: TouchEvent, key: string): void {
+  private observeTouch(event: TouchEvent, key: string, enabled: boolean): void {
     if (this.pressedKey.length > 0 && this.pressedKey !== key) return;
-    const next = readerPressPointer(event, this.pressedPointer, this.enabledInput);
+    const next = readerPressPointer(event, this.pressedPointer, enabled);
     if (next === this.pressedPointer) return;
     this.pressedPointer = next;
     this.pressedKey = next < 0 ? '' : key;
@@ -536,11 +537,11 @@ export struct ReaderIslandTimerMoreRow {
       .padding(0)
       .backgroundColor(Color.Transparent)
       .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
-      .enabled(this.enabledInput)
+      .enabled(this.timerEnabledInput)
       .accessibilityText(`定时停止，当前${this.timerText}，点击切换`)
-      .onTouch((event: TouchEvent): void => this.observeTouch(event, 'timer'))
+      .onTouch((event: TouchEvent): void => this.observeTouch(event, 'timer', this.timerEnabledInput))
       .onClick((): void => {
-        if (this.enabledInput) this.onCycleTimer();
+        if (this.timerEnabledInput) this.onCycleTimer();
       });
 
       Blank().layoutWeight(1);
@@ -578,7 +579,7 @@ export struct ReaderIslandTimerMoreRow {
       .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
       .enabled(this.enabledInput)
       .accessibilityText(this.moreText)
-      .onTouch((event: TouchEvent): void => this.observeTouch(event, 'more'))
+      .onTouch((event: TouchEvent): void => this.observeTouch(event, 'more', this.enabledInput))
       .onClick((): void => {
         if (this.enabledInput) this.onOpenMore();
       });

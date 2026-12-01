@@ -25,7 +25,7 @@ export function settingsNavigationGroups(syncEnabled: boolean = isReaderProductS
   return [
     { id: 'interface', label: '通用与界面', items: [
       { id: 'general', label: '通用设置', icon: 'settings_row_general', actionId: 'reader-settings-general' },
-      { id: 'bookshelfSettings', label: '书架设置', icon: 'settings_row_shelf_search' },
+      { id: 'bookshelfSettings', label: '书架设置', icon: 'bookshelf_library_outline' },
     ] },
     { id: 'reading', label: '内容与阅读', items: [
       { id: 'source', label: '书源管理', icon: 'settings_row_source', actionId: 'reader-settings-source-management' },

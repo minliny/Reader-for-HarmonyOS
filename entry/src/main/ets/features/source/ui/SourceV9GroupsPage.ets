@@ -39,7 +39,7 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import type { BookSource, SourceGroupCatalogData, SourceGroupMutateParams, SourceGroupRecord } from '../application/SourceGateway';
 import { SourceInitialMembershipUnconfirmed } from '../application/SourceInitialMembershipUnconfirmed';
 import type { SourceManagementProjection, SourceManagementStatusKind } from '../application/SourceOrchestrator';
-import { sourceV9DisplayUrl, sourceV9ReportTone, sourceV9Supports } from '../presentation/SourceManagementV9';
+import { sourceV9DisplayUrl, sourceV9ReportTone, sourceV9Supports, validateSourceV9GroupName } from '../presentation/SourceManagementV9';
 import { SourceV9AddAction, SourceV9CircleCheck, SourceV9DetectButton, SourceV9TypeSeal } from './SourceV9Chrome';
 
 type GroupDialog = 'none' | 'create' | 'rename' | 'delete' | 'add' | 'move';
@@ -398,13 +398,8 @@ export struct SourceV9GroupsPage {
   private groupExists(groupId: string): boolean { return groupId === '' || this.groupNames.has(groupId); }
 
   private nameError(excludedId: string = ''): string {
-    const name = this.name.trim();
-    if (name.length === 0) return '请输入分组名称';
-    if (Array.from(name).length > 32) return '分组名称最多 32 个字符';
-    if (name === '全部分组' || name === '未分组') return '该名称由系统保留';
-    if (this.groups.some((row: GroupRow): boolean => row.id !== '' &&
-      row.id !== excludedId && row.name === name)) return '已存在同名分组';
-    return '';
+    const excludedName = this.groups.find((row: GroupRow): boolean => row.id === excludedId)?.name;
+    return validateSourceV9GroupName(this.name, this.groups.filter((row: GroupRow): boolean => row.id !== '').map((row: GroupRow): string => row.name), excludedName);
   }
 
   private selectedSources(ids: string[], exceptGroup?: string): string[] {

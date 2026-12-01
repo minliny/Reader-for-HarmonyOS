@@ -98,7 +98,8 @@ export struct FullDirectoryPanel {
   }
   private standaloneEditorNaturalHeight(): number {
     const headerHeight = this.detailPage ? 0 : this.panelHeaderHeight() + TOK_SPACE_XS;
-    return headerHeight + this.tabStripHeight() + this.searchControlsHeight() + 2;
+    const tabStripHeight = this.detailPage ? 0 : this.tabStripHeight();
+    return headerHeight + tabStripHeight + this.searchControlsHeight() + 2;
   }
   private standaloneEditorHeight(): number {
     const minimumRowHeight = this.detailPage && this.activeTab === 'bookmarks' ? this.listRowHeight('bookmarks') : this.directoryRowHeight();
@@ -349,7 +350,8 @@ export struct FullDirectoryPanel {
             this.panelHeader();
             Blank().height(TOK_SPACE_XS);
           }
-          this.tabs(); this.searchControls();
+          if (!this.detailPage) this.tabs();
+          this.searchControls();
         }.width(this.innerWidth()).height(this.standaloneEditorNaturalHeight());
       }.width(this.innerWidth()).height(this.standaloneEditorHeight()).clip(true).scrollBar(BarState.Off)
         .id(this.editingScroll.id)
@@ -741,6 +743,7 @@ export struct FullDirectoryPanel {
             locateCurrentRevision: this.locateCurrentRevision,
             refreshRevision: this.directoryRulesRevision,
             showLoadStatus: this.projectedEntries.length > 0 || this.navigationActive,
+            expandedLayout: this.expandedLayout && this.detailPage,
             interacted: this.navigationInteracted, rowHeight: this.directoryListRowHeight(),
             interactionEnabled: this.chapterActionsEnabled && !this.motionActive,
             listPaddingX: this.directoryListPaddingX(), listPaddingY: this.embeddedInControl ? 0 : 5,
@@ -803,6 +806,7 @@ export struct FullDirectoryPanel {
         tailBuilder: (): void => { this.catalogFooter(); },
         deferEntriesDuringMotion: this.embeddedInControl && this.controlProgress() > 0 && this.controlProgress() < 1,
         rowHeight: this.directoryListRowHeight(),
+        expandedLayout: this.expandedLayout && this.detailPage,
         listPaddingX: this.directoryListPaddingX(),
         listPaddingY: this.embeddedInControl ? 0 : 5,
         edgeEffectMode: EdgeEffect.Spring,
@@ -821,6 +825,7 @@ export struct FullDirectoryPanel {
   @Builder
   private chapterRow(entry: LocalReadingTocEntry) {
     ReaderDirectoryChapterRow({ variant: 'standalone', entry: entry, rowHeight: this.directoryListRowHeight(),
+      expandedLayout: this.expandedLayout && this.detailPage,
       currentChapterIndex: this.currentChapterIndex, chapterDownloadEnabled: this.chapterDownloadEnabled,
       chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
       bookmarkActionsEnabled: this.bookmarkActionsEnabled,
@@ -1659,7 +1664,8 @@ export struct FullDirectoryPanel {
   }
 
   private directoryRowHeight(): number {
-    return readerScaledControlHeight(44, 20, this.fontScale());
+    const base = this.detailPage ? 48 : 44;
+    return this.detailPage ? Math.max(base, readerScaledControlHeight(base, 20, this.fontScale())) : readerScaledControlHeight(base, 20, this.fontScale());
   }
 
   private directoryListRowHeight(): number {

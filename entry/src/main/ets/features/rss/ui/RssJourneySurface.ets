@@ -17,6 +17,7 @@ import { RssJourneyPresentation, type RssRoute } from '../presentation/RssJourne
 export struct RssJourneySurface {
   @ObjectLink presentation: RssJourneyPresentation;
   @Prop expandedLayout: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop route: RssRoute = 'rss';
   @Prop generation: number = 0;
   owner: ReaderRuntimeOwner | undefined;
@@ -48,6 +49,7 @@ export struct RssJourneySurface {
   @Builder
   private rssPageSurface() {
     RssPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       presentation: this.presentation.rssPresentation,
       original: this.presentation.rssFeedOriginal,
       presentationIdentity: this.identity,
@@ -103,6 +105,7 @@ export struct RssJourneySurface {
   @Builder
   private rssEditorSurface() {
     RssSubscriptionEditorPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       presentationIdentity: this.identity,
       onReconcileOriginal: (expected: RssOriginalMutationIdentity): void => {
         if (this.presentation.isCurrentRssEditorPresentation(this.generation, this.owner, this.mounting,
@@ -155,6 +158,7 @@ export struct RssJourneySurface {
   @Builder
   private rssSourceFeedSurface(subscriptionId: string) {
     RssSourceFeedPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       subscription: this.presentation.selectedRssSubscription,
       items: this.presentation.selectedRssItems,
       presentationIdentity: this.identity,
@@ -223,6 +227,7 @@ export struct RssJourneySurface {
   @Builder
   private rssEntryDetailSurface(subscriptionId: string, guid: string) {
     RssEntryDetailPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       subscription: this.presentation.selectedRssSubscription,
       item: this.presentation.selectedRssItem,
       archivedFavorite: this.presentation.selectedRssArchive,
@@ -298,6 +303,7 @@ export struct RssJourneySurface {
   @Builder
   private rssSubscriptionManagementSurface() {
     RssSubscriptionManagementPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       items: this.presentation.rssSubscriptionManagementItems(),
       expandedLayout: this.expandedLayout,
       focusedSubscriptionId: this.presentation.rssManagementFocusSubscriptionId,

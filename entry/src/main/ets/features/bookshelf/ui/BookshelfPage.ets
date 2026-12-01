@@ -973,6 +973,8 @@ export struct BookshelfPage {
   private bookActionSheetPresentation(presentationId: string, book: ShelfBook | undefined) {
     BookshelfBookActionSheet({
       presentationId,
+      bookTitle: book?.title ?? '',
+      onClose: (): void => this.dismissBookActionSheet(presentationId, book),
       isCurrent: (candidate: string): boolean => candidate === presentationId && this.isCurrentBookActionSheet(presentationId, book) &&
         this.isCurrentShelfInput(this.actionSheetNavigation),
       onMultiSelect: (): void => this.performBookAction(presentationId, book, this.onBookMultiSelectRequested),

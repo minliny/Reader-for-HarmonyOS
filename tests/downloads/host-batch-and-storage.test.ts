@@ -418,3 +418,26 @@ test('SharedDownloadStorageGateway.bookImageBytes and ReadingImageDiskCache.hasU
   await gateway.summary(() => true);
   assert.equal(gateway.bookImageBytes('src-a', 'novel-1'), undefined);
 });
+
+test('completed download books construct routed reading targets from the admitted resume chapter', () => {
+  const book = {
+    key: JSON.stringify(['src-a', 'book-1']),
+    shelfBook: {
+      sourceId: 'src-a', bookId: 'book-1', title: '示例小说', author: '作者',
+      readingPosition: { chapterIndex: 3 }, lastReadAt: 10,
+    },
+    sourceId: 'src-a', bookId: 'book-1', title: '示例小说', author: '作者', sourceLabel: '书源',
+    contentKind: 'novel', statusAction: 'completed', stateLabel: '已下载', chapters: [
+      { key: JSON.stringify(['src-a', 'book-1', 3]), sourceId: 'src-a', bookId: 'book-1', index: 3,
+        title: '第四章', chapterId: 'chapter-3', navigable: true, localComplete: true,
+        stateLabel: '已下载', queueState: 'completed' },
+    ], projectionStatus: 'ready',
+  } as projection.DownloadBookView;
+
+  const target = projection.describeDownloadReadingTarget(book);
+  assert.equal(target.route, 'novelReader');
+  assert.equal(target.contentKind, 'novel');
+  assert.equal(target.chapterIndex, 3);
+  assert.equal(target.chapterId, 'chapter-3');
+  assert.equal(target.wired, true);
+});

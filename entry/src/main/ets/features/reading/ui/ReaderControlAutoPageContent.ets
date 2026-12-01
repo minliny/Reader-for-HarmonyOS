@@ -145,6 +145,10 @@ export struct ReaderControlAutoPageContent {
       this.interactionEnabled && (this.inputCurrent?.() ?? true);
   }
 
+  private timerEditable(): boolean {
+    return this.currentInputEnabled() && this.status === 'stopped';
+  }
+
   private onSourceDetachedChanged(): void {
     this.syncRunningPulse();
     if (this.sourceOnly !== 'none' || this.sourceDetached) return;
@@ -605,7 +609,7 @@ export struct ReaderControlAutoPageContent {
   }
 
   private cycleIslandTimerPreset(): void {
-    if (!this.currentInputEnabled()) return;
+    if (!this.timerEditable()) return;
     const presets = [0, 15, 30, 45, 60];
     const currentMin = this.currentTimerValue(true);
     const currentSec = this.currentTimerValue(false);
@@ -656,6 +660,7 @@ export struct ReaderControlAutoPageContent {
         timerText: this.autoPageTimerShortLabel(),
         moreText: '更多',
         enabledInput: this.currentInputEnabled(),
+        timerEnabledInput: this.timerEditable(),
         reduceMotion: this.reducedMotion,
         timerButtonId: 'reader-control-auto-page-timer-cycle',
         moreButtonId: 'reader-control-auto-page-more',
@@ -774,6 +779,13 @@ export struct ReaderControlAutoPageContent {
             .fontFeature('"tnum" 1')
             .lineHeight('18fp');
         }.width('100%');
+        if (this.status !== 'stopped') {
+          Text('停止后可调整')
+            .fontSize(12)
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+            .lineHeight('18fp')
+            .width('100%');
+        }
         Row({ space: 6 }) {
           ForEach([0, 15, 30, 45, 60], (minutes: number): void => {
             Button(minutes === 0 ? '关闭' : `${minutes}分`, { stateEffect: true })
@@ -797,8 +809,8 @@ export struct ReaderControlAutoPageContent {
                 this.currentTimerValue(true) === minutes && this.currentTimerValue(false) === 0 ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
                 this.appScheme,
               ))
-              .enabled(true)
-              .onClick((): void => { if (this.currentInputEnabled()) this.onTimerChange(minutes, 0); });
+              .enabled(this.status === 'stopped')
+              .onClick((): void => { if (this.timerEditable()) this.onTimerChange(minutes, 0); });
           }, (minutes: number): string => minutes.toString());
         }.width('100%');
         Row() {
@@ -814,15 +826,15 @@ export struct ReaderControlAutoPageContent {
             plusLabel: '+',
             minusAvailable: this.hasAdjacentTimerValue(true, -1),
             plusAvailable: this.hasAdjacentTimerValue(true, 1),
-            enabledInput: this.currentInputEnabled(),
+            enabledInput: this.timerEditable(),
             reduceMotion: this.reducedMotion,
             minusId: 'reader-auto-page-more-min-minus',
             valueId: 'reader-auto-page-more-min-value',
             plusId: 'reader-auto-page-more-min-plus',
             minusAccessibleLabel: '减少定时分钟',
             plusAccessibleLabel: '增加定时分钟',
-            onMinus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(true, -1)) this.onTimerChange(this.adjacentTimerValue(true, -1), this.currentTimerValue(false)); },
-            onPlus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(true, 1)) this.onTimerChange(this.adjacentTimerValue(true, 1), this.currentTimerValue(false)); },
+            onMinus: (): void => { if (this.timerEditable() && this.hasAdjacentTimerValue(true, -1)) this.onTimerChange(this.adjacentTimerValue(true, -1), this.currentTimerValue(false)); },
+            onPlus: (): void => { if (this.timerEditable() && this.hasAdjacentTimerValue(true, 1)) this.onTimerChange(this.adjacentTimerValue(true, 1), this.currentTimerValue(false)); },
           });
         }.width('100%').alignItems(VerticalAlign.Center);
         Row() {
@@ -838,15 +850,15 @@ export struct ReaderControlAutoPageContent {
             plusLabel: '+',
             minusAvailable: this.hasAdjacentTimerValue(false, -1),
             plusAvailable: this.hasAdjacentTimerValue(false, 1),
-            enabledInput: this.currentInputEnabled(),
+            enabledInput: this.timerEditable(),
             reduceMotion: this.reducedMotion,
             minusId: 'reader-auto-page-more-sec-minus',
             valueId: 'reader-auto-page-more-sec-value',
             plusId: 'reader-auto-page-more-sec-plus',
             minusAccessibleLabel: '减少定时秒钟',
             plusAccessibleLabel: '增加定时秒钟',
-            onMinus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(false, -1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, -1)); },
-            onPlus: (): void => { if (this.currentInputEnabled() && this.hasAdjacentTimerValue(false, 1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, 1)); },
+            onMinus: (): void => { if (this.timerEditable() && this.hasAdjacentTimerValue(false, -1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, -1)); },
+            onPlus: (): void => { if (this.timerEditable() && this.hasAdjacentTimerValue(false, 1)) this.onTimerChange(this.currentTimerValue(true), this.adjacentTimerValue(false, 1)); },
           });
         }.width('100%').alignItems(VerticalAlign.Center);
       }

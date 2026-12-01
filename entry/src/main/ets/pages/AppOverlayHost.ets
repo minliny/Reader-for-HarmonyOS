@@ -105,7 +105,7 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
     }.width('100%').height('100%')
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
-      if ($$.route === 'bookshelf' || $$.route === 'detail' || $$.route === 'reading') {
+      if ($$.route === 'bookshelf' || $$.route === 'bookshelfMultiSelect' || $$.route === 'detail' || $$.route === 'reading') {
         BookshelfGroupDialog({ presentation: $$.modals.groups, isInputAllowed: $$.modals.groupInput });
       }
       if ($$.route === 'bookshelf') {

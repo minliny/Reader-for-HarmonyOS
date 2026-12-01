@@ -11,6 +11,7 @@ export struct SyncSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop embeddedWide: boolean = false;
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
@@ -18,6 +19,7 @@ export struct SyncSurface {
   build() {
     if (this.presentation.ready) {
       SyncPage({
+        headerTopSafeInset: this.headerTopSafeInset,
         snapshot: this.presentation.snapshot,
         expandedLayout: this.expandedLayout,
         embeddedWide: this.embeddedWide,

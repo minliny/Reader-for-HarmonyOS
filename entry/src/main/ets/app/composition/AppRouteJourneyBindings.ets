@@ -520,7 +520,8 @@ export class AppRouteJourneyBindings {
       wideSettings: this.ports.wideSettings(),
       nativeSurface: (): boolean => this.arkWebBack?.() === true ||
         (this.route === 'detail' && (this.shelfGroupPresentation.back() || this.detailMoreBack?.() === true)) ||
-        (this.route === 'reading' && this.shelfGroupPresentation.back()),
+        (this.route === 'reading' && this.shelfGroupPresentation.back()) ||
+        (this.route === 'bookshelfMultiSelect' && this.shelfGroupPresentation.back()),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
       jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.dismissJsonImport() : undefined,
@@ -1179,6 +1180,16 @@ export class AppRouteJourneyBindings {
       this.transientFeedback.show(() => this.getUIContext(), { message }, (): boolean => this.searchAppForeground && (!this.shelfReceiptRetired && this.isCurrentRuntime(this.mountedRuntimeOwner)));
     } catch (_) {
       // Presentation must not cancel the durable Core download operation.
+    }
+  }
+
+  showBookshelfFeedback(message: string, current: () => boolean): void {
+    try {
+      this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
+        (): boolean => this.searchAppForeground && (this.route === 'bookshelfMultiSelect' || this.route === 'bookshelf') &&
+          !this.shelfReceiptRetired && this.isCurrentRuntime(this.mountedRuntimeOwner) && current());
+    } catch (_) {
+      // Presentation must not cancel the durable Core bookshelf operation.
     }
   }
 

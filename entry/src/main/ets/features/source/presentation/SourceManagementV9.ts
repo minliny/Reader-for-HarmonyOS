@@ -20,6 +20,16 @@ export function sourceV9ReportFill(tone: SourceV9ReportTone, scheme: string): st
   }
 }
 
+
+export function validateSourceV9GroupName(rawName: string, existingNames: string[], excludedName?: string): string {
+  const name = rawName.trim();
+  if (name.length === 0) return '请输入分组名称';
+  if (Array.from(name).length > 32) return '分组名称最多 32 个字符';
+  if (name === '全部分组' || name === '未分组') return '该名称由系统保留';
+  if (existingNames.some((existing: string): boolean => existing === name && existing !== excludedName)) return '已存在同名分组';
+  return '';
+}
+
 export interface SourceV9Scope {
   keyword: string;
   /** Undefined means all groups. An empty value selects ungrouped sources. */

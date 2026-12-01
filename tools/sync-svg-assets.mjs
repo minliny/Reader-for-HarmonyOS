@@ -16,6 +16,7 @@ import {
   svgRadixSheetRecipes,
   svgAssetRecipes,
   svgSourceOnlyRecipes,
+  svgSourceOnlyProductionBases,
   svgThemeVariantRecipe,
   SVG_DOWNLOAD_LUCIDE_PACKAGE,
   SVG_DOWNLOAD_LUCIDE_SOURCES,
@@ -102,14 +103,41 @@ function paintThemeDay(file, source) {
   return { content, roles: [...roles] };
 }
 
+// ArkUI does not need the export-time viewport clip on this reviewed set of
+// flat icons. Keep the source geometry and paints, but remove the wrapper and
+// its matching white-filled clip definition deterministically at generation.
+const ARKUI_CLIP_PATH_STRIP_FILES = new Set([
+  'bookshelf_compass_outline', 'bookshelf_compass_outline_theme_night',
+  'bookshelf_library_outline', 'bookshelf_library_outline_theme_night',
+  'bookshelf_rss_outline', 'bookshelf_rss_outline_theme_night',
+  'bookshelf_settings_outline', 'bookshelf_settings_outline_theme_night',
+  'rc_list', 'rc_list_theme_night', 'rc_replace', 'rc_replace_theme_night',
+  'rc_search', 'rc_search_theme_night',
+  'reader_action_import', 'reader_action_import_theme_night',
+  'reader_action_settings', 'reader_action_settings_theme_night',
+]);
+
+function stripArkUiClipPath(recipe, result) {
+  if (!ARKUI_CLIP_PATH_STRIP_FILES.has(recipe.file)) return result;
+  const clipIds = [...result.content.matchAll(/clip-path="url\(#([^)]*)\)"/g)].map(match => match[1]);
+  let content = result.content.replace(/\sclip-path="url\(#[^)]+\)"/g, '');
+  for (const id of clipIds) {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    content = content.replace(new RegExp(`<clipPath id=\"${escaped}\">[\\s\\S]*?<\\/clipPath>\\s*`, 'g'), '');
+  }
+  content = content.replace(/<defs>\s*<\/defs>\s*/g, '');
+  return { ...result, content, manifest: { ...result.manifest,
+    transform: { ...result.manifest.transform, clipPathRemoval: 'arkui-flat-icon-viewport-clip' } } };
+}
+
 export async function renderRecipe(recipe) {
   const result = await renderSvgSource(recipe);
-  if (recipe.originType === 'theme-palette-derived') return result;
+  if (recipe.originType === 'theme-palette-derived') return stripArkUiClipPath(recipe, result);
   const { content, roles } = paintThemeDay(recipe.file, result.content);
-  if (roles.length === 0) return result;
+  if (roles.length === 0) return stripArkUiClipPath(recipe, result);
   const themeSource = await readFile(path.join(ROOT, 'entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts'), 'utf8');
-  return { content, manifest: { ...result.manifest, themeRegistrySha256: sha256(themeSource),
-    transform: { ...result.manifest.transform, palette: 'day', colorRoles: roles } } };
+  return stripArkUiClipPath(recipe, { content, manifest: { ...result.manifest, themeRegistrySha256: sha256(themeSource),
+    transform: { ...result.manifest.transform, palette: 'day', colorRoles: roles } } });
 }
 
 export async function renderSvgSource(recipe) {
@@ -460,12 +488,44 @@ async function assertProductionReferences(expectedNames) {
   for (const file of sourceFiles) {
     source += `\n${await readFile(file, 'utf8')}`;
   }
+  const allowedNames = new Set();
   for (const name of expectedNames) {
     const quotedSingle = `'${name}'`;
     const quotedDouble = `"${name}"`;
     const resource = `app.media.${name}`;
-    assert.ok(source.includes(quotedSingle) || source.includes(quotedDouble) || source.includes(resource),
-      `${name}.svg: production resource has no ArkTS reference`);
+    const directlyReferenced = source.includes(quotedSingle) || source.includes(quotedDouble) || source.includes(resource);
+    if (directlyReferenced) allowedNames.add(name);
+  }
+  for (const base of svgSourceOnlyProductionBases) {
+    allowedNames.add(base);
+    allowedNames.add(`${base}_theme_night`);
+  }
+  // A base SVG is admitted only when an actually referenced derived resource
+  // consumes it. The closure also admits the registered night variant and
+  // further derived resources of that same production family.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const recipe of svgAssetRecipes) {
+      if (recipe.baseFile && allowedNames.has(recipe.file) && !allowedNames.has(recipe.baseFile)) {
+        allowedNames.add(recipe.baseFile);
+        changed = true;
+      }
+      if (recipe.baseFile && allowedNames.has(recipe.baseFile) && !allowedNames.has(recipe.file)) {
+        allowedNames.add(recipe.file);
+        changed = true;
+      }
+      if (recipe.file.endsWith('_theme_night')) {
+        const baseName = recipe.file.replace(/_theme_night$/, '');
+        if (allowedNames.has(baseName) && !allowedNames.has(recipe.file)) {
+          allowedNames.add(recipe.file);
+          changed = true;
+        }
+      }
+    }
+  }
+  for (const name of expectedNames) {
+    assert.ok(allowedNames.has(name), `${name}.svg: production resource has no ArkTS reference`);
   }
 }
 

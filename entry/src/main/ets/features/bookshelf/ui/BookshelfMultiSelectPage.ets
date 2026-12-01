@@ -92,8 +92,8 @@ class BookshelfMultiSelectRowDataSource implements IDataSource {
 /**
  * Figma `Bookshelf/MultiSelect` (`2956:1266`). Entry preselects exactly the
  * long-pressed book; top-bar entry starts empty. V1 exposes only remove from
- * bookshelf and deliberately does not reuse the unrelated Core data/group
- * management page.
+ * bookshelf and routes group assignment through the existing Core management
+ * lane without duplicating its write ownership.
  */
 @Component
 export struct BookshelfMultiSelectPage {
@@ -115,6 +115,7 @@ export struct BookshelfMultiSelectPage {
   isInputAllowed: (() => boolean) | undefined = undefined;
   onCancel: () => void = (): void => {};
   onRemoveSelected: (keys: string[]) => void = (_keys: string[]): void => {};
+  onGroupSelected: (keys: string[]) => void = (_keys: string[]): void => {};
   @State private viewportWidth: number = 0;
   @State private selectedKeys: string[] = [];
   @State private pressedBookKey: string = '';
@@ -438,7 +439,31 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private removeDockContent() {
-    Column({ space: 0 }) {
+    Row({ space: 18 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Column({ space: 6 }) {
+          Image(readerActionIcon('folder', this.appThemeScheme)).width(22).height(22);
+          Text('分组')
+            .fontFamily(TYPE_SHELF_SELECTION_ACTION.fontFamily)
+            .fontWeight(TYPE_SHELF_SELECTION_ACTION.fontWeight)
+            .fontSize(TYPE_SHELF_SELECTION_ACTION.fontSizeFp)
+            .lineHeight(`${this.removeLabelHeight()}fp`)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme));
+        }.width('100%').alignItems(HorizontalAlign.Center)
+          .opacity(this.groupActionBusinessEnabled() ? 1 : 0.38)
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+        Button({ type: ButtonType.Normal, stateEffect: false }) {}
+          .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
+          .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999,
+            this.canGroupSelection()))
+          .id('reader-bookshelf-multiselect-group')
+          .accessibilityText('分组')
+          .enabled(this.groupActionBusinessEnabled())
+          .onClick((): void => this.groupVisibleSelection());
+      }.width(96)
+        .constraintSize({ minHeight: this.removeActionHeight() });
       Stack({ alignContent: Alignment.Center }) {
         // The native button owns input. The sibling keeps the authored
         // disabled opacity separate from the platform button's disabled tint.
@@ -451,7 +476,7 @@ export struct BookshelfMultiSelectPage {
                 .enableLoading(this.appForeground && !this.appReduceMotion);
             }
           }.width(22).height(22);
-          Text('移除书架')
+          Text(this.selectedVisibleCount() > 0 ? `移出书架 (${this.selectedVisibleCount()})` : '移出书架')
             .fontFamily(TYPE_SHELF_SELECTION_REMOVE.fontFamily)
             .fontWeight(TYPE_SHELF_SELECTION_REMOVE.fontWeight)
             .fontSize(TYPE_SHELF_SELECTION_REMOVE.fontSizeFp)
@@ -460,14 +485,14 @@ export struct BookshelfMultiSelectPage {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.action.destructive', this.appThemeScheme));
         }.width('100%').alignItems(HorizontalAlign.Center)
-          .opacity(this.canRemoveSelection() ? 1 : 0.38)
+          .opacity(this.canRemoveSelectionVisual() ? 1 : 0.38)
           .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
         Button({ type: ButtonType.Normal, stateEffect: false }) {}
           .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
           .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999,
             this.canRemoveSelection()))
           .accessibilityText('移除书架')
-          .enabled(this.canRemoveSelection())
+          .enabled(this.canRemoveSelectionVisual())
           .onClick((): void => this.removeVisibleSelection());
       }.width(96)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
@@ -475,11 +500,8 @@ export struct BookshelfMultiSelectPage {
         .constraintSize({ minHeight: this.removeActionHeight() });
     }
     .width('100%')
-    .padding({ top: 12, bottom: this.bottomInset() })
-    .alignItems(HorizontalAlign.Center)
-    .backgroundColor(readerAppColor('app.surface.dock', this.appThemeScheme))
-    .border({ width: { top: 1 }, color: readerAppColor('app.border.control', this.appThemeScheme) })
-    .borderRadius({ topLeft: 24, topRight: 24 })
+    .alignItems(VerticalAlign.Center)
+    .justifyContent(FlexAlign.Center)
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {});
 
@@ -555,6 +577,14 @@ export struct BookshelfMultiSelectPage {
     return this.selectionInputEnabled() && this.selectedVisibleCount() > 0;
   }
 
+  private canGroupSelection(): boolean {
+    return this.selectionInputEnabled() && this.selectedVisibleCount() > 0;
+  }
+
+  private groupActionBusinessEnabled(): boolean {
+    return this.ready && !this.busy && this.selectedVisibleCount() > 0;
+  }
+
   private canRemoveSelectionVisual(): boolean {
     return this.ready && !this.busy && this.selectedVisibleCount() > 0;
   }
@@ -569,6 +599,12 @@ export struct BookshelfMultiSelectPage {
     // snapshot or source/content filter.
     this.reconcileSelection();
     if (this.selectedKeys.length > 0) this.onRemoveSelected([...this.selectedKeys]);
+  }
+
+  private groupVisibleSelection(): void {
+    if (!this.canGroupSelection()) return;
+    this.reconcileSelection();
+    if (this.selectedKeys.length > 0) this.onGroupSelected([...this.selectedKeys]);
   }
 
   private toggleBook(book: ShelfBook): void {

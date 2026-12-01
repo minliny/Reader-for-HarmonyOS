@@ -48,7 +48,7 @@ export const SVG_DOWNLOAD_LUCIDE_PACKAGE = Object.freeze({
 const downloadLucideReceipt = JSON.parse(readFileSync(new URL('../docs/ui-design/svg-provenance/download-lucide/SOURCE.json', import.meta.url), 'utf8'));
 export const SVG_DOWNLOAD_LUCIDE_SOURCES = Object.freeze(downloadLucideReceipt.icons);
 export const svgDownloadLucideRecipes = [
-  ['back','ArrowLeft','ink'],['search','Search','muted'],
+  ['back','ArrowLeft','ink'],
   ['filter','SlidersHorizontal','ink'],['storage','Settings2','ink'],['more','Ellipsis','ink'],
   ['close','X','ink'],['download','Download','muted'],['pause','Pause','green'],['play','Play','green'],
   ['retry','RotateCw','danger'],['check','CircleCheck','green'],['chevron','ChevronRight','muted'],
@@ -101,7 +101,7 @@ export const svgRadixSheetRecipes = [
       radixSheetIcon(`${name}_theme_night`, component, '#ABA99F', `manga sheet ${name} night inactive`),
       radixSheetIcon(`${name}_active`, component, '#FFFAF4', `manga sheet ${name} selected`),
     ]),
-  ...[['close', 'Cross2Icon'], ['search', 'MagnifyingGlassIcon']].flatMap(([name, component]) => [
+  ...[['close', 'Cross2Icon']].flatMap(([name, component]) => [
     radixSheetIcon(name, component, '#756F69', `manga sheet ${name}`),
     radixSheetIcon(`${name}_theme_night`, component, '#ABA99F', `manga sheet ${name} night`),
   ]),
@@ -113,7 +113,7 @@ export const svgRadixSheetRecipes = [
   radixSheetIcon('chevron_right_theme_night', 'ChevronRightIcon', '#767D71', 'manga sheet chapter disclosure night'),
   radixSheetIcon('chevron_down', 'ChevronDownIcon', '#756F69', 'manga sheet volume group disclosure'),
   radixSheetIcon('chevron_down_theme_night', 'ChevronDownIcon', '#ABA99F', 'manga sheet volume group disclosure night'),
-  ...[['back', 'ArrowLeftIcon', 'ink'], ['previous', 'ArrowLeftIcon', 'accent'], ['clear', 'Cross2Icon', 'ink'],
+  ...[['back', 'ArrowLeftIcon', 'ink'], ['previous', 'ArrowLeftIcon', 'accent'],
     ['chevron_right_accent', 'ChevronRightIcon', 'accent'], ['chevron_down_accent', 'ChevronDownIcon', 'accent']]
     .flatMap(([slot, component, role]) => ['day', 'night'].map(scheme => ({
       file: `manga_directory_${slot}${scheme === 'night' ? '_theme_night' : ''}`,
@@ -186,9 +186,6 @@ const icons = [
   icon('bookshelf_library_outline', 'Bookshelf', '#756F69', 'bookshelf library inactive navigation'),
   icon('bookshelf_list', 'List', '#756F69', 'bookshelf list mode', { fillNone: true }),
   icon('bookshelf_list_active', 'List', '#2D4A3E', 'bookshelf list mode active', { fillNone: true }),
-  icon('bookshelf_more_download', 'Download', '#1F1B17', 'bookshelf more ordinary download action'),
-  icon('bookshelf_more_update', 'Refresh', '#1F1B17', 'bookshelf more ordinary update action'),
-  icon('bookshelf_multiselect_trash', 'Trash', '#D7473E', 'bookshelf multiselect delete'),
   ...['day', 'night'].map(scheme => icon(
     `reader_danger_trash${scheme === 'night' ? '_theme_night' : ''}`, 'Trash',
     '#' + downloadVisualColor('danger', scheme).slice(3),
@@ -230,7 +227,6 @@ const icons = [
   icon('reader_auto_full_clock', 'Clock', '#1F1B17', 'full auto page interval'),
   icon('reader_auto_full_play', 'Play', '#FFFAF4', 'full auto page play'),
   icon('reader_auto_full_stop', 'Stop', '#2F6373', 'full auto page stop'),
-  icon('reader_auto_stop', 'Stop', '#8C3D36', 'quick auto page stop'),
   icon('reader_appearance_nav_active', 'ReaderModuleAppearance', '#FFFAF4',
     'reader appearance module active outline', { fillNone: true }),
   icon('reader_chevron_down', 'Chevron', '#41484C', 'select chevron down', { rotation: 90 }),
@@ -307,7 +303,6 @@ const icons = [
   icon('settings_row_about', 'Info', '#2D4A3E', 'settings about'),
   icon('settings_row_download', 'Download', '#2D4A3E', 'settings download navigation'),
   icon('settings_row_general', 'Settings', '#2D4A3E', 'settings general'),
-  icon('settings_row_shelf_search', 'Search', '#2D4A3E', 'settings bookshelf and search'),
   icon('settings_row_source', 'Source', '#2D4A3E', 'settings source'),
   icon('settings_row_sync', 'Sync', '#2D4A3E', 'settings sync'),
   icon('settings_select_check', 'Check', '#2D4A3E', 'settings select check'),
@@ -494,6 +489,20 @@ export const svgTtsSelectedCRecipes = [
 export const svgSourceOnlyRecipes = [
   exact('bookshelf_more_batch', '4575:5', 'bookshelf more batch action'),
 ];
+// These source assets are selected by registered dynamic icon owners whose
+// production resource name is assembled at runtime. Keep this exact list
+// narrow so an unregistered orphan still fails the catalogue gate.
+export const svgSourceOnlyProductionBases = Object.freeze([
+  'bookshelf_settings', 'discover_filter_chevron', 'rc_sun',
+  'reader_directory_list_active', 'reader_replace_close', 'reader_replace_manage',
+  'reader_replace_preview', 'reader_tts_next', 'reader_tts_previous',
+  'reader_tts_speed_thumb', 'reader_tts_stop', 'settings_gen_animation',
+  'settings_gen_battery', 'settings_gen_cache', 'settings_gen_crash',
+  'settings_gen_file', 'settings_gen_language', 'settings_gen_navigation',
+  'settings_gen_notification', 'settings_gen_startup', 'settings_gen_tap_top',
+  'settings_gen_theme', 'settings_reset_defaults', 'source_group_chevron',
+  'sync_account', 'sync_backup_password', 'sync_password', 'sync_server',
+]);
 export const svgActionForegroundRecipes = [
   ['check', 'bookshelf_more_batch'], ['info', 'settings_row_about'],
   ['folder', 'source_group_folder'], ['trash', 'download_visual_trash'],

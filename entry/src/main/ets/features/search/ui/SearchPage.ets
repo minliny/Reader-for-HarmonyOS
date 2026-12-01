@@ -1787,7 +1787,7 @@ export struct SearchPage {
         this.suggestion('尝试更短的关键词或作者名');
         this.suggestion('前往书源管理添加或启用更多书源');
       }
-      .width(this.expandedLayout ? 300 : 190)
+      .width('100%').constraintSize({ maxWidth: 320 })
       .padding({ left: 18.5, right: 18.5, top: 14.5, bottom: 14.5 })
       .margin({ top: 10 })
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
@@ -1873,7 +1873,7 @@ export struct SearchPage {
         .fontSize(TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_SEARCH_SUGGESTION_BODY.lineHeightFp, TYPE_SEARCH_SUGGESTION_BODY.fontSizeFp))
         .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(1)
+        .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width('100%')

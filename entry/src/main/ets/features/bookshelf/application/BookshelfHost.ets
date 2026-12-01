@@ -152,6 +152,9 @@ export class BookshelfHost {
   assignBookGroup(book: ShelfBook, group: string, identity: string): Promise<BookshelfManagementSnapshot | undefined> {
     return this.getManagementOrchestrator()?.assignBookGroup(book, group, identity) ?? Promise.resolve(undefined);
   }
+  assignBooksGroup(books: ShelfBook[], group: string, identity: string): Promise<BookshelfManagementSnapshot | undefined> {
+    return this.getManagementOrchestrator()?.assignBooksGroup(books, group, identity) ?? Promise.resolve(undefined);
+  }
 
 
   loadShelfBook(sourceId: string, bookId: string): Promise<ShelfBook | undefined> {

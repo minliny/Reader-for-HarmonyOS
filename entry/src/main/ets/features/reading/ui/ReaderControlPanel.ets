@@ -5,7 +5,11 @@ import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutIn
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { type ReaderControlMeasuredProfile, type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile } from './ReaderControlMinimumMeasurement';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import { readerFloatingHudShadow, readerFrostedPanelMaterial, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
+import { readerFloatingHudShadow, readerFrostedPanelMaterial, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
@@ -35,9 +39,9 @@ import {
 } from './ReaderControlHeaderChrome';
 import type { ReaderControlHeaderPaintProfile } from './ReaderControlHeaderGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { ReaderControlTopBar, ReaderControlMoreSurface, ReaderControlShortWindowActions, ReaderControlTopBarPaint, ReaderControlTopBarOwner,
+import { ReaderControlTopBar, ReaderControlShortWindowActions, ReaderControlTopBarPaint, ReaderControlTopBarOwner,
   ReaderControlTopBarBack, ReaderControlTopBarActions,
-  type ReaderControlTopBarOrigin, type ReaderControlTopBarView } from './ReaderControlTopBar';
+  type ReaderControlTopBarView } from './ReaderControlTopBar';
 import {
   ReaderControlQuickHomeActions, ReaderControlBrightnessRail, ReaderControlAccessibleBrightnessActions,
   ReaderControlQuickHomeOwner, ReaderControlQuickHomePaint,
@@ -223,7 +227,6 @@ export struct ReaderControlPanel {
 
   @State private topBarPaint: ReaderControlTopBarPaint = new ReaderControlTopBarPaint();
   @State private quickHomePaint: ReaderControlQuickHomePaint = new ReaderControlQuickHomePaint();
-  private readonly topBarOrigin: ReaderControlTopBarOrigin = { x: 0, y: 0 };
 
   private readonly topBarView: ReaderControlTopBarView = {
     paint: (): ReaderControlTopBarPaint => this.topBarPaint,
@@ -234,10 +237,7 @@ export struct ReaderControlPanel {
     runtimeMounted: (): boolean => this.motion.mounted(), scheme: (): string => this.appScheme,
     buildLeading: (): void => { this.controlTopBarLeading(); },
     buildTrailing: (): void => { this.controlTopBarTrailing(); },
-    buildMoreMenu: (generation: number): void => { ReaderControlMoreSurface({ owner: this.topBarOwner, generation }); },
     uiContext: (): UIContext => this.getUIContext(),
-    origin: (): ReaderControlTopBarOrigin => this.topBarOrigin,
-    editingMetricsRevision: (): number => this.editingMetricsRevision,
     popupMaterial: (): ReaderSurfaceMaterialDecision => this.surfaceMaterial('popoverMenu'),
     directSheetVisible: (): boolean => this.motion.directSheetVisible(),
     shortHomeContentInput: (): boolean => !this.motion.directSheetVisible() && this.motion.baseContentLocation().level === 'home' && this.motion.contentInputEnabled(),
@@ -330,6 +330,44 @@ export struct ReaderControlPanel {
 
   @Builder
   private controlTopBarTrailing() { ReaderControlTopBarActions({ owner: this.topBarOwner }); }
+
+  @Builder
+  private controlMoreMenu(presentationId: string) {
+    ReaderBoundedSurface({
+      specId: 'bookshelf-book-action',
+      scheme: this.topBarOwner.effectiveScheme(),
+      header: (): void => { this.controlMoreSheetHeader(); },
+      actions: (): void => { this.controlMoreSheetActions(presentationId); },
+    });
+  }
+
+  @Builder
+  private controlMoreSheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      title: '更多',
+      scheme: this.topBarOwner.effectiveScheme(),
+      showCloseButton: true,
+      onClose: (): void => { this.topBarOwner.requestCloseMoreSheet(this.topBarPaint.presentationId); },
+    });
+  }
+
+  @Builder
+  private controlMoreSheetActions(presentationId: string) {
+    Column() {
+      ReaderActionMenuSurface({
+        variant: 'grouped',
+        actions: this.topBarOwner.readerMoreActions(),
+        scheme: this.topBarOwner.effectiveScheme(),
+        actionIdPrefix: 'reader-control-more-menu-item-',
+        reduceMotion: this.currentFacts().geometry.reduceMotion,
+        onAction: (id: string): void => { this.topBarOwner.performMoreAction(id, presentationId); },
+      });
+    }.width('100%').padding({
+      left: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+      right: resolveSheetSpec('bookshelf-book-action').horizontalInset,
+    });
+  }
 
   @Builder
   private controlBrightnessAccessibility() { ReaderControlAccessibleBrightnessActions({ quick: this.quickHome }); }
@@ -717,6 +755,22 @@ export struct ReaderControlPanel {
         .hitTestBehavior(this.currentFacts().geometry.inputEnabled && !this.motionPaint.directSheetClosing && this.motionPaint.visualVisibilityProgress > 0 ?
           HitTestMode.Default : HitTestMode.None);
       }
+      }
+      if (this.topBarPaint.presentationId.length > 0) {
+        ForEach([this.topBarPaint.presentationId], (id: string): void => {
+          ReaderBottomSheet({
+            visible: this.topBarPaint.visible,
+            specId: 'bookshelf-book-action',
+            surfaceWidth: resolveSheetSpec('bookshelf-book-action').maxWidth,
+            scheme: this.appScheme === 'night' ? 'night' : 'day',
+            reduceMotion: this.currentFacts().geometry.reduceMotion,
+            nativeId: 'reader-control-more-menu',
+            drainPendingClose: true,
+            content: (): void => { this.controlMoreMenu(id); },
+            onRequestClose: (): void => { this.topBarOwner.requestCloseMoreSheet(id); },
+            onClosed: (): void => { this.topBarOwner.finishMoreSheet(id); },
+          });
+        }, (id: string): string => id);
       }
     }
     .visibility(this.currentFacts().geometry.obscured ? Visibility.Hidden : Visibility.Visible)

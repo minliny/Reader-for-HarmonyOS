@@ -36,6 +36,7 @@ export struct ReaderDirectoryChapterRow {
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
   @Prop rowHeight: number = 44;
   @Prop compactSheet: boolean = false;
+  @Prop expandedLayout: boolean = false;
   @Prop currentChapterIndex: number = -1;
   @Prop variant: 'control' | 'standalone' | 'detail-preview' = 'control';
   @Prop previewNested: boolean = false;
@@ -107,7 +108,8 @@ export struct ReaderDirectoryChapterRow {
       .fontFamily((this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontFamily)
       .fontWeight(this.entry.index === this.currentChapterIndex ? FontWeight.Bold :
         (this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontWeight)
-      .fontSize((this.variant === 'standalone' ? TYPE_READER_DIRECTORY_TITLE_INTER : TYPE_READER_DIRECTORY_TITLE).fontSizeFp)
+      .fontSize(this.variant === 'standalone' ? 14 : TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+      .lineHeight(this.variant === 'standalone' ? '20fp' : undefined)
       .fontColor(readerAppColor(this.entry.index === this.currentChapterIndex ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
         this.appThemeScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
   }
@@ -174,7 +176,9 @@ export struct ReaderDirectoryChapterRow {
         .backgroundColor(readerPressSurface(Color.Transparent, this.appThemeScheme, this.pressedKey === 'row', this.reduceMotion))
         .scale(readerPressScale(this.pressedKey === 'row', this.reduceMotion))
         .opacity(readerPressOpacity(this.pressedKey === 'row', this.reduceMotion));
-      }.layoutWeight(1).constraintSize({ minHeight: this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight) }).height(this.rowHeight)
+      }.layoutWeight(1).constraintSize({
+        minHeight: this.compactSheet ? this.rowHeight : this.variant === 'standalone' ? Math.max(48, this.rowHeight) : Math.max(44, this.rowHeight),
+      }).height(this.rowHeight)
         .accessibilityText(readerDirectoryAccessibilityText(this.entry))
         .id(this.selectionFocusId)
         .enabled(this.entry.navigable !== false)
@@ -220,12 +224,15 @@ export struct ReaderDirectoryChapterRow {
           })
           .onClick((): void => this.marker());
       }
-    }.width('100%').height(this.rowHeight).borderRadius(this.compactSheet ? 7 : 6)
-      .border(this.compactSheet && this.entry.index !== this.currentChapterIndex ?
-        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } : { width: 0 })
+    }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 6)
+      .border(this.entry.index !== this.currentChapterIndex && (this.compactSheet || (this.variant === 'standalone' && !this.expandedLayout)) ?
+        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } :
+        this.expandedLayout && this.entry.index === this.currentChapterIndex ?
+          { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) } : { width: 0 })
       .backgroundColor(this.entry.index === this.currentChapterIndex ?
         (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
-          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent);
+          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) :
+        this.expandedLayout ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent);
     }
   }
 }

@@ -344,6 +344,8 @@ struct ReaderDirectoryTreeTitle {
   @Prop label: string = '';
   @Prop focusId: string = '';
   @Prop rowHeight: number = 44;
+  @Prop compactSheet: boolean = false;
+  @Prop expandedLayout: boolean = false;
   @Prop leftPadding: number = 9;
   @Prop titleMaxLines: number = 1;
   @Prop scheme: string = 'day';
@@ -367,7 +369,8 @@ struct ReaderDirectoryTreeTitle {
     Text(this.title).id(this.focusId).height(this.rowHeight).layoutWeight(1)
       .padding({ left: this.leftPadding, right: 9 })
       .fontFamily(this.active ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_TITLE.fontFamily)
-      .fontSize(TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+      .fontSize(this.expandedLayout || !this.compactSheet ? 14 : TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+      .lineHeight(this.expandedLayout || !this.compactSheet ? '20fp' : undefined)
       .fontWeight(this.active ? FontWeight.Bold : TYPE_READER_DIRECTORY_TITLE.fontWeight)
       .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
       .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -401,6 +404,7 @@ export struct ReaderDirectoryNavigationList {
   @Prop sourceId: string = 'local';
   @Prop @Watch('onControlRowHeightChanged') rowHeight: number = 44;
   @Prop compactSheet: boolean = false;
+  @Prop expandedLayout: boolean = false;
   @Prop titleMaxLines: number = 1;
   @Prop mangaDisplay: boolean = false;
   @Prop @Watch('onMangaQuickChanged') mangaQuickDisplay: boolean = false;
@@ -1770,6 +1774,7 @@ export struct ReaderDirectoryNavigationList {
       ReaderDirectoryTreeTitle({
         title: node.title, label: this.textRowAccessibility(node),
         focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
+        compactSheet: this.compactSheet, expandedLayout: this.expandedLayout,
         leftPadding: 9 + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
         scheme: this.appThemeScheme, active: active,
         inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
@@ -1806,13 +1811,15 @@ export struct ReaderDirectoryNavigationList {
       if (node.kind === 'target' && node.chapterIndex !== undefined) {
         this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
       }
-    }.width('100%').height(this.rowHeight).borderRadius(this.compactSheet ? 7 : 6)
+    }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 6)
       .alignItems(VerticalAlign.Center)
-      .border(this.compactSheet && !active ?
-        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } : { width: 0 })
+      .border(!active && (this.compactSheet || (!this.mangaDisplay && !this.expandedLayout)) ?
+        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } :
+        this.expandedLayout && active ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) } : { width: 0 })
       .backgroundColor(active ?
         (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
-          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) : Color.Transparent);
+          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) :
+        this.expandedLayout ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent);
   }
 
   private downloadLabel(entry: LocalReadingTocEntry): string {
@@ -1942,6 +1949,7 @@ export struct ReaderDirectoryNavigationList {
       }
     }
     .width('100%').height('100%')
+    .lanes(this.expandedLayout ? 2 : 1, this.expandedLayout ? 8 : 0)
     .padding({ left: this.listPaddingX, right: this.listPaddingRight >= 0 ? this.listPaddingRight : this.listPaddingX,
       top: this.mangaDisplay ? 0 : this.listPaddingTop >= 0 ? this.listPaddingTop : this.listPaddingY,
       bottom: this.mangaDisplay ? 0 : this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY })

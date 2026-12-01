@@ -57,6 +57,7 @@ export struct ReaderBoundedSurfaceHeader {
   @Prop naturalHeaderHeightVp: number = 0;
   @Prop surfaceWidth: number = 300;
   @Prop actionEnabled: boolean = true;
+  @Prop showCloseButton: boolean = false;
   @Prop closeFocusId: string = '';
   @Prop placement: 'bottom' | 'side' = 'bottom';
   @Prop scheme: 'auto' | 'day' | 'night' = 'auto';
@@ -178,15 +179,17 @@ export struct ReaderBoundedSurfaceHeader {
           .borderRadius(Math.min(this.sheetSpec().handleWidth, this.sheetSpec().handleHeight) / 2);
       }.width('100%').justifyContent(FlexAlign.Center)
         .margin({ top: this.sheetSpec().handleTop, bottom: this.sheetSpec().handleBottom });
-      Row({ space: this.sheetSpec().compactHeader ? this.sheetSpec().titleGap : 0 }) {
+      Row({ space: this.sheetSpec().compactHeader || this.showCloseButton ? this.sheetSpec().titleGap : 0 }) {
         Text(this.title).fontFamily(this.sheetSpec().titleFontFamily).fontWeight(this.sheetSpec().titleFontWeight)
           .fontSize(this.sheetSpec().titleFontSize).lineHeight(`${this.sheetSpec().titleLineHeight}fp`).halfLeading(true)
           .fontColor(readerAppColor(this.sheetSpec().titleRole, this.drawerScheme())).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width(this.sheetSpec().compactHeader ? undefined : '100%')
-          .layoutWeight(this.sheetSpec().compactHeader ? 1 : 0);
+          .width(this.sheetSpec().compactHeader || this.showCloseButton ? undefined : '100%')
+          .layoutWeight(this.sheetSpec().compactHeader || this.showCloseButton ? 1 : 0);
         if (this.sheetSpec().compactHeader) {
           this.accessory();
+          this.sheetClose();
+        } else if (this.showCloseButton) {
           this.sheetClose();
         }
       }.width('100%').constraintSize({ minHeight: this.sheetSpec().titleHeight })

@@ -269,7 +269,7 @@ test('control delivery emits progress watch when chapterSelectionPending transit
   ]);
 });
 
-test('ReaderControlTopBar owns the More popup surface through the panel seam', () => {
+test('ReaderControlPanel owns the More bottom sheet through the bounded-surface seam', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
     resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets'),
@@ -281,16 +281,16 @@ test('ReaderControlTopBar owns the More popup surface through the panel seam', (
   );
 
   assert.doesNotMatch(topBarSource, /ReaderBoundedSurface\(/);
-  assert.doesNotMatch(topBarSource, /\bReaderControlMoreMenu\b/);
-  assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetHeader\b/);
-  assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetActions\b/);
-
-  assert.match(topBarSource, /export function ReaderControlMoreSurface\s*\(/);
-  assert.match(topBarSource, /builder:\s*\(\):\s*void\s*=>\s*\{\s*this\.view\.buildMoreMenu\(generation\);\s*\}/);
-  assert.match(panelSource, /buildMoreMenu:\s*\(generation:\s*number\):\s*void\s*=>\s*\{\s*ReaderControlMoreSurface\(\{\s*owner:\s*this\.topBarOwner,\s*generation\s*\}\);\s*\}/);
-  assert.doesNotMatch(panelSource, /private\s+controlMoreMenu\s*\(/);
-  assert.doesNotMatch(panelSource, /private\s+controlMoreSheetHeader\s*\(/);
-  assert.doesNotMatch(panelSource, /private\s+controlMoreSheetActions\s*\(/);
+  assert.doesNotMatch(topBarSource, /\bReaderControlMoreSurface\b/);
+  assert.doesNotMatch(topBarSource, /\.bindPopup\(/);
+  assert.match(panelSource, /private\s+controlMoreMenu\(presentationId:\s*string\)/);
+  assert.match(panelSource, /private\s+controlMoreSheetHeader\(/);
+  assert.match(panelSource, /private\s+controlMoreSheetActions\(/);
+  assert.match(panelSource, /ReaderBottomSheet\(\{[\s\S]*nativeId:\s*'reader-control-more-menu'/);
+  assert.match(panelSource, /ReaderBoundedSurfaceHeader\(\{[\s\S]*title:\s*'更多'/);
+  assert.match(panelSource, /ReaderActionMenuSurface\(\{[\s\S]*variant:\s*'grouped'/);
+  assert.doesNotMatch(panelSource, /ReaderControlMoreSurface/);
+  assert.doesNotMatch(panelSource, /buildMoreMenu:/);
 });
 
 test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
@@ -389,4 +389,16 @@ test('control delivery emits progress watch when chapterSelectionPending transit
     ['progress', true, 0],
     ['progress', false, 42],
   ]);
+});
+
+test('automatic page timer controls share the stopped-state edit gate', () => {
+  const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),
+    '../../entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets'), 'utf8');
+  assert.match(source, /private timerEditable\(\): boolean\s*\{[\s\S]*?this\.currentInputEnabled\(\) && this\.status === 'stopped'/);
+  const timerStart = source.indexOf("Text('定时停止')");
+  const timerEnd = source.indexOf("Text('当前翻页方式')", timerStart);
+  const timerRegion = timerStart >= 0 && timerEnd > timerStart ? source.slice(timerStart, timerEnd) : '';
+  assert.match(timerRegion, /停止后可调整/);
+  assert.match(timerRegion, /enabled\(this\.status === 'stopped'\)/);
+  assert.match(timerRegion, /enabledInput: this\.timerEditable\(\)/);
 });

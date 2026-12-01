@@ -2565,6 +2565,17 @@
       "effectiveHost": "当前前景书源登录重新打开后的独立 ArkWeb 会话。由 ReaderRuntimeOwner 提供已确认的 Cookie 和报告各自的结果。",
       "retireRule": "每个浏览器面只消费一次结果。视图替换、退场、后台或当前会话失效后拒绝呈现，原清理与重试仍由各自 owner 持有。",
       "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showBookshelfFeedback::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
+      "owner": "AppRouteJourneyBindings",
+      "member": "showBookshelfFeedback",
+      "family": "shared.transient",
+      "category": "书架批量分组确认、失败或读回待核对的短反馈",
+      "effectiveHost": "当前书架多选或书架路由的 ReaderTransientFeedback 宿主，绑定原 runtime、route、selection 和 operation 准入。",
+      "retireRule": "多选页或书架路由退场、runtime 变化或原分组 operation 代次变化时拒绝旧消息，Core 写入和回执继续由 BookshelfGroupPresentation 与 BookshelfManagementOrchestrator 持有。",
+      "status": "registered-source-entry"
     }
   ],
   "dedicatedExceptions": [

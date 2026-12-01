@@ -6,6 +6,7 @@ import type { DiscoverBook } from '../application/DiscoverGateway';
 export struct DiscoverSurface {
   @ObjectLink presentation: DiscoverScenePresentation;
   @Prop expandedLayout: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onRss: () => void = (): void => {};
@@ -14,6 +15,7 @@ export struct DiscoverSurface {
 
   build() {
     DiscoverPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       presentation: this.presentation.snapshot,
       expandedLayout: this.expandedLayout,
       onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },

@@ -6,14 +6,17 @@ import { ReaderSheetActionList } from './ReaderSheetActionList';
 @Component
 export struct BookshelfBookActionSheet {
   @Prop presentationId: string = '';
+  @Prop bookTitle: string = '';
   isCurrent: (presentationId: string) => boolean = (_id: string): boolean => false;
+  onClose: () => void = (): void => {};
   onMultiSelect: () => void = (): void => {};
   onEditGroup: () => void = (): void => {};
   onBookInfo: () => void = (): void => {};
   onRemoveFromBookshelf: () => void = (): void => {};
 
   @Builder private sheetHeader() {
-    ReaderBoundedSurfaceHeader({ specId: 'bookshelf-book-action', title: '书籍操作' });
+    ReaderBoundedSurfaceHeader({ specId: 'bookshelf-book-action',
+      title: this.bookTitle.trim().length > 0 ? this.bookTitle : '书籍操作', showCloseButton: true, onClose: this.onClose });
   }
   @Builder private sheetActions() {
     ReaderSheetActionList({ presentationId: this.presentationId, isCurrent: (id: string): boolean => this.isCurrent(id),

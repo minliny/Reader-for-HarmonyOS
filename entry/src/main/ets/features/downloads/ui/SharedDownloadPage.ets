@@ -207,6 +207,8 @@ export struct SharedDownloadPage {
     onRefresh: (): void => this.onRefresh(),
     onRefreshStorage: (): void => this.onRefreshStorage(),
     onIntent: (intent: SharedDownloadUiIntent): void => this.onIntent(intent),
+    onReadTarget: (target: DownloadReadingTarget, current: () => boolean, control: SharedDownloadReadingControl): void =>
+      this.onReadTarget(target, current, control),
   };
 
   private readonly chapterListView: SharedDownloadChapterListView = {

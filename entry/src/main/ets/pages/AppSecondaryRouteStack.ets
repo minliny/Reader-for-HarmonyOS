@@ -28,6 +28,7 @@ import type { SourceJourneyPresentation } from '../features/source/presentation/
 import type { DownloadReadingEntry, SharedDownloadPresentation } from '../features/downloads/presentation/SharedDownloadPresentation';
 import type { BookshelfManagementPresentation } from '../features/bookshelf/presentation/BookshelfManagementPresentation';
 import type { BookshelfMutationPresentation } from '../features/bookshelf/presentation/BookshelfMutationPresentation';
+import type { BookshelfGroupPresentation } from '../features/bookshelf/presentation/BookshelfGroupPresentation';
 import type { JsonImportPresentation } from '../app/composition/JsonImportPresentation';
 
 export interface AppSecondaryScope {
@@ -57,6 +58,7 @@ export interface AppSecondaryScope {
 
 export interface AppSecondaryPresentations {
   readonly selection: BookshelfMutationPresentation;
+  readonly groups: BookshelfGroupPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
   readonly rss: RssJourneyPresentation;
   readonly discover: DiscoverScenePresentation;
@@ -92,11 +94,13 @@ export interface AppSecondaryActions {
     blocksSettingsSwitch?: () => boolean) => void;
   readonly readDownload: (entry: DownloadReadingEntry) => void;
   readonly downloadFeedback: (message: string) => void;
+  readonly bookshelfFeedback: (message: string, current: () => boolean) => void;
 }
 
 export interface AppSecondaryRouteInput {
   readonly paint: ReaderRoute;
   readonly embeddedWide: boolean;
+  readonly headerTopSafeInset: number;
   readonly paneSection?: 'general' | 'backup' | 'about';
   readonly scope: AppSecondaryScope;
   readonly presentations: AppSecondaryPresentations;
@@ -164,6 +168,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         ready: $$.presentations.selection.selection.ready,
         initialSelectedKey: $$.presentations.selection.selection.initialKey,
         busy: $$.presentations.selection.snapshot.batchRemovalBusy || $$.presentations.selection.selectionVerifying,
+        headerTopSafeInset: $$.headerTopSafeInset,
         isInputAllowed: (): boolean => {
           const current = $$.actions.current();
           return current.foreground && !current.covered && current.route === 'bookshelfMultiSelect' &&
@@ -173,10 +178,29 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
           if (identity === $$.presentations.selection.selection.identity) $$.actions.showBookshelf();
         },
         onRemoveSelected: (keys: string[]): void => $$.presentations.selection.requestSelectionRemoval(identity, keys),
+        onGroupSelected: (keys: string[]): void => {
+          const scope = $$.actions.current();
+          const owner = scope.owner;
+          if (owner === undefined) return;
+          const selected = $$.presentations.selection.selection.books.filter((book): boolean =>
+            keys.includes(`${book.sourceId}\u0000${book.bookId}`));
+          const routeIdentity = `bookshelf-multi-select:${identity}`;
+          const current = (): boolean => {
+            const active = $$.actions.current();
+            return active.route === 'bookshelfMultiSelect' && active.foreground && !active.covered &&
+              active.owner === owner && active.instance === scope.instance &&
+              $$.presentations.selection.selection.identity === identity;
+          };
+          $$.presentations.groups.openMany(owner, selected, routeIdentity, current, (): void => {
+            $$.actions.showBookshelf();
+          }, (message: string, admitted: () => boolean): void => {
+            if (admitted()) $$.actions.bookshelfFeedback(message, admitted);
+          }, 'reader-bookshelf-multiselect-group', (): boolean => current());
+        },
       });
     }, (identity: number): string => identity.toString());
   } else if ($$.paint === 'bookshelfManagement') {
-    BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, onBack: $$.actions.showBookshelf });
+    BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf });
   } else if (isReaderProductSurfaceEnabled('rss') && ($$.paint === 'rss' || $$.paint === 'rssSubscriptionManagement' ||
     $$.paint === 'rssSubscriptionEditor' || $$.paint === 'rssSourceFeed' || $$.paint === 'rssEntryDetail')) {
     RssJourneySurface({ presentation: $$.presentations.rss, route: $$.paint as RssRoute,
@@ -184,7 +208,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       mounting: $$.scope.mounting,
       identity: $$.paint === 'rssSubscriptionEditor' ? $$.presentations.rss.rssEditorPresentationIdentity :
         $$.presentations.rss.rssPresentationIdentity,
-      expandedLayout: $$.scope.expandedLayout, onBookshelf: $$.actions.showBookshelf,
+      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset, onBookshelf: $$.actions.showBookshelf,
       onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
       .enabled($$.presentations.json.opening === undefined)
       .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
@@ -192,13 +216,13 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
     DiscoverSurface({
       presentation: $$.presentations.discover,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
-      expandedLayout: $$.scope.expandedLayout, onBack: $$.actions.showBookshelf,
+      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf,
       onRss: (): void => $$.presentations.rss.openRss(), onSettings: $$.actions.showSettings,
       onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),
     });
   } else if ($$.paint === 'downloads') {
     SharedDownloadScene({
-      presentation: $$.presentations.downloads, reduceMotion: $$.scope.reduceMotion,
+      presentation: $$.presentations.downloads, reduceMotion: $$.scope.reduceMotion, headerTopSafeInset: $$.headerTopSafeInset,
       active: $$.scope.route === 'downloads', isPaintCurrent: (): boolean => $$.actions.current().route === 'downloads',
       covered: $$.scope.covered, embeddedWide: $$.embeddedWide,
       onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
@@ -224,6 +248,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
   } else if (isReaderProductSurfaceEnabled('sync') && $$.paint === 'sync') {
     SyncSurface({
       presentation: $$.presentations.sync,
+      headerTopSafeInset: $$.headerTopSafeInset,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.syncOpening, 'sync'),
       expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
       onBack: $$.actions.returnToSettings,
@@ -240,6 +265,7 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
     isPaintCurrent: (): boolean => $$.actions.settingsPaintCurrent($$.paint as SettingsRoute, $$.paneSection),
     expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide, generation: $$.scope.generation,
     sharedBottomNavigationHeight: $$.scope.footerHeight, homeScrollTopRequest: $$.scope.settingsScrollTop,
+    headerTopSafeInset: $$.headerTopSafeInset,
     isInputAllowed: (): boolean => $$.actions.settingsInput($$.paint as SettingsRoute),
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
       blocksSettingsSwitch?: () => boolean): void => {
@@ -261,6 +287,7 @@ function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
     presentation: input.presentations.rules, identity,
     inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
     embeddedWide: input.embeddedWide,
+    headerTopSafeInset: input.headerTopSafeInset,
     onBack: input.actions.returnFromRules,
     onImport: (): void => {
       const scope = input.actions.current();
@@ -278,6 +305,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number,
   SourceJourneySurface({
     presentation: input.presentations.source, identity, showingTools,
     expandedLayout: input.scope.expandedLayout, embeddedWide: input.embeddedWide,
+    headerTopSafeInset: input.headerTopSafeInset,
     reduceMotion: input.scope.reduceMotion,
     inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
     isInputAllowed: (): boolean => {

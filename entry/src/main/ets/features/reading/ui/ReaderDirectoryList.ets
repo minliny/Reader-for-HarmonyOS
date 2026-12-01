@@ -67,6 +67,7 @@ export struct ReaderDirectoryList {
   @Prop @Watch('onRowHeightChanged') rowHeight: number = 44;
   /** Manga titles wrap naturally; text keeps its existing fixed virtual extent. */
   @Prop naturalRowHeight: boolean = false;
+  @Prop expandedLayout: boolean = false;
   /** Short manga viewports need scrollable spacers when native offsets would be reset. */
   @Prop materializedInsets: boolean = false;
   @State private itemSizes: ChildrenMainSize = new ChildrenMainSize(44);
@@ -218,6 +219,7 @@ export struct ReaderDirectoryList {
     }
     .width('100%')
     .height('100%')
+    .lanes(this.expandedLayout ? 2 : 1, this.expandedLayout ? 8 : 0)
     .childrenMainSize(this.naturalRowHeight || this.prefixHeight > 0 || this.tailHeight > 0 ? undefined : this.itemSizes)
     .padding({
       left: this.listPaddingX,

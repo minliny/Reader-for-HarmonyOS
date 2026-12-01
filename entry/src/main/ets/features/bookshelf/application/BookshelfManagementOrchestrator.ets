@@ -3,7 +3,7 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookshelfManagementMutationState } from './BookshelfManagementIntentStore';
-import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
+import { projectOperationFacts, type CommitConfirmationKind, type CommitReadbackPhase, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import {
   BookshelfManagementGateway,
@@ -28,6 +28,21 @@ export interface BookshelfManagementSnapshot {
   readFacts?: OperationFacts<BookshelfManagementData>;
   mutationBlocked?: boolean;
   managementMutation?: BookshelfManagementMutationState;
+  batchGroupResults: BookshelfBatchGroupResult[];
+}
+
+export interface BookshelfBatchGroupResult {
+  sourceId: string;
+  bookId: string;
+  title: string;
+  confirmation: CommitConfirmationKind;
+  readback: CommitReadbackPhase;
+}
+
+interface BookshelfBatchGroupWrite {
+  confirmed: boolean;
+  confirmation: CommitConfirmationKind;
+  readback: CommitReadbackPhase;
 }
 
 const EMPTY_DATA: BookshelfManagementData = {
@@ -37,6 +52,16 @@ const EMPTY_DATA: BookshelfManagementData = {
   totalReadTime: 0,
   latestReadAt: 0,
 };
+
+export function uniqueBooksByIdentity(books: readonly ShelfBook[]): ShelfBook[] {
+  const unique: ShelfBook[] = [];
+  for (const book of books) {
+    if (!unique.some((candidate: ShelfBook): boolean => candidate.sourceId === book.sourceId && candidate.bookId === book.bookId)) {
+      unique.push(book);
+    }
+  }
+  return unique;
+}
 
 export const EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT: BookshelfManagementSnapshot = {
   data: EMPTY_DATA,
@@ -48,6 +73,7 @@ export const EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT: BookshelfManagementSnapshot = 
   assignmentGroupDraft: '',
   busy: false,
   statusMessage: '',
+  batchGroupResults: [],
 };
 
 interface BookshelfManagementPatch {
@@ -64,6 +90,7 @@ interface BookshelfManagementPatch {
   readFacts?: OperationFacts<BookshelfManagementData>;
   mutationBlocked?: boolean;
   managementMutation?: BookshelfManagementMutationState;
+  batchGroupResults?: BookshelfBatchGroupResult[];
 }
 
 /** Serial coordinator; Core remains the sole owner of groups, membership and records. */
@@ -298,6 +325,48 @@ export class BookshelfManagementOrchestrator {
     }).then((): BookshelfManagementSnapshot => this.currentSnapshot());
   }
 
+  assignBooksGroup(books: ShelfBook[], group: string, identity: string): Promise<BookshelfManagementSnapshot> {
+    if (!this.canWrite(identity) || books.length === 0) return Promise.resolve(this.currentSnapshot());
+    const uniqueBooks = uniqueBooksByIdentity(books);
+    if (uniqueBooks.length === 0) return Promise.resolve(this.currentSnapshot());
+    const session = this.session;
+    return this.enqueueWrite(session, async (): Promise<void> => {
+      this.publish({ busy: true, statusMessage: `正在为 ${uniqueBooks.length} 本书设置分组…`, batchGroupResults: [] });
+      const confirmedTitles: string[] = [];
+      const failedTitles: string[] = [];
+      const results: BookshelfBatchGroupResult[] = [];
+      for (const book of uniqueBooks) {
+        const write = await this.performWrite(session, async (): Promise<void> => {
+          await this.gateway.assignGroup(book, group);
+        }, `已更新：${book.title}`);
+        results.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title,
+          confirmation: write.confirmation, readback: write.readback });
+        if (write.confirmed) confirmedTitles.push(book.title);
+        else failedTitles.push(book.title);
+      }
+      if (failedTitles.length > 0) {
+        const mutation = this.gateway.mutationSnapshot();
+        const summary = `批量分组完成 ${confirmedTitles.length}/${uniqueBooks.length} 本；未确认：${failedTitles.join('、')}`;
+        this.publishIfCurrent(session, {
+          batchGroupResults: results,
+          statusMessage: summary,
+          managementMutation: {
+            confirmation: mutation.confirmation,
+            blocked: true,
+            canContinueOriginal: mutation.canContinueOriginal,
+            message: summary,
+            operationId: mutation.operationId,
+            sequence: mutation.sequence,
+            method: mutation.method,
+            sourceId: mutation.sourceId,
+            bookId: mutation.bookId,
+            group: mutation.group,
+          },
+        });
+      } else this.publishIfCurrent(session, { batchGroupResults: results });
+    }).then((): BookshelfManagementSnapshot => this.currentSnapshot());
+  }
+
   private enqueueWrite(session: number, operation: () => Promise<void>, continuation: boolean = false): Promise<void> {
     this.writeReserved = true;
     const accepted = this.operationTail.then(async (): Promise<void> => {
@@ -311,21 +380,27 @@ export class BookshelfManagementOrchestrator {
   }
 
   private async performWrite(session: number, operation: () => Promise<void>, status: string,
-    clearDraft: boolean = false): Promise<void> {
+    clearDraft: boolean = false): Promise<BookshelfBatchGroupWrite> {
     const evidence = new ReaderWriteEvidence();
     this.gateway.observeWrites(evidence, (): boolean => this.isCurrentSession(session));
     try { await operation(); }
     catch (error) {
       const state = this.gateway.mutationSnapshot(); this.publish({ managementMutation: state });
-      this.publishReceipt(session, state.blocked ? state.confirmation : evidence.confirmation(), 'failed', (error as Error).message); return;
+      const confirmation = state.blocked ? state.confirmation : evidence.confirmation();
+      this.publishReceipt(session, confirmation, 'failed', (error as Error).message);
+      return { confirmed: false, confirmation, readback: 'failed' };
     }
     finally { this.gateway.observeWrites(undefined); }
     this.publish({ managementMutation: this.gateway.mutationSnapshot() });
-    this.publishReceipt(session, evidence.confirmation(), this.isCurrentSession(session) ? 'reading' : 'failed');
-    if (!this.isCurrentSession(session)) return;
-    if (await this.reload(session, status) && clearDraft) {
+    const confirmation = evidence.confirmation();
+    this.publishReceipt(session, confirmation, this.isCurrentSession(session) ? 'reading' : 'failed');
+    if (!this.isCurrentSession(session)) return { confirmed: false, confirmation, readback: 'failed' };
+    const reloaded = await this.reload(session, status);
+    if (reloaded && clearDraft) {
       this.publishIfCurrent(session, { selectedGroupId: 0, groupNameDraft: '', groupOrderDraft: '0' });
     }
+    const readback = this.snapshot.receipt?.receipt.readback ?? (reloaded ? 'succeeded' : 'failed');
+    return { confirmed: confirmation === 'confirmed' && reloaded, confirmation, readback };
   }
 
   private async reload(session: number, statusMessage: string): Promise<boolean> {
@@ -403,6 +478,7 @@ export class BookshelfManagementOrchestrator {
       readFacts: patch.readFacts ?? this.snapshot.readFacts,
       mutationBlocked: this.latestReceipt?.receipt.confirmation === 'unknown' || this.gateway.mutationSnapshot().blocked,
       managementMutation: patch.managementMutation ?? this.snapshot.managementMutation,
+      batchGroupResults: patch.batchGroupResults ?? this.snapshot.batchGroupResults,
     };
     if (this.isCurrentSession(this.session)) { try { this.emit(this.copySnapshot(this.snapshot)); } catch (error) {
       try { hilog.error(DOMAIN, 'Reader', 'Bookshelf observer failed: %{private}s', (error as Error).message); } catch (_) {}
@@ -443,6 +519,7 @@ export class BookshelfManagementOrchestrator {
       readFacts: source.readFacts,
       mutationBlocked: source.mutationBlocked,
       managementMutation: source.managementMutation,
+      batchGroupResults: source.batchGroupResults.slice(),
     };
   }
 }

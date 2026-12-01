@@ -50,6 +50,7 @@ export struct ReaderDirectoryNavigationSurface {
   @Prop interacted: boolean = false;
   @Prop rowHeight: number = 44;
   @Prop compactSheet: boolean = false;
+  @Prop expandedLayout: boolean = false;
   @Prop mangaDisplay: boolean = false;
   @Prop mangaFullCatalog: boolean = false;
   @Prop mangaRowMinHeight: number = 58;
@@ -735,7 +736,7 @@ export struct ReaderDirectoryNavigationSurface {
               verificationChapterActions: this.verificationChapterActions,
               navigationPortFactory: this.navigationPortFactory,
               view: this.view, sourceId: this.sourceId, bookId: this.bookId,
-              rowHeight: this.resolvedRowHeight(), compactSheet: this.compactSheet, titleMaxLines: this.titleMaxLines(),
+              rowHeight: this.resolvedRowHeight(), compactSheet: this.compactSheet, expandedLayout: this.expandedLayout, titleMaxLines: this.titleMaxLines(),
               mangaDisplay: this.mangaDisplay, mangaRowMinHeight: this.mangaRowMinHeight, mangaScheme: this.mangaScheme,
               mangaCatalogDisplay: this.mangaCatalogDisplay, mangaCatalogNarrow: this.mangaCatalogNarrow,
               mangaInitialViewportWidth: this.mangaInitialViewportWidth,

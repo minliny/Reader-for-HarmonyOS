@@ -4,6 +4,7 @@ import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteracti
 import { MESSAGE_ACTION, MESSAGE_BODY, MESSAGE_TITLE } from '../foundation/ReaderMessageStyle';
 import { readerLineHeightFp, type ReaderTextStyle } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { READER_REDUCED_FADE_MS } from '../foundation/ProductMotionTiming';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam, readerReduceMotionFromStorage }
   from '../foundation/ReaderMotionPolicy';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
@@ -151,8 +152,8 @@ export struct ReaderTransientToast {
     .hitTestBehavior(HitTestMode.None);
   }
 
-  private toastBackgroundRole(): 'TOK_MESSAGE_DANGER' | 'TOK_MESSAGE_FEEDBACK' {
-    return this.toast.tone === 'error' ? 'TOK_MESSAGE_DANGER' : 'TOK_MESSAGE_FEEDBACK';
+  private toastBackgroundRole(): 'TOK_DANGER' | 'TOK_MESSAGE_FEEDBACK' {
+    return this.toast.tone === 'error' ? 'TOK_DANGER' : 'TOK_MESSAGE_FEEDBACK';
   }
 
   private toastInkRole(): 'TOK_ON_PRIMARY' | 'TOK_MESSAGE_FEEDBACK_INK' {
@@ -163,8 +164,8 @@ export struct ReaderTransientToast {
     return this.toast.tone === 'error' ? 'TOK_ON_PRIMARY' : 'TOK_MESSAGE_FEEDBACK_MARK';
   }
 
-  private markInkRole(): 'TOK_MESSAGE_DANGER' | 'TOK_MESSAGE_FEEDBACK_MARK_INK' {
-    return this.toast.tone === 'error' ? 'TOK_MESSAGE_DANGER' : 'TOK_MESSAGE_FEEDBACK_MARK_INK';
+  private markInkRole(): 'TOK_DANGER' | 'TOK_MESSAGE_FEEDBACK_MARK_INK' {
+    return this.toast.tone === 'error' ? 'TOK_DANGER' : 'TOK_MESSAGE_FEEDBACK_MARK_INK';
   }
 
   private toastMessageStyle(): ReaderTextStyle {
@@ -261,7 +262,7 @@ export struct ReaderTransientToast {
     const reduceMotion = readerReduceMotionFromStorage();
     try {
       this.getUIContext().animateTo({
-        duration: reduceMotion ? 80 : 140,
+        duration: reduceMotion ? READER_REDUCED_FADE_MS : 140,
         curve: Curve.EaseOut,
         onFinish: (): void => {
           if (this.handledGeneration === generation) this.displayed = false;

@@ -605,7 +605,7 @@ struct Index {
         groups: this.shelfGroupPresentation, imports: this.shelfMutations, json: this.jsonImportPresentation,
         expandedLayout: this.expandedLayout(),
         groupInput: (): boolean => this.searchAppForeground && !this.arkWebCapturesInput &&
-          (this.route === 'bookshelf' || this.route === 'detail' || this.route === 'reading'),
+          (this.route === 'bookshelf' || this.route === 'bookshelfMultiSelect' || this.route === 'detail' || this.route === 'reading'),
         canRestoreImportFocus: (): boolean => this.journeys.isInteractiveBookshelfPresentation(
           this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount) &&
           !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
@@ -677,9 +677,10 @@ struct Index {
   @Builder
   private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about') {
     AppSecondaryRouteStack({
-      paint: route, embeddedWide, paneSection, scope: this.secondaryScope(), coordinator: this.routeCoordinator,
+      paint: route, embeddedWide, paneSection, headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {
-        selection: this.shelfMutations, shelfManagement: this.shelfManagement, rss: this.rssJourney, discover: this.discoverPresentation,
+        selection: this.shelfMutations, groups: this.shelfGroupPresentation, shelfManagement: this.shelfManagement, rss: this.rssJourney, discover: this.discoverPresentation,
         settings: this.settingsPresentation, downloads: this.downloadPresentation, rules: this.rulesPresentation,
         source: this.journeys.sourceJourney, sync: this.syncPresentation, json: this.jsonImportPresentation,
       },
@@ -719,6 +720,7 @@ struct Index {
           this.journeys.registerTemporaryBackBridge(scope, generation, owner, handler, identity, blocksSettingsSwitch),
         readDownload: (entry: DownloadReadingEntry): void => this.journeys.downloadNavigation.openChapter(entry),
         downloadFeedback: (message: string): void => this.journeys.showOfflineDownloadFeedback(message),
+        bookshelfFeedback: (message: string, current: () => boolean): void => this.journeys.showBookshelfFeedback(message, current),
       },
     });
   }

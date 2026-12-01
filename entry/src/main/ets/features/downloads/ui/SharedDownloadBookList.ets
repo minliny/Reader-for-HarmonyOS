@@ -22,13 +22,13 @@ import { TYPE_DOWNLOAD_BODY, TYPE_SELECT_DEFAULT_VALUE,
 import { SharedDownloadBookCover } from './SharedDownloadBookCover';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_STORAGE_META, TYPE_DOWNLOAD_LIST_TOOLS, TYPE_DOWNLOAD_SOURCE } from './DownloadTypography';
 import { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
-import type { DownloadBookView, DownloadChapterView, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
-import { currentDownloadReadingChapterIndex, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
+import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
+import { currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { readerSurfaceElevation, readerFrostedBarMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
+import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 
 export interface DownloadChoice { id: string; label: string; }
@@ -170,6 +170,7 @@ export interface SharedDownloadBookListView {
   readonly onRefresh: () => void;
   readonly onRefreshStorage: () => void;
   readonly onIntent: (intent: SharedDownloadUiIntent) => void;
+  readonly onReadTarget: (target: DownloadReadingTarget, current: () => boolean, control: SharedDownloadReadingControl) => void;
 }
 
 export function sharedDownloadSelectWidth(frame: SharedDownloadFrameView, value: string, maximum: number, rowLabel: string,
@@ -407,6 +408,17 @@ export class SharedDownloadBookListOwner {
 
   eventBook(book: () => DownloadBookView, generation: number = this.view.frame.mount.presentationGeneration()): DownloadBookView | undefined {
     return this.view.frame.uiInputIsCurrent(generation) && !this.view.actions.modalBlocking() ? this.findCurrentBook(book()) : undefined;
+  }
+
+  readCompletedBook(snapshot: DownloadBookView, generation: number = this.view.frame.mount.presentationGeneration()): void {
+    const book = this.eventBook(this.bookGetter(snapshot), generation);
+    if (book === undefined || book.statusAction !== 'completed' || this.view.frame.mount.managing()) return;
+    const target = describeDownloadReadingTarget(book);
+    this.view.onReadTarget(target, (): boolean => {
+      const current = this.findCurrentBook(book);
+      return this.view.frame.presentationIsCurrent(generation) && current !== undefined &&
+        current.statusAction === 'completed' && !this.view.frame.mount.managing() && !this.view.actions.modalBlocking();
+    }, 'action');
   }
 
   clearFilters(ownerGeneration: number = this.view.frame.mount.presentationGeneration()): void {
@@ -1109,20 +1121,34 @@ interface DownloadStatusButtonInput {
 
 @Builder
 function DownloadStatusButton(owner: SharedDownloadBookListOwner, input: DownloadStatusButtonInput) {
-  if (input.book().statusAction === 'completed' || input.book().statusAction === 'local') {
-    Row({ space: 4 }) {
-      if (input.book().statusAction === 'completed') {
+  if (input.book().statusAction === 'completed') {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
         Image(owner.statusIcon(input.book())).width(13).height(13);
-      }
+        Text('阅读').fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
+          .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(owner.statusInk(input.book())).textAlign(TextAlign.Center);
+      }.justifyContent(FlexAlign.Center);
+    }.id(sharedDownloadFocusKey('book-status:' + input.book().key))
+      .flexShrink(0).constraintSize({ minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112), minHeight: readerScaledControlHeight(26, 15, owner.view.frame.fontScale()) })
+      .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(26, 15, owner.view.frame.fontScale())))
+      .padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(input.book()))
+      .border({ width: TOK_BORDER_W, color: owner.statusBorder(input.book()) })
+      .enabled(!owner.view.frame.mount.managing()).opacity(owner.view.frame.mount.managing() ? DOWNLOAD_VISUAL.disabledOpacity : 1)
+      .accessibilityText(`${input.book().title}，阅读`).onClick((): void => {
+        const current = owner.eventBook(input.book, input.ownerGeneration);
+        if (current !== undefined) owner.readCompletedBook(current, input.ownerGeneration);
+      });
+  } else if (input.book().statusAction === 'local') {
+    Row({ space: 4 }) {
       Text(input.book().stateLabel).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
         .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(owner.statusInk(input.book())).textAlign(TextAlign.Center);
     }.justifyContent(FlexAlign.Center).flexShrink(0).constraintSize({
-      minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112),
-      minHeight: readerScaledControlHeight(26, 15, owner.view.frame.fontScale()),
-    }).padding({ left: 10, right: 10 }).borderRadius(999)
-      .backgroundColor(owner.statusSurface(input.book()))
+      minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112), minHeight: readerScaledControlHeight(26, 15, owner.view.frame.fontScale()),
+    }).padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(input.book()))
       .border({ width: TOK_BORDER_W, color: owner.statusBorder(input.book()) });
   } else {
   Button({ type: ButtonType.Normal }) {

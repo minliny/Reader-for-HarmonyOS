@@ -1,5 +1,5 @@
 // Generated from Reader-UI/theme/registry.json. Do not edit.
-// SHA256 8d7f762c4c11967782ffd477283400afb2e2e6972c0cdefe9c8b67d7e705bcfe
+// SHA256 db1bfa03d16ef11f487cd1821df8eb52b0a1c0ce21c8e2de80d0a05b3e91e7ed
 import { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole } from './ReaderAppColors.ts';
 export { readerAppColor, type ReaderThemeScheme, type ReaderAppThemeMode, type ReaderAppColorRole };
 export type ReaderThemeId = "day" | "warm" | "night" | "warmNight" | "paper" | "green" | "paperNight" | "greenNight";
@@ -18,7 +18,7 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "paperStart": "#FFECE5D8",
     "paperEnd": "#FFECE5D8",
     "ink": "#FF2B241D",
-    "chromeMeta": "#FF766C61",
+    "chromeMeta": "#FF6B6257",
     "statusBackground": "#FFECE5D8",
     "statusForeground": "#FF2B241D",
     "swatch": "#FFECE5D8",
@@ -36,7 +36,7 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "paperStart": "#FFF2E8D3",
     "paperEnd": "#FFF2E8D3",
     "ink": "#FF2C241D",
-    "chromeMeta": "#FF766C61",
+    "chromeMeta": "#FF6D6358",
     "statusBackground": "#FFF2E8D3",
     "statusForeground": "#FF2C241D",
     "swatch": "#FFF5E7CE",
@@ -90,7 +90,7 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "paperStart": "#FFEDE2CB",
     "paperEnd": "#FFEDE2CB",
     "ink": "#FF2B241D",
-    "chromeMeta": "#FF766C61",
+    "chromeMeta": "#FF6B6155",
     "statusBackground": "#FFEDE2CB",
     "statusForeground": "#FF2B241D",
     "swatch": "#FFEAE0CA",
@@ -108,7 +108,7 @@ export const READER_THEME_DEFINITIONS: ReaderThemeDefinition[] = [
     "paperStart": "#FFE3EBDD",
     "paperEnd": "#FFE3EBDD",
     "ink": "#FF263423",
-    "chromeMeta": "#FF63755F",
+    "chromeMeta": "#FF586954",
     "statusBackground": "#FFE3EBDD",
     "statusForeground": "#FF263423",
     "swatch": "#FFDCE7D6",

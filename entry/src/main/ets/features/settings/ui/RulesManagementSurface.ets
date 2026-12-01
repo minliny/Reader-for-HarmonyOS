@@ -14,12 +14,14 @@ export struct RulesManagementSurface {
   @ObjectLink presentation: RulesManagementPresentation;
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onImport: () => void = (): void => {};
 
   build() {
     RulesManagementPage({
+      headerTopSafeInset: this.headerTopSafeInset,
       snapshot: this.presentation.snapshot,
       embeddedWide: this.embeddedWide,
       importFocusId: rulesManagementImportFocus(this.identity).preferred,

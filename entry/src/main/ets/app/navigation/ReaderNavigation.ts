@@ -584,7 +584,7 @@ export class ReaderNavigation {
     if (ports.nativeSurface?.() === true) return true;
     const modal = ports.mangaSelection ?? ports.bookRemoval ?? ports.jsonImport ?? ports.sourceSwitch;
     if (modal !== undefined) { modal(); return true; }
-    if (this.current.route === 'bookshelf') {
+    if (this.current.route === 'bookshelf' || this.current.route === 'bookshelfMultiSelect') {
       if (ports.bookshelfImport !== undefined) { ports.bookshelfImport(); return true; }
       if (ports.bookshelfGroup()) return true;
     }

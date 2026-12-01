@@ -5,11 +5,15 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { BookshelfHost, EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot } from '../application/BookshelfHost';
+import { uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
 import { bookshelfGroupSelection } from '../application/BookshelfGroupSelection';
+
+const MIXED_BOOKSHELF_GROUP = '\u0000mixed-bookshelf-group';
 
 interface BookshelfGroupOpening {
   readonly owner: ReaderRuntimeOwner;
   readonly book: ShelfBook;
+  readonly books: ShelfBook[];
   readonly identity: string;
   readonly isRouteCurrent: () => boolean;
   readonly onApplied: () => void;
@@ -38,10 +42,19 @@ export class BookshelfGroupPresentation {
   open(owner: ReaderRuntimeOwner, book: ShelfBook, routeIdentity: string, isRouteCurrent: () => boolean,
     onApplied: () => void, onNotice: (message: string, isCurrent: () => boolean) => void,
     focusTarget?: string, canRestoreFocus: () => boolean = (): boolean => true): void {
+    this.openMany(owner, [book], routeIdentity, isRouteCurrent, onApplied, onNotice, focusTarget, canRestoreFocus);
+  }
+
+  openMany(owner: ReaderRuntimeOwner, books: ShelfBook[], routeIdentity: string, isRouteCurrent: () => boolean,
+    onApplied: () => void, onNotice: (message: string, isCurrent: () => boolean) => void,
+    focusTarget?: string, canRestoreFocus: () => boolean = (): boolean => true): void {
+    if (books.length === 0) return;
     if (this.assigning || !isRouteCurrent()) return;
+    const uniqueBooks = uniqueBooksByIdentity(books);
+    if (uniqueBooks.length === 0) return;
     this.retire();
-    const identity = JSON.stringify([routeIdentity, ++this.sequence, book.sourceId, book.bookId]);
-    this.opening = { owner, book, identity, isRouteCurrent, onApplied, onNotice, focusTarget, canRestoreFocus };
+    const identity = JSON.stringify([routeIdentity, ++this.sequence, ...uniqueBooks.map((book: ShelfBook): string => `${book.sourceId}\u0000${book.bookId}`)]);
+    this.opening = { owner, book: uniqueBooks[0], books: uniqueBooks, identity, isRouteCurrent, onApplied, onNotice, focusTarget, canRestoreFocus };
     // Bind from the observed instance, so async snapshots use its reactive setter.
     const host = this.host ?? new BookshelfHost((snapshot: BookshelfManagementSnapshot): void => {
       if (this.opening?.isRouteCurrent() === true) this.snapshot = snapshot;
@@ -53,7 +66,7 @@ export class BookshelfGroupPresentation {
       this.retire();
       return;
     }
-    this.book = book;
+    this.book = uniqueBooks[0];
     this.identity = identity;
     host.openManagement(identity);
   }
@@ -119,11 +132,15 @@ export class BookshelfGroupPresentation {
   }
 
   currentGroup(): string {
-    const admitted = this.book;
-    if (admitted === undefined) return '';
-    const book = this.snapshot.data.books.find((row: ShelfBook): boolean =>
-      row.sourceId === admitted.sourceId && row.bookId === admitted.bookId);
-    return ((book ?? admitted).group ?? '').trim();
+    const opening = this.opening;
+    if (opening === undefined || opening.books.length === 0) return '';
+    const groups = uniqueBooksByIdentity(opening.books).map((admitted: ShelfBook): string => {
+      const book = this.snapshot.data.books.find((row: ShelfBook): boolean =>
+        row.sourceId === admitted.sourceId && row.bookId === admitted.bookId);
+      return ((book ?? admitted).group ?? '').trim();
+    });
+    const first = groups[0] ?? '';
+    return groups.every((group: string): boolean => group === first) ? first : MIXED_BOOKSHELF_GROUP;
   }
 
   async assignGroup(identity: string, group: string): Promise<void> {
@@ -138,11 +155,13 @@ export class BookshelfGroupPresentation {
     const priorGeneration = this.snapshot.receipt?.facts.generation;
     this.assigning = true;
     try {
-      const result = await host.assignBookGroup(opening.book, group, identity);
+      const result = opening.books.length > 1
+        ? await host.assignBooksGroup(opening.books, group, identity)
+        : await host.assignBookGroup(opening.book, group, identity);
       if (!current() || result?.receipt?.receipt.confirmation !== 'confirmed' ||
         result.receipt.facts.generation === priorGeneration || result.managementMutation?.blocked === true) return;
-      opening.onApplied();
       if (result.receipt.receipt.fact === 'confirmedRefreshFailed') opening.onNotice('分组已保存，列表刷新失败', current);
+      opening.onApplied();
       this.retire();
     } catch (error) {
       if (!current()) return;

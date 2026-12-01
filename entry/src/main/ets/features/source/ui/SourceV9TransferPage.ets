@@ -38,7 +38,7 @@ import { readerPageAreaLength, READER_STANDARD_PAGE_CONTENT_GAP } from '../../..
 import { DialogActionView, readerDialogCardTransition, readerDialogScrimTransition,
   ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { sourceV9DisplayUrl } from '../presentation/SourceManagementV9';
+import { sourceV9DisplayUrl, validateSourceV9GroupName } from '../presentation/SourceManagementV9';
 import { SourceV9ReportSteps } from './SourceV9CheckDialog';
 import { SourceV9AddAction, SourceV9CircleCheck, SourceV9SegmentedTrack, type SourceV9SegmentChoice } from './SourceV9Chrome';
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage,
@@ -187,6 +187,7 @@ export struct SourceV9TransferPage {
   @State private groupId: string = '';
   @State private createGroup: boolean = false;
   @State private groupName: string = '';
+  @State private createGroupNameDirty: boolean = false;
   @State @Watch('syncOverlayChrome') private dialog: TransferDialog = 'none';
   @State private edited: ManagedRuleSubscription | undefined = undefined;
   @State private formName: string = '';
@@ -413,6 +414,7 @@ export struct SourceV9TransferPage {
     this.groupId = '';
     this.groupName = '';
     this.createGroup = false;
+    this.createGroupNameDirty = false;
   }
 
   private resetCheckSettings(): void {
@@ -440,8 +442,12 @@ export struct SourceV9TransferPage {
     return this.editable() && this.canParseVisual();
   }
 
+  private newGroupNameError(): string {
+    return validateSourceV9GroupName(this.groupName, this.state.groups.map((group: SourceGroupRecord): string => group.name));
+  }
+
   private targetReady(): boolean {
-    return this.strategy === 'preserve' || (this.createGroup ? this.groupName.trim().length > 0 :
+    return this.strategy === 'preserve' || (this.createGroup ? this.newGroupNameError() === '' :
       this.state.groups.some((group: SourceGroupRecord): boolean => group.groupId === this.groupId));
   }
 
@@ -1069,15 +1075,18 @@ export struct SourceV9TransferPage {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(12) } }) {
           ForEach(this.state.groups, (group: SourceGroupRecord): void => {
             this.action(group.name, this.groupId === group.groupId && !this.createGroup ? 'primary' : 'neutral',
-              this.businessEditable(), (): void => { this.groupId = group.groupId; this.createGroup = false; }, 32,
+              this.businessEditable(), (): void => { this.groupId = group.groupId; this.createGroup = false; this.createGroupNameDirty = false; }, 32,
               undefined, undefined, '', this.editable());
           }, (group: SourceGroupRecord): string => group.groupId);
           SourceV9AddAction({ label: '新建分组', actionEnabled: this.businessEditable(), selected: this.createGroup,
             controlId: 'reader-source-v9-import-new-group',
-            onTap: (): void => { if (this.editable()) { this.createGroup = true; this.groupId = ''; } } });
+            onTap: (): void => { if (this.editable()) { this.createGroup = true; this.groupId = ''; this.createGroupNameDirty = false; } } });
         }.width('100%');
         if (this.createGroup) {
-          this.field('新分组名称', this.groupName, '', (value: string): void => { this.groupName = value; });
+          this.field('新分组名称', this.groupName, '', (value: string): void => { this.groupName = value; this.createGroupNameDirty = true; });
+          if (this.createGroupNameDirty && this.newGroupNameError().length > 0) {
+            this.label(this.newGroupNameError(), 12, 'TOK_DANGER');
+          }
         }
       }
     }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
