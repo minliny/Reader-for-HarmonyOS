@@ -41,8 +41,18 @@ export async function createReaderShareCopy(context: common.UIAbilityContext,
     const code = (error as { code?: number | string } | undefined)?.code;
     if (code !== 13900002 && code !== 'ENOENT') throw error;
   }
-  if (!cacheExists) await fileIo.mkdir(cache, true);
-  if (!(await fileIo.lstat(cache)).isDirectory()) return undefined;
+  if (!cacheExists) {
+    try {
+      await fileIo.mkdir(cache, true);
+    } catch (error) {
+      throw error as Error;
+    }
+  }
+  try {
+    if (!(await fileIo.lstat(cache)).isDirectory()) return undefined;
+  } catch (error) {
+    throw error as Error;
+  }
   try {
     const expiresBefore = Date.now() / 1000 - SHARE_COPY_TTL_SECONDS;
     for (const name of await fileIo.listFile(cache)) {
@@ -57,7 +67,11 @@ export async function createReaderShareCopy(context: common.UIAbilityContext,
       }
     }
   } catch (_) { /* Cache eviction cannot prevent a new explicit share. */ }
-  return current() ? fileIo.mkdtemp(`${cache}/${kind}-XXXXXX`) : undefined;
+  try {
+    return current() ? fileIo.mkdtemp(`${cache}/${kind}-XXXXXX`) : undefined;
+  } catch (error) {
+    throw error as Error;
+  }
 }
 
 export class ReaderSystemShareHost implements SystemSharePort {
@@ -168,10 +182,14 @@ export class ReaderSystemShareHost implements SystemSharePort {
     const suffix = record.path.slice(cache.length);
     if (!record.path.startsWith(cache) || !/^\/quote-[a-zA-Z0-9]{6}\/quote\.png$/.test(suffix)) return undefined;
     const directory = record.path.slice(0, record.path.lastIndexOf('/'));
-    if (!(await fileIo.lstat(cache)).isDirectory() || !(await fileIo.lstat(directory)).isDirectory()) return undefined;
-    const file = await fileIo.lstat(record.path);
-    if (!file.isFile() || file.size <= 0 || file.size > READER_QUOTE_CARD_MAX_BYTES) return undefined;
-    return { utd: uniformTypeDescriptor.UniformDataType.PNG, uri: fileUri.getUriFromPath(record.path), title: record.title };
+    try {
+      if (!(await fileIo.lstat(cache)).isDirectory() || !(await fileIo.lstat(directory)).isDirectory()) return undefined;
+      const file = await fileIo.lstat(record.path);
+      if (!file.isFile() || file.size <= 0 || file.size > READER_QUOTE_CARD_MAX_BYTES) return undefined;
+      return { utd: uniformTypeDescriptor.UniformDataType.PNG, uri: fileUri.getUriFromPath(record.path), title: record.title };
+    } catch (error) {
+      throw error as Error;
+    }
   }
 
   private async originalFile(record: ReaderShareFile, context: common.UIAbilityContext,
@@ -182,8 +200,12 @@ export class ReaderSystemShareHost implements SystemSharePort {
     const prefix = `${booksDir}/${record.hash}`;
     if (record.path !== `${prefix}.source` && (record.path !== `${prefix}.epub` || record.extension !== '.epub')) return undefined;
     // lstat checks the dedicated archive and the original without following a symlink.
-    if (!(await fileIo.lstat(importDir)).isDirectory() || !(await fileIo.lstat(booksDir)).isDirectory() ||
-      !(await fileIo.lstat(record.path)).isFile() || !current()) return undefined;
+    try {
+      if (!(await fileIo.lstat(importDir)).isDirectory() || !(await fileIo.lstat(booksDir)).isDirectory() ||
+        !(await fileIo.lstat(record.path)).isFile() || !current()) return undefined;
+    } catch (error) {
+      throw error as Error;
+    }
     // Publish a temporary copy with the book format extension. The private
     // archive is never granted to the receiving app or changed by its actions.
     const directory = await createReaderShareCopy(context, 'book', current);
