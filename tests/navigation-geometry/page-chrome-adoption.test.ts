@@ -68,7 +68,7 @@ test('book cover surfaces convert logical dimensions to physical pixels via vp2p
   for (const rel of [
     'features/reading/ui/LocalBookDetail.ets',
     'features/bookshelf/ui/BookshelfContinueCard.ets',
-    'features/bookshelf/ui/BookshelfPage.ets',
+    'features/bookshelf/ui/BookshelfRowSlotHosts.ets',
     'features/downloads/ui/SharedDownloadBookCover.ets',
   ]) {
     const content = readEts(rel);
