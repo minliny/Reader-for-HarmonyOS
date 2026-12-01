@@ -34,7 +34,7 @@ test('foundation contracts are a first-party HAR with a stable public entry', ()
   assert.equal(packageManifest.name, '@reader/foundation-contracts');
   assert.equal(packageManifest.main, 'Index.ts');
   assert.equal(moduleManifest.module.type, 'har');
-  assert.equal(moduleManifest.module.name, 'foundation-contracts');
+  assert.equal(moduleManifest.module.name, 'foundation_contracts');
   for (const name of contractNames) {
     assert.match(read(`foundation-contracts/src/main/ets/contracts/${name}.ts`), /export/);
     assert.match(read('foundation-contracts/Index.ts'), new RegExp(`\\./src/main/ets/contracts/${name}\\.ts`));
