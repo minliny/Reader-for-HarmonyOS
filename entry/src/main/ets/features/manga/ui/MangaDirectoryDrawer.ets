@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -11,8 +11,8 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
-import type { LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
-import type { RemoteReadingPositionScope } from '../../reading/application/RemoteReadingPositionMigration';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { mangaUsesPersistentDirectory, mangaDirectoryColumnWidth } from './MangaLayoutPolicy';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import { mangaDirectoryDisplay } from './MangaDirectoryDisplay';

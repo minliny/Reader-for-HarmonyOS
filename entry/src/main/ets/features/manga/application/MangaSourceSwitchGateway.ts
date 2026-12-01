@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';

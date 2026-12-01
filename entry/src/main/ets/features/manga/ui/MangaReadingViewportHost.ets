@@ -15,7 +15,7 @@ import { mangaPinchImagePoint, mangaPinchRestoreMatches, mangaPinchRestoreOffset
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerMotionDurationMs } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerPaperPullOffset } from '../../reading/presentation/ReaderPaperPullMotion';
+import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion';
 import type { MangaRetainedPixel } from './MangaChapterBoundaryHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import type { ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';

@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { MangaChapterResult, MangaLocation, MangaProgressState, MangaManifestPage, MangaResourceRequest, MangaProgressMapping, MangaAnchorMapping } from './MangaContract';
 import { MangaSessionGateway } from './MangaSessionGateway';

@@ -4,7 +4,7 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { LocalReadingFlowGateway, type LocalReadingDownloadState } from '../../reading/application/LocalReadingFlowGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import type { RemoteReadingVariable } from '../../reading/application/RemoteReadingContract';
+import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { MangaSessionGateway } from '../../manga/application/MangaSessionGateway';
 import {
   createDownloadBookView, downloadChapterStateLabel, projectDownloadBookAvailability,

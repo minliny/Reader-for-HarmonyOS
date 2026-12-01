@@ -3,7 +3,7 @@ import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGesture, type ReaderSmar
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
 import type { ReaderExitRequest } from '../../reading/presentation/ReadingEntryPresentation';
-import type { ReaderDirectoryTargetProof } from '../../reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -20,7 +20,7 @@ import { MangaSessionGateway } from '../application/MangaSessionGateway';
 import type { MangaChapterResult } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaStripRow } from './MangaStripProjection';
-import type { LocalReadingTocEntry } from '../../reading/application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
 import { type ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
