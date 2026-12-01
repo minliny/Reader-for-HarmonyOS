@@ -19,6 +19,24 @@ function assertSafeSingleSegment(name, label) {
   }
 }
 
+function resolveFontPackAssetPath(packDir, fileName, repo) {
+  const localPath = resolve(packDir, fileName);
+  const localStat = lstatSync(localPath, { throwIfNoEntry: false });
+  if (localStat) {
+    if (localStat.isSymbolicLink() || !localStat.isFile()) {
+      fail(`missing or non-regular font pack asset: ${localPath}`);
+    }
+    return localPath;
+  }
+  const uiRoot = process.env.READER_UI_DIR ? resolve(process.env.READER_UI_DIR) : resolve(repo, '..', 'Reader-UI');
+  const fallbackPath = resolve(uiRoot, 'fonts', fileName);
+  const fallbackStat = lstatSync(fallbackPath, { throwIfNoEntry: false });
+  if (fallbackStat && !fallbackStat.isSymbolicLink() && fallbackStat.isFile()) {
+    return fallbackPath;
+  }
+  fail(`missing or non-regular font pack asset: ${localPath} (run: node ../Reader-UI/scripts/sync-fonts.mjs --write --target harmony)`);
+}
+
 export function loadFontsPackInventory(repo = REPO_ROOT) {
   const packDir = resolve(repo, 'fonts-pack');
   const configPath = resolve(packDir, 'fonts-pack.json');
@@ -31,17 +49,15 @@ export function loadFontsPackInventory(repo = REPO_ROOT) {
   }
   const seenFiles = new Set();
   const records = [];
+  const sourcePaths = new Map();
   for (const entry of config.files) {
     assertSafeSingleSegment(entry?.file, 'font file name');
     if (typeof entry?.family !== 'string' || !entry.family) fail(`missing family for ${entry?.file}`);
     if (seenFiles.has(entry.file)) fail(`duplicate font file in fonts-pack.json: ${entry.file}`);
     seenFiles.add(entry.file);
-    const absolutePath = resolve(packDir, entry.file);
-    const stat = lstatSync(absolutePath, { throwIfNoEntry: false });
-    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
-      fail(`missing or non-regular font pack asset: ${absolutePath}`);
-    }
-    const bytes = readFileSync(absolutePath);
+    const resolvedPath = resolveFontPackAssetPath(packDir, entry.file, repo);
+    sourcePaths.set(entry.file, resolvedPath);
+    const bytes = readFileSync(resolvedPath);
     records.push({
       file: entry.file,
       family: entry.family,
@@ -56,6 +72,7 @@ export function loadFontsPackInventory(repo = REPO_ROOT) {
     schemaVersion: 1,
     name: 'reader-harmonyos-fonts-pack',
     packDir,
+    sourcePaths,
     fingerprint,
     totalBytes: records.reduce((sum, item) => sum + item.bytes, 0),
     fileCount: records.length,
@@ -146,7 +163,7 @@ export async function syncFontsPack(options) {
         skipped.push(item.file);
         continue;
       }
-      const localPath = resolve(inventory.packDir, item.file);
+      const localPath = inventory.sourcePaths?.get(item.file) ?? resolve(inventory.packDir, item.file);
       const send = runTargetHdc(hdc, target, route.serverKey, [
         '-t', target, 'file', 'send', '-b', BUNDLE_NAME, localPath, `${DEVICE_FONTS_ROOT}/${item.file}`,
       ], { timeoutMs: 120_000 });
