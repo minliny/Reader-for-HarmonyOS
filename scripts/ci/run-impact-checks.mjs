@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { checkArchitectureRatchet, DEFAULT_BASELINE_RELATIVE } from '../check-architecture-ratchet.mjs';
 import { journeys } from '../lib/vm-journey-cases.mjs';
 import { affectedHostDomains, committedHostChanges, isHostDocument, suggestedVmJourneys } from '../test-host.mjs';
 
@@ -53,6 +55,13 @@ function main() {
   let failure = '';
   try {
     checkAddedNodeLines(base, head);
+    if (nonDocument.length > 0) {
+      const baseline = JSON.parse(readFileSync(join(root, DEFAULT_BASELINE_RELATIVE), 'utf8'));
+      const ratchet = checkArchitectureRatchet(root, baseline);
+      if (!ratchet.ok) {
+        throw new Error(`architecture ratchet failed: ${ratchet.violations.join('; ')}`);
+      }
+    }
     if (designContractChanged) {
       console.log('NOTICE: Design contract / R12 budget modified — confirm approved design spec before merging.');
     }
