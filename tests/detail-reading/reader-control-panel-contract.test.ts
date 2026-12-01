@@ -269,7 +269,7 @@ test('control delivery emits progress watch when chapterSelectionPending transit
   ]);
 });
 
-test('ReaderControlPanel owns More bottom-sheet builders instead of unbound global @Builders', () => {
+test('ReaderControlTopBar owns the More popup surface through the panel seam', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
     resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets'),
@@ -285,11 +285,12 @@ test('ReaderControlPanel owns More bottom-sheet builders instead of unbound glob
   assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetHeader\b/);
   assert.doesNotMatch(topBarSource, /\bReaderControlMoreSheetActions\b/);
 
-  assert.match(panelSource, /@Builder\s+private\s+controlMoreMenu\s*\(\s*presentationId:\s*string\s*\)/);
-  assert.match(panelSource, /@Builder\s+private\s+controlMoreSheetHeader\s*\(\s*\)/);
-  assert.match(panelSource, /@Builder\s+private\s+controlMoreSheetActions\s*\(\s*presentationId:\s*string\s*\)/);
-  assert.match(panelSource, /header:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetHeader\(\);\s*\}/);
-  assert.match(panelSource, /actions:\s*\(\):\s*void\s*=>\s*\{\s*this\.controlMoreSheetActions\(presentationId\);\s*\}/);
+  assert.match(topBarSource, /export function ReaderControlMoreSurface\s*\(/);
+  assert.match(topBarSource, /builder:\s*\(\):\s*void\s*=>\s*\{\s*this\.view\.buildMoreMenu\(generation\);\s*\}/);
+  assert.match(panelSource, /buildMoreMenu:\s*\(generation:\s*number\):\s*void\s*=>\s*\{\s*ReaderControlMoreSurface\(\{\s*owner:\s*this\.topBarOwner,\s*generation\s*\}\);\s*\}/);
+  assert.doesNotMatch(panelSource, /private\s+controlMoreMenu\s*\(/);
+  assert.doesNotMatch(panelSource, /private\s+controlMoreSheetHeader\s*\(/);
+  assert.doesNotMatch(panelSource, /private\s+controlMoreSheetActions\s*\(/);
 });
 
 test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
