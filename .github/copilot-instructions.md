@@ -1,4 +1,4 @@
-# Reader for HarmonyOS Gemini PR 审查规范
+# Reader for HarmonyOS Copilot PR 审查规范
 
 ## 输出要求
 - 全部审查意见和摘要使用**简洁中文**输出。
@@ -24,4 +24,4 @@
 6. **消息框架与测试红线（`docs/message-ui/FRAMEWORK.md` & `GATE_INDEX.md`）**：
    - 用户可见消息必须归入登记的公共组件并在 `tools/message-entrypoints.json` 登记，禁止页面直接新增 `showToast` / `showAlertDialog`。
    - Node 测试严禁仿真 ArkUI、严禁 stub 被测模块自身方法。
-   - `entry/vendor/core-harmony` 来自 Core 上游同步，不得手改脱离 Core 仓；`scripts/core-dependency.json` 必须对应真实存在且匹配的 Core commit。
+   - `entry/vendor/core-harmony` 来自 Core 上游同步，不得手改脱离 Core 仓；`scripts/core-dependency.json` 必须与 `entry/vendor/core-harmony/storage-contract.v1.json` 保持同一真实存在且匹配的 Core commit / `coreInputFingerprint`。
