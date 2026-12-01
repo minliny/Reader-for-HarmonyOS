@@ -1,6 +1,6 @@
 {
   "module": {
-    "name": "foundation-contracts",
+    "name": "foundation_contracts",
     "type": "har",
     "description": "Reader platform-neutral contracts for HarmonyOS shared modules.",
     "deviceTypes": [
