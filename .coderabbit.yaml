@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "zh-CN"
+early_access: false
+
+reviews:
+  profile: "chill"
+  poem: false
+  collapse_walkthrough: true
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!entry/vendor/**"
+    - "!entry/src/main/resources/**"
+    - "!**/*.svg"
+    - "!evidence/**"
+    - "!docs/ui-design/**"
+    - "!fonts-pack/**"
+    - "!**/oh-package-lock.json5"
+  path_instructions:
+    - path: "entry/src/main/ets/**/*.ets"
+      instructions: |
+        重点核查：
+        1. Core / Host / UI 边界：ArkUI 仅展示状态投影与提交意图，不另建书籍、章节、目录或进度事实源。
+        2. API 23 (compatibleSdkVersion 6.1.0) 兼容与 API 26 特性守卫：可选 SysCap Kit 必须使用 import lazy + canIUse(...)，API 24/26 分支需包裹 try/catch 安全降级。
+        3. 性能与内存：避免高频 @State/@Prop 重绘扩散与千章目录在 build() 内做 O(N) 扫描；确保 PixelMap/ImageSource/ImagePacker 在 try/finally 释放并维护瓦片 lease。
+        4. 异步代际守卫（session/entity/generation/mounted/foreground）及公共消息组件登记（禁止页面直接 showToast/showAlertDialog）。
+    - path: "scripts/**"
+      instructions: |
+        重点核查 scripts/core-dependency.json 与 entry/vendor/core-harmony/storage-contract.v1.json 的一致性、跨平台路径可移植性（禁止硬编码本机路径）及错误处理。
+    - path: "tools/**"
+      instructions: |
+        重点核查 scripts/core-dependency.json 与 entry/vendor/core-harmony/storage-contract.v1.json 的一致性、跨平台路径可移植性（禁止硬编码本机路径）及错误处理。
+    - path: "tests/**"
+      instructions: |
+        忽略纯格式偏好；严禁在 Node 测试仿真 ArkUI 或 stub 被测模块自身方法。
