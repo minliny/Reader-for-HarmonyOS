@@ -43,11 +43,17 @@ export struct SourceLoginOverlay {
         Text(field.label ?? field.name).fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width('100%');
         TextInput({ text: this.value(field), placeholder: field.hint ?? '' })
           .type(field.type === 'password' ? InputType.Password : InputType.Normal)
-          .enabled(this.inputEnabled && !this.state.submitting).width('100%')
+          .enabled(!this.state.submitting)
+          .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+          .width('100%')
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .placeholderColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .backgroundColor(readerAppColor('app.sourceUi.field', this.appThemeScheme))
-          .onChange((value: string): void => this.onValueChange(field.name, value));
+          .onChange((value: string): void => {
+            if (this.inputEnabled) {
+              this.onValueChange(field.name, value);
+            }
+          });
       }.width('100%').margin({ bottom: 10 });
     } else if (field.type === 'toggle') {
       Row() {
