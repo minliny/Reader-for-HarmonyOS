@@ -14,6 +14,7 @@ import {
 import {
   type BinaryResponseSink,
   type DeadlineState,
+  DEFAULT_MAX_REDIRECTS,
   type EncodedBody,
   type HopResponse,
   type HttpAssetSink,

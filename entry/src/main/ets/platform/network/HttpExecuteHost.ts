@@ -1,4 +1,5 @@
 import http from '@ohos.net.http';
+import url from '@ohos.url';
 import connection from '@ohos.net.connection';
 import { prepareNetworkTarget, NetworkEnvironmentError, type NetworkTarget } from './NetworkRoutePolicy';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -10,8 +11,9 @@ import {
   allowNextRedirect,
   httpUrlHostname,
   isCrossOriginSensitiveHeader,
+  isPrivateNetworkTarget,
+  isWebDavLanAddress,
   mergeCookieHeader,
-  retryBackoffMillis,
 } from './HttpTransportPolicy';
 import {
   type BinaryResponseSink,
@@ -25,6 +27,8 @@ import {
   type HttpAssetSink,
   type HttpBytesResponse,
   LOG_DOMAIN,
+  MAX_REDIRECTS,
+  MAX_REQUEST_BODY_BYTES,
   MAX_RESPONSE_BYTES,
   type ParsedMethod,
   parseSourceDiagnostic,
@@ -64,6 +68,7 @@ import {
   resolveRedirectUrl,
   sameOrigin,
   setHeader,
+  sleepRetryBackoff,
 } from './HttpExecuteCodec';
 
 export { type HttpAssetSink, type HttpBytesResponse, type SourceHttpDiagnosticRecord } from './HttpExecuteModels';
@@ -521,7 +526,7 @@ export class HttpExecuteHost {
           if (remaining <= 0) {
             throw new Error('http.execute: exceeded total deadline');
           }
-          await this.sleepRetryBackoff(retry, attempt, remaining);
+          await sleepRetryBackoff(retry, attempt, remaining);
         }
       }
     }

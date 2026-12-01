@@ -46,6 +46,7 @@ import {
   type SourceSwitchTransactionProjection,
 } from './SourceSwitchTypes';
 import {
+  assertNonBlankString,
   decodeCachedCandidate,
   matchesCandidateBook,
   normalizeBookName,

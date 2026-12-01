@@ -22,6 +22,7 @@ import {
   type SourceSwitchRollbackResult,
   type SourceSwitchTargetToc,
   type SourceSwitchTargetTocEntry,
+  type SourceSwitchTransactionId,
 } from './SourceSwitchTypes';
 import {
   assertNonBlankString,
@@ -30,6 +31,7 @@ import {
   durableRequestOptions,
   matchesCandidateBook,
   normalizeBookName,
+  normalizeChapterTitle,
   optionalNumber,
   optionalString,
   requestOptions,
