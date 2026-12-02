@@ -1,114 +1,75 @@
 import {
   SourceGateway,
   type BookSource,
-  type SourceCheckOutcome,
   type SourceCheckHistoryEntry,
-  type SourceGroupCatalogData,
-  type SourceGroupMutateParams,
+  type SourceCheckOutcome,
   type SourceDefinitionSnapshot,
+  type SourceDeleteOutcome,
+  type SourceGroupCatalogData,
+  type SourceGroupMutateData,
+  type SourceGroupMutateParams,
+  type SourceImportSummary,
   type SourceLoginInspection,
   type SourceLoginSubmission,
+  type SourcePatch,
+  type SourceReportClearOutcome,
 } from './SourceGateway';
-import type { SourceLoginFormState } from './SourceLoginSession';
-import { SourceInitialMembershipUnconfirmed } from './SourceInitialMembershipUnconfirmed';
+import { SourceLoginSession, type SourceLoginFormState } from './SourceLoginSession';
 import { decideSourceOpenRead, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS } from './SourceReadPolicy';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
-import { projectSourceV9Check, retainSourceV9Check, sourceV9AuthenticationDenied, sourceV9Supports } from '../presentation/SourceManagementV9';
 import { SourceListIndex, SourceListPublication, SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
 import type { BookSourceJsonSelection } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { projectOperationFacts, type CommitConfirmationKind, type OperationFacts } from '../../../app/ReaderOperationFacts';
+import { projectOperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import type { RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
 import { errorMessageOf } from '../../../app/ErrorMessage';
-import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { OFFLINE_DETECT_CORE_REASON, PUBLIC_OFFLINE_DETECT_SOURCE_URL, sourceVerificationOfflineDetectIdentity,
-  sourceVerificationOpening, sourceVerificationRecoveryControl, sourceVerificationRowLoginControl,
-  sourceVerificationToggleAnchor, type SourceOfflineDetectAdmission, type SourceVerificationControl,
-  type SourceVerificationOpening,
-  type SourceToggleObservationIdentity, type SourceToggleSettledObservation } from '../ui/SourceManagementVerification';
+import type { SourceToggleObservationIdentity } from '../ui/SourceManagementVerification';
+import type {
+  PendingImportReadback,
+  RulesMutationSnapshot,
+  SourceCheckCapture,
+  SourceImportCompletion,
+  SourceManagementProjection,
+  SourceManagementStatusKind,
+  SourceV9CheckOptions,
+} from './SourceOrchestratorTypes';
+import {
+  observeOfflineDetectAdmission,
+  observeSourceReadRetry,
+  observeSourceRecoveryControl,
+  observeSourceToggleAdmission,
+  observeSourceToggleSettled,
+} from './SourceOrchestratorVerification';
+import { SourceCheckProjectionStore } from './SourceCheckProjectionStore';
+import { runSourceLoginFlow, type SourceLoginFlowContext } from './SourceOrchestratorLoginFlow';
+import {
+  buildToggledSourceRows,
+  isPendingTransactionError,
+  runBookSourceImport,
+  runSourceBatchToggles,
+  runSourceDelete,
+  runSourceGroupMutation,
+  selectedSupportedSourceIds,
+  waitForCoreIdle,
+  type SourceBatchToggleFlowContext,
+  type SourceDeleteFlowContext,
+  type SourceGroupMutationFlowContext,
+  type SourceImportFlowContext,
+  type SourceOrchestratorLogger,
+} from './SourceOrchestratorMutations';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
+
+export type {
+  SourceImportCompletion,
+  SourceManagementProjection,
+  SourceManagementStatusKind,
+  SourceV9CheckOptions,
+} from './SourceOrchestratorTypes';
 
 const DOMAIN = 0x5244;
 let sourceProjectionGeneration: number = 0;
 let sourceImportReadbackIdentity: number = 0;
-let offlineDetectVerificationSequence: number = 0;
-let sourceControlVerificationSequence: number = 0;
-
-export interface SourceV9CheckOptions {
-  mode: 'search' | 'explore';
-  levels: string[];
-  keyword: string;
-}
-
-interface SourceCheckCapture {
-  sourceId: string;
-  sourceVersion?: string;
-  signature: string;
-  session: number;
-  active?: () => boolean;
-  definition?: SourceDefinitionSnapshot;
-  offlineDetect?: SourceOfflineDetectAdmission;
-}
-
-interface SourceLoginError { code?: string }
-
-interface SourceReadRetryObservation {
-  readonly phase: 'started' | 'settled';
-  readonly failedReadGeneration: number;
-  readonly startedReadGeneration: number;
-  readonly readGeneration: number;
-  readonly readFact: string;
-  readonly count: number;
-}
-
-interface PendingImportReadback {
-  readonly identity: number;
-  readonly sourceIds: string[];
-  readonly confirmedParts: number;
-}
-
-interface ConfirmedSourceToggle {
-  id: string;
-  confirmation: CommitConfirmationKind;
-  cleanupWarning: string;
-}
-
-export interface SourceManagementProjection {
-  action: string;
-  sourceId: string;
-  receipt?: PersistedReceiptProjection<BookSource[]>;
-  readFacts?: OperationFacts<BookSource[]>;
-  confirmedParts?: number;
-  importIdentity?: number;
-  original?: RulesMutationSnapshot;
-  explicitLoading?: boolean;
-}
-
-export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
-
-export interface SourceImportCompletion {
-  importedCount: number;
-  refreshWarning?: string;
-  failureSummary?: string;
-}
-
-/** Resolves after `millis`, used for bounded backoff in transient-Core retries. */
-function delay(millis: number): Promise<void> {
-  return new Promise<void>((resolve: () => void): void => {
-    setTimeout(resolve, millis);
-  });
-}
-
-/**
- * Core exposes persistence/Host-operation contention through a stable typed
- * `TRANSACTION_PENDING` error. Human-readable message text is not an ABI.
- */
-function isPendingTransactionError(error: Error): boolean {
-  return isReaderCoreTransactionPendingError(error);
-}
 
 /**
  * Owns the Source Management page's orchestration. A plain class: a serial
@@ -123,6 +84,7 @@ function isPendingTransactionError(error: Error): boolean {
 export class SourceOrchestrator {
   private static readonly owners: WeakMap<ReaderRuntimeOwner, SourceOrchestrator> = new WeakMap();
   private presentationIdentity: string | undefined;
+
   static forRuntime(owner: ReaderRuntimeOwner): SourceOrchestrator | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
     let host = SourceOrchestrator.owners.get(owner);
@@ -132,6 +94,7 @@ export class SourceOrchestrator {
     }
     return host;
   }
+
   attachPresentation(identity: string, emit: (sources: BookSource[]) => void,
     current: () => boolean, status: (kind: SourceManagementStatusKind, message: string) => void,
     projection: (value: SourceManagementProjection) => void): boolean {
@@ -155,10 +118,11 @@ export class SourceOrchestrator {
     }
     return true;
   }
+
   detachPresentation(identity: string): void {
     if (this.presentationIdentity !== identity) return;
     this.presentationIdentity = undefined; this.session += 1;
-    this.loginFormState = undefined;
+    this.loginSession.retire();
     this.cancelExternalRefreshTimer();
     this.unsubscribeSourceChanges?.();
     this.unsubscribeSourceChanges = undefined;
@@ -166,9 +130,11 @@ export class SourceOrchestrator {
     this.isCurrent = (): boolean => false;
     this.emit = (): void => {}; this.emitStatus = (): void => {}; this.emitProjection = (): void => {};
   }
+
   isPresentationCurrent(identity: string): boolean {
     return this.presentationIdentity === identity && this.isCurrentSession(this.session);
   }
+
   private readonly owner: ReaderRuntimeOwner;
   private readonly gateway: SourceGateway;
   private emit: (sources: BookSource[]) => void = (_sources: BookSource[]): void => {};
@@ -179,6 +145,7 @@ export class SourceOrchestrator {
   private sources: BookSource[] = [];
   private sourceIndex = new SourceListIndex([]);
   private readonly sourcePublication = new SourceListPublication();
+  private readonly checkProjection = new SourceCheckProjectionStore();
   /** Bumped on every entry; stale-entry loads/write-backs are dropped. */
   private session: number = 0;
   /** Bumped per toggle; an older toggle's reload must not overwrite a newer. */
@@ -189,15 +156,8 @@ export class SourceOrchestrator {
   private exportInFlight: boolean = false;
   /** Prevents repeated taps from opening multiple system pickers. */
   private importActive: boolean = false;
-  /** Session-local source-check projections; Core remains authoritative. */
-  private checkResults: Map<string, BookSource> = new Map<string, BookSource>();
-  private importedReports = new Map<string, SourceV9ImportedReport>();
   /** Retained across page sessions until the exact V9 import IDs read back. */
   private pendingImportReadback: PendingImportReadback | undefined;
-  private readonly deniedLoginReports: Map<string, string> = new Map<string, string>();
-  private readonly verifiedLoginSources: Map<string, string> = new Map<string, string>();
-  private reportClearTimes = new Map<string, number>();
-  private checkingSourceIds: Map<string, SourceCheckCapture> = new Map<string, SourceCheckCapture>();
   private emitProjection: (projection: SourceManagementProjection) => void = (_projection: SourceManagementProjection): void => {};
   private latestProjection: SourceManagementProjection = { action: 'load', sourceId: '' };
   private hasRead: boolean = false;
@@ -211,8 +171,13 @@ export class SourceOrchestrator {
   private unsubscribeSourceChanges: (() => void) | undefined = undefined;
   private externalRefreshTimer: number | undefined = undefined;
   /** Dynamic loginUi state is Host/session-owned and retired on a new entry. */
-  private loginFormState: SourceLoginFormState | undefined = undefined;
-  private loginFormGeneration: number = 0;
+  private readonly loginSession = new SourceLoginSession();
+
+  private readonly mutationLogger: SourceOrchestratorLogger = {
+    warn: (message: string): void => { hilog.warn(DOMAIN, 'Reader', '%{private}s', message); },
+    info: (message: string): void => { hilog.info(DOMAIN, 'Reader', '%{private}s', message); },
+    error: (message: string): void => { hilog.error(DOMAIN, 'Reader', '%{private}s', message); },
+  };
 
   private constructor(owner: ReaderRuntimeOwner) {
     this.owner = owner;
@@ -224,29 +189,18 @@ export class SourceOrchestrator {
     if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
     const inspection = await this.gateway.inspectLogin(sourceId, active);
     if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    return this.beginLoginForm(inspection);
+    return this.loginSession.begin(inspection);
   }
 
   updateLoginFormValue(sourceId: string, generation: number, name: string, value: string): SourceLoginFormState {
-    const state = this.loginFormState;
-    if (state === undefined || state.sourceId !== sourceId || state.generation !== generation) {
-      throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    }
-    state.values[name] = value;
-    return this.loginFormSnapshot();
+    return this.loginSession.setValue(sourceId, generation, name, value);
   }
 
   async submitLoginForm(sourceId: string, generation: number, action?: string,
     responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
     const active = current ?? ((): boolean => this.isCurrentSession(this.session) && ReaderRuntimeOwner.isCurrent(this.owner));
     if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    const state = this.loginFormState;
-    if (state === undefined || state.sourceId !== sourceId || state.generation !== generation) {
-      throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    }
-    state.submitting = true;
-    const values: Record<string, string> = {};
-    for (const key of Object.keys(state.values)) values[key] = state.values[key];
+    const values = this.loginSession.beginSubmit(sourceId, generation);
     try {
       const result = await this.gateway.submitLogin(sourceId, values, action, responseBody, active);
       if (!active()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
@@ -256,46 +210,14 @@ export class SourceOrchestrator {
       }
       return result;
     } finally {
-      if (this.loginFormState?.sourceId === sourceId && this.loginFormState.generation === generation) {
-        this.loginFormState.submitting = false;
+      if (this.loginSession.isCurrent(sourceId, generation)) {
+        this.loginSession.finishSubmit(sourceId, generation);
       }
     }
   }
 
   cancelLoginForm(): void {
-    this.loginFormState = undefined;
-    this.loginFormGeneration += 1;
-  }
-
-  private beginLoginForm(inspection: SourceLoginInspection): SourceLoginFormState {
-    const values: Record<string, string> = {};
-    for (const field of inspection.fields) if (field.default !== undefined) values[field.name] = field.default;
-    this.loginFormState = {
-      sourceId: inspection.sourceId,
-      mode: inspection.mode,
-      loginUrl: inspection.loginUrl,
-      fields: inspection.fields.slice(),
-      values,
-      generation: ++this.loginFormGeneration,
-      submitting: false,
-    };
-    return this.loginFormSnapshot();
-  }
-
-  private loginFormSnapshot(): SourceLoginFormState {
-    const state = this.loginFormState;
-    if (state === undefined) throw new Error('SOURCE_LOGIN_SESSION_MISSING');
-    const values: Record<string, string> = {};
-    for (const key of Object.keys(state.values)) values[key] = state.values[key];
-    return {
-      sourceId: state.sourceId,
-      mode: state.mode,
-      loginUrl: state.loginUrl,
-      fields: state.fields.slice(),
-      values,
-      generation: state.generation,
-      submitting: state.submitting,
-    };
+    this.loginSession.retire();
   }
 
   private cancelExternalRefreshTimer(): void {
@@ -428,11 +350,11 @@ export class SourceOrchestrator {
       return;
     }
     this.cancelExternalRefreshTimer();
-    this.loginFormState = undefined;
+    this.loginSession.retire();
     this.session += 1;
     const session = this.session;
     if (!forceReload && this.prewarmPromise !== undefined && !this.hasRead) {
-      this.checkResults.clear();
+      this.checkProjection.clearCheckResults();
       this.publishStatus('loading', '正在读取书源…');
       this.publishRead(session, 'loading', undefined, explicitLoading);
       void this.prewarmPromise.then((): void => {
@@ -443,7 +365,7 @@ export class SourceOrchestrator {
       return;
     }
     if (decision === 'initial-read') {
-      this.checkResults.clear();
+      this.checkProjection.clearCheckResults();
       this.publishStatus('loading', '正在读取书源…');
       this.publishRead(session, 'loading', undefined, explicitLoading);
       void this.enqueueOperation((): Promise<void> => this.loadList(session, true, false));
@@ -457,7 +379,9 @@ export class SourceOrchestrator {
   reconcile(generation: number): void {
     const session = this.session;
     const original = this.latestProjection.original;
-    this.observeRecoveryControl('reconcile', generation);
+    if (this.isCurrentSession(this.session)) {
+      observeSourceRecoveryControl(this.presentationIdentity, this.latestProjection, 'reconcile', generation);
+    }
     void this.enqueueOperation(async (): Promise<void> => {
       if (!this.isCurrentSession(session)) return;
       if (original?.blocked && original.generation === generation) {
@@ -474,21 +398,15 @@ export class SourceOrchestrator {
       } else if (read?.generation === generation && read.canRetry) {
         this.publishRead(session, 'loading', undefined, !this.hasRead);
         const started = this.latestProjection.readFacts?.generation;
-        if (started !== undefined) this.observeReadRetry(session, 'started', generation, started);
+        if (started !== undefined && this.isCurrentSession(session)) {
+          observeSourceReadRetry(this.latestProjection, this.sources.length, 'started', generation, started);
+        }
         await this.loadList(session, this.pendingImportReadback === undefined, this.hasRead);
-        if (started !== undefined) this.observeReadRetry(session, 'settled', generation, started);
+        if (started !== undefined && this.isCurrentSession(session)) {
+          observeSourceReadRetry(this.latestProjection, this.sources.length, 'settled', generation, started);
+        }
       }
     });
-  }
-
-  private observeReadRetry(session: number, phase: 'started' | 'settled',
-    failedReadGeneration: number, startedReadGeneration: number): void {
-    if (!ReaderUIVerificationProbe.enabled() || !this.isCurrentSession(session)) return;
-    const read = this.latestProjection.readFacts;
-    if (read === undefined || (phase === 'settled' && read.generation <= startedReadGeneration)) return;
-    const observation: SourceReadRetryObservation = { phase, failedReadGeneration, startedReadGeneration,
-      readGeneration: read.generation, readFact: read.fact, count: this.sources.length };
-    ReaderUIVerificationProbe.emit('source.read-retry', 'business', observation);
   }
 
   continueOriginal(generation: number): void {
@@ -496,43 +414,8 @@ export class SourceOrchestrator {
     const original = this.latestProjection.original;
     if (!this.isCurrentSession(session) || original?.generation !== generation || original.operationId === undefined ||
       !original.blocked || !original.canRetryOriginal || original.busy) return;
-    this.observeRecoveryControl('continue', generation);
+    observeSourceRecoveryControl(this.presentationIdentity, this.latestProjection, 'continue', generation);
     void this.enqueueOperation((): Promise<void> => this.recoverProjectedOriginal(session, original, true));
-  }
-
-  private observeRecoveryControl(control: 'reconcile' | 'continue', generation: number): void {
-    try {
-      if (!ReaderUIVerificationProbe.enabled() || !this.isCurrentSession(this.session)) return;
-      const owner = sourceVerificationOpening(this.presentationIdentity ?? '');
-      const original = this.latestProjection.original;
-      const receipt = this.latestProjection.receipt;
-      const admitted = sourceVerificationRecoveryControl(control, generation,
-        original === undefined ? undefined : {
-          blocked: original.blocked,
-          generation: original.generation,
-          operationId: original.operationId,
-          canRetryOriginal: original.canRetryOriginal,
-          busy: original.busy,
-        },
-        receipt === undefined ? undefined : {
-          confirmation: receipt.receipt.confirmation,
-          generation: receipt.facts.generation,
-          canRetry: receipt.facts.canRetry,
-        });
-      if (owner === undefined || admitted === undefined) return;
-      this.emitControlAdmission(owner, admitted);
-    } catch (_) {
-      // Verification never participates in the normal recovery command.
-    }
-  }
-
-  private emitControlAdmission(owner: SourceVerificationOpening, admitted: SourceVerificationControl): void {
-    ReaderUIVerificationProbe.emit('source.control-action', 'business', {
-      phase: 'admitted', owner, branch: admitted.branch, control: admitted.control,
-      generation: admitted.generation, blocked: admitted.blocked, canContinue: admitted.canContinue,
-      sourceAnchor: admitted.sourceAnchor, loginEligible: admitted.loginEligible,
-      sequence: ++sourceControlVerificationSequence,
-    });
   }
 
   private async recoverProjectedOriginal(session: number, expected: RulesMutationSnapshot, retry: boolean): Promise<void> {
@@ -560,12 +443,21 @@ export class SourceOrchestrator {
   private publishOriginal(session: number): void {
     if (!this.isCurrentSession(session)) return;
     const previous = this.latestProjection;
-    this.latestProjection = { action: previous.action, sourceId: previous.sourceId, receipt: previous.receipt,
-      readFacts: previous.readFacts, confirmedParts: previous.confirmedParts, importIdentity: previous.importIdentity,
-      original: this.gateway.originalMutationSnapshot(), explicitLoading: previous.explicitLoading };
-    try {this.emitProjection(this.latestProjection);} catch (_) { /* Detached projection subscriber is ignored. */ }
+    this.latestProjection = {
+      action: previous.action,
+      sourceId: previous.sourceId,
+      receipt: previous.receipt,
+      readFacts: previous.readFacts,
+      confirmedParts: previous.confirmedParts,
+      importIdentity: previous.importIdentity,
+      original: this.gateway.originalMutationSnapshot(),
+      explicitLoading: previous.explicitLoading,
+    };
+    try { this.emitProjection(this.latestProjection); } catch (_) { /* Detached projection subscriber is ignored. */ }
   }
-  private originalBlocked(): boolean { return this.gateway.originalMutationSnapshot()?.blocked===true; }
+
+  private originalBlocked(): boolean { return this.gateway.originalMutationSnapshot()?.blocked === true; }
+
   retryLoad(): void {
     if (this.isCurrentSession(this.session)) {
       this.open(true, true);
@@ -647,7 +539,7 @@ export class SourceOrchestrator {
   }
 
   toggleSources(ids: string[], enabled: boolean, onApplied?: () => void): void {
-    this.enqueueToggles(this.selectedSourceIds(ids), enabled, onApplied);
+    this.enqueueToggles(selectedSupportedSourceIds(this.sources, ids), enabled, onApplied);
   }
 
   private enqueueToggles(ids: string[], enabled: boolean, onApplied?: () => void): void {
@@ -661,7 +553,9 @@ export class SourceOrchestrator {
     }
     if (tickets.length === 0) return;
     const seq = ++this.toggleSeq;
-    const observation = ids.length === 1 ? this.observeToggleAdmission(tickets[0].id, enabled, seq) : undefined;
+    const observation = ids.length === 1
+      ? observeSourceToggleAdmission(this.presentationIdentity, this.sources, tickets[0].id, enabled, seq)
+      : undefined;
     void this.enqueueOperation((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation, onApplied))
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
@@ -676,45 +570,30 @@ export class SourceOrchestrator {
   }
 
   deleteSources(ids: string[], onApplied?: () => void): void {
-    const selected = this.selectedSourceIds(ids);
+    const selected = selectedSupportedSourceIds(this.sources, ids);
     if (selected.length === 0 || this.originalBlocked()) return;
     const session = this.session;
-    void this.enqueueOperation(async (): Promise<void> => {
-      if (!this.isCurrentSession(session) || this.originalBlocked()) return;
-      const result = await this.withInternalMutation(() => this.gateway.deleteSources(selected))
-        .finally((): void => this.publishOriginal(session));
-      const pending = this.pendingImportReadback;
-      if (pending !== undefined) {
-        // A confirmed, idempotent delete leaves all selected IDs absent.
-        const remaining = pending.sourceIds.filter((id: string): boolean => !selected.includes(id));
-        if (remaining.length === 0) {
-          this.pendingImportReadback = undefined;
-          const previous = this.latestProjection;
-          if (previous.importIdentity === pending.identity) {
-            this.latestProjection = { action: 'load', sourceId: '', readFacts: previous.readFacts,
-              original: previous.original };
-          }
-        } else {
-          this.pendingImportReadback = { identity: pending.identity, sourceIds: remaining, confirmedParts: pending.confirmedParts };
-        }
-      }
-      const readGeneration = this.latestProjection.readFacts?.generation;
-      await this.loadList(session, false, this.hasRead);
-      if (!this.isCurrentSession(session)) return;
-      if (result.deletedCount > 0) onApplied?.();
-      if (this.pendingImportReadback !== undefined &&
-        this.latestProjection.receipt?.receipt.fact === 'confirmedRefreshFailed') return;
-      const message = `已删除 ${result.deletedCount} 个书源`;
-      const read = this.latestProjection.readFacts;
-      if (read === undefined || read.generation === readGeneration || (read.fact !== 'current' && read.fact !== 'empty')) {
-        this.publishStatus('warning', `${message}，书源列表刷新未确认`);
-        return;
-      }
-      this.publishStatus(result.cookieCleanupFailures === 0 ? 'success' : 'warning',
-        result.cookieCleanupFailures === 0 ? message : `${message}，${result.cookieCleanupFailures} 个登录会话清理失败`);
-    }).catch((error: Error): void => {
-      if (this.isCurrentSession(session)) this.publishStatus('error', `删除书源失败：${error.message}`);
-    });
+    const ctx: SourceDeleteFlowContext = {
+      isCurrentSession: (targetSession: number): boolean => this.isCurrentSession(targetSession),
+      isOriginalBlocked: (): boolean => this.originalBlocked(),
+      deleteSources: (sourceIds: string[]): Promise<SourceDeleteOutcome> =>
+        this.withInternalMutation(() => this.gateway.deleteSources(sourceIds)),
+      publishOriginal: (targetSession: number): void => this.publishOriginal(targetSession),
+      getPendingImportReadback: (): PendingImportReadback | undefined => this.pendingImportReadback,
+      setPendingImportReadback: (pending: PendingImportReadback | undefined): void => {
+        this.pendingImportReadback = pending;
+      },
+      getLatestProjection: (): SourceManagementProjection => this.latestProjection,
+      setLatestProjection: (projection: SourceManagementProjection): void => {
+        this.latestProjection = projection;
+      },
+      loadList: (targetSession: number): Promise<void> => this.loadList(targetSession, false, this.hasRead),
+      publishStatus: (kind: SourceManagementStatusKind, message: string): void => this.publishStatus(kind, message),
+    };
+    void this.enqueueOperation((): Promise<void> => runSourceDelete(ctx, selected, session, onApplied))
+      .catch((error: Error): void => {
+        if (this.isCurrentSession(session)) this.publishStatus('error', `删除书源失败：${error.message}`);
+      });
   }
 
   exportAll(): void {
@@ -748,40 +627,25 @@ export class SourceOrchestrator {
   mutateGroup(params: SourceGroupMutateParams): Promise<SourceGroupCatalogData> {
     const session = this.session;
     const current = (): boolean => this.isCurrentSession(session);
-    const selected = this.selectedSourceIds(params.sourceIds ?? []);
-    return this.enqueueOperation(async (): Promise<SourceGroupCatalogData> => {
-      if (!current() || this.originalBlocked()) throw new Error('书源操作暂不可用');
-      const input: SourceGroupMutateParams = { action: params.action, expectedRevision: params.expectedRevision,
-        groupId: params.groupId, name: params.name, targetGroupId: params.targetGroupId };
-      if (selected.length !== (params.sourceIds?.length ?? 0)) {
-        throw new Error('所选书源已变化，请重新选择');
-      }
-      if (params.action === 'assign') {
-        if (selected.length === 0) {
-          throw new Error('所选书源已变化，请重新选择');
-        }
-        input.sourceIds = selected;
-      }
-      try {
-        const result = await this.withInternalMutation(() => this.gateway.mutateSourceGroup(input, current));
-        if (params.action === 'create' && selected.length > 0) {
-          try {
-            await this.withInternalMutation(() => this.gateway.mutateSourceGroup({ expectedRevision: result.revision, action: 'assign',
-              targetGroupId: result.groupId, sourceIds: selected }, current));
-          } catch (_) {
-            throw new SourceInitialMembershipUnconfirmed(result.groupId);
-          }
-        }
-      } finally {
+    const selected = selectedSupportedSourceIds(this.sources, params.sourceIds ?? []);
+    const ctx: SourceGroupMutationFlowContext = {
+      current,
+      isOriginalBlocked: (): boolean => this.originalBlocked(),
+      mutateSourceGroup: (input: SourceGroupMutateParams, isCurrent: () => boolean): Promise<SourceGroupMutateData> =>
+        this.withInternalMutation(() => this.gateway.mutateSourceGroup(input, isCurrent)),
+      clearCachedGroups: (): void => {
         this.cachedGroups = undefined;
         this.cachedGroupsRevision = -1;
-        if (current()) await this.loadList(session, false, this.hasRead);
-      }
-      const fresh = await this.gateway.loadSourceGroupCatalog(current);
-      this.cachedGroups = fresh;
-      this.cachedGroupsRevision = this.owner.sourceManagementCatalogRevision();
-      return fresh;
-    });
+      },
+      reloadList: (): Promise<void> => this.loadList(session, false, this.hasRead),
+      loadGroupCatalog: (isCurrent: () => boolean): Promise<SourceGroupCatalogData> =>
+        this.gateway.loadSourceGroupCatalog(isCurrent),
+      cacheGroups: (catalog: SourceGroupCatalogData): void => {
+        this.cachedGroups = catalog;
+        this.cachedGroupsRevision = this.owner.sourceManagementCatalogRevision();
+      },
+    };
+    return this.enqueueOperation((): Promise<SourceGroupCatalogData> => runSourceGroupMutation(ctx, params, selected));
   }
 
   acceptTransferredReports(reports: SourceV9ImportedReport[], confirmedSourceIds: string[],
@@ -790,19 +654,17 @@ export class SourceOrchestrator {
     const ids = confirmedSourceIds.slice();
     return this.enqueueOperation(async (): Promise<boolean> => {
       if (ids.length === 0 && !this.isCurrentSession(session)) return false;
-      for (const item of reports) {
-        if (item.sourceVersion !== undefined && item.report.sourceId === item.sourceId &&
-          item.report.report?.ruleDigest === item.sourceVersion) {
-          this.importedReports.set(item.sourceId, item);
-        }
-      }
+      this.checkProjection.acceptImportedReports(reports);
       if (ids.length === 0) {
         await this.loadList(session, true, this.hasRead);
         return false;
       }
       const sourceIds = Array.from(new Set(ids));
-      const pending: PendingImportReadback = { identity: ++sourceImportReadbackIdentity, sourceIds,
-        confirmedParts: sourceIds.length };
+      const pending: PendingImportReadback = {
+        identity: ++sourceImportReadbackIdentity,
+        sourceIds,
+        confirmedParts: sourceIds.length,
+      };
       this.pendingImportReadback = pending;
       if (this.isCurrentSession(session)) {
         try { onImportAdmitted?.(pending.identity); } catch (_) { /* Presentation cannot change a confirmed import. */ }
@@ -824,7 +686,9 @@ export class SourceOrchestrator {
     if (!active()) return Promise.resolve(undefined);
     const capture = this.captureSourceCheck(id, active);
     if (capture === undefined) return Promise.resolve(undefined);
-    this.observeOfflineDetectAdmission(capture);
+    if (this.isCurrentSession(this.session)) {
+      observeOfflineDetectAdmission(capture, this.presentationIdentity, this.latestProjection, this.sources);
+    }
     const current = (): boolean => this.isCurrentSourceCheck(capture);
     // Checks wait for pending writes but do not join the write chain, so a batch can run in parallel.
     // Each check revalidates the exact definition before applying its outcome.
@@ -839,41 +703,18 @@ export class SourceOrchestrator {
       if (!current() || await this.validateSourceCheck(capture, definition) === undefined || !current()) return undefined;
       return this.applySourceCheckOutcome(outcome, capture, observedAt) ? outcome : undefined;
     }).finally((): void => {
-      if (this.checkingSourceIds.get(id) === capture) this.checkingSourceIds.delete(id);
+      this.checkProjection.deleteCheckIfMatches(id, capture);
     });
     return run;
-  }
-
-  private selectedSourceIds(ids: string[]): string[] {
-    const supported = new Set(this.sources.filter(sourceV9Supports).map((source: BookSource): string => source.sourceId));
-    return Array.from(new Set(ids)).filter((id: string): boolean => supported.has(id));
-  }
-
-  private observeToggleAdmission(id: string, requestedEnabled: boolean, toggleSeq: number): SourceToggleObservationIdentity | undefined {
-    try {
-      if (!ReaderUIVerificationProbe.enabled()) return undefined;
-      const owner = sourceVerificationOpening(this.presentationIdentity ?? '');
-      if (owner === undefined) return undefined;
-      const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === id);
-      const anchor = sourceVerificationToggleAnchor(source);
-      if (anchor === 0) return undefined;
-      const observation: SourceToggleObservationIdentity = { owner, anchor, toggleSeq, requestedEnabled };
-      ReaderUIVerificationProbe.emit('source.toggle', 'business', {
-        phase: 'admitted', owner: observation.owner, anchor: observation.anchor,
-        toggleSeq: observation.toggleSeq, requestedEnabled: observation.requestedEnabled,
-      });
-      return observation;
-    } catch (_) {
-      // Verification must never affect whether the normal input is admitted.
-      return undefined;
-    }
   }
 
   /** Queue the production row diagnostic without duplicating a pending check. */
   checkSource(id: string): void {
     const capture = this.captureSourceCheck(id);
     if (capture === undefined) return;
-    this.observeOfflineDetectAdmission(capture);
+    if (this.isCurrentSession(this.session)) {
+      observeOfflineDetectAdmission(capture, this.presentationIdentity, this.latestProjection, this.sources);
+    }
     this.setCheckProjection(id, 'checking', [], '检测中');
     void this.enqueueOperation((): Promise<void> => this.applySourceCheck(capture))
       .catch(async (error: Error): Promise<void> => {
@@ -882,55 +723,8 @@ export class SourceOrchestrator {
           'Source check failed: sourceId=%{private}s err=%{private}s', id, error.message);
       })
       .finally((): void => {
-        if (this.checkingSourceIds.get(id) === capture) this.checkingSourceIds.delete(id);
+        this.checkProjection.deleteCheckIfMatches(id, capture);
       });
-  }
-
-  private observeOfflineDetectAdmission(capture: SourceCheckCapture): void {
-    try {
-      if (capture.sourceId !== PUBLIC_OFFLINE_DETECT_SOURCE_URL || !ReaderUIVerificationProbe.enabled()) return;
-      const read = this.latestProjection.readFacts;
-      if (read?.fact !== 'current') return;
-      const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === capture.sourceId);
-      const identity = sourceVerificationOfflineDetectIdentity(source,
-        sourceVerificationOpening(this.presentationIdentity ?? ''), read.generation);
-      if (identity === undefined) return;
-      const admitted: SourceOfflineDetectAdmission = {
-        owner: identity.owner, anchor: identity.anchor, readGeneration: identity.readGeneration,
-        definition: identity.definition, reportVersion: identity.reportVersion,
-        sequence: ++offlineDetectVerificationSequence,
-      };
-      capture.offlineDetect = admitted;
-      ReaderUIVerificationProbe.emit('source.row-detect', 'business', {
-        phase: 'admitted', owner: admitted.owner, anchor: admitted.anchor,
-        readGeneration: admitted.readGeneration, definition: admitted.definition,
-        reportVersion: admitted.reportVersion, sequence: admitted.sequence,
-      });
-    } catch (_) {
-      // Verification is observational for the normal admitted command.
-    }
-  }
-
-  private observeOfflineDetectResult(capture: SourceCheckCapture, outcome: SourceCheckOutcome): void {
-    try {
-      const admission = capture.offlineDetect;
-      const report = outcome.report;
-      if (admission === undefined || report === undefined || !this.isCurrentSourceCheck(capture)) return;
-      const l1 = report.steps[0];
-      const l2 = report.steps[1];
-      ReaderUIVerificationProbe.emit('source.row-detect', 'business', {
-        phase: 'settled', owner: admission.owner, anchor: admission.anchor,
-        readGeneration: admission.readGeneration, definition: admission.definition,
-        sequence: admission.sequence, reportVersion: report.version, mode: report.mode,
-        available: outcome.available, requestedLevels: outcome.requestedLevels ?? [],
-        levelsPassed: outcome.levelsPassed, l1: l1.status, l2: l2.status,
-        l1Executed: l1.executed, l2Executed: l2.executed,
-        reason: outcome.failureReason === OFFLINE_DETECT_CORE_REASON ? 'missing-search-url' : 'other',
-        hostEvidenceCount: outcome.hostEvidenceCount,
-      });
-    } catch (_) {
-      // The validated production report and row projection are already committed.
-    }
   }
 
   /** Open the source-owned login/challenge URL on the shared Host session. */
@@ -942,79 +736,47 @@ export class SourceOrchestrator {
       this.latestProjection.receipt?.receipt.confirmation === 'unknown') return;
     const capture = this.captureSourceCheck(id);
     if (capture === undefined) return;
+    const session = this.session;
     this.setCheckProjection(id, 'checking', [], '等待登录 / 验证');
-    void this.enqueueOperation(async (): Promise<void> => {
-        const definition = await this.validateSourceCheck(capture);
-        if (definition === undefined) return;
-        const inspection = await this.gateway.inspectLogin(source.sourceId, (): boolean => this.isCurrentSourceCheck(capture));
-        if (!this.isCurrentSourceCheck(capture)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-        if (inspection.mode === 'form') {
-          this.beginLoginForm(inspection);
-          this.setCheckProjection(id, 'checking', [], '请填写登录信息并提交');
-          return;
-        }
-        if (inspection.mode === 'none') throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
-        const effectiveLoginUrl = inspection.loginUrl ?? loginUrl;
-        this.observeRowLoginControl(source, loginUrl);
-        await this.owner.openSourceLogin(source.sourceId, effectiveLoginUrl, source.name,
-          (): boolean => this.isCurrentSourceCheck(capture),
-          (): Promise<boolean> => this.clearLoginReport(capture));
-        if (await this.validateSourceCheck(capture, definition) === undefined) return;
-        const outcome = await this.withInternalMutation(() => this.gateway.checkSource(
-          source.sourceId,
-          (): boolean => this.isCurrentSourceCheck(capture),
-          undefined, 'search', ['L1', 'L2'],
-        ));
-        if (await this.validateSourceCheck(capture, definition) !== undefined) {
-          this.applySourceCheckOutcome(outcome, capture, Date.now(), true);
-        }
-      })
-      .catch(async (error: Error): Promise<void> => {
-        const code = (error as SourceLoginError | undefined)?.code;
-        const detail = errorMessageOf(error);
-        const message = code === 'CANCELLED' || detail === 'SOURCE_LOGIN_SESSION_RETIRED' ? '登录 / 验证已取消' :
-          detail === 'SOURCE_LOGIN_COOKIE_CLEAR_FAILED' ? '未能清除登录态，请重新打开登录页后重试' : `登录 / 验证失败：${detail}`;
-        await this.publishSourceCheckFailure(capture, 'unchecked', message);
-        if (code !== 'CANCELLED' && detail !== 'SOURCE_LOGIN_SESSION_RETIRED' && this.isCurrentSourceCheck(capture)) {
-          this.publishStatus('warning', message);
-        }
-        hilog.warn(DOMAIN, 'Reader',
-          'Source login/challenge ended without completion: sourceId=%{private}s err=%{private}s', id, detail);
-      })
-      .finally((): void => {
-        if (this.checkingSourceIds.get(id) === capture) this.checkingSourceIds.delete(id);
-      });
+    const ctx: SourceLoginFlowContext = {
+      presentationIdentity: this.presentationIdentity,
+      isCurrentSession: (targetSession: number): boolean => this.isCurrentSession(targetSession),
+      isCurrentCheck: (target: SourceCheckCapture): boolean => this.isCurrentSourceCheck(target),
+      validateSourceCheck: (target: SourceCheckCapture, expected?: SourceDefinitionSnapshot): Promise<SourceDefinitionSnapshot | undefined> =>
+        this.validateSourceCheck(target, expected),
+      inspectLogin: (sourceId: string, current: () => boolean): Promise<SourceLoginInspection> =>
+        this.gateway.inspectLogin(sourceId, current),
+      beginLoginForm: (inspection: SourceLoginInspection): void => {
+        this.loginSession.begin(inspection);
+      },
+      setCheckProjection: (sourceId: string, state: 'unchecked' | 'checking' | 'passed' | 'failed', levels: string[], message: string): void => {
+        this.setCheckProjection(sourceId, state, levels, message);
+      },
+      isOriginalBlocked: (): boolean => this.gateway.originalMutationSnapshot()?.blocked === true,
+      receiptConfirmation: (): CommitConfirmationKind | undefined => this.latestProjection.receipt?.receipt.confirmation,
+      openSourceLogin: (sourceId: string, url: string, name: string, current: () => boolean, clearReport: () => Promise<boolean>): Promise<void> =>
+        this.owner.openSourceLogin(sourceId, url, name, current, clearReport),
+      clearLoginReport: (target: SourceCheckCapture): Promise<boolean> => this.clearLoginReport(target),
+      checkSource: (sourceId: string, current: () => boolean): Promise<SourceCheckOutcome> =>
+        this.withInternalMutation(() => this.gateway.checkSource(sourceId, current, undefined, 'search', ['L1', 'L2'])),
+      applySourceCheckOutcome: (outcome: SourceCheckOutcome, target: SourceCheckCapture, checkedAtMs: number, completedLogin: boolean): boolean =>
+        this.applySourceCheckOutcome(outcome, target, checkedAtMs, completedLogin),
+      publishSourceCheckFailure: (target: SourceCheckCapture, state: 'unchecked' | 'failed', message: string): Promise<void> =>
+        this.publishSourceCheckFailure(target, state, message),
+      publishStatus: (kind: SourceManagementStatusKind, message: string): void => this.publishStatus(kind, message),
+      deleteCheckIfMatches: (sourceId: string, target: SourceCheckCapture): void => this.checkProjection.deleteCheckIfMatches(sourceId, target),
+      logger: this.mutationLogger,
+    };
+    void this.enqueueOperation((): Promise<void> => runSourceLoginFlow(ctx, source, loginUrl, session, capture));
   }
 
   private async clearLoginReport(capture: SourceCheckCapture): Promise<boolean> {
     const current = (): boolean => this.isCurrentSourceCheck(capture);
     if (!current()) throw new Error('书源登录已结束');
-    this.resetLoginProjection(capture.sourceId);
+    this.checkProjection.resetLoginProjection(capture.sourceId);
     this.presentSources(this.sources);
     const cleared = await this.withInternalMutation(() => this.gateway.clearSourceCheckReports([capture.sourceId], current));
     return cleared.supported;
-  }
-
-  private resetLoginProjection(id: string): void {
-    this.reportClearTimes.set(id, Date.now());
-    this.verifiedLoginSources.delete(id);
-    this.deniedLoginReports.delete(id);
-    this.importedReports.delete(id);
-    this.checkResults.delete(id);
-  }
-
-  private observeRowLoginControl(source: BookSource, loginUrl: string): void {
-    try {
-      if (!ReaderUIVerificationProbe.enabled() || !this.isCurrentSession(this.session)) return;
-      const owner = sourceVerificationOpening(this.presentationIdentity ?? '');
-      const admitted = sourceVerificationRowLoginControl(source, loginUrl,
-        this.gateway.originalMutationSnapshot()?.blocked === true,
-        this.latestProjection.receipt?.receipt.confirmation);
-      if (owner === undefined || admitted === undefined) return;
-      this.emitControlAdmission(owner, admitted);
-    } catch (_) {
-      // The source owner opens the same normal page regardless of observation.
-    }
   }
 
   /**
@@ -1036,12 +798,36 @@ export class SourceOrchestrator {
     this.importActive = true;
     const session = this.session;
     this.publishStatus('loading', onlineUrl === undefined ? '正在导入本地书源…' : '正在导入在线书源…');
+    const ctx: SourceImportFlowContext = {
+      isCurrentSession: (targetSession: number): boolean => this.isCurrentSession(targetSession),
+      selectBookSourceJson: (): Promise<BookSourceJsonSelection | undefined> => this.owner.selectBookSourceJson(),
+      loadOnlineJsonDocument: (url: string): Promise<BookSourceJsonSelection | undefined> => this.owner.loadOnlineJsonDocument(url),
+      observeWrites: (evidence: ReaderWriteEvidence | undefined): void => this.gateway.observeWrites(evidence),
+      importBookSourceDocument: (text: string, shouldContinue: () => boolean): Promise<SourceImportSummary> =>
+        this.withInternalMutation(() => this.gateway.importBookSourceDocument(text, shouldContinue)),
+      loadSources: (current: () => boolean): Promise<BookSource[]> => this.gateway.loadSources(undefined, true, current),
+      catalogRevision: (): number => this.owner.sourceManagementCatalogRevision(),
+      presentSources: (rows: BookSource[]): void => this.presentSources(rows),
+      markRead: (revision: number): void => {
+        this.hasRead = true;
+        this.lastReadRevision = revision;
+      },
+      publishStatus: (kind: SourceManagementStatusKind, message: string): void => this.publishStatus(kind, message),
+      publishReceipt: (targetSession: number, action: string, sourceId: string, confirmation: CommitConfirmationKind,
+        readback: 'reading' | 'failed' | 'succeeded', refreshError?: string, confirmedParts?: number): void => {
+        this.publishReceipt(targetSession, action, sourceId, confirmation, readback, refreshError, confirmedParts);
+      },
+      shouldScheduleExternalRefresh: (): boolean =>
+        this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0,
+      scheduleExternalSilentRefresh: (): void => this.scheduleExternalSilentRefresh(),
+      logger: this.mutationLogger,
+    };
     void this.enqueueOperation(async (): Promise<void> => {
-        const completion = await this.applyBookSourceImport(session, onlineUrl);
-        if (completion !== undefined && this.isCurrentSession(session)) {
-          try { onComplete(completion); } catch (_) { /* A view cannot undo an accepted import. */ }
-        }
-      })
+      const completion = await runBookSourceImport(ctx, session, onlineUrl);
+      if (completion !== undefined && this.isCurrentSession(session)) {
+        try { onComplete(completion); } catch (_) { /* A view cannot undo an accepted import. */ }
+      }
+    })
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
           this.publishStatus('error', `书源导入失败：${error.message}`);
@@ -1057,244 +843,57 @@ export class SourceOrchestrator {
       });
   }
 
-  private async applyBookSourceImport(
-    session: number,
-    onlineUrl?: string,
-  ): Promise<SourceImportCompletion | undefined> {
-    if (!this.isCurrentSession(session)) {
-      return;
-    }
-    let selection: BookSourceJsonSelection | undefined;
-    try {
-      selection = onlineUrl === undefined ?
-        await this.owner.selectBookSourceJson() :
-        await this.owner.loadOnlineJsonDocument(onlineUrl);
-    } catch (error) {
-      if (!this.isCurrentSession(session)) {
-        return;
-      }
-      throw error instanceof Error ? error : new Error(errorMessageOf(error));
-    }
-    if (!this.isCurrentSession(session)) return;
-    if (selection === undefined) {
-      // The native picker was cancelled before any Core operation was issued.
-      this.publishStatus('idle', '');
-      return;
-    }
-    const selected = selection;
-    let importedCount = 0;
-    const evidence = new ReaderWriteEvidence();
-    this.gateway.observeWrites(evidence);
-    let failureSummary: string | undefined = undefined;
-    try {
-      const summary = await this.withInternalMutation(() => this.gateway.importBookSourceDocument(
-        selected.text,
-        (): boolean => this.isCurrentSession(session),
-      ));
-      importedCount = summary.importedCount;
-      // Item failures never abort the document (non-abort admission); they are
-      // logged individually and summarized so the user sees exact counts.
-      for (const failure of summary.failures) {
-        hilog.warn(DOMAIN, 'Reader',
-          'Book-source import item %{public}d (%{private}s) failed: %{private}s',
-          failure.index + 1, failure.sourceId, failure.message);
-      }
-      if (summary.failedCount > 0) {
-        failureSummary = `失败 ${summary.failedCount} 个书源`;
-      }
-    } catch (error) {
-      this.publishReceipt(session, 'import', '', evidence.confirmation(), 'failed', errorMessageOf(error), evidence.confirmedCount);
-      const importError = error instanceof Error ? error : new Error(errorMessageOf(error));
-      if (!this.isCurrentSession(session)) {
-        return;
-      }
-      // Earlier items in a multi-source document may already be durable. A
-      // best-effort authoritative reload reflects that truth without hiding
-      // the original item-level Core failure.
-      await this.reloadAfterImportFailure(session, selected.fileName);
-      if (!this.isCurrentSession(session)) {
-        return;
-      }
-      throw importError;
-    } finally { this.gateway.observeWrites(undefined); }
-
-    this.publishReceipt(session, 'import', '', evidence.confirmation(),
-      this.isCurrentSession(session) ? 'reading' : 'failed',
-      this.isCurrentSession(session) ? undefined : '列表尚未刷新', evidence.confirmedCount);
-    if (!this.isCurrentSession(session)) return;
-    const readRevision = this.owner.sourceManagementCatalogRevision();
-    let sources: BookSource[];
-    try {
-      sources = await this.gateway.loadSources(undefined, true, (): boolean => this.isCurrentSession(session));
-    } catch (error) {
-      if (!this.isCurrentSession(session)) {
-        return;
-      }
-      hilog.warn(DOMAIN, 'Reader',
-        'Book-source import persisted but source.list refresh failed: file=%{private}s count=%{public}d err=%{private}s',
-        selected.fileName, importedCount, (error as Error).message);
-      const refreshWarning = `已导入 ${importedCount} 个书源，列表刷新失败：${(error as Error).message}`;
-      this.publishReceipt(session, 'import', '', evidence.confirmation(), 'failed', (error as Error).message, evidence.confirmedCount);
-      this.publishStatus('warning', refreshWarning);
-      return { importedCount, refreshWarning, failureSummary };
-    }
-    if (!this.isCurrentSession(session)) {
-      return;
-    }
-    this.presentSources(sources);
-    this.hasRead = true;
-    this.lastReadRevision = readRevision;
-    this.publishReceipt(session, 'import', '', evidence.confirmation(), 'succeeded', undefined, evidence.confirmedCount);
-    hilog.info(DOMAIN, 'Reader',
-      'Book-source import completed: file=%{private}s count=%{public}d',
-      selected.fileName, importedCount);
-    if (failureSummary !== undefined) {
-      this.publishStatus('warning', `已导入 ${importedCount} 个书源，${failureSummary}`);
-    } else {
-      this.publishStatus('success', `已导入 ${importedCount} 个书源`);
-    }
-    if (this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0) {
-      this.scheduleExternalSilentRefresh();
-    }
-    return { importedCount, failureSummary };
-  }
-
-  private async reloadAfterImportFailure(session: number, fileName: string): Promise<void> {
-    if (!this.isCurrentSession(session)) {
-      return;
-    }
-    try {
-      const sources = await this.gateway.loadSources(undefined, true, (): boolean => this.isCurrentSession(session));
-      if (this.isCurrentSession(session)) {
-        this.presentSources(sources);
-      }
-    } catch (reloadError) {
-      if (!this.isCurrentSession(session)) {
-        return;
-      }
-      hilog.warn(DOMAIN, 'Reader',
-        'Book-source import failure reload also failed: file=%{private}s err=%{private}s',
-        fileName, (reloadError as Error).message);
-    }
-  }
-
   private async applyToggles(tickets: SourceToggleTicket[], enabled: boolean, seq: number, session: number,
     observation: SourceToggleObservationIdentity | undefined, onApplied?: () => void): Promise<void> {
-    const changed = new Set<string>();
-    let last: ConfirmedSourceToggle | undefined;
-    let cleanupWarning = '';
-    let incomplete = false;
-    for (const ticket of tickets) {
-      if (!this.isCurrentSession(session) || this.latestProjection.receipt?.receipt.confirmation === 'unknown' ||
-        this.originalBlocked()) break;
-      const current = (): boolean => this.isCurrentSession(session) && this.toggleAdmission.current(ticket, session);
-      if (!current()) continue;
-      const result = await this.applyToggle(ticket.id, enabled, session, changed, tickets.length === 1, observation, current);
-      if (result === undefined) {
-        if (current()) incomplete = true;
-        continue;
-      }
-      last = result;
-      if (result.cleanupWarning.length > 0) cleanupWarning = result.cleanupWarning;
-    }
-    if (last === undefined) return;
-    const confirmed = last;
-    const blocked = this.latestProjection.receipt?.receipt.confirmation === 'unknown' || this.originalBlocked();
-    if (!this.isCurrentSession(session)) {
-      if (!blocked && seq === this.toggleSeq)
-        this.publishReceipt(session, 'toggle', confirmed.id, confirmed.confirmation, 'failed', '列表尚未刷新');
-      return;
-    }
-    if (tickets.length > 1) this.presentToggledSources(changed, enabled);
-    // Do not overwrite an unconfirmed original write with a later read.
-    if (seq !== this.toggleSeq || blocked) return;
-    const readRevision = this.owner.sourceManagementCatalogRevision();
-    let sources: BookSource[];
-    try {
-      sources = await this.gateway.loadSources(undefined, true, (): boolean => this.isCurrentSession(session));
-    } catch (error) {
-      if (seq === this.toggleSeq)
-        this.publishToggleReceipt(session, confirmed.id, confirmed.confirmation, 'failed', observation, (error as Error).message);
-      hilog.warn(DOMAIN, 'Reader',
-        'Source toggle persisted but list reload failed: sourceId=%{private}s enabled=%{private}s err=%{private}s',
-        confirmed.id, enabled, (error as Error).message);
-      return;
-    }
-    if (this.isCurrentSession(session) && seq === this.toggleSeq) {
-      this.presentSources(sources);
-      this.hasRead = true;
-      this.lastReadRevision = readRevision;
-      this.publishToggleReceipt(session, confirmed.id, confirmed.confirmation, 'succeeded', observation, undefined, sources);
-      if (cleanupWarning.length > 0) this.publishStatus('warning', cleanupWarning);
-      else if (incomplete) this.publishStatus('warning', '部分书源未完成启停');
-      else if (tickets.length > 1) this.publishStatus('success', `已${enabled ? '启用' : '停用'} ${changed.size} 个书源`);
-      if (changed.size > 0 && !incomplete) onApplied?.();
-      if (this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0) {
-        this.scheduleExternalSilentRefresh();
-      }
-    }
-  }
-
-  private async applyToggle(id: string, enabled: boolean, session: number, changed: Set<string>,
-    publishImmediately: boolean, observation: SourceToggleObservationIdentity | undefined,
-    current: () => boolean): Promise<ConfirmedSourceToggle | undefined> {
-    // A toggle can be rejected while an unrelated Host operation (search,
-    // check, sync) is in flight, because Core refuses to start `source.update`
-    // until the bus is free. Wait until Core reports idle, then retry once —
-    // the serial chain means this retry only waits out the external operation,
-    // never a concurrent toggle.
-    const enabledSource = this.sourceIndex.get(id);
-    const clearLoginReport = !enabled && (enabledSource?.loginUrl?.trim().length ?? 0) > 0;
-    const evidence = new ReaderWriteEvidence();
-    this.gateway.observeWrites(evidence);
-    try { await this.updateSourceWithRetry(id, enabled, current); }
-    catch (error) {
-      if (current() || evidence.confirmation() !== 'undispatched')
-        this.publishToggleReceipt(session, id, evidence.confirmation(), 'failed', observation, (error as Error).message);
-      return undefined;
-    }
-    finally { this.gateway.observeWrites(undefined); }
-    this.publishReceipt(session, 'toggle', id, evidence.confirmation(), 'reading');
-    if (clearLoginReport) this.resetLoginProjection(id);
-    if (!enabled) this.deniedLoginReports.delete(id);
-    changed.add(id);
-    if (publishImmediately && this.isCurrentSession(session)) this.presentToggledSources(changed, enabled);
-    if (!enabled && !this.gateway.handlesSourceCleanup()) {
-      try {
-        // Security policy: disabling a source removes both session and
-        // persistent cookies. Re-enabling starts a fresh login/session.
-        await this.owner.clearSourceCookieSession(id);
-      } catch (error) {
-        hilog.error(DOMAIN, 'Reader',
-          'Source disabled but cookie-session cleanup failed: sourceId=%{private}s err=%{private}s',
-          id, (error as Error).message);
-      }
-    }
-    let reportCleanupWarning = '';
-    if (clearLoginReport && ReaderRuntimeOwner.isCurrent(this.owner)) {
-      try {
-        const cleared = await this.withInternalMutation(() => this.gateway.clearSourceCheckReports([id], (): boolean => ReaderRuntimeOwner.isCurrent(this.owner)));
-        if (!cleared.supported) reportCleanupWarning = '书源已停用，旧检测报告暂无法清除';
-      } catch (error) {
-        reportCleanupWarning = '书源已停用，未能确认旧检测报告已清除';
-        hilog.warn(DOMAIN, 'Reader', 'Disabled source report cleanup failed: %{private}s', errorMessageOf(error));
-      }
-    }
-    return { id, confirmation: evidence.confirmation(), cleanupWarning: reportCleanupWarning };
+    const toggleCtx: SourceBatchToggleFlowContext = {
+      toggleAdmission: this.toggleAdmission,
+      isBlocked: (): boolean => this.latestProjection.receipt?.receipt.confirmation === 'unknown' || this.originalBlocked(),
+      isCurrentToggleSeq: (targetSeq: number): boolean => targetSeq === this.toggleSeq,
+      isCurrentSession: (targetSession: number): boolean => this.isCurrentSession(targetSession),
+      isRuntimeCurrent: (): boolean => ReaderRuntimeOwner.isCurrent(this.owner),
+      hasLoginUrl: (id: string): boolean => (this.sourceIndex.get(id)?.loginUrl?.trim().length ?? 0) > 0,
+      observeWrites: (evidence: ReaderWriteEvidence | undefined): void => this.gateway.observeWrites(evidence),
+      updateSource: (id: string, patch: SourcePatch, current: () => boolean): Promise<void> =>
+        this.withInternalMutation(() => this.gateway.updateSource(id, patch, current)),
+      waitForCoreIdle: (maxMillis: number, current: () => boolean): Promise<void> => this.waitForCoreIdle(maxMillis, current),
+      publishReceipt: (targetSession: number, action: string, sourceId: string, confirmation: CommitConfirmationKind,
+        readback: 'reading' | 'failed' | 'succeeded', refreshError?: string): void => {
+        this.publishReceipt(targetSession, action, sourceId, confirmation, readback, refreshError);
+      },
+      publishToggleReceipt: (targetSession: number, id: string, confirmation: CommitConfirmationKind,
+        readback: 'failed' | 'succeeded', obs: SourceToggleObservationIdentity | undefined, refreshError?: string): void => {
+        this.publishToggleReceipt(targetSession, id, confirmation, readback, obs, refreshError);
+      },
+      publishToggleSettled: (targetSession: number, id: string, confirmation: CommitConfirmationKind,
+        readback: 'failed' | 'succeeded', obs: SourceToggleObservationIdentity | undefined,
+        refreshError: string | undefined, freshSources: BookSource[]): void => {
+        this.publishToggleReceipt(targetSession, id, confirmation, readback, obs, refreshError, freshSources);
+      },
+      resetLoginProjection: (id: string): void => this.checkProjection.resetLoginProjection(id),
+      deleteDeniedLoginReport: (id: string): void => this.checkProjection.deleteDeniedLoginReport(id),
+      presentToggledSources: (ids: Set<string>, nextEnabled: boolean): void => this.presentToggledSources(ids, nextEnabled),
+      handlesSourceCleanup: (): boolean => this.gateway.handlesSourceCleanup(),
+      clearSourceCookieSession: (id: string): Promise<void> => this.owner.clearSourceCookieSession(id),
+      clearSourceCheckReports: (sourceIds: string[], current: () => boolean): Promise<SourceReportClearOutcome> =>
+        this.withInternalMutation(() => this.gateway.clearSourceCheckReports(sourceIds, current)),
+      loadSources: (current: () => boolean): Promise<BookSource[]> => this.gateway.loadSources(undefined, true, current),
+      catalogRevision: (): number => this.owner.sourceManagementCatalogRevision(),
+      presentSources: (rows: BookSource[]): void => this.presentSources(rows),
+      markRead: (revision: number): void => {
+        this.hasRead = true;
+        this.lastReadRevision = revision;
+      },
+      publishStatus: (kind: SourceManagementStatusKind, message: string): void => this.publishStatus(kind, message),
+      shouldScheduleExternalRefresh: (): boolean =>
+        this.owner.sourceManagementCatalogRevision() !== this.lastReadRevision && this.internalMutationDepth === 0,
+      scheduleExternalSilentRefresh: (): void => this.scheduleExternalSilentRefresh(),
+      logger: this.mutationLogger,
+    };
+    await runSourceBatchToggles(toggleCtx, tickets, enabled, seq, session, observation, onApplied);
   }
 
   private presentToggledSources(changed: Set<string>, enabled: boolean): void {
-    this.presentSources(this.sources.map((source: BookSource): BookSource => {
-      if (!changed.has(source.sourceId)) return source;
-      return {
-        sourceId: source.sourceId, name: source.name, baseUrl: source.baseUrl, enabled,
-        enabledExplore: source.enabledExplore, group: source.group, sourceVersion: source.sourceVersion,
-        category: source.category, loginUrl: source.loginUrl, loginState: source.loginState,
-        checkState: source.checkState, checkLevels: source.checkLevels, checkMessage: source.checkMessage,
-        checkReports: source.checkReports, lastCheckSummary: source.lastCheckSummary,
-        offlineDetectReportVersion: source.offlineDetectReportVersion,
-      };
-    }));
+    this.presentSources(buildToggledSourceRows(this.sources, changed, enabled));
   }
 
   private publishToggleReceipt(session: number, id: string, confirmation: CommitConfirmationKind,
@@ -1302,31 +901,28 @@ export class SourceOrchestrator {
     refreshError?: string, freshSources?: BookSource[]): void {
     const receipt = this.publishReceipt(session, 'toggle', id, confirmation, readback, refreshError).receipt;
     if (observation === undefined || !this.isCurrentSession(session) || observation.toggleSeq !== this.toggleSeq) return;
-    try {
-      const rows = freshSources?.filter((source: BookSource): boolean => source.sourceId === id) ?? [];
-      const observed = rows.length === 1 && sourceVerificationToggleAnchor(rows[0]) === observation.anchor ? rows[0] : undefined;
-      const settled: SourceToggleSettledObservation = {
-        phase: 'settled', owner: observation.owner, anchor: observation.anchor,
-        toggleSeq: observation.toggleSeq, requestedEnabled: observation.requestedEnabled,
-        confirmation: receipt.confirmation, readback, observedEnabled: observed?.enabled,
-      };
-      ReaderUIVerificationProbe.emit('source.toggle', 'business', settled);
-    } catch (_) {
-      // An incomplete probe is independent of the original write and read-back.
-    }
+    observeSourceToggleSettled(observation, id, receipt.confirmation, readback, freshSources);
   }
 
   private publishRead(session: number, phase: 'loading' | 'failed' | 'succeeded', message?: string,
     explicitLoading?: boolean): void {
     if (!this.isCurrentSession(session)) return;
-    this.latestProjection = { action: this.latestProjection.action, sourceId: this.latestProjection.sourceId,
-      receipt: this.latestProjection.receipt, confirmedParts: this.latestProjection.confirmedParts,
+    this.latestProjection = {
+      action: this.latestProjection.action,
+      sourceId: this.latestProjection.sourceId,
+      receipt: this.latestProjection.receipt,
+      confirmedParts: this.latestProjection.confirmedParts,
       importIdentity: this.latestProjection.importIdentity,
       original: this.gateway.originalMutationSnapshot(),
       explicitLoading: phase === 'loading' ? explicitLoading === true : false,
-      readFacts: projectOperationFacts({ phase,
-      value: this.hasRead ? this.sources : undefined, canRetry: phase === 'failed',
-      generation: ++sourceProjectionGeneration, message }) };
+      readFacts: projectOperationFacts({
+        phase,
+        value: this.hasRead ? this.sources : undefined,
+        canRetry: phase === 'failed',
+        generation: ++sourceProjectionGeneration,
+        message,
+      }),
+    };
     try { this.emitProjection(this.latestProjection); } catch (_) { /* Detached projection subscriber is ignored. */ }
   }
 
@@ -1336,14 +932,26 @@ export class SourceOrchestrator {
     if (importIdentity === undefined && (action === 'import' || action === 'toggle')) this.pendingImportReadback = undefined;
     const original = this.gateway.originalMutationSnapshot();
     if (original?.blocked && importIdentity === undefined) confirmation = original.confirmation;
-    const receipt = projectPersistedReceipt<BookSource[]>({ confirmation, readback, value: this.hasRead ? this.sources : undefined,
-      refreshError, canRetry: confirmation !== 'undispatched' && readback !== 'reading' && (readback === 'failed' || confirmation === 'unknown'),
-      generation: ++sourceProjectionGeneration });
+    const receipt = projectPersistedReceipt<BookSource[]>({
+      confirmation,
+      readback,
+      value: this.hasRead ? this.sources : undefined,
+      refreshError,
+      canRetry: confirmation !== 'undispatched' && readback !== 'reading' && (readback === 'failed' || confirmation === 'unknown'),
+      generation: ++sourceProjectionGeneration,
+    });
     const previous = this.latestProjection;
     const retainedParts = previous.importIdentity === importIdentity ? previous.confirmedParts : undefined;
-    this.latestProjection = { action, sourceId, receipt, readFacts: previous.readFacts,
-      confirmedParts: confirmedParts ?? retainedParts, importIdentity, original,
-      explicitLoading: previous.explicitLoading };
+    this.latestProjection = {
+      action,
+      sourceId,
+      receipt,
+      readFacts: previous.readFacts,
+      confirmedParts: confirmedParts ?? retainedParts,
+      importIdentity,
+      original,
+      explicitLoading: previous.explicitLoading,
+    };
     if (this.isCurrentSession(session)) {
       try { this.emitProjection(this.latestProjection); } catch (_) { /* Detached projection subscriber is ignored. */ }
     }
@@ -1355,57 +963,34 @@ export class SourceOrchestrator {
     return receipt;
   }
 
-  private sourceCheckSignature(source: BookSource): string {
-    return JSON.stringify([source.sourceId, source.sourceVersion ?? null, source.name, source.baseUrl,
-      source.enabled, source.enabledExplore, source.category, source.loginUrl ?? null,
-      source.group ?? null]);
-  }
-
   private captureSourceCheck(id: string, active?: () => boolean): SourceCheckCapture | undefined {
-    const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === id);
-    if (!this.isCurrentSession(this.session) || source === undefined) return undefined;
-    const previous = this.checkingSourceIds.get(id);
-    if (previous !== undefined && this.isCurrentSourceCheck(previous)) return undefined;
-    const capture: SourceCheckCapture = { sourceId: id, sourceVersion: source.sourceVersion,
-      signature: this.sourceCheckSignature(source), session: this.session, active };
-    this.checkingSourceIds.set(id, capture);
-    return capture;
+    return this.checkProjection.capture(
+      id,
+      this.session,
+      this.sources,
+      (session: number): boolean => this.isCurrentSession(session),
+      active,
+    );
   }
 
   private isCurrentSourceCheck(capture: SourceCheckCapture): boolean {
-    const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === capture.sourceId);
-    return this.isCurrentSession(capture.session) && this.checkingSourceIds.get(capture.sourceId) === capture &&
-      capture.active?.() !== false && source !== undefined && this.sourceCheckSignature(source) === capture.signature;
+    return this.checkProjection.isCurrent(
+      capture,
+      this.sources,
+      (session: number): boolean => this.isCurrentSession(session),
+    );
   }
 
   private async validateSourceCheck(capture: SourceCheckCapture,
     expected?: SourceDefinitionSnapshot): Promise<SourceDefinitionSnapshot | undefined> {
-    if (!this.isCurrentSourceCheck(capture)) return undefined;
-    const definition = await this.gateway.readSourceDefinition(capture.sourceId,
-      (): boolean => this.isCurrentSourceCheck(capture));
-    if (!this.isCurrentSourceCheck(capture)) return undefined;
-    const baseline = expected ?? capture.definition;
-    if (definition !== undefined &&
-      (capture.sourceVersion === undefined || definition.sourceVersion === capture.sourceVersion) &&
-      (baseline === undefined || definition.identity === baseline.identity)) {
-      capture.definition = definition;
-      return definition;
-    }
-    // Re-read authoritative row metadata only for a changed/deleted definition.
-    // A stale diagnostic must not stamp the replacement with its old outcome.
-    const rows = await this.gateway.loadSources(capture.sourceId, false,
-      (): boolean => this.isCurrentSourceCheck(capture));
-    if (!this.isCurrentSourceCheck(capture)) return undefined;
-    const replacement = rows.find((source: BookSource): boolean => source.sourceId === capture.sourceId);
-    const current: BookSource[] = [];
-    for (const source of this.sources) {
-      if (source.sourceId !== capture.sourceId) current.push(source);
-      else if (replacement !== undefined) current.push(replacement);
-    }
-    this.checkResults.delete(capture.sourceId);
-    this.checkingSourceIds.delete(capture.sourceId);
-    this.presentSources(current);
-    return undefined;
+    return this.checkProjection.validate(
+      this.gateway,
+      capture,
+      (): BookSource[] => this.sources,
+      (session: number): boolean => this.isCurrentSession(session),
+      (rows: BookSource[]): void => this.presentSources(rows),
+      expected,
+    );
   }
 
   private async publishSourceCheckFailure(capture: SourceCheckCapture,
@@ -1438,30 +1023,16 @@ export class SourceOrchestrator {
 
   private applySourceCheckOutcome(outcome: SourceCheckOutcome, capture: SourceCheckCapture,
     checkedAtMs: number = Date.now(), completedLogin: boolean = false): boolean {
-    if (!this.isCurrentSourceCheck(capture) || outcome.sourceId !== capture.sourceId) return false;
-    if (outcome.report?.ruleDigest !== undefined && capture.definition?.sourceVersion !== undefined &&
-      outcome.report.ruleDigest !== capture.definition.sourceVersion) {
-      this.setCheckProjection(capture.sourceId, 'unchecked', [], '检测结果与当前书源版本不一致');
-      return false;
-    }
-    const entry: SourceCheckHistoryEntry | undefined = outcome.report === undefined ? undefined :
-      { checkedAtMs, stale: false, report: outcome.report };
-    this.importedReports.delete(capture.sourceId);
-    this.deniedLoginReports.delete(capture.sourceId);
-    const source = this.sources.find((candidate: BookSource): boolean => candidate.sourceId === capture.sourceId);
-    if (source?.enabled === true && (source.loginUrl?.trim().length ?? 0) > 0) {
-      if (sourceV9AuthenticationDenied(outcome)) {
-        this.verifiedLoginSources.delete(capture.sourceId);
-        if (entry !== undefined) this.deniedLoginReports.set(capture.sourceId, entry.report.traceId);
-      } else if (completedLogin && outcome.available && outcome.levelsPassed.includes('L1') && outcome.levelsPassed.includes('L2')) {
-        this.verifiedLoginSources.set(capture.sourceId, capture.signature);
-      }
-    }
-    this.setCheckProjection(outcome.sourceId, outcome.available ? 'passed' : 'failed', outcome.levelsPassed,
-      outcome.available ? `${outcome.mode === 'explore' ? '发现' : '搜索'}检测通过 · ${outcome.durationMs}ms` :
-        outcome.failureReason ?? '检测失败', entry);
-    this.observeOfflineDetectResult(capture, outcome);
-    return true;
+    return this.checkProjection.applyOutcome(
+      outcome,
+      capture,
+      checkedAtMs,
+      completedLogin,
+      this.sources,
+      this.sourceIndex,
+      (session: number): boolean => this.isCurrentSession(session),
+      (): void => this.deferSourcePresentation(),
+    );
   }
 
   private setCheckProjection(
@@ -1471,34 +1042,22 @@ export class SourceOrchestrator {
     message: string,
     entry?: SourceCheckHistoryEntry,
   ): void {
-    const source = this.checkResults.get(id) ?? this.sourceIndex.get(id);
-    if (source === undefined) return;
-    const history = entry === undefined ? source.checkReports :
-      [entry].concat((source.checkReports ?? []).filter((existing: SourceCheckHistoryEntry): boolean =>
-        existing.report.traceId !== entry.report.traceId));
-    this.checkResults.set(id, retainSourceV9Check(source, state, levels, message, history));
+    this.checkProjection.setProjection(
+      id,
+      state,
+      levels,
+      message,
+      this.sourceIndex,
+      (): void => this.deferSourcePresentation(),
+      entry,
+    );
+  }
+
+  private deferSourcePresentation(): void {
     const session = this.session;
     this.sourcePublication.defer((): void => {
       if (this.isCurrentSession(session)) this.presentSources(this.sources);
     });
-  }
-
-  private async updateSourceWithRetry(id: string, enabled: boolean, current: () => boolean): Promise<void> {
-    try {
-      await this.withInternalMutation(() => this.gateway.updateSource(id, { enabled }, current));
-      return;
-    } catch (error) {
-      const err = error as Error;
-      if (!isPendingTransactionError(err)) {
-        throw err;
-      }
-      // A pending external Host operation blocked the toggle. Wait until Core
-      // reports idle, then retry once; a genuine mismatch echo is rethrown
-      // above and never retried.
-      await this.waitForCoreIdle(5000, current);
-      if (!current()) throw new Error('书源启停意图已退役');
-      await this.withInternalMutation(() => this.gateway.updateSource(id, { enabled }, current));
-    }
   }
 
   private async loadSourcesWithRetry(session: number): Promise<BookSource[]> {
@@ -1518,89 +1077,40 @@ export class SourceOrchestrator {
     }
   }
 
-  /**
-   * Polls `runtime.status` until Core reports no pending Host operations
-   * (bounded). `runtime.status` is exempt from the persistence-transaction
-   * gate, so it stays responsive while other commands are rejected.
-   */
   private async waitForCoreIdle(maxMillis: number,
     current: () => boolean = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner)): Promise<void> {
-    const deadline = Date.now() + maxMillis;
-    while (Date.now() < deadline) {
-      if (!current()) throw new Error('书源原操作已退役');
-      try {
-        const result = await this.owner.request('runtime.status', {}, {
-          canDispatch: current,
-        });
-        const pending = result.data['pendingHostOperationCount'] as number | undefined;
-        if (pending === 0) {
-          return;
-        }
-      } catch (error) {
-        // The probe itself failed transiently; keep polling until the deadline.
-        hilog.warn(DOMAIN, 'Reader',
-          'runtime.status probe failed during idle wait: %{private}s', (error as Error).message);
-      }
-      await delay(250);
-    }
+    await waitForCoreIdle(this.owner, maxMillis, current, (message: string): void => {
+      hilog.warn(DOMAIN, 'Reader', 'runtime.status probe failed during idle wait: %{private}s', message);
+    });
   }
 
   private isCurrentSession(session: number): boolean {
-    try { return this.presentationIdentity !== undefined && ReaderRuntimeOwner.isCurrent(this.owner) &&
-      this.isCurrent() && session === this.session; } catch (_) { return false; }
+    try {
+      return this.presentationIdentity !== undefined && ReaderRuntimeOwner.isCurrent(this.owner) &&
+        this.isCurrent() && session === this.session;
+    } catch (_) {
+      return false;
+    }
   }
 
   private presentSources(sources: BookSource[]): void {
     this.sourcePublication.cancelDeferred();
-    const byId = sources === this.sources ? this.sourceIndex : new SourceListIndex(sources);
-    this.verifiedLoginSources.forEach((signature: string, id: string): void => {
-      const source = byId.get(id);
-      if (source === undefined || this.sourceCheckSignature(source) !== signature) this.verifiedLoginSources.delete(id);
-    });
-    this.checkingSourceIds.forEach((capture: SourceCheckCapture, id: string): void => {
-      const source = byId.get(id);
-      if (capture.session !== this.session || source === undefined ||
-        this.sourceCheckSignature(source) !== capture.signature) this.checkingSourceIds.delete(id);
-    });
-    this.checkResults.forEach((checked: BookSource, id: string): void => {
-      const source = byId.get(id);
-      if (source === undefined || this.sourceCheckSignature(source) !== this.sourceCheckSignature(checked)) this.checkResults.delete(id);
-    });
-    const rows = sources.map((source: BookSource): BookSource => {
-      const previous = this.checkResults.get(source.sourceId);
-      const clearedAt = this.reportClearTimes.get(source.sourceId) ?? 0;
-      const history = (source.checkReports ?? []).filter((entry: SourceCheckHistoryEntry): boolean =>
-        entry.checkedAtMs > clearedAt);
-      const local = previous?.checkReports?.[0];
-      if (local !== undefined && local.checkedAtMs > clearedAt && local.checkedAtMs > (history[0]?.checkedAtMs ?? 0) &&
-        local.report.traceId !== history[0]?.report.traceId) history.unshift(local);
-      const imported = this.importedReports.get(source.sourceId);
-      if (imported !== undefined) {
-        const observed = imported.observedAtMs ?? 0;
-        const report = imported.report.report;
-        if (source.sourceVersion !== imported.sourceVersion || observed <= clearedAt ||
-          observed <= (history[0]?.checkedAtMs ?? 0)) this.importedReports.delete(source.sourceId);
-        else if (report !== undefined) history.unshift({ report, stale: false, checkedAtMs: observed });
-      }
-      const deniedTrace = this.deniedLoginReports.get(source.sourceId);
-      const deniedCurrent = deniedTrace !== undefined && deniedTrace === history[0]?.report.traceId;
-      if (deniedTrace !== undefined && !deniedCurrent) this.deniedLoginReports.delete(source.sourceId);
-      const projected = projectSourceV9Check(source, history, previous, clearedAt, deniedCurrent,
-        this.verifiedLoginSources.has(source.sourceId));
-      if (projected.loginState === 'expired') this.verifiedLoginSources.delete(source.sourceId);
-      return projected;
-    });
+    const rows = this.checkProjection.projectPresentedSources(sources, this.sources, this.sourceIndex, this.session);
     const next = this.sourcePublication.accept(rows);
     if (next === this.sources) return;
     this.sources = next;
     this.sourceIndex = new SourceListIndex(next);
-    if (this.isCurrentSession(this.session)) { try { this.emit(this.sources); } catch (_) { /* Detached source list subscriber is ignored. */ } }
+    if (this.isCurrentSession(this.session)) {
+      try { this.emit(this.sources); } catch (_) { /* Detached source list subscriber is ignored. */ }
+    }
   }
 
   private publishStatus(kind: SourceManagementStatusKind, message: string): void {
     if (this.isCurrentSession(this.session)) {
-      const original=this.gateway.originalMutationSnapshot();
-      try { this.emitStatus(original?.blocked ? 'warning' : kind,original?.blocked ? original.message : message); } catch (_) { /* Detached status subscriber is ignored. */ }
+      const original = this.gateway.originalMutationSnapshot();
+      try {
+        this.emitStatus(original?.blocked ? 'warning' : kind, original?.blocked ? original.message : message);
+      } catch (_) { /* Detached status subscriber is ignored. */ }
     }
   }
 }
