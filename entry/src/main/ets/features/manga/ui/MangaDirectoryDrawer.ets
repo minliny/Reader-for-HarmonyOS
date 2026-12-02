@@ -1,5 +1,5 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MangaDirectoryCurrentFooter } from './MangaDirectoryCurrentFooter';
@@ -416,6 +416,10 @@ export function MangaDirectorySheet(host: MangaDirectoryDrawer, directoryIdentit
       }).attributeModifier(new ReaderPanelFrame('manga-directory-sheet', host.scene.sheet().sheetScheme(), host.scene.sheet().widePanel(), undefined,
         host.scene.sheet().surfaceMaterial('modalSheet')));
     }.width(host.scene.sheet().panelWidth()).height(host.scene.sheet().widePanel() ? host.scene.sheet().panelHeight() : undefined)
+      .borderRadius(readerPanelOuterRadius('manga-directory-sheet', host.scene.sheet().widePanel()))
+      .shadow(readerPanelOuterShadow('manga-directory-sheet', host.scene.sheet().sheetScheme(),
+        host.scene.sheet().surfaceMaterial('modalSheet'), host.scene.sheet().widePanel()))
+      .clip(false)
       .translate({ x: host.scene.sheet().widePanel() ? host.scene.sheet().panelOffset : 0, y: host.scene.sheet().widePanel() ? 0 : host.scene.sheet().panelOffset })
       .opacity(host.scene.sheet().panelOpacity)
       // Keep hit-testing enabled on sheet children across wide and narrow viewports.

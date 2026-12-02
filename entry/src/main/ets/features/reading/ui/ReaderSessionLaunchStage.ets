@@ -64,7 +64,7 @@ export struct ReaderSessionLaunchStage {
     const pressed = this.interactionEnabled && this.sample.pauseOpacity > 0 && this.pressPointer >= 0;
     const material = this.sample.canonicalSurfaceOpacity > 0 ? this.material : undefined;
     const density = this.paintDensity();
-    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.native ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
+    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.native ? 1 : 0}:${material.frosted ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
     if (this.cachedCapsuleFrameModifier !== undefined && this.cachedCapsuleFrameKey === key) {
       return this.cachedCapsuleFrameModifier;
     }

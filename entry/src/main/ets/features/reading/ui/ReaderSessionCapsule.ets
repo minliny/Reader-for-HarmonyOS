@@ -11,7 +11,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
-import { applyReaderImmersiveMaterial, defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { applyReaderImmersiveMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
@@ -111,24 +111,29 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     if (this.material?.native === true) {
       instance.backgroundEffect(undefined).backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).borderRadius(READER_SESSION_CAPSULE_RADIUS)
-        .shadow(undefined);
+        .shadow(undefined).clip(false);
       applyReaderImmersiveMaterial(instance, this.material);
       return;
     }
     applyReaderImmersiveMaterial(instance, undefined);
     if (this.material?.frosted === true) {
       instance.backgroundColor(Color.Transparent).backgroundEffect(readerFrostedBarMaterial(this.scheme))
-        .borderRadius(READER_SESSION_CAPSULE_RADIUS);
-    } else {
-      const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
-      instance.backgroundEffect(undefined);
-      new ReaderPressFeedback(fill, this.scheme, READER_SESSION_CAPSULE_RADIUS,
-        READER_SESSION_CAPSULE_RADIUS, true, this.pressed).applyNormalAttribute(instance);
+        .border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
+        .borderRadius(READER_SESSION_CAPSULE_RADIUS)
+        .shadow(READER_NO_SHADOW)
+        .clip(true);
+      return;
     }
+    const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
+    instance.backgroundEffect(undefined);
+    new ReaderPressFeedback(fill, this.scheme, READER_SESSION_CAPSULE_RADIUS,
+      READER_SESSION_CAPSULE_RADIUS, true, this.pressed).applyNormalAttribute(instance);
     instance.border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
       .shadow({ radius: READER_SESSION_CAPSULE_SHADOW.radius * this.density,
         color: this.shadow.length > 0 ? this.shadow : readerAppColor('app.shadow.menu', this.scheme),
-        offsetX: 0, offsetY: READER_SESSION_CAPSULE_SHADOW.offsetY * this.density });
+        offsetX: 0, offsetY: READER_SESSION_CAPSULE_SHADOW.offsetY * this.density,
+        type: ShadowType.COLOR, fill: false })
+      .clip(false);
   }
 }
 

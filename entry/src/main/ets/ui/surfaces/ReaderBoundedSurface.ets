@@ -1,4 +1,8 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import type {
+  ReaderNavigationPreferences,
+  ReaderSurfaceMaterialDecision,
+  ReaderSurfaceMaterialRole,
+} from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
   readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,
@@ -48,8 +52,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
       instance.width(this.width).height(height).constraintSize({ maxWidth: '100%', maxHeight });
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme),
         { width: side ? { left: 1 } : { top: 1 }, color: readerAppColor(spec.lineRole, this.scheme) },
-        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'),
-        readerSurfaceElevation('sheet', this.scheme));
+        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'));
       instance.borderRadius(corners).clip(true);
       return;
     }
@@ -66,7 +69,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         .padding({ left: this.insets.left, right: this.insets.right, top: paddingTop, bottom: paddingBottom });
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme),
         side ? { width: { left: 1 }, color: readerAppColor(spec.lineRole, this.scheme) } : undefined,
-        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'), READER_NO_SHADOW);
+        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'));
       instance.borderRadius(corners)
         .hitTestBehavior(HitTestMode.Default).clip(true);
       return;
@@ -80,7 +83,6 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         { width: { top: spec.hostBorderWidth },
           color: frosted ? readerFrostedSheetBorder(this.scheme) : readerAppColor(spec.hostBorderRole, this.scheme) },
         readerNativeSurfaceOutline(this.scheme, corners, 'top'),
-        readerSurfaceElevation(spec.hostElevation, this.scheme),
         readerAppColor(spec.hostBackgroundRole, this.scheme));
       instance.borderRadius(corners).hitTestBehavior(HitTestMode.Default).clip(true);
       return;
@@ -91,7 +93,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme, READER_GLASS_BLUR_VP),
         { width: spec.borderWidth, color: readerAppColor(spec.surfaceBorderRole, this.scheme) },
         readerNativeSurfaceOutline(this.scheme, spec.borderRadius));
-      instance.borderRadius(spec.borderRadius);
+      instance.borderRadius(spec.borderRadius).clip(true);
       return;
     }
     if (this.id === 'local-import-selection' || this.id === 'local-import-progress' || this.id === 'local-import-result-content') {
@@ -117,30 +119,24 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
     }
     const spec = resolvePopupSpec(this.id === 'tts-config-picker' ? 'tts-config-picker' : 'tts-config-manager');
     const radius = spec.borderRadius;
-    const density = readerWindowMetrics().densityPixels;
     instance.width(this.width).height(height).constraintSize({ maxWidth: '100%', maxHeight });
     this.applyMaterialFrame(instance,
       this.id === 'tts-config-picker' ? readerFrostedPanelMaterial(this.scheme, READER_GLASS_BLUR_VP) :
         readerFrostedPanelMaterial(this.scheme),
       { width: spec.borderWidth, color: readerAppColor(spec.surfaceBorderRole, this.scheme) },
       readerNativeSurfaceOutline(this.scheme, radius),
-      {
-        radius: spec.shadowRadius * density,
-        color: readerAppColor(spec.surfaceShadowRole, this.scheme),
-        offsetY: spec.shadowOffsetY * density,
-      },
       readerAppColor(spec.surfaceBackgroundRole, this.scheme));
     instance.borderRadius(radius).clip(true);
   }
 
   private applyMaterialFrame(instance: CommonAttribute, background: BackgroundEffectOptions,
-    border: BorderOptions | undefined, outline: OutlineOptions, shadow?: ShadowOptions, solidBackground?: string): void {
+    border: BorderOptions | undefined, outline: OutlineOptions, solidBackground?: string): void {
     const native = this.material?.native === true;
     const frosted = !native && this.material?.frosted === true;
     instance.backgroundColor(native || frosted ? Color.Transparent : (solidBackground ?? readerAppColor('TOK_SURFACE_SOLID', this.scheme)))
       .backgroundEffect(frosted ? background : undefined)
       .border(native ? { width: 0, color: Color.Transparent } : border)
-      .shadow(native || frosted ? READER_NO_SHADOW : shadow);
+      .shadow(READER_NO_SHADOW);
     applyReaderImmersiveMaterial(instance, this.material);
     instance.outline(native ? outline : undefined);
   }
@@ -207,6 +203,18 @@ export struct ReaderBoundedSurface {
     } else if (this.specId === 'local-import-result-content') {
       Column() { this.header(); this.body(); this.actions(); }.alignItems(HorizontalAlign.Start)
         .attributeModifier(this.frameModifier()).id(this.transitionNativeId()).onAppear((): void => this.observeMount());
+    } else if (this.outerShadow() !== undefined) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column({ space: this.specId === 'reader-replace-editor' ? 8 : 0 }) { this.header(); this.body(); this.actions(); }
+          .attributeModifier(this.frameModifier());
+      }
+      .borderRadius(this.outerCorners())
+      .shadow(this.outerShadow())
+      .clip(false)
+      .id(this.auditMountedRoot && READER_LAYOUT_DEBUG_BUILD ? this.boundedNativeId() : this.transitionNativeId())
+      .customProperty(READER_LAYOUT_SURFACE_HINT, this.layoutAuditHint())
+      .onAppear((): void => this.observeMount())
+      .onDisAppear((): void => this.layoutOverlay?.unmount());
     } else {
       Column({ space: this.specId === 'reader-replace-editor' ? 8 : 0 }) { this.header(); this.body(); this.actions(); }
         .attributeModifier(this.frameModifier())
@@ -217,15 +225,67 @@ export struct ReaderBoundedSurface {
     }
   }
 
+  private effectiveScheme(): string {
+    return this.scheme === 'auto' ? this.appThemeScheme : this.scheme;
+  }
+
+  private materialRole(): ReaderSurfaceMaterialRole | undefined {
+    if (this.specId === 'source-switch-window' || this.specId === 'tts-config-picker') return 'popoverMenu';
+    if (this.specId === 'source-switch-drawer' || this.specId === 'reader-action-sheet' ||
+      this.specId === 'download-sheet' || this.specId === 'tts-config-manager') return 'modalSheet';
+    return undefined;
+  }
+
+  private surfaceMaterial(): ReaderSurfaceMaterialDecision | undefined {
+    const role = this.materialRole();
+    return role === undefined ? undefined :
+      readerSurfaceMaterialDecision(role, this.appearancePreferences, this.effectiveScheme(), this.systemScheme);
+  }
+
+  private outerShadow(): ShadowOptions | undefined {
+    if (this.specId !== 'source-switch-drawer' && this.specId !== 'download-sheet' &&
+      this.specId !== 'tts-config-picker' && this.specId !== 'tts-config-manager') {
+      return undefined;
+    }
+    const material = this.surfaceMaterial();
+    if (material?.native === true || material?.frosted === true) {
+      return READER_NO_SHADOW;
+    }
+    const scheme = this.effectiveScheme();
+    if (this.specId === 'source-switch-drawer') {
+      return readerSurfaceElevation('sheet', scheme);
+    }
+    if (this.specId === 'download-sheet') {
+      return readerSurfaceElevation(resolveSheetSpec('download-sheet').hostElevation, scheme);
+    }
+    const spec = resolvePopupSpec(this.specId === 'tts-config-picker' ? 'tts-config-picker' : 'tts-config-manager');
+    const density = readerWindowMetrics().densityPixels;
+    return {
+      radius: spec.shadowRadius * density,
+      color: readerAppColor(spec.surfaceShadowRole, scheme),
+      offsetY: spec.shadowOffsetY * density,
+      type: ShadowType.COLOR,
+      fill: false,
+    };
+  }
+
+  private outerCorners(): number | OutlineRadiuses {
+    if (this.specId === 'source-switch-drawer') {
+      const spec = resolveDrawerSpec(this.specId);
+      const side = this.placement === 'side';
+      return side ? { topLeft: 22, bottomLeft: 22, topRight: 0, bottomRight: 0 } :
+        { topLeft: spec.cornerRadius, topRight: spec.cornerRadius };
+    }
+    if (this.specId === 'download-sheet') {
+      const spec = resolveSheetSpec('download-sheet');
+      return { topLeft: spec.borderRadius, topRight: spec.borderRadius };
+    }
+    const spec = resolvePopupSpec(this.specId === 'tts-config-picker' ? 'tts-config-picker' : 'tts-config-manager');
+    return spec.borderRadius;
+  }
+
   private frameModifier(): AttributeModifier<CommonAttribute> {
-    const role = this.specId === 'source-switch-window' || this.specId === 'tts-config-picker' ? 'popoverMenu' :
-      this.specId === 'source-switch-drawer' || this.specId === 'reader-action-sheet' ||
-      this.specId === 'download-sheet' || this.specId === 'tts-config-manager' ?
-        'modalSheet' : undefined;
-    const effectiveScheme = this.scheme === 'auto' ? this.appThemeScheme : this.scheme;
     return new ReaderBoundedFrameModifier(this.specId, this.surfaceWidth, this.surfaceHeight,
-      effectiveScheme, this.placement, this.maxSurfaceHeight, this.safeInsets,
-      role === undefined ? undefined : readerSurfaceMaterialDecision(role, this.appearancePreferences,
-        effectiveScheme, this.systemScheme));
+      this.effectiveScheme(), this.placement, this.maxSurfaceHeight, this.safeInsets, this.surfaceMaterial());
   }
 }

@@ -308,6 +308,10 @@ test('Batch A: fallback systemMaterial clear, clip/shadow split, and Rules heade
     'features/settings/ui/SettingsSelectOverlay.ets',
     'ui/controls/ReaderSelectPanel.ets',
     'ui/surfaces/ReaderPanelFrame.ets',
+    'ui/surfaces/ReaderBoundedSurface.ets',
+    'ui/chrome/ReaderReadingTopBar.ets',
+    'ui/chrome/PageBackBar.ets',
+    'ui/patterns/ReaderBottomTabBar.ets',
   ]) {
     const lines = readEts(rel).split('\n');
     for (let i = 0; i < lines.length; i += 1) {
