@@ -11,6 +11,19 @@ import type {
   TxtTocRuleDraft,
 } from '../application/RulesManagementGateway';
 
+export type {
+  DictRuleDraft,
+  ManagedDictRule,
+  ManagedReplaceRule,
+  ManagedRuleSubscription,
+  ManagedTxtTocRule,
+  ReplaceRuleDraft,
+  RuleSourceChange,
+  RuleSourceSubscriptionPreview,
+  RuleSubscriptionDraft,
+  TxtTocRuleDraft,
+} from '../application/RulesManagementGateway';
+
 export type RulesTabKind = 'replace' | 'txt' | 'dict' | 'subscription';
 
 export interface SubscriptionPreviewSummary {
