@@ -107,7 +107,8 @@ try {
   assert.deepEqual(findBuiltHaps(hapOutputs, 'local', 'iteration'), ['entry-default-signed.hap']);
   assert.throws(() => findBuiltHaps(hapOutputs, 'local', 'acceptance'), /did not produce the unsigned HAP/);
   const pipelineSources = [pipelineEntry, ...[
-    'locks-and-retention', 'workspace-fingerprint', 'build-and-sign', 'deploy-and-verify',
+    'locks-and-retention', 'workspace-fingerprint', 'pipeline-runtime', 'sandbox-sync', 'signing-and-verify',
+    'native-inputs', 'build-and-sign', 'deploy-and-verify',
   ].map(name => join(scripts, 'hap-pipeline', `${name}.mjs`))];
   for (const path of pipelineSources) {
     const source = readFileSync(path, 'utf8').replace(/^#!.*\n/, '');

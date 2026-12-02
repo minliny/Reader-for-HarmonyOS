@@ -189,6 +189,25 @@ test('copySourceSandbox omits docs, tests, and CI metadata directories outside B
   }
 });
 
+test('copySourceSandbox incremental sync purges pre-existing excluded root dirs and omitted paths while preserving build caches', t => {
+  const { source, destination, cache, put } = fixture(t);
+  put(source, 'docs/guide.md', 'documentation');
+  put(source, 'tests/sample.test.ts', 'unit test');
+  put(source, 'tools/helper.mjs', 'export {};');
+  put(destination, 'docs/stale.md', 'legacy copied doc');
+  put(destination, 'tests/stale.test.ts', 'legacy copied test');
+  put(destination, 'tools/stale.mjs', 'legacy copied tool');
+  put(destination, 'entry/build/generated.txt', 'excluded output');
+  put(destination, '.hvigor/cache.json', '{}');
+  const snapshot = copySourceSandbox(source, destination, cache, { incremental: true, omitted: [otherAbi] });
+  assert.deepEqual(snapshot, sourceSnapshot(destination));
+  for (const purged of ['docs', 'tests', 'tools', otherAbi]) {
+    assert.equal(existsSync(join(destination, purged)), false, `${purged} should be purged on incremental sync`);
+  }
+  assert.equal(readFileSync(join(destination, 'entry/build/generated.txt'), 'utf8'), 'excluded output');
+  assert.equal(readFileSync(join(destination, '.hvigor/cache.json'), 'utf8'), '{}');
+});
+
 test('requiredHapResources keeps only lightweight bundled assets and excludes externalized fonts-pack CJK fonts', t => {
   const root = mkdtempSync(join(tmpdir(), 'reader-hap-required-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
