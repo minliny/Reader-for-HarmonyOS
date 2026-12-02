@@ -132,6 +132,7 @@ export interface SharedDownloadSheetHost {
   confirmationCopy(): string;
   confirmationActionAvailable(): boolean;
   confirmationAreaHandler(opening: number, presentation: number): (_old: Area, area: Area) => void;
+  sheetAreaHandler(slot: 'title' | 'footer' | 'operations-header', opening: number): (_old: Area, area: Area) => void;
   sendAction(action: 'download' | 'pause' | 'cancel' | 'deleteLocal' | 'cleanup'): void;
 }
 
