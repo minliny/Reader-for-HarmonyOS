@@ -17,7 +17,14 @@ import {
   type ReaderControlAppearanceFontMinimumInput,
   type ReaderControlAppearanceMinimumInput,
 } from './ReaderControlAppearanceMinimum';
-import { readerAppearanceSelectOptions } from './ReaderControlAppearanceHelpers';
+import {
+  ReaderFontMotionFrameCallback,
+  readerAppearanceSelectOptions,
+  type ReaderAppearanceScrollPair,
+  type ReaderControlAppearancePoint,
+  type ReaderControlSelectNativeFrame,
+  type ReaderControlSelectNativeTrace,
+} from './ReaderControlAppearanceHelpers';
 import {
   readerControlAppearanceFontActor,
   readerControlAppearanceFontDropIndex,
@@ -28,13 +35,6 @@ import {
   type ReaderControlAppearanceMinimumProfile,
 } from './ReaderControlAppearanceGeometry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import {
-  ReaderFontMotionFrameCallback,
-  type ReaderAppearanceScrollPair,
-  type ReaderControlAppearancePoint,
-  type ReaderControlSelectNativeFrame,
-  type ReaderControlSelectNativeTrace,
-} from './ReaderControlAppearanceHelpers';
 
 export function computeAppearanceRestoreScrollTarget(
   offset: number,

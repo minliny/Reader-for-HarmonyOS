@@ -1,8 +1,10 @@
 import { common } from '@kit.AbilityKit';
-import { copyReaderShareText } from '../application/ReadingPlatformBridge';
-import { ReaderSystemShareHost } from '../application/ReadingPlatformBridge';
+import {
+  copyReaderShareText,
+  ReaderSystemShareHost,
+  type ReaderDocumentSaveResult,
+} from '../application/ReadingPlatformBridge';
 import { ReaderShareActions, type ReaderShareResult } from '../application/ReaderShareActions';
-import type { ReaderDocumentSaveResult } from '../application/ReadingPlatformBridge';
 
 let nextSelectionShareAnchor: number = 0;
 

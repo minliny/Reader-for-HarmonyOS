@@ -20,7 +20,7 @@ import { STORAGE_BOOTSTRAP_RESOURCE, publishStorageDeliveryContract } from '../l
 import { DEFAULT_ARTIFACT_ROOT, acquireHapBuildWorkspace, applyHapRetention, planHapRetention,
   timestampId, writeJson } from './locks-and-retention.mjs';
 import { checkNativeInputs, generateAcceptanceProvenance, nativeProvenanceArguments,
-  resolveCoreProfile, resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
+  resolveBookturnCxxSccacheLauncher, resolveCoreProfile, resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, LIVE_SOURCE_TIMEOUT_MS, beginBuildTracking, buildTimingBreakdown,
   capture, endBuildTracking, finishBuildAttempt, getActiveBuildAttempt, getActiveBuildTimings, gitRecord,
   isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, recordBuildElapsed,
@@ -304,6 +304,16 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     const moduleProfile = parseBuildProfile(resolve(REPO_ROOT, 'entry/build-profile.json5'), sourceRecord('entry/build-profile.json5'));
     if (!moduleProfile.buildOption?.externalNativeOptions) fail('entry Native build options are missing');
     moduleProfile.buildOption.externalNativeOptions.abiFilters = [abi];
+    const bookturnCxxLauncher = measureBuildStep('toolchain.bookturnSccacheProbe', () =>
+      resolveBookturnCxxSccacheLauncher(resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT }), sandboxRoot, abi, buildLease.env));
+    if (bookturnCxxLauncher) {
+      const existingArgs = (moduleProfile.buildOption.externalNativeOptions.arguments || '').trim();
+      if (!/CMAKE_CXX_COMPILER_LAUNCHER/.test(existingArgs)) {
+        const escaped = /\s/.test(bookturnCxxLauncher) ? `"${bookturnCxxLauncher}"` : bookturnCxxLauncher;
+        moduleProfile.buildOption.externalNativeOptions.arguments =
+          existingArgs ? `${existingArgs} -DCMAKE_CXX_COMPILER_LAUNCHER=${escaped}` : `-DCMAKE_CXX_COMPILER_LAUNCHER=${escaped}`;
+      }
+    }
     const overrides = new Map([['entry/build-profile.json5', { bytes: Buffer.from(JSON.stringify(moduleProfile, null, 2) + '\n'),
       mode: sourceRecord('entry/build-profile.json5').mode }]]);
     if (abiBootstrapOverride) {

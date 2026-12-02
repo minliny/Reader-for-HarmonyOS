@@ -20,14 +20,20 @@ import {
   PreviousChapterMeasurement,
   ReaderMaterializedChapterContext,
 } from '../presentation/ReaderPagePresentationModels';
-import type { ReadingChapterWindow } from '../application/ReadingChapterWindow';
+import type {
+  ReadingChapterWindow,
+  ReadingSessionChapter,
+  ReadingSessionImage,
+} from '../application/ReadingChapterWindow';
 import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
 import type { ReaderPageTurnInputHostPort as ReaderPageTurnInputHost } from './ReaderReadingHostContracts';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
+import type {
+  ReaderChapterRangeAcquisition,
+  ReaderReadingChapterAcquisitionHost,
+} from './ReaderReadingChapterAcquisitionHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
-import { type ReaderChapterRangeAcquisition } from './ReaderReadingChapterAcquisitionHost';
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
@@ -39,7 +45,6 @@ import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../applicat
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
-import { type ReadingSessionChapter, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { collectReadingParagraphUtf16Ranges, readingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import { lastMeasurableParagraphScalar, projectRetainedReadingParagraphWindow, type ReadingChapterMeasurementProjection, type ReadingMeasurementStart } from '../application/ReadingChapterMeasurementPreparation';
 import { copyReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';

@@ -44,3 +44,8 @@ test('interactive public subresources are admitted without expanding cookie obse
   assert.match(admission, /if \(mainFrame\) job\.observedHosts\.add\(host\);\s*return false;/);
   assert.doesNotMatch(admission, /!mainFrame[\s\S]*observedHosts\.add\(host\)/);
 });
+
+test('interactive login cookie clear retries are bounded by MAX_INTERACTIVE_CLEAR_RETRIES', () => {
+  assert.match(arkWebSource, /const MAX_INTERACTIVE_CLEAR_RETRIES = \d+;/);
+  assert.match(arkWebSource, /SOURCE_LOGIN_COOKIE_CLEAR_RETRY_EXCEEDED/);
+});

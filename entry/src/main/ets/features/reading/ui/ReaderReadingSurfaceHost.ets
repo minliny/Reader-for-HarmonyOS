@@ -57,8 +57,11 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
-import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../application/ReadingPlatformBridge';
-import { readerHardwareKeyboardShortcut } from '../application/ReadingPlatformBridge';
+import {
+  HarmonySmartGestureHost,
+  ReaderSmartGestureShortcut,
+  readerHardwareKeyboardShortcut,
+} from '../application/ReadingPlatformBridge';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,

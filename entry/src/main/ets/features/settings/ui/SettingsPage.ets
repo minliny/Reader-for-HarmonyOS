@@ -39,8 +39,14 @@ import { ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInva
 import { SettingsLicensesPage } from './SettingsLicensesPage';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
-import { emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildDisplay, readerAppBuildCopy, type ReaderAppBuildInfo } from '../application/SettingsPlatformBridge';
-import { copyReaderBuildIdentity } from '../application/SettingsPlatformBridge';
+import {
+  copyReaderBuildIdentity,
+  emptyReaderAppBuildInfo,
+  readReaderAppBuildInfo,
+  readerAppBuildCopy,
+  readerAppBuildDisplay,
+  type ReaderAppBuildInfo,
+} from '../application/SettingsPlatformBridge';
 import {
   SettingsAboutPage,
   SettingsDeveloperPage,

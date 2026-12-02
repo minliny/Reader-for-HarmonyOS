@@ -1,6 +1,12 @@
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
-import { readerMainViewport } from '../../../app/navigation/MainNavigationSpec';
+import {
+  readerMainNavigationMode,
+  readerMainRailBottomInset,
+  readerMainRailContentLeft,
+  readerMainRailContentRight,
+  readerMainViewport,
+} from '../../../app/navigation/MainNavigationSpec';
 /**
  * Empty shelf, rebuilt 2026-08-06 against live Figma node `State/BookshelfEmpty`
  * (`286:31`, icon `Icon/Bookshelf` `271:96`). The 352×350 card replaces the old
@@ -19,12 +25,6 @@ import {
   TOK_SCREEN_INSET,
   TOK_SPACE_MD,
 } from '../../../ui/foundation/ReaderTokens';
-import {
-  readerMainNavigationMode,
-  readerMainRailBottomInset,
-  readerMainRailContentLeft,
-  readerMainRailContentRight,
-} from '../../../app/navigation/MainNavigationSpec';
 
 import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
