@@ -27,7 +27,6 @@ import {
   formatMangaChapterTitle,
   buildMangaRowRenderKey,
 } from './MangaReadingViewportGeometry';
-export { MangaViewportRenderState } from './MangaReadingViewportGeometry';
 import type { MangaRetainedPixel } from './MangaChapterBoundaryHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import type { ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
@@ -35,6 +34,8 @@ import type { RemoteReadingTocEntry } from '../../reading/application/RemoteRead
 import type { MangaDirectoryPosition } from './MangaDirectoryDrawer';
 import type { MangaChromeReaderControls } from './MangaReaderChrome';
 import type { MangaBoundaryViewportPort } from './MangaChapterBoundaryHost';
+
+export { MangaViewportRenderState } from './MangaReadingViewportGeometry';
 
 export type MangaBoundaryPaintResult = 'waiting' | 'painted' | 'tile-budget' | 'image-required';
 export interface MangaBoundaryLayoutSample {
