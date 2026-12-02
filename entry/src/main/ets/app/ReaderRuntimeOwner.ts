@@ -1,27 +1,18 @@
 import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
+import type { ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
-import { requireStorageProbeIdentity, requireCoreBuildIdentity, requireCoreStorageFormat,
-  requireSourceSwitchRecoveryCount, type CoreBuildIdentity } from './ReaderCoreStartupAdmission';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
-import { readerRuleMutationEffects } from './ReaderRuleMutationEffects';
-import { isSourceManagementMutation } from '../features/source/application/SourceReadPolicy';
-import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
-import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
-import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
-import { BookRequestNotDispatchedError as ReaderCoreNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
+import { type BookRequestOptions } from './BookRequestScheduler';
 export { BookRequestNotDispatchedError as ReaderCoreNotDispatchedError } from './BookRequestScheduler';
 import common from '@ohos.app.ability.common';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
-  createReaderCoreRuntimeAsync,
-  probeReaderCoreStorageAsync,
   readLibraryBackupIdentityAsync,
   type JsonObject,
   type ReaderCoreResultEvent,
   type ReaderCoreRuntime,
-  type ReaderCoreStorageProbe,
   type RequestOptions,
 } from '@reader/core-harmony';
 import {
@@ -29,20 +20,19 @@ import {
   type LocalBookAssetCommit,
   type LocalBookInput,
   type LocalBookPreparation,
-  type PendingLocalImportFinalize,
   ReaderHostRegistry,
 } from './ReaderHostRegistry';
-import { errorMessageOf, httpResponseFailureSummary, coreAdmissionFailureSummary } from './ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import { HarmonySystemTtsHost } from '../platform/tts/HarmonySystemTtsHost';
 import { HarmonyHttpTtsHost } from '../platform/tts/HarmonyHttpTtsHost';
 import { HarmonyTtsHostRouter } from '../platform/tts/HarmonyTtsHostRouter';
 import { HarmonyTtsMediaSession } from '../platform/tts/HarmonyTtsMediaSession';
 import { HarmonyTtsBackgroundSession } from '../platform/tts/HarmonyTtsBackgroundSession';
-import { ReadingBodyImageHost, type ReadingBodyImagePayload, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
-import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
+import { ReadingBodyImageHost, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';
 import {
   type ReadingImageCacheIdentity,
   type ReadingImageChapterIdentity,
+  type ReadingTextStorageChapter,
 } from '../platform/reading-resources/ReadingImageDiskCache';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
@@ -59,43 +49,69 @@ import { MangaChapterPreparationCoordinator } from '../features/manga/applicatio
 import { MangaRetainedTileCache } from '../features/manga/application/MangaRetainedTileCache';
 import { MangaNeighborMemoryAdmission, notifyReaderMemoryTrim } from './ReaderMemoryTrim';
 import type { MangaDisplaySessionScope } from '../features/reading/application/ReadingGatewayRuntime';
-import { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
+import type { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
 import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
-import { SharedDownloadStorageGateway, type SettingsTextCleanupJournal, type SharedDownloadCleanupResult,
-  type SharedDownloadStoragePolicyResult } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
+import type {
+  SettingsTextCleanupJournal,
+  SharedDownloadCleanupResult,
+  SharedDownloadStorageBindings,
+  SharedDownloadStorageGateway,
+  SharedDownloadStoragePolicyResult,
+} from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { DownloadStorageSummary } from '../features/downloads/presentation/SharedDownloadProjection';
 import { ReadingRecordGateway } from '../features/reading/application/ReadingRecordGateway';
 import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
 import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
 import { recoverReadingProgress } from '../features/reading/application/ReadingSessionFlowGateway';
+import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
+import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
+import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
+import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
+import { ReaderRuntimeDirectExecutor } from './ReaderRuntimeDirectRequest';
+import {
+  recoverPendingLocalImportFinalizes,
+  startReaderCoreRuntime,
+  type ReaderLegacySnapshotRecovery,
+} from './ReaderRuntimeStartup';
+
+export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 
 type RuntimeState = 'new' | 'starting' | 'ready' | 'closing' | 'closed';
 
 // The SDK's generic 2s default is unsuitable; callers may still opt into a
 // narrower explicit limit.
 const DEFAULT_CORE_REQUEST_TIMEOUT_MS = 30000;
-// Deferred local-import cleanup is best-effort during startup. A malformed or
-// unavailable Core journal must not blank the application for several minutes.
-const PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS = 5000;
 const LOG_DOMAIN = 0x5244;
 // BEGIN bundled-source-integrity (managed by tools/refresh-source-supply-manifest.mjs)
 const BUNDLED_RAW_FILE_SHA256 = '405661f1a7308c95e922eddea876ec10888563fde36d7e814064f585bb2142b9';
 // END bundled-source-integrity
 
-export type ReaderLegacySnapshotRecovery = 'none' | 'unsupportedStorageFormat' | 'storageCapabilityUnavailable' | 'automaticImportDeferred';
+const READER_HOST_CAPABILITIES: string[] = [
+  'persistence.get',
+  'persistence.put',
+  'http.execute',
+  'manga.resource.transfer',
+  'cookie.get',
+  'cookie.set',
+  'webview.evaluateJavaScript',
+  'browser.interactive',
+  'captcha.verify',
+  'source.action',
+];
 
 /**
  * Owns the one and only native Core runtime for the full application process.
  * Pages receive page state through gateways and never create or parse Core.
  */
-export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
+export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRuntimeOwnerPort {
   private static instance: ReaderRuntimeOwner | undefined = undefined;
 
   private readonly host: ReaderHostRegistry;
   private readonly ttsHost: HarmonyTtsHostRouter;
   private readonly images: ReaderRuntimeImageResources;
   private readonly mangaProbes: ReaderMangaProbeRegistry;
+  private readonly downloads: ReaderRuntimeDownloadsBridge;
+  private readonly directExecutor: ReaderRuntimeDirectExecutor;
   private runtime: ReaderCoreRuntime | undefined = undefined;
   private searchPageEvidenceCount: number = 0;
   private switchPageEvidenceCount: number = 0;
@@ -108,13 +124,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
   private sourceSupplyTask: Promise<void> = Promise.resolve();
   private importFinalizeTask: Promise<void> = Promise.resolve();
   private state: RuntimeState = 'new';
-  private reservationQuarantineDiagnosticLogged: boolean = false;
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
-  private downloadCoordinator: SharedDownloadCoordinator | undefined;
-  private downloadStorageGateway: SharedDownloadStorageGateway | undefined;
-  private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number; } | undefined;
-  private downloadProtectionRevision: number = 0;
   private readingRecordGateway: ReadingRecordGateway | undefined;
   private readingProgressJournal: ReadingProgressJournal | undefined;
   private sourceManagementRevision: number = 0;
@@ -207,15 +218,37 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
       new HarmonyTtsBackgroundSession(context),
       (): boolean => AppStorage.get<boolean>('readerAppForeground') !== false,
     );
+    this.downloads = new ReaderRuntimeDownloadsBridge({
+      runtime: this,
+      storage: (): typeof this.images.storage => this.images.storage,
+      isCurrentReady: (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready',
+      request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
+        this.request(method, params, options),
+    });
     this.images = new ReaderRuntimeImageResources(context, {
       request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options),
       requestTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
       captureMangaContentValidity: (sourceId: string, bookId: string): (() => boolean) =>
         this.captureMangaImageContentValidity(sourceId, bookId),
-      downloadStorage: (): SharedDownloadStorageGateway | undefined => this.downloadStorageGateway,
+      downloadStorage: (): SharedDownloadStorageGateway | undefined => this.downloads.currentStorageGateway(),
       retired: (): boolean => this.state === 'closing' || this.state === 'closed',
     }, this.mangaProbes);
+    this.directExecutor = new ReaderRuntimeDirectExecutor({
+      defaultTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
+      host: this.host,
+      images: this.images,
+      mangaProbes: this.mangaProbes,
+      start: (): Promise<void> => this.start(),
+      currentRuntime: (): ReaderCoreRuntime | undefined => this.runtime,
+      isReady: (): boolean => this.state === 'ready',
+      readingEntryPreparations: (): ReadingEntryPreparation => this.readingEntryPreparations(),
+      waitForDownloadStorageIdle: (): Promise<void> => this.downloads.waitForDownloadStorageIdle(),
+      closeMangaPreparation: (): Promise<void> => MangaChapterPreparationCoordinator.forRuntime(this).close(),
+      advancePreparationIntentEpoch: (): void => { this.preparationIntentEpoch += 1; },
+      wakeReadingPreparations: (): void => this.wakeReadingPreparations(),
+      notifySourceManagementChanged: (): void => this.notifySourceManagementChanged(),
+    });
     this.mangaProbes.bindReadingBody();
   }
 
@@ -319,80 +352,28 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     return this.bookCoordinator;
   }
 
-  getDownloadCoordinator(): SharedDownloadCoordinator {
-    if (this.downloadCoordinator === undefined) this.downloadCoordinator = new SharedDownloadCoordinator(this,
-      (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
-    return this.downloadCoordinator;
-  }
-
-  getDownloadStorageGateway(): SharedDownloadStorageGateway {
-    if (this.downloadStorageGateway === undefined)
-      this.downloadStorageGateway = new SharedDownloadStorageGateway(this, this.images.storage);
-    return this.downloadStorageGateway;
-  }
-
-  waitForDownloadStorageIdle(): Promise<void> {
-    return this.downloadStorageGateway?.waitForActiveMutation() ?? Promise.resolve();
-  }
+  getDownloadCoordinator(): SharedDownloadCoordinator { return this.downloads.getDownloadCoordinator(); }
+  getDownloadStorageGateway(): SharedDownloadStorageGateway { return this.downloads.getDownloadStorageGateway(); }
+  waitForDownloadStorageIdle(): Promise<void> { return this.downloads.waitForDownloadStorageIdle(); }
 
   releaseLegacyDownloadProtection(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {
-    return this.getDownloadStorageGateway().confirmExplicitDeletion(sourceId, bookId, chapterIndexes);
+    return this.downloads.releaseLegacyDownloadProtection(sourceId, bookId, chapterIndexes);
   }
 
   setDownloadReadingProtection(sourceId?: string, bookId?: string, chapterIndex?: number): void {
-    if (this.state !== 'ready' || !ReaderRuntimeOwner.isCurrent(this)) return;
-    if (chapterIndex !== undefined && (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0))
-      throw new Error('DOWNLOAD_READING_PROTECTION_INVALID');
-    const previous = this.downloadReadingProtection;
-    if (previous?.sourceId === sourceId && previous?.bookId === bookId && previous?.chapterIndex === chapterIndex) return;
-    this.downloadReadingProtection = sourceId === undefined || bookId === undefined ? undefined : { sourceId, bookId, chapterIndex };
-    this.downloadProtectionRevision += 1;
+    this.downloads.setDownloadReadingProtection(sourceId, bookId, chapterIndex);
   }
 
   captureDownloadStorageValidity(): () => boolean {
-    const revision = this.downloadProtectionRevision;
-    const coordinator = this.getDownloadCoordinator();
-    const signature = (): string => coordinator.ownershipSignature();
-    const before = signature();
-    return (): boolean => this.state === 'ready' && ReaderRuntimeOwner.isCurrent(this) &&
-      revision === this.downloadProtectionRevision && before === signature();
+    return this.downloads.captureDownloadStorageValidity();
   }
 
   protectsDownloadStorageChapter(chapter: ReadingTextStorageChapter): boolean {
-    const reading = this.downloadReadingProtection;
-    return reading !== undefined && reading.sourceId === chapter.sourceId && reading.bookId === chapter.bookId &&
-      (reading.chapterIndex === undefined || reading.chapterIndex === chapter.chapterIndex);
+    return this.downloads.protectsDownloadStorageChapter(chapter);
   }
 
-  async readDownloadStorageBindings(): Promise<{ retainedChapters: ReadingTextStorageChapter[]; protectedChapters: ReadingTextStorageChapter[]; }> {
-    const coordinator = this.getDownloadCoordinator();
-    await coordinator.restore();
-    const retainedChapters: ReadingTextStorageChapter[] = [], protectedChapters: ReadingTextStorageChapter[] = [];
-    for (const job of coordinator.jobs()) {
-      if (job.book.contentKind !== 'manga') {
-        for (const chapterIndex of job.retainedIndexes) retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        for (const chapter of job.preservedRetentions) retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex: chapter.chapterIndex });
-      }
-      if (job.status === 'queued' || job.status === 'downloading') for (const chapterIndex of job.requestedIndexes)
-        protectedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-    }
-    const reading = this.downloadReadingProtection;
-    if (reading !== undefined) {
-      if (reading.chapterIndex !== undefined) protectedChapters.push({ ...reading, chapterIndex: reading.chapterIndex });
-      else {
-        const data = (await this.request('cache.book.status', { sourceId: reading.sourceId, bookId: reading.bookId,
-          includeGlobalStats: false, includeChapterStates: true })).data;
-        if (data['sourceId'] !== reading.sourceId || data['bookId'] !== reading.bookId || !Array.isArray(data['chapters']))
-          throw new Error('DOWNLOAD_READING_PROTECTION_UNAVAILABLE');
-        for (const raw of data['chapters']) {
-          const index = (raw as JsonObject)['chapterIndex'];
-          if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0)
-            throw new Error('DOWNLOAD_READING_PROTECTION_UNAVAILABLE');
-          protectedChapters.push({ sourceId: reading.sourceId, bookId: reading.bookId, chapterIndex: index });
-        }
-      }
-    }
-    return { retainedChapters, protectedChapters };
+  readDownloadStorageBindings(): Promise<SharedDownloadStorageBindings> {
+    return this.downloads.readDownloadStorageBindings();
   }
 
   /** Bounded operational facts only. Never accepts source/query/body values
@@ -503,63 +484,42 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
    * cache data and idle display derivatives; Core-owned downloads, manifests,
    * bookshelf state, reading progress and active display leases stay intact.
    */
-  async clearRebuildableCachesForVerification(): Promise<{ ordinaryBytes: number; derivedDisplayFiles: number;
+  clearRebuildableCachesForVerification(): Promise<{ ordinaryBytes: number; derivedDisplayFiles: number;
     removedContentBytes: number; deletedBytes: number; deletedFiles: number }> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    const cleanup = await this.getDownloadStorageGateway().cleanup();
-    if (cleanup.cleanupError !== undefined) throw new Error(cleanup.cleanupError);
-    return { ordinaryBytes: cleanup.automaticBytes ?? 0, derivedDisplayFiles: cleanup.deletedFiles,
-      removedContentBytes: cleanup.removedContentBytes, deletedBytes: cleanup.deletedBytes, deletedFiles: cleanup.deletedFiles };
+    return this.downloads.clearRebuildableCachesForVerification();
   }
 
   /** Download-page cache action. Keep the Core receipt and Host cleanup in the
    * Runtime owner so UI surfaces cannot bypass the durable cache policy. */
-  async clearDownloadRebuildableCache(): Promise<JsonObject> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    const cleanup = await this.getDownloadStorageGateway().cleanup();
-    return { scope: 'cache', removedContentBytes: cleanup.removedContentBytes,
-      deletedBytes: cleanup.deletedBytes, deletedFiles: cleanup.deletedFiles,
-      ...(cleanup.cleanupError === undefined ? {} : { cleanupError: cleanup.cleanupError }) };
+  clearDownloadRebuildableCache(): Promise<JsonObject> {
+    return this.downloads.clearDownloadRebuildableCache();
   }
 
   clearTextRebuildableCache(evidence: ReaderWriteEvidence, current: () => boolean): Promise<SharedDownloadCleanupResult> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().cleanupSettingsText(evidence, current);
+    return this.downloads.clearTextRebuildableCache(evidence, current);
   }
   readSettingsTextCleanup(): Promise<SettingsTextCleanupJournal | undefined> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().readSettingsTextCleanup();
+    return this.downloads.readSettingsTextCleanup();
   }
   reconcileSettingsTextCleanup(current: () => boolean): Promise<SharedDownloadCleanupResult | undefined> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().reconcileSettingsTextCleanup(current);
+    return this.downloads.reconcileSettingsTextCleanup(current);
   }
 
-  async configureDownloadStorage(limitMb: number, cleanupAfterDays: number): Promise<SharedDownloadStoragePolicyResult> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().configurePolicy({ capacityBytes: limitMb * 1024 * 1024, expiryDays: cleanupAfterDays });
+  configureDownloadStorage(limitMb: number, cleanupAfterDays: number): Promise<SharedDownloadStoragePolicyResult> {
+    return this.downloads.configureDownloadStorage(limitMb, cleanupAfterDays);
   }
 
-  async controlDownloadTask(action: 'pause' | 'resume' | 'cancel', sourceId: string, bookId: string,
+  controlDownloadTask(action: 'pause' | 'resume' | 'cancel', sourceId: string, bookId: string,
     chapterIndex: number): Promise<JsonObject> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    const method = action === 'pause' ? 'cache.download.pause' : action === 'resume' ? 'cache.download.resume' : 'cache.download.cancel';
-    const result = await this.request(method, { sourceId, bookId, chapterIndex, now: Date.now() });
-    if (result.data['sourceId'] !== sourceId || result.data['bookId'] !== bookId || result.data['chapterIndex'] !== chapterIndex)
-      throw new Error('cache.download task identity mismatch');
-    return result.data;
+    return this.downloads.controlDownloadTask(action, sourceId, bookId, chapterIndex);
   }
 
-  async clearDownloadBook(sourceId: string, bookId: string): Promise<JsonObject> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    const result = await this.request('cache.clear', { scope: 'book', sourceId, bookId });
-    if (result.data['scope'] !== 'book') throw new Error('cache.clear book returned an unexpected scope');
-    return result.data;
+  clearDownloadBook(sourceId: string, bookId: string): Promise<JsonObject> {
+    return this.downloads.clearDownloadBook(sourceId, bookId);
   }
 
-  async mangaStorageSummary(): Promise<DownloadStorageSummary> {
-    if (this.state !== 'ready') throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().summary();
+  mangaStorageSummary(): Promise<DownloadStorageSummary> {
+    return this.downloads.mangaStorageSummary();
   }
 
   /** Called by the app shell; no disk or network work runs in this UI turn. */
@@ -662,132 +622,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
     return this.readingEntryPreparations().waitForContentIdle(sourceId, bookId);
   }
 
-  private async requestDirect(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
-    const preparationEffect=readerRuleMutationEffects(method,params).method;
-    if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
-      preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' || preparationEffect === 'source.switch.begin' || preparationEffect === 'source.switch.commit' ||
-      preparationEffect === 'source.switch.abort' || preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore')
-      this.preparationIntentEpoch += 1;
-    const preparations = this.readingEntryPreparations();
-    const invalidatesPreparation = preparations.beginRequest(method, params);
-    // Content mutation revokes aliases before physical cache maintenance or
-    // restore can wait for live display files. Ordinary progress stays valid.
-    this.images.retireInvalidDisplaySessions();
-    let dispatched = false;
-    try {
-      await this.start();
-      const runtime = this.runtime;
-      if (runtime === undefined) {
-        throw new Error('Reader Core runtime did not become ready');
-      }
-      if (method === 'chapter.content' || method === 'manga.chapter.get' || method === 'manga.entry.get' ||
-        method === 'reading.entry.prepare') await this.downloadStorageGateway?.waitForActiveMutation();
-      // Non-scheduled writes can wait on startup/preparation fences. Recheck
-      // their captured authority at the last synchronous dispatch boundary.
-      // Scheduler requests already strip these hooks after their own admission.
-      if (this.state !== 'ready' ||
-        options.canContinue?.() === false || options.canDispatch?.() === false) {
-        throw new ReaderCoreNotDispatchedError('Reader Core request was not dispatched');
-      }
-      dispatched = true;
-      options.onDispatch?.();
-      if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
-        // Content validity was invalidated before startup/request admission.
-        // Finish the old display and eviction owners before Core replaces
-        // their tokens, then reconcile Host's pending physical removals.
-        await MangaChapterPreparationCoordinator.forRuntime(this).close();
-        await this.images.waitForIdle();
-        return await this.images.storage.withMangaStorageRestore(() => runtime.request(method, params, {
-          ...options, timeoutMs: options.timeoutMs ?? DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-        }));
-      }
-      let result: ReaderCoreResultEvent;
-      if (method === 'source.check.run' || method === 'source.check.ephemeral.run') {
-        const requestId = runtime.send(method, params);
-        const release = this.host.registerSourceCheck(requestId, options.onSourceCheckStage);
-        try {
-          result = await runtime.waitForResult(requestId, {
-            ...options, timeoutMs: options.timeoutMs ?? DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-          });
-        } finally { release(); }
-      } else {
-        const probe = this.mangaProbes.beginRequest(method, params, (): number => runtime.send(method, params),
-          options, DEFAULT_CORE_REQUEST_TIMEOUT_MS);
-        if (probe !== undefined) {
-          try {
-            result = await runtime.waitForResult(probe.requestId, probe.waitOptions());
-          } finally { probe.settle(); }
-        } else {
-          result = await runtime.request(method, params, options.timeoutMs !== undefined ? options : {
-            timeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-            pollMs: options.pollMs,
-            hostRequest: options.hostRequest,
-            shouldCancel: options.shouldCancel,
-          });
-        }
-      }
-      if (method === 'cache.clear') {
-        if (result.data['scope'] !== params['scope']) throw new Error('cache.clear did not confirm its requested scope');
-        const scope = params['scope'] === 'book' ? {
-          sourceId: params['sourceId'] as string, bookId: params['bookId'] as string,
-        } : undefined;
-        // Core owns the logical grant and Host owns physical bytes. The Host
-        // returns the actual post-unlink receipt so UI feedback uses the same
-        // scope and physical-byte accounting as the cleanable preview.
-        // A chapter ordinal is not global manga deletion authority. Exact
-        // chapter-image handoff is owned by ReadingOfflineGateway below.
-        const cleanup = params['scope'] === 'chapter' ? { deletedBytes: 0, deletedFiles: 0 } :
-          await this.images.storage.clearMangaRebuildableCache(scope);
-        result.data['deletedBytes'] = cleanup.deletedBytes;
-        result.data['deletedFiles'] = cleanup.deletedFiles;
-      }
-      if (method === 'cache.storage.cleanup') {
-        if (!Array.isArray(result.data['removedChapters'])) throw new Error('DOWNLOAD_STORAGE_SCOPE_UNAVAILABLE');
-        const removed = result.data['removedChapters'].map(raw => {
-          const chapter = raw as JsonObject;
-          if (typeof chapter['sourceId'] !== 'string' || !(chapter['sourceId'] as string).trim() ||
-            typeof chapter['bookId'] !== 'string' || !(chapter['bookId'] as string).trim() ||
-            typeof chapter['chapterIndex'] !== 'number' || !Number.isSafeInteger(chapter['chapterIndex']) ||
-            (chapter['chapterIndex'] as number) < 0) throw new Error('DOWNLOAD_STORAGE_SCOPE_INVALID');
-          return { sourceId: chapter['sourceId'] as string, bookId: chapter['bookId'] as string,
-            chapterIndex: chapter['chapterIndex'] as number };
-        });
-        // Exact optional-entry cache invalidation must not revoke another
-        // protected chapter's display/download resource epoch in the book.
-        preparations.invalidateCachedChapters(removed);
-      }
-      return result;
-    } catch (error) {
-      const admissionFailure = coreAdmissionFailureSummary(error, method);
-      if (admissionFailure !== undefined)
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Core command not admitted: %{public}s', admissionFailure);
-      if (!this.reservationQuarantineDiagnosticLogged && admissionFailure?.endsWith(
-        ' code=BUSY reason=runtime result reservation contract failed; drain and recreate') === true) {
-        this.reservationQuarantineDiagnosticLogged = true;
-        try {
-          // SDK owns this bounded, literal-method-only metadata. Never log
-          // params, returned data, native wire strings or retry a possible write.
-          hilog.warn(LOG_DOMAIN, 'Reader', 'Core reservation quarantine terminals: %{public}s',
-            JSON.stringify(this.runtime?.recentTerminalMetadata ?? []));
-        } catch (_) { /* Diagnostics must preserve the original admission error. */ }
-      }
-      const responseFailure = httpResponseFailureSummary(error);
-      if (responseFailure !== undefined)
-        // This helper admits only stage, hostname and status; URL paths,
-        // credentials, query strings and response bodies never reach this log.
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Source response rejected: %{public}s', responseFailure);
-      throw error;
-    } finally {
-      if (invalidatesPreparation) preparations.finishRequest(method, params);
-      const effect = readerRuleMutationEffects(method, params);
-      const effectMethod = effect.method;
-      if (effectMethod === 'reading.progress.update' || effectMethod === 'bookshelf.add' || effectMethod === 'source.update' ||
-        effectMethod === 'source.supply' || effectMethod === 'replace.persist' || effectMethod === 'replace.undo' ||
-        effectMethod === 'reader.chinese-conversion.put') this.wakeReadingPreparations();
-      if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {
-        this.notifySourceManagementChanged();
-      }
-    }
+  private requestDirect(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+    return this.directExecutor.execute(method, params, options);
   }
 
   /**
@@ -1107,9 +943,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
 
   private async closeDownloadsAndRuntime(): Promise<void> {
     let downloadFailure: unknown;
-    try { await this.downloadCoordinator?.close(); }
+    try { await this.downloads.closeCoordinator(); }
     catch (error) { downloadFailure = error; }
-    try { await this.downloadStorageGateway?.waitForActiveMutation(); }
+    try { await this.downloads.waitForDownloadStorageIdle(); }
     finally {
       // Already dispatched transactions own their exact file handoff. Close
       // physical admission only after those finite owners have settled.
@@ -1134,8 +970,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
       // `close()` sets state=closing first, so the supply loop stops after its
       // current local Core request. Wait for that request before closing Core.
       const drained = await Promise.allSettled([this.sourceSupplyTask, this.importFinalizeTask, this.images.waitForIdle(),
-        MangaChapterPreparationCoordinator.forRuntime(this).close(), this.downloadCoordinator?.close(),
-        this.downloadStorageGateway?.waitForActiveMutation()]);
+        MangaChapterPreparationCoordinator.forRuntime(this).close(), this.downloads.closeCoordinator(),
+        this.downloads.waitForDownloadStorageIdle()]);
       for (const result of drained) if (result.status === 'rejected')
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Runtime teardown drain failed: ${errorMessageOf(result.reason)}`);
       // A foreground/background flush that began before `closing` must finish
@@ -1187,172 +1023,54 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
   }
 
   private async startRuntime(): Promise<void> {
-    // Host file-existence checks are independent of native database open and
-    // capability negotiation. Start them together, but consume the result
-    // before the existing restore/source-switch/ready barrier.
-    const legacyMigration = ReaderStartupTrace.measure('startup.legacy-marker',
-      (): Promise<boolean> => this.host.needsLegacySnapshotMigration());
-    // Native open can fail first. Keep an early marker failure observed while
-    // retaining its original rejection for the admission barrier below.
-    void legacyMigration.catch((): void => {});
-    let runtime: ReaderCoreRuntime;
-    let admittedBuild: CoreBuildIdentity;
-    const isCurrent = (): boolean => this.state === 'starting' && ReaderRuntimeOwner.isCurrent(this);
-    try {
-      const filesDir = this.host.getContext().filesDir;
-      const dataDirectory = this.fixtures.dataDirectory(filesDir);
-      if (dataDirectory === undefined) throw new Error('PUBLIC_FIXTURE_STORAGE_NOT_ISOLATED');
-      const storageProbe = await ReaderStartupTrace.measure('startup.storage-admission',
-        (): Promise<ReaderCoreStorageProbe> => probeReaderCoreStorageAsync(dataDirectory, isCurrent));
-      if (!isCurrent()) throw new Error('Reader Core startup cancelled after storage admission');
-      admittedBuild = requireCoreBuildIdentity(storageProbe.buildIdentity);
-      await requireStorageProbeIdentity(storageProbe, isCurrent,
-        (): Promise<string> => this.host.readBundledRawFileText('reader-core-storage-identity.v1.json'));
-      const startupConfig: JsonObject = { dataDirectory: dataDirectory };
-      // Core owns the explicit migration plan and revalidates it on open.
-      if (storageProbe.observation.requiresMigration && storageProbe.observation.explicitMigration !== null) {
-        startupConfig['storageMigration'] = storageProbe.observation.explicitMigration;
-      }
-      runtime = await ReaderStartupTrace.measure('startup.native-open',
-        (): Promise<ReaderCoreRuntime> => createReaderCoreRuntimeAsync(startupConfig, isCurrent));
-    } catch (error) {
-      if (this.state === 'starting') this.state = 'new';
-      throw error;
+    const started = await startReaderCoreRuntime({
+      host: this.host,
+      fixtures: this.fixtures,
+      capabilities: READER_HOST_CAPABILITIES,
+      isCurrentStarting: (): boolean => this.state === 'starting' && ReaderRuntimeOwner.isCurrent(this),
+      resetToNewOnOpenFailure: (): void => { if (this.state === 'starting') this.state = 'new'; },
+    });
+    this.coreCapabilities.clear();
+    for (const capability of started.capabilities) {
+      this.coreCapabilities.add(capability);
     }
-    // The host may stream negotiated binary responses into Core-owned assets;
-    // the bridge is installed only after the runtime owns its native handle.
-    try {
-      this.host.setResponseAssetBridge(runtime.assetBridge());
-      runtime.setCapabilityRouter(this.host.createCapabilityRouter());
-      ReadingBodyImageHost.instance.setMangaMetadataInspector((bytes: Uint8Array, digest: string, current: () => boolean): Promise<MangaImageMetadataProof> =>
-        MangaImageMetadataHost.instance.inspect(bytes, digest,
-          (params: JsonObject): Promise<ReaderCoreResultEvent> => runtime.request('manga.resource.inspect', params,
-            { timeoutMs: 15000, shouldCancel: (): boolean => !current() }), current));
-      const hostCapabilities: JsonObject = {
-        capabilities: [
-          'persistence.get',
-          'persistence.put',
-          'http.execute',
-          'manga.resource.transfer',
-          'cookie.get',
-          'cookie.set',
-          'webview.evaluateJavaScript',
-          'browser.interactive',
-          'captcha.verify',
-          'source.action',
-        ],
-        platform: 'harmonyos',
-      };
-      await ReaderStartupTrace.measure('startup.host-capabilities', (): Promise<ReaderCoreResultEvent> =>
-        runtime.request('runtime.setHostCapabilities', hostCapabilities, { timeoutMs: 5000 }));
-      // Build identity and the Host migration marker are independent reads.
-      // Settle them together before the optional restore barrier.
-      const startupReads = await Promise.all([
-        ReaderStartupTrace.measure('startup.core-info', (): Promise<ReaderCoreResultEvent> =>
-          runtime.request('core.info', {}, { timeoutMs: 5000 })),
-        legacyMigration,
-      ]);
-      const coreInfo = startupReads[0];
-      const capabilities = coreInfo.data['capabilities'];
-      this.coreCapabilities.clear();
-      if (Array.isArray(capabilities)) {
-        for (const capability of capabilities) {
-          if (typeof capability === 'string') this.coreCapabilities.add(capability);
-        }
-      }
-      const buildIdentity = requireCoreBuildIdentity(coreInfo.data['buildIdentity']);
-      if (buildIdentity.buildId !== admittedBuild.buildId) {
-        throw new Error('Reader Core build changed after storage admission');
-      }
-      const storageFormat = requireCoreStorageFormat(coreInfo.data['storageFormat']);
-      const sqliteUserVersion = coreInfo.data['sqliteUserVersion'];
-      if (typeof sqliteUserVersion === 'number' && Number.isSafeInteger(sqliteUserVersion) &&
-        sqliteUserVersion > 0 && sqliteUserVersion <= 0x7fffffff) {
-        buildIdentity.sqliteUserVersion = sqliteUserVersion;
-      }
-      if (this.supportsCoreCapability('host.http.timeout.v1')) {
-        hostCapabilities['extensions'] = ['http.execute.timeoutMs.v1'];
-        await runtime.request('runtime.setHostCapabilities', hostCapabilities, { timeoutMs: 5000 });
-      }
-      hilog.info(LOG_DOMAIN, 'Reader', 'Core build identity: %{public}s', JSON.stringify(buildIdentity));
-      this.legacySnapshotRecovery = 'none';
-      if (startupReads[1]) {
-        // Portable export/restore support is not permission to replay this old
-        // Host file into a current Library47 store. Keep its original data and
-        // migration marker intact; any explicit import remains Core-owned.
-        const operation = storageFormat?.capabilities;
-        if (operation === undefined || storageFormat?.format !== 'legacy' || !operation.legacyHostImport) {
-          this.legacySnapshotRecovery = operation === undefined ? 'storageCapabilityUnavailable' :
-            storageFormat?.format === 'library47' ? 'automaticImportDeferred' : 'unsupportedStorageFormat';
-          hilog.warn(LOG_DOMAIN, 'Reader', 'Legacy snapshot migration deferred: %{public}s', this.legacySnapshotRecovery);
-        } else {
-          await ReaderStartupTrace.measure('startup.legacy-restore', (): Promise<ReaderCoreResultEvent> =>
-            runtime.request('runtime.storage.restore', {}, { timeoutMs: 30000 }));
-          await ReaderStartupTrace.measure('startup.legacy-marker-write', (): Promise<void> =>
-            this.host.markLegacySnapshotMigrated());
-        }
-      }
-      // A source switch is not admitted to the restored route until its first
-      // canonical target progress atomically finalizes the Core transaction.
-      // Recover before publishing this runtime so a cold-start page can never
-      // observe the tentative shelf identity or retain a UI-owned journal.
-      const recovery = await ReaderStartupTrace.measure('startup.source-switch-recovery', (): Promise<ReaderCoreResultEvent> =>
-        runtime.request('source.switch.recover', {}, { timeoutMs: 30000 }));
-      const recoveredCount = requireSourceSwitchRecoveryCount(recovery.data['recovered']);
-      hilog.info(LOG_DOMAIN, 'Reader', 'Core source-switch startup recovery count: %{public}d', recoveredCount);
-      // `close()` may have begun while Host capability setup/restore awaited.
-      // Never publish a ready runtime after teardown has claimed this owner.
-      if (!isCurrent()) {
-        throw new Error('Reader Core runtime was closed during startup');
-      }
-      this.runtime = runtime;
-      this.state = 'ready';
-      void this.getReadingRecordGateway().recover();
-      this.recoverReadingProgressInBackground();
-      ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
-      // Legacy completed queue rows carry ambiguous old intent. Persist their
-      // protection before restoring new accepted ranges or automatic cleanup.
-      // This background work never gates the initial usable page.
-      void this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
-        .then((): Promise<void> => this.state === 'ready' ? this.getDownloadStorageGateway().maintainAutomaticStorage() : Promise.resolve())
-        .catch((error: Error): void => {
-          if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
-        });
-      this.scheduleImportFinalizeCleanup(runtime);
-      // A 1,951-record collection must not hold the first frame or turn a
-      // single malformed/dead source into an application startup failure.
-      if (!this.fixtures.allowsBundledSources()) return;
-      this.sourceSupplyTask = new ReaderBundledBookSourceInstaller(this.host, {
-        request: (method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
-          this.request(method, params, options),
-        supportsCapability: (capability: string): boolean => this.supportsCoreCapability(capability),
-        ready: (): boolean => this.state === 'ready',
-        retired: (): boolean => this.state === 'closing' || this.state === 'closed',
-      }, BUNDLED_RAW_FILE_SHA256).install(runtime)
-        .then((summary: BundledSourceInstallSummary): void => {
-          hilog.info(LOG_DOMAIN, 'Reader',
-            'Bundled source collection completed: records=%{public}d unique=%{public}d ' +
-            'processed=%{public}d imported=%{public}d failed=%{public}d interrupted=%{private}s',
-            summary.collectionRecords, summary.uniqueSourceIds, summary.processed,
-            summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
-        })
-        .catch((error: Error): void => {
-          hilog.error(LOG_DOMAIN, 'Reader',
-            'Bundled source collection failed without blocking Reader: %{private}s',
-            errorMessageOf(error));
-        });
-    } catch (error) {
-      this.host.setResponseAssetBridge(undefined);
-      try {
-        runtime.close();
-      } catch (_) {
-        // Preserve the setup/restore failure that the caller can act on.
-      }
-      if (this.state === 'starting') {
-        this.state = 'new';
-      }
-      throw error;
-    }
+    this.legacySnapshotRecovery = started.legacySnapshotRecovery;
+    this.runtime = started.runtime;
+    this.state = 'ready';
+    void this.getReadingRecordGateway().recover();
+    this.recoverReadingProgressInBackground();
+    ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
+    // Legacy completed queue rows carry ambiguous old intent. Persist their
+    // protection before restoring new accepted ranges or automatic cleanup.
+    // This background work never gates the initial usable page.
+    void this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
+      .then((): Promise<void> => this.state === 'ready' ? this.getDownloadStorageGateway().maintainAutomaticStorage() : Promise.resolve())
+      .catch((error: Error): void => {
+        if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
+      });
+    this.scheduleImportFinalizeCleanup(started.runtime);
+    // A 1,951-record collection must not hold the first frame or turn a
+    // single malformed/dead source into an application startup failure.
+    if (!this.fixtures.allowsBundledSources()) return;
+    this.sourceSupplyTask = new ReaderBundledBookSourceInstaller(this.host, {
+      request: (method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
+        this.request(method, params, options),
+      supportsCapability: (capability: string): boolean => this.supportsCoreCapability(capability),
+      ready: (): boolean => this.state === 'ready',
+      retired: (): boolean => this.state === 'closing' || this.state === 'closed',
+    }, BUNDLED_RAW_FILE_SHA256).install(started.runtime)
+      .then((summary: BundledSourceInstallSummary): void => {
+        hilog.info(LOG_DOMAIN, 'Reader',
+          'Bundled source collection completed: records=%{public}d unique=%{public}d ' +
+          'processed=%{public}d imported=%{public}d failed=%{public}d interrupted=%{private}s',
+          summary.collectionRecords, summary.uniqueSourceIds, summary.processed,
+          summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
+      })
+      .catch((error: Error): void => {
+        hilog.error(LOG_DOMAIN, 'Reader',
+          'Bundled source collection failed without blocking Reader: %{private}s',
+          errorMessageOf(error));
+      });
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {
@@ -1362,90 +1080,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort {
       setTimeout(resolve, 0);
     }).then(async (): Promise<void> => {
       if (this.state !== 'ready') return;
-      await this.recoverPendingLocalImportFinalizes(runtime);
+      await recoverPendingLocalImportFinalizes(this.host, runtime, (): boolean => this.state === 'ready');
     }).catch((error: Error): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Import finalize cleanup deferred: %{private}s', errorMessageOf(error));
     });
   }
-
-  private async recoverPendingLocalImportFinalizes(runtime: ReaderCoreRuntime): Promise<void> {
-    let pending: PendingLocalImportFinalize[];
-    try {
-      pending = await this.host.readPendingLocalImportFinalizes();
-    } catch (_) {
-      // Keep a corrupt queue for forensic repair, but never make startup
-      // fail or print its opaque token contents.
-      hilog.error(LOG_DOMAIN, 'Reader', 'Pending local import finalize queue could not be loaded');
-      return;
-    }
-    let finalized = 0;
-    let deferred = 0;
-    for (const entry of pending) {
-      // A close leaves undispatched receipts durable for the next owner.
-      if (this.state !== 'ready') break;
-      try {
-        const result = await runtime.request(
-          'import.finalize',
-          { rollbackToken: entry.rollbackToken },
-          { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS },
-        );
-        const data = result.data;
-        if (data['kind'] !== 'localBook' || typeof data['data'] !== 'object' || data['data'] === null ||
-          (data['data'] as JsonObject)['finalized'] !== true) {
-          deferred += 1;
-          continue;
-        }
-      } catch (error) {
-        // The original finalize may have committed Core's journal before its
-        // reply was lost. A subsequent retry then returns the deterministic
-        // "journal unavailable" validation error; that is an idempotent
-        // success for this cleanup queue, not a reason to retry forever.
-        if (this.isAlreadyFinalizedLocalImportError(error)) {
-          try {
-            await this.host.removePendingLocalImportFinalize(entry.transactionId);
-            finalized += 1;
-          } catch (_) {
-            deferred += 1;
-          }
-          continue;
-        }
-        deferred += 1;
-        continue;
-      }
-      try {
-        await this.host.removePendingLocalImportFinalize(entry.transactionId);
-        finalized += 1;
-      } catch (_) {
-        // Core accepted the cleanup, but retain the queue entry if the atomic
-        // removal failed; a later idempotent retry can finish the file repair.
-        deferred += 1;
-      }
-    }
-    if (pending.length > 0) {
-      hilog.info(LOG_DOMAIN, 'Reader',
-        'Pending local import finalize recovery: queued=%{public}d finalized=%{public}d deferred=%{public}d',
-        pending.length, finalized, deferred);
-    }
-  }
-
-  private isAlreadyFinalizedLocalImportError(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) {
-      return false;
-    }
-    const event = (error as { event?: unknown })['event'];
-    if (typeof event !== 'object' || event === null) {
-      return false;
-    }
-    const structured = (event as { error?: unknown })['error'];
-    if (typeof structured !== 'object' || structured === null) {
-      return false;
-    }
-    const code = (structured as { code?: unknown })['code'];
-    const message = (structured as { message?: unknown })['message'];
-    return code === 'INVALID_PARAMS' && typeof message === 'string' &&
-      message.includes('local book journal unavailable');
-  }
-
 }
 
 registerRuntimeOwnerAccessors(

@@ -3,11 +3,10 @@ import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
-import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { ReaderOperationRuntimePort, ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 
 export interface ReadingOperationContext { sourceId: string; bookId: string; title?: string; author?: string; requestedCount?: number; confirmedBefore?: number; ownerAction?: 'createChapterStart' | 'createPosition' | 'delete' | 'clear' | 'retiredSourceCleanup' | 'settingsTextClear'; }
 export interface ReadingOperationBinding { operationId: string; sequence: number; payloadFingerprint: string; }
@@ -40,13 +39,13 @@ const cacheClearLane: ReadingDomainLane = { tail: Promise.resolve() };
  * adapter; each domain has one fixed local intent and one serialized IO/RPC
  * lane. This is neither a task registry nor a retry/error bus. */
 class ReadingDomainIntent {
-  private readonly runtime: ReadingGatewayRuntime;
+  private readonly runtime: ReaderOperationRuntimePort;
   private readonly ownsRuntime: () => boolean;
   private readonly domain: 'bookmark' | 'cacheClear';
   private readonly lane: ReadingDomainLane;
-  constructor(runtime: ReadingGatewayRuntime, domain: 'bookmark' | 'cacheClear', ownsRuntime?: () => boolean) {
+  constructor(runtime: ReaderOperationRuntimePort, domain: 'bookmark' | 'cacheClear', ownsRuntime?: () => boolean) {
     this.runtime = runtime; this.domain = domain;
-    this.ownsRuntime = ownsRuntime ?? ((): boolean => isCurrentRuntimeOwner(runtime as ReaderRuntimeOwner));
+    this.ownsRuntime = ownsRuntime ?? ((): boolean => isCurrentRuntimeOwner(runtime as ReaderRuntimeOwnerPort));
     this.lane = domain === 'bookmark' ? bookmarkLane : cacheClearLane;
   }
   async pending(): Promise<ReadingOperationIntent | undefined> {
@@ -297,7 +296,7 @@ class ReadingDomainIntent {
   private binding(value: unknown): ReadingOperationBinding { const b = this.object(value); if (typeof b['operationId'] !== 'string' || !Number.isSafeInteger(b['sequence']) || (b['sequence'] as number) <= 0 || typeof b['payloadFingerprint'] !== 'string' || !/^[0-9a-f]{64}$/.test(b['payloadFingerprint'])) throw new ReadingOperationPendingError('操作结果标识无效', this.lane.warm, true); return { operationId: b['operationId'], sequence: b['sequence'] as number, payloadFingerprint: b['payloadFingerprint'] }; }
   private async serial<T>(work: () => Promise<T>): Promise<T> { const prior = this.lane.tail; let release: (() => void) | undefined; this.lane.tail = new Promise<void>((resolve): void => { release = resolve; }); await prior; try { return await work(); } finally { release?.(); } }
 }
-export class BookmarkOperationIntentStore extends ReadingDomainIntent { constructor(runtime: ReadingGatewayRuntime, ownsRuntime?: () => boolean) { super(runtime, 'bookmark', ownsRuntime); } }
+export class BookmarkOperationIntentStore extends ReadingDomainIntent { constructor(runtime: ReaderOperationRuntimePort, ownsRuntime?: () => boolean) { super(runtime, 'bookmark', ownsRuntime); } }
 /** Shared by Settings/Offline/retired-source cleanup: one cache-clear sequence,
  * mutex and fixed intent, never three consumer-specific journals. */
-export class CacheClearOperationIntentStore extends ReadingDomainIntent { constructor(runtime: ReadingGatewayRuntime, ownsRuntime?: () => boolean) { super(runtime, 'cacheClear', ownsRuntime); } }
+export class CacheClearOperationIntentStore extends ReadingDomainIntent { constructor(runtime: ReaderOperationRuntimePort, ownsRuntime?: () => boolean) { super(runtime, 'cacheClear', ownsRuntime); } }

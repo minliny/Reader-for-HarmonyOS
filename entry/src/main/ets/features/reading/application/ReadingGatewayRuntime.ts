@@ -1,3 +1,4 @@
+import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { common } from '@kit.AbilityKit';
 import type { BookAcquisitionCoordinator } from './BookAcquisitionCoordinator';
@@ -54,7 +55,7 @@ export type ReadingGatewayImageChapterIdentity = {
 };
 
 /** The only Core request surface feature gateways may consume. */
-export interface ReadingGatewayRuntime {
+export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   /** Runtime-owned finite progress checkpoints, independent of mounted pages. */
   getReadingProgressJournal?(): ReadingProgressJournal;
   getReadingRecordGateway?(): { currentDeviceId(): Promise<string> };
