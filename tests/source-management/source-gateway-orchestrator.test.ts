@@ -25,6 +25,31 @@ import {
   sourceV9Supports,
 } from '../../entry/src/main/ets/features/source/presentation/SourceManagementV9.ts';
 import { storedSourceTransferEvidence } from '../../entry/src/main/ets/features/source/application/SourceTransferPublication.ts';
+import {
+  MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
+  parseBookSourceDocument,
+  prepareGroupedSourceDocument,
+  prepareImportCandidate,
+  prepareSubscriptionDocument,
+  requireBookSourceObject,
+  requireBookSourceUrl,
+} from '../../entry/src/main/ets/features/source/application/SourceGatewayDocumentParser.ts';
+import {
+  admitCheckOptions,
+  buildGroupedImportOutcome,
+  decodeSourceDebugOutcome,
+  decodeSourceExportResult,
+  decodeSourceGroupCatalog,
+  decodeSourceList,
+  decodeSourceLoginInspection,
+  decodeSourceLoginSubmission,
+  optionalString,
+  readGroupMutation,
+  readGroupedImport,
+  readSourceCheckResults,
+  readSourceIds,
+} from '../../entry/src/main/ets/features/source/application/SourceGatewayWireDecoders.ts';
+import { SourceLoginSession } from '../../entry/src/main/ets/features/source/application/SourceLoginSession.ts';
 
 const sourceRoot = new URL('../../entry/src/main/ets/', import.meta.url);
 const stripped = (relPath: string): string => {
@@ -68,6 +93,26 @@ function loadSourceGatewayModule(opts: { probeEnabled?: boolean } = {}) {
     'ReaderUIVerificationProbe',
     'matchesSourceOfflineDetectFixture',
     'storedSourceTransferEvidence',
+    'MAX_BOOK_SOURCE_DOCUMENT_ENTRIES',
+    'parseBookSourceDocument',
+    'prepareGroupedSourceDocument',
+    'prepareImportCandidate',
+    'prepareSubscriptionDocument',
+    'requireBookSourceObject',
+    'requireBookSourceUrl',
+    'admitCheckOptions',
+    'buildGroupedImportOutcome',
+    'decodeSourceDebugOutcome',
+    'decodeSourceExportResult',
+    'decodeSourceGroupCatalog',
+    'decodeSourceList',
+    'decodeSourceLoginInspection',
+    'decodeSourceLoginSubmission',
+    'optionalString',
+    'readGroupMutation',
+    'readGroupedImport',
+    'readSourceCheckResults',
+    'readSourceIds',
     stripped('features/source/application/SourceGateway.ts') +
       '; return { SourceGateway };',
   )(
@@ -82,6 +127,26 @@ function loadSourceGatewayModule(opts: { probeEnabled?: boolean } = {}) {
     StubProbe,
     () => false,
     storedSourceTransferEvidence,
+    MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
+    parseBookSourceDocument,
+    prepareGroupedSourceDocument,
+    prepareImportCandidate,
+    prepareSubscriptionDocument,
+    requireBookSourceObject,
+    requireBookSourceUrl,
+    admitCheckOptions,
+    buildGroupedImportOutcome,
+    decodeSourceDebugOutcome,
+    decodeSourceExportResult,
+    decodeSourceGroupCatalog,
+    decodeSourceList,
+    decodeSourceLoginInspection,
+    decodeSourceLoginSubmission,
+    optionalString,
+    readGroupMutation,
+    readGroupedImport,
+    readSourceCheckResults,
+    readSourceIds,
   ) as { SourceGateway: new (owner: FakeRuntime) => { loadSources(sourceId?: string, includeReports?: boolean, current?: () => boolean): Promise<Array<Record<string, unknown>>> } };
   return mod.SourceGateway;
 }
@@ -124,7 +189,12 @@ function loadSourceOrchestratorModule(opts: { probeEnabled?: boolean } = {}) {
     'sourceVerificationToggleAnchor',
     'hilog',
     'isReaderCoreTransactionPendingError',
-    stripped('features/source/application/SourceOrchestrator.ets') +
+    'SourceLoginSession',
+    stripped('features/source/application/SourceOrchestratorVerification.ts') + '\n' +
+      stripped('features/source/application/SourceCheckProjectionStore.ts') + '\n' +
+      stripped('features/source/application/SourceOrchestratorLoginFlow.ts') + '\n' +
+      stripped('features/source/application/SourceOrchestratorMutations.ts') + '\n' +
+      stripped('features/source/application/SourceOrchestrator.ets') +
       '; return { SourceOrchestrator };',
   )(
     SourceGateway,
@@ -153,6 +223,7 @@ function loadSourceOrchestratorModule(opts: { probeEnabled?: boolean } = {}) {
     () => undefined,
     hilog,
     isReaderCoreTransactionPendingError,
+    SourceLoginSession,
   ) as {
     SourceOrchestrator: {
       forRuntime(owner: FakeRuntime): {
