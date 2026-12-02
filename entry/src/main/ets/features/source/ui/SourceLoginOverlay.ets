@@ -1,4 +1,4 @@
-import type { SourceLoginField } from '../application/SourceGateway';
+import type { SourceLoginField } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../application/SourceLoginSession';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';

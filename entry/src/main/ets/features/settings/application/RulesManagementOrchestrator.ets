@@ -5,8 +5,8 @@ import type { RulesMutationSnapshot } from './RulesMutationOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { RssGateway } from '../../rss/application/RssGateway';
-import { SourceGateway } from '../../source/application/SourceGateway';
+import { RssGateway } from '../../../app/services/RssService';
+import { SourceGateway } from '../../../app/services/SourceService';
 import {
   RulesManagementGateway,
   type DictRuleDraft,

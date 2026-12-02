@@ -1,5 +1,5 @@
 import { BookDirectoryPage } from './BookDirectoryPage';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../../manga/application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';

@@ -1,4 +1,4 @@
-import { MainTabShell } from '../../shell/MainTabShell';
+import { MainTabShell } from '../../../app/navigation/MainTabShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';

@@ -9,7 +9,7 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier,
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import type { SourceSwitchCandidate } from '../application/SourceSwitchGateway';
+import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
 import { SourceSwitchWindow } from './SourceSwitchWindow';
 import { FrameCallback } from '@kit.ArkUI';

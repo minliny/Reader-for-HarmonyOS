@@ -18,7 +18,7 @@ import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { bookshelfActiveFilterSummary, hasActiveBookshelfFilters } from '../presentation/BookshelfFilterModel';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { prepareReaderFontFamily, readerFontFamilyReady, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';

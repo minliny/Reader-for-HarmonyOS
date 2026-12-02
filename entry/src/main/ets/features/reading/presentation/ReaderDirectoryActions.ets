@@ -1,4 +1,4 @@
-import type { MangaDownloadAction, MangaDownloadActionId } from '../../manga/application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from './ReaderDirectoryMarkerState';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';

@@ -1,15 +1,15 @@
-import { ReaderBottomNavigation } from '../../app/navigation/ReaderBottomNavigation';
-import { readerMainTabIconResource } from '../../app/navigation/ReaderMainTabs';
+import { ReaderBottomNavigation } from './ReaderBottomNavigation';
+import { readerMainTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
-  from '../../app/HarmonyCapabilityPolicy';
+  from '../HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { ReaderPressFeedback } from '../../ui/foundation/ReaderPressFeedback';
-import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
+import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import { readerMainTabItemHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { resolveReaderRaisedShape } from '../../ui/layout/ReaderRaisedShape';
 import {

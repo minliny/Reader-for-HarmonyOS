@@ -3,29 +3,9 @@ import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGatewa
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { BookshelfManagementIntentStore, type BookshelfManagementMethod, type BookshelfManagementMutationState } from './BookshelfManagementIntentStore';
+import type { BookGroup, BookshelfManagementData, ShelfReadRecord } from './BookshelfManagementContracts';
 
-export interface BookGroup {
-  groupId: number;
-  groupName: string;
-  order: number;
-  enableRefresh: boolean;
-  show: boolean;
-}
-
-export interface ShelfReadRecord {
-  deviceId: string;
-  bookName: string;
-  readTime: number;
-  lastRead: number;
-}
-
-export interface BookshelfManagementData {
-  groups: BookGroup[];
-  books: ShelfBook[];
-  records: ShelfReadRecord[];
-  totalReadTime: number;
-  latestReadAt: number;
-}
+export type { BookGroup, BookshelfManagementData, ShelfReadRecord } from './BookshelfManagementContracts';
 
 /** Core-only data boundary for Legado-style groups, assignment and read records. */
 export class BookshelfManagementGateway {

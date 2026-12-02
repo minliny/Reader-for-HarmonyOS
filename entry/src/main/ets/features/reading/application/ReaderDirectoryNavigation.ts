@@ -4,26 +4,8 @@ import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { RemoteReadingPositionScope } from './RemoteReadingPositionMigration';
 
-/** Core-projected navigation; Host never infers a tree from titles or URLs. */
-export interface ReaderDirectoryNavigationNode {
-  nodeId: string;
-  parentId?: string;
-  depth: number;
-  title: string;
-  displayTitle?: string;
-  isVip?: boolean;
-  isPay?: boolean;
-  contextTitle?: string;
-  kind: 'group' | 'target' | 'disabled';
-  chapterIndex?: number;
-  chapterOffsetScalar?: number;
-  hasChildren: boolean;
-  expanded: boolean;
-  /** Read-only Core projection of the authoritative parent, including search rows. */
-  parentTitle?: string;
-  /** Full-tree readable descendants; independent of fold, filter and page. */
-  readableDescendantCount?: number;
-}
+import type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
+export type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
 
 export interface ReaderDirectoryIdentity {
   sourceId: string; bookId: string; catalogRevision: string; structureRevision: string;

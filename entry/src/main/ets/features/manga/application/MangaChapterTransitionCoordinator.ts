@@ -1,6 +1,6 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { MangaChapterResult, MangaLocation, MangaPreparedEntry } from './MangaContract';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import type { MangaMaterializationToken } from './MangaSessionGateway';

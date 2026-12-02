@@ -52,7 +52,7 @@ import {
   TOK_SPACE_SM,
   TOK_SPACE_XS,
 } from '../../../ui/foundation/ReaderTokens';
-import type { BookSource, SourceDebugLog } from '../application/SourceGateway';
+import type { BookSource, SourceDebugLog } from '../../../common/SourceContracts';
 import {
   type SourceBatchCheckProgress,
   type SourceBatchCheckResult,

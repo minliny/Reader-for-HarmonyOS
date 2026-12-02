@@ -3,12 +3,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { LocalReadingToc, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
-import { ReaderChineseConversionGateway, type ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+import { ReaderChineseConversionController as ReaderChineseConversionGateway } from '../application/ReadingControllers';
 import { ReadingAuxiliaryFlowBridge, type ReadingContentMutationGateway,
   type ReadingContentMutationPosition } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
-import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 

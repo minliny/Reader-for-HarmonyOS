@@ -1,5 +1,5 @@
 import { FrameCallback, type UIContext } from '@kit.ArkUI';
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {

@@ -4,7 +4,7 @@ import { ReaderDynamicHighlightRect, readerHighlightCanvasColor, readerLocalHigh
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { readerSelectedOriginalText } from './ReaderTextSelectionProjection';
 import { readerSelectionShareAnchor, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
-import { copyReaderSelection } from '../../../platform/clipboard/ReaderClipboardHost';
+import { copyReaderSelection } from '../application/ReadingPlatformBridge';
 import { readerNativeTextGeometryKey } from './ReaderNativeTextMeasurement';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 

@@ -7,8 +7,8 @@ import {
   type ReaderBookmarkRowModel,
 } from '../presentation/ReaderBookmarkProjection';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
-import { mangaDirectoryContextEntries } from '../../manga/ui/MangaDirectoryState';
-import { mangaDirectoryPresentation } from '../../manga/presentation/MangaDirectoryPresentation';
+import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
+import { mangaDirectoryPresentation } from '../../../common/MangaDirectoryPresentation';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import { TYPE_READER_DIRECTORY_COLLAPSE, TYPE_READER_DIRECTORY_TAB, TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';

@@ -5,16 +5,16 @@ import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
-import { MangaSourceSwitchIntents, type MangaSwitchRecoveryItem } from '../../manga/application/MangaSourceSwitchIntents';
-import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwitchGateway';
+import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
+import { MangaSourceSwitchIntents, type MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';
+import type { MangaSwitchProposal } from '../../../app/services/MangaSourceSwitchService';
 import { errorMessageOf } from '../../../app/ErrorMessage';
-import { ReadingSessionFlowGateway } from '../../reading/application/ReadingSessionFlowGateway';
-import { RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingProgressState,
-  type RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import { remoteReadingFailureKindOf } from '../../reading/application/RemoteContentAdmission';
+import { ReadingSessionFlowGateway } from '../../../app/services/ReadingSessionService';
+import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingProgressState,
+  type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
+import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, retainSourceSwitchSearchTiming, sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
   type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchSweepProgress,

@@ -8,9 +8,9 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryLineBox, mangaDirectoryFooterHeight, mangaDirectoryQuickFlowGaps, mangaDirectoryQuickMinimumListHeight } from './MangaDirectoryVisual';
 import { MANGA_DIRECTORY_UTILITY_ACTION_LINE, mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry } from './MangaDirectoryUtilityGeometry';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
-import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
+import { ReaderDirectoryNavigationSurface } from '../../../app/composition/ReaderDirectoryNavigationSurfaceBridge';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { mangaUsesPersistentDirectory, mangaDirectoryColumnWidth } from './MangaLayoutPolicy';

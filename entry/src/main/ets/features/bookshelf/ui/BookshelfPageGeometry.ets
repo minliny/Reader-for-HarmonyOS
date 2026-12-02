@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -8,7 +8,7 @@ import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeome
 import { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
-import { readerMainNavigationMode, readerMainViewport, type MainNavigationMode } from '../../shell/MainNavigationSpec';
+import { readerMainNavigationMode, readerMainViewport, type MainNavigationMode } from '../../../app/navigation/MainNavigationSpec';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import {
   BOOKSHELF_LIST_CARD_PADDING,

@@ -1,4 +1,4 @@
-import { createDefaultSettingsSnapshot, type SettingsSnapshot, type GeneralSettingsKey } from '../application/SettingsGateway';
+import { createDefaultSettingsSnapshot, type SettingsSnapshot, type GeneralSettingsKey } from '../application/SettingsContracts';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -13,9 +13,9 @@ import type { SettingsSection } from '../../../app/navigation/ReaderNavigation';
 import type { SettingsPane } from '../presentation/SettingsNavigationItems';
 import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
 import { setReaderSystemMigrationIncludesOriginals } from '../../../app/ReaderSystemMigrationPreferences';
-import { readerControlAlignment } from '../../reading/ui/ReaderControlPlacement';
+import { readerControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass';
-import { ReaderAppearanceSaveUnconfirmedError, type ReaderAppearanceSaveState } from '../../reading/application/ReaderAppearanceStore';
+import { ReaderAppearanceSaveUnconfirmedError, type ReaderAppearanceSaveState } from '../../../app/services/ReaderAppearanceStore';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -30,17 +30,17 @@ import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import type { ReaderNavigationPreferenceChange, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNavigationAppearancePreferences';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
-import { ReaderWebDavConfigPage } from '../../sync/ui/ReaderWebDavConfigPage';
-import { ReaderWebDavLibraryPanel } from '../../sync/ui/ReaderWebDavLibraryPanel';
+import { LocalRecoveryPanel } from '../../../app/composition/LocalRecoveryPanelBridge';
+import { ReaderWebDavConfigPage } from '../../../app/composition/ReaderWebDavConfigPageBridge';
+import { ReaderWebDavLibraryPanel } from '../../../app/composition/ReaderWebDavLibraryPanelBridge';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { SettingsSelectField } from './SettingsSelectOverlay';
 import { ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { SettingsLicensesPage } from './SettingsLicensesPage';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
-import { emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildDisplay, readerAppBuildCopy, type ReaderAppBuildInfo } from '../../../platform/bundle/ReaderAppBuildInfo';
-import { copyReaderBuildIdentity } from '../../../platform/clipboard/ReaderClipboardHost';
+import { emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildDisplay, readerAppBuildCopy, type ReaderAppBuildInfo } from '../application/SettingsPlatformBridge';
+import { copyReaderBuildIdentity } from '../application/SettingsPlatformBridge';
 import {
   SettingsAboutPage,
   SettingsDeveloperPage,

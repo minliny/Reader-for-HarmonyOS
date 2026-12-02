@@ -7,7 +7,7 @@ import asset from '@ohos.security.asset';
 import util from '@ohos.util';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { DEFAULT_BOOKSHELF_VIEW } from '../../bookshelf/application/BookshelfViewMode.ts';
+import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
 import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 

@@ -14,7 +14,7 @@ import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchCo
 import { TYPE_SEARCH_DIRECTORY_INPUT, TYPE_SEARCH_DIRECTORY_SHEET_INPUT } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { MANGA_DIRECTORY_VISUAL as manga, mangaDirectoryColor, mangaDirectoryLineBox } from '../../manga/ui/MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as manga, mangaDirectoryColor, mangaDirectoryLineBox } from '../../../ui/patterns/MangaDirectoryVisual';
 import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIDE_INSET, DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIDE_INSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
   readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget, type ReaderDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';

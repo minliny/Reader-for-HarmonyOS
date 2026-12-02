@@ -1,6 +1,6 @@
-import { mangaDirectoryDisplay, type MangaDirectoryDisplayProjection } from '../../manga/ui/MangaDirectoryDisplay';
-import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } from '../../manga/ui/MangaDirectoryState';
-import { mangaDirectoryNodePlacements, mangaDirectorySameNodeRun, type MangaDirectoryNodePlacement } from '../../manga/ui/MangaDirectoryLayout';
+import { mangaDirectoryDisplay, type MangaDirectoryDisplayProjection } from '../../../ui/patterns/MangaDirectoryDisplay';
+import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
+import { mangaDirectoryNodePlacements, mangaDirectorySameNodeRun, type MangaDirectoryNodePlacement } from '../../../ui/patterns/MangaDirectoryLayout';
 import type { ReaderDirectoryNavigationNode, ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';

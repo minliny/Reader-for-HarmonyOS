@@ -1,4 +1,4 @@
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderTextStyle, ReaderInheritedTextStyle, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE, TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET, TYPE_READER_SEARCH_RETAINED_QUICK_BACK_BACK, TYPE_SEARCH_FIELD_ACTION } from '../../../ui/foundation/ReaderTypography';

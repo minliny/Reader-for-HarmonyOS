@@ -1,8 +1,8 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import type { ReadingBookDetail } from '../../reading/presentation/ReadingBookDetail';
-import type { ReadingEntryMembership } from '../../reading/application/ReadingEntryHost';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import type { ReadingEntryMembership } from '../../../app/services/ReadingEntryHost';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { BookshelfDataState, BookshelfFilter } from '../application/BookshelfFlowGateway';
 import type { BookshelfHost } from '../application/BookshelfHost';
 import type { BookshelfMutationPresentation } from './BookshelfMutationPresentation';

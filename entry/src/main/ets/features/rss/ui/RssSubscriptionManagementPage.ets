@@ -18,7 +18,7 @@ import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
-import type { RssSubscription } from '../application/RssGateway';
+import type { RssSubscription } from '../application/RssTypes';
 import type { RssManagementOperationProjection } from '../application/RssOrchestrator';
 import {
   TOK_BORDER_W,

@@ -11,7 +11,7 @@ import {
   type ReaderAppearanceSnapshot,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
-import type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
   readerControlAppearanceMinimumFacts,
   type ReaderControlAppearanceFontMinimumInput,

@@ -14,7 +14,7 @@ import {
   type ReaderAppearanceSnapshot,
   type ReaderAppearanceStepDirection,
 } from '../application/ReaderAppearanceState';
-import type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import type { ReaderControlFontOrderPresentation } from './ReaderControlPresentationCoordinator';
 import type { ReaderControlAppearanceMinimumProfile } from './ReaderControlAppearanceGeometry';
 

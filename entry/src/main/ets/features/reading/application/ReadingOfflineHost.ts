@@ -7,7 +7,7 @@ import type { LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
 import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
-  type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../manga/application/MangaDownloadActionsGateway';
+  type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
 import type { ReadingDownloadCoordinatorPort } from './ReadingFlowContracts';
 
 interface MangaDownloadIntent {

@@ -27,14 +27,14 @@ import {
   type RssFavorite,
   type RssItem,
   type RssSubscription,
-} from '../application/RssGateway';
+} from '../application/RssTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingBarBottomInset,
   readerFloatingTabContentInset,
 } from '../../../ui/layout/ReaderFloatingBarMetrics';
-import { MainTabShell } from '../../shell/MainTabShell';
-import { readerMainNavigationMode, readerMainRailLeading } from '../../shell/MainNavigationSpec';
+import { MainTabShell } from '../../../app/navigation/MainTabShell';
+import { readerMainNavigationMode, readerMainRailLeading } from '../../../app/navigation/MainNavigationSpec';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';

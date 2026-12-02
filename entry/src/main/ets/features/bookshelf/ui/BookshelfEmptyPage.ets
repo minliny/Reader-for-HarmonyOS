@@ -1,6 +1,6 @@
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
-import { readerMainViewport } from '../../shell/MainNavigationSpec';
+import { readerMainViewport } from '../../../app/navigation/MainNavigationSpec';
 /**
  * Empty shelf, rebuilt 2026-08-06 against live Figma node `State/BookshelfEmpty`
  * (`286:31`, icon `Icon/Bookshelf` `271:96`). The 352×350 card replaces the old
@@ -24,7 +24,7 @@ import {
   readerMainRailBottomInset,
   readerMainRailContentLeft,
   readerMainRailContentRight,
-} from '../../shell/MainNavigationSpec';
+} from '../../../app/navigation/MainNavigationSpec';
 
 import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';

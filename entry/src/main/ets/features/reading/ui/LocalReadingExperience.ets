@@ -75,7 +75,7 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
 import { ReadingExitProgressCoordinator, type ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
-import type { SourceSwitchCompletionPresentation } from '../../source/presentation/SourceSwitchCompletionPresentation';
+import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import { type ReaderSourceSwitchReadingScene, ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import { ReadingAuxiliaryFlowBridge, type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
@@ -98,10 +98,11 @@ import { settings } from '@kit.BasicServicesKit';
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import { type LocalReadingDownloadState, type LocalReadingAnchor, type LocalReadingContentMetrics, type LocalReadingLayout,
-  type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
+  type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ReadingSessionFlowGateway, type ReadingSessionCommittedProgress } from '../application/ReadingSessionFlowGateway';
-import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../application/RemoteReadingFlowGateway';
+import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
+import { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import { type ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
@@ -143,8 +144,8 @@ import type {
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderDirectoryMarkerState';
-import { RulesMutationOwner } from '../../settings/application/RulesMutationOwner';
-import { ReaderControlReplaceGateway, ReaderControlReplaceGatewayError } from '../application/ReaderControlReplaceGateway';
+import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
+import { ReaderControlReplaceController as ReaderControlReplaceGateway, ReaderReplaceQuickControllerError as ReaderControlReplaceGatewayError } from '../application/ReadingControllers';
 import { type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { ReaderControlReplacePanel, type ReaderControlReplaceSession } from '../presentation/ReaderControlReplacePanel';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
@@ -165,12 +166,12 @@ import {
 } from '../application/ReaderTtsPlaybackOwner';
 import type { ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace';
 import { type ReaderTtsState } from '../application/ReaderTtsState';
-import { type ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import { type ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
   type ReaderAppearanceFontSlot, type ReaderAppearanceSnapshot, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { ReaderControlLayoutSnapshot, ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
-import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import { ReadingRecordController as ReadingRecordGateway } from '../application/ReadingControllers';
 import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import {
   buildAuxiliarySessionPorts,

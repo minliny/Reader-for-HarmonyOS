@@ -9,9 +9,9 @@ import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerSc
 import { ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
 import { SearchViewState, type SearchContentType } from '../presentation/SearchViewState';
 import { SearchPublication } from '../presentation/SearchPublication';
-import type { SearchBook } from '../application/SearchGateway';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
-import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
+import type { SearchBook } from '../application/SearchTypes';
+import type { ShelfBook } from '@reader/foundation-contracts';
+import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { type SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';

@@ -7,7 +7,7 @@ import type {
 } from '../../../app/HarmonyCapabilityPolicy';
 import type { MangaManifest } from '../application/MangaContract';
 import type { MangaSessionController } from '../application/MangaSessionController';
-import type { RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
+import type { RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaStripRow } from './MangaStripProjection';
 
 export interface MangaRetainedPixel { key: string; uri: string; x: number; y: number; width: number; height: number; }

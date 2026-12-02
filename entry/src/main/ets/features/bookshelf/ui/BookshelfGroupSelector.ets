@@ -4,7 +4,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { LengthMetrics } from '@kit.ArkUI';
-import type { BookGroup } from '../application/BookshelfManagementGateway';
+import type { BookGroup } from '../application/BookshelfManagementContracts';
 
 /** V1 lightweight single-select group control; never mutates groups on open. */
 @Component

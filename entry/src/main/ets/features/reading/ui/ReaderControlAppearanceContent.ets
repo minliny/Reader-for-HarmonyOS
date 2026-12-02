@@ -26,7 +26,7 @@ import {
   type ReaderAppearanceSnapshot, type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
-import type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import type { ReaderPageTurnStyle } from '../application/ReaderSettingsState';
 import {
   readerControlAppearanceEndpoint, readerControlAppearanceFontActor,

@@ -3,7 +3,7 @@ import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/f
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
-import { MainTabShell } from '../../shell/MainTabShell';
+import { MainTabShell } from '../../../app/navigation/MainTabShell';
 import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderOverlayChromeLease, ReaderWindowChromeStyle, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfMoreActionSheet } from './BookshelfMoreActionSheet';

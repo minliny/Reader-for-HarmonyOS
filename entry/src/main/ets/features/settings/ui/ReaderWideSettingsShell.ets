@@ -1,5 +1,5 @@
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { publishReaderMainViewport } from '../../shell/MainNavigationSpec';
+import { publishReaderMainViewport } from '../../../app/navigation/MainNavigationSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';

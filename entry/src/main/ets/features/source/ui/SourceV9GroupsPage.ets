@@ -36,7 +36,7 @@ import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { BookSource, SourceGroupCatalogData, SourceGroupMutateParams, SourceGroupRecord } from '../application/SourceGateway';
+import type { BookSource, SourceGroupCatalogData, SourceGroupMutateParams, SourceGroupRecord } from '../../../common/SourceContracts';
 import { SourceInitialMembershipUnconfirmed } from '../application/SourceInitialMembershipUnconfirmed';
 import type { SourceManagementProjection, SourceManagementStatusKind } from '../application/SourceOrchestrator';
 import { sourceV9DisplayUrl, sourceV9ReportTone, sourceV9Supports, validateSourceV9GroupName } from '../presentation/SourceManagementV9';

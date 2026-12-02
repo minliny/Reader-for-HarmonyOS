@@ -1,8 +1,8 @@
-import { CacheClearOperationIntentStore, type ReadingOperationIntent, type ReadingRecoveredOperation } from '../../reading/application/ReadingOperationIntents';
+import { CacheClearOperationIntentStore, type ReadingOperationIntent, type ReadingRecoveredOperation } from '../../../app/services/ReadingOperationIntents';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { SettingsTextCleanupJournal } from '../../downloads/application/SharedDownloadStorageGateway';
+import type { SettingsTextCleanupJournal } from '../../../app/services/SharedDownloadStorageService';
 
 export interface SettingsCacheClearReport {
   scope: 'cache' | 'text';

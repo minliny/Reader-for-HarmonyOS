@@ -2,7 +2,7 @@ import hilog from '@ohos.hilog';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderExitLease } from '../../../app/navigation/ReaderNavigation';
-import type { BookshelfCatalogSeeds } from '../../bookshelf/application/BookshelfCatalogOwner';
+import type { BookshelfCatalogSeeds } from '../../../app/services/BookshelfCatalogOwner';
 import type { BookAcquisitionCandidate } from '../application/BookAcquisitionCoordinator';
 import type { BookAcquisitionDetailProjection } from '../application/BookAcquisitionProjectionGateway';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -22,7 +22,7 @@ import { ReaderBookmarkAnchorRequest } from './ReaderBookmarkAnchorRequest';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readingFailureHint } from './ReadingFailurePresentation';
-import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
 import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';

@@ -5,7 +5,8 @@ import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_LAY
   READER_SHEET_CLOSE_MS, READER_SHEET_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { ReadingContentSearchResult, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
+import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type { ReaderContentSearchPublication, ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';

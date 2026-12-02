@@ -1,6 +1,6 @@
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { MangaChapterWindow, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from './MangaContract';
 
 export type { MangaChapterWindow, MangaPreparedEntry } from './MangaContract';

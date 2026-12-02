@@ -1,4 +1,4 @@
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 
 export type ReaderContentSearchDataChange = 'same' | 'append' | 'replace';
 

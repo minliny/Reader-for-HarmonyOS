@@ -10,7 +10,9 @@ import { projectPersistedReceipt } from '../../entry/src/main/ets/app/ReaderPers
 const sourceRoot = new URL('../../entry/src/main/ets/', import.meta.url);
 const stripped = (relPath: string): string => {
   const raw = readFileSync(new URL(relPath, sourceRoot), 'utf8');
-  return stripTypeScriptTypes(raw.replace(/^import[^;]*;\s*/gm, '')).replace(/^export /gm, '');
+  return stripTypeScriptTypes(
+    raw.replace(/^import[^;]*;\s*/gm, '').replace(/^export\s+\{[\s\S]*?\}\s+from[^;]*;\s*/gm, ''),
+  ).replace(/^export /gm, '');
 };
 
 function loadGatewayModule() {
@@ -40,7 +42,9 @@ function loadGatewayModule() {
   return new Function(
     'RulesMutationOwner',
     'ReaderRuntimeOwner',
-    stripped('features/settings/application/RulesManagementGateway.ts') +
+    stripped('common/RulesManagementContracts.ts') +
+      '\n' +
+      stripped('features/settings/application/RulesManagementGateway.ts') +
       '; return { RulesManagementGateway, parseRulesIntegerDraft, isReplaceRuleDraftChanged };',
   )(StubRulesMutationOwner, StubRuntimeOwner) as {
     RulesManagementGateway: new (owner: unknown) => {

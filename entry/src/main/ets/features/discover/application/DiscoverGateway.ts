@@ -1,27 +1,9 @@
 import type { JsonObject } from '@reader/core-harmony';
 import { currentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
-import { type ReaderSourceCategory } from '../../source/application/ReaderSourceCategory';
+import { type ReaderSourceCategory } from '../../../common/ReaderSourceCategoryTypes';
+import type { DiscoverBook, DiscoverKind, DiscoverSource } from './DiscoverContracts';
 
-export type DiscoverKind = {
-  title: string;
-  url: string;
-};
-
-export type DiscoverBook = {
-  sourceId: string;
-  bookId: string;
-  name: string;
-  author: string;
-  coverUrl: string;
-  intro: string;
-  category: ReaderSourceCategory;
-};
-
-export type DiscoverSource = {
-  sourceId: string;
-  name: string;
-  category: ReaderSourceCategory;
-};
+export type { DiscoverBook, DiscoverKind, DiscoverSource } from './DiscoverContracts';
 
 /**
  * Feature-local gateway for Discover. Owns the `source.exploreKinds` and

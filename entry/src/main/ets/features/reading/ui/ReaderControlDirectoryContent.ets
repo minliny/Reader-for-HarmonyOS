@@ -31,7 +31,7 @@ import { defaultNavigationPreferences, READER_NO_SHADOW } from '../../../ui/surf
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity, ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData, snapshotReaderDirectoryData } from '../presentation/ReaderDirectoryDataSnapshot';
 import { readerControlDirectorySnapshot, ReaderControlDirectoryPosition,

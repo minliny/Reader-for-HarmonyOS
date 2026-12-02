@@ -1,8 +1,8 @@
-import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../../../platform/interaction/HarmonySmartGestureHost';
-import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
-import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
-import type { ReaderExitRequest } from '../../reading/presentation/ReadingEntryPresentation';
+import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../application/MangaPlatformBridge';
+import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '@reader/foundation-contracts';
+import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
+import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
+import type { ReaderExitRequest } from '../../../app/composition/ReadingEntryPresentationBridge';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -13,16 +13,16 @@ import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy } 
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { readerInteractiveSafeInsets, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom, type ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { mangaUserError } from '../presentation/MangaUserError';
-import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import { RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
-import { MangaSessionGateway } from '../application/MangaSessionGateway';
+import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
+import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
 import type { MangaChapterResult } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaStripRow } from './MangaStripProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import { type ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MangaDirectoryDrawer, MangaDirectoryRenderState, MangaTabletDirectory, MangaDirectoryFallback } from './MangaDirectoryDrawer';
 import { MangaReaderChrome, MangaChromeRenderState, MangaReaderChromeContent, MangaRefreshProgress, MangaRecoveryOverlay, MangaPageBadge, MangaPanelOverlay, MangaChapterEndContent, MangaTopBarBackContent, MangaTopBarActionsContent,

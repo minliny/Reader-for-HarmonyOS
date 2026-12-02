@@ -3,8 +3,8 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
+import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
+import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
 import { SharedDownloadHost, withoutDownloadStorageSummary, type SharedDownloadSnapshot, type SharedDownloadBookAction,
   type SharedDownloadBatchReceipt } from '../application/SharedDownloadHost';
 import type { SharedDownloadStoragePolicyResult } from '../application/SharedDownloadStorageGateway';

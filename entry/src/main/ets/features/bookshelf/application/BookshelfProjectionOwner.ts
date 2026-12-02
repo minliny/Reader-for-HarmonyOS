@@ -4,7 +4,7 @@ import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderO
 import { BookshelfReadOwner } from './BookshelfReadOwner';
 import type { BookshelfReadResult } from './BookshelfReadOwner';
 import type { BookshelfDataState, BookshelfFilter, BookshelfFlowGateway } from './BookshelfFlowGateway';
-import type { BookSource } from '../../source/application/SourceGateway';
+import type { BookSource } from '../../../app/services/SourceService';
 import { BookshelfLocalMetricsBackfill } from './BookshelfLocalMetricsBackfill';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup, readableBookshelfSourceName,
   type BookshelfNamedSource } from './BookshelfSourceNameProjection';

@@ -1,10 +1,10 @@
-import type { RetainedShareFile } from '../../reading/application/ReaderShareActions';
-import type { ReadingBookDetail } from '../../reading/presentation/ReadingBookDetail';
+import type { RetainedShareFile } from '../../../app/services/ReaderShareActions';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { ReadingEntryPresentation, remoteContentVerdictLabel } from '../../reading/presentation/ReadingEntryPresentation';
+import { ReadingEntryPresentation, remoteContentVerdictLabel } from '../../../app/composition/ReadingEntryPresentationBridge';
 import { BookshelfDetailPresentation } from '../presentation/BookshelfDetailPresentation';
 import { BookshelfMutationPresentation } from '../presentation/BookshelfMutationPresentation';
-import { LocalBookDetail } from '../../reading/ui/LocalBookDetail';
+import { LocalBookDetail } from '../../../app/composition/LocalBookDetailBridge';
 
 export interface BookshelfDetailScenePorts {
   captureAction: (identity: string) => (() => boolean);

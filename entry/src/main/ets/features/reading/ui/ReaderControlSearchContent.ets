@@ -33,7 +33,7 @@ import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { SEARCH_CONTROL_CLEAR_ICON_SIZE, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import { ReaderContentSearchPublication, type ReaderQuickSearchState, type ReaderQuickSearchResultsState } from '../presentation/ReaderContentSearchPublication';
 import { ReaderContentSearchDataSource, readerContentSearchResultKey } from './ReaderContentSearchDataSource';
 import { READER_SEARCH_LIST_ITEM_HEIGHT, READER_SEARCH_LIST_CACHE_COUNT, readerControlSearchListProjection,

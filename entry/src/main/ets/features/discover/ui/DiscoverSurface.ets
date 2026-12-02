@@ -1,6 +1,6 @@
 import { DiscoverPage } from './DiscoverPage';
 import { DiscoverScenePresentation } from '../presentation/DiscoverScenePresentation';
-import type { DiscoverBook } from '../application/DiscoverGateway';
+import type { DiscoverBook } from '../application/DiscoverContracts';
 
 @Component
 export struct DiscoverSurface {

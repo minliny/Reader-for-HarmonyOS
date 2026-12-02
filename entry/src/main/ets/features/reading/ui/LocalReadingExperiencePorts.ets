@@ -180,7 +180,8 @@ import {
   type LocalReadingProgressState,
   type LocalReadingTocEntry,
 } from '../application/LocalReadingFlowTypes';
-import { ReadingSessionFlowGateway, type ReadingSessionCommittedProgress } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
+import { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import { type ReadingSurfacePageFragment } from './ReadingSurface';
@@ -191,7 +192,7 @@ import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContra
 import { type ReaderControlLayoutSnapshot, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import { type ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import { type ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import {
@@ -213,7 +214,7 @@ import { ReaderControlReplacePanel } from '../presentation/ReaderControlReplaceP
 import { type ReaderControlSessionState } from './ReaderControlSessionState';
 import { type ReaderControlHostTiming } from './ReaderControlHostSession';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import { ReadingRecordController as ReadingRecordGateway } from '../application/ReadingControllers';
 
 export interface ReadingExperiencePortHost {
   sourceId: () => string;

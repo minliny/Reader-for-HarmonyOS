@@ -12,15 +12,15 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
-import { readerSourceCategoryLabel } from '../../source/application/ReaderSourceCategory';
+import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory';
 // Discover main page — rebuilt 2026-08-06 against live Figma node 376:2
 // (Reference/Discover/Phone · 390×844).
 // Core owns source.explore data. Retained source/category/page identities
 // remain coherent while a newer read fails; no book rows are fabricated.
 // Icons: existing media only (no new SVG assets).
 
-import { MainTabShell } from '../../shell/MainTabShell';
-import { readerMainNavigationMode, readerMainRailLeading, readerMainRailBottomInset } from '../../shell/MainNavigationSpec';
+import { MainTabShell } from '../../../app/navigation/MainTabShell';
+import { readerMainNavigationMode, readerMainRailLeading, readerMainRailBottomInset } from '../../../app/navigation/MainNavigationSpec';
 import { readerPageContentStartInset } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -44,7 +44,7 @@ import {
 import {
   type DiscoverBook,
   type DiscoverKind,
-} from '../application/DiscoverGateway';
+} from '../application/DiscoverContracts';
 import {
   EMPTY_DISCOVER_PRESENTATION,
   type DiscoverPresentation,

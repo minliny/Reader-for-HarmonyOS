@@ -5,8 +5,8 @@ import type { RemoteReadingSession } from '../application/RemoteReadingFlowGatew
 import type { ReadingEntryPresentation } from './ReadingEntryPresentation';
 import { sameRemoteSessionEvidence } from '../application/RemoteReadingEvidence';
 import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchLease } from '../application/ReadingPrefetchHost';
-import type { SourceSwitchPendingTransaction } from '../../source/application/SourceSwitchHost';
-import { SourceSwitchCompletionPresentation } from '../../source/presentation/SourceSwitchCompletionPresentation';
+import type { SourceSwitchPendingTransaction } from '../../../app/services/SourceSwitchHost';
+import { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 
 export interface ReadingCommitScene {
   owner: ReaderRuntimeOwner | undefined;

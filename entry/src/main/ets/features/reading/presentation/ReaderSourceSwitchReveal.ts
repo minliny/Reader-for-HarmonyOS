@@ -1,4 +1,4 @@
-import type { SourceSwitchCompletionPresentation } from '../../source/presentation/SourceSwitchCompletionPresentation';
+import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 
 /** Admits a canonical source-switch receipt against the actual presentation
  * revision. Core write confirmation and native visual effects have their own owners. */

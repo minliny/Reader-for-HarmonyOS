@@ -12,8 +12,8 @@ import { TYPE_APP_ROW_LABEL,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
-import { CategorySection } from '../../settings/ui/CategorySection';
-import { SyncGateway } from '../application/SyncGateway';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { WebDavSyncClient as SyncGateway } from '../../../app/services/SyncService';
 
 type ConfigAction = 'test' | 'save';
 

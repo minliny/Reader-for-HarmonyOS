@@ -29,7 +29,7 @@ import { TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL,
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { type BookSource } from '../application/SourceGateway';
+import { type BookSource } from '../../../common/SourceContracts';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';

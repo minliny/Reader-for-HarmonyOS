@@ -11,7 +11,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
+import { ReaderAppearanceController as ReaderAppearanceGateway } from '../application/ReadingControllers';
 import {
   sameReaderAppearanceFont, setReaderAppearanceAlignment, setReaderAppearanceFont, setReaderAppearanceFontOrder,
   setReaderAppearanceIndent, stepReaderAppearanceMetric, type ReaderAppearanceAlignment, type ReaderAppearanceFont,
@@ -19,7 +19,7 @@ import {
   type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import type { ReaderAppearanceChange, ReaderAppearanceCommit, ReaderAppearanceSaveState } from '../application/ReaderAppearanceStore';
-import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
+import { ReaderSettingsController as ReaderSettingsGateway } from '../application/ReadingControllers';
 import {
   readerPageTransitionUsesPreparedPages, readerPageTurnStyle, safeReaderWindowSettingsFallback, setReaderPageTurnStyle,
   setReaderScreenDirection, setReaderScreenTimeout, setReaderSettingsToggle, setReaderWidePageLayout,

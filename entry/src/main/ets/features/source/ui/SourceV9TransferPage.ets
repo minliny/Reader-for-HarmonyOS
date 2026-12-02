@@ -30,10 +30,10 @@ import { validateSourceV9GroupName } from '../presentation/SourceManagementV9';
 import { SourceV9ReportSteps } from './SourceV9CheckDialog';
 import { SourceV9AddAction, SourceV9SegmentedTrack, type SourceV9SegmentChoice } from './SourceV9Chrome';
 import { ReaderClipboardDraftPaste, readerClipboardPasteMessage,
-  type ReaderClipboardPasteProblem } from '../../../platform/clipboard/ReaderClipboardHost';
-import { httpUrlHostname } from '../../../platform/network/HttpTransportPolicy';
-import type { ManagedRuleSubscription, RuleSubscriptionDraft, RuleSubscriptionType } from '../../settings/application/RulesManagementGateway';
-import type { SourceCheckOutcome, SourceGroupRecord, SourceImportGroupTarget } from '../application/SourceGateway';
+  type ReaderClipboardPasteProblem } from '../application/SourcePlatformBridge';
+import { httpUrlHostname } from '../../../common/network/HttpUrlSanitizer';
+import type { ManagedRuleSubscription, RuleSubscriptionDraft, RuleSubscriptionType } from '../../../common/RulesManagementContracts';
+import type { SourceCheckOutcome, SourceGroupRecord, SourceImportGroupTarget } from '../../../common/SourceContracts';
 import { EMPTY_SOURCE_V9_TRANSFER, SourceV9TransferOwner, type SourceV9CheckOptions, type SourceV9SubscriptionReview,
   type SourceV9ConfirmedImport, type SourceV9TransferItemResult,
   type SourceV9TransferSnapshot } from '../application/SourceV9TransferOwner';

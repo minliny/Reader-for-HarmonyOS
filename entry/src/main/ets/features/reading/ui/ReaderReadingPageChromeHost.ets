@@ -1,7 +1,7 @@
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { normalizeReadingProgressRatio } from '../application/ReadingChapterOpening';
-import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';

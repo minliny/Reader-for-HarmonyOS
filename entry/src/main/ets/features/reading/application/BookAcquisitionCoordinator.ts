@@ -1,9 +1,9 @@
 import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffects';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
-import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../source/application/ReaderSourceCategory';
+import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import type { ReadingGatewayRuntime, ReadingGatewayImage } from './ReadingGatewayRuntime';
 import type { image } from '@kit.ImageKit';
-import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
+import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';

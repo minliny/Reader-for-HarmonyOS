@@ -2,7 +2,13 @@ import { ReaderCoreGateway, type ShelfBookUpsert } from '../../../app/ReaderCore
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../app/ErrorMessage';
-import { LocalBookSelectionFailure, localImportFailure, type LocalImportFailure } from '../../../app/LocalImportFailure';
+import {
+  LocalBookSelectionFailure,
+  localImportFailure,
+  type LocalImportBatch,
+  type LocalImportFailure,
+  type LocalImportItem,
+} from '../../../common/LocalBookImportContracts';
 import { BOOKSHELF_DROP_FILE_LIMIT } from './BookshelfFileDrop';
 import type {
   LocalBookAssetCommit,
@@ -11,24 +17,9 @@ import type {
 } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 
+export type { LocalImportBatch, LocalImportItem };
+
 const DOMAIN = 0x5244;
-
-export type LocalImportItem = {
-  fileName: string;
-  state: 'success' | 'failed';
-  /** From the bookshelf add receipt or a verified existing content identity. */
-  disposition?: 'created' | 'existing';
-  /** The shelf ACK is durable even when the import journal needs later cleanup. */
-  cleanupDeferred?: boolean;
-  failure?: LocalImportFailure;
-};
-
-export type LocalImportBatch = {
-  state: 'cancelled' | 'completed';
-  imported: number;
-  failed: number;
-  items: LocalImportItem[];
-};
 
 /**
  * Page-facing local-import boundary. It owns the Core command envelope and

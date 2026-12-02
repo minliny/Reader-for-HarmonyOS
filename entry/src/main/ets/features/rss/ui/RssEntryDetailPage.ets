@@ -24,7 +24,7 @@ import {
   type RssFavorite,
   type RssItem,
   type RssSubscription,
-} from '../application/RssGateway';
+} from '../application/RssTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';

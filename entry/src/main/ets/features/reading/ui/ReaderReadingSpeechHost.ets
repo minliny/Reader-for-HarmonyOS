@@ -2,7 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
-import { ReaderTtsCredentialStore } from '../../../platform/tts/ReaderTtsCredentialStore';
+import { ReaderTtsCredentialStore } from '../application/ReadingPlatformBridge';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { LocalReadingLayout, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
@@ -12,16 +12,16 @@ import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingExitSpeech } from '../application/ReadingExitProgressCoordinator';
 import { CoreReadingAnchor } from '../application/ReadingMeasurementFacts';
 import type { ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import { admitReaderTtsRate, ReaderTtsPreparation, type ReaderTtsPreparationIntent,
   type ReaderTtsWarmupOwner } from '../application/ReaderTtsConfigAdmission';
 import { ReaderTtsConfigurationHost, type ReaderTtsConfigurationDraft,
   type ReaderTtsConfigurationSnapshot } from '../application/ReaderTtsConfigurationHost';
-import type { ReaderTtsChapterRef, ReaderTtsConfig } from '../application/ReaderTtsGateway';
+import type { ReaderTtsChapterRef, ReaderTtsConfig } from '../../../common/tts/ReaderTtsContracts';
 import { ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type ReaderTtsPlaybackCoordinator,
   type ReaderTtsPlaybackPresentation, type ReaderTtsPlaybackScope, type ReaderTtsStartPage } from '../application/ReaderTtsPlaybackOwner';
 import { ReaderTtsPreferenceHost, type ReaderTtsPreferenceAdmission } from '../application/ReaderTtsPreferenceHost';
-import { ReaderTtsPreferencesGateway } from '../application/ReaderTtsPreferencesGateway';
+import { ReaderTtsPreferencesController as ReaderTtsPreferencesGateway } from '../application/ReadingControllers';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type {
   HostTtsTransportState, ReaderTtsChapterAdvanceInput, ReaderTtsChapterAdvanceRange,

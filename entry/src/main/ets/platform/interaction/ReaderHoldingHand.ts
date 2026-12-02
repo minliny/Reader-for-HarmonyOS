@@ -1,1 +1,1 @@
-export type ReaderHoldingHand = 'left' | 'right' | undefined;
+export * from '../../common/ReaderHoldingHand';

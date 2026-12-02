@@ -1,7 +1,7 @@
 import hilog from '@ohos.hilog';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { BookshelfCatalogOwner, type BookshelfCatalogBinding, type BookshelfCatalogSnapshot } from '../application/BookshelfCatalogOwner';
 import type { BookshelfDataState, BookshelfFilter } from '../application/BookshelfFlowGateway';
 import { sameBookshelfProjectionScene, type BookshelfProjectionScene } from './BookshelfReadPresentation';

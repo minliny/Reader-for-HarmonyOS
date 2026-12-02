@@ -7,7 +7,7 @@ import {
   READER_FONT_NOTO_SANS_SC_UI_BOLD,
 } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import {
   BOOKSHELF_LIST_COVER_HEIGHT, BOOKSHELF_LIST_PROGRESS_STROKE,
   BookshelfListTextFrame, bookshelfListTextFrame,

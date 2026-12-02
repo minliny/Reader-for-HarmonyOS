@@ -8,7 +8,8 @@ import type { ReadingMeasurementCoordinator } from '../application/ReadingMeasur
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
-import type { ReadingSessionCommittedProgress, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
+import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReaderChapterSelectionOwner } from '../presentation/ReaderChapterSelectionOwner';
 import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,

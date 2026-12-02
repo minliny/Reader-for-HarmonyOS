@@ -6,7 +6,7 @@ import {
   type CommitReadbackSummary,
   type OperationFacts,
 } from '../../../app/ReaderOperationFacts';
-import type { RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
+import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import {

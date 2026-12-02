@@ -34,7 +34,7 @@ import {
   type ReplaceRuleDraft,
   type RuleSubscriptionDraft,
   type TxtTocRuleDraft,
-} from '../application/RulesManagementGateway';
+} from '../../../common/RulesManagementContracts';
 import {
   EMPTY_RULES_MANAGEMENT_SNAPSHOT,
   type RulesManagementSnapshot,

@@ -1,5 +1,5 @@
 import { bookCoverDisplayUrl, isBookCoverLoaded } from '../../../app/library/BookCoverDisplay';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { TYPE_SHELF_LIST_AUTHOR, TYPE_SHELF_LIST_TITLE, TYPE_SHELF_UPDATE_BADGE } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';

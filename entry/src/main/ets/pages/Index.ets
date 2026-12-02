@@ -64,7 +64,7 @@ import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
 import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation';
-import { readerMainNavigationMode } from '../features/shell/MainNavigationSpec';
+import { readerMainNavigationMode } from '../app/navigation/MainNavigationSpec';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
 import { type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';

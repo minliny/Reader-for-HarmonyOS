@@ -20,7 +20,7 @@ import { projectSourceManagementV9, sourceV9Supports, type SourceV9Counts, type 
 import { TYPE_SELECT_SOURCE_GROUP_VALUE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
-import { type BookSource } from '../application/SourceGateway';
+import { type BookSource } from '../../../common/SourceContracts';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';

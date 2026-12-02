@@ -39,7 +39,7 @@ import {
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type { ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 import type { ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import type { ReaderControlForm } from './ReaderControlSessionState';
 import type { ReaderControlModuleMeasurer } from './ReaderLayoutGeometry';

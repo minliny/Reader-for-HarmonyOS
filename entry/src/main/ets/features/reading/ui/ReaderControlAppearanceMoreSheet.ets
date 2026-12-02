@@ -46,7 +46,7 @@ import {
   type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
-import type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
   readerAppearanceMetricLabelText,
   readerAppearanceMetricStepNativeId,

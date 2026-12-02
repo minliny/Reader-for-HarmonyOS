@@ -9,8 +9,8 @@ import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '..
 import { readingDirectoryRecovery, EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
 import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
 import type { ReadingOfflineBookProgress } from '../application/ReadingOfflineGateway';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../../manga/application/MangaDownloadActionsGateway';
-import { SharedDownloadProjectionRefreshError } from '../../downloads/application/SharedDownloadCoordinator';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
+import { SharedDownloadProjectionRefreshError } from '../../../app/services/SharedDownloadCoordinator';
 
 export interface ReaderDirectoryScene {
   readonly owner?: ReadingGatewayRuntime;

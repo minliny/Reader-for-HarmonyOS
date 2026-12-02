@@ -12,7 +12,7 @@ function readEts(relPath: string): string {
 
 test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of ad-hoc chrome offsets', () => {
   for (const rel of [
-    'features/shell/MainTabShell.ets',
+    'app/navigation/MainTabShell.ets',
     'features/source/ui/SourceManagementPage.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/source/ui/SourceV9TransferPage.ets',
@@ -137,7 +137,7 @@ test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePol
     ['features/rss/ui/RssEntryDetailPage.ets', 'rssEntryDetail'],
     ['features/rss/ui/RssSubscriptionManagementPage.ets', 'rssSubscriptionManagement'],
     ['features/rss/ui/RssSubscriptionEditorPage.ets', 'rssSubscriptionEditor'],
-    ['features/shell/MainTabShell.ets', 'rss'],
+    ['app/navigation/MainTabShell.ets', 'rss'],
   ]);
 
   for (const [rel, route] of routeByStandardPageFile.entries()) {
