@@ -27,7 +27,8 @@ import { type ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { MangaDirectoryDrawer, MangaDirectoryRenderState, MangaTabletDirectory, MangaDirectoryFallback } from './MangaDirectoryDrawer';
 import { MangaReaderChrome, MangaChromeRenderState, MangaReaderChromeContent, MangaRefreshProgress, MangaRecoveryOverlay, MangaPageBadge, MangaPanelOverlay, MangaChapterEndContent, MangaTopBarBackContent, MangaTopBarActionsContent,
   MangaActionPanelHeader, MangaActionPanelBody } from './MangaReaderChrome';
-import { MangaReadingViewportHost, MangaViewportRenderState, MangaBoundaryViewport, MangaImageViewport } from './MangaReadingViewportHost';
+import { MangaReadingViewportHost, MangaViewportRenderState } from './MangaReadingViewportHost';
+import { MangaBoundaryViewport, MangaImageViewport } from './MangaReadingViewportBuilders';
 import { MangaChapterBoundaryHost, MangaBoundaryRenderState, MangaRetainedChapterPixels, MangaBoundaryHint } from './MangaChapterBoundaryHost';
 import type { MangaDirectoryActions, MangaDirectoryBook, MangaDirectoryChapter, MangaDirectoryChapterNavigation, MangaDirectoryMount, MangaDirectoryNativeSlots, MangaDirectoryPosition, MangaDirectorySheetControls, MangaDirectoryWindow } from './MangaDirectoryDrawer';
 import type { MangaChromeActions, MangaChromeBook, MangaChromeChapter, MangaChromeChapterNavigation, MangaChromeDirectory, MangaChromeMount, MangaChromeNativeSlots, MangaChromeReaderControls, MangaChromeWindow } from './MangaReaderChrome';

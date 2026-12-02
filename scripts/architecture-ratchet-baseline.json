@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "uiToPlatformOrGateway": {
-    "count": 152,
+    "count": 151,
     "edges": [
       "features/bookshelf/ui/BookshelfContinueCard.ets -> app/ReaderCoreGatewayTypes",
       "features/bookshelf/ui/BookshelfGroupSelector.ets -> features/bookshelf/application/BookshelfManagementGateway",
@@ -104,7 +104,6 @@
       "features/reading/ui/ReaderReadingSpeechHost.ets -> features/reading/application/ReaderTtsGateway",
       "features/reading/ui/ReaderReadingSpeechHost.ets -> features/reading/application/ReaderTtsPreferencesGateway",
       "features/reading/ui/ReaderReadingSpeechHost.ets -> platform/tts/ReaderTtsCredentialStore",
-      "features/reading/ui/ReaderReadingSurfaceHost.ets -> features/reading/application/LocalReadingFlowGateway",
       "features/reading/ui/ReaderReadingSurfaceHost.ets -> features/reading/application/ReaderChineseConversionGateway",
       "features/reading/ui/ReaderReadingSurfaceHost.ets -> features/reading/application/ReaderHttpTtsGateway",
       "features/reading/ui/ReaderReadingSurfaceHost.ets -> platform/interaction/HarmonySmartGestureHost",
@@ -201,5 +200,32 @@
     "total": 0,
     "fileCount": 0,
     "byFile": {}
+  },
+  "invariants": {
+    "platformToApp": {
+      "count": 0,
+      "edges": []
+    },
+    "uiToApp": {
+      "count": 0,
+      "edges": []
+    },
+    "uiToPlatform": {
+      "count": 0,
+      "edges": []
+    },
+    "directBuildProfileImports": {
+      "count": 0,
+      "files": []
+    },
+    "runtimeValueCycles": {
+      "count": 0,
+      "cycles": []
+    },
+    "maxProdFileLines": {
+      "limit": 1500,
+      "observedMax": 1494,
+      "overLimit": []
+    }
   }
 }

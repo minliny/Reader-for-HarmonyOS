@@ -2,20 +2,32 @@ import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/Re
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction } from '../../reading/application/ReaderSmartGesturePolicy';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
-import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { MangaManifest } from '../application/MangaContract';
 import { MangaSessionController, MangaTileRequest } from '../application/MangaSessionController';
-import { PullToRefresh, PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
+import type { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import { PhotoViewScaleModel } from '../vendor/photoview/PhotoViewScaleModel';
-import { MangaStripProjection, MangaStripRow } from './MangaStripProjection';
+import { MangaStripRow } from './MangaStripProjection';
 import { mangaPinchImagePoint, mangaPinchRestoreMatches, mangaPinchRestoreOffset, type MangaViewportPoint } from './MangaViewportPinch';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
-import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
-import { readerMotionDurationMs } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion';
+import {
+  MangaLayoutFrame,
+  MangaStripDataSource,
+  MangaViewportRenderState,
+  type MangaRowRetryVisit,
+  resolveMangaEffectiveFit,
+  computeMangaRowDisplayWidth,
+  computeMangaRowDisplayHeight,
+  computeMangaUnavailableImageWidth,
+  computeMangaUnavailableImageHeight,
+  findMangaUnavailableMarkerTile,
+  computeMangaUnavailableMarkerTop,
+  formatMangaChapterTitle,
+  buildMangaRowRenderKey,
+} from './MangaReadingViewportGeometry';
+export { MangaViewportRenderState } from './MangaReadingViewportGeometry';
 import type { MangaRetainedPixel } from './MangaChapterBoundaryHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import type { ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
@@ -37,42 +49,9 @@ export interface MangaBoundaryLayoutSample {
 
 export interface MangaViewportAnchor { readonly ordinal: number; readonly y: number; readonly x?: number; }
 export interface MangaConfirmedPosition { readonly controller: MangaSessionController; readonly manifest: MangaManifest; readonly identity: string; readonly anchor: MangaViewportAnchor; }
-interface MangaNativeImageCompletion { loadingStatus: number; }
 interface MangaPinchSession {
   controller: MangaSessionController; manifest: MangaManifest; inputRevision: number;
   anchor: MangaViewportAnchor; origin: MangaViewportAnchor; scale: number; focal: MangaViewportPoint; changed: boolean;
-}
-interface MangaRowRetryVisit { mount: () => void; retire: () => void; retry: () => void; }
-class MangaLayoutFrame extends ReaderPostLayoutFrame {}
-class MangaStripDataSource implements IDataSource {
-  readonly projection: MangaStripProjection = new MangaStripProjection();
-  private listeners: DataChangeListener[] = [];
-  totalCount(): number { return this.projection.totalCount(); }
-  getData(index: number): MangaStripRow { return this.projection.row(index); }
-  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.push(listener); }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
-  notify(structure: boolean, first: number, last: number): void {
-    for (const listener of this.listeners) {
-      if (structure) listener.onDataReloaded();
-      else for (let index = first; index <= Math.min(last, this.totalCount() - 1); index++) listener.onDataChange(index);
-    }
-  }
-}
-@Observed
-export class MangaViewportRenderState {
-  @Track zoom: number = 1;
-  @Track pinching: boolean = false;
-  @Track horizontal: boolean = false;
-  @Track horizontalPage: number = 0;
-  @Track horizontalPageCount: number = 0;
-  @Track viewportWidth: number = 1;
-  @Track viewportHeight: number = 1;
-  @Track fitPreference: 'source' | 'width' | 'contain' = 'source';
-  @Track restoringAnchor: boolean = false;
-  @Track displayedPage: number = 0;
-  @Track pageSliderPreview: number = -1;
 }
 
 export interface MangaViewportBook {
@@ -966,24 +945,33 @@ export class MangaReadingViewportHost implements MangaDirectoryPosition, MangaCh
     return saved;
   }
   effectiveFit(): 'width' | 'contain' {
-    if (this.state.fitPreference === 'width' || this.state.fitPreference === 'contain') return this.state.fitPreference;
-    return this.scene.book.controller?.chapter?.manifest.displayHints?.fit === 'contain' ? 'contain' : 'width';
+    return resolveMangaEffectiveFit(this.state.fitPreference, this.scene.book.controller);
   }
   rowDisplayWidth(row: MangaStripRow): number {
-    return this.state.zoom * (this.effectiveFit() === 'contain' && row.known && this.state.viewportHeight > 1 ?
-      Math.min(this.state.viewportWidth, this.state.viewportHeight * row.width / row.sourceHeight) : this.state.viewportWidth);
+    return computeMangaRowDisplayWidth(
+      row,
+      this.state.zoom,
+      this.state.viewportWidth,
+      this.state.viewportHeight,
+      this.effectiveFit(),
+    );
   }
   rowDisplayHeight(row: MangaStripRow): number {
-    if (!row.known && this.rowHasError(row)) return this.unavailableImageHeight(row) + 12;
-    const height = this.rowDisplayWidth(row) * row.height / row.width;
-    return this.effectiveFit() === 'contain' ? Math.max(height, this.state.viewportHeight * this.state.zoom) : height;
+    return computeMangaRowDisplayHeight(
+      row,
+      this.rowDisplayWidth(row),
+      this.effectiveFit(),
+      this.state.zoom,
+      this.state.viewportHeight,
+      this.rowHasError(row),
+      this.unavailableImageHeight(row),
+    );
   }
   unavailableImageWidth(row: MangaStripRow): number {
-    return row.known ? this.rowDisplayWidth(row) : Math.max(1, this.rowDisplayWidth(row) - 32);
+    return computeMangaUnavailableImageWidth(row, this.rowDisplayWidth(row));
   }
   unavailableImageHeight(row: MangaStripRow): number {
-    return row.known ? this.rowDisplayWidth(row) * row.height / row.width :
-      Math.max(160, Math.min(220, this.unavailableImageWidth(row) / 2));
+    return computeMangaUnavailableImageHeight(row, this.rowDisplayWidth(row), this.unavailableImageWidth(row));
   }
   nativeFailureKey(row: MangaStripRow, uri: string): string {
     return `${this.scene.book.controller?.chapter?.manifest.manifestVersion ?? ''}\u0000${row.key}\u0000${uri}`;
@@ -1032,43 +1020,24 @@ export class MangaReadingViewportHost implements MangaDirectoryPosition, MangaCh
   wholeImageUnavailable(row: MangaStripRow): boolean {
     return row.known && this.scene.book.controller?.visiblePages().some(page => page.ordinal === row.ordinal && page.status === 'failed') === true;
   }
-  /** A tiled long image is still one logical image. Pick one failed region
-   * nearest its centre; a readable region always keeps its admitted pixels. */
   unavailableMarkerTile(row: MangaStripRow): number {
-    if (!this.wholeImageUnavailable(row)) return row.tileIndex;
-    const geometry = this.scene.book.controller?.pageGeometry(row.ordinal);
-    const tileHeight = geometry?.tileHeight ?? row.height;
-    const count = Math.max(1, Math.ceil(row.sourceHeight / tileHeight));
-    const middle = Math.min(count - 1, Math.floor(row.sourceHeight / 2 / tileHeight));
-    for (let distance = 0; distance < count; distance++) {
-      for (const index of distance === 0 ? [middle] : [middle - distance, middle + distance]) {
-        if (index < 0 || index >= count) continue;
-        if (this.scene.book.controller?.tile(row.ordinal, index)?.image === undefined) return index;
-      }
-    }
-    return -1;
+    return findMangaUnavailableMarkerTile(row, this.wholeImageUnavailable(row), this.scene.book.controller);
   }
   unavailableMarkerTop(row: MangaStripRow): number {
-    const height = this.unavailableImageHeight(row);
-    const centre = this.rowDisplayWidth(row) * (row.sourceHeight / 2 - row.sourceY) / row.width;
-    return this.wholeImageUnavailable(row) && centre >= 16 && centre <= height - 16 ?
-      centre - 16 : Math.max(0, (height - 32) / 2);
+    return computeMangaUnavailableMarkerTop(row, this.wholeImageUnavailable(row), this.rowDisplayWidth(row), this.unavailableImageHeight(row));
   }
   displayChapterTitle(index: number, title: string): string {
-    const normalized = typeof title === 'string' ? title.trim() : '';
-    if (normalized.length > 0 && !/^第\s*话$/.test(normalized)) return normalized;
-    return `第${Math.max(1, index + 1)}话`;
+    return formatMangaChapterTitle(index, title);
   }
   rowRenderKey(row: MangaStripRow): string {
-    const tile = this.scene.book.controller?.tile(row.ordinal, row.tileIndex);
-    const pageError = this.scene.book.controller?.visiblePages().find(page => page.ordinal === row.ordinal)?.error;
-    // LazyForEach retains the old branch for an unchanged key, even after a
-    // data notification. Keep logical page identity separate from presentation,
-    // as ReaderContinuousReadingStage does for decoded inline images.
-    return JSON.stringify([row.key, row.known, row.width, row.height, row.sourceY, row.sourceHeight,
-      tile?.image?.fileUri ?? '', tile?.image?.revision ?? '', tile?.error ?? pageError ?? '',
-      this.rowHasError(row), this.unavailableMarkerTile(row), this.scene.admission().tilePaintGeneration,
-      this.imageRetryRevisions.get(row.key) ?? 0]);
+    return buildMangaRowRenderKey(
+      row,
+      this.scene.book.controller,
+      this.rowHasError(row),
+      this.unavailableMarkerTile(row),
+      this.scene.admission().tilePaintGeneration,
+      this.imageRetryRevisions.get(row.key) ?? 0,
+    );
   }
   changeZoom(scale: number, focal?: MangaViewportPoint): void {
     if (this.scene.admission().busy || this.scene.admission().boundaryDragging) void this.scene.admission().cancelBoundaryChapter().catch((): void => {});
@@ -1419,114 +1388,3 @@ export class MangaReadingViewportHost implements MangaDirectoryPosition, MangaCh
     } catch (_error) { /* Position evidence cannot alter restore or durable save. */ }
   }
 }
-
-interface MangaBoundaryViewportInput {
-  readonly host: MangaReadingViewportHost;
-}
-
-@Builder
-export function MangaBoundaryViewport($$: MangaBoundaryViewportInput) {
-    PullToRefresh({
-      scroller: $$.host.scroller,
-      customList: $$.host.scene.slots.viewportImages,
-      customLoad: $$.host.scene.slots.boundaryHint,
-      pullEnabled: $$.host.scene.admission().boundaryEnabled(), hasPrevious: false,
-      hasNext: $$.host.scene.admission().adjacentChapter(1) !== undefined || $$.host.scene.admission().finalBoundaryConfirmed(), resetToken: $$.host.scene.admission().pullResetToken,
-      requestViewportFixed: $$.host.scene.admission().fixedViewport || $$.host.scene.admission().rollbackPainting,
-      animationDuration: readerMotionDurationMs('manga.pullRefresh.reset', $$.host.scene.window.reduceMotion),
-      animationCurve: readerMotionStandardCurve(), visualDamping: readerPaperPullOffset, reduceMotion: $$.host.scene.window.reduceMotion,
-      onPull: (direction: PullDirection, distance: number, armed: boolean): void => $$.host.scene.admission().onBoundaryPull(direction, distance, armed),
-      onActivity: (active: boolean): void => $$.host.scene.admission().onBoundaryActivity(active),
-      onRefresh: (): Promise<string> => $$.host.scene.admission().turnBoundaryChapter(-1),
-      onLoadMore: (): Promise<string> => $$.host.scene.admission().releaseNextBoundary(),
-    }).width('100%').height('100%');
-  }
-
-// A decode or error callback carries the URI, row key, controller and manifest
-// captured by this native tile mount. These Builder arguments are by value.
-@Builder
-function MangaTileImage(host: MangaReadingViewportHost, row: MangaStripRow, uri: string, renderKey: string, owner: MangaSessionController | undefined, manifest: MangaManifest | undefined) {
-    Image(uri).width(host.rowDisplayWidth(row)).height(host.rowDisplayWidth(row) * row.height / row.width)
-      .objectFit(ImageFit.Fill)
-      .syncLoad(host.scene.admission().presentingCandidate || host.scene.admission().rollbackPainting).draggable(false)
-      .onComplete((event?: MangaNativeImageCompletion): void => {
-        if (event?.loadingStatus === 0) host.scene.admission().traceBoundary('image-loaded');
-        if (event?.loadingStatus === 1) host.scene.admission().onChapterImageComplete(row, uri, renderKey, owner, manifest);
-      })
-      .onError((): void => host.scene.admission().onChapterImageError(row, uri, renderKey, owner, manifest));
-  }
-
-@Builder
-  function MangaFailedTile(host: MangaReadingViewportHost, row: MangaStripRow, visit: MangaRowRetryVisit) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      if (host.unavailableMarkerTile(row) === row.tileIndex) {
-        Image((host.scene.window.backgroundPreference === 'ink' ? $r('app.media.reader_image_unavailable_theme_night') : $r('app.media.reader_image_unavailable')))
-          .width(32).height(32).accessibilityText('此图片不可用')
-          .position({ x: Math.max(0, (host.unavailableImageWidth(row) - 32) / 2), y: host.unavailableMarkerTop(row) });
-      }
-    }.width(host.unavailableImageWidth(row)).height(host.unavailableImageHeight(row))
-      .backgroundColor(Color.Transparent)
-      .border({ width: { left: 1, right: 1,
-        top: host.wholeImageUnavailable(row) && row.sourceY > 0 ? 0 : 1,
-        bottom: host.wholeImageUnavailable(row) && row.sourceY + row.height < row.sourceHeight ? 0 : 1 },
-        color: host.scene.input().lineColor() })
-      .borderRadius({ topLeft: host.wholeImageUnavailable(row) && row.sourceY > 0 ? 0 : 4,
-        topRight: host.wholeImageUnavailable(row) && row.sourceY > 0 ? 0 : 4,
-        bottomLeft: host.wholeImageUnavailable(row) && row.sourceY + row.height < row.sourceHeight ? 0 : 4,
-        bottomRight: host.wholeImageUnavailable(row) && row.sourceY + row.height < row.sourceHeight ? 0 : 4 })
-      .margin({ bottom: row.known ? 0 : 12 })
-      .accessibilityDescription(host.retryLabel(row))
-      .onAppear(visit.mount).onDisAppear(visit.retire).onClick(visit.retry);
-  }
-
-interface MangaImageViewportInput {
-  readonly host: MangaReadingViewportHost;
-}
-
-@Builder
-export function MangaImageViewport($$: MangaImageViewportInput) {
-    Scroll($$.host.horizontalScroller) {
-      List({ scroller: $$.host.scroller, space: 0 }) {
-        LazyForEach($$.host.data, (row: MangaStripRow, index: number) => {
-          ListItem() {
-            if ($$.host.rowHasError(row)) {
-              MangaFailedTile($$.host, row, $$.host.retryRowVisit(row, $$.host.rowRenderKey(row),
-                $$.host.scene.book.controller, $$.host.scene.book.controller?.chapter?.manifest));
-            } else if ($$.host.scene.book.controller?.tile(row.ordinal, row.tileIndex)?.image !== undefined) {
-              MangaTileImage($$.host, row, $$.host.scene.book.controller?.tile(row.ordinal, row.tileIndex)?.image?.fileUri ?? '', $$.host.rowRenderKey(row), $$.host.scene.book.controller, $$.host.scene.book.controller?.chapter?.manifest);
-            } else {
-              Column() {
-                LoadingProgress().width(32).height(32).color($$.host.scene.input().mutedColor())
-                  .enableLoading($$.host.scene.input().readerPanelForeground() && !$$.host.scene.window.reduceMotion);
-              }.width($$.host.rowDisplayWidth(row)).height($$.host.rowDisplayWidth(row) * row.height / row.width).justifyContent(FlexAlign.Center);
-            }
-          }.width('100%').height($$.host.rowDisplayHeight(row)).align(Alignment.Center)
-            .onAppear((): void => $$.host.onRowAppear(index))
-        }, (row: MangaStripRow): string => $$.host.rowRenderKey(row))
-      }.height('100%').width($$.host.state.viewportWidth * $$.host.state.zoom).cachedCount(0).scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.None)
-        .enableScrollInteraction($$.host.scene.input().phonePanelBackgroundEnabled() && !$$.host.state.pinching && !$$.host.scene.admission().busy && !$$.host.scene.admission().rollbackPainting)
-        .onDidScroll((): void => { $$.host.queueViewportObservation(); })
-        .onScrollIndex((first: number, last: number): void => $$.host.onVisibleRange(first, last))
-        .onTouch((event: TouchEvent): void => $$.host.onViewportTouch(event))
-        .onScrollStop((): void => { $$.host.flushViewportObservation(); $$.host.saveVisible(); })
-    }.height('100%').width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
-      .enableScrollInteraction($$.host.scene.input().phonePanelBackgroundEnabled() && !$$.host.state.pinching && !$$.host.scene.admission().busy && !$$.host.scene.admission().rollbackPainting)
-      .onAreaChange((_old: Area, area: Area): void => { $$.host.resizeViewport(Number(area.width), Number(area.height)); })
-      .onDidScroll((): void => { $$.host.queueViewportObservation(); })
-      .onScrollStop((): void => { $$.host.flushViewportObservation(); $$.host.saveVisible(); })
-      .parallelGesture(GestureGroup(GestureMode.Exclusive, PinchGesture({ fingers: 2 })
-        .onActionStart((event: GestureEvent): void => $$.host.beginViewportPinch(event))
-        .onActionUpdate((event: GestureEvent): void => $$.host.updateViewportPinch(event))
-        .onActionEnd((): void => $$.host.endViewportPinch(true))
-        .onActionCancel((): void => $$.host.endViewportPinch(false)),
-        SwipeGesture({ direction: SwipeDirection.Horizontal }).onAction((event: GestureEvent): void => {
-          if (!$$.host.state.pinching && $$.host.viewportGestureCurrent() && $$.host.state.horizontal && $$.host.state.zoom === 1) {
-            if ($$.host.state.horizontalPage + 1 === $$.host.state.horizontalPageCount && Math.abs(event.angle) > 90) void $$.host.scene.admission().openChapterEnd();
-            else $$.host.turnPage(Math.abs(event.angle) > 90 ? 1 : -1);
-          }
-        }),
-        TapGesture({ count: 1, distanceThreshold: 6 }).onAction((): void => {
-          if (!$$.host.state.pinching && $$.host.viewportGestureCurrent() && !$$.host.scene.admission().boundaryDragging) $$.host.scene.input().toggleControls();
-        })));
-  }

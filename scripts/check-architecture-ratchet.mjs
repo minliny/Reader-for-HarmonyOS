@@ -5,9 +5,98 @@ import { fileURLToPath } from 'node:url';
 
 const ETS_ROOT_RELATIVE = 'entry/src/main/ets';
 export const DEFAULT_BASELINE_RELATIVE = 'scripts/architecture-ratchet-baseline.json';
+export const DEFAULT_MAX_PROD_FILE_LINES = 1500;
 
 const IMPORT_RE = /(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"](\.[^'"]+)['"]/g;
+const FROM_STATEMENT_RE = /(?:^|\n)[ \t]*(?:import|export)[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"](\.[^'"]+)['"]/g;
+const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"](\.[^'"]+)['"]/g;
+const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const BARE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
+
+function countLines(text) {
+  if (text.length === 0) return 0;
+  return text.endsWith('\n') ? text.slice(0, -1).split('\n').length : text.split('\n').length;
+}
+
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+}
+
+function isTypeOnlyImportClause(rawClause) {
+  const clause = stripComments(rawClause).trim();
+  if (/^type(?:\s+\*|\s*\{|\s+[A-Za-z_$])/.test(clause)) {
+    return true;
+  }
+  if (clause.startsWith('{') && clause.endsWith('}')) {
+    const specs = clause
+      .slice(1, -1)
+      .split(',')
+      .map(part => part.trim())
+      .filter(Boolean);
+    return specs.length > 0 && specs.every(spec => /^type\s+[A-Za-z_$]/.test(spec));
+  }
+  return false;
+}
+
+function resolveEtsModule(target, etsFileSet) {
+  const candidates = [
+    target,
+    `${target}.ts`,
+    `${target}.ets`,
+    `${target}/index.ts`,
+    `${target}/index.ets`,
+  ];
+  for (const candidate of candidates) {
+    if (etsFileSet.has(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function findStronglyConnectedCycles(nodes, adjacency) {
+  let index = 0;
+  const indices = new Map();
+  const lowlink = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const cycles = [];
+
+  function strongConnect(v) {
+    indices.set(v, index);
+    lowlink.set(v, index);
+    index += 1;
+    stack.push(v);
+    onStack.add(v);
+
+    for (const w of adjacency.get(v) ?? []) {
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
+      }
+    }
+
+    if (lowlink.get(v) === indices.get(v)) {
+      const component = [];
+      let w;
+      do {
+        w = stack.pop();
+        onStack.delete(w);
+        component.push(w);
+      } while (w !== v);
+      if (component.length > 1) {
+        cycles.push(component.sort((a, b) => a.localeCompare(b)));
+      }
+    }
+  }
+
+  for (const node of nodes) {
+    if (!indices.has(node)) {
+      strongConnect(node);
+    }
+  }
+  return cycles.sort((a, b) => a.join(' -> ').localeCompare(b.join(' -> ')));
+}
 
 function collectSourceFiles(etsRoot, dir = etsRoot, acc = []) {
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -47,11 +136,29 @@ export function scanArchitectureMetrics(repoRoot) {
   const bareEmptyCatchByFile = new Map();
   let bareEmptyCatchTotal = 0;
 
+  const platformToAppEdges = new Set();
+  const uiToAppEdges = new Set();
+  const uiToPlatformEdges = new Set();
+  const directBuildProfileFiles = new Set();
+  const overLimitFiles = [];
+  let observedMaxLines = 0;
+
   const files = collectSourceFiles(etsRoot);
-  for (const fullPath of files) {
-    const rel = toPosixRelative(etsRoot, fullPath);
+  const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath) }));
+  const etsFileSet = new Set(relEntries.map(entry => entry.rel));
+  const valueAdjacency = new Map(relEntries.map(entry => [entry.rel, new Set()]));
+
+  for (const { fullPath, rel } of relEntries) {
     const relDir = posix.dirname(rel);
     const text = readFileSync(fullPath, 'utf8');
+
+    const lineCount = countLines(text);
+    if (lineCount > observedMaxLines) {
+      observedMaxLines = lineCount;
+    }
+    if (lineCount > DEFAULT_MAX_PROD_FILE_LINES) {
+      overLimitFiles.push({ file: rel, lines: lineCount });
+    }
 
     const emptyMatches = text.match(BARE_EMPTY_CATCH_RE);
     if (emptyMatches && emptyMatches.length > 0) {
@@ -61,14 +168,29 @@ export function scanArchitectureMetrics(repoRoot) {
 
     const srcFeatureMatch = /^features\/([^/]+)\//.exec(rel);
     const isFeatureUi = /^features\/[^/]+\/ui\//.test(rel);
+    const isPlatform = rel.startsWith('platform/');
+    const isUi = rel.startsWith('ui/');
 
     IMPORT_RE.lastIndex = 0;
     let match;
     while ((match = IMPORT_RE.exec(text)) !== null) {
       const spec = match[1];
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
+      if (rel !== 'common/BuildProfileFacade.ets' && BUILD_PROFILE_TARGET_RE.test(target)) {
+        directBuildProfileFiles.add(rel);
+      }
       if (target === '..' || target.startsWith('../')) {
         continue;
+      }
+
+      if (isPlatform && target.startsWith('app/')) {
+        platformToAppEdges.add(`${rel} -> ${target}`);
+      }
+      if (isUi && target.startsWith('app/')) {
+        uiToAppEdges.add(`${rel} -> ${target}`);
+      }
+      if (isUi && target.startsWith('platform/')) {
+        uiToPlatformEdges.add(`${rel} -> ${target}`);
       }
 
       if (isFeatureUi && (target.startsWith('platform/') || posix.basename(target).includes('Gateway'))) {
@@ -83,9 +205,45 @@ export function scanArchitectureMetrics(repoRoot) {
         }
       }
     }
+
+    const codeText = stripComments(text);
+    const valueEdges = valueAdjacency.get(rel);
+    FROM_STATEMENT_RE.lastIndex = 0;
+    while ((match = FROM_STATEMENT_RE.exec(codeText)) !== null) {
+      const clause = match[1];
+      const spec = match[2];
+      if (isTypeOnlyImportClause(clause)) continue;
+      const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
+      if (target === '..' || target.startsWith('../')) continue;
+      const resolvedTarget = resolveEtsModule(target, etsFileSet);
+      if (resolvedTarget && resolvedTarget !== rel) {
+        valueEdges.add(resolvedTarget);
+      }
+    }
+
+    SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
+    while ((match = SIDE_EFFECT_IMPORT_RE.exec(codeText)) !== null) {
+      const spec = match[1];
+      const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
+      if (target === '..' || target.startsWith('../')) continue;
+      const resolvedTarget = resolveEtsModule(target, etsFileSet);
+      if (resolvedTarget && resolvedTarget !== rel) {
+        valueEdges.add(resolvedTarget);
+      }
+    }
   }
 
+  const runtimeValueCycles = findStronglyConnectedCycles(
+    relEntries.map(entry => entry.rel).sort((a, b) => a.localeCompare(b)),
+    valueAdjacency,
+  );
+  const sortedPlatformToApp = [...platformToAppEdges].sort((a, b) => a.localeCompare(b));
+  const sortedUiToApp = [...uiToAppEdges].sort((a, b) => a.localeCompare(b));
+  const sortedUiToPlatform = [...uiToPlatformEdges].sort((a, b) => a.localeCompare(b));
+  const sortedBuildProfileFiles = [...directBuildProfileFiles].sort((a, b) => a.localeCompare(b));
+  const sortedOverLimit = overLimitFiles.sort((a, b) => a.file.localeCompare(b.file));
   const sortedUiEdges = [...uiToPlatformOrGatewayEdges].sort((a, b) => a.localeCompare(b));
+
   return {
     schemaVersion: 1,
     uiToPlatformOrGateway: {
@@ -97,6 +255,33 @@ export function scanArchitectureMetrics(repoRoot) {
       total: bareEmptyCatchTotal,
       fileCount: bareEmptyCatchByFile.size,
       byFile: sortedRecord(bareEmptyCatchByFile),
+    },
+    invariants: {
+      platformToApp: {
+        count: sortedPlatformToApp.length,
+        edges: sortedPlatformToApp,
+      },
+      uiToApp: {
+        count: sortedUiToApp.length,
+        edges: sortedUiToApp,
+      },
+      uiToPlatform: {
+        count: sortedUiToPlatform.length,
+        edges: sortedUiToPlatform,
+      },
+      directBuildProfileImports: {
+        count: sortedBuildProfileFiles.length,
+        files: sortedBuildProfileFiles,
+      },
+      runtimeValueCycles: {
+        count: runtimeValueCycles.length,
+        cycles: runtimeValueCycles,
+      },
+      maxProdFileLines: {
+        limit: DEFAULT_MAX_PROD_FILE_LINES,
+        observedMax: observedMaxLines,
+        overLimit: sortedOverLimit,
+      },
     },
   };
 }
@@ -142,6 +327,36 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     violations.push(`Total bare empty catch count increased: ${metrics.bareEmptyCatches.total} > ${baselineCatchTotal}`);
   }
 
+  const inv = metrics.invariants;
+  const invBaseline = baseline?.invariants ?? {};
+  const checkZeroInvariant = (name, observedCount, details) => {
+    const allowed = invBaseline[name]?.count ?? 0;
+    if (observedCount > allowed) {
+      violations.push(`Architectural invariant ${name} violated (${observedCount} > ${allowed}): ${details}`);
+    }
+  };
+  checkZeroInvariant('platformToApp', inv.platformToApp.count, inv.platformToApp.edges.join(', '));
+  checkZeroInvariant('uiToApp', inv.uiToApp.count, inv.uiToApp.edges.join(', '));
+  checkZeroInvariant('uiToPlatform', inv.uiToPlatform.count, inv.uiToPlatform.edges.join(', '));
+  checkZeroInvariant(
+    'directBuildProfileImports',
+    inv.directBuildProfileImports.count,
+    inv.directBuildProfileImports.files.join(', '),
+  );
+  checkZeroInvariant(
+    'runtimeValueCycles',
+    inv.runtimeValueCycles.count,
+    inv.runtimeValueCycles.cycles.map(c => c.join(' <-> ')).join('; '),
+  );
+
+  const maxLinesLimit = invBaseline.maxProdFileLines?.limit ?? DEFAULT_MAX_PROD_FILE_LINES;
+  if (inv.maxProdFileLines.overLimit.length > 0 || inv.maxProdFileLines.observedMax > maxLinesLimit) {
+    const overDetails = inv.maxProdFileLines.overLimit.map(item => `${item.file} (${item.lines}L)`).join(', ');
+    violations.push(
+      `Production file line limit (${maxLinesLimit}L) exceeded (max=${inv.maxProdFileLines.observedMax}L): ${overDetails}`,
+    );
+  }
+
   const crossTotalCurrent = Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0);
   const crossTotalBaseline = Object.values(baselineCross).reduce((a, b) => a + b, 0);
 
@@ -152,6 +367,18 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
       uiToPlatformOrGateway: { current: metrics.uiToPlatformOrGateway.count, baseline: baselineUiCount },
       crossFeatureEdges: { current: crossTotalCurrent, baseline: crossTotalBaseline },
       bareEmptyCatches: { current: metrics.bareEmptyCatches.total, baseline: baselineCatchTotal },
+      invariants: {
+        platformToApp: inv.platformToApp.count,
+        uiToApp: inv.uiToApp.count,
+        uiToPlatform: inv.uiToPlatform.count,
+        directBuildProfileImports: inv.directBuildProfileImports.count,
+        runtimeValueCycles: inv.runtimeValueCycles.count,
+        maxProdFileLines: {
+          limit: maxLinesLimit,
+          observedMax: inv.maxProdFileLines.observedMax,
+          overLimitCount: inv.maxProdFileLines.overLimit.length,
+        },
+      },
     },
     headroom: {
       uiToPlatformOrGateway: baselineUiCount - metrics.uiToPlatformOrGateway.count,
@@ -182,6 +409,14 @@ function main() {
       uiToPlatformOrGateway: metrics.uiToPlatformOrGateway.count,
       crossFeatureEdges: Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0),
       bareEmptyCatches: metrics.bareEmptyCatches.total,
+      invariants: {
+        platformToApp: metrics.invariants.platformToApp.count,
+        uiToApp: metrics.invariants.uiToApp.count,
+        uiToPlatform: metrics.invariants.uiToPlatform.count,
+        directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
+        runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,
+        observedMaxLines: metrics.invariants.maxProdFileLines.observedMax,
+      },
     }));
     return;
   }
