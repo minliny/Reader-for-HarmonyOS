@@ -37,6 +37,7 @@ const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 const PAGE_SETTLE_MS = 500;
 const PROXY_ACK_TIMEOUT_MS = 5000;
 const SCRIPT_RETRY_MS = 500;
+const MAX_SCRIPT_EVALUATION_ATTEMPTS = 200;
 const MAX_REQUEST_HEADERS = 64;
 const MAX_HEADER_NAME_LENGTH = 256;
 const MAX_HEADER_VALUE_LENGTH = 16 * 1024;
@@ -1011,7 +1012,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     job: ArkWebJob,
     controller: webview.WebviewController,
   ): Promise<unknown> {
-    while (true) {
+    for (let attempt = 0; attempt < MAX_SCRIPT_EVALUATION_ATTEMPTS; attempt += 1) {
       this.assertCurrent(job);
       const raw = await this.waitForOperation(job, controller.runJavaScript(job.javaScript), 'script');
       this.assertCurrent(job);
@@ -1021,6 +1022,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       await delay(SCRIPT_RETRY_MS);
     }
+    throw new Error('ARKWEB_SCRIPT_EVALUATION_EXHAUSTED');
   }
 
   private async captureCookies(

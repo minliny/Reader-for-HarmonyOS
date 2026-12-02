@@ -1,4 +1,4 @@
-import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import type { ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes';
 import type { ReaderDisplayCornerVp } from '../../../ui/foundation/ReaderWindowMetrics';
 
 /** Figma `Reader/ImmersiveInfo`/`Reader/ImmersiveFooterStatus` semantic tracks. */
@@ -126,7 +126,7 @@ export class ReaderPageChromeLayoutSnapshot {
  * viewport, while safe areas and longer localized strings remain bounded.
  */
 export function resolveReaderPageChromeLayout(
-  layout: ReaderReadingLayoutSnapshot,
+  layout: ReaderReadingLayoutMetrics,
   measurements: ReaderPageChromeMeasurements,
 ): ReaderPageChromeLayoutSnapshot {
   const result = new ReaderPageChromeLayoutSnapshot();

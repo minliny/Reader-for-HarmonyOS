@@ -1,7 +1,7 @@
 import {
   createReaderPageGestureState, type ReaderPageGesturePhase, type ReaderPageGestureState,
   type ReaderPageTurnDirection, type ReaderPageTurnOutcome,
-} from '../ui/ReaderPageGestureState.ts';
+} from './ReaderPageGestureModel.ts';
 import { ReaderPageSettlementTimeline } from './ReaderPageSettlementTimeline.ts';
 import { ReaderPreparedPageSettlement, type ReaderPreparedPageJoin } from './ReaderPreparedPageSettlement.ts';
 import type { ReadingPaginationKey } from './ReadingPaginationIndex';

@@ -21,10 +21,13 @@ import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublicat
 import { cancelReaderPagePan } from './ReaderPageGestureState';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type {
+  ReaderReadingMountHostPort,
+  ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
+} from './ReaderReadingHostContracts';
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
-import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 export interface ReaderReadingProgressOwners {

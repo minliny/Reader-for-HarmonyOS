@@ -4,7 +4,8 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { RulesMutationOwner, type RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
 import { RulesManagementGateway } from '../../settings/application/RulesManagementGateway';
 
-export type ReaderChineseConversionMode = 'none' | 't2s' | 's2t';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+export type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 export type ReaderChineseConversionJsonObject = JsonObject;
 export type ReaderChineseConversionRuntime = ReadingGatewayRuntime;
 

@@ -6,7 +6,11 @@ import { readerDocumentSaveMessage } from '../../reading/ui/ReaderSharePresentat
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
-import type { ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import type {
+  ReaderNavigationPreferences,
+  ReaderSurfaceMaterialDecision,
+  ReaderSurfaceMaterialRole,
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderReadingTopBar, readerReadingTopBarHeight, readerReadingTopBarFontsReady } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -39,14 +43,23 @@ import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { MangaDirectoryDrawer, MangaDirectorySheet } from './MangaDirectoryDrawer';
-import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
 import type { ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import type { ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import type { MangaDirectorySheetControls } from './MangaDirectoryDrawer';
-import type { MangaViewportChromeInput } from './MangaReadingViewportHost';
-import type { MangaBoundaryChromeControls } from './MangaChapterBoundaryHost';
+import type {
+  MangaBoundaryChromeControls,
+  MangaChromeChapterNavigation,
+  MangaChromeDirectory,
+  MangaChromeReaderControls,
+  MangaDirectorySheetControls,
+  MangaViewportChromeInput,
+} from './MangaReaderUiContracts';
+export type {
+  MangaChromeChapterNavigation,
+  MangaChromeDirectory,
+  MangaChromeReaderControls,
+} from './MangaReaderUiContracts';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 class MangaSheetFrame extends ReaderPostLayoutFrame {}
@@ -153,43 +166,6 @@ export interface MangaChromeNativeSlots {
   readonly topBarActions: () => void;
   readonly actionPanelHeader: (opening: number) => void;
   readonly actionPanelBody: (opening: number) => void;
-}
-
-export interface MangaChromeDirectory {
-  beginSheetOpening(): void;
-  persistentDirectory(): boolean;
-  settleSheetOpening(): void;
-  directoryOuterIdentity(): string;
-}
-
-export interface MangaChromeReaderControls {
-  clearPageSliderPreview(): void;
-  saveVisible(preserveConfirmed?: boolean): Promise<boolean>;
-  readonly horizontal: boolean;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  toggleDirection(persist?: boolean): void;
-  changeFit(requestedFit?: 'source' | 'width' | 'contain', persist?: boolean): Promise<void>;
-  pageOrdinal(): number;
-  presentedPage(): number;
-  readonly pageCount: number;
-  stepPage(direction: number): Promise<void>;
-  selectorTouchCancelled(): void;
-  changePageSlider(value: number, mode: SliderChangeMode): void;
-  readonly fit: 'source' | 'width' | 'contain';
-}
-
-export interface MangaChromeChapterNavigation {
-  readonly busy: boolean;
-  cancelBoundaryChapter(): Promise<void>;
-  readonly boundaryDragging: boolean;
-  readonly presentingCandidate: boolean;
-  adjacentLabel(): string;
-  finalBoundaryConfirmed(): boolean;
-  chapterEndLabel(): string;
-  adjacentChapter(direction: number): RemoteReadingTocEntry | undefined;
-  resumeFromChapterEnd(): void;
-  selectAdjacentChapter(direction: number, fromDirectory?: boolean): Promise<void>;
 }
 
 export interface MangaChromeMount {

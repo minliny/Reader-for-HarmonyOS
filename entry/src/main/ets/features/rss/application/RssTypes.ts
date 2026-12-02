@@ -1,0 +1,22 @@
+export type RssSubscription = {
+  subscriptionId: string;
+  feedUrl: string;
+  title: string;
+  siteUrl?: string;
+  enabled: boolean;
+  lastFetchAt?: number;
+  unreadCount: number;
+  sourceGroup?: string;
+  customOrder?: number;
+  updateIntervalMinutes?: number;
+  header?: string;
+  enabledCookieJar?: boolean;
+  ruleArticles?: string;
+  ruleNextPage?: string;
+  ruleTitle?: string;
+  rulePubDate?: string;
+  ruleDescription?: string;
+  ruleImage?: string;
+  ruleLink?: string;
+  ruleContent?: string;
+};

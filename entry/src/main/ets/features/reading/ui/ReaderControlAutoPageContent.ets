@@ -57,17 +57,20 @@ import {
   type ReaderControlPreparedModuleProfile,
 } from './ReaderControlMinimumMeasurement';
 import {
-  advanceReaderControlMorphScroll,
   createReaderControlMorphScroll,
-  observeReaderControlMorphScroll,
-  readerControlMorphScrollAllowsNative,
   readerControlMorphScrollExtent,
   readerControlMorphScrollPath,
   readerControlMorphScrollTranslation,
-  sampleReaderControlMorphScrollPath,
   type ReaderControlMorphScrollPath,
   type ReaderControlMorphScrollState,
 } from './ReaderControlMorphScroll';
+import {
+  observeReaderControlFullScrollOffset,
+  resolveReaderControlNativeScrollY,
+  resolveReaderControlSharedScrollTranslation,
+  syncReaderControlMorphScrollState,
+  type ReaderControlMorphScrollBridgeState,
+} from './ReaderControlMorphScrollBridge';
 import {
   ReaderControlMotionPathCache,
   readerControlMotionClipPath,
@@ -413,53 +416,49 @@ export struct ReaderControlAutoPageContent {
     this.syncMorphScroll();
     if (!this.sharedInput()) this.speedPreviewSeconds = -1;
   }
+  private morphScrollState(): ReaderControlMorphScrollBridgeState {
+    return {
+      scrollMotion: this.scrollMotion,
+      minimumScrollPath: this.minimumScrollPath,
+      minimumQuickScrollOffset: this.minimumQuickScrollOffset,
+    };
+  }
+  private applyMorphScrollState(state: ReaderControlMorphScrollBridgeState): void {
+    this.scrollMotion = state.scrollMotion;
+    this.minimumScrollPath = state.minimumScrollPath;
+    this.minimumQuickScrollOffset = state.minimumQuickScrollOffset;
+  }
   private syncMorphScroll(): void {
-    const offset = this.scroller.currentOffset()?.yOffset;
-    if (offset === undefined || !Number.isFinite(offset)) return;
-    const path = this.minimumScrollPath;
-    if (path !== undefined) {
-      const target = sampleReaderControlMorphScrollPath(path, this.p());
-      this.scrollMotion = observeReaderControlMorphScroll(this.scrollMotion, offset, false);
-      if (Math.abs(offset - target) > .1) this.scroller.scrollTo({ xOffset: 0, yOffset: target, animation: false });
-      if (this.currentInputEnabled() && (this.p() === 0 || this.p() === 1)) {
-        this.minimumQuickScrollOffset = this.p() === 0 ? path.quickOffset : 0;
-        this.minimumScrollPath = undefined;
-      }
-      return;
-    }
-    if (this.quickMinimumScrollPresentation()) {
-      this.scrollMotion = observeReaderControlMorphScroll(this.scrollMotion, offset, false);
-      this.minimumQuickScrollOffset = offset;
-      return;
-    }
-    const update = advanceReaderControlMorphScroll(this.scrollMotion, this.motionProgress,
-      this.currentInputEnabled(), offset);
-    this.scrollMotion = update.state;
-    if (update.targetOffset !== undefined) {
-      this.scroller.scrollTo({ xOffset: 0, yOffset: update.targetOffset, animation: false });
-      this.onFullDidScroll();
-    }
+    const state = this.morphScrollState();
+    syncReaderControlMorphScrollState(state, {
+      offset: this.scroller.currentOffset()?.yOffset,
+      progress: this.p(),
+      motionProgress: this.motionProgress,
+      inputEnabled: this.currentInputEnabled(),
+      quickPresentation: this.quickMinimumScrollPresentation(),
+      scrollToY: (yOffset: number): void => this.scroller.scrollTo({ xOffset: 0, yOffset, animation: false }),
+      onFullDidScroll: (): void => this.onFullDidScroll(),
+    });
+    this.applyMorphScrollState(state);
   }
   private onFullDidScroll(): void {
     if (this.sourceOnly !== 'none') return;
-    const offset = this.scroller.currentOffset()?.yOffset;
-    if (offset === undefined || !Number.isFinite(offset)) return;
-    this.scrollMotion = observeReaderControlMorphScroll(this.scrollMotion,
-      offset, this.fullInput());
-    if (this.quickMinimumScrollPresentation()) this.minimumQuickScrollOffset = offset;
+    const state = this.morphScrollState();
+    if (!observeReaderControlFullScrollOffset(state, this.scroller.currentOffset()?.yOffset,
+      this.fullInput(), this.quickMinimumScrollPresentation())) return;
+    this.applyMorphScrollState(state);
     this.reportMorphActor();
   }
   private nativeScrollDelta(y: number, source: ScrollSource): OffsetResult {
-    if (this.quickMinimumScrollInput() || (this.minimumScrollPath !== undefined && source === ScrollSource.SCROLLER))
-      return { xOffset: 0, yOffset: y };
-    return { xOffset: 0, yOffset: readerControlMorphScrollAllowsNative(this.scrollMotion,
-      this.fullInput(), source === ScrollSource.SCROLLER) ? y : 0 };
+    return {
+      xOffset: 0,
+      yOffset: resolveReaderControlNativeScrollY(this.morphScrollState(), y,
+        source === ScrollSource.SCROLLER, this.quickMinimumScrollInput(), this.fullInput()),
+    };
   }
   private sharedScrollTranslation(): number {
-    if (this.minimumScrollPath !== undefined) return this.scrollMotion.nativeScrollOffset -
-      sampleReaderControlMorphScrollPath(this.minimumScrollPath, this.p());
-    if (this.quickMinimumScrollPresentation()) return 0;
-    return readerControlMorphScrollTranslation(this.scrollMotion, this.motionProgress);
+    return resolveReaderControlSharedScrollTranslation(this.morphScrollState(), this.p(),
+      this.motionProgress, this.quickMinimumScrollPresentation());
   }
 
   private quickMinimumScrollInput(): boolean {

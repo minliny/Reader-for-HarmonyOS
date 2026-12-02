@@ -16,9 +16,8 @@ import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublicat
 import type { ReaderPageTurnDirection, ReaderPageTurnOutcome } from './ReaderPageGestureState';
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
-import type {
-  ReaderReadingSurfaceHost, ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot,
-} from './ReaderReadingSurfaceHost';
+import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
+import type { ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot } from './ReadingRenderSnapshots';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
 import { readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';

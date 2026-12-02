@@ -6,7 +6,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
 import { sourceV9Supports } from '../presentation/SourceManagementV9';
-import type { SourceToggleObservationIdentity } from '../ui/SourceManagementVerification';
+import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
 import { SourceInitialMembershipUnconfirmed } from './SourceInitialMembershipUnconfirmed';
 import type {
   BookSource,

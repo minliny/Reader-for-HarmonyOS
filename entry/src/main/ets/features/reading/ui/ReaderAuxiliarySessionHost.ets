@@ -1,4 +1,4 @@
-import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryHost';
+import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';

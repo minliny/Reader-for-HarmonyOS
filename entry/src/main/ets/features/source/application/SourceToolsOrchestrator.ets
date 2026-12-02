@@ -1,9 +1,13 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { projectCommitReadback, type CommitReadbackSummary, type OperationFacts } from '../../../app/ReaderOperationFacts';
+import {
+  projectCommitReadback,
+  projectOperationFacts,
+  type CommitReadbackSummary,
+  type OperationFacts,
+} from '../../../app/ReaderOperationFacts';
 import type { RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { projectOperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import {
   SourceGateway,

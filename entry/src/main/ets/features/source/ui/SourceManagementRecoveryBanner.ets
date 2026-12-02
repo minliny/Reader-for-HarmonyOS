@@ -1,5 +1,4 @@
-import type { SourceManagementStatusKind } from '../application/SourceOrchestrator';
-import type { SourceManagementProjection } from '../application/SourceOrchestrator';
+import type { SourceManagementProjection, SourceManagementStatusKind } from '../application/SourceOrchestrator';
 import { SourceLoadingDelayGate } from '../application/SourceReadPolicy';
 import type { BookSource } from '../application/SourceGateway';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
@@ -19,7 +18,7 @@ import { sourceReadLoadingFrame, SOURCE_READ_FAILURE_TITLE } from './SourceReadL
 import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
 import { sourceVerificationOpening, type SourceVerificationOpening, type SourceProjectionState, type SourceRecoveryBranch, type SourceRecoveryTitleObservation, type SourceImportStatusActionObservation, type SourceRecoveryVerificationFacts } from './SourceManagementVerification';
 import { TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import type { SourceTextLayoutScope } from './SourceManagementListRow';
+import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 
 type SourceSurfaceTextScope = 'read-empty' | 'read-failed' | 'retained-read-failed' | 'operation-status' | 'operation-recovery' |
   'operation-recovery-body';

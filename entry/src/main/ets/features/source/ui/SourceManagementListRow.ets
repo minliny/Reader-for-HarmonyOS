@@ -56,19 +56,8 @@ const SOURCE_TEXT_ROLES = ['status/all', 'category/all', 'row/title',
 const SOURCE_RESERVED_TEXT_ROLES = ['row/domain'];
 export type SourceTextOptions = (role: string, sourceId?: string, text?: string) => TextOptions | undefined;
 
-export interface SourceTextLayoutScope {
-  owner: SourceVerificationOpening;
-  textProjectionRevision: number;
-  filterRevision: number;
-  readGeneration: number;
-  windowRevision: number;
-  widthVp: number;
-  heightVp: number;
-  density: number;
-  systemFontScale: number;
-  fontScale: number;
-  rowAnchor: number;
-}
+import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
+export type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 
 function sourceListItemSignature(source: BookSource): string {
   return `${source.name}-${source.baseUrl}-${source.group ?? ''}-${source.category}-` +

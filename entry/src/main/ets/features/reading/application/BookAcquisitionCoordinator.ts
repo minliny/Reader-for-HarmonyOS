@@ -20,22 +20,21 @@ import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemote
   isRemoteReadingCacheRecoveryEligible, remoteReadingFailureRecord,
   type RemoteReadingFailureRecord, type RemoteReadingIdentity } from './RemoteReadingContract';
 
-export interface BookAcquisitionChange {
-  reset: boolean;
-  identities: RemoteReadingIdentity[];
-  shelfChanged?: boolean;
-}
+import type {
+  BookAcquisitionAdmission,
+  BookAcquisitionCandidate,
+  BookAcquisitionChange,
+  BookPreparationOpenOptions,
+} from './ReadingFlowContracts';
+export type {
+  BookAcquisitionAdmission,
+  BookAcquisitionCandidate,
+  BookAcquisitionChange,
+  BookPreparationOpenOptions,
+} from './ReadingFlowContracts';
 
 const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;
-export interface BookAcquisitionCandidate {
-  seed: RemoteReadingBookSeed;
-  catalogReady: boolean;
-  failed: boolean;
-}
-export interface BookPreparationOpenOptions extends RemoteReadingOpenOptions {
-  preparationRevision?: number;
-}
 export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
   /** Only the explicitly opened new-book group validates bodies. Viewport preparation stays catalog-only. */
   requireReadable?: boolean;
@@ -51,12 +50,6 @@ type BookJob = { promise: Promise<RemoteReadingSession>; priority: BookRequestPr
 type PreparedSession = { session: RemoteReadingSession; at: number; projectionRevision: number };
 type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResultEvent>;
   begin?: Promise<ReaderCoreResultEvent> };
-
-export type BookAcquisitionAdmission = {
-  session: RemoteReadingSession;
-  /** A refresh started after a fresh cached session was admitted. */
-  backgroundRefresh?: Promise<RemoteReadingSession>;
-};
 
 export function acquisitionBookKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);

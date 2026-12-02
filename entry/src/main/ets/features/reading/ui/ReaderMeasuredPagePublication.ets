@@ -1,14 +1,28 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { canonicalMeasuredPageRequest } from './ReaderMeasuredPagePipeline';
-import { prepareReadingChapterLayoutMap } from '../application/ReadingSurfaceLayoutMap';
+import {
+  admitMeasuredPageEnd,
+  canonicalMeasuredPageRequest,
+  planForwardMeasuredImage,
+  planReverseMeasuredImage,
+  type ReaderMeasuredParagraphResult,
+} from './ReaderMeasuredPagePipeline';
+import {
+  prepareReadingChapterLayoutMap,
+  ReadingSurfaceLayoutMap,
+  type ReadingDocumentRange,
+} from '../application/ReadingSurfaceLayoutMap';
 import { ReaderMeasurementContinuation } from '../application/ReaderMeasurementContinuation';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
+import {
+  PreparedReaderPageTurn,
+  PreviousChapterMeasurement,
+  ReaderMaterializedChapterContext,
+} from '../presentation/ReaderPagePresentationModels';
 import type { ReadingChapterWindow } from '../application/ReadingChapterWindow';
 import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
+import type { ReaderPageTurnInputHostPort as ReaderPageTurnInputHost } from './ReaderReadingHostContracts';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
@@ -17,8 +31,6 @@ import { type ReaderChapterRangeAcquisition } from './ReaderReadingChapterAcquis
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
-import { ReaderMaterializedChapterContext, PreviousChapterMeasurement } from '../presentation/ReaderPagePresentationModels';
-import { admitMeasuredPageEnd, planForwardMeasuredImage, planReverseMeasuredImage, type ReaderMeasuredParagraphResult } from './ReaderMeasuredPagePipeline';
 import { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
 import { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReaderNativeParagraphResources } from './ReaderNativeParagraph';
@@ -26,7 +38,6 @@ import { ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, Read
 import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
-import { ReadingSurfaceLayoutMap, type ReadingDocumentRange } from '../application/ReadingSurfaceLayoutMap';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import { type ReadingSessionChapter, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { collectReadingParagraphUtf16Ranges, readingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';

@@ -11,17 +11,27 @@ import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferenc
 import { SharedDownloadIntentWriteQueue } from './SharedDownloadIntentWriteQueue';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import { classifyReaderSource } from '../../source/application/ReaderSourceCategory';
+import type {
+  SharedDownloadAcceptance,
+  SharedDownloadAction,
+  SharedDownloadExpectedChapter,
+  SharedDownloadIntent as GenericSharedDownloadIntent,
+  SharedDownloadIntentPersistence as GenericSharedDownloadIntentPersistence,
+  SharedDownloadJobStatus,
+  SharedDownloadPreservedRetention,
+  SharedDownloadTarget,
+} from './SharedDownloadIntentTypes';
+export type SharedDownloadIntent = GenericSharedDownloadIntent<RemoteReadingSession>;
+export type SharedDownloadIntentPersistence = GenericSharedDownloadIntentPersistence<RemoteReadingSession>;
+export type {
+  SharedDownloadAcceptance,
+  SharedDownloadAction,
+  SharedDownloadExpectedChapter,
+  SharedDownloadJobStatus,
+  SharedDownloadPreservedRetention,
+  SharedDownloadTarget,
+} from './SharedDownloadIntentTypes';
 
-export type SharedDownloadAction = 'download' | 'pause' | 'resume' | 'cancel' | 'delete';
-export type SharedDownloadJobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
-export interface SharedDownloadExpectedChapter { chapterIndex: number; chapterId: string; }
-export interface SharedDownloadTarget {
-  book: ShelfBook;
-  chapterIndexes?: number[];
-  /** Exact current page DTO proof, including a book's very first request. */
-  expectedChapters?: SharedDownloadExpectedChapter[];
-}
-export interface SharedDownloadAcceptance { key: string; accepted: boolean; alreadyRunning: boolean; requestedChapters: number; }
 /** The target was rejected before download state or content was changed. */
 export class SharedDownloadAdmissionError extends Error {}
 
@@ -49,26 +59,6 @@ type DownloadOperationConfirmation = 'none' | 'intent-persisted' | 'queue-contro
   'content-deleted' | 'state-persisted';
 type DownloadQueueControlStage = 'status-read' | 'status-identity' | 'chapter-identity' |
   'queue-rpc' | 'queue-response';
-export interface SharedDownloadPreservedRetention { chapterIndex: number; chapterId: string; }
-export interface SharedDownloadIntent {
-  version: 1;
-  key: string;
-  book: ShelfBook;
-  session: RemoteReadingSession;
-  requestedIndexes: number[];
-  /** Explicitly saved content keeps its retention after task cancellation. */
-  retainedIndexes: number[];
-  /** Before-images retain old physical Core slots after an exact URL reindex. */
-  preservedRetentions: SharedDownloadPreservedRetention[];
-  pausedIndexes: number[];
-  status: SharedDownloadJobStatus;
-  error: string;
-  updatedAt: number;
-}
-export interface SharedDownloadIntentPersistence {
-  load(): Promise<SharedDownloadIntent[]>;
-  save(intents: SharedDownloadIntent[]): Promise<void>;
-}
 export interface SharedDownloadJob {
   key: string;
   sourceId: string;

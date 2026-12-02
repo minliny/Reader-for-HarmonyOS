@@ -8,7 +8,7 @@ import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './Readin
 import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../manga/application/MangaDownloadActionsGateway';
-import type { SharedDownloadCoordinator } from '../../downloads/application/SharedDownloadCoordinator';
+import type { ReadingDownloadCoordinatorPort } from './ReadingFlowContracts';
 
 interface MangaDownloadIntent {
   session: RemoteReadingSession;
@@ -56,7 +56,7 @@ export interface ReadingOfflineDependencies {
   mangaActions?: MangaDownloadActionsGateway;
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
-  coordinator?: SharedDownloadCoordinator;
+  coordinator?: ReadingDownloadCoordinatorPort;
 }
 
 /** Finite manual-download/cache-clear coordination. Core retains its real

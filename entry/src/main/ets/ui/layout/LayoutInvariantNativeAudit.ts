@@ -1,6 +1,6 @@
 import { evaluateReaderIslandContrast, readerIslandContrastPalette, type ReaderIslandContrastCheck }
   from './ReaderIslandContrastEvaluator';
-import type { LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantViolation } from './LayoutInvariantEvaluator';
+import type { LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantViolation } from './LayoutInvariantTypes';
 import type { ReaderNativeMaterialPaint } from './ReaderNativeMaterialPaint';
 
 export type LayoutAuditHitTest = 'none' | 'block' | 'default' | 'transparent';

@@ -1,5 +1,5 @@
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type { ReaderReadingMountHostPort } from './ReaderReadingHostContracts';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
@@ -8,7 +8,8 @@ import type { ReadingMeasurementCoordinator } from '../application/ReadingMeasur
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
-import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionCommittedProgress, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderChapterSelectionOwner } from '../presentation/ReaderChapterSelectionOwner';
 import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,

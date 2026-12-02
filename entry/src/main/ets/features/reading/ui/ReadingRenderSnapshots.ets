@@ -6,7 +6,8 @@ import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot, type 
 import type { ReadingPhase, ReadingOptionalRenderValue } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
 import { type LocalReadingContentMetrics, type LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
-import type { ReaderChineseConversionMode, ReaderHttpTtsConfig } from './ReaderReadingSurfaceHost';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { type ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { type ReaderPageTurnSlot } from './ReaderPageTurnStage';

@@ -5,12 +5,16 @@ import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_LAY
   READER_SHEET_CLOSE_MS, READER_SHEET_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type { ReaderContentSearchPublication, ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
+import type {
+  ReaderControlDirectorySessionPort as ReaderControlDirectorySession,
+  ReaderReadingMountHostPort,
+} from './ReaderReadingHostContracts';
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
-import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import { readerControlHostClosing, readerControlHostInputEnabled, readerControlHostPage,
@@ -26,7 +30,6 @@ import type { ReaderControlVerificationOrigin, ReaderControlVerificationSession 
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';

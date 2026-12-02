@@ -1,5 +1,5 @@
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import type { SearchOperationFacts } from '../presentation/SearchPresentation';
+import type { SearchOperationFacts, SearchPresentation } from '../presentation/SearchPresentation';
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { SearchResultProjection } from '../presentation/SearchResultProjection';
 import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
@@ -9,7 +9,6 @@ import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerSc
 import { ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
 import { SearchViewState, type SearchContentType } from '../presentation/SearchViewState';
 import { SearchPublication } from '../presentation/SearchPublication';
-import type { SearchPresentation } from '../presentation/SearchPresentation';
 import type { SearchBook } from '../application/SearchGateway';
 import type { ShelfBook } from '../../../app/ReaderCoreGateway';
 import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';

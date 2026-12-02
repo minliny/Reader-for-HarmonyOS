@@ -1,7 +1,6 @@
 import { MAIN_TAB_LABEL_LINE_HEIGHT } from '../foundation/ReaderLayoutTokens';
 import { readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
-import { ReaderWindowMetricsSnapshot } from '../foundation/ReaderWindowMetrics';
-import { readerStableInteractiveSafeBottom } from '../foundation/ReaderWindowMetrics';
+import { ReaderWindowMetricsSnapshot, readerStableInteractiveSafeBottom } from '../foundation/ReaderWindowMetrics';
 
 // These are content clearances, not viewport padding. Scrolling surfaces keep
 // their full size and carry the clearance inside their scrollable content.

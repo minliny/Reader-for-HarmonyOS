@@ -7,7 +7,7 @@ import type { RemoteReadingPositionContext } from '../application/RemoteReadingP
 import { READER_CHAPTER_LOADING_DELAY_MS, ReaderChapterPresentationGate, type ReaderChapterLoadSource,
   type ReaderChapterPresentationLease } from '../presentation/ReaderChapterPresentationGate';
 import { READER_PAGE_TURN_SLOT_A, READER_PAGE_TURN_SLOT_B } from './ReaderPageTurnStage';
-import type { ReaderRetainedChapterFrame } from './ReaderReadingPageChromeHost';
+import type { ReaderRetainedChapterFrame } from './ReaderReadingHostContracts';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 

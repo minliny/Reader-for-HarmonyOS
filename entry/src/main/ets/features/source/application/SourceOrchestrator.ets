@@ -24,7 +24,7 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { errorMessageOf } from '../../../app/ErrorMessage';
-import type { SourceToggleObservationIdentity } from '../ui/SourceManagementVerification';
+import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
 import type {
   PendingImportReadback,
   RulesMutationSnapshot,

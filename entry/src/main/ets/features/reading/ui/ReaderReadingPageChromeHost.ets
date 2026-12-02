@@ -24,14 +24,9 @@ import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { readerPageSurfaceIdentity, readerPageTextureIdentity } from './ReaderPageTurnIdentities';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import type { ReadingChromeRenderSnapshot, ReadingPageTurnRenderSnapshot } from './ReaderReadingSurfaceHost';
-
-export interface ReaderRetainedChapterFrame {
-  readonly renderPage: ReaderPageTurnRenderPage;
-  readonly page: PhysicalReadingPage;
-  readonly context: ReaderMaterializedChapterContext;
-  readonly continuousChrome?: ReaderPageChromeSnapshot;
-}
+import type { ReadingChromeRenderSnapshot, ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';
+import type { ReaderRetainedChapterFrame } from './ReaderReadingHostContracts';
+export type { ReaderRetainedChapterFrame } from './ReaderReadingHostContracts';
 
 export interface ReaderContinuousChromeCatalogWitness {
   readonly toc: LocalReadingTocEntry[];

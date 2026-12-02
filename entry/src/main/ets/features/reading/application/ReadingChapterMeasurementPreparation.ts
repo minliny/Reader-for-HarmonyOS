@@ -1,6 +1,5 @@
 import { retainReadingEntryImageHandles, type ReadingSessionChapter, type ReadingSessionImage } from './ReadingChapterWindow.ts';
 import type { ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
-import type { ReadingSessionFlowGateway } from './ReadingSessionFlowGateway';
 import { ParagraphRange } from './ReadingMeasurementFacts.ts';
 import {
   prepareReadingParagraphUtf16Ranges,
@@ -116,8 +115,18 @@ export function planForwardReadingMeasurement(
   return { expand: undefined, offset, progress: scalarCount === 0 ? 0 : offset / scalarCount };
 }
 
+export interface ReadingParagraphWindowLoader {
+  loadParagraphWindow(
+    chapter: ReadingSessionChapter,
+    anchorScalar: number,
+    direction: ReadingParagraphWindowDirection,
+    mode: ReadingParagraphBoundaryMode,
+    isCurrent: () => boolean,
+  ): Promise<ReadingSessionChapter>;
+}
+
 export function readMeasuredParagraphWindow(
-  gateway: ReadingSessionFlowGateway, chapter: ReadingSessionChapter, anchor: number,
+  gateway: ReadingParagraphWindowLoader, chapter: ReadingSessionChapter, anchor: number,
   direction: ReadingParagraphWindowDirection, mode: ReadingParagraphBoundaryMode, current: () => boolean,
   admit: (expanded: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection) => void,
   recover: (error: Error) => Promise<void>,

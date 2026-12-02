@@ -2,7 +2,7 @@ import type {
   RemoteReadingBookSeed,
   RemoteReadingOpenOptions,
   RemoteReadingSession,
-} from './RemoteReadingFlowGateway';
+} from './ReadingFlowContracts';
 import type {
   RemoteReadingCommand,
 } from './RemoteReadingContract';

@@ -3,29 +3,9 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { RulesMutationOwner } from '../../settings/application/RulesMutationOwner';
 import type { RssOriginalMutationIdentity, RssOriginalMutationProjection, RssOriginalMutationRecovery, RssOriginalMutationOutcome } from './RssMutationRecoveryContract';
+import type { RssSubscription } from './RssTypes';
 
-export type RssSubscription = {
-  subscriptionId: string;
-  feedUrl: string;
-  title: string;
-  siteUrl?: string;
-  enabled: boolean;
-  lastFetchAt?: number;
-  unreadCount: number;
-  sourceGroup?: string;
-  customOrder?: number;
-  updateIntervalMinutes?: number;
-  header?: string;
-  enabledCookieJar?: boolean;
-  ruleArticles?: string;
-  ruleNextPage?: string;
-  ruleTitle?: string;
-  rulePubDate?: string;
-  ruleDescription?: string;
-  ruleImage?: string;
-  ruleLink?: string;
-  ruleContent?: string;
-};
+export type { RssSubscription };
 
 export type RssSourceDraft = {
   feedUrl: string;

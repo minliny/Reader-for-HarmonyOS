@@ -1,6 +1,6 @@
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
-import type { ReadingPageTurnRenderSnapshot } from './ReaderReadingSurfaceHost';
+import type { ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { AnimatorResult } from '@ohos.animator';

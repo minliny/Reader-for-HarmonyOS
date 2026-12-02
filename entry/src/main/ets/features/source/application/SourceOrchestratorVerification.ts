@@ -13,7 +13,7 @@ import {
   type SourceToggleSettledObservation,
   type SourceVerificationControl,
   type SourceVerificationOpening,
-} from '../ui/SourceManagementVerification';
+} from './SourceVerificationContracts';
 import type { BookSource, SourceCheckOutcome } from './SourceGatewayTypes';
 import type {
   SourceCheckCapture,

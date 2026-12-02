@@ -2,14 +2,18 @@ import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeom
 import { ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { TOK_SCREEN_INSET, TOK_CONTENT_RAIL_W_TABLET } from '../../../ui/foundation/ReaderTokens';
-import { readerMainRailContentLeft, readerMainRailContentRight } from '../../shell/MainNavigationSpec';
-import { readerMainViewport } from '../../shell/MainNavigationSpec';
+import {
+  readerMainNavigationMode,
+  readerMainRailBottomInset,
+  readerMainRailContentLeft,
+  readerMainRailContentRight,
+  readerMainViewport,
+} from '../../shell/MainNavigationSpec';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingTabContentInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
-import { readerMainNavigationMode, readerMainRailBottomInset } from '../../shell/MainNavigationSpec';
 
 @Component
 export struct BookshelfStatusContent {

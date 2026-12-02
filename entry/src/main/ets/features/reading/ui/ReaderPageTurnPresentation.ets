@@ -10,7 +10,7 @@ import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
 import type { ReaderPageTurnFrameEvidence, ReaderPageTurnNativeEvidence, ReaderPageTurnNativeEvent,
   ReaderPageTurnPresentationPhase } from '../application/ReadingPageTurnCoordinator';
 import type { ReaderPreparedPageSettlement } from '../application/ReaderPreparedPageSettlement';
-import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReaderReadingSurfaceHost';
+import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
 
 interface ReaderPageTurnNativePolicy {
   generation: number;

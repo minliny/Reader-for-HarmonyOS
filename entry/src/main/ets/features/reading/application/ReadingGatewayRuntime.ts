@@ -1,58 +1,27 @@
 import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { common } from '@kit.AbilityKit';
-import type { BookAcquisitionCoordinator } from './BookAcquisitionCoordinator';
-import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
-import type { SharedDownloadCoordinator } from '../../downloads/application/SharedDownloadCoordinator';
 import type { image } from '@kit.ImageKit';
 import type { ReadingProgressJournal } from './ReadingProgressJournal';
 import type {
   JsonObject,
   ReaderCoreResultEvent,
 } from '@reader/core-harmony';
-
-export type ReadingGatewayImage = {
-  pixelMap: image.PixelMap | undefined;
-  fileUri: string;
-  width: number;
-  height: number;
-  intrinsicWidth?: number;
-  intrinsicHeight?: number;
-  regionY?: number;
-  revision: string;
-};
-
-/** Exact chapter presentation owned until its reader/preview closes. */
-export type MangaDisplaySessionScope = {
-  sourceId: string;
-  bookId: string;
-  chapterId: string;
-  contentVersion: string;
-  sourceRuleVersion: string;
-  decodeRevision: string;
-  preview: boolean;
-};
-
-export type ReadingGatewayImageCacheIdentity = {
-  sourceId: string;
-  bookId: string;
-  chapterIndex: number;
-  chapterId?: string;
-  contentVersion: string;
-  mangaDecodeRevision?: string;
-  imageUrl: string;
-  resourceRef?: string;
-  baseUrl?: string;
-};
-
-export type ReadingGatewayImageChapterIdentity = {
-  sourceId: string;
-  bookId: string;
-  chapterIndex: number;
-  chapterId?: string;
-  contentVersion: string;
-  mangaDecodeRevision?: string;
-};
+import type {
+  ReadingGatewayImage,
+  MangaDisplaySessionScope,
+  ReadingGatewayImageCacheIdentity,
+  ReadingGatewayImageChapterIdentity,
+  RemoteReadingSession,
+  ReadingBookAcquisitionPort,
+  ReadingDownloadCoordinatorPort,
+} from './ReadingFlowContracts';
+export type {
+  ReadingGatewayImage,
+  MangaDisplaySessionScope,
+  ReadingGatewayImageCacheIdentity,
+  ReadingGatewayImageChapterIdentity,
+} from './ReadingFlowContracts';
 
 /** The only Core request surface feature gateways may consume. */
 export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
@@ -73,7 +42,7 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   /** Accepted explicit downloads outlive page/catalog metadata reads, while
    * source/content/restore mutations revoke their original resource epoch. */
   captureMangaImageContentValidity?(sourceId: string, bookId: string): () => boolean;
-  getDownloadCoordinator?(): SharedDownloadCoordinator;
+  getDownloadCoordinator?(): ReadingDownloadCoordinatorPort;
   waitForDownloadStorageIdle?(): Promise<void>;
   releaseLegacyDownloadProtection?(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void>;
   supportsCoreCapability?(capability: string): boolean;
@@ -83,7 +52,7 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   retainedLocalBookSourcePath?(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   /** Read-only catalog proof for preparation runtimes without acquisition authority. */
   hasCurrentCatalogProjection?(session: RemoteReadingSession): boolean;
-  bookAcquisitions?(): BookAcquisitionCoordinator;
+  bookAcquisitions?(): ReadingBookAcquisitionPort;
   request(
     method: string,
     params?: JsonObject,

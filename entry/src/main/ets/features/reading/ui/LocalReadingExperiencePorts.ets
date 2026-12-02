@@ -24,7 +24,7 @@ import { type ReaderReadingControlInteractionHost } from './ReaderReadingControl
 import { type ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import { type ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
 import { type ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
-import { type ReaderReadingMountHost } from './ReaderReadingMountHost';
+import { admitReaderRestoredAnchor, type ReaderReadingMountHost } from './ReaderReadingMountHost';
 import {
   type ReaderReadingImageResidencyHost,
   type ReaderReadingImageResidencyOwners,
@@ -165,9 +165,11 @@ import { type ReadingEntryNavigation } from '../application/ReadingEntrySnapshot
 import { type ReaderTtsFollowLease, type ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
 import { type RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import { type ReaderAutoPageStatus, type ReaderAutoPageState } from './ReaderAutoPageState';
-import { type ReaderControlCapsuleSpeechFacts } from './ReaderControlCapsuleVerification';
+import {
+  type ReaderControlCapsuleSpeechFacts,
+  type ReaderControlCapsuleVerification,
+} from './ReaderControlCapsuleVerification';
 import { type ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import { type ReaderControlCapsuleVerification } from './ReaderControlCapsuleVerification';
 import { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import {
   type LocalReadingDownloadState,
@@ -212,7 +214,6 @@ import { type ReaderControlSessionState } from './ReaderControlSessionState';
 import { type ReaderControlHostTiming } from './ReaderControlHostSession';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
-import { admitReaderRestoredAnchor } from './ReaderReadingMountHost';
 
 export interface ReadingExperiencePortHost {
   sourceId: () => string;
@@ -220,6 +221,7 @@ export interface ReadingExperiencePortHost {
   bookKind: () => string | undefined;
   bookTitle: () => string;
   bookAuthor: () => string;
+  bookCoverUrl?: () => string;
   localSourceId: string;
   chapterSelectionToken: () => number;
   advanceChapterSelectionToken: () => number;
@@ -1101,6 +1103,7 @@ export function buildSpeechPorts(host: ReadingExperiencePortHost): ReadingSpeech
     }),
     bookTitle: (): string => host.bookTitle(),
     bookAuthor: (): string => host.bookAuthor(),
+    bookCoverUrl: (): string => host.bookCoverUrl?.() ?? '',
     uiContext: (): UIContext => host.uiContext(),
     mounted: (): boolean => host.sessionStatus().mounted,
     mountedToken: (lifecycle: number): boolean => host.mountHost().isMountedToken(lifecycle),

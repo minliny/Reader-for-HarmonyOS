@@ -1,4 +1,4 @@
-import type { MangaTile } from './MangaSessionController';
+import type { MangaTile } from './MangaTileTypes';
 
 /**
  * Bounds a chapter's completed display leases. The cache owns one acquired

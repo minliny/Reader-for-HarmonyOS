@@ -5,7 +5,7 @@ import preferences from '@ohos.data.preferences';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import type { SettingsTextCleanupJournal } from './SharedDownloadStorageTypes';
-import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './SharedDownloadCoordinator';
+import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './SharedDownloadIntentTypes';
 
 /** Platform persistence for accepted complete download ranges. Core remains
  * the durable chapter queue; this file stores only Reader's user intent. */

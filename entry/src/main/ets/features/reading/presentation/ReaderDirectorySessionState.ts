@@ -1,4 +1,4 @@
-import type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewport';
+import type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewportTypes';
 
 /** One book-scoped UI session owns both folds and viewport; neither is progress. */
 export interface ReaderDirectoryBookState {

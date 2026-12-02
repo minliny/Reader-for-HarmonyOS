@@ -20,8 +20,7 @@ import type { RemoteReadingSession } from '../../features/reading/application/Re
 import type { ReadingBookDetail } from '../../features/reading/presentation/ReadingBookDetail';
 import type { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
-import type { RssJourneyNavigation, RssRoute } from '../../features/rss/presentation/RssJourneyPresentation';
-import type { RssJourneyPresentation } from '../../features/rss/presentation/RssJourneyPresentation';
+import type { RssJourneyNavigation, RssJourneyPresentation, RssRoute } from '../../features/rss/presentation/RssJourneyPresentation';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import type { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';

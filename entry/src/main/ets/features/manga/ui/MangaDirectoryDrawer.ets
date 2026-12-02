@@ -8,7 +8,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryLineBox, mangaDirectoryFooterHeight, mangaDirectoryQuickFlowGaps, mangaDirectoryQuickMinimumListHeight } from './MangaDirectoryVisual';
 import { MANGA_DIRECTORY_UTILITY_ACTION_LINE, mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry } from './MangaDirectoryUtilityGeometry';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -19,11 +19,20 @@ import { mangaDirectoryDisplay } from './MangaDirectoryDisplay';
 import { MangaReadingDirectoryFallback } from './MangaReadingDirectoryFallback';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import type { MangaSessionController } from '../application/MangaSessionController';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
 import type { ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
-import type { MangaChromeDirectory } from './MangaReaderChrome';
-import type { MangaViewportDirectory } from './MangaReadingViewportHost';
+import type {
+  MangaChromeDirectory,
+  MangaDirectoryChapterNavigation,
+  MangaDirectoryPosition,
+  MangaDirectorySheetControls,
+  MangaViewportDirectory,
+} from './MangaReaderUiContracts';
+export type {
+  MangaDirectoryChapterNavigation,
+  MangaDirectoryPosition,
+  MangaDirectorySheetControls,
+} from './MangaReaderUiContracts';
 
 @Observed
 export class MangaDirectoryRenderState {
@@ -72,56 +81,6 @@ export interface MangaDirectoryActions {
 
 export interface MangaDirectoryNativeSlots {
   readonly directoryFallback: (catalog: boolean, identity: string) => void;
-}
-
-export interface MangaDirectorySheetControls {
-  openPanel(panel: string, returnFocusTarget?: string, focusSearch?: boolean): Promise<void>;
-  readonly phase: string;
-  performPanelAction(action: () => void | Promise<void>, requireProgressSave?: () => boolean): Promise<boolean>;
-  readerPanelForeground(): boolean;
-  sheetScheme(): 'day' | 'night';
-  widePanel(): boolean;
-  panelInsets(revision: number): ReaderInsetsVp;
-  panelContentInset(): number;
-  panelWidth(): number | string;
-  panelContentHeight(): number;
-  readonly panelFontsReady: boolean;
-  inkColor(scheme?: 'day' | 'night'): string;
-  mutedColor(scheme?: 'day' | 'night'): string;
-  lineColor(scheme?: 'day' | 'night'): string;
-  readonly panelFontsLoading: boolean;
-  readonly panelFontsFailed: boolean;
-  readonly panelFontGeneration: number;
-  retryPanelFonts(generation: number): void;
-  chromeScheme(): 'day' | 'night';
-  preparePanelFonts(): Promise<boolean>;
-  panelCloseFocusId(opening: number): string;
-  panelInputCurrent(opening: number): boolean;
-  closePanel(restoreFocus?: boolean): Promise<boolean>;
-  surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision;
-  panelHeight(): number;
-  readonly panelOffset: number;
-  readonly panelOpacity: number;
-  panelTitle(): string;
-  beginPanelDrag(): void;
-  updatePanelDrag(offset: number): void;
-  finishPanelDrag(offset: number, velocity: number): void;
-  readonly actionPanelPresentationGeneration: number;
-  greenColor(scheme?: 'day' | 'night'): string;
-  accentColor(scheme: 'day' | 'night'): string;
-  openDownloadActions(chapterIndex?: number): Promise<void>;
-}
-
-export interface MangaDirectoryPosition {
-  pageOrdinal(): number;
-  readonly viewportWidth: number;
-  readonly manifestRevision: string;
-}
-
-export interface MangaDirectoryChapterNavigation {
-  catalogChapterIndex(active: MangaSessionController | undefined): number | undefined;
-  adjacentChapter(direction: number): RemoteReadingTocEntry | undefined;
-  selectAdjacentChapter(direction: number, fromDirectory?: boolean): Promise<void>;
 }
 
 export interface MangaDirectoryMount {

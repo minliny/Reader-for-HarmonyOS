@@ -1,8 +1,8 @@
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import hilog from '@ohos.hilog';
-import vibrator from '@ohos.vibrator';
+import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
 import type { MangaManifest } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaChapterTransitionCoordinator, MangaChapterTransitionCandidate } from '../application/MangaChapterTransitionCoordinator';
@@ -10,15 +10,24 @@ import { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import { MangaBoundaryTurnFeedback } from './MangaBoundaryTurnFeedback';
 import { MangaStripRow } from './MangaStripProjection';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
-import type { MangaConfirmedPosition } from './MangaReadingViewportHost';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import type { MangaBoundaryLayoutSample, MangaBoundaryPaintResult, MangaViewportBoundaryAdmission } from './MangaReadingViewportHost';
-import type { MangaDirectoryChapterNavigation } from './MangaDirectoryDrawer';
-import type { MangaChromeChapterNavigation } from './MangaReaderChrome';
-
-export interface MangaRetainedPixel { key: string; uri: string; x: number; y: number; width: number; height: number; }
+import type {
+  MangaBoundaryChromeControls,
+  MangaBoundaryLayoutSample,
+  MangaBoundaryPaintResult,
+  MangaBoundaryViewportPort,
+  MangaChromeChapterNavigation,
+  MangaConfirmedPosition,
+  MangaDirectoryChapterNavigation,
+  MangaRetainedPixel,
+  MangaViewportBoundaryAdmission,
+} from './MangaReaderUiContracts';
+export type {
+  MangaBoundaryChromeControls,
+  MangaBoundaryViewportPort,
+  MangaRetainedPixel,
+} from './MangaReaderUiContracts';
 @Observed
 export class MangaBoundaryRenderState {
   @Track boundaryDirection: PullDirection = '';
@@ -72,46 +81,6 @@ export interface MangaBoundaryChapter {
 export interface MangaBoundaryActions {
   readonly onAdjacentChapterCommitted: (index: number, title: string) => void;
   readonly onSaveFailure: (message: string) => void;
-}
-
-export interface MangaBoundaryChromeControls {
-  readerPanelForeground(): boolean;
-  performPanelAction(action: () => void | Promise<void>, requireProgressSave?: () => boolean): Promise<boolean>;
-  readonly phase: string;
-  chromeScheme(): 'day' | 'night';
-  paperColor(): string;
-}
-
-export interface MangaBoundaryViewportPort {
-  pageOrdinal(): number;
-  confirmedBoundaryOrigin(): MangaConfirmedPosition | undefined;
-  terminalPageConfirmed(controller: MangaSessionController | undefined, ordinal: number, confirmed: MangaConfirmedPosition | undefined, vertical: boolean): boolean;
-  canPullBoundary(): boolean;
-  readonly anchorRestoring: boolean;
-  clearPageSliderPreview(): void;
-  flushViewportObservation(): void;
-  queueViewportObservation(): void;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  effectiveFit(): 'width' | 'contain';
-  captureChapterPixels(): MangaRetainedPixel[];
-  publish(): void;
-  invalidateBoundaryManifest(): void;
-  landBoundaryPage(ordinal: number, y: number, x: number): void;
-  displayChapterTitle(index: number, title: string): string;
-  saveVisible(): Promise<boolean>;
-  resetBoundaryZoom(): number;
-  restoreBoundaryZoom(zoom: number): void;
-  readonly pinching: boolean;
-  readonly pinchRestorePending: boolean;
-  stageBoundaryOrigin(confirmed: MangaConfirmedPosition | undefined): void;
-  paintBoundaryOrigin(confirmed: MangaConfirmedPosition | undefined, paintGeneration: number): void;
-  clearBoundaryRestore(paintGeneration?: number): void;
-  rowRenderKey(row: MangaStripRow): string;
-  reportNativeTileFailure(row: MangaStripRow, uri: string): void;
-  sampleBoundaryTrace(): MangaBoundaryLayoutSample;
-  checkRestoredBoundaryFrame(controller: MangaSessionController, decoded: (key: string) => boolean): boolean;
-  checkCandidateBoundaryFrame(controller: MangaSessionController, decoded: (key: string) => boolean, landing: 'first' | 'last', target: number, landingTileIndex: number): MangaBoundaryPaintResult;
 }
 
 export interface MangaBoundaryMount {
@@ -232,8 +201,7 @@ export class MangaChapterBoundaryHost implements MangaDirectoryChapterNavigation
     if (!this.scene.controls().readerPanelForeground() || this.boundaryInputRevision !== this.scene.chapter.pageTurnInputRevision) return;
     if (armed && !this.boundaryHapticSent && !this.scene.window.reduceMotion) {
       this.boundaryHapticSent = true;
-      try { void vibrator.startVibration({ type: 'time', duration: 10 }, { usage: 'touch' }).catch((): void => {}); }
-      catch (_error) { /* Unsupported motors never own navigation. */ }
+      triggerReaderHaptic('boundary', false);
     }
     this.state.boundaryDirection = direction; this.state.boundaryDistance = distance; this.state.boundaryArmed = armed;
   }

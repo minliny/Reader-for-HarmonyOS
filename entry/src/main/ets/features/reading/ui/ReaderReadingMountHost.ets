@@ -1,9 +1,19 @@
-import type { LocalReadingDownloadState } from '../application/LocalReadingFlowTypes';
+import type {
+  LocalReadingDownloadState,
+  LocalReadingProgressState,
+  LocalReadingToc,
+  LocalReadingTocEntry,
+} from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReadingChromeRenderSnapshot, ReadingSessionRenderSnapshot, ReadingPageTurnRenderSnapshot } from './ReaderReadingSurfaceHost';
+import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
+import type {
+  ReadingChromeRenderSnapshot,
+  ReadingPageTurnRenderSnapshot,
+  ReadingSessionRenderSnapshot,
+} from './ReadingRenderSnapshots';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { resolveReadingChapterOpeningAnchor } from '../application/ReadingChapterOpening';
 import { ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
@@ -14,7 +24,11 @@ import type { ReaderReadingImageResidencyHost } from './ReaderReadingImageReside
 import type { ReadingWindowLayoutInput } from '../application/ReadingMeasurementCoordinator';
 import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
-import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
+import type {
+  PreparedReaderPageTurn,
+  ReaderMaterializedChapterContext,
+  ReaderRetainedPresentation,
+} from '../presentation/ReaderPagePresentationModels';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
@@ -24,7 +38,6 @@ import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
-import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
@@ -62,7 +75,6 @@ import type { ReadingExitProgressCoordinator } from '../application/ReadingExitP
 import type { InitialReadingOpenRequest, InitialReadingSelection, InitialReadingSnapshot,
   ReadingInitialChapterHost } from '../application/ReadingInitialChapter';
 import { ReadingInteractiveChapterPreparation, type ReadingNearEndCatalogRequest } from '../application/ReadingInteractiveChapterPreparation';
-import type { LocalReadingProgressState, LocalReadingToc, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMeasurementFacts';
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
@@ -72,7 +84,6 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../application
 import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import { readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';
-import type { ReaderMaterializedChapterContext, ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 import { readingEntryHandoff, ReaderRetainedPageInput, retainConfirmedReadingPage } from '../presentation/ReaderRetainedPresentationHost';
 import { readerAppearanceSnapshotFontFamily } from './ReaderAppearanceRenderStyle';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';

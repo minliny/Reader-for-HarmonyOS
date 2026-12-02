@@ -2,7 +2,7 @@ import type { OperationFacts, CommitConfirmationKind } from '../../../app/Reader
 import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
 import type { BookSource, SourceDefinitionSnapshot } from './SourceGatewayTypes';
-import type { SourceOfflineDetectAdmission } from '../ui/SourceManagementVerification';
+import type { SourceOfflineDetectAdmission } from './SourceVerificationContracts';
 
 export type { RulesMutationSnapshot };
 

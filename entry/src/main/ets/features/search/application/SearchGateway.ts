@@ -6,6 +6,8 @@ import type { BookAcquisitionChange } from '../../reading/application/BookAcquis
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
 import { SearchBookProjection, type SearchBookPatch } from './SearchBookProjection';
+import type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
+export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   classifyReaderSource,
@@ -13,44 +15,6 @@ import {
   readerMediaIdentity,
   type ReaderSourceCategory,
 } from '../../source/application/ReaderSourceCategory';
-
-/**
- * A single `book.search` result. Reader Core serializes the domain `Book`
- * shape (`bookId`, `title`, `lastChapter`); the source identity is supplied by
- * the request that produced it, not guessed from a stale search cache.
- */
-export type SearchBook = {
-  /** Assigned when this exact identity first enters a query, before category filtering. */
-  admittedOrder?: number;
-  acquisition?: JsonObject;
-  groupKey?: string;
-  sourceId: string;
-  sourceName: string;
-  /** The source's own URL identity (legado `bookSourceUrl`). */
-  bookSourceUrl: string;
-  bookId: string;
-  /** Exact detail URL/path emitted as Core's non-blank remote `bookId`. */
-  detailUrl: string;
-  /** Search sweep that produced this result; stale sweeps are rejected downstream. */
-  searchRequestId: string;
-  /** Opaque Core hash of the complete source rule definition. */
-  sourceRuleVersion: string;
-  category: ReaderSourceCategory;
-  title: string;
-  author: string;
-  authorIdentity?: BookAuthorIdentityProof;
-  coverUrl?: string;
-  intro?: string;
-  kind?: string;
-  latestChapterTitle?: string;
-  /** Typed continuation variables emitted by this exact search result. */
-  variables: SearchBookVariable[];
-};
-
-export type SearchBookVariable = {
-  name: string;
-  value: string;
-};
 
 /** Preserve every candidate field while assigning this query's admission order. */
 export function searchBookWithAdmission(book: SearchBook, admittedOrder: number): SearchBook {
@@ -68,32 +32,6 @@ export type SearchResultDelta = {
   reset: boolean;
   upserted: SearchBook[];
   removedKeys: string[];
-};
-
-/**
- * A single `source.list` entry used by search intent selection. `enabled`
- * is the persisted Core state, not a presentation-derived default: callers
- * decide which of the returned sources may be searched.
- */
-export type SearchSource = {
-  sourceVersion?: string;
-  sourceId: string;
-  name: string;
-  enabled: boolean;
-  /** Source URL identity from `source.list`; falls back to sourceId when absent. */
-  baseUrl?: string;
-  /** Legado `bookSourceGroup`, trimmed; undefined when the source declares none. */
-  group?: string;
-  category: ReaderSourceCategory;
-  /** Last Core source.check evidence, when the paired Core exposes reports. */
-  health?: SearchSourceHealth;
-};
-
-export type SearchSourceHealth = {
-  state: 'unknown' | 'passed' | 'failed' | 'stale';
-  checkedAtMs?: number;
-  mode?: 'search' | 'explore' | 'legacy';
-  failedLevels?: string[];
 };
 
 /** Search-source health is evidence, never a default. Unknown sources remain eligible. */

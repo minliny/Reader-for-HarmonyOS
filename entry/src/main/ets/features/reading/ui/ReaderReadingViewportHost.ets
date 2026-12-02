@@ -11,7 +11,7 @@ import { READER_PHONE_REFERENCE_HEIGHT, READER_PHONE_REFERENCE_WIDTH,
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
-import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
+import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReadingChromeRenderSnapshot, ReadingChromeRenderUpdate,
   ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';

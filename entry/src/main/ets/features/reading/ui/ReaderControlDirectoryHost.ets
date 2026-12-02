@@ -5,10 +5,10 @@ import type { ReaderAutoPageState } from './ReaderAutoPageState';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { formatReaderAutoPageFullTimerSummary, type ReaderAutoPageFullConfiguration } from './ReaderAutoPageFullState';
 import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type { ReaderReadingMountHostPort as ReaderReadingMountHost } from './ReaderReadingHostContracts';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReadingChromeRenderSnapshot, ReadingOverlayRenderSnapshot,
-  ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot } from './ReaderReadingSurfaceHost';
+  ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot } from './ReadingRenderSnapshots';
 import vibrator from '@ohos.vibrator';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
@@ -73,6 +73,8 @@ export class ReaderControlDirectorySession {
   private observedModule: string = 'home';
   private closeRevision: number = 0;
   private visit: number = 0;
+  private hasAdmitted: boolean = false;
+  private admitting: boolean = false;
   private readonly lifecycle: ReaderControlDirectoryLifecycle;
   private controlPanelFrame: ReaderControlPanelFrame | undefined = undefined;
   private controlPanelFrameEpoch: number = 0;
@@ -145,9 +147,16 @@ export class ReaderControlDirectorySession {
   }
 
   admit(session: ReaderControlSessionState): void {
-    this.session = session;
-    this.lifecycle.publish(session);
-    this.applySession();
+    if ((this.hasAdmitted && this.session === session) || this.admitting) return;
+    this.admitting = true;
+    try {
+      this.hasAdmitted = true;
+      this.session = session;
+      this.lifecycle.publish(session);
+      this.applySession();
+    } finally {
+      this.admitting = false;
+    }
   }
 
   private applySession(): void {
@@ -206,7 +215,9 @@ export struct ReaderControlDirectoryHost {
     this.frameSync;
     const next = this.owner?.currentPanelFrame();
     if (next !== undefined && next !== this.panelFrame) this.panelFrame = next;
-    this.onNativeControlSessionChanged();
+    if (this.owner !== undefined && this.controlSession !== this.owner.read()) {
+      this.onNativeControlSessionChanged();
+    }
   }
 
   aboutToAppear(): void {

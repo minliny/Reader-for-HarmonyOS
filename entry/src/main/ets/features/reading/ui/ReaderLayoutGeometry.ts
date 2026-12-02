@@ -9,8 +9,11 @@ import {
   readerVisualSafeLeft,
   readerVisualSafeRight,
   readerVisualSafeTop,
+  readerVerticalFoldCrease,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
 import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
+import type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
+export type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
 import type { ReaderWidePageLayout } from '../application/ReaderSettingsState.ts';
 import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry.ts';
 import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
@@ -115,7 +118,7 @@ class ReaderDesignProfile {
   }
 }
 
-export class ReaderReadingLayoutSnapshot {
+export class ReaderReadingLayoutSnapshot implements ReaderReadingLayoutMetrics {
   widthClass: ReaderWidthClass;
   viewportWidth: number;
   viewportHeight: number;
@@ -139,6 +142,7 @@ export class ReaderReadingLayoutSnapshot {
   pageChromeStatusMetrics: ReaderWindowMetricsSnapshot | undefined;
   readonly pageChromeFooterHeight: number;
   readonly facingChapterWidth: number;
+  readonly facingChapterGap: number;
 
   constructor(
     widthClass: ReaderWidthClass,
@@ -160,6 +164,7 @@ export class ReaderReadingLayoutSnapshot {
     facingChapterWidth: number = 0,
     pageChromeFooterHeight: number = READER_PAGE_CHROME_FOOTER_HEIGHT,
     hideNavigationBar: boolean = false,
+    facingChapterGap: number = READER_FACING_CHAPTER_GAP_VP,
   ) {
     this.widthClass = widthClass;
     this.viewportWidth = viewportWidth;
@@ -183,6 +188,7 @@ export class ReaderReadingLayoutSnapshot {
     this.pageChromeStatusMetrics = pageChromeStatusMetrics;
     this.pageChromeFooterHeight = pageChromeFooterHeight;
     this.facingChapterWidth = facingChapterWidth;
+    this.facingChapterGap = facingChapterGap;
   }
 
   bodyWidth(): number {
@@ -315,17 +321,6 @@ export class ReaderControlLayoutSnapshot {
   }
 }
 
-export interface ReaderControlContentBudget {
-  key: string;
-  quickContentHeightVp: number;
-  fullContentHeightVp: number;
-  brightnessContentHeightVp?: number;
-  navigationHeightVp: number;
-  headerHeightVp: number;
-  brightnessAutoHeightVp: number;
-  brightnessAutoWidthVp: number;
-}
-
 export function readerWidthClass(
   viewportWidth: number,
   expandedHint: boolean,
@@ -372,7 +367,18 @@ export function resolveReaderReadingLayout(
   const marginOffset = Number.isFinite(pageMarginOffset) ? pageMarginOffset : 0;
   const contentHorizontal = Math.max(0, Math.max(configuredHorizontal, maxHorizontal) + marginOffset, safeHorizontal);
   const spreadInset = Math.max(contentHorizontal, (width - READER_SPREAD_MAX_WIDTH) / 2 + marginOffset);
-  const columnWidth = (width - spreadInset * 2 - READER_FACING_CHAPTER_GAP_VP) / 2;
+  const verticalCrease = readerVerticalFoldCrease(metrics);
+  let facingGap = READER_FACING_CHAPTER_GAP_VP;
+  if (verticalCrease !== undefined) {
+    const center = width / 2;
+    const gutterHalf = facingGap / 2;
+    if (verticalCrease.left < center + gutterHalf + 24 && verticalCrease.right > center - gutterHalf - 24) {
+      const symmetricSpan = Math.max(Math.ceil(Math.abs(center - verticalCrease.left)),
+        Math.ceil(Math.abs(verticalCrease.right - center))) * 2 + 16;
+      facingGap = Math.max(READER_FACING_CHAPTER_GAP_VP, Math.ceil(verticalCrease.width) + 24, symmetricSpan);
+    }
+  }
+  const columnWidth = (width - spreadInset * 2 - facingGap) / 2;
   const wide = widthClass === 'expanded' && widePageLayout !== undefined;
   const facingChapterWidth = wide && widePageLayout === 'spread' && columnWidth >= READER_FACING_CHAPTER_MIN_WIDTH ?
     columnWidth : 0;
@@ -443,6 +449,7 @@ export function resolveReaderReadingLayout(
     facingChapterWidth,
     footerHeight,
     hideNavigationBar,
+    facingGap,
   );
 }
 

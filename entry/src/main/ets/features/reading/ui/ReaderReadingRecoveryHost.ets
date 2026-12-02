@@ -1,12 +1,13 @@
 import type { ReadingExitProgressCoordinator } from '../application/ReadingExitProgressCoordinator';
 import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type { ReaderReadingMountHostPort as ReaderReadingMountHost } from './ReaderReadingHostContracts';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
-import type { ReaderReadingViewportHost, ReadingOverlayRenderSnapshot, ReadingOverlayRenderUpdate, ReadingSessionRenderSnapshot,
-  ReadingSessionRenderUpdate } from './ReaderReadingSurfaceHost';
+import type { ReadingOverlayRenderSnapshot, ReadingOverlayRenderUpdate, ReadingSessionRenderSnapshot,
+  ReadingSessionRenderUpdate } from './ReadingRenderSnapshots';
+import type { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';

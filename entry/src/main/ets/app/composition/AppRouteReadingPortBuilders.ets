@@ -12,8 +12,7 @@ import type { ReadingCommitPorts, ReadingCommitScene } from '../../features/read
 import type { CachedChapterRecoveryPorts, ReaderExitRequest, ReadingDirectoryNavigationPorts, ReadingEntryPorts, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { MangaPositionCandidate, MangaPositionHydrator, MangaPositionScene } from '../../features/manga/presentation/MangaPositionHydrator';
 import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
-import type { MangaSourceLoginScene } from '../../features/manga/presentation/MangaSourceLogin';
-import type { MangaSourceLogin } from '../../features/manga/presentation/MangaSourceLogin';
+import type { MangaSourceLogin, MangaSourceLoginScene } from '../../features/manga/presentation/MangaSourceLogin';
 import type { MangaSourceSwitchPresentation, MangaSourceSwitchPorts, MangaSourceSwitchScene } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { BookshelfMutationPresentation } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
 import type { BookshelfReadPresentation } from '../../features/bookshelf/presentation/BookshelfReadPresentation';

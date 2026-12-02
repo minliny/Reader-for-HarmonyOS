@@ -1,6 +1,5 @@
 import { SourceOrchestrator } from './SourceOrchestrator';
-import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupMutateParams } from './SourceGateway';
-import type { SourceLoginSubmission } from './SourceGateway';
+import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData, SourceGroupMutateParams, SourceLoginSubmission } from './SourceGateway';
 import type { SourceLoginFormState } from './SourceLoginSession';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
 import type {

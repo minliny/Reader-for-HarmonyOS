@@ -7,6 +7,8 @@ import { MangaResourceGateway } from './MangaResourceGateway';
 import type { MangaResourcePage, MangaResourceScope } from './MangaResourceGateway';
 import { MangaChapterPreparationCoordinator } from './MangaChapterPreparationCoordinator';
 import { MangaRetainedTileCache } from './MangaRetainedTileCache';
+import type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTileTypes';
+export type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTileTypes';
 
 interface MangaProgressCursor { state: MangaProgressState; }
 interface MangaProgressLane {
@@ -16,10 +18,6 @@ interface MangaProgressLane {
 interface MangaNextChapter { index: number; url: string; }
 interface MangaNextImage { scope: MangaResourceScope; page: MangaResourcePage; }
 interface MangaPendingReplacement { chapter: MangaChapterResult; progress: MangaProgressState; }
-
-export interface MangaTileRequest { ordinal: number; tileIndex: number; }
-export interface MangaTile { ordinal: number; tileIndex: number; image?: ReadingGatewayImage; error?: string; }
-export interface MangaPageGeometry { width: number; height: number; tileHeight: number; }
 
 export interface MangaVisiblePage {
   ordinal: number; pageId: string; status: 'pending' | 'ready' | 'failed';

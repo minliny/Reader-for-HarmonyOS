@@ -21,7 +21,8 @@ import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationH
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderAdjacentPageEvidence } from './ReaderPhysicalPaginationOwner';
-import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate, ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
+import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
+import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
 import type { ReaderSessionCapsuleSnapshot } from './ReaderSessionCapsuleModel';
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 

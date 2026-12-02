@@ -9,9 +9,11 @@ import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirect
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type {
+  ReaderReadingMountHostPort as ReaderReadingMountHost,
+  ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
+} from './ReaderReadingHostContracts';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
-import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
 import type { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 

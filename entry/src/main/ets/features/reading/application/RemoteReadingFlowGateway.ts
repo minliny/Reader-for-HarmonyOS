@@ -34,84 +34,28 @@ import type {
 } from './RemoteContentAdmission';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { RemoteReadingPreparedChapter } from './RemoteReadingEvidence';
-
-export type RemoteReadingBookSeed = {
-  contentKind?: 'text' | 'manga' | 'audio';
-  sourceVersion?: string;
-  sourceId: string;
-  bookId: string;
-  /** Exact detail URL/path produced by the source search result. */
-  detailUrl: string;
-  title: string;
-  author: string;
-  authorIdentity?: BookAuthorIdentityProof;
-  coverUrl?: string;
-  intro?: string;
-  kind?: string;
-  lastChapter?: string;
-  /** Transient variables emitted by the search rule for this exact item. */
-  searchVariables?: RemoteReadingVariable[];
-};
-
-export type RemoteReadingBookDetail = {
-  contentKind?: 'text' | 'manga' | 'audio';
-  title: string;
-  author: string;
-  authorIdentity?: BookAuthorIdentityProof;
-  coverUrl?: string;
-  intro?: string;
-  kind?: string;
-  lastChapter?: string;
-};
-
-export type RemoteReadingTocEntry = {
-  navigable?: boolean;
-  proofState?: string;
-  resumeOnly?: boolean;
-  level?: number;
-  index: number;
-  title: string;
-  displayTitle?: string;
-  isVip?: boolean;
-  isPay?: boolean;
-  contextTitle?: string;
-  url: string;
-  variables: RemoteReadingVariable[];
-};
-
-export type RemoteReadingSession = {
-  contentKind?: 'text' | 'manga' | 'audio';
-  sourceVersion?: string;
-  /** Core-owned canonical catalog snapshot; absent on legacy caches. */
-  catalogAt?: number;
-  catalogVersion?: string;
-  contextVersion?: string;
-  preparedChapter?: RemoteReadingPreparedChapter;
-  acquisitionMode: 'online' | 'offline';
-  identity: RemoteReadingIdentity;
-  detailUrl: string;
-  tocUrl: string;
-  book: RemoteReadingBookDetail;
-  /** Search + detail variables, ready to be overridden by a TOC entry. */
-  continuationVariables: RemoteReadingVariable[];
-  entries: RemoteReadingTocEntry[];
-  hostRequirements: RemoteReadingHostCapabilityId[];
-  requiresContextRefresh?: boolean;
-  refreshRecommended?: boolean;
-};
-
-export type RemoteReadingProgress = {
-  progressRevision?: string;
-  bodyVersion?: string;
-  processingVersion?: string;
-  sourceId: string;
-  bookId: string;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterProgress: number;
-  updatedAt: number;
-  locationRevision?: string;
-};
+import type {
+  RemoteReadingAnchor,
+  RemoteReadingBookDetail,
+  RemoteReadingBookSeed,
+  RemoteReadingOpenOptions,
+  RemoteReadingProgress,
+  RemoteReadingProgressState,
+  RemoteReadingProgressUpdate,
+  RemoteReadingSession,
+  RemoteReadingTocEntry,
+} from './ReadingFlowContracts';
+export type {
+  RemoteReadingAnchor,
+  RemoteReadingBookDetail,
+  RemoteReadingBookSeed,
+  RemoteReadingOpenOptions,
+  RemoteReadingProgress,
+  RemoteReadingProgressState,
+  RemoteReadingProgressUpdate,
+  RemoteReadingSession,
+  RemoteReadingTocEntry,
+} from './ReadingFlowContracts';
 
 /** A rejected cached body is retained with its positions until the user
  * explicitly refreshes this chapter. Age alone never makes it unreadable. */
@@ -132,32 +76,6 @@ export class RemoteChapterCacheRefreshError extends RemoteReadingGatewayError {
     this.refreshPreserved = refreshPreserved;
   }
 }
-
-export type RemoteReadingProgressState =
-  | { kind: 'missing'; progressRevision?: string }
-  | { kind: 'restored'; progress: RemoteReadingProgress; progressRevision?: string };
-
-export type RemoteReadingProgressUpdate = {
-  deviceId?: string;
-  directoryTargetProof?: ReaderDirectoryTargetProof;
-  expectedProgressRevision?: string;
-  expectedBodyVersion?: string;
-  expectedProcessingVersion?: string;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterProgress: number;
-  locationRevision?: string;
-};
-
-export type RemoteReadingAnchor = {
-  deviceId?: string;
-  directoryTargetProof?: ReaderDirectoryTargetProof;
-  bodyVersion?: string;
-  processingVersion?: string;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterProgress: number;
-};
 
 export type RemoteReadingLayout = {
   viewportWidth: number;
@@ -188,17 +106,6 @@ export type RemoteReadingAtomicResolution = {
   chapterTitle?: string;
   anchor: RemoteReadingAnchor;
   layout: RemoteReadingLayout;
-};
-
-export type RemoteReadingOpenOptions = {
-  forceRefresh?: boolean;
-  /** The admitted manga coordinator requests a catalog only, never a text body. */
-  allowMangaCatalog?: boolean;
-  isCurrent?: () => boolean;
-  /** Pause an owned queued acquisition without cancelling a started chain. */
-  canDispatch?: () => boolean;
-  /** Requirements known from source metadata; blocked Host semantics stop before I/O. */
-  hostRequirements?: RemoteReadingHostCapabilityId[];
 };
 
 /**

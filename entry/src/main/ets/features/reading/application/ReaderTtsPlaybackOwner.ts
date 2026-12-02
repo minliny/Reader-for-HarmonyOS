@@ -1,7 +1,7 @@
 import type { ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 import type { ReaderTtsPreparation } from './ReaderTtsConfigAdmission';
-import type { ReaderTtsStartInput } from './ReaderTtsSessionCoordinator';
+import type { ReaderTtsStartInput } from './ReaderTtsSessionTypes';
 import type { ReaderTtsState } from './ReaderTtsState';
 
 export interface ReaderControlPlaybackPresentation {

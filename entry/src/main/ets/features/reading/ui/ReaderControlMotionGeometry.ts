@@ -1,6 +1,6 @@
 import type { ReaderControlVisualFrame } from './ReaderControlSessionState.ts';
 import type { ReaderControlMeasuredAxis } from './ReaderControlGestureDriver.ts';
-import type { ReaderControlContentBudget } from './ReaderLayoutGeometry.ts';
+import type { ReaderControlContentBudget } from './ReaderLayoutGeometryTypes.ts';
 import { readerControlUnit as unit, readerControlActor as actor } from './ReaderControlActorGeometry.ts';
 import {
   READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,

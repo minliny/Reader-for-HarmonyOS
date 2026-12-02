@@ -116,7 +116,14 @@ export function copySourceSandbox(source, destination, sandboxRoot, {
       if (originStat.isSymbolicLink() && targetStat?.isSymbolicLink() && readlinkSync(input) === readlinkSync(output)) continue;
       if (originStat.isFile() && targetStat?.isFile() && originStat.size === targetStat.size &&
           (originStat.mode & 0o777n) === (targetStat.mode & 0o777n)) {
-        const sourceRecord = inputs.get(relative(source, input));
+        const sourceRecord = inputs.get(local);
+        if (sourceRecord && originStat.dev === targetStat.dev && originStat.ino === targetStat.ino) {
+          if (validatedDigests) {
+            const after = lstatSync(output, { bigint: true, throwIfNoEntry: false });
+            if (sameIdentity(targetStat, after)) validatedDigests.set(output, { stat: after, sha256: sourceRecord.sha256 });
+          }
+          continue;
+        }
         const expected = sourceRecord?.sha256 ?? sha256Bytes(readFileSync(input));
         const sha256 = sha256Bytes(readFileSync(output));
         if (expected === sha256) {

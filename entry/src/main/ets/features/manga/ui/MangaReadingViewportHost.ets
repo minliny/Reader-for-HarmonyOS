@@ -1,6 +1,6 @@
 import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/ReaderHardwareKeyboard';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
-import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction } from '../../reading/application/ReaderSmartGesturePolicy';
+import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
@@ -27,29 +27,32 @@ import {
   formatMangaChapterTitle,
   buildMangaRowRenderKey,
 } from './MangaReadingViewportGeometry';
-import type { MangaRetainedPixel } from './MangaChapterBoundaryHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
-import type { ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
-import type { RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
-import type { MangaDirectoryPosition } from './MangaDirectoryDrawer';
-import type { MangaChromeReaderControls } from './MangaReaderChrome';
-import type { MangaBoundaryViewportPort } from './MangaChapterBoundaryHost';
+import type {
+  MangaBoundaryLayoutSample,
+  MangaBoundaryPaintResult,
+  MangaBoundaryViewportPort,
+  MangaChromeReaderControls,
+  MangaConfirmedPosition,
+  MangaDirectoryPosition,
+  MangaRetainedPixel,
+  MangaViewportAnchor,
+  MangaViewportBoundaryAdmission,
+  MangaViewportChromeInput,
+  MangaViewportDirectory,
+} from './MangaReaderUiContracts';
+export type {
+  MangaBoundaryLayoutSample,
+  MangaBoundaryPaintResult,
+  MangaConfirmedPosition,
+  MangaViewportAnchor,
+  MangaViewportBoundaryAdmission,
+  MangaViewportChromeInput,
+  MangaViewportDirectory,
+} from './MangaReaderUiContracts';
 
 export { MangaViewportRenderState } from './MangaReadingViewportGeometry';
 
-export type MangaBoundaryPaintResult = 'waiting' | 'painted' | 'tile-budget' | 'image-required';
-export interface MangaBoundaryLayoutSample {
-  readonly first: number;
-  readonly last: number;
-  ordinal: number;
-  end: boolean;
-  generation: number;
-  applied: number;
-  restoring: boolean;
-}
-
-export interface MangaViewportAnchor { readonly ordinal: number; readonly y: number; readonly x?: number; }
-export interface MangaConfirmedPosition { readonly controller: MangaSessionController; readonly manifest: MangaManifest; readonly identity: string; readonly anchor: MangaViewportAnchor; }
 interface MangaPinchSession {
   controller: MangaSessionController; manifest: MangaManifest; inputRevision: number;
   anchor: MangaViewportAnchor; origin: MangaViewportAnchor; scale: number; focal: MangaViewportPoint; changed: boolean;
@@ -105,47 +108,6 @@ export interface MangaViewportActions {
 export interface MangaViewportNativeSlots {
   readonly viewportImages: () => void;
   readonly boundaryHint: () => void;
-}
-
-export interface MangaViewportChromeInput {
-  phonePanelBackgroundEnabled(): boolean;
-  readerPanelForeground(): boolean;
-  readonly phase: string;
-  toggleControls(): void;
-  lineColor(scheme?: 'day' | 'night'): string;
-  mutedColor(scheme?: 'day' | 'night'): string;
-}
-
-export interface MangaViewportDirectory {
-  openDirectory(focusSearch?: boolean): Promise<void>;
-}
-
-export interface MangaViewportBoundaryAdmission {
-  readonly boundaryDragging: boolean;
-  readonly busy: boolean;
-  cancelBoundaryChapter(): Promise<void>;
-  traceBoundary(stage: string): void;
-  readonly settlingPaint: boolean;
-  confirmBoundaryFrame(): void;
-  readonly presentingCandidate: boolean;
-  rejectPendingPaint(code: string): void;
-  readonly tilePaintGeneration: number;
-  readonly rollbackPainting: boolean;
-  readonly fixedViewport: boolean;
-  retireRollbackPaint(paintGeneration: number): void;
-  readonly holdingRollback: boolean;
-  heldOriginOrdinal(): number | undefined;
-  openChapterEnd(fromVerticalBoundary?: boolean): Promise<void>;
-  boundaryEnabled(): boolean;
-  adjacentChapter(direction: number): RemoteReadingTocEntry | undefined;
-  finalBoundaryConfirmed(): boolean;
-  readonly pullResetToken: number;
-  onBoundaryPull(direction: PullDirection, distance: number, armed: boolean): void;
-  onBoundaryActivity(active: boolean): void;
-  turnBoundaryChapter(direction: number): Promise<string>;
-  releaseNextBoundary(): Promise<string>;
-  onChapterImageComplete(row: MangaStripRow, uri: string, renderKey: string, owner: MangaSessionController | undefined, manifest: MangaManifest | undefined): void;
-  onChapterImageError(row: MangaStripRow, uri: string, renderKey: string, owner: MangaSessionController | undefined, manifest: MangaManifest | undefined): void;
 }
 
 export interface MangaViewportMount {

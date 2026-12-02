@@ -1,7 +1,7 @@
-import type { SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
-import type { SourceV9ListReturnView } from './SourceManagementVerification';
+import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
+import type { SourceProjectionTrigger, SourceV9ListReturnView } from './SourceManagementVerification';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import type { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
@@ -10,7 +10,6 @@ import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfa
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -18,7 +17,6 @@ import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessi
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerOverlayListHeight, readerOverlayPanel } from '../../../ui/layout/ReaderOverlayGeometry';
 import { projectSourceManagementV9, sourceV9Supports, type SourceV9Counts, type SourceV9ListAction, type SourceV9Projection } from '../presentation/SourceManagementV9';
-import type { SourceManagementViewState } from '../presentation/SourceJourneyPresentation';
 import { TYPE_SELECT_SOURCE_GROUP_VALUE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
@@ -33,8 +31,7 @@ import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResourc
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
 import { ReaderSelectPanel } from '../../../ui/controls/ReaderSelectPanel';
 import { TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import type { SourceTextLayoutScope } from './SourceManagementListRow';
-import type { SourceProjectionTrigger } from './SourceManagementVerification';
+import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 
 type SourceFilterTextLane = 'status' | 'category';
 

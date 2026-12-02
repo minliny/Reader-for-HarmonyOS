@@ -36,15 +36,9 @@ export interface ReaderAdjacentPageEvidence {
   readonly lastVisibleScalar: () => number;
 }
 
-export class ReaderPageTurnTarget {
-  chapterIndex: number;
-  chapterOffset: number;
+import { ReaderPageTurnTarget } from '../presentation/ReaderPageTurnTarget.ts';
 
-  constructor(chapterIndex: number, chapterOffset: number) {
-    this.chapterIndex = chapterIndex;
-    this.chapterOffset = chapterOffset;
-  }
-}
+export { ReaderPageTurnTarget };
 
 /** Owns bounded physical-page packing state and admission of measured facts.
  * Uses the existing exact pagination index/prefix implementation. Never infers

@@ -26,7 +26,7 @@ import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { completeReaderPageGestureSettlement, type ReaderPageTurnDirection } from './ReaderPageGestureState';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReaderReadingSurfaceHost';
+import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 

@@ -2,7 +2,8 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import hilog from '@ohos.hilog';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { BookAcquisitionProjectionGateway, type BookAcquisitionDetailProjection } from './BookAcquisitionProjectionGateway';
-import type { BookAcquisitionCandidate } from './BookAcquisitionCoordinator';
+import type { BookAcquisitionCandidate, RemoteReadingEntryInput } from './ReadingFlowContracts';
+export type { RemoteReadingEntryInput } from './ReadingFlowContracts';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../bookshelf/application/BookshelfSourceNameProjection';
@@ -60,24 +61,6 @@ export interface ReadingEntryLease {
   notice: (title: string, message: string) => void;
   refreshShelf: () => void;
   diagnostic: (stage: string, message: string) => void;
-}
-export interface RemoteReadingEntryInput {
-  seed: RemoteReadingBookSeed;
-  sourceName: string;
-  /** Display-only search-group cover; canonical acquisition metadata remains source-owned. */
-  displayCoverUrl?: string;
-  shelfSnapshot?: ShelfBook;
-  /** Current Core shelf projection can establish presence, never absence. */
-  shelfBooks?: ShelfBook[];
-  fromSearch?: boolean;
-  sourceSwitchPending?: boolean;
-  resumeImmediately?: boolean;
-  fallbackSeeds?: RemoteReadingBookSeed[];
-  fallbackSourceNames?: string[];
-  candidates?: BookAcquisitionCandidate[];
-  validatedSession?: RemoteReadingSession;
-  retainedSession?: RemoteReadingSession;
-  retainAdmissionThroughProbe?: boolean;
 }
 export interface ReadingPreparationContext {
   isCurrent: () => boolean;

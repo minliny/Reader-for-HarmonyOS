@@ -1,8 +1,13 @@
 import { harmonyTtsAudioSessionLease } from './HarmonyTtsAudioSessionLease';
 import { HarmonyTtsAudioListenerRegistry } from './HarmonyTtsAudioListenerRegistry';
+import {
+  createHarmonyTtsAudioSessionCallbacks,
+  HarmonyTtsEventChannel,
+  logHarmonyTtsHostError,
+  type HarmonyTtsAudioSessionCallbacks,
+} from './HarmonyTtsHostShared';
 import { audio } from '@kit.AudioKit';
 import { media } from '@kit.MediaKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../common/ErrorMessage.ts';
 import {
   type ReaderTtsHost,
@@ -41,11 +46,8 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     new Map<media.AVPlayer, Promise<boolean>>();
   private readonly gateway: ReaderHttpTtsGateway;
   private audioListeners: HarmonyTtsAudioListenerRegistry | undefined = undefined;
-  private readonly audioSessionDeactivatedCallback: (event: audio.AudioSessionDeactivatedEvent) => void;
-  private readonly audioSessionStateChangedCallback: (event: audio.AudioSessionStateChangedEvent) => void;
-  private readonly outputDeviceChangedCallback: (event: audio.CurrentOutputDeviceChangedEvent) => void;
-  private listener: ((event: ReaderTtsHostEvent) => void) | undefined = undefined;
-  private listenerOwner: string | undefined = undefined;
+  private readonly audioCallbacks: HarmonyTtsAudioSessionCallbacks;
+  private readonly events: HarmonyTtsEventChannel = new HarmonyTtsEventChannel();
   private player: media.AVPlayer | undefined = undefined;
   private networkGeneration: number = 0;
   private configId: number | undefined = undefined;
@@ -60,28 +62,15 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
 
   constructor(runtime: ReaderHttpTtsRuntime) {
     this.gateway = new ReaderHttpTtsGateway(runtime);
-    this.audioSessionDeactivatedCallback = (_event: audio.AudioSessionDeactivatedEvent): void => {
-      this.emit({ type: 'interruption', action: 'stop' });
-    };
-    this.audioSessionStateChangedCallback = (event: audio.AudioSessionStateChangedEvent): void => {
-      this.handleAudioStateHint(event.stateChangeHint);
-    };
-    this.outputDeviceChangedCallback = (event: audio.CurrentOutputDeviceChangedEvent): void => {
-      const action = event.recommendedAction ===
-        audio.OutputDeviceChangeRecommendedAction.DEVICE_CHANGE_RECOMMEND_TO_STOP ? 'stop' : 'continue';
-      this.emit({ type: 'deviceChange', action });
-    };
+    this.audioCallbacks = createHarmonyTtsAudioSessionCallbacks((event: ReaderTtsHostEvent): void => this.emit(event));
   }
 
   setEventListener(listener: ((event: ReaderTtsHostEvent) => void) | undefined, owner: string): void {
-    this.listener = listener;
-    this.listenerOwner = owner;
+    this.events.setEventListener(listener, owner);
   }
 
   clearEventListener(owner: string): void {
-    if (this.listenerOwner !== owner) return;
-    this.listener = undefined;
-    this.listenerOwner = undefined;
+    this.events.clearEventListener(owner);
   }
 
   async selectEngine(engine?: string): Promise<boolean> {
@@ -553,30 +542,13 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
   }
 
   private emit(event: ReaderTtsHostEvent): void {
-    if (!this.closed) this.listener?.(event);
+    if (!this.closed) this.events.dispatch(event);
   }
 
   private installAudioListeners(): void {
     this.audioListeners ??= new HarmonyTtsAudioListenerRegistry(audio.getAudioManager().getSessionManager(),
-      this.audioSessionDeactivatedCallback, this.audioSessionStateChangedCallback, this.outputDeviceChangedCallback);
+      this.audioCallbacks.deactivated, this.audioCallbacks.stateChanged, this.audioCallbacks.outputDeviceChanged);
     this.audioListeners.install();
-  }
-
-  private handleAudioStateHint(hint: audio.AudioSessionStateChangeHint): void {
-    if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_RESUME) {
-      this.emit({ type: 'interruption', action: 'resume' });
-    } else if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_PAUSE) {
-      this.emit({ type: 'interruption', action: 'pause' });
-    } else if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_STOP ||
-      hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_TIME_OUT_STOP) {
-      this.emit({ type: 'interruption', action: 'stop' });
-    } else if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_DUCK ||
-      hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_MUTE_SUGGESTION) {
-      this.emit({ type: 'interruption', action: 'duck' });
-    } else if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_UNDUCK ||
-      hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_UNMUTE_SUGGESTION) {
-      this.emit({ type: 'interruption', action: 'unduck' });
-    }
   }
 
   private assertOpen(): void {
@@ -584,7 +556,6 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
   }
 
   private logError(message: string, error: Object): void {
-    try { hilog.error(LOG_DOMAIN, 'Reader', '%{private}s: %{private}s', message, errorMessageOf(error)); }
-    catch (_) { /* Diagnostics must not reject transport teardown. */ }
+    logHarmonyTtsHostError(LOG_DOMAIN, message, error);
   }
 }

@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { RssSubscription } from './RssGateway';
+import type { RssSubscription } from './RssTypes';
 
 /** Original RSS delta identity. It is independent from current list/read-back. */
 export interface RssOriginalMutationIdentity {

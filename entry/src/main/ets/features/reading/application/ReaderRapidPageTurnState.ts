@@ -1,4 +1,4 @@
-import type { ReaderPageTurnDirection } from '../ui/ReaderPageGestureState';
+import type { ReaderPageTurnDirection } from './ReaderPageGestureModel';
 
 /**
  * Pure dynamic target for manual rapid page turns.

@@ -92,10 +92,8 @@ export interface ReaderControlGeometryEffects {
   readonly fontOrderDisplayed: (facts: ReaderControlFontOrderFacts) => void;
 }
 
-export interface ReaderControlPlaybackSourceMinimum {
-  readonly required: boolean;
-  readonly receipt: ReaderControlPlaybackProfileReceipt | undefined;
-}
+import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
+export type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 
 /** Owns measured control geometry, the pending provider generation and the
  * window-space input lease. The view applies accepted navigation using its

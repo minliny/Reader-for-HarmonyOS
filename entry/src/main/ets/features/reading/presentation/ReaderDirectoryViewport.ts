@@ -1,16 +1,6 @@
 import { readerDirectoryBookState, clearReaderDirectoryBookStates } from './ReaderDirectorySessionState.ts';
-/** Session-only visible tree row. Fractions survive Quick/Full row-height
- * changes without trusting a virtual List's estimated total offset. */
-export interface ReaderDirectoryViewportAnchor {
-  bookId: string;
-  navigationRevision: string;
-  viewId: string;
-  nodeId: string;
-  visibleIndex: number;
-  rowFraction: number;
-  /** Progress through the fixed manga catalog's leading inset before its first row. */
-  leadingInsetProgress?: number;
-}
+import type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewportTypes.ts';
+export type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewportTypes.ts';
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();

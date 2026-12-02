@@ -24,7 +24,7 @@ import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID } from './ReaderPageTurnNativ
 import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
 import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
+import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
 import type { ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';
 
 export interface ReaderReadingStageActors {

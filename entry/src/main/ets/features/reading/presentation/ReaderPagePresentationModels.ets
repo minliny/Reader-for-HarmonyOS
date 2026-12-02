@@ -6,8 +6,10 @@ import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot
 import type { LocalReadingTocEntry, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ParagraphRange, PhysicalReadingPage } from '../ui/ReadingMeasurementModels';
-import type { ReaderPageTurnDirection } from '../ui/ReaderPageGestureState';
-import type { ReaderTtsFollowLease, ReaderPageTurnOrigin } from '../ui/ReaderTtsPageFollow';
+import type { ReaderPageTurnDirection } from '../application/ReaderPageGestureModel';
+import type { ReaderTtsFollowLease, ReaderPageTurnOrigin } from './ReaderReadingFollowTypes';
+import { ReaderPageTurnTarget } from './ReaderPageTurnTarget';
+export { ReaderPageTurnTarget } from './ReaderPageTurnTarget';
 
 /** UI presentation references, not application DTOs. No state, clone, IO or lease acquisition. */
 /** Immutable display inputs, also used as an isolated adjacent measurement context. */
@@ -167,8 +169,6 @@ export class ReaderPageTurnPreparation {
     this.generation = generation;
   }
 }
-
-export { ReaderPageTurnTarget } from '../ui/ReaderPhysicalPaginationOwner';
 
 export interface ReaderAutomaticPageStart {
   generation: number;

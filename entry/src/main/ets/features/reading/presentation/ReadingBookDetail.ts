@@ -5,8 +5,11 @@
 import type { MangaBookPosition } from '../../manga/presentation/MangaBookPresentation';
 import type { BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import type { RemoteReadingEntryInput } from '../application/ReadingEntryHost';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
+import type {
+  RemoteReadingEntryInput,
+  RemoteReadingBookSeed,
+  RemoteReadingSession,
+} from '../application/ReadingFlowContracts';
 
 export function remoteReadingEntryKind(seed: RemoteReadingBookSeed, shelf?: ShelfBook,
   validated?: RemoteReadingSession): 'text' | 'manga' | 'audio' | undefined {

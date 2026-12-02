@@ -1,6 +1,6 @@
 import type { common } from '@kit.AbilityKit';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { BookRequestOptions } from '../app/BookRequestScheduler';
+import type { BookRequestOptions } from './BookRequestTypes';
 
 /** Narrow operation-intent runtime port consumed without importing ReadingGatewayRuntime. */
 export interface ReaderOperationRuntimePort {

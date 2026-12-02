@@ -1,9 +1,13 @@
 import { ReaderStandardPage } from '../../ui/layout/ReaderStandardPage';
-import { readerMainRailLeading, readerMainRailBottomInset } from './MainNavigationSpec';
-import { publishReaderMainViewport } from './MainNavigationSpec';
+import {
+  publishReaderMainViewport,
+  readerMainNavigationMode,
+  readerMainRailBottomInset,
+  readerMainRailLeading,
+  type MainNavigationMode,
+} from './MainNavigationSpec';
 import { ReaderBottomNavigation } from '../../app/navigation/ReaderBottomNavigation';
 import { MainNavigationOverlay } from './MainNavigationOverlay';
-import { readerMainNavigationMode, type MainNavigationMode } from './MainNavigationSpec';
 import { ReaderPageScaffold } from '../../ui/layout/ReaderPageScaffold';
 import { ReaderPageGeometry, readerChromePageGeometry } from '../../ui/layout/ReaderPageGeometry';
 import { readerFloatingTabOccupiedHeight } from '../../ui/layout/ReaderFloatingBarMetrics';

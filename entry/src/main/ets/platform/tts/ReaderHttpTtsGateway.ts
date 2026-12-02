@@ -16,21 +16,8 @@ export interface ReaderHttpTtsRuntime {
   request(method: string, params?: ReaderHttpTtsJsonObject): Promise<{ data: ReaderHttpTtsJsonObject }>;
 }
 
-export type ReaderHttpTtsConfig = {
-  id: number;
-  name: string;
-  url: string;
-  readerProfile?: string;
-  contentType?: string;
-  concurrentRate?: string;
-  loginUrl?: string;
-  loginUi?: string;
-  header?: string;
-  jsLib?: string;
-  enabledCookieJar?: boolean;
-  loginCheckJs?: string;
-  lastUpdateTime: number;
-};
+import type { ReaderHttpTtsConfig } from '../../common/tts/ReaderHttpTtsTypes.ts';
+export type { ReaderHttpTtsConfig } from '../../common/tts/ReaderHttpTtsTypes.ts';
 
 export type ReaderHttpTtsRequestDescriptor = {
   method: 'GET' | 'POST';

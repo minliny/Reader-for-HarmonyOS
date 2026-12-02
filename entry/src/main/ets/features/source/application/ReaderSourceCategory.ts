@@ -6,7 +6,8 @@
  * remain visible and manageable, but are never sent through the novel search,
  * detail, TOC, or reading pipeline.
  */
-export type ReaderSourceCategory = 'novel' | 'comic' | 'music' | 'download' | 'external' | 'other';
+import type { ReaderSourceCategory } from '../../../common/ReaderSourceCategoryTypes';
+export type { ReaderSourceCategory } from '../../../common/ReaderSourceCategoryTypes';
 
 export type ReaderSourceCategoryInput = {
   bookSourceType?: unknown;

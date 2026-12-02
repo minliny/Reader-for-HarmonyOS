@@ -6,7 +6,7 @@ import {
   reconcileReaderControlSelectionProgress, type ReaderControlSelectionCommit, type ReaderControlSelectionDisplayAnchor,
   type ReaderControlSelectionOwner, type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket,
 } from '../application/ReaderControlSelectionTransaction.ts';
-import type { ReaderTtsFollowLease } from '../ui/ReaderTtsPageFollow';
+import type { ReaderTtsFollowLease } from './ReaderReadingFollowTypes';
 import type { ReaderControlDeferredCatalogSelection } from './ReaderControlSelectionRouting';
 
 /** Request retained either by a page settlement or by the selection's retry. */
