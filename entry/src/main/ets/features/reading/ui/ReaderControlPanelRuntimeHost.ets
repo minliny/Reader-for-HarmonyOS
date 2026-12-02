@@ -1,148 +1,82 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
-import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { ReaderRectVp, readerVisualSafeBottom, readerVisualSafeRight, readerVisualSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
-import { readerControlIslandHeight, type ReaderControlContentBudget } from './ReaderLayoutGeometry';
-import { readerTtsWaveformSnapshot } from './ReaderTtsWaveform';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerControlNativeMotionMode, type ReaderControlNativeMotionMode } from './ReaderControlNativeMotionPolicy';
 import { readerControlIsDirectSheet } from './ReaderControlHostSession';
-import { ReaderControlMotionFrameCache } from './ReaderControlMotionGeometry';
-import { readerControlPlaybackProfileMatches, readerControlPlaybackSourceKindMatches, type ReaderControlPlaybackProfileReceipt } from './ReaderControlPlaybackProfile';
-import { FrameCallback } from '@kit.ArkUI';
 import { readerControlMotionMs, sampleReaderControlMorphProgress } from './ReaderControlMotionPolicy';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
-import { ReaderControlVerificationMotion, type ReaderControlVerificationLayoutInputs } from './ReaderControlVerificationMotion';
-import type { ReaderControlVerificationOrigin, ReaderControlVerificationRequest } from './ReaderControlVerificationSession';
+import type { ReaderControlVerificationOrigin } from './ReaderControlVerificationSession';
 import { READER_CONTROL_OPEN_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_DISMISS_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { ReaderControlRuntime, type ReaderControlRuntimeUpdate } from './ReaderControlRuntime';
-import { ReaderPageInputClock } from './ReaderPageInputClock';
 import hilog from '@ohos.hilog';
 import type { ReaderControlGestureConfig } from './ReaderControlGestureDriver';
-import { ReaderSessionMorphSourceMeasurement, readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
+import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderControlGeometry } from './ReaderControlGeometry';
-import { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import { ReaderControlPlacement, readerControlAlignment, readerControlDockLeft, type ReaderControlAlignment } from './ReaderControlPlacement';
+import { ReaderControlPlacement, readerControlAlignment, type ReaderControlAlignment } from './ReaderControlPlacement';
 import { subscribeReaderHoldingHand } from '../../../platform/interaction/HarmonyReaderGrip';
 import type { ReaderHoldingHand } from '../../../platform/interaction/ReaderHoldingHand';
 import curves from '@ohos.curves';
 import { DEBUG } from '../../../common/BuildProfileFacade';
 import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
-import { copyReaderControlSessionState, createReaderControlSessionState, readerControlContentLocation, readerControlTargetLocation, readerControlSessionStateEquals, sampleReaderControlSession, collapseReaderControlSession, toggleReaderControlSession,
-  setReaderControlDirectoryTab, expandReaderControlSession, type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
-import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y, READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y,
-  readerControlMotionAxis, readerControlMotionBounds, sampleReaderControlMotionComposition,
-  type ReaderControlMotionFrame, type ReaderControlMotionBounds } from './ReaderControlMotionGeometry';
-import type { ReaderControlPanelFacts, ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
+import {
+  copyReaderControlSessionState,
+  createReaderControlSessionState,
+  readerControlContentLocation,
+  readerControlTargetLocation,
+  readerControlSessionStateEquals,
+  sampleReaderControlSession,
+  collapseReaderControlSession,
+  toggleReaderControlSession,
+  setReaderControlDirectoryTab,
+  expandReaderControlSession,
+  type ReaderControlLocation,
+  type ReaderControlSessionState,
+} from './ReaderControlSessionState';
+import {
+  READER_CONTROL_MR1_DOCK_TRANSLATE_Y,
+  READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y,
+  readerControlMotionAxis,
+  readerControlMotionBounds,
+  type ReaderControlMotionFrame,
+} from './ReaderControlMotionGeometry';
+import {
+  ReaderControlFrameCallback,
+  ReaderControlPanelMotionPaint,
+  type ReaderControlMotionEnvironment,
+  type ReaderControlMotionMinimum,
+  type ReaderControlMotionQuickHome,
+  type ReaderControlMotionTopBar,
+  type ReaderControlPanelRuntimeEnvironment,
+} from './ReaderControlPanelRuntimeTypes';
+import type {
+  ReaderControlIntent,
+  ReaderControlIntentResult,
+  ReaderControlPanelFacts,
+} from './ReaderControlPanelNativeContract';
+import { ReaderControlPanelLayoutGeometry } from './ReaderControlPanelLayoutGeometry';
+import { ReaderControlPanelLaunchController } from './ReaderControlPanelLaunchController';
+import { ReaderControlPanelTouchVerification } from './ReaderControlPanelTouchVerification';
 
-export interface ReaderControlMotionEnvironment {
-  readonly editingOffset: () => number;
-  readonly setEditingOffset: (offset: number) => void;
-  readonly alignmentPreference: () => string;
-  readonly foreground: () => boolean;
-}
-
-export interface ReaderControlMotionMinimum {
-  readonly layout: () => ReaderControlLayoutSnapshot;
-  readonly baseLayout: () => ReaderControlLayoutSnapshot;
-  readonly directSheetLayout: () => ReaderControlLayoutSnapshot;
-  readonly hasBasePresentation: () => boolean;
-  readonly currentIdentity: () => string;
-  readonly committedIdentity: () => string;
-  readonly presentationAvailable: () => boolean;
-  readonly inputReady: () => boolean;
-  readonly availabilityChanged: () => void;
-  readonly publishPlaybackProfile: () => void;
-  readonly registerFonts: () => void;
-  readonly warmFonts: () => void;
-  readonly retireDirectSheetReceipt: () => void;
-  readonly retire: () => void;
-}
-
-export interface ReaderControlMotionQuickHome {
-  readonly holdsPlacement: () => boolean;
-  readonly syncProgress: () => void;
-  readonly invalidateProgress: () => void;
-  readonly cancelBrightness: () => void;
-  readonly retirePress: () => void;
-  readonly admitInitialBookmark: () => void;
-  readonly canStepChapter: (direction: number) => boolean;
-}
-
-export interface ReaderControlMotionTopBar {
-  readonly menuVisible: () => boolean;
-  readonly dismiss: () => void;
-  readonly rectangle: () => ReaderControlBackdropRect;
-  readonly retireTrace: () => void;
-}
-
-export interface ReaderControlPanelRuntimeEnvironment {
-  readonly facts: () => ReaderControlPanelFacts;
-  readonly paint: () => ReaderControlPanelMotionPaint;
-  readonly context: () => UIContext;
-  readonly linkedSession: () => ReaderControlSessionState;
-  readonly publishSession: (session: ReaderControlSessionState) => void;
-  readonly intent: ReaderControlIntentHandler;
-  readonly hasIntent: () => boolean;
-  readonly environment: ReaderControlMotionEnvironment;
-  readonly minimum: ReaderControlMotionMinimum;
-  readonly quickHome: ReaderControlMotionQuickHome;
-  readonly topBar: ReaderControlMotionTopBar;
-}
-
-@Observed
-export class ReaderControlPanelMotionPaint {
-  @Track dockAlignment: ReaderControlAlignment = 'center';
-  @Track visualExpansionProgress: number = 0;
-  @Track visualVisibilityProgress: number = 0;
-  @Track controlActorsRetained: boolean = false;
-  @Track visualHeldPointerId: number = -1;
-  @Track visualTransitionKind: string = '';
-  @Track motionOffsetY: number = 0;
-  @Track contentMotionProgress: number = 0;
-  @Track contentMotionWidth: number = 286;
-  @Track contentMotionHeight: number = 190;
-  @Track moduleMotionX: number = 0;
-  @Track moduleMotionY: number = 0;
-  @Track moduleMotionOpacity: number = 1;
-  @Track visualDirectSheet: boolean = false;
-  @Track directSheetClosing: boolean = false;
-  @Track controlPresented: boolean = false;
-  @Track visibilityAnimating: boolean = false;
-  @Track topBarTranslateY: number = READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y;
-  @Track topBarOpacity: number = 0;
-  @Track dockTranslateY: number = READER_CONTROL_MR1_DOCK_TRANSLATE_Y;
-  @Track dockOpacity: number = 0;
-  @Track directSheetTranslateX: number = 0;
-  @Track directSheetTranslateY: number = 0;
-  @Track directSheetScrimOpacity: number = 0;
-  @Track directSheetOpacity: number = 0;
-  @Track lastVisibleContentLocation: ReaderControlLocation = {
-    level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick',
-  };
-  @Track lastBaseContentLocation: ReaderControlLocation = {
-    level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick',
-  };
-}
-
-class ReaderControlFrameCallback extends FrameCallback {
-  private callback: (time: number) => void;
-  constructor(callback: (time: number) => void) { super(); this.callback = callback; }
-  onFrame(time: number): void { this.callback(time); }
-  onIdle(_remaining: number): void {}
-}
+export { ReaderControlPanelMotionPaint };
+export type {
+  ReaderControlMotionEnvironment,
+  ReaderControlMotionMinimum,
+  ReaderControlMotionQuickHome,
+  ReaderControlMotionTopBar,
+  ReaderControlPanelRuntimeEnvironment,
+};
 
 /** A single native timeline owns control geometry, pointer tickets, retained
  * content, IME reveal and the capsule's same-frame handoff witness. */
 export class ReaderControlPanelRuntimeHost {
   readonly host: ReaderControlPanelRuntimeEnvironment;
-  private readonly launchCapture: ReaderControlCapturedLaunchSource = new ReaderControlCapturedLaunchSource();
   private readonly placement: ReaderControlPlacement = new ReaderControlPlacement();
   private readonly placementPointers: Set<number> = new Set();
   private gripRequested: boolean = false;
@@ -150,39 +84,19 @@ export class ReaderControlPanelRuntimeHost {
   private unbindHoldingHand: (() => void) | undefined = undefined;
   private placementTimer: number = -1;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private launchSourceVisibleGeneration: number = 0;
-  private launchSourceVisibleKind: ReaderSessionMorphSourceKind | undefined = undefined;
-  private launchSourceReadyGeneration: number = 0;
-  private capturedLaunchGeneration: number = 0;
-  private launchMotionBounds: ReaderControlMotionBounds | undefined = undefined;
-  private launchFrameCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private sessionMorphMeasurementRevision: number = 0;
   private visualSession: ReaderControlSessionState = createReaderControlSessionState();
   private runtime: ReaderControlRuntime | undefined = undefined;
-  private inputClock: ReaderPageInputClock = new ReaderPageInputClock();
-  private inputMoveCount: number = 0;
-  private inputResetCount: number = 0;
-  private inputDownTime: number = 0;
-  private inputLastMoveTime: number = 0;
-  private diagnosticControlMoveLogged: boolean = false;
   private diagnosticTemporaryEvents: number = 0;
   private temporaryInputScope: string = '';
   private temporaryInputKind: ReaderControlTemporaryInputKind = '';
   private endInlineEditing: (() => void | Promise<void>) | undefined = undefined;
   private runtimeMounted: boolean = false;
   private previousTopBarVisibility: boolean = true;
-  private verificationMotion: ReaderControlVerificationMotion | undefined = undefined;
-  private verificationPointerFramePending: boolean = false;
-  private verificationPointerStartY: number | undefined = undefined;
-  private verificationLayerGeneration: number = 0;
   private pendingRuntimeFrame: boolean = false;
   private pendingRuntimeTicket: number = -1;
   private runtimeLifecycle: number = 0;
   private rootScreenX: number = 0;
   private rootScreenY: number = 0;
-  private directBudgetSource: ReaderControlContentBudget | undefined = undefined;
-  private directBudget: ReaderControlContentBudget | undefined = undefined;
-  private directBudgetAvailable: number = 0;
   private modulePaintKey: string = '';
   private appearanceFontReorderActive: boolean = false;
   private geo: ReaderControlGeometry = new ReaderControlGeometry(false);
@@ -195,13 +109,6 @@ export class ReaderControlPanelRuntimeHost {
   private readonly expandCurve = curves.cubicBezierCurve(0, 0, 0.58, 1);
   private readonly collapseCurve = curves.cubicBezierCurve(0.42, 0, 1, 1);
   private readonly controlMotionCurve = curves.cubicBezierCurve(0.2, 0, 0, 1);
-  private motionFrameCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private baseMotionFrameCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private directSheetMotionFrameCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private quickEndpointCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private fullEndpointCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private quickGeometryMode: boolean | undefined = undefined;
-  private quickGeometry: ReaderControlGeometry | undefined = undefined;
   private navigationIntentPending: boolean = false;
   private nativeMotionGeneration: number = 0;
   private nativeMotionMode: ReaderControlNativeMotionMode | '' = '';
@@ -211,6 +118,57 @@ export class ReaderControlPanelRuntimeHost {
   private prewarmTimer: number = -1;
   private lastBackdropSentAtMs: number = 0;
   private lastBackdropVisible: boolean = false;
+
+  private readonly layoutGeometry: ReaderControlPanelLayoutGeometry = new ReaderControlPanelLayoutGeometry({
+    facts: (): ReaderControlPanelFacts => this.host.facts(),
+    paint: (): ReaderControlPanelMotionPaint => this.host.paint(),
+    minimum: (): ReaderControlMotionMinimum => this.host.minimum,
+    editingOffset: (): number => this.host.environment.editingOffset(),
+    contentLocation: (): ReaderControlLocation => this.contentLocation(),
+    baseContentLocation: (): ReaderControlLocation => this.baseContentLocation(),
+    nativeMotionActive: (): boolean => this.nativeMotionMode !== '',
+    rootScreenX: (): number => this.rootScreenX,
+    rootScreenY: (): number => this.rootScreenY,
+    launchFrame: (): ReaderControlMotionFrame => this.launchController.sampleLaunchFrame(),
+  });
+
+  private readonly launchController: ReaderControlPanelLaunchController = new ReaderControlPanelLaunchController({
+    facts: (): ReaderControlPanelFacts => this.host.facts(),
+    paint: (): ReaderControlPanelMotionPaint => this.host.paint(),
+    minimum: (): ReaderControlMotionMinimum => this.host.minimum,
+    quickHome: (): ReaderControlMotionQuickHome => this.host.quickHome,
+    intent: (intent: ReaderControlIntent): ReaderControlIntentResult => this.host.intent(intent),
+    mounted: (): boolean => this.runtimeMounted,
+    rootScreenX: (): number => this.rootScreenX,
+    rootScreenY: (): number => this.rootScreenY,
+    dockLeft: (): number => this.layoutGeometry.dockLeft(),
+    presentedDockTop: (): number => this.layoutGeometry.presentedDockTop(),
+    controlPanelHeight: (): number => this.layoutGeometry.controlPanelHeight(),
+    controlQuickHeight: (): number => this.layoutGeometry.controlQuickHeight(),
+    contentEndpointHeight: (full: boolean): number => this.layoutGeometry.contentEndpointHeight(full),
+    frame: (): ReaderControlMotionFrame => this.layoutGeometry.frame(),
+    refreshDockPlacement: (): void => this.refreshDockPlacement(),
+  });
+
+  private readonly touchVerification: ReaderControlPanelTouchVerification = new ReaderControlPanelTouchVerification({
+    facts: (): ReaderControlPanelFacts => this.host.facts(),
+    paint: (): ReaderControlPanelMotionPaint => this.host.paint(),
+    context: (): UIContext => this.host.context(),
+    minimum: (): ReaderControlMotionMinimum => this.host.minimum,
+    intent: (intent: ReaderControlIntent): ReaderControlIntentResult => this.host.intent(intent),
+    mounted: (): boolean => this.runtimeMounted,
+    runtime: (): ReaderControlRuntime | undefined => this.runtime,
+    runtimeLifecycle: (): number => this.runtimeLifecycle,
+    visualSession: (): ReaderControlSessionState => this.visualSession,
+    contentLocation: (): ReaderControlLocation => this.contentLocation(),
+    dockLeft: (): number => this.layoutGeometry.dockLeft(),
+    presentedDockTop: (): number => this.layoutGeometry.presentedDockTop(),
+    controlPanelHeight: (): number => this.layoutGeometry.controlPanelHeight(),
+    controlQuickHeight: (): number => this.layoutGeometry.controlQuickHeight(),
+    contentEndpointHeight: (full: boolean): number => this.layoutGeometry.contentEndpointHeight(full),
+    acceptRuntime: (update: ReaderControlRuntimeUpdate): void => this.acceptRuntime(update),
+    currentMoreMenuOwnerScope: (): string => this.currentMoreMenuOwnerScope(),
+  });
 
   constructor(host: ReaderControlPanelRuntimeEnvironment) { this.host = host; }
 
@@ -225,7 +183,7 @@ export class ReaderControlPanelRuntimeHost {
     this.acceptRuntime(this.runtime.start(this.host.linkedSession()));
     this.onRuntimeEnabledChanged();
     this.host.minimum.registerFonts();
-    this.geo = new ReaderControlGeometry(this.isExpanded());
+    this.geo = new ReaderControlGeometry(this.layoutGeometry.isExpanded());
     this.host.minimum.warmFonts();
     const lifecycle = this.runtimeLifecycle;
     if (!this.host.paint().controlActorsRetained && this.host.facts().geometry.verification?.observing() !== true) {
@@ -243,8 +201,7 @@ export class ReaderControlPanelRuntimeHost {
     if (this.prewarmTimer >= 0) { clearTimeout(this.prewarmTimer); this.prewarmTimer = -1; }
     this.cancelNativeMotion();
     this.host.quickHome.retirePress();
-    this.verificationMotion?.finish('unmounted');
-    this.verificationPointerFramePending = false;
+    this.touchVerification.resetOnUnmount();
     this.host.topBar.retireTrace();
     this.editingHost.unmount();
     this.host.topBar.dismiss();
@@ -252,8 +209,7 @@ export class ReaderControlPanelRuntimeHost {
     this.retireDockPlacement();
     this.runtimeLifecycle += 1;
     this.host.minimum.retire();
-    this.launchCapture.minimum = undefined;
-    this.launchMotionBounds = undefined;
+    this.launchController.resetOnUnmount();
     this.host.quickHome.syncProgress();
     this.pendingRuntimeFrame = false;
     this.host.quickHome.cancelBrightness();
@@ -294,7 +250,6 @@ export class ReaderControlPanelRuntimeHost {
     }
   }
 
-
   requestDirectoryTab(tab: string): void {
     if (DEBUG) hilog.info(0xD004, 'ReaderControlDiagnostic',
       'stage=panel-directory-tab tab=%{public}d ready=%{public}s owner=%{public}d',
@@ -328,87 +283,41 @@ export class ReaderControlPanelRuntimeHost {
     this.editingHost.refresh();
   }
 
-  presentedDockTop(): number { return this.dockTop() + this.host.environment.editingOffset(); }
-
-  basePresentedDockTop(): number {
-    return this.baseDockTop() + (this.directSheetVisible() ? 0 : this.host.environment.editingOffset());
-  }
-
-  directSheetPresentedTop(): number {
-    return this.directSheetTop() + (this.directSheetVisible() ? this.host.environment.editingOffset() : 0);
-  }
-
-  contentEditingHeight(): number {
-    const frame = this.frame();
-    const host = new ReaderRectVp(this.rootScreenX + this.dockLeft() + frame.content.x,
-      this.rootScreenY + this.presentedDockTop() + frame.dock.translateY + frame.content.y,
-      frame.content.width, frame.content.height);
-    return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
-  }
-
-  baseContentEditingHeight(): number {
-    const frame = this.baseLayoutFrame();
-    const host = new ReaderRectVp(this.rootScreenX + this.baseDockLeft() + frame.content.x,
-      this.rootScreenY + this.basePresentedDockTop() + this.host.paint().dockTranslateY + frame.content.y,
-      frame.content.width, frame.content.height);
-    return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
-  }
-
-  directSheetContentEditingHeight(): number {
-    const frame = this.directSheetLayoutFrame();
-    const host = new ReaderRectVp(this.rootScreenX + this.directSheetLeft() + frame.content.x,
-      this.rootScreenY + this.directSheetPresentedTop() + frame.content.y,
-      frame.content.width, frame.content.height);
-    return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
-  }
-
-  private editingRevealRegion(task: ReaderRectVp): ReaderRectVp {
-    const direct = this.directSheetVisible();
-    const frame = direct ? this.directSheetLayoutFrame() : this.baseLayoutFrame();
-    const left = direct ? this.directSheetLeft() : this.baseDockLeft();
-    const top = direct ? this.directSheetPresentedTop() : this.basePresentedDockTop();
-    const translateY = direct ? this.host.paint().directSheetTranslateY + this.host.paint().dockTranslateY : frame.dock.translateY;
-    const layout = direct ? this.host.minimum.directSheetLayout() : this.host.minimum.baseLayout();
-    const shell = new ReaderRectVp(this.rootScreenX + left + frame.shell.x,
-      this.rootScreenY + top + translateY + frame.shell.y,
-      frame.shell.width, frame.shell.height);
-    const viewport = readerKeyboardViewport(readerWindowMetrics(), new ReaderRectVp(this.rootScreenX, this.rootScreenY,
-      layout.viewportWidth, layout.viewportHeight), shell);
-    // Compact surfaces that fit above the IME move as one complete surface.
-    // A tall Full surface cannot fit there: preserve its task region and let
-    // the module allocate input/results/actions inside its visible viewport.
-    return viewport.known && viewport.occluded && shell.height <= viewport.rect.height &&
-      task.top >= shell.top - .5 && task.top + task.height <= shell.top + shell.height + .5 ? shell : task;
-  }
+  presentedDockTop(): number { return this.layoutGeometry.presentedDockTop(); }
+  basePresentedDockTop(): number { return this.layoutGeometry.basePresentedDockTop(); }
+  directSheetPresentedTop(): number { return this.layoutGeometry.directSheetPresentedTop(); }
+  contentEditingHeight(): number { return this.layoutGeometry.contentEditingHeight(); }
+  baseContentEditingHeight(): number { return this.layoutGeometry.baseContentEditingHeight(); }
+  directSheetContentEditingHeight(): number { return this.layoutGeometry.directSheetContentEditingHeight(); }
 
   private mountEditingHost(): void {
-    this.editingHost.mount({ current: (): boolean => this.runtimeMounted && this.host.facts().geometry.inputEnabled && !this.host.facts().geometry.obscured &&
+    this.editingHost.mount({
+      current: (): boolean => this.runtimeMounted && this.host.facts().geometry.inputEnabled && !this.host.facts().geometry.obscured &&
         this.frame().visibility > 0,
       metrics: readerWindowMetrics,
       viewport: (): ReaderRectVp => new ReaderRectVp(this.rootScreenX, this.rootScreenY,
         this.host.minimum.layout().viewportWidth, this.host.minimum.layout().viewportHeight),
       scroll: (_delta: number): void => {},
-      revealRegion: (task: ReaderRectVp): ReaderRectVp => this.editingRevealRegion(task),
+      revealRegion: (task: ReaderRectVp): ReaderRectVp => this.layoutGeometry.editingRevealRegion(task),
       translate: (delta: number): void => {
-        const direct = this.directSheetVisible();
-        const frame = direct ? this.directSheetLayoutFrame() : this.baseLayoutFrame();
-        const layout = direct ? this.host.minimum.directSheetLayout() : this.host.minimum.baseLayout();
-        const dockTop = direct ? this.directSheetTop() : this.baseDockTop();
-        const limit = Math.max(0, this.rootScreenY + dockTop + frame.shell.y -
-          readerKeyboardViewport(readerWindowMetrics(), new ReaderRectVp(this.rootScreenX, this.rootScreenY,
-            layout.viewportWidth, layout.viewportHeight)).rect.top);
-        this.host.environment.setEditingOffset(Math.min(0, Math.max(-limit, this.host.environment.editingOffset() - delta)));
+        this.host.environment.setEditingOffset(this.layoutGeometry.computeEditingOffset(delta));
         this.reportBackdropRegions();
-      } });
+      },
+    });
   }
 
   private runtimeConfig(): ReaderControlGestureConfig {
-    return { axis: readerControlMotionAxis(readerControlMotionBounds(this.host.minimum.layout().fullPanelWidth,
-      this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap, this.controlQuickHeight(), this.host.minimum.layout().contentBudget),
-      this.rootScreenY + this.presentedDockTop()), tapMaxDurationMs: 500, directionSlopVp: 8,
+    return {
+      axis: readerControlMotionAxis(readerControlMotionBounds(this.host.minimum.layout().fullPanelWidth,
+        this.layoutGeometry.controlPanelHeight(), this.host.minimum.layout().dockBottomGap,
+        this.layoutGeometry.controlQuickHeight(), this.host.minimum.layout().contentBudget),
+      this.rootScreenY + this.presentedDockTop()),
+      tapMaxDurationMs: 500, directionSlopVp: 8,
       settleDurationMs: readerControlMotionMs(READER_CONTROL_EXPAND_MS, this.host.facts().geometry.reduceMotion),
       showDurationMs: readerControlMotionMs(READER_CONTROL_OPEN_MS, this.host.facts().geometry.reduceMotion),
-      dismissDurationMs: readerControlMotionMs(READER_CONTROL_DISMISS_MS, this.host.facts().geometry.reduceMotion), coordinatedMotion: true };
+      dismissDurationMs: readerControlMotionMs(READER_CONTROL_DISMISS_MS, this.host.facts().geometry.reduceMotion),
+      coordinatedMotion: true,
+    };
   }
 
   private configureRuntime(): void {
@@ -456,7 +365,7 @@ export class ReaderControlPanelRuntimeHost {
   private computeDirectSheetOffset(): number {
     const layout = this.host.minimum.directSheetLayout();
     return layout.isExpanded() ? Math.max(0, layout.viewportWidth - this.directSheetLeft()) :
-      this.directSheetHeight() + this.directSheetBottom();
+      this.directSheetHeight() + this.layoutGeometry.directSheetBottom();
   }
 
   private syncDirectSheetPose(expansionProgress: number): void {
@@ -698,8 +607,7 @@ export class ReaderControlPanelRuntimeHost {
     const ticket = this.runtime?.ticket() ?? -1;
     const observed = this.host.facts().geometry.verification?.current(this.visualSession);
     if (this.visualSession.epoch !== update.session.epoch) {
-      if (observed !== undefined) this.verificationMotion?.finish('interrupted', observed.transitionId);
-      else this.verificationMotion?.finish('interrupted');
+      this.touchVerification.finishOnEpochChange(observed);
     }
     const wasRetained = this.host.paint().controlActorsRetained;
     this.rememberVisibleContentLocation(update.session);
@@ -834,80 +742,25 @@ export class ReaderControlPanelRuntimeHost {
         // Use the component snapshot preceding this frame's publication. No
         // probe value is fed back to runtime or used to advance its clock.
         if (request !== undefined && previous.transition?.kind === request.direction) {
-          this.recordVerificationFrame(request, previous, frameTimeNs, runtimeTickMs, ticket, false);
+          this.touchVerification.recordVerificationFrame(request, previous, frameTimeNs, runtimeTickMs, ticket, false);
         }
         if (previous.epoch !== update.session.epoch && update.session.transition !== undefined) {
           verification?.accept('runtime-resume', previous, update.session, this.host.facts().geometry.openRevision);
         }
         this.acceptRuntime(update);
-        if (request !== undefined && previous.transition?.kind === request.direction && this.verificationMotion !== undefined) {
+        if (request !== undefined && previous.transition?.kind === request.direction && this.touchVerification.hasVerificationMotion()) {
           verification?.observeVisual(update.session, this.host.paint().visualVisibilityProgress);
           if (update.endpoint !== undefined) {
-            const endpoint = update.endpoint;
-            const expectedLocation = request.target;
-            const trace = this.verificationMotion;
-            // Observe native nodes after the normal endpoint publication has
-            // reached a following frame. This callback never advances runtime.
-            this.host.context().postFrameCallback(new ReaderControlFrameCallback((endpointFrameNs: number): void => {
-              if (!this.runtimeMounted || lifecycle !== this.runtimeLifecycle || runtime.ticket() !== ticket ||
-                verification?.current(this.visualSession)?.transitionId !== request.transitionId ||
-                this.visualSession.transition !== undefined || this.visualSession.location.level !== expectedLocation.level ||
-                this.visualSession.location.module !== expectedLocation.module ||
-                this.visualSession.location.form !== expectedLocation.form ||
-                this.visualSession.location.directoryTab !== expectedLocation.directoryTab) {
-                trace.finish('interrupted', request.transitionId);
-                return;
-              }
-              this.recordVerificationFrame(request, endpoint, endpointFrameNs, runtimeTickMs, ticket, true);
-              trace.finish('completed', request.transitionId);
-            }));
+            this.touchVerification.scheduleEndpointVerification(request, update.endpoint, lifecycle, ticket, runtimeTickMs);
           }
         }
       } else this.scheduleRuntimeFrame();
     }));
   }
 
-  private recordVerificationFrame(request: ReaderControlVerificationRequest, state: ReaderControlSessionState,
-    frameTimeNs: number, runtimeTickMs: number, ticket: number, endpoint: boolean): void {
-    if (this.verificationMotion === undefined) this.verificationMotion = new ReaderControlVerificationMotion();
-    const layout = this.host.minimum.layout();
-    const layoutInputs: ReaderControlVerificationLayoutInputs = {
-      dockLeftVp: this.dockLeft(), dockTopVp: this.presentedDockTop(), widthVp: layout.fullPanelWidth,
-      fullHeightVp: this.controlPanelHeight(), quickHeightVp: this.controlQuickHeight(),
-      quickContentHeightVp: this.contentEndpointHeight(false), fullContentHeightVp: this.contentEndpointHeight(true),
-      fullContentTopVp: layout.contentBudget === undefined ? 57 : 19 + layout.contentBudget.headerHeightVp + 8,
-    };
-    this.verificationMotion.sample(request, this.host.context(), state, this.contentLocation(),
-      frameTimeNs, runtimeTickMs, ticket, this.host.paint().motionOffsetY, endpoint, layoutInputs,
-      this.runtime?.verificationContinuationSlope(),
-      state.heldPointerId >= 0 ? this.runtime?.lastPointerY() : undefined,
-      state.heldPointerId >= 0 ? this.verificationPointerStartY : undefined,
-      this.host.minimum.presentationAvailable());
-  }
-
-  private acceptVerificationGesture(update: ReaderControlRuntimeUpdate, origin: ReaderControlVerificationOrigin): void {
-    const previous = this.visualSession;
-    const verification = this.host.facts().geometry.verification;
-    if (origin === 'grabber-down' && update.session.heldPointerId >= 0) this.verificationPointerStartY = this.runtime?.lastPointerY();
-    verification?.accept(origin, previous, update.session, this.host.facts().geometry.openRevision, update.releaseMotion, update.cancelMotion);
-    this.acceptRuntime(update);
-    const request = verification?.current(update.session);
-    if (request === undefined || update.session.heldPointerId < 0 || this.verificationPointerFramePending) return;
-    const lifecycle = this.runtimeLifecycle;
-    this.verificationPointerFramePending = true;
-    this.host.context().postFrameCallback(new ReaderControlFrameCallback((frameTimeNs: number): void => {
-      this.verificationPointerFramePending = false;
-      const state = this.visualSession;
-      const ticket = this.runtime?.ticket();
-      if (!this.runtimeMounted || lifecycle !== this.runtimeLifecycle || ticket === undefined ||
-        verification?.current(state)?.transitionId !== request.transitionId || state.heldPointerId < 0) return;
-      this.recordVerificationFrame(request, state, frameTimeNs, readerMotionNowMs(), ticket, false);
-    }));
-  }
-
   onLayoutChanged(): void {
     this.refreshDockPlacement();
-    this.geo = new ReaderControlGeometry(this.isExpanded());
+    this.geo = new ReaderControlGeometry(this.layoutGeometry.isExpanded());
     this.configureRuntime();
     if (this.previousTopBarVisibility !== this.host.minimum.layout().topBarVisible && this.host.topBar.menuVisible()) {
       this.host.topBar.dismiss();
@@ -918,7 +771,9 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   onRuntimeEnabledChanged(): void {
-    if (this.host.topBar.menuVisible() && (!this.host.facts().geometry.inputEnabled || this.host.facts().geometry.obscured)) this.host.topBar.dismiss();
+    if (this.host.topBar.menuVisible() && (!this.host.facts().geometry.inputEnabled || this.host.facts().geometry.obscured)) {
+      this.host.topBar.dismiss();
+    }
     if (this.runtime !== undefined) {
       this.acceptRuntime(this.runtime.setEnabled((this.host.facts().geometry.inputEnabled || this.host.facts().launch.recovering) && !this.host.facts().geometry.obscured));
     }
@@ -950,268 +805,19 @@ export class ReaderControlPanelRuntimeHost {
     }
   }
 
-  private handleControlTouch(event: TouchEvent): void {
-    if (this.host.facts().geometry.fixedIsland) return;
-    const runtime = this.runtime;
-    if (DEBUG) {
-      if (event.type === TouchType.Down) this.diagnosticControlMoveLogged = false;
-      if (event.type === TouchType.Down || event.type === TouchType.Up || event.type === TouchType.Cancel ||
-        (event.type === TouchType.Move && !this.diagnosticControlMoveLogged)) {
-        if (event.type === TouchType.Move) this.diagnosticControlMoveLogged = true;
-        hilog.info(0xD004, 'ReaderControlDiagnostic',
-          'stage=control-touch type=%{public}d ready=%{public}s owner=%{public}d input=%{public}s obscured=%{public}s',
-          event.type, String(this.host.minimum.inputReady()), runtime?.owner() ?? -1,
-          String(this.host.facts().geometry.inputEnabled), String(this.host.facts().geometry.obscured));
-      }
-    }
-    if (!this.runtimeMounted || runtime === undefined || !this.host.facts().geometry.inputEnabled || this.host.facts().geometry.obscured) return;
-    if (event.type === TouchType.Cancel) {
-      if (runtime.owner() >= 0) event.stopPropagation();
-      this.acceptVerificationGesture(
-        runtime.cancel(this.host.facts().geometry.verification?.observing() === true), 'grabber-cancel'); return;
-    }
-    const pointers = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
-    if (event.type === TouchType.Down) {
-      // A successor measurement fences new gestures, not the original
-      // pointer's Move/Up/Cancel while its accepted runtime rebases the axis.
-      if ((this.host.intent({ kind: 'inputCurrent' }) as boolean | undefined) === false || !this.host.minimum.inputReady()) return;
-      if (pointers.length > 0 && runtime.owner() < 0 && this.host.facts().geometry.temporary.layer === '') {
-        this.host.intent({ kind: 'inputActivity' });
-        this.inputClock = new ReaderPageInputClock();
-        const time = this.inputClock.sample(event.timestamp, readerMotionNowMs());
-        if (DEBUG) {
-          this.inputMoveCount = 0;
-          this.inputResetCount = 0;
-          this.inputDownTime = event.timestamp;
-          this.inputLastMoveTime = event.timestamp;
-        }
-        this.acceptVerificationGesture(runtime.down(pointers[0].id, pointers[0].windowY, time), 'grabber-down');
-      }
-      event.stopPropagation(); return;
-    }
-    for (const pointer of pointers) {
-      if (pointer.id !== runtime.owner()) continue;
-      event.stopPropagation();
-      const time = this.inputClock.sample(event.timestamp, readerMotionNowMs());
-      if (this.inputClock.resetVelocity) runtime.resetInputVelocity(pointer.id, time);
-      if (DEBUG) {
-        if (this.inputClock.resetVelocity) this.inputResetCount += 1;
-        if (event.type === TouchType.Move) {
-          this.inputMoveCount += 1;
-          this.inputLastMoveTime = event.timestamp;
-        }
-        if (event.type === TouchType.Up) hilog.info(0xD004, 'ReaderControlInput',
-          'UP id=%{public}d y=%{public}f lastY=%{public}f moves=%{public}d resets=%{public}d downNs=%{public}f moveNs=%{public}f upNs=%{public}f progress=%{public}f',
-          pointer.id, pointer.windowY, runtime.lastPointerY(), this.inputMoveCount, this.inputResetCount,
-          this.inputDownTime, this.inputLastMoveTime, event.timestamp, this.host.paint().visualExpansionProgress);
-      }
-      if (event.type === TouchType.Move) this.acceptVerificationGesture(runtime.move(pointer.id, pointer.windowY, time), 'grabber-move');
-      if (event.type === TouchType.Up) this.acceptVerificationGesture(
-        runtime.up(pointer.id, pointer.windowY, time, this.host.facts().geometry.verification?.observing() === true), 'grabber-release');
-      return;
-    }
-    if (runtime.owner() >= 0) event.stopPropagation();
-  }
-
-  private isExpanded(): boolean { return this.host.minimum.layout().isExpanded(); }
-
-  basePanelHeight(): number {
-    const layout = this.host.minimum.baseLayout();
-    if (this.host.facts().geometry.fixedIsland) return readerControlIslandHeight(layout.fullPanelHeight);
-    if (layout.quickPanelHeight !== undefined) return layout.fullPanelHeight;
-    return Math.min(Math.max(0, layout.fullPanelHeight), layout.isExpanded() ? 852 : 736);
-  }
-
-  private baseQuickHeight(): number {
-    if (this.host.facts().geometry.fixedIsland) return this.basePanelHeight();
-    const layout = this.host.minimum.baseLayout();
-    const currentQuickHeight = layout.quickPanelHeight;
-    if (currentQuickHeight !== undefined) return currentQuickHeight;
-    const expanded = layout.isExpanded();
-    if (this.quickGeometry === undefined || this.quickGeometryMode !== expanded) {
-      this.quickGeometry = new ReaderControlGeometry(expanded);
-      this.quickGeometryMode = expanded;
-    }
-    return Math.min(Math.max(0, this.basePanelHeight()), this.quickGeometry.sheetH);
-  }
-
-  baseDockLeft(): number {
-    const layout = this.host.minimum.baseLayout();
-    return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
-  }
-
-  private baseDockTop(): number {
-    const layout = this.host.minimum.baseLayout();
-    return layout.viewportHeight - layout.dockBottomGap - this.basePanelHeight();
-  }
-
-  baseLayoutFrame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
-      return this.frame();
-    }
-    const layout = this.host.minimum.baseLayout();
-    const expansion = this.directSheetVisible() ? 0 : this.host.paint().visualExpansionProgress;
-    const island = this.host.facts().geometry.fixedIsland ?
-      (this.baseContentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy';
-    return this.baseMotionFrameCache.sample(1, expansion, layout.fullPanelWidth, this.basePanelHeight(),
-      layout.dockBottomGap, this.baseQuickHeight(),
-      this.directSheetVisible() ? 0 : this.host.paint().motionOffsetY,
-      layout.contentBudget, island, this.host.facts().geometry.reduceMotion);
-  }
-
-  directSheetWidth(): number {
-    return this.host.minimum.directSheetLayout().fullPanelWidth;
-  }
-
-  directSheetHeight(): number {
-    const layout = this.host.minimum.directSheetLayout();
-    const safeTop = readerVisualSafeTop(readerWindowMetrics());
-    return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
-      Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
-  }
-
-  directSheetLeft(): number {
-    const layout = this.host.minimum.directSheetLayout();
-    if (layout.isExpanded()) {
-      return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
-    }
-    return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
-  }
-
-  private directSheetTop(): number {
-    return this.host.minimum.directSheetLayout().viewportHeight - this.directSheetBottom() - this.directSheetHeight();
-  }
-
-  directSheetLayoutFrame(): ReaderControlMotionFrame {
-    const layout = this.host.minimum.directSheetLayout();
-    const height = this.directSheetHeight();
-    return this.directSheetMotionFrameCache.sample(1, 1, layout.fullPanelWidth, height,
-      this.directSheetBottom(), this.baseQuickHeight(), 0, this.directSheetBudget(layout, height),
-      'legacy', this.host.facts().geometry.reduceMotion);
-  }
-
-  layoutFrame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
-      return this.frame();
-    }
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum.layout();
-      const height = this.controlPanelHeight();
-      return this.motionFrameCache.sample(1, 1, layout.fullPanelWidth, height,
-        this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.host.facts().geometry.reduceMotion);
-    }
-    if (this.nativeMotionMode !== '' || !this.host.paint().controlPresented) {
-      return this.motionFrameCache.sample(1, this.host.paint().visualExpansionProgress,
-        this.host.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap,
-        this.controlQuickHeight(), this.host.paint().motionOffsetY, this.host.minimum.layout().contentBudget,
-        this.host.facts().geometry.fixedIsland ? (this.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy',
-        this.host.facts().geometry.reduceMotion);
-    }
-    return this.frame();
-  }
-
-  frame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
-      const heldBounds = this.capturedLaunchGeneration === this.host.facts().launch.generation ? this.launchMotionBounds : undefined;
-      const bounds = heldBounds ?? readerControlMotionBounds(this.host.minimum.layout().fullPanelWidth,
-        this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap, this.controlQuickHeight(), this.host.minimum.layout().contentBudget);
-      const frame = this.launchFrameCache.sample(1, this.launchCapture.progress,
-        bounds.width, bounds.fullHeight, bounds.bottomGap, bounds.quickHeight, 0, bounds.contentBudget,
-        this.host.facts().geometry.fixedIsland ? 'module' : 'legacy', this.host.facts().geometry.reduceMotion);
-      // Recovery shares the existing control Runtime clock. Rebase the actual
-      // outgoing offsets rather than flashing at its unrelated hidden endpoint.
-      const remainder = this.host.facts().launch.recovering ? 1 - this.host.paint().visualVisibilityProgress : 1;
-      frame.topBar.translateY = this.host.facts().geometry.reduceMotion ? 0 : this.host.facts().launch.topBarOffsetY * remainder;
-      frame.dock.translateY = this.host.facts().geometry.reduceMotion ? 0 : this.host.facts().launch.dockOffsetY * remainder;
-      return frame;
-    }
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum.layout();
-      const height = this.controlPanelHeight();
-      return this.motionFrameCache.sample(this.host.paint().visualVisibilityProgress, 1, layout.fullPanelWidth, height,
-        this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.host.facts().geometry.reduceMotion);
-    }
-    return this.motionFrameCache.sample(this.host.paint().visualVisibilityProgress, this.host.paint().visualExpansionProgress,
-      this.host.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap,
-      this.controlQuickHeight(), this.host.paint().motionOffsetY, this.host.minimum.layout().contentBudget,
-      this.host.facts().geometry.fixedIsland ? (this.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy', this.host.facts().geometry.reduceMotion);
-  }
-
-  private directSheetBudget(layout: ReaderControlLayoutSnapshot, height: number): ReaderControlContentBudget | undefined {
-    const source = layout.contentBudget;
-    if (source === undefined) return undefined;
-    const safeBottom = layout.isExpanded() ? 0 : readerVisualSafeBottom(readerWindowMetrics());
-    const contentHeight = Math.max(0, source.fullContentHeightVp + height - layout.fullPanelHeight - safeBottom);
-    if (this.directBudgetSource !== source || this.directBudgetAvailable !== contentHeight) {
-      this.directBudgetSource = source;
-      this.directBudgetAvailable = contentHeight;
-      this.directBudget = {
-        key: source.key,
-        quickContentHeightVp: source.quickContentHeightVp,
-        fullContentHeightVp: contentHeight,
-        brightnessContentHeightVp: source.brightnessContentHeightVp,
-        navigationHeightVp: source.navigationHeightVp,
-        headerHeightVp: source.headerHeightVp,
-        brightnessAutoHeightVp: source.brightnessAutoHeightVp,
-        brightnessAutoWidthVp: source.brightnessAutoWidthVp,
-      };
-    }
-    return this.directBudget;
-  }
-
-  controlPanelHeight(): number {
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum.layout();
-      const safeTop = readerVisualSafeTop(readerWindowMetrics());
-      return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
-        Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
-    }
-    if (this.host.facts().geometry.fixedIsland) return readerControlIslandHeight(this.host.minimum.layout().fullPanelHeight);
-    if (this.host.minimum.layout().quickPanelHeight !== undefined) return this.host.minimum.layout().fullPanelHeight;
-    return Math.min(Math.max(0, this.host.minimum.layout().fullPanelHeight), this.isExpanded() ? 852 : 736);
-  }
-
-  private controlQuickHeight(): number {
-    if (this.host.facts().geometry.fixedIsland && !this.host.paint().visualDirectSheet) return this.controlPanelHeight();
-    const currentQuickHeight = this.host.minimum.layout().quickPanelHeight;
-    if (currentQuickHeight !== undefined) return currentQuickHeight;
-    // Both device layouts retain the full 190vp Quick content above the
-    // navigation row. Only a genuinely short window limits that endpoint.
-    const expanded = this.isExpanded();
-    if (this.quickGeometry === undefined || this.quickGeometryMode !== expanded) {
-      this.quickGeometry = new ReaderControlGeometry(expanded);
-      this.quickGeometryMode = expanded;
-    }
-    const authored = this.quickGeometry.sheetH;
-    return Math.min(Math.max(0, this.controlPanelHeight()), authored);
-  }
-
-  contentEndpointHeight(full: boolean): number {
-    if (full && this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) return this.frame().content.height;
-    if (this.host.facts().geometry.fixedIsland) return this.frame().content.height;
-    const cache = full ? this.fullEndpointCache : this.quickEndpointCache;
-    return cache.sample(1, full ? 1 : 0, this.host.minimum.layout().fullPanelWidth,
-      this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap, this.controlQuickHeight(), 0, this.host.minimum.layout().contentBudget).content.height;
-  }
-
-  baseContentEndpointHeight(full: boolean): number {
-    if (this.host.facts().geometry.fixedIsland) return this.baseLayoutFrame().content.height;
-    const layout = this.host.minimum.baseLayout();
-    const cache = full ? this.fullEndpointCache : this.quickEndpointCache;
-    return cache.sample(1, full ? 1 : 0, layout.fullPanelWidth,
-      this.basePanelHeight(), layout.dockBottomGap, this.baseQuickHeight(), 0, layout.contentBudget).content.height;
-  }
-
-  directSheetContentEndpointHeight(): number {
-    return this.directSheetLayoutFrame().content.height;
-  }
+  basePanelHeight(): number { return this.layoutGeometry.basePanelHeight(); }
+  baseDockLeft(): number { return this.layoutGeometry.baseDockLeft(); }
+  baseLayoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.baseLayoutFrame(); }
+  directSheetWidth(): number { return this.layoutGeometry.directSheetWidth(); }
+  directSheetHeight(): number { return this.layoutGeometry.directSheetHeight(); }
+  directSheetLeft(): number { return this.layoutGeometry.directSheetLeft(); }
+  directSheetLayoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.directSheetLayoutFrame(); }
+  layoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.layoutFrame(); }
+  frame(): ReaderControlMotionFrame { return this.layoutGeometry.frame(); }
+  controlPanelHeight(): number { return this.layoutGeometry.controlPanelHeight(); }
+  contentEndpointHeight(full: boolean): number { return this.layoutGeometry.contentEndpointHeight(full); }
+  baseContentEndpointHeight(full: boolean): number { return this.layoutGeometry.baseContentEndpointHeight(full); }
+  directSheetContentEndpointHeight(): number { return this.layoutGeometry.directSheetContentEndpointHeight(); }
 
   private clockSample(fraction: number): number {
     const transition = this.visualSession.transition;
@@ -1272,11 +878,8 @@ export class ReaderControlPanelRuntimeHost {
       this.temporaryInputScope = active ? scope : '';
       this.endInlineEditing = active && kind === 'inlineEditor' ? endEditing : undefined;
       this.host.intent({ kind: 'temporaryLayerChange', active, layer: this.temporaryInputKind });
-      const verification = this.host.facts().geometry.verification;
-      if (verification?.observing() === true && oldKind !== this.temporaryInputKind) {
-        if (active) this.verificationLayerGeneration += 1;
-        verification.layer(module, active, this.verificationLayerGeneration, this.visualSession,
-          active ? kind : oldKind);
+      if (oldKind !== this.temporaryInputKind) {
+        this.touchVerification.recordTemporaryLayer(module, active, this.visualSession, active ? kind : oldKind);
       }
       if (active && module === 'tts' && this.secondaryModuleInputEnabled('tts')) this.host.intent({ kind: 'ttsConfigurationOpen' });
     };
@@ -1437,7 +1040,7 @@ export class ReaderControlPanelRuntimeHost {
 
   private syncGripSubscription(): void {
     const layout = this.host.minimum.layout();
-    const requested = this.host.environment.foreground() && this.host.facts().geometry.inputEnabled && !this.host.facts().geometry.obscured && this.isExpanded() &&
+    const requested = this.host.environment.foreground() && this.host.facts().geometry.inputEnabled && !this.host.facts().geometry.obscured && this.layoutGeometry.isExpanded() &&
       layout.viewportWidth - layout.fullPanelWidth > layout.fullPanelLeftGap + layout.fullPanelRightGap;
     if (requested === this.gripRequested) return;
     this.gripRequested = requested;
@@ -1478,35 +1081,9 @@ export class ReaderControlPanelRuntimeHost {
     this.refreshDockPlacement();
   }
 
-  dockLeft(): number {
-    const layout = this.host.minimum.layout();
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet && layout.isExpanded()) {
-      return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
-    }
-    return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
-  }
-
-  private dockTop(): number {
-    const bottom = this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet ? this.directSheetBottom() : this.host.minimum.layout().dockBottomGap;
-    return this.host.minimum.layout().viewportHeight - bottom - this.controlPanelHeight();
-  }
-
-  private directSheetBottom(): number {
-    return this.host.minimum.directSheetLayout().isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
-  }
-
-  directSheetVisible(): boolean {
-    return this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet &&
-      (this.host.paint().visualVisibilityProgress > 0 || this.host.paint().controlPresented);
-  }
-
-  directSheetTranslation(): number {
-    if (!this.directSheetVisible() || this.host.facts().geometry.reduceMotion) return 0;
-    const layout = this.host.minimum.layout();
-    return (1 - this.host.paint().visualExpansionProgress) * (layout.isExpanded() ? layout.viewportWidth - this.dockLeft() :
-      this.controlPanelHeight() + this.directSheetBottom());
-  }
+  dockLeft(): number { return this.layoutGeometry.dockLeft(); }
+  directSheetVisible(): boolean { return this.layoutGeometry.directSheetVisible(); }
+  directSheetTranslation(): number { return this.layoutGeometry.directSheetTranslation(); }
 
   closeDirectSheet(): void {
     if (this.directSheetVisible() && !this.host.paint().directSheetClosing && this.controlActionInputEnabled()) this.requestPage('home');
@@ -1531,18 +1108,7 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   controlTouchHandler(): (event: TouchEvent) => void {
-    const runtime = this.runtime;
-    const lifecycle = this.runtimeLifecycle;
-    const owner = this.host.facts().geometry.minimum.ownerKey;
-    const identity = this.host.minimum.currentIdentity();
-    const scope = this.currentMoreMenuOwnerScope();
-    return (event: TouchEvent): void => {
-      if (runtime !== this.runtime || lifecycle !== this.runtimeLifecycle || owner !== this.host.facts().geometry.minimum.ownerKey ||
-        scope !== this.currentMoreMenuOwnerScope()) return;
-      if (event.type === TouchType.Down && (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet ||
-        this.host.facts().geometry.minimum.preparedRequired && identity !== this.host.minimum.currentIdentity())) return;
-      this.handleControlTouch(event);
-    };
+    return this.touchVerification.controlTouchHandler();
   }
 
   navigationInputEnabled(forAppearance: boolean = false): boolean {
@@ -1580,133 +1146,11 @@ export class ReaderControlPanelRuntimeHost {
       this.host.facts().geometry.openRevision, this.runtimeLifecycle]);
   }
 
-  onLaunchSampleChanged(): void {
-    this.refreshDockPlacement();
-    const sample = this.host.facts().launch.sample;
-    if (sample === undefined) {
-      this.launchCapture.minimum = undefined;
-      this.launchMotionBounds = undefined;
-      this.launchSourceVisibleGeneration = 0;
-      this.launchSourceVisibleKind = undefined;
-      return;
-    }
-    if (this.capturedLaunchGeneration === this.host.facts().launch.generation) return;
-    const bundleRequired = this.host.facts().geometry.minimum.identity.length > 0;
-    const source = this.host.facts().launch.sourceMinimum;
-    if (bundleRequired && (source === undefined || source.generation !== this.host.facts().launch.generation ||
-      !readerControlPlaybackSourceKindMatches(source.kind, sample.type))) return;
-    const receipt = bundleRequired ? source?.receipt : undefined;
-    const naturalContract = bundleRequired && source?.requiresNaturalProfile === true;
-    if (bundleRequired && source?.requiresNaturalProfile === false && receipt !== undefined) return;
-    if (naturalContract && (receipt === undefined || receipt.metricsRevision !== this.host.facts().geometry.minimum.metricsRevision ||
-      !readerControlPlaybackProfileMatches(receipt, sample.type,
-      receipt.identity, receipt.key, receipt.metricsRevision))) return;
-    this.capturedLaunchGeneration = this.host.facts().launch.generation;
-    if (this.launchSourceVisibleGeneration !== this.host.facts().launch.generation) {
-      this.launchSourceVisibleGeneration = 0;
-      this.launchSourceVisibleKind = undefined;
-    }
-    this.launchCapture.minimum = naturalContract ? receipt : undefined;
-    this.launchCapture.kind = bundleRequired && source !== undefined ? source.kind : this.host.facts().launch.sourceKind;
-    this.launchCapture.progress = naturalContract && source !== undefined ?
-      (source.kind === 'fullTtsPlayback' || source.kind === 'fullAutoPagePlayback' ? 1 : 0) : this.host.paint().contentMotionProgress;
-    const measuredBounds = this.host.facts().geometry.fixedIsland ? undefined : this.launchCapture.minimum?.bounds;
-    this.launchMotionBounds = measuredBounds ?? readerControlMotionBounds(this.host.minimum.layout().fullPanelWidth,
-      this.controlPanelHeight(), this.host.minimum.layout().dockBottomGap, this.controlQuickHeight(), this.host.minimum.layout().contentBudget);
-    const endpoint = sampleReaderControlMotionComposition({ visibilityProgress: 1,
-      expansionProgress: this.launchCapture.progress }, this.launchMotionBounds);
-    const width = this.host.facts().geometry.fixedIsland ? sample.sourceWidth :
-      this.launchCapture.minimum === undefined ? this.host.paint().contentMotionWidth : endpoint.content.width;
-    const height = this.host.facts().geometry.fixedIsland ? sample.sourceHeight :
-      this.launchCapture.minimum === undefined ? this.host.paint().contentMotionHeight : endpoint.content.height;
-    const generation = this.host.facts().launch.generation;
-    const launchSource: ReaderControlLaunchSource = {
-      generation, kind: this.launchCapture.kind, minimum: this.launchCapture.minimum,
-      motionProgress: this.launchCapture.progress, width, height,
-      fullHeight: this.launchCapture.minimum?.fullContentHeightVp ?? this.contentEndpointHeight(true),
-      waveform: readerTtsWaveformSnapshot(), canPrevious: this.host.quickHome.canStepChapter(-1),
-      canNext: this.host.quickHome.canStepChapter(1),
-      current: (): boolean => this.host.facts().launch.generation === generation && this.launchSourceCurrent(),
-    };
-    this.host.intent({ kind: 'launchSource', source: launchSource });
-    this.confirmLaunchSourceReady();
+  onLaunchSampleChanged(): void { this.launchController.onLaunchSampleChanged(); }
+  onLaunchSourceVisible(kind: ReaderSessionMorphSourceKind): void { this.launchController.onLaunchSourceVisible(kind); }
+  confirmLaunchSourceReady(): void { this.launchController.confirmLaunchSourceReady(); }
+  launchSourceCurrent(): boolean { return this.launchController.launchSourceCurrent(); }
+  reportSessionMorphSource(kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void {
+    this.launchController.reportSessionMorphSource(kind, left, top, width, height);
   }
-
-  onLaunchSourceVisible(kind: ReaderSessionMorphSourceKind): void {
-    if (!this.host.facts().launch.recovering) return;
-    const source = this.host.facts().launch.sourceMinimum;
-    const expected = source?.generation === this.host.facts().launch.generation ? source.kind :
-      this.capturedLaunchGeneration === this.host.facts().launch.generation ? this.launchCapture.kind : undefined;
-    if (expected !== undefined && kind !== expected) return;
-    this.launchSourceVisibleGeneration = this.host.facts().launch.generation;
-    this.launchSourceVisibleKind = kind;
-    this.confirmLaunchSourceReady();
-  }
-
-  confirmLaunchSourceReady(): void {
-    if (!this.host.facts().launch.recovering || (this.host.facts().geometry.fixedIsland && (this.launchSourceVisibleGeneration !== this.host.facts().launch.generation ||
-      this.launchSourceVisibleKind !== this.launchCapture.kind)) ||
-      this.launchSourceReadyGeneration === this.host.facts().launch.generation || this.host.paint().visualVisibilityProgress < 1 ||
-      !this.launchSourceCurrent()) return;
-    this.launchSourceReadyGeneration = this.host.facts().launch.generation;
-    this.host.intent({ kind: 'launchSourceReady', generation: this.host.facts().launch.generation });
-  }
-
-  launchSourceCurrent(): boolean {
-    if (!this.runtimeMounted) return false;
-    const sample = this.host.facts().launch.sample;
-    if (sample === undefined || this.capturedLaunchGeneration !== this.host.facts().launch.generation) return false;
-    if (this.host.facts().geometry.minimum.identity.length === 0) return true;
-    const source = this.host.facts().launch.sourceMinimum;
-    const receipt = this.launchCapture.minimum;
-    if (source === undefined || source.generation !== this.host.facts().launch.generation || source.kind !== this.launchCapture.kind ||
-      !readerControlPlaybackSourceKindMatches(source.kind, sample.type)) return false;
-    if (!source.requiresNaturalProfile) return receipt === undefined && source.receipt === undefined;
-    return receipt !== undefined && source.receipt !== undefined &&
-      receipt.module === sample.type && receipt.metricsRevision === this.host.facts().geometry.minimum.metricsRevision &&
-      readerControlPlaybackProfileMatches(receipt, receipt.module, receipt.identity, receipt.key, receipt.metricsRevision) &&
-      readerControlPlaybackProfileMatches(source.receipt, receipt.module, receipt.identity, receipt.key, receipt.metricsRevision);
-  }
-
-  reportSessionMorphSource(
-    kind: ReaderSessionMorphSourceKind,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-  ): void {
-    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) ||
-      !Number.isFinite(height) || width <= 0 || height <= 0) {
-      return;
-    }
-    if (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering) return;
-    this.host.intent({ kind: 'sessionLaunchShellMeasured', topExit: this.host.minimum.layout().topBarTop + this.host.minimum.layout().topBarHeight, dockExit: this.host.minimum.layout().viewportHeight - this.presentedDockTop() - this.frame().shell.y });
-    const frame = this.frame();
-    const localLeft = left - this.rootScreenX;
-    const localTop = top - this.rootScreenY;
-    const clipLeft = this.dockLeft() + frame.content.x;
-    const clipTop = this.presentedDockTop() + frame.content.y + frame.dock.translateY;
-    const visibleLeft = Math.max(0, clipLeft - localLeft);
-    const visibleTop = Math.max(0, clipTop - localTop);
-    const visibleRight = Math.min(width, clipLeft + frame.content.width - localLeft);
-    const visibleBottom = Math.min(height, clipTop + frame.content.height - localTop);
-    if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
-    this.sessionMorphMeasurementRevision += 1;
-    this.host.intent({ kind: 'sessionMorphSourceMeasured', measurement: new ReaderSessionMorphSourceMeasurement(
-      kind,
-      readerSessionMorphActorId(kind),
-      left - this.rootScreenX,
-      top - this.rootScreenY,
-      width,
-      height,
-      this.sessionMorphMeasurementRevision, visibleLeft, visibleTop, visibleRight, visibleBottom,
-      this.host.facts().geometry.fixedIsland || kind === 'quickAutoPage' ? 12 : kind === 'fullTtsPlayback' ? 14 : 8,
-    ) });
-  }
-}
-
-class ReaderControlCapturedLaunchSource {
-  kind: ReaderSessionMorphSourceKind = 'quickAutoPage';
-  minimum: ReaderControlPlaybackProfileReceipt | undefined = undefined;
-  progress: number = 0;
 }
