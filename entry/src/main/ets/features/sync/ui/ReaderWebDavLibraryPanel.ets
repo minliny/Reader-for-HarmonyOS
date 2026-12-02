@@ -16,9 +16,9 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
-import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
-import { CategorySection } from '../../settings/ui/CategorySection';
-import { SyncGateway, type SyncLibraryArchiveRow, type SyncLibraryBackupResult, type SyncLibraryRemovalStatus } from '../application/SyncGateway';
+import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { WebDavSyncClient as SyncGateway, type SyncLibraryArchiveRow, type SyncLibraryBackupResult, type SyncLibraryRemovalStatus } from '../../../app/services/SyncService';
 import { webDavAutoBackupLabel, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
 import { formatBackupDisplayTime } from '../application/WebDavLibraryBackup';
 

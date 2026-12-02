@@ -1,4 +1,4 @@
-import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity, ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { MangaChapterResult } from './MangaContract';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import type { MangaMaterializationToken } from './MangaSessionGateway';

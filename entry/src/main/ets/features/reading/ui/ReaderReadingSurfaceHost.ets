@@ -1,8 +1,8 @@
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
-import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
+import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
 import { ReaderReadingFailureSurface, type ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
-import { SourceSwitchProgress } from '../../source/ui/SourceSwitchProgress';
+import { SourceSwitchProgress } from '../../../app/composition/SourceSwitchProgressBridge';
 import { ReaderPageChrome } from './ReaderPageChrome';
 import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import { readerBookmarkWellOpacity, readerBookmarkWellTint } from '../presentation/ReaderBookmarkWellPaint';
@@ -57,8 +57,8 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
-import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../../../platform/interaction/HarmonySmartGestureHost';
-import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/ReaderHardwareKeyboard';
+import { HarmonySmartGestureHost, ReaderSmartGestureShortcut } from '../application/ReadingPlatformBridge';
+import { readerHardwareKeyboardShortcut } from '../application/ReadingPlatformBridge';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
@@ -103,8 +103,8 @@ export {
   ReaderMountedReadingGestures,
   ReaderPagedReadingPaint,
 };
-export type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
-export type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+export type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+export type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 export type {
   ReadingChromeRenderUpdate,
   ReadingOverlayRenderUpdate,

@@ -6,7 +6,7 @@ import type { ReaderHighlightTextSlice, ReaderDynamicHighlightRect } from './Rea
 import { readerHighlightCanvasColor, readerDynamicHighlightRectsEqual, ReaderHighlightTextCache } from './ReaderDynamicHighlight';
 import { FrameCallback } from '@kit.ArkUI';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
-import { copyReaderSelection } from '../../../platform/clipboard/ReaderClipboardHost';
+import { copyReaderSelection } from '../application/ReadingPlatformBridge';
 import { readerSelectedOriginalText } from './ReaderTextSelectionProjection';
 import { readerQuoteSelection, readerSelectionShareAnchor, readerShareMessage, readerShareSelectionMenu, readerSystemShareActions } from './ReaderSharePresentation';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';

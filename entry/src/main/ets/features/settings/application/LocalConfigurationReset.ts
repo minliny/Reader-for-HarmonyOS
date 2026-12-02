@@ -8,11 +8,11 @@ import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPla
 import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { SettingsGateway, createDefaultSettingsSnapshot } from './SettingsGateway';
-import { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
-import { createDefaultReaderSettingsSnapshot } from '../../reading/application/ReaderSettingsState';
-import { ReaderTtsPreferencesGateway } from '../../reading/application/ReaderTtsPreferencesGateway';
-import { createDefaultReaderTtsPreferencesSnapshot } from '../../reading/application/ReaderTtsPreferencesState';
-import { BookshelfViewModeHost } from '../../bookshelf/application/BookshelfViewModeHost';
+import { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
+import { createDefaultReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { ReaderTtsPreferencesGateway } from '../../../app/services/ReaderTtsPreferencesService';
+import { createDefaultReaderTtsPreferencesSnapshot } from '../../../common/tts/ReaderTtsPreferencesState';
+import { BookshelfViewModeHost } from '../../../app/services/BookshelfViewModeHost';
 
 const RESET_PREFERENCES = 'reader_configuration_reset_v1';
 const RESET_INTENT_KEY = 'pending';

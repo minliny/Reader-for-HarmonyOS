@@ -1,6 +1,6 @@
 import { ReaderDirectoryPageWindow } from './ReaderDirectoryNavigationList';
 import type { ReaderDirectoryNavigationNode } from '../application/ReaderDirectoryNavigation';
-import type { ReaderDirectoryRulesPreview } from '../application/ReaderDirectoryRulesGateway';
+import type { ReaderDirectoryRulesPreview } from '../application/ReaderDirectoryRulesContracts';
 
 export interface ReaderDirectoryRulesPreviewItem { key: string; index: number; node?: ReaderDirectoryNavigationNode; }
 

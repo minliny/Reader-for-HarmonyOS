@@ -1,4 +1,4 @@
-import type { SourceSwitchCandidate } from '../application/SourceSwitchGateway';
+import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import { SOURCE_SWITCH_VISUAL as visual } from './SourceSwitchVisual.ts';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming.ts';
 import { readerCompactSearchHeight, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';

@@ -1,6 +1,6 @@
 import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings, type ReaderSmartTapAction } from
-  '../../reading/application/ReaderSmartGesturePolicy';
+  '@reader/foundation-contracts';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { READER_APP_THEME_SEGMENT_WIDTH, ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';

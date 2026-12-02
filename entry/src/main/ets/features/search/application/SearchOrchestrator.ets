@@ -21,13 +21,13 @@ import type {
   SearchSourceSkip,
 } from '../presentation/SearchPresentation';
 import type { SearchBookPatch } from './SearchBookProjection';
-import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
-import { readerSourceCategoryIsReadable } from '../../source/application/ReaderSourceCategory';
+import { readerSourceCategoryIsReadable } from '../../../common/ReaderSourceCategory';
 
 const DOMAIN = 0x5244;
 

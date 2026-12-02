@@ -7,7 +7,7 @@ import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 
 import { RULES_MUTATION_METHODS } from './RulesMutationContract';
 export interface RuleSubscriptionStep { method: string; params: JsonObject; sourceIndex?: number; }

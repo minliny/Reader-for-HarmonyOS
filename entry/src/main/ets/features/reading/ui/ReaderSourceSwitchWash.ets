@@ -1,6 +1,6 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { AnimatorResult } from '@ohos.animator';
-import { SOURCE_SWITCH_VISUAL } from '../../source/ui/SourceSwitchVisual';
+import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 
 export function createReaderSourceSwitchWash(uiContext: () => UIContext,
   publishOpacity: (opacity: number) => void): AnimatorResult {

@@ -1,6 +1,6 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookContentKindLabel } from '../../../app/library/BookCoverDisplay.ts';
-import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation.ts';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation.ts';
 
 export type ShelfProgressVariant = 'list-status' | 'grid-caption';
 

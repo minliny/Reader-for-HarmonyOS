@@ -8,7 +8,8 @@ import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot
 import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingProgress,
   LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
-import type { ReadingContentSearchResult, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
+import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';

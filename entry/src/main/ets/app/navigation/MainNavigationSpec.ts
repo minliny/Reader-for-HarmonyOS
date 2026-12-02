@@ -1,9 +1,9 @@
 import { readerMainTabItemHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
-import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
-import { effectiveReaderWideNavigationRail } from '../../app/ReaderProductScope';
-import { MAIN_TABS } from '../../app/navigation/ReaderMainTabs';
-export { MAIN_TABS } from '../../app/navigation/ReaderMainTabs';
-export type { MainTabDef } from '../../app/navigation/ReaderMainTabs';
+import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
+import { effectiveReaderWideNavigationRail } from '../ReaderProductScope';
+import { MAIN_TABS } from './ReaderMainTabs';
+export { MAIN_TABS } from './ReaderMainTabs';
+export type { MainTabDef } from './ReaderMainTabs';
 import {
   readerStableInteractiveSafeBottom,
   readerInteractiveSafeLeft,

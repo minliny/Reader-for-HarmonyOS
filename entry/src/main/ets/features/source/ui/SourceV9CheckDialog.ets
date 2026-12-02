@@ -15,7 +15,7 @@ import type { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import type { BookSource, SourceCheckOutcome, SourceCheckReport, SourceCheckReportStep } from '../application/SourceGateway';
+import type { BookSource, SourceCheckOutcome, SourceCheckReport, SourceCheckReportStep } from '../../../common/SourceContracts';
 import type { SourceV9CheckOptions } from '../application/SourceOrchestrator';
 import { sourceV9Levels, type SourceV9Depth, type SourceV9Mode } from '../application/SourceV9TransferState';
 import { sourceV9CheckStepText, sourceV9LatestReport, sourceV9DiagnosticTone, sourceV9ReportFill } from '../presentation/SourceManagementV9';

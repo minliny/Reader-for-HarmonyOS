@@ -27,7 +27,7 @@ import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvari
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_REDUCED_FADE_MS, READER_SHEET_CLOSE_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '../application/ReaderOnlineTtsProfile';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';

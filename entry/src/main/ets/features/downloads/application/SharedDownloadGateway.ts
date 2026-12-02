@@ -1,11 +1,11 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { LocalReadingFlowGateway, type LocalReadingDownloadState } from '../../reading/application/LocalReadingFlowGateway';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
+import { LocalReadingFlowGateway, type LocalReadingDownloadState } from '../../../app/services/LocalReadingService';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
-import { MangaSessionGateway } from '../../manga/application/MangaSessionGateway';
+import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
 import {
   createDownloadBookView, downloadChapterStateLabel, projectDownloadBookAvailability,
   type DownloadBookView, type DownloadChapterView,

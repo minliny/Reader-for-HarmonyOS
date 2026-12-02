@@ -1,6 +1,6 @@
-import { readerHardwareKeyboardShortcut } from '../../../platform/interaction/ReaderHardwareKeyboard';
+import { readerHardwareKeyboardShortcut } from '../application/MangaPlatformBridge';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
-import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../../reading/application/ReaderSmartGesturePolicy';
+import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '@reader/foundation-contracts';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
@@ -27,7 +27,7 @@ import {
   formatMangaChapterTitle,
   buildMangaRowRenderKey,
 } from './MangaReadingViewportGeometry';
-import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
+import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
 import type {
   MangaBoundaryLayoutSample,
   MangaBoundaryPaintResult,

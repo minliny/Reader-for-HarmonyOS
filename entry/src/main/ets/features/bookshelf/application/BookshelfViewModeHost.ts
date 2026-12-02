@@ -1,4 +1,4 @@
-import { WebDavCredentialStore } from '../../sync/application/WebDavCredentialStore';
+import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';

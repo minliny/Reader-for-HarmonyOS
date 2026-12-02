@@ -1,10 +1,10 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { TOK_CONTENT_MAX_W_PHONE, TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET, TOK_SPACE_CONTROL_INLINE, TOK_SPACE_MD } from '../../../ui/foundation/ReaderTokens';
 import { readerFloatingBarBottomInset, readerFloatingTabContentInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { readerMainRailContentLeft, readerMainRailContentRight } from '../../shell/MainNavigationSpec';
+import { readerMainRailContentLeft, readerMainRailContentRight } from '../../../app/navigation/MainNavigationSpec';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import {
   projectionBookTranslateXForProgress,

@@ -1,6 +1,6 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { OperationFacts } from '../../../app/ReaderOperationFacts';
-import type { RssItem, RssSubscription } from '../application/RssGateway';
+import type { RssItem, RssSubscription } from '../application/RssTypes';
 import type { RssOriginalMutationIdentity } from '../application/RssMutationRecoveryContract';
 import type { RssRouteOperationProjection } from '../application/RssRouteOperationHost';
 import type { RssOrchestrator, RssManagementOperationProjection } from '../application/RssOrchestrator';

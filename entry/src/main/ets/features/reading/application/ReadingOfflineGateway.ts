@@ -1,10 +1,10 @@
-import { MangaChapterPreparationCoordinator } from '../../manga/application/MangaChapterPreparationCoordinator';
+import { MangaChapterPreparationCoordinator } from '../../../app/services/MangaChapterPreparationCoordinator';
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingOperationIntents';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { ReadingBookAcquisitionPort } from './ReadingFlowContracts';
-import { MangaSessionGateway } from '../../manga/application/MangaSessionGateway';
-import type { MangaChapterResult, MangaPreparedEntry } from '../../manga/application/MangaContract';
+import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
+import type { MangaChapterResult, MangaPreparedEntry } from '../../../common/MangaContracts';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { LocalReadingDownloadState, LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import {

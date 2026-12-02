@@ -1,4 +1,4 @@
-import type { LocalRecoveryArchiveProof } from '../../bookshelf/application/LocalRecoveryGateway';
+import type { LocalRecoveryArchiveProof } from '../../../app/services/LocalRecoveryService';
 
 export type WebDavReplacementAdmission =
   { state: 'admitted'; libraryId: string; createdAt: number } |

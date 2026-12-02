@@ -1,6 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
+import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import { MangaResourceGateway } from './MangaResourceGateway';
 import type { MangaChapterResult, MangaFirstImageReceipt } from './MangaContract';

@@ -18,9 +18,9 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../..
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { CategorySection } from '../../settings/ui/CategorySection';
-import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../platform/backup/LocalRecoveryFormat';
-import { LocalRecoveryGateway, type LocalRecoveryOutcome } from '../application/LocalRecoveryGateway';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../common/LocalRecoveryFormat';
+import { LocalRecoveryClient as LocalRecoveryGateway, type LocalRecoveryOutcome } from '../../../app/services/LocalRecoveryService';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 type LocalRecoveryDialog = LocalRecoveryDialogKind;

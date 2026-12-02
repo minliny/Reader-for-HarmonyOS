@@ -11,7 +11,7 @@ import {
   type ReaderTtsState,
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import { readerTtsLanguageLabel } from '../presentation/ReaderTtsConfigOptions';
 import {

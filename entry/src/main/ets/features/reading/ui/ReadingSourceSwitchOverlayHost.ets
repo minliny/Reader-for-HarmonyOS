@@ -9,9 +9,9 @@ import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../u
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderSourceSwitchReveal } from '../presentation/ReaderSourceSwitchReveal';
 import { createReaderSourceSwitchWash } from './ReaderSourceSwitchWash';
-import { SOURCE_SWITCH_VISUAL } from '../../source/ui/SourceSwitchVisual';
-import type { SourceSwitchCompletionPresentation } from '../../source/presentation/SourceSwitchCompletionPresentation';
-import { SourceSwitchCompletionOverlay } from '../../source/ui/SourceSwitchCompletionOverlay';
+import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
+import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
+import { SourceSwitchCompletionOverlay } from '../../../app/composition/SourceSwitchCompletionOverlayBridge';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 
 export interface ReaderSourceSwitchRevealEnvironment {

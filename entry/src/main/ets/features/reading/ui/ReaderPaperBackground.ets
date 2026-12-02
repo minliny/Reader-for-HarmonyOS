@@ -46,7 +46,7 @@ export struct ReaderPaperBackground {
   }
 
   private paperTexture(): Resource {
-    return this.expanded ? $r('app.media.reading_paper_tablet') : $r('app.media.reading_paper_phone');
+    return $r('app.media.reading_paper_texture');
   }
 
   private paperHighlight(): Resource {

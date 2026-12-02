@@ -1,32 +1,28 @@
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import type { MangaChapterIdentity } from './MangaContract';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { MangaChapterIdentity } from '../../../common/MangaContracts';
+import type {
+  MangaDownloadAction,
+  MangaDownloadActionId,
+  MangaDownloadChapterState,
+  MangaDownloadChapterStatus,
+  MangaDownloadDeleteOutcome,
+  MangaDownloadOperation,
+  MangaDownloadRetention,
+  MangaDownloadSnapshot,
+} from '../../../common/MangaDownloadContracts';
 
-export type MangaDownloadOperation = 'pause' | 'resume' | 'cancel';
-export type MangaDownloadActionId = 'downloadChapter' | 'downloadBook' | MangaDownloadOperation |
-  'releaseRetention' | 'deleteDownloads' | 'clearCache' | 'updateChapter';
-export interface MangaDownloadAction { id: MangaDownloadActionId; label: string; }
-export type MangaDownloadChapterState = 'missing' | 'queued' | 'paused' | 'inProgress' |
-  'cached' | 'completed' | 'failed' | 'cancelled';
-export interface MangaDownloadChapterStatus {
-  chapterIndex: number;
-  chapter: MangaChapterIdentity;
-  state: MangaDownloadChapterState;
-  attempts: number;
-  maxAttempts: number;
-}
-export interface MangaDownloadRetention {
-  chapter: MangaChapterIdentity;
-  manifestVersion: string;
-  retainedAt: number;
-}
-export interface MangaDownloadSnapshot {
-  chapters: MangaDownloadChapterStatus[];
-  retentions: MangaDownloadRetention[];
-  downloadChapters: MangaChapterIdentity[];
-}
-export interface MangaDownloadDeleteOutcome { removedVersions: number; protectedVersions: number; }
+export type {
+  MangaDownloadAction,
+  MangaDownloadActionId,
+  MangaDownloadChapterState,
+  MangaDownloadChapterStatus,
+  MangaDownloadDeleteOutcome,
+  MangaDownloadOperation,
+  MangaDownloadRetention,
+  MangaDownloadSnapshot,
+} from '../../../common/MangaDownloadContracts';
 interface MangaDownloadPreparedDeletion { chapter: MangaChapterIdentity; versions: string[]; }
 interface MangaDownloadTaskResult {
   sourceId: string;

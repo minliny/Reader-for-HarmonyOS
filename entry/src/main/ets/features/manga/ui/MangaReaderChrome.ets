@@ -1,10 +1,10 @@
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
 import { common } from '@kit.AbilityKit';
-import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../../../platform/share/ReaderDocumentSaveHost';
-import { readerDocumentSaveMessage } from '../../reading/ui/ReaderSharePresentation';
+import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../application/MangaPlatformBridge';
+import { readerDocumentSaveMessage } from '../../../app/composition/ReaderSharePresentationBridge';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
+import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import type {
   ReaderNavigationPreferences,
@@ -31,7 +31,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { MangaDownloadOperationsPanel } from './MangaDownloadOperationsPanel';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import { readerBrightnessControlPercent, readerBrightnessWindowValue } from '../../../common/reading/ReaderBrightnessCurve';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
@@ -43,10 +43,10 @@ import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { MangaDirectoryDrawer, MangaDirectorySheet } from './MangaDirectoryDrawer';
-import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
-import type { ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
+import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
 import type { ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
+import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
 import type {
   MangaBoundaryChromeControls,
   MangaChromeChapterNavigation,

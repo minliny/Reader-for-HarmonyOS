@@ -1,96 +1,33 @@
 import { isReaderCoreTransactionPendingError, type JsonObject, type ReaderCoreResultEvent } from '@reader/core-harmony';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { RulesMutationOwner } from '../../settings/application/RulesMutationOwner';
+import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
 import type { RssOriginalMutationIdentity, RssOriginalMutationProjection, RssOriginalMutationRecovery, RssOriginalMutationOutcome } from './RssMutationRecoveryContract';
-import type { RssSubscription } from './RssTypes';
+import type {
+  RssEntryReadResult,
+  RssFavorite,
+  RssItem,
+  RssRefreshResult,
+  RssSourceDraft,
+  RssSourceExportResult,
+  RssSourceImportResult,
+  RssSubscription,
+  RssSubscriptionItemsResult,
+  RssSubscriptionSaveResult,
+} from './RssTypes';
 
-export type { RssSubscription };
-
-export type RssSourceDraft = {
-  feedUrl: string;
-  title: string;
-  enabled: boolean;
-  sourceGroup: string;
-  customOrder?: number;
-  updateIntervalMinutes?: number;
-  header: string;
-  enabledCookieJar: boolean;
-  ruleArticles: string;
-  ruleNextPage: string;
-  ruleTitle: string;
-  rulePubDate: string;
-  ruleDescription: string;
-  ruleImage: string;
-  ruleLink: string;
-  ruleContent: string;
-};
-
-export type RssSourceImportResult = {
-  imported: number;
-  replaceExisting: boolean;
-};
-
-export type RssSourceExportResult = {
-  count: number;
-  destination?: string;
-};
-
-export type RssItem = {
-  subscriptionId: string;
-  title: string;
-  link?: string;
-  description?: string;
-  author?: string;
-  pubDate?: string;
-  guid: string;
-  read: boolean;
-  firstSeenAt: number;
-};
-
-export type RssFavorite = {
-  subscriptionId: string;
-  guid: string;
-  feedUrl: string;
-  subscriptionTitle: string;
-  siteUrl?: string;
-  title: string;
-  link?: string;
-  summary?: string;
-  publishedAt?: string;
-  firstSeenAt: number;
-  addedAt: number;
-};
-
-export type RssEntryReadResult = {
-  subscriptionId: string;
-  guid: string;
-  read: boolean;
-  unreadCount: number;
-};
-
-export type RssSubscriptionItemsResult = {
-  subscription: RssSubscription;
-  items: RssItem[];
-  count: number;
-  unreadCount: number;
-};
-
-export type RssRefreshResult = {
-  subscription: RssSubscription;
-  items: RssItem[];
-  count: number;
-  unreadCount: number;
-  newCount: number;
-  fetched: boolean;
-  notModified: boolean;
-  evaluatedAt: number;
-};
-
-export type RssSubscriptionSaveResult = {
-  created: boolean;
-  subscription: RssSubscription;
-};
+export type {
+  RssEntryReadResult,
+  RssFavorite,
+  RssItem,
+  RssRefreshResult,
+  RssSourceDraft,
+  RssSourceExportResult,
+  RssSourceImportResult,
+  RssSubscription,
+  RssSubscriptionItemsResult,
+  RssSubscriptionSaveResult,
+} from './RssTypes';
 
 /**
  * Feature-local gateway for the RSS page. Owns the Core protocol boundary for

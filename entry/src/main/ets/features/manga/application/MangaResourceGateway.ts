@@ -1,4 +1,4 @@
-import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 
 /** Wire projection of Core MangaPageData; requestRule owns AnalyzeUrl semantics. */
 export interface MangaResourcePage {

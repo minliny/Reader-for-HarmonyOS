@@ -2,7 +2,7 @@ import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/f
 import hilog from '@ohos.hilog';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/ReadingFlowContracts';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaManifest } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaChapterTransitionCoordinator, MangaChapterTransitionCandidate } from '../application/MangaChapterTransitionCoordinator';
@@ -11,7 +11,7 @@ import { MangaBoundaryTurnFeedback } from './MangaBoundaryTurnFeedback';
 import { MangaStripRow } from './MangaStripProjection';
 import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type {
   MangaBoundaryChromeControls,
   MangaBoundaryLayoutSample,

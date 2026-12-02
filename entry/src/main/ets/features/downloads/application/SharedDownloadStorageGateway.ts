@@ -1,6 +1,6 @@
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { DownloadStorageSummary } from '../presentation/SharedDownloadProjection';
 import type { ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingTextStorageChapter,
   ReadingImageCleanupFile, SharedDownloadStoragePolicy } from '../../../platform/reading-resources/ReadingImageDiskCache';

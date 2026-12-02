@@ -1,13 +1,13 @@
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
-import type { ReaderChineseConversionMode } from '../application/ReaderChineseConversionGateway';
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import type { ReaderAppearanceAlignment, ReaderAppearanceFont, ReaderAppearanceFontSlot, ReaderAppearanceIndent,
   ReaderAppearanceMetric, ReaderAppearanceStepDirection, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import { readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderScreenDirection, type ReaderScreenTimeout,
   type ReaderSettingsToggleKey, type ReaderWidePageLayout } from '../application/ReaderSettingsState';
-import type { ReaderReplacePreview } from '../application/ReaderReplaceQuickGateway';
+import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import type { ReaderTtsTimerMode } from '../application/ReaderTtsState';

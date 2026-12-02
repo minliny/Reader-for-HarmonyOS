@@ -1,15 +1,16 @@
 import { decodeReaderDirectoryPage, type ReaderDirectoryNavigationNode } from './ReaderDirectoryNavigation';
 import type { JsonObject } from '@reader/core-harmony';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { RulesMutationOwner, type RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
+import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
+import type {
+  ReaderDirectoryRulesPreview,
+  ReaderDirectoryRulesPreviewProof,
+} from './ReaderDirectoryRulesContracts';
 
-export interface ReaderDirectoryRulesPreviewProof {
-  previewId: string; inputRevision: string; rulesRevision: string; navigationRevision: string;
-}
-export interface ReaderDirectoryRulesPreview {
-  bookId: string; proof: ReaderDirectoryRulesPreviewProof; nodeCount: number;
-  readableChapterCount: number; offset: number; nodes: ReaderDirectoryNavigationNode[]; nextOffset?: number;
-}
+export type {
+  ReaderDirectoryRulesPreview,
+  ReaderDirectoryRulesPreviewProof,
+} from './ReaderDirectoryRulesContracts';
 interface PreviewContext { preview: ReaderDirectoryRulesPreview; rules: string; }
 
 /** Per-book TXT hierarchy keeps Core's original parser/publication authority.

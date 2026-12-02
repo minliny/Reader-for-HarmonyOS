@@ -20,12 +20,12 @@ import {
   type SyncRestoreConflict,
   type SyncSnapshot,
   DEFAULT_SYNC_SNAPSHOT,
-} from '../application/SyncGateway';
+} from '../application/SyncWebDavCodec';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
-import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
+import { LocalRecoveryPanel } from '../../../app/composition/LocalRecoveryPanelBridge';
 import { ReaderWebDavLibraryPanel } from './ReaderWebDavLibraryPanel';
 import {
   SurfaceHorizontalFrame,

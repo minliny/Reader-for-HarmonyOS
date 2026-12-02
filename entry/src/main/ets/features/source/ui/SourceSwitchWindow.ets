@@ -32,8 +32,8 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight,
   readerStableVisualSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
-import { sourceSwitchCandidateKey, sourceSwitchSourceCount } from '../application/SourceSwitchGateway';
-import type { SourceSwitchCandidate, SourceSwitchSweepProgress } from '../application/SourceSwitchGateway';
+import { sourceSwitchCandidateKey, sourceSwitchSourceCount } from '../../../common/SourceSwitchContracts';
+import type { SourceSwitchCandidate, SourceSwitchSweepProgress } from '../../../common/SourceSwitchContracts';
 import { SourceSwitchProgress } from './SourceSwitchProgress';
 import { sourceSwitchNovelChapter, sourceSwitchNovelLatency, sourceSwitchSearchLatency, sourceSwitchNovelDrawerHeight,
   sourceSwitchNovelRowHeight, sourceSwitchNovelCompact, sourceSwitchNovelScale, sourceSwitchNovelBookHeight,

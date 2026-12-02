@@ -1,4 +1,4 @@
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { BookshelfBookActionSheet } from './BookshelfBookActionSheet';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';

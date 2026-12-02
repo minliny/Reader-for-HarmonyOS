@@ -5,9 +5,9 @@ import { BookAcquisitionProjectionGateway, type BookAcquisitionDetailProjection 
 import type { BookAcquisitionCandidate, RemoteReadingEntryInput } from './ReadingFlowContracts';
 export type { RemoteReadingEntryInput } from './ReadingFlowContracts';
 import { errorMessageOf } from '../../../app/ErrorMessage';
-import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
-import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../bookshelf/application/BookshelfSourceNameProjection';
-import { SourceGateway } from '../../source/application/SourceGateway';
+import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
+import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
+import { SourceGateway } from '../../../app/services/SourceService';
 import { LocalReadingFlowGateway, LOCAL_SOURCE_ID, type LocalReadingTocEntry } from './LocalReadingFlowGateway';
 import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteReadingBookSeed, type RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
@@ -20,8 +20,8 @@ import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
 import { remoteReadingEntryKind, type ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
-import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
-import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
+import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
 

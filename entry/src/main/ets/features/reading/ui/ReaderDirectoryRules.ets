@@ -10,8 +10,8 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { TYPE_APP_INHERITED_HINT, TYPE_READER_DIRECTORY_RULE_HEADING } from '../../../ui/foundation/ReaderTypography';
 import type { JsonObject } from '@reader/core-harmony';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReaderDirectoryRulesGateway } from '../application/ReaderDirectoryRulesGateway';
-import type { RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
+import { ReaderDirectoryRulesController as ReaderDirectoryRulesGateway } from '../application/ReadingControllers';
+import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';

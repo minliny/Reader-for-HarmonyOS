@@ -4,7 +4,7 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
 import { RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceChange, type RuleSourceSubscriptionPreview,
-  type RuleSubscriptionDraft, type RuleSubscriptionType } from '../../settings/application/RulesManagementGateway';
+  type RuleSubscriptionDraft, type RuleSubscriptionType } from '../../../app/services/RulesManagementService';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupMembership, type SourceGroupRecord, type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceGroupedImportPreview, type SourceImportCandidate, type SourceImportFailure, type SourceImportGroupTarget, type SourceGroupedImportRow } from './SourceGateway';
 import { qualifySourceTransferReports, remainingSourceReviewRows } from './SourceTransferPublication';
 import { applyV9ImportReport, assignV9ImportSelection, buildV9ImportRows, chooseV9ImportRow,

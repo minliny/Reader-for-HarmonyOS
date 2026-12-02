@@ -9,7 +9,7 @@ import {
   zipOriginalSize,
 } from '../../../platform/backup/LocalRecoveryFile';
 import { HttpExecuteHost, type HttpBytesResponse } from '../../../platform/network/HttpExecuteHost';
-import type { LocalRecoveryArchiveProof } from '../../bookshelf/application/LocalRecoveryGateway';
+import type { LocalRecoveryArchiveProof } from '../../../app/services/LocalRecoveryService';
 export { formatWebDavBackupDisplayTime as formatBackupDisplayTime } from './WebDavAutoBackupPolicy';
 
 export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;

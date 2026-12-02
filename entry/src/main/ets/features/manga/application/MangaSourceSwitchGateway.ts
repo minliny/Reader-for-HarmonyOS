@@ -1,8 +1,8 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { JsonObject } from '@reader/core-harmony';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaFirstImageReceipt, MangaProgressState, MangaProgressToken } from './MangaContract';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import { MangaResourceGateway } from './MangaResourceGateway';

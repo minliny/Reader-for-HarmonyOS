@@ -10,8 +10,8 @@ import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/f
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
-import { LocalImportDialog } from '../../bookshelf/ui/LocalImportDialog';
-import type { LocalImportBatch } from '../../bookshelf/application/LocalBookImportGateway';
+import { LocalImportDialog } from '../../../app/composition/LocalImportDialogBridge';
+import type { LocalImportBatch } from '../../../common/LocalBookImportContracts';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { MESSAGE_BODY, MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';

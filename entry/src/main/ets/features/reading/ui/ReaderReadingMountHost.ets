@@ -20,7 +20,7 @@ import type {
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { resolveReadingChapterOpeningAnchor } from '../application/ReadingChapterOpening';
 import { ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
-import type { HarmonySmartGestureHost } from '../../../platform/interaction/HarmonySmartGestureHost';
+import type { HarmonySmartGestureHost } from '../application/ReadingPlatformBridge';
 import type { ReaderProgressProducerHost } from '../application/ReaderProgressProducerHost';
 import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
 import type { ReaderReadingImageResidencyHost } from './ReaderReadingImageResidencyHost';
@@ -81,9 +81,10 @@ import { ReadingInteractiveChapterPreparation, type ReadingNearEndCatalogRequest
 import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMeasurementFacts';
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
-import { ReadingSessionFlowGateway, type ReadingSessionSource } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionSource } from '../application/ReadingSessionContracts';
+import { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import { readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';

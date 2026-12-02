@@ -1,10 +1,10 @@
-import { ReaderDirectoryRecoverySurface } from '../../reading/ui/ReaderDirectoryRecoverySurface';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
+import { ReaderDirectoryRecoverySurface } from '../../../app/composition/ReaderDirectoryRecoverySurfaceBridge';
+import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
 /** Content reused inside the existing manga operation sheet/catalog popup. */
 @Component

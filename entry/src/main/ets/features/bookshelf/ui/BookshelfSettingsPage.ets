@@ -6,14 +6,14 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
-import type { SettingsOperationProjection } from '../../settings/application/SettingsOrchestrator';
+import type { SettingsOperationProjection } from '../../../app/composition/SettingsOrchestratorBridge';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderVisualChoiceOption, ReaderVisualChoiceStrip } from '../../../ui/controls/ReaderVisualChoiceStrip';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
-import { CategorySection } from '../../settings/ui/CategorySection';
-import { WebDavCredentialStore } from '../../sync/application/WebDavCredentialStore';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 
 /** Persistent bookshelf preferences, shared by More and the settings route. */
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';

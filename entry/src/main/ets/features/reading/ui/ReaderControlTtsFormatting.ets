@@ -8,7 +8,7 @@ import {
   type ReaderTtsState,
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import { readerTtsLanguageLabel, type ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
 import { readerControlTtsSessionLabel } from './ReaderControlTtsMinimum';
 import type { ReaderControlTtsField, ReaderControlTtsToggle } from './ReaderControlTtsModifiers';

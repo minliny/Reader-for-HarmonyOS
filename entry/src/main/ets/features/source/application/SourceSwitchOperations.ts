@@ -1,5 +1,5 @@
 import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata';
-import { decodeBookSearchResult, type SearchSource } from '../../search/application/SearchGateway';
+import { decodeBookSearchResult, type SearchSource } from '../../../app/services/SearchService';
 import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';

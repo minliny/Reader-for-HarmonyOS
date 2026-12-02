@@ -31,7 +31,7 @@ import {
   TYPE_READER_TTS_RETAINED_VOICE_SELECTOR_ROW_LABEL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type { ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';

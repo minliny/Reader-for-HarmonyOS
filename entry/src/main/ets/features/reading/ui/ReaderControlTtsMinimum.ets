@@ -1,6 +1,6 @@
 import { READER_TTS_RATE_MIN, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
-import type { ReaderHttpTtsConfig } from '../application/ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import { readerTtsLanguageLabel } from '../presentation/ReaderTtsConfigOptions';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderTextStyle, ReaderInheritedTextStyle,

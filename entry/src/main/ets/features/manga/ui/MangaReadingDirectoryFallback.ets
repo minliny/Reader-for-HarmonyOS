@@ -4,8 +4,8 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale } from './MangaDirectoryVisual';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { ReaderDirectoryList } from '../../reading/ui/ReaderDirectoryList';
-import { projectReaderDirectoryEntries } from '../../reading/presentation/ReaderDirectoryProjection';
+import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
+import { projectReaderDirectoryEntries } from '../../../app/services/ReaderDirectoryProjection';
 import { sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries,
   type MangaDirectoryRowPresentation } from '../presentation/MangaDirectoryPresentation';

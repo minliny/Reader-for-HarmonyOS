@@ -23,7 +23,7 @@ import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData,
-  SourceGroupMutateParams, SourceGroupRecord } from '../application/SourceGateway';
+  SourceGroupMutateParams, SourceGroupRecord } from '../../../common/SourceContracts';
 import type { SourceV9CheckOptions } from '../application/SourceOrchestrator';
 import type { SourceV9ImportedReport } from '../application/SourceV9TransferState';
 import type { SourceV9ConfirmedImport } from '../application/SourceV9TransferOwner';

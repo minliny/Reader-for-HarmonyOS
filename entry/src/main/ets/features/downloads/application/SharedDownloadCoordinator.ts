@@ -1,16 +1,16 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import { ReadingOfflineGateway, type ReadingOfflineProjectionFailureObserver,
-  type ReadingOfflineProjectionFailureStage } from '../../reading/application/ReadingOfflineGateway';
+  type ReadingOfflineProjectionFailureStage } from '../../../app/services/ReadingOfflineService';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../reading/application/RemoteReadingFlowGateway';
-import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
-import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
+import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
+import { MangaDownloadActionsGateway } from '../../../app/services/MangaDownloadService';
+import { CacheClearOperationIntentStore } from '../../../app/services/ReadingOperationIntents';
 import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferences';
 import { SharedDownloadIntentWriteQueue } from './SharedDownloadIntentWriteQueue';
-import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
-import { classifyReaderSource } from '../../source/application/ReaderSourceCategory';
+import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
+import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
 import type {
   SharedDownloadAcceptance,
   SharedDownloadAction,

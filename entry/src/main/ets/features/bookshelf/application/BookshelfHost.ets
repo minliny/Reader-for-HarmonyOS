@@ -6,7 +6,7 @@ import { BookshelfOperationOwner, type BookshelfOperationSnapshot } from './Book
 import { BookshelfReadableAdmissionOwner, type BookshelfReadableAdmissionSnapshot } from './BookshelfReadableAdmissionOwner';
 import { BookshelfProjectionOwner } from './BookshelfProjectionOwner';
 import { BookshelfCatalogOwner } from './BookshelfCatalogOwner';
-import { SourceGateway } from '../../source/application/SourceGateway';
+import { SourceGateway } from '../../../app/services/SourceService';
 import {
   BookshelfManagementOrchestrator,
   type BookshelfManagementSnapshot,

@@ -6,7 +6,7 @@ import {
   readerMainRailLeading,
   type MainNavigationMode,
 } from './MainNavigationSpec';
-import { ReaderBottomNavigation } from '../../app/navigation/ReaderBottomNavigation';
+import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { MainNavigationOverlay } from './MainNavigationOverlay';
 import { ReaderPageScaffold } from '../../ui/layout/ReaderPageScaffold';
 import { ReaderPageGeometry, readerChromePageGeometry } from '../../ui/layout/ReaderPageGeometry';
@@ -17,7 +17,7 @@ import { readerPresentedHeaderBottom, type ReaderStandardPageVariant } from '../
 import { ReaderFrameStyle, readerFrameStyle } from '../../ui/layout/ReaderFrameStyle';
 import { resolveReaderPageChromeFrameStyle } from '../../ui/layout/ReaderPageChromeFrame';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
 export type MainTabHeaderKind = 'standard' | 'home' | 'floating' | 'mangaDirectory' | 'selection' | 'search' | 'rss' | 'directoryTools' | 'download' | 'reader';

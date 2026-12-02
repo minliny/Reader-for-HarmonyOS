@@ -6,8 +6,8 @@ import {
   BookshelfCatalogUpdate, bookshelfCatalogBookKey, isBookshelfBookEligibleForCatalogUpdate,
   type BookshelfCatalogBookOutcome, type BookshelfCatalogProgress,
 } from './BookshelfCatalogUpdate';
-import type { RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import type { ReadingEntrySeed } from '../../reading/application/ReadingEntryPreparation';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingEntrySeed } from '../../../app/services/ReadingEntryPreparation';
 
 export interface BookshelfCatalogSeeds {
   owner: ReaderRuntimeOwner;

@@ -17,7 +17,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   type RssItem,
   type RssSubscription,
-} from '../application/RssGateway';
+} from '../application/RssTypes';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import {

@@ -30,7 +30,7 @@ import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/Reade
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { localImportPanelHeight } from './LocalImportLayout';
 import type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
-import type { LocalImportBatch, LocalImportItem } from '../application/LocalBookImportGateway';
+import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBookImportContracts';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {

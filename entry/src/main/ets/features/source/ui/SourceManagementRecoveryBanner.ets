@@ -1,6 +1,6 @@
 import type { SourceManagementProjection, SourceManagementStatusKind } from '../application/SourceOrchestrator';
 import { SourceLoadingDelayGate } from '../application/SourceReadPolicy';
-import type { BookSource } from '../application/SourceGateway';
+import type { BookSource } from '../../../common/SourceContracts';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import type { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { ComponentContent } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { createReaderShareCopy, removeReaderShareCopy, READER_QUOTE_CARD_MAX_BYTES } from '../../../platform/share/ReaderSystemShareHost';
+import { createReaderShareCopy, removeReaderShareCopy, READER_QUOTE_CARD_MAX_BYTES } from '../application/ReadingPlatformBridge';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderQuoteCardCopy } from '../application/ReaderShareActions';

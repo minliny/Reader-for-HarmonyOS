@@ -2,7 +2,7 @@ import { readBookSearchPageReceipt, type BookSearchPageReceipt } from '../../../
 import { bookTitleAuthorKey, readBookAuthorIdentity, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { readBookSearchTiming } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
-import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
 import { SearchBookProjection, type SearchBookPatch } from './SearchBookProjection';
@@ -14,7 +14,7 @@ import {
   readerSourceCategoryIsReadable,
   readerMediaIdentity,
   type ReaderSourceCategory,
-} from '../../source/application/ReaderSourceCategory';
+} from '../../../common/ReaderSourceCategory';
 
 /** Preserve every candidate field while assigning this query's admission order. */
 export function searchBookWithAdmission(book: SearchBook, admittedOrder: number): SearchBook {

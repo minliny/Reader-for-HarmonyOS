@@ -3,7 +3,7 @@ import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata'
 import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
 import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';

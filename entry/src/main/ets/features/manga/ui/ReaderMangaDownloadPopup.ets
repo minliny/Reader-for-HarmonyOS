@@ -1,4 +1,4 @@
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
+import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantNativeAudit';
@@ -11,7 +11,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { READER_MANGA_DOWNLOAD_POPUP, ReaderMangaDownloadPopupRecipe } from './ReaderMangaDownloadPopupSpec';
 import { MangaDownloadOperationsPanel } from './MangaDownloadOperationsPanel';
-import type { MangaDownloadAction, MangaDownloadActionId } from '../application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
 /** Finite catalog popup adapter. The parent owns session/generation admission
  * and all download mutations; the existing panel owns loading/error/actions. */

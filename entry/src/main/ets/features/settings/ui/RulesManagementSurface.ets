@@ -1,4 +1,4 @@
-import type { DictRuleDraft, ManagedRuleSubscription, ReplaceRuleDraft, RuleSubscriptionDraft, TxtTocRuleDraft } from '../application/RulesManagementGateway';
+import type { DictRuleDraft, ManagedRuleSubscription, ReplaceRuleDraft, RuleSubscriptionDraft, TxtTocRuleDraft } from '../../../common/RulesManagementContracts';
 import { RulesManagementPage } from './RulesManagementPage';
 import { RulesManagementPresentation } from '../presentation/RulesManagementPresentation';
 import type { JsonImportFocusTargets } from '../../../app/composition/JsonImportPresentation';

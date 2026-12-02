@@ -1,11 +1,11 @@
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
-import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
+import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 import type { SearchBook, SearchResultDelta } from '../application/SearchGateway';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { SearchViewState } from './SearchViewState';
 import { SearchResultRelevance } from './SearchResultRelevance';
 import { searchCandidateRank } from './SearchCandidatePolicy';
-import { bookshelfMediaWorkKey } from '../../bookshelf/application/BookshelfBookIdentity';
+import { bookshelfMediaWorkKey } from '../../../common/BookshelfBookIdentity';
 
 export interface SearchGroupProjection {
   key: string;

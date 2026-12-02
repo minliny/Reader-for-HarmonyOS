@@ -2,9 +2,9 @@ import { FrameCallback } from '@kit.ArkUI';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
 import { diffKeyedList, type KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import type { SearchBook } from '../application/SearchGateway';
+import type { SearchBook } from '../application/SearchTypes';
 import type { SearchEntrySourceReadObservation, SearchHistoryStatus } from '../presentation/SearchPresentation';
-import { readerMediaIdentity } from '../../source/application/ReaderSourceCategory';
+import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 
 export type SearchVerificationProjection = 'empty' | 'results' | 'pending';
 

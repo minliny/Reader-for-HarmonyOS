@@ -5,8 +5,8 @@ import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { RulesMutationOwner, type RulesMutationSnapshot } from '../../settings/application/RulesMutationOwner';
-import type { RuleSubscriptionStep } from '../../settings/application/RulesMutationIntentStore';
+import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
+import type { RuleSubscriptionStep } from '../../../app/services/RulesMutationIntentStore';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceTransferPublication';
 import type {

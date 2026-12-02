@@ -35,72 +35,23 @@ import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingS
 import type { image } from '@kit.ImageKit';
 import { canAppendRemoteReadingCatalog, sameRemoteSessionEvidence, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches } from './RemoteReadingEvidence';
 import { classifyRemoteReadingCommandFailure } from './RemoteReadingContract';
+import type {
+  ReadingContentSearchCacheScope,
+  ReadingContentSearchPage,
+  ReadingContentSearchResult,
+  ReadingSessionCommittedProgress,
+  ReadingSessionOpenIntent,
+  ReadingSessionSource,
+} from './ReadingSessionContracts';
 
-/**
- * The source-specific acquisition state admitted into one reader instance.
- * Remote URL/rule variables remain inside the already-opened remote session;
- * the renderer only sees this discriminant through the gateway below.
- */
-export type ReadingSessionSource =
-  | { kind: 'local' }
-  | { kind: 'remote'; session?: RemoteReadingSession; seed?: RemoteReadingBookSeed;
-      onSessionReady?: (session: RemoteReadingSession) => void };
-
-export interface ReadingSessionOpenIntent {
-  sourceId: string;
-  bookId: string;
-  remoteSession?: RemoteReadingSession;
-  remoteBookSeed?: RemoteReadingBookSeed;
-  /** Prepared body reuse bypasses the cold snapshot's atomic pending check. */
-  hasPreparedEntry?: boolean;
-  sourceSwitchTransactionId?: string;
-  isCurrent: () => boolean;
-  resolveSourceSwitchTransactionId: (sourceId: string, bookId: string) => Promise<string | undefined>;
-  onRemoteSessionReady: (session: RemoteReadingSession) => void;
-}
-
-/**
- * One literal occurrence in Core's source-scoped chapter cache. Both local
- * and remote reading sessions use this DTO. Search covers every currently
- * materialized chapter occurrence and never changes acquisition state.
- */
-export type ReadingContentSearchResult = {
-  positionScope?: RemoteReadingPositionScope;
-  sourceId: string;
-  bookId: string;
-  bookName: string;
-  chapterIndex: number;
-  chapterOffset: number;
-  matchLength: number;
-  snippetStart: number;
-  chapterTitle: string;
-  snippet: string;
-};
-
-/** One bounded page of source-scoped cached-content matches. */
-export type ReadingContentSearchPage = {
-  results: ReadingContentSearchResult[];
-  offset: number;
-  limit: number;
-  hasMore: boolean;
-  nextCursor?: string;
-};
-
-export interface ReadingContentSearchCacheScope {
-  cachedChapters: number;
-  totalChapters: number;
-}
-
-/**
- * One execution boundary for the shared pagination/reader component.
- *
- * It is deliberately an adapter, not a second orchestration framework: local
- * and remote keep their typed Core gateways, while this class normalizes only
- * the values the renderer actually consumes.
- */
-/** Only an exact canonical Core ACK can supply this optional receipt. It is
- * carried with that stored progress, never read from a later live UI prop. */
-export type ReadingSessionCommittedProgress = ReadingSessionProgressReceipt;
+export type {
+  ReadingContentSearchCacheScope,
+  ReadingContentSearchPage,
+  ReadingContentSearchResult,
+  ReadingSessionCommittedProgress,
+  ReadingSessionOpenIntent,
+  ReadingSessionSource,
+} from './ReadingSessionContracts';
 
 interface ReadingSourceSwitchReceipt { transactionId: string | undefined; }
 

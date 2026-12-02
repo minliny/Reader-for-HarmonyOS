@@ -30,8 +30,8 @@ import {
   TOK_SPACE_SM,
   TOK_SPACE_XS,
 } from '../../../ui/foundation/ReaderTokens';
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
+import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementContracts';
 import {
   EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT,
   type BookshelfManagementSnapshot,

@@ -15,13 +15,13 @@ import { BookshelfInputAdmission } from '../presentation/BookshelfInputAdmission
 import { BookshelfViewState, type BookshelfDetailReturnFocus } from '../presentation/BookshelfViewState';
 import { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import type { ShelfBook } from '../../../app/ReaderCoreGateway';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { TOK_SPACE_CONTROL_INLINE } from '../../../ui/foundation/ReaderTokens';
 import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { WebDavCredentialStore } from '../../sync/application/WebDavCredentialStore';
+import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';
 import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/BookshelfFileDrop';

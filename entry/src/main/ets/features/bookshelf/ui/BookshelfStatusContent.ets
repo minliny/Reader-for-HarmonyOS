@@ -8,7 +8,7 @@ import {
   readerMainRailContentLeft,
   readerMainRailContentRight,
   readerMainViewport,
-} from '../../shell/MainNavigationSpec';
+} from '../../../app/navigation/MainNavigationSpec';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';

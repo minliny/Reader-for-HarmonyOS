@@ -6,7 +6,7 @@ import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
-import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
+import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
 import type { WebDavAutoBackupFrequency } from './WebDavAutoBackupPolicy';
 import {
   type StoredWebDavConfig,

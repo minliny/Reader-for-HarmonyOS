@@ -3,7 +3,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { isCurrentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import { RulesMutationIntentStore, type RulesMutationIntent, type RuleSubscriptionJourney, type RuleSubscriptionStep } from './RulesMutationIntentStore';
 
 export interface RulesMutationSnapshot {

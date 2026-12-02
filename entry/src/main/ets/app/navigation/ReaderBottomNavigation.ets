@@ -3,7 +3,7 @@ import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluato
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import { ReaderStartupTrace } from '../ReaderStartupTrace';
 import { MAIN_TABS, type MainTabDef, readerMainTabIconResource } from './ReaderMainTabs';
-import { mainTabBottomWidth, readerMainViewport } from '../../features/shell/MainNavigationSpec';
+import { mainTabBottomWidth, readerMainViewport } from './MainNavigationSpec';
 import { ReaderBottomTabBar, type ReaderBottomTabItem } from '../../ui/patterns/ReaderBottomTabBar';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../ui/foundation/ReaderWindowMetrics';

@@ -1,8 +1,8 @@
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type OperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
-import { formatDownloadStorageBytes } from '../../downloads/presentation/SharedDownloadProjection';
-import type { ReadingOperationPendingError } from '../../reading/application/ReadingOperationIntents';
+import { formatDownloadStorageBytes } from '../../../app/services/SharedDownloadProjection';
+import type { ReadingOperationPendingError } from '../../../app/services/ReadingOperationIntents';
 import { SettingsCacheGateway, type SettingsCacheClearReport } from './SettingsCacheGateway';
 
 export interface SettingsCacheCleanupSnapshot {

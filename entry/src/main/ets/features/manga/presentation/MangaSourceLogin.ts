@@ -1,7 +1,7 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { SourceGateway } from '../../source/application/SourceGateway';
-import type { SourceLoginSubmission } from '../../source/application/SourceGateway';
-import { SourceLoginSession, type SourceLoginFormState } from '../../source/application/SourceLoginSession';
+import { SourceGateway } from '../../../app/services/SourceService';
+import type { SourceLoginSubmission } from '../../../app/services/SourceService';
+import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 
 export interface MangaSourceLoginScene {
   owner?: ReaderRuntimeOwner;

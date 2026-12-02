@@ -6,7 +6,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { detailChapterPreview } from '../presentation/DetailChapterPreview';
 import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '../presentation/ReadingDetailShelfActionPolicy';
-import { sourceSwitchTriggerFocusId } from '../../source/presentation/SourceSwitchSurfaceLifecycle';
+import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -15,7 +15,7 @@ import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale, mangaDirectoryColor, mangaDirectoryHeaderHeight } from '../../manga/ui/MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale, mangaDirectoryColor, mangaDirectoryHeaderHeight } from '../../../ui/patterns/MangaDirectoryVisual';
 import {
   TYPE_BOOK_DETAIL_AUTHOR,
   TYPE_BOOK_DETAIL_TITLE,
@@ -27,7 +27,7 @@ import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/
 import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import type { ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import { common } from '@kit.AbilityKit';
-import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../../../platform/share/ReaderDocumentSaveHost';
+import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../application/ReadingPlatformBridge';
 import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareResult, type RetainedShareFile } from '../application/ReaderShareActions';
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { bookIntroText } from '../../../app/library/BookIntroText';
@@ -40,7 +40,7 @@ import {
   readerStableInteractiveSafeTop,
 } from '../../../ui/foundation/ReaderWindowMetrics';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowGateway';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { registerReaderFonts, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';

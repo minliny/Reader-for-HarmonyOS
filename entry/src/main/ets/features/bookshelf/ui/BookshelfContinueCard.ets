@@ -16,11 +16,11 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import type { ShelfBook } from '@reader/foundation-contracts';
 import { BOOKSHELF_LIST_PROGRESS_STROKE } from './BookshelfGridSpec';
 import { bookshelfContinueCardFrame, type BookshelfContinueCardFrame } from './BookshelfContinueCardSpec';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
-import { MangaBookPresentation } from '../../manga/presentation/MangaBookPresentation';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 
 @Component
 export struct BookshelfContinueCard {

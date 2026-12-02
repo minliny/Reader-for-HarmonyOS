@@ -1,9 +1,9 @@
 import { MainTabBar } from './MainTabBar';
 import { MAIN_TABS, MAIN_TAB_RAIL_WIDTH, mainTabRailHeight, readerMainRailLeft, readerMainRailTop } from './MainNavigationSpec';
-import { ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
-import type { ReaderNavigationAppearance } from '../../app/HarmonyCapabilityPolicy';
-import { ReaderNavigationAppearanceHost } from '../../app/navigation/ReaderNavigationAppearanceHost';
-import { ReaderSystemNavigationBar } from '../../app/navigation/ReaderSystemNavigationBar';
+import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
+import type { ReaderNavigationAppearance } from '../HarmonyCapabilityPolicy';
+import { ReaderNavigationAppearanceHost } from './ReaderNavigationAppearanceHost';
+import { ReaderSystemNavigationBar } from './ReaderSystemNavigationBar';
 
 /** The shared wide-screen navigation rail. The owning page decides whether
  * rail placement is active; this component only owns position and dispatch. */

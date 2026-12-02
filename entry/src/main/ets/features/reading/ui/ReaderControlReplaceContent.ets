@@ -36,7 +36,7 @@ import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderReplaceRule, ReaderControlReplaceDraft } from '../application/ReaderReplaceQuickState';
-import { ReaderReplacePreview } from '../application/ReaderReplaceQuickGateway';
+import { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import { createReaderControlReplaceDraft, createReaderControlReplaceState,
   type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { readerControlUnit } from './ReaderControlActorGeometry';

@@ -4,17 +4,17 @@ import type { ShelfBook } from '../../../app/ReaderCoreGateway';
 import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPresentation';
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import { readBookSearchTiming } from '../../../app/library/BookSearchTiming';
-import type { SearchBook } from '../../search/application/SearchGateway';
+import type { SearchBook } from '../../../app/services/SearchService';
 import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReadingBookDetail } from '../../reading/presentation/ReadingBookDetail';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../reading/application/RemoteReadingFlowGateway';
-import type { ReadingEntryPresentation } from '../../reading/presentation/ReadingEntryPresentation';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingEntryPresentation } from '../../../app/composition/ReadingEntryPresentationBridge';
 import { SourceSwitchHost, type SourceSwitchContext, type SourceSwitchEffect, type SourceSwitchLease,
   type SourceSwitchPendingTransaction, type SourceSwitchSnapshot, type SourceSwitchAnchor } from '../application/SourceSwitchHost';
 import type { SourceSwitchPanelState } from './SourceSwitchPresentationState';
 import { sourceSwitchCandidateKey, type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../application/SourceSwitchGateway';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { MangaSwitchRecoveryItem } from '../../manga/application/MangaSourceSwitchIntents';
+import type { MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 
 export interface SourceSwitchScene {
