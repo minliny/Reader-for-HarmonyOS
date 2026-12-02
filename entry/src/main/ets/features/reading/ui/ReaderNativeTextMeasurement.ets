@@ -7,22 +7,8 @@ import deviceInfo from '@ohos.deviceInfo';
 // the selected reading family changes.
 export const READER_CHAPTER_TITLE_FONT_SIZE_FP: number = 23;
 
-export interface ReaderNativeTextStyle {
-  widthVp: number;
-  fontFamily: string;
-  fontSize: number;
-  fontWeight: number | FontWeight | string;
-  lineHeight: number;
-  letterSpacing: number;
-  color: ResourceColor;
-  alignment: TextAlign;
-  breakAll: boolean;
-  bookBody?: boolean;
-  punctuationOverflow?: boolean;
-  indentVp?: number;
-  direction?: Direction;
-  extraLineSpacingVp?: number;
-}
+import type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
+export type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
 
 // Identity belongs to the shaped node, not to a later presentation recipe.
 // Ink is deliberately absent: changing theme must not invalidate geometry.

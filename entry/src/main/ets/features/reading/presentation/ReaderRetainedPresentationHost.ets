@@ -7,7 +7,7 @@ import type { ReadingCommit } from '../application/ReadingCommit';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import type { RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
 import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
-import type { PhysicalReadingPage } from '../ui/ReadingMeasurementModels';
+import type { PhysicalReadingPage } from './ReadingPhysicalPageModels';
 import { ReaderMaterializedChapterContext, ReaderRetainedPresentation } from './ReaderPagePresentationModels';
 
 /** One optional retained lease registry per original Runtime; no second gateway or progress owner. */

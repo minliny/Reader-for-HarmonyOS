@@ -1,13 +1,11 @@
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import { ReaderNativeParagraphRecipe } from './ReaderNativeParagraph';
 import { readerNativeTextGeometryKey, READER_CHAPTER_TITLE_FONT_SIZE_FP } from './ReaderNativeTextMeasurement';
 import { ReaderNativeParagraphView } from './ReaderNativeParagraphView';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { readerHighlightCanvasColor, readerDynamicHighlightRectsEqual, ReaderHighlightTextCache,
-  type ReaderHighlightTextSlice, type ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
+import type { ReaderHighlightTextSlice, ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
+import { readerHighlightCanvasColor, readerDynamicHighlightRectsEqual, ReaderHighlightTextCache } from './ReaderDynamicHighlight';
 import { FrameCallback } from '@kit.ArkUI';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
-import type { image } from '@kit.ImageKit';
 import { copyReaderSelection } from '../../../platform/clipboard/ReaderClipboardHost';
 import { readerSelectedOriginalText } from './ReaderTextSelectionProjection';
 import { readerQuoteSelection, readerSelectionShareAnchor, readerShareMessage, readerShareSelectionMenu, readerSystemShareActions } from './ReaderSharePresentation';
@@ -65,46 +63,7 @@ class ReaderHighlightFrame extends FrameCallback {
  * only the original first line receives the configured 2em indent, and the
  * 15.8px gap belongs only between original paragraphs.
  */
-export class ReadingSurfacePageFragment {
-  id: string;
-  text: string;
-  isParagraphStart: boolean;
-  startScalar: number;
-  endScalar: number;
-  imageSource: image.PixelMap | undefined;
-  fileUri: string | undefined;
-  imageHeight: number;
-  imageWidthBasisPoints: number;
-  layoutHeight: number;
-  nativeParagraph: ReaderNativeParagraphRecipe | undefined;
-  nativeTitle: ReaderNativeParagraphRecipe | undefined;
-  nativeParagraphFirst: boolean = false;
-  continuousSpaceBefore: boolean | undefined = undefined;
-
-  constructor(
-    id: string,
-    text: string,
-    isParagraphStart: boolean,
-    startScalar: number = 0,
-    endScalar?: number,
-    imageSource?: image.PixelMap,
-    imageHeight: number = 0,
-    fileUri?: string,
-    layoutHeight: number = imageHeight,
-    imageWidthBasisPoints: number = 10000,
-  ) {
-    this.id = id;
-    this.text = text;
-    this.isParagraphStart = isParagraphStart;
-    this.startScalar = startScalar;
-    this.endScalar = endScalar ?? startScalar + text.length;
-    this.imageSource = imageSource;
-    this.imageHeight = imageHeight;
-    this.imageWidthBasisPoints = imageWidthBasisPoints;
-    this.fileUri = fileUri;
-    this.layoutHeight = layoutHeight;
-  }
-}
+export { ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 
 /** Shared scalar-aware text primitive for paged and continuous reading. */
 @Component

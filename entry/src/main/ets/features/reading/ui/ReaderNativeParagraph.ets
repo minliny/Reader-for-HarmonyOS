@@ -11,17 +11,8 @@ export function readerNativeParagraphResource(key: string): ReaderNativeParagrap
   return paragraphResources.get(key);
 }
 
-/** Plain reconstruction facts may cross a retained presentation boundary.
- * Platform nodes and UIContext never enter observed page state. */
-export interface ReaderNativeParagraphRecipe {
-  key: string;
-  text: string;
-  startScalar: number;
-  firstLine: number;
-  lastLine: number;
-  wholeParagraph?: boolean;
-  style: ReaderNativeTextStyle;
-}
+import type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
+export type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
 
 export interface ReaderNativeParagraphPosition {
   yForScalar: (scalar: number) => number;

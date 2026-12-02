@@ -5,7 +5,8 @@ import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../applicati
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import type { LocalReadingTocEntry, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
 import type { ReadingCommit } from '../application/ReadingCommit';
-import type { ParagraphRange, PhysicalReadingPage } from '../ui/ReadingMeasurementModels';
+import type { ParagraphRange } from '../application/ReadingMeasurementFacts';
+import type { PhysicalReadingPage } from './ReadingPhysicalPageModels';
 import type { ReaderPageTurnDirection } from '../application/ReaderPageGestureModel';
 import type { ReaderTtsFollowLease, ReaderPageTurnOrigin } from './ReaderReadingFollowTypes';
 import { ReaderPageTurnTarget } from './ReaderPageTurnTarget';

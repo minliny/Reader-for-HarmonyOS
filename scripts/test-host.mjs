@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { journeys } from './lib/vm-journey-cases.mjs';
 
@@ -123,8 +124,13 @@ function main(args) {
     console.log('Host tests NOT_RUN (no affected test domains)');
   } else {
     console.log(`Host domains: ${domains.join(', ')}`);
+    const compileCacheDir = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'reader-harmony-node-compile-cache');
     const result = spawnSync(process.execPath, ['--import', './scripts/lib/register-reader-ts-module-loader.mjs',
-      '--test', ...files], { cwd: root, stdio: 'inherit' });
+      '--test', ...files], {
+      cwd: root,
+      stdio: 'inherit',
+      env: { ...process.env, NODE_COMPILE_CACHE: compileCacheDir },
+    });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
   }
