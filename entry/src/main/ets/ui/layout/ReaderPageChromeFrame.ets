@@ -1,4 +1,4 @@
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerFrostedBarMaterial, readerNativeScrolledHeaderDivider, readerNativeScrolledHeaderMaterial,

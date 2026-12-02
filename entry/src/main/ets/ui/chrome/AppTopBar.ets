@@ -1,4 +1,4 @@
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled } from '../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled } from '../../common/HarmonyCapabilityPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
@@ -16,7 +16,7 @@ import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamili
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,

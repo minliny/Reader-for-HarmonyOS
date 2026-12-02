@@ -14,9 +14,9 @@ import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility
 import { consumeReaderControlKeyboardBack } from '../foundation/ReaderKeyboardBack';
 import { ReaderTransientFeedback } from '../feedback/ReaderTransientFeedback';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
-import { ArkWebExecutor, type ArkWebInteractiveNavigation, type ArkWebLoginClearOutcome,
-  type ArkWebPresentation, type ArkWebSurface } from '../../platform/network/ArkWebExecutor';
-import { httpUrlHostname, redactedHttpUrl } from '../../platform/network/HttpTransportPolicy';
+import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebLoginClearOutcome,
+  type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
+import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies';
 
@@ -118,8 +118,8 @@ export struct ArkWebExecutionHost {
 
   aboutToAppear(): void {
     this.mounted = true;
-    ArkWebExecutor.instance.attachSurfaceHost(this.surfaceListener);
-    ArkWebExecutor.instance.attachPresentation(this.presentationListener);
+    requireArkWebExecutionHost().attachSurfaceHost(this.surfaceListener);
+    requireArkWebExecutionHost().attachPresentation(this.presentationListener);
     this.onBackBridge((): boolean => this.consumeBack());
   }
 
@@ -132,21 +132,21 @@ export struct ArkWebExecutionHost {
     this.transientFeedback.reset();
     this.onInputCaptureChange(false);
     this.diagnosticResourceProvider = undefined;
-    ArkWebExecutor.instance.detachPresentation(this.presentationListener);
-    ArkWebExecutor.instance.detachSurfaceHost(this.surfaceListener);
+    requireArkWebExecutionHost().detachPresentation(this.presentationListener);
+    requireArkWebExecutionHost().detachSurfaceHost(this.surfaceListener);
   }
 
   private consumeBack(): boolean {
     const surface = this.interactiveBackSurface;
     if (surface === undefined) return false;
     // Keep Back in the closing window until the native Web detaches.
-    if (!this.interactive || this.clearing || !ArkWebExecutor.instance.isSurfaceCurrent(surface)) return true;
+    if (!this.interactive || this.clearing || !requireArkWebExecutionHost().isSurfaceCurrent(surface)) return true;
     if (!consumeReaderControlKeyboardBack(readerWindowMetrics(), {
       hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
       onFailure: (error: Error): void => {
         hilog.warn(0x5244, 'Reader', 'Source login keyboard dismissal failed: %{private}s', error.message);
       },
-    })) ArkWebExecutor.instance.cancelInteractive(surface);
+    })) requireArkWebExecutionHost().cancelInteractive(surface);
     return true;
   }
 
@@ -158,7 +158,7 @@ export struct ArkWebExecutionHost {
   }
 
   private updateHistory(surface: ArkWebSurface): void {
-    const history = ArkWebExecutor.instance.interactiveHistory(surface);
+    const history = requireArkWebExecutionHost().interactiveHistory(surface);
     this.canGoBack = history.canGoBack;
     this.canGoForward = history.canGoForward;
   }
@@ -167,7 +167,7 @@ export struct ArkWebExecutionHost {
     if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
     if (direction === 'refresh' && this.pageLoading) return;
     if (direction === 'stop' && !this.pageLoading) return;
-    if (ArkWebExecutor.instance.navigateInteractive(surface, direction) && direction === 'stop') {
+    if (requireArkWebExecutionHost().navigateInteractive(surface, direction) && direction === 'stop') {
       this.pageLoading = false;
       this.pageProgress = 0;
     }
@@ -176,7 +176,7 @@ export struct ArkWebExecutionHost {
 
   private clearSession(surface: ArkWebSurface): void {
     if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
-    this.clearing = ArkWebExecutor.instance.requestInteractiveSessionClear(surface);
+    this.clearing = requireArkWebExecutionHost().requestInteractiveSessionClear(surface);
   }
 
   private showClearFeedback(surface: ArkWebSurface): void {
@@ -192,7 +192,7 @@ export struct ArkWebExecutionHost {
     this.transientFeedback.show(() => this.getUIContext(), {
       message, tone: outcome.report === 'cleared' ? 'success' : 'info', key: `source-login-clear:${surface.id}`,
     }, () => this.mounted && this.interactive && this.currentSurface === surface &&
-      ArkWebExecutor.instance.isSurfaceCurrent(surface));
+      requireArkWebExecutionHost().isSurfaceCurrent(surface));
   }
 
   private surfacesForRender(id: number): ArkWebSurface[] {
@@ -312,7 +312,7 @@ export struct ArkWebExecutionHost {
   private blockArkWebRequest(request: WebResourceRequest, surface: ArkWebSurface): boolean {
     let mainFrame = true;
     try { mainFrame = request.isMainFrame(); } catch (_) { /* Unknown frame keeps the conservative denial. */ }
-    return ArkWebExecutor.instance.blockNetworkUrl(request.getRequestUrl(), surface, mainFrame);
+    return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame);
   }
 
   @Builder
@@ -368,14 +368,14 @@ export struct ArkWebExecutionHost {
           .focusOnTouch(this.interactive && !this.clearing)
           .hitTestBehavior(this.interactive && !this.clearing ? HitTestMode.Default : HitTestMode.None)
           .onControllerAttached((): void => {
-            ArkWebExecutor.instance.attachController(surface);
+            requireArkWebExecutionHost().attachController(surface);
           })
           .onDisAppear((): void => {
             if (this.interactiveBackSurface === surface) {
               this.interactiveBackSurface = undefined;
               this.onInputCaptureChange(false);
             }
-            ArkWebExecutor.instance.detachController(surface);
+            requireArkWebExecutionHost().detachController(surface);
           })
           .onOverrideUrlLoading((request): boolean =>
             this.blockArkWebRequest(request, surface))
@@ -396,8 +396,8 @@ export struct ArkWebExecutionHost {
             return denied;
           })
           .onPageBegin((event): void => {
-            ArkWebExecutor.instance.observeDiagnosticPageBegin(event.url, surface);
-            if (!ArkWebExecutor.instance.isSurfaceCurrent(surface)) return;
+            requireArkWebExecutionHost().observeDiagnosticPageBegin(event.url, surface);
+            if (!requireArkWebExecutionHost().isSurfaceCurrent(surface)) return;
             if (httpUrlHostname(event.url) !== undefined) {
               this.updateAddress(event.url);
               this.pageLoading = true;
@@ -405,31 +405,31 @@ export struct ArkWebExecutionHost {
             }
           })
           .onNavigationEntryCommitted((event): void => {
-            if (!event.isMainFrame || !this.interactive || !ArkWebExecutor.instance.isSurfaceCurrent(surface)) return;
+            if (!event.isMainFrame || !this.interactive || !requireArkWebExecutionHost().isSurfaceCurrent(surface)) return;
             if (event.isSameDocument) {
-              ArkWebExecutor.instance.onSameDocumentNavigation(event.url, surface);
+              requireArkWebExecutionHost().onSameDocumentNavigation(event.url, surface);
               this.updateAddress(event.url);
               this.pageLoading = false;
             }
             this.updateHistory(surface);
           })
           .onProgressChange((event): void => {
-            if (!this.interactive || !this.pageLoading || !ArkWebExecutor.instance.isSurfaceCurrent(surface)) return;
+            if (!this.interactive || !this.pageLoading || !requireArkWebExecutionHost().isSurfaceCurrent(surface)) return;
             this.pageProgress = Math.min(100, Math.max(0, event.newProgress));
           })
           .onResourceLoad((event): void => {
-            ArkWebExecutor.instance.onResourceLoad(event.url, surface);
+            requireArkWebExecutionHost().onResourceLoad(event.url, surface);
           })
           .onErrorReceive((event): void => {
-            ArkWebExecutor.instance.onNativeError(event.request.getRequestUrl(), event.request.isMainFrame(),
+            requireArkWebExecutionHost().onNativeError(event.request.getRequestUrl(), event.request.isMainFrame(),
               event.error.getErrorCode(), event.error.getErrorInfo(), surface);
           })
           .onHttpErrorReceive((event): void => {
-            ArkWebExecutor.instance.onNativeHttpError(event.request.getRequestUrl(), event.request.isMainFrame(),
+            requireArkWebExecutionHost().onNativeHttpError(event.request.getRequestUrl(), event.request.isMainFrame(),
               event.response.getResponseCode(), surface);
           })
           .onPageEnd((event): void => {
-            if (!ArkWebExecutor.instance.onPageEnd(event.url, surface) || httpUrlHostname(event.url) === undefined) return;
+            if (!requireArkWebExecutionHost().onPageEnd(event.url, surface) || httpUrlHostname(event.url) === undefined) return;
             this.updateAddress(event.url);
             this.pageLoading = false;
             if (this.interactive) this.updateHistory(surface);
@@ -451,7 +451,7 @@ export struct ArkWebExecutionHost {
               .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, !this.clearing))
               .attributeModifier(new ReaderActionAccessibility('取消登录', !this.clearing, false, true, undefined, 'nativeButton'))
               .defaultFocus(true)
-              .onClick((): void => ArkWebExecutor.instance.cancelInteractive(surface));
+              .onClick((): void => requireArkWebExecutionHost().cancelInteractive(surface));
             Column({ space: 2 }) {
               Text(this.title)
                 .width('100%')
@@ -490,7 +490,7 @@ export struct ArkWebExecutionHost {
               .enabled(!this.clearing).opacity(this.clearing ? 0.45 : 1)
               .attributeModifier(new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 999, 999, !this.clearing))
               .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing, false, true, undefined, 'nativeButton'))
-              .onClick((): void => ArkWebExecutor.instance.finishInteractive(surface));
+              .onClick((): void => requireArkWebExecutionHost().finishInteractive(surface));
           }
           .width(this.safeWidth())
           .constraintSize({ minHeight: 44 })

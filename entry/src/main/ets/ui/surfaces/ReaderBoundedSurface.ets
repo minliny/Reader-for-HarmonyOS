@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
   readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,

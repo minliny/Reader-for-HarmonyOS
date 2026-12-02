@@ -1,3 +1,6 @@
+import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
+export { httpUrlHostname, redactedHttpUrl };
+
 export type RedirectMethodDecision = {
   method: string;
   keepBody: boolean;
@@ -146,39 +149,6 @@ export function isWebDavLanAddress(host: string): boolean {
   return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
-/**
- * Extracts the hostname of an http(s) URL without platform URL APIs, so the
- * import-time gate stays pure and node-executable. Returns undefined for
- * non-http(s) schemes, a missing authority, or a missing hostname.
- */
-export function httpUrlHostname(value: string): string | undefined {
-  const trimmed = value.trim();
-  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(trimmed);
-  if (schemeMatch === null) {
-    return undefined;
-  }
-  const scheme = schemeMatch[1].toLowerCase();
-  if (scheme !== 'http' && scheme !== 'https') {
-    return undefined;
-  }
-  const authority = trimmed.slice(schemeMatch[0].length).split(/[/?#]/)[0];
-  if (authority.length === 0) {
-    return undefined;
-  }
-  const atSign = authority.lastIndexOf('@');
-  const hostPort = atSign >= 0 ? authority.slice(atSign + 1) : authority;
-  if (hostPort.startsWith('[')) {
-    const bracketEnd = hostPort.indexOf(']');
-    if (bracketEnd < 0) {
-      return undefined;
-    }
-    return hostPort.slice(1, bracketEnd).toLowerCase();
-  }
-  const colon = hostPort.indexOf(':');
-  const host = colon >= 0 ? hostPort.slice(0, colon) : hostPort;
-  return host.length === 0 ? undefined : host.toLowerCase();
-}
-
 /** Security-sensitive clients use HTTPS only; parsing stays on the same
  * shared URL gate as the general HTTP transport.
  */
@@ -190,19 +160,7 @@ export function httpsUrlHostname(value: string): string | undefined {
   return httpUrlHostname(trimmed);
 }
 
-/** Privacy projection for UI/error evidence. Paths, userinfo, query strings,
- * fragments and ports are intentionally omitted; only the scheme and host
- * classification needed by a user to identify the site remain.
- */
-export function redactedHttpUrl(value: string): string {
-  const host = httpUrlHostname(value);
-  if (host === undefined) {
-    return '[invalid-url]';
-  }
-  const scheme = /^https:\/\//i.test(value.trim()) ? 'https' : 'http';
-  const displayHost = host.indexOf(':') >= 0 ? `[${host}]` : host;
-  return `${scheme}://${displayHost}/…`;
-}
+// Re-exported from common/network/HttpUrlSanitizer.ts above.
 
 function isPrivateIpv4Literal(host: string): boolean {
   const parts = host.split('.');

@@ -6,7 +6,7 @@ import crypto from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import zlib from '@ohos.zlib';
 import { ReaderDocumentPickerActivity } from '../ReaderDocumentPickerActivity';
-import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from '../../app/diagnostics/ReaderVmJourneyDocuments';
+import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from '../../common/diagnostics/ReaderVmJourneyDocuments';
 import {
   classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC,
   type LocalRecoveryFileFormat,

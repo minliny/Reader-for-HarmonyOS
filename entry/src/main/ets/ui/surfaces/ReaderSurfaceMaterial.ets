@@ -1,6 +1,6 @@
 import deviceInfo from '@ohos.deviceInfo';
 import lazy { uiMaterial } from '@kit.ArkUI';
-import { readerHarmonyCapabilities } from '../../app/HarmonyCapabilityProbe';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerSurfaceOutlinePaint } from './ReaderReadingPanelPaint';
 import {
@@ -15,7 +15,7 @@ import {
   type ReaderSurfaceContainerKind,
   type ReaderSurfaceMaterialDecision,
   type ReaderSurfaceMaterialRole,
-} from '../../app/HarmonyCapabilityPolicy';
+} from '../../common/HarmonyCapabilityPolicy';
 
 export function defaultNavigationPreferences(): ReaderNavigationPreferences {
   return normalizeReaderNavigationPreferences(undefined);

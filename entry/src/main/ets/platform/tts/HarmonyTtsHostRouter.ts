@@ -5,7 +5,7 @@ import {
   type ReaderTtsHostSpeakRequest,
 } from '../contracts/ReaderTtsHostContract.ts';
 import type { ReaderTtsVoiceOption } from '../contracts/ReaderTtsVoiceContract.ts';
-import { ReaderStartupTrace } from '../../app/ReaderStartupTrace.ts';
+import { ReaderStartupTrace } from '../../common/ReaderStartupTrace.ts';
 import type {
   ReaderTtsMediaSessionBridge,
   ReaderTtsPublishedPlaybackState,

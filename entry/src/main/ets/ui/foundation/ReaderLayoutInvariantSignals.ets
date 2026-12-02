@@ -1,4 +1,4 @@
-import { DEBUG, BUILD_MODE_NAME } from '../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG, BUILD_MODE_NAME } from '../../common/BuildProfileFacade';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderLayoutOverlayRoots } from '../layout/ReaderLayoutOverlayRoots';

@@ -1,5 +1,5 @@
 import lazy { motion } from '@kit.MultimodalAwarenessKit';
-import { readerHarmonyCapabilities } from '../../app/HarmonyCapabilityProbe';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import type { ReaderHoldingHand } from './ReaderHoldingHand';
 
 const retiringListeners: Set<(status: motion.HoldingHandStatus) => void> =

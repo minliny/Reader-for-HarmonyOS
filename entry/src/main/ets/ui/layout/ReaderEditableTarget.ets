@@ -4,7 +4,7 @@ import { ReaderPostLayoutFrame } from './ReaderPostLayoutFrame';
 import { ReaderEditingVisibility, type ReaderEditingTarget, type ReaderEditingTargetRect } from './ReaderEditingVisibility';
 import { KeyCode } from '@kit.InputKit';
 import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../common/BuildProfileFacade';
 
 let nextEditingTarget: number = 0;
 

@@ -18,7 +18,7 @@ import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
 import {
   isReaderNativeChromeStyle,
   type ReaderNavigationPreferences,
-} from '../../app/HarmonyCapabilityPolicy';
+} from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../surfaces/ReaderSurfaceMaterial';
 
 /** Standard pages share the resolved page geometry, Scroll body, measured

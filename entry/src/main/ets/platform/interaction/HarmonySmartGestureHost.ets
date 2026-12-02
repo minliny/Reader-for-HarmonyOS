@@ -1,7 +1,7 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
 import lazy { GestureHandlingResolution, NoneActionProposal } from '@kit.ArkUI';
 import type { BaseGestureHandlingProposal } from '@kit.ArkUI';
-import { readerHarmonyCapabilities } from '../../app/HarmonyCapabilityProbe';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import type { ReaderSmartGesture, ReaderSmartGestureAction } from '../contracts/ReaderSmartGesturePolicy';
 
 export interface HarmonySmartGestureCallbacks {

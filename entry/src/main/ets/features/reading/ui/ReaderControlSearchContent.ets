@@ -7,7 +7,7 @@ import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, reade
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../../common/BuildProfileFacade';
 import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,

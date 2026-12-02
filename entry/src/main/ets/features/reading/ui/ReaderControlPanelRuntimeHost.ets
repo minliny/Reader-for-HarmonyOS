@@ -31,7 +31,7 @@ import { ReaderControlPlacement, readerControlAlignment, readerControlDockLeft, 
 import { subscribeReaderHoldingHand } from '../../../platform/interaction/HarmonyReaderGrip';
 import type { ReaderHoldingHand } from '../../../platform/interaction/ReaderHoldingHand';
 import curves from '@ohos.curves';
-import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../../common/BuildProfileFacade';
 import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
 import { copyReaderControlSessionState, createReaderControlSessionState, readerControlContentLocation, readerControlTargetLocation, readerControlSessionStateEquals, sampleReaderControlSession, collapseReaderControlSession, toggleReaderControlSession,

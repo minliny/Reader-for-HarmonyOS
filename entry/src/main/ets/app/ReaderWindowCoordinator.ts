@@ -4,6 +4,11 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { deviceInfo, type BusinessError } from '@kit.BasicServicesKit';
 import { ReaderBrightnessWriter, type ReaderBrightnessWindow } from './ReaderBrightnessWriter';
 import {
+  registerOverlayChromeAcquirer,
+  type ReaderWindowChromeStyleSpec,
+  type ReaderWindowChromeTone,
+} from '../common/ReaderOverlayChromePort';
+import {
   ReaderOverlayChromeLease,
   ReaderWindowChromeCoordinator,
   type ReaderOverlayChromeLeaseContext,
@@ -29,7 +34,7 @@ import {
   createDefaultReaderWindowMetrics,
 } from '../ui/foundation/ReaderWindowMetrics';
 
-export type ReaderWindowChromeTone = 'light' | 'dark';
+export { type ReaderWindowChromeTone };
 export type ReaderWindowOrientationPolicy = 'system' | 'portrait' | 'landscape';
 export type ReaderWindowKeyboardAvoidance = 'system' | 'local';
 
@@ -76,7 +81,7 @@ export class ReaderWindowPolicy {
 }
 
 /** One atomic system-bar visual: the painted underlay and matching foreground. */
-export class ReaderWindowChromeStyle {
+export class ReaderWindowChromeStyle implements ReaderWindowChromeStyleSpec {
   underlayColor: string;
   tone: ReaderWindowChromeTone;
   /** Exact opaque foreground from the owning surface's semantic palette. */
@@ -1118,3 +1123,17 @@ export class ReaderWindowCoordinator {
 // Bind only a getter. Metrics storage, revision publication and every window
 // lifecycle/policy operation remain on this coordinator.
 bindReaderWindowMetricsSource((): ReaderWindowMetricsSnapshot => ReaderWindowCoordinator.metrics());
+registerOverlayChromeAcquirer((
+  token: string,
+  spec: ReaderWindowChromeStyleSpec,
+  context?: ReaderOverlayChromeLeaseContext,
+): ReaderOverlayChromeLease => {
+  const style = spec instanceof ReaderWindowChromeStyle
+    ? spec
+    : new ReaderWindowChromeStyle(spec.underlayColor, spec.tone, spec.contentColor, spec.paperThemeId, spec.transparentSystemBars);
+  if (!(spec instanceof ReaderWindowChromeStyle)) {
+    style.navigationUnderlayColor = spec.navigationUnderlayColor;
+    style.navigationContentColor = spec.navigationContentColor;
+  }
+  return ReaderWindowCoordinator.acquireAppOverlayChrome(token, style, context);
+});

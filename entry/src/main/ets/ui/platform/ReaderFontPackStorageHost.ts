@@ -5,16 +5,14 @@ import {
   loadReaderFontChecked,
   registerVerifiedFontPackUriResolver,
 } from './ReaderFontLoadHost';
-import type { FontPackEntry } from '../../platform/fonts/ReaderFontPackManifest';
 import {
   isSingleSegmentFileName,
   isSingleSegmentIdentifier,
   isValidSha256Hex,
-} from '../../platform/fonts/ReaderFontPackManifest';
-import type {
-  FontPackRegistrarPort,
-  FontPackStoragePort,
-} from '../../platform/fonts/ReaderFontPackCoordinator';
+  type FontPackEntry,
+  type FontPackRegistrarPort,
+  type FontPackStoragePort,
+} from '../../common/fonts/ReaderFontPackTypes';
 
 const HASH_CHUNK_BYTES = 1024 * 1024;
 const FONT_PACK_STORAGE_VERSION = 'v1';

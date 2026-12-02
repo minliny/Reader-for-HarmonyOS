@@ -10,7 +10,7 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
 import { ReaderEditableTarget } from '../layout/ReaderEditableTarget';
-import { DEBUG } from '../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../common/BuildProfileFacade';
 import {
   readerLineHeightFp,
   ReaderTextStyle,

@@ -1,56 +1,24 @@
 import type {
+  FontPackCancellationSignal,
   FontPackEntry,
+  FontPackInstallState,
+  FontPackInstallStatus,
   FontPackManifest,
-} from './ReaderFontPackManifest';
+  FontPackRegistrarPort,
+  FontPackStoragePort,
+  FontPackTransportPort,
+} from '../../common/fonts/ReaderFontPackTypes';
+export type {
+  FontPackCancellationSignal,
+  FontPackInstallState,
+  FontPackInstallStatus,
+  FontPackRegistrarPort,
+  FontPackStoragePort,
+  FontPackTransportPort,
+};
 import {
   resolveFontPackFallbackFamily,
 } from './ReaderFontPackManifest';
-
-export type FontPackInstallStatus =
-  | 'not_installed'
-  | 'downloading'
-  | 'verifying'
-  | 'installed'
-  | 'failed'
-  | 'cancelled';
-
-export interface FontPackInstallState {
-  readonly family: string;
-  readonly fallbackFamily: string;
-  readonly status: FontPackInstallStatus;
-  readonly receivedBytes: number;
-  readonly totalBytes: number;
-  readonly localUri?: string;
-  readonly errorMessage?: string;
-}
-
-export interface FontPackCancellationSignal {
-  isCancelled(): boolean;
-  onCancel(listener: () => void): void;
-}
-
-export interface FontPackTransportPort {
-  download(
-    entry: FontPackEntry,
-    stagingPath: string,
-    signal: FontPackCancellationSignal,
-    onProgress: (receivedBytes: number, totalBytes: number) => void,
-  ): Promise<void>;
-}
-
-export interface FontPackStoragePort {
-  stagingPathFor(packVersion: string, entry: FontPackEntry): string;
-  finalPathFor(packVersion: string, entry: FontPackEntry): string;
-  fileUriFor(finalPath: string): string;
-  existsValid(finalPath: string, entry: FontPackEntry): Promise<boolean>;
-  verifyStagedFile(stagingPath: string, entry: FontPackEntry): Promise<void>;
-  promoteStagedFile(stagingPath: string, finalPath: string): Promise<void>;
-  removeIfPresent(path: string): Promise<void>;
-}
-
-export interface FontPackRegistrarPort {
-  registerVerifiedFont(family: string, uri: string): Promise<void>;
-}
 
 class CancellationSignalSource implements FontPackCancellationSignal {
   private cancelled = false;

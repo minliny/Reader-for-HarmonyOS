@@ -6,7 +6,7 @@ import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { FrameCallback } from '@kit.ArkUI';
 import { accessibility } from '@kit.AccessibilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DEBUG } from '../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../common/BuildProfileFacade';
 
 class ReaderToggleFocusFrame extends FrameCallback {
   private readonly action: () => void;
