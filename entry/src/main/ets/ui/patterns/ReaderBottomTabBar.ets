@@ -81,14 +81,17 @@ export struct ReaderBottomTabBar {
           readerAppColor('app.navigation.floatingSurface', this.scheme))
         .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
         .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
-        .shadow(this.material().frosted ? READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
-        .clip(false)
+        .clip(true)
         .hitTestBehavior(HitTestMode.Default)
         .onTouch((): void => {})
         .onAreaChange(this.measurementHandler(this.surfaceWidth, this.fontScale));
       }
     }.width(this.hasPaintGeometry() ? this.surfaceWidth : 0)
-      .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) }).clip(false)
+      .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
+      .borderRadius(this.hasPaintGeometry() ? this.materialRadius() : 0)
+      .shadow(!this.hasPaintGeometry() || this.material().native || this.material().frosted ?
+        READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
+      .clip(false)
       .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants');
   }

@@ -170,50 +170,54 @@ export struct ReaderReadingTopBar {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Row({ space: this.variant === 'reading' ? 4 : 0 }) {
-        this.leading();
-        Column({ space: this.variant === 'manga' ? 1 : this.variant === 'reading' ? 5 : 6 }) {
-          Text(this.bookTitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, true, this.scheme, this.titleFontScale()));
-          if (this.resolvedSubtitle().showSource) {
-            Row() {
+      Stack({ alignContent: Alignment.Center }) {
+        Row({ space: this.variant === 'reading' ? 4 : 0 }) {
+          this.leading();
+          Column({ space: this.variant === 'manga' ? 1 : this.variant === 'reading' ? 5 : 6 }) {
+            Text(this.bookTitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, true, this.scheme, this.titleFontScale()));
+            if (this.resolvedSubtitle().showSource) {
+              Row() {
+                Text(this.resolvedSubtitle().primary)
+                  .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), false))
+                  .flexShrink(0);
+                Text(this.resolvedSubtitle().sourceTail)
+                  .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), true))
+                  .layoutWeight(1)
+                  .constraintSize({ minWidth: 0 });
+              }.width('100%').alignItems(VerticalAlign.Center);
+            } else {
               Text(this.resolvedSubtitle().primary)
-                .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), false))
-                .flexShrink(0);
-              Text(this.resolvedSubtitle().sourceTail)
-                .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale(), true))
-                .layoutWeight(1)
-                .constraintSize({ minWidth: 0 });
-            }.width('100%').alignItems(VerticalAlign.Center);
-          } else {
-            Text(this.resolvedSubtitle().primary)
-              .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale()));
-          }
-        }.layoutWeight(1)
-          .constraintSize({ minWidth: 0 })
-          .margin({ left: this.variant === 'directory' ? 8 : 0 })
-          .alignItems(this.variant === 'reading' ? HorizontalAlign.Start : HorizontalAlign.Center)
-          .onAreaChange((_previous: Area, current: Area): void => {
-            if (this.variant !== 'reading') return;
-            const width = Number(current.width);
-            if (Number.isFinite(width) && width > 0 && Math.abs(width - this.subtitleWidthVp) > 0.5) {
-              this.subtitleWidthVp = width;
+                .attributeModifier(new ReaderReadingTopBarTitle(this.variant, false, this.scheme, this.titleFontScale()));
             }
-          });
-        this.trailing();
+          }.layoutWeight(1)
+            .constraintSize({ minWidth: 0 })
+            .margin({ left: this.variant === 'directory' ? 8 : 0 })
+            .alignItems(this.variant === 'reading' ? HorizontalAlign.Start : HorizontalAlign.Center)
+            .onAreaChange((_previous: Area, current: Area): void => {
+              if (this.variant !== 'reading') return;
+              const width = Number(current.width);
+              if (Number.isFinite(width) && width > 0 && Math.abs(width - this.subtitleWidthVp) > 0.5) {
+                this.subtitleWidthVp = width;
+              }
+            });
+          this.trailing();
+        }.width('100%').height('100%')
+          .padding(this.variant === 'reading' ? { left: 8, right: 8 } : 0)
+          .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+          .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
       }.width('100%').height('100%')
-        .padding(this.variant === 'reading' ? { left: 8, right: 8 } : 0)
-        .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
-        .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
+        .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
+          Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
+        .backgroundEffect(this.materialDecision().frosted ? readerHeaderVeilMaterial(true, this.scheme) : undefined)
+        .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
+          { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+        .borderRadius(this.resolvedHeight() / 2)
+        .clip(true)
+        .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()));
     }.width(this.barWidth).height(this.resolvedHeight())
-      .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
-        Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
-      .backgroundEffect(this.materialDecision().frosted ? readerHeaderVeilMaterial(true, this.scheme) : undefined)
-      .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
-        { width: 1, color: readerHeaderVeilBorder(this.scheme) })
       .borderRadius(this.resolvedHeight() / 2)
-      .clip(false)
       .shadow(this.materialDecision().native || this.materialDecision().frosted ? READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
-      .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()))
+      .clip(false)
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});
   }

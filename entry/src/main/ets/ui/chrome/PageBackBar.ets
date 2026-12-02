@@ -102,7 +102,8 @@ export struct PageBackBar {
 
   @Builder
   private panel() {
-    Row({ space: this.variant === 'standard' ? TOK_SPACE_CONTROL_INLINE : 0 }) {
+    Stack({ alignContent: Alignment.Center }) {
+      Row({ space: this.variant === 'standard' ? TOK_SPACE_CONTROL_INLINE : 0 }) {
       if (this.leadingActionLabel.length > 0) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Text(this.leadingActionLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
@@ -182,6 +183,25 @@ export struct PageBackBar {
       } else if (this.centered) {
         Blank().width(this.variant === 'mangaDirectory' ? visual.headerSlot : 44).height(this.variant === 'mangaDirectory' ? visual.headerSlot : 44);
       }
+      }
+      .width('100%')
+      .constraintSize({ minHeight: this.barHeight() })
+      .padding({ left: this.leftInset(), right: this.rightInset(),
+        top: this.verticalInset(),
+        bottom: this.verticalInset() })
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.panelBackground())
+      .backgroundEffect(this.nativeChrome() ? undefined :
+        (this.surfaceMaterial()?.frosted === true ?
+          readerFrostedBarMaterial(this.appThemeScheme) : undefined))
+      .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
+        { width: this.surfaceMaterial()?.native || !this.framed() ? 0 :
+          this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
+          color: this.surfaceMaterial()?.native ? Color.Transparent : this.veil() ?
+            readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
+      .borderRadius(this.panelRadius())
+      .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid'))
+      .attributeModifier(new ReaderImmersiveMaterialModifier(this.surfaceMaterial()));
     }
     .width('100%')
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
@@ -190,24 +210,11 @@ export struct PageBackBar {
             ? this.layoutExpectedTopGapVp : this.effectiveFloating() ? APP_FLOATING_HEADER_TOP_GAP : 0 } as LayoutInvariantTag : undefined)
     .constraintSize({ minHeight: this.barHeight(),
       maxWidth: this.effectiveFloating() ? 580 : undefined })
-    .padding({ left: this.leftInset(), right: this.rightInset(),
-      top: this.verticalInset(),
-      bottom: this.verticalInset() })
-    .alignItems(VerticalAlign.Center)
-    .backgroundColor(this.panelBackground())
-    .backgroundEffect(this.nativeChrome() ? undefined :
-      (this.surfaceMaterial()?.frosted === true ?
-        readerFrostedBarMaterial(this.appThemeScheme) : undefined))
-    .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
-      { width: this.surfaceMaterial()?.native || !this.framed() ? 0 :
-        this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
-        color: this.surfaceMaterial()?.native ? Color.Transparent : this.veil() ?
-          readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
     .borderRadius(this.panelRadius())
-    .clip(this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid')
-    .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.surfaceMaterial()?.native ? undefined :
+    .shadow(this.nativeChrome() || this.surfaceMaterial()?.frosted === true ? READER_NO_SHADOW :
+      this.surfaceMaterial()?.native ? undefined :
       readerSurfaceElevation(this.raised() ? 'raised' : this.effectiveFloating() && this.elevation === 'floating' ? 'floating' : 'fixed', this.appThemeScheme))
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.surfaceMaterial()))
+    .clip(false)
     .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(this.nativeChrome() || this.veil() || this.surface === 'solid'))
     .onTouch((): void => {})
     .onAreaChange(this.panelAreaChangeHandler());

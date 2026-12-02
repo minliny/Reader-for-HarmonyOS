@@ -5,7 +5,7 @@ import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../applic
 import { readerDocumentSaveMessage } from '../../../app/composition/ReaderSharePresentationBridge';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
-import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { ReaderPanelFrame, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
 import type {
   ReaderNavigationPreferences,
   ReaderSurfaceMaterialDecision,
@@ -723,7 +723,7 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
   }
   dockPageRowHeight(): number { return 44 + 3 + Math.max(16, 15 * this.controlFontScale()); }
   dockActionHeight(): number { return Math.max(58, 22 + 4 + 16.5 * this.controlFontScale() + 12); }
-  dockHeight(): number { return this.dockPageRowHeight() + 4 + this.dockActionHeight() + 1 + 24; }
+  dockHeight(): number { return this.dockPageRowHeight() + 4 + this.dockActionHeight() + 1 + 26; }
   dockWidth(insets: ReaderInsetsVp): number {
     return Math.min(560, Math.max(1, this.scene.reader().viewportWidth - 60 - insets.left - insets.right));
   }
@@ -862,14 +862,26 @@ export function MangaReaderChromeContent($$: MangaReaderChromeContentInput) {
       .position($$.host.topControlsPosition())
       .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
     if ($$.host.bottomControlViewportHeight() > 12) {
-      Scroll() { MangaBottomControls({host: $$.host }); }
-        .width($$.host.dockWidth($$.host.scene.window.interactiveInsets($$.host.scene.window.windowMetricsRevision)))
+      Column() {
+        Column() {
+          Scroll() { MangaBottomControls({ host: $$.host }); }
+            .width('100%')
+            .height('100%')
+            .enableScrollInteraction($$.host.bottomControlViewportHeight() < $$.host.dockHeight() + 12)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.None);
+        }.width('100%').height('100%')
+          .attributeModifier(new ReaderPanelFrame('manga-dock', $$.host.floatingChromeScheme('floatingDock'), false, undefined,
+            $$.host.surfaceMaterial('floatingDock')));
+      }.width($$.host.dockWidth($$.host.scene.window.interactiveInsets($$.host.scene.window.windowMetricsRevision)))
         .height($$.host.bottomControlViewportHeight() - 12)
         .position($$.host.bottomControlsPosition())
+        .borderRadius(24)
+        .shadow(readerPanelOuterShadow('manga-dock', $$.host.floatingChromeScheme('floatingDock'),
+          $$.host.surfaceMaterial('floatingDock')))
+        .clip(false)
         .hitTestBehavior(HitTestMode.Default)
-        .enableScrollInteraction($$.host.bottomControlViewportHeight() < $$.host.dockHeight() + 12)
-        .clip($$.host.bottomControlViewportHeight() < $$.host.dockHeight() + 12)
-        .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None);
+        .onTouch((): void => {});
     }
   }
 
@@ -1057,10 +1069,7 @@ function MangaBottomControls($$: MangaBottomControlsInput) {
         MangaFooterAction($$.host, (): Resource => ($$.host.floatingChromeScheme('floatingDock') === 'night' ? $r('app.media.reader_settings_header_theme_night') : $r('app.media.reader_settings_header')), '设置', 'settings');
       }.width('100%').height($$.host.dockActionHeight() + 1).border({ width: { top: 1 }, color: $$.host.lineColor($$.host.floatingChromeScheme('floatingDock')) });
     }.width('100%').padding({ left: 14, right: 14, top: 13, bottom: 11 })
-      .attributeModifier(new ReaderPanelFrame('manga-dock', $$.host.floatingChromeScheme('floatingDock'), false, undefined,
-        $$.host.surfaceMaterial('floatingDock')))
-      .hitTestBehavior(HitTestMode.Default)
-      .onTouch((): void => {});
+      .hitTestBehavior(HitTestMode.Default);
   }
 
 @Builder

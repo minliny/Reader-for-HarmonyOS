@@ -28,7 +28,7 @@ import { ReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
-import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
@@ -575,7 +575,8 @@ export struct LocalBookDetailActionDock {
       }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None);
 
       Stack({ alignContent: Alignment.Center }) {
-        Row({ space: this.dockGap }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: this.dockGap }) {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Text(this.readingLabel).width('100%')
               .constraintSize({ minHeight: 44 })
@@ -636,13 +637,17 @@ export struct LocalBookDetailActionDock {
         }.width('100%')
           .constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
         // The viewport-bottom owner aligns this complete measured surface.
+        }.width('100%')
+          .constraintSize({ minHeight: this.isManga ? this.mangaSpec.detailDockHeight : DETAIL_DOCK_HEIGHT })
+          .padding(this.dockPadding)
+          .attributeModifier(new ReaderPanelFrame('floating-action-dock', this.appThemeScheme, false, this.dockNativeShape,
+            this.floatingDockMaterial));
       }.width('100%')
         .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'primary-dock', id: 'detail-dock' } as LayoutInvariantTag : undefined)
-        .constraintSize({ minHeight: this.isManga ? this.mangaSpec.detailDockHeight : DETAIL_DOCK_HEIGHT })
-        .padding(this.dockPadding)
-        .attributeModifier(new ReaderPanelFrame('floating-action-dock', this.appThemeScheme, false, this.dockNativeShape,
-          this.floatingDockMaterial))
+        .borderRadius(readerPanelOuterRadius('floating-action-dock', false, this.dockNativeShape))
+        .shadow(readerPanelOuterShadow('floating-action-dock', this.appThemeScheme, this.floatingDockMaterial))
+        .clip(false)
         .hitTestBehavior(HitTestMode.Default)
         .onTouch((): void => {})
         .onAreaChange(this.onDockAreaChange);

@@ -83,7 +83,7 @@ export struct MainTabBar {
       { width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
     .borderRadius(this.railRadius())
     .attributeModifier(new ReaderImmersiveMaterialModifier(this.material()))
-    .clip(false)
+    .clip(true)
     .onAreaChange((_old: Area, area: Area): void => this.recordRaisedSurface(true, area))
     .hitTestBehavior(HitTestMode.Transparent);
     }.width(MAIN_TAB_RAIL_WIDTH).clip(false).hitTestBehavior(HitTestMode.Transparent);

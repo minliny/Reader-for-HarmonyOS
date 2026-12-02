@@ -330,21 +330,78 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   for (const rel of [
     'features/reading/ui/ReaderControlPanel.ets',
+    'features/reading/ui/ReaderSessionCapsule.ets',
+    'features/manga/ui/MangaReaderChrome.ets',
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderBoundedSurface.ets',
     'ui/surfaces/ReaderPanelFrame.ets',
     'features/settings/ui/SettingsSelectOverlay.ets',
     'ui/controls/ReaderSelectPanel.ets',
     'ui/chrome/ReaderReadingTopBar.ets',
+    'ui/chrome/PageBackBar.ets',
     'ui/patterns/ReaderBottomTabBar.ets',
     'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
   ]) {
     const content = readFileSync(join(etsRoot, rel), 'utf8');
-    assert.match(content, /READER_NO_SHADOW/, `${rel} must suppress drop shadow on frosted surfaces via READER_NO_SHADOW`);
+    assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow/, `${rel} must suppress drop shadow on frosted surfaces`);
   }
+
+  assert.match(controlPanel, /this\.surfaceMaterial\('controlPanel'\)\.native\s*\|\|\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\s*\?\s*READER_NO_SHADOW/,
+    'ReaderControlPanel motion shell must suppress shadow when frosted');
+  assert.match(controlPanel, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
+    'ReaderControlPanel frosted inner shell must enable .clip(true)');
+
+  const sessionCapsule = readFileSync(join(etsRoot, 'features/reading/ui/ReaderSessionCapsule.ets'), 'utf8');
+  assert.match(sessionCapsule, /this\.material\?\.frosted\s*===\s*true[\s\S]*?\.shadow\(READER_NO_SHADOW\)[\s\S]*?\.clip\(true\)/,
+    'ReaderSessionCapsule frosted branch must clear shadow and enable .clip(true)');
+
+  assert.match(backBar, /this\.nativeChrome\(\)\s*\|\|\s*this\.surfaceMaterial\(\)\?\.frosted\s*===\s*true\s*\?\s*READER_NO_SHADOW/,
+    'PageBackBar must suppress shadow when frosted');
+
+  const mangaChrome = readFileSync(join(etsRoot, 'features/manga/ui/MangaReaderChrome.ets'), 'utf8');
+  assert.match(mangaChrome, /Scroll\(\)\s*\{\s*MangaBottomControls[\s\S]*?new ReaderPanelFrame\('manga-dock'[\s\S]*?readerPanelOuterShadow\('manga-dock'/,
+    'MangaReaderChromeContent Scroll must sit inside the clipped ReaderPanelFrame container with outer shadow outside');
+
+  const panelFrame = readFileSync(join(etsRoot, 'ui/surfaces/ReaderPanelFrame.ets'), 'utf8');
+  assert.equal(/\.shadow\(shadow\)/.test(panelFrame), false,
+    'ReaderPanelFrame applyMaterialPaint must not attach non-zero shadow to clipped inner nodes');
+  for (const frameCase of [
+    "case 'floating-action-dock':",
+    "case 'reader-menu':",
+    "if (this.id === 'manga-directory-sheet')",
+    "if (this.id === 'manga-dock')",
+  ]) {
+    const idx = panelFrame.indexOf(frameCase);
+    assert.ok(idx >= 0, `ReaderPanelFrame must define ${frameCase}`);
+    const returnIdx = panelFrame.indexOf('return;', idx);
+    assert.ok(returnIdx > idx);
+    assert.match(panelFrame.slice(idx, returnIdx + 7), /\.clip\(true\)/,
+      `ReaderPanelFrame ${frameCase} must enable .clip(true)`);
+  }
+
+  const boundedSurface = readFileSync(join(etsRoot, 'ui/surfaces/ReaderBoundedSurface.ets'), 'utf8');
+  assert.match(boundedSurface, /\.shadow\(READER_NO_SHADOW\)/,
+    'ReaderBoundedFrameModifier applyMaterialFrame must keep READER_NO_SHADOW on clipped inner nodes');
+  const sourceSwitchIdx = boundedSurface.indexOf("if (this.id === 'source-switch-window')");
+  assert.ok(sourceSwitchIdx >= 0);
+  const sourceSwitchReturnIdx = boundedSurface.indexOf('return;', sourceSwitchIdx);
+  assert.ok(sourceSwitchReturnIdx > sourceSwitchIdx);
+  assert.match(boundedSurface.slice(sourceSwitchIdx, sourceSwitchReturnIdx + 7), /\.clip\(true\)/,
+    'ReaderBoundedSurface source-switch-window must enable .clip(true)');
+
+  const readingTopBar = readFileSync(join(etsRoot, 'ui/chrome/ReaderReadingTopBar.ets'), 'utf8');
+  assert.match(readingTopBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
+    'ReaderReadingTopBar frosted inner container must enable .clip(true)');
+
+  const bottomTabBar = readFileSync(join(etsRoot, 'ui/patterns/ReaderBottomTabBar.ets'), 'utf8');
+  assert.match(bottomTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
+    'ReaderBottomTabBar frosted inner container must enable .clip(true)');
+
+  const mainTabBar = readFileSync(join(etsRoot, 'app/navigation/MainTabBar.ets'), 'utf8');
+  assert.match(mainTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
+    'MainTabBar frosted rail container must enable .clip(true)');
 
   assert.match(surfaceSpecs, /export function readerFloatingHudShadow\([\s\S]*fill:\s*false/);
   assert.match(controlPanel, /readerFloatingHudShadow/);
-  const readingTopBar = readFileSync(join(etsRoot, 'ui/chrome/ReaderReadingTopBar.ets'), 'utf8');
   assert.match(readingTopBar, /readerFloatingHudShadow/);
 });

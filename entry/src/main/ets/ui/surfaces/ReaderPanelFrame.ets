@@ -13,6 +13,41 @@ export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'rea
   'reader-quick-fill' | 'reader-full-fill' | 'manga-toolbar' | 'manga-dock' |
   'manga-directory-sheet' | 'manga-directory-rail' | 'manga-chapter-end';
 
+export type ReaderOuterShadowFrameId = 'manga-dock' | 'floating-action-dock' | 'manga-directory-sheet';
+
+/** Resolve the outer container shadow so clipped frosted/solid inner nodes never host drop shadows. */
+export function readerPanelOuterShadow(id: ReaderOuterShadowFrameId, scheme: string,
+  material: ReaderSurfaceMaterialDecision | undefined, side: boolean = false): ShadowOptions {
+  if (material?.native === true || material?.frosted === true) {
+    return READER_NO_SHADOW;
+  }
+  if (id === 'manga-dock') {
+    return readerSurfaceElevation('sheet', scheme);
+  }
+  if (id === 'floating-action-dock') {
+    return readerSurfaceElevation('raised', scheme);
+  }
+  return side ? {
+    radius: 32 * readerWindowMetrics().densityPixels,
+    color: readerAppColor('app.shadow.sheet', scheme),
+    offsetX: -14 * readerWindowMetrics().densityPixels,
+    offsetY: 0,
+  } : readerSurfaceElevation('sheet', scheme);
+}
+
+/** Resolve outer border radius matching the inner ReaderPanelFrame clipping geometry. */
+export function readerPanelOuterRadius(id: ReaderOuterShadowFrameId, side: boolean = false,
+  raisedShape?: ReaderRaisedShape): number | OutlineRadiuses {
+  if (id === 'manga-dock') {
+    return 24;
+  }
+  if (id === 'floating-action-dock') {
+    return raisedShape?.radius ?? TOK_RADIUS_XL;
+  }
+  const radius = side ? 0 : DIRECTORY_CHROME_VISUAL.quickSheetRadius;
+  return { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 };
+}
+
 /** Paint the host's frame in place. Measurement, positioning, input and animation
  * stay with the existing owner, so a morph keeps the same native actors. */
 export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
@@ -38,9 +73,8 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         const borderColor = readerAppColor('app.navigation.floatingBorder', this.scheme);
         const radius = this.raisedShape?.radius ?? TOK_RADIUS_XL;
         this.applyMaterialPaint(instance, readerAppColor('app.surface.dock', this.scheme),
-          { width: TOK_BORDER_W, color: borderColor }, readerSurfaceElevation('raised', this.scheme),
-          readerNativeSurfaceOutline(this.scheme, radius));
-        instance.borderRadius(radius).clip(false);
+          { width: TOK_BORDER_W, color: borderColor }, readerNativeSurfaceOutline(this.scheme, radius));
+        instance.borderRadius(radius).clip(true);
         return;
       }
       case 'reader': {
@@ -61,8 +95,8 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         if (this.material !== undefined) {
           this.applyMaterialPaint(instance, readerAppColor('TOK_READ_SURFACE', this.scheme),
             { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) },
-            readerSurfaceElevation('popover', this.scheme), readerNativeSurfaceOutline(this.scheme, 12));
-          instance.borderRadius(12);
+            readerNativeSurfaceOutline(this.scheme, 12));
+          instance.borderRadius(12).clip(true);
           return;
         }
         instance.backgroundColor(this.frostedInner ?
@@ -115,7 +149,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   }
 
   private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor, border: BorderOptions | undefined,
-    shadow: ShadowOptions, outline: OutlineOptions): void {
+    outline: OutlineOptions): void {
     if (this.material?.native) {
       instance.backgroundEffect(undefined).backgroundColor(Color.Transparent);
       applyReaderImmersiveMaterial(instance, this.material, true, true);
@@ -128,7 +162,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     } else {
       applyReaderImmersiveMaterial(instance, this.material, true, true);
       instance.backgroundEffect(undefined)
-        .backgroundColor(background).border(border).shadow(shadow).outline(undefined);
+        .backgroundColor(background).border(border).shadow(READER_NO_SHADOW).outline(undefined);
     }
   }
 
@@ -138,19 +172,15 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'manga-directory-sheet') {
       const radius = this.side ? 0 : DIRECTORY_CHROME_VISUAL.quickSheetRadius;
       const corners: OutlineRadiuses = { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 };
-      const shadow: ShadowOptions = this.side ? {
-        radius: 32 * readerWindowMetrics().densityPixels, color: readerAppColor('app.shadow.sheet', this.scheme),
-        offsetX: -14 * readerWindowMetrics().densityPixels, offsetY: 0,
-      } : readerSurfaceElevation('sheet', this.scheme);
-      this.applyMaterialPaint(instance, surface, this.side ? { width: { left: 1 }, color: line } : undefined, shadow,
+      this.applyMaterialPaint(instance, surface, this.side ? { width: { left: 1 }, color: line } : undefined,
         readerNativeSurfaceOutline(this.scheme, corners, this.side ? 'left' : 'top'));
       instance.borderRadius(corners).clip(true);
       return;
     }
     if (this.id === 'manga-dock') {
       this.applyMaterialPaint(instance, surface, { width: TOK_BORDER_W, color: line },
-        readerSurfaceElevation('sheet', this.scheme), readerNativeSurfaceOutline(this.scheme, 24));
-      instance.borderRadius(24).clip(false);
+        readerNativeSurfaceOutline(this.scheme, 24));
+      instance.borderRadius(24).clip(true);
       return;
     }
     instance.backgroundColor(surface);

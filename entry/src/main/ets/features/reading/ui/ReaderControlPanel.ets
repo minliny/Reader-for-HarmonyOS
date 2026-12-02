@@ -499,19 +499,26 @@ export struct ReaderControlPanel {
       ReaderControlTopBar({ owner: this.topBarOwner });
       if (this.minimumHost.hasBasePresentation() || !this.motion.directSheetVisible()) {
       Stack({ alignContent: Alignment.TopStart }) {
-        Stack()
+        Stack({ alignContent: Alignment.TopStart }) {
+          Stack()
+            .width('100%').height('100%')
+            .backgroundColor(this.motionPaint.visualVisibilityProgress > 0 && this.surfaceMaterial('controlPanel').frosted ?
+              Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.appScheme))
+            .backgroundEffect(this.motionPaint.visualVisibilityProgress > 0 &&
+              this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
+            .borderRadius(TOK_RADIUS_XL)
+            .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) })
+            .clip(true)
+            .hitTestBehavior(HitTestMode.None);
+        }
           .id('reader-control-motion-shell')
           .width(this.motion.baseLayoutFrame().shell.width).height(this.motion.baseLayoutFrame().shell.height)
           .position({ x: 0, y: this.motion.baseLayoutFrame().shell.y })
-          .backgroundColor(this.motionPaint.visualVisibilityProgress > 0 && this.surfaceMaterial('controlPanel').frosted ?
-            Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.appScheme))
-          .backgroundEffect(this.motionPaint.visualVisibilityProgress > 0 &&
-            this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
           .borderRadius(TOK_RADIUS_XL)
-          .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) })
           .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-          .shadow(this.surfaceMaterial('controlPanel').native ?
+          .shadow(this.surfaceMaterial('controlPanel').native || this.surfaceMaterial('controlPanel').frosted ?
             READER_NO_SHADOW : readerFloatingHudShadow(this.appScheme, 'bottom'))
+          .clip(false)
           .opacity(this.motion.baseLayoutFrame().shell.opacity)
           // The shell is a visual actor only.  A full-size Block here steals
           // pointer hit testing from the mounted header/content actors below,
