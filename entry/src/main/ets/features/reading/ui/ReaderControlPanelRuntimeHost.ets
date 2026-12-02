@@ -19,7 +19,7 @@ import type { ReaderControlGestureConfig } from './ReaderControlGestureDriver';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderControlGeometry } from './ReaderControlGeometry';
 import { ReaderControlPlacement, readerControlAlignment, type ReaderControlAlignment } from './ReaderControlPlacement';
-import { subscribeReaderHoldingHand } from '../../../platform/interaction/HarmonyReaderGrip';
+import { subscribeReaderHoldingHand, type ReaderHoldingHandSubscriptionStatus } from '../../../platform/interaction/HarmonyReaderGrip';
 import type { ReaderHoldingHand } from '../../../platform/interaction/ReaderHoldingHand';
 import curves from '@ohos.curves';
 import { DEBUG } from '../../../common/BuildProfileFacade';
@@ -1048,6 +1048,10 @@ export class ReaderControlPanelRuntimeHost {
       this.unbindHoldingHand = subscribeReaderHoldingHand((hand: ReaderHoldingHand): void => {
         this.holdingHand = hand;
         this.refreshDockPlacement();
+      }, (status: ReaderHoldingHandSubscriptionStatus, detail?: string): void => {
+        if (status === 'failed' || status === 'retired-busy') {
+          hilog.warn(0x5244, 'Reader', 'Control panel grip subscription %{public}s %{private}s', status, detail ?? '');
+        }
       });
     } else {
       this.unbindHoldingHand?.();

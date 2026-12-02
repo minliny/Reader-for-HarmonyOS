@@ -30,16 +30,18 @@ export class ReaderMenuActionView {
   readonly tone: ReaderActionTone;
   readonly showChevron: boolean;
   readonly busy: boolean;
+  readonly symbol: Resource | undefined;
   constructor(
     id: string, label: string, enabled: boolean = true,
     icon: Resource | undefined = undefined, accessibilityLabel: string = label,
     section: string = '', secondary: string = '', trailing: string = '',
     tone: ReaderActionTone = 'default', showChevron: boolean = false, busy: boolean = false,
+    symbol: Resource | undefined = undefined,
   ) {
     this.id = id; this.label = label; this.enabled = enabled;
     this.icon = icon; this.accessibilityLabel = accessibilityLabel;
     this.section = section; this.secondary = secondary; this.trailing = trailing;
-    this.tone = tone; this.showChevron = showChevron; this.busy = busy;
+    this.tone = tone; this.showChevron = showChevron; this.busy = busy; this.symbol = symbol;
   }
 }
 
@@ -112,11 +114,18 @@ export struct ReaderActionMenuSurface {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Stack({ alignContent: Alignment.TopStart }) {
       Row({ space: this.spec().actionIconSize > 0 ? this.spec().actionIconGap : 0 }) {
-        if (this.spec().actionIconSize > 0 && this.action(id).icon !== undefined) {
+        if (this.spec().actionIconSize > 0 && (this.action(id).icon !== undefined || this.action(id).symbol !== undefined)) {
           if (this.action(id).busy) {
             LoadingProgress().width(this.spec().actionIconSize).height(this.spec().actionIconSize)
               .color(readerAppColor(this.spec().actionTextRole, this.effectiveScheme()))
               .enableLoading(this.foreground && !this.reduceMotion).accessibilityLevel('no');
+          } else if (this.action(id).symbol !== undefined) {
+            SymbolGlyph(this.action(id).symbol!)
+              .fontSize(this.spec().actionIconSize)
+              .fontWeight(FontWeight.Medium)
+              .fontColor([readerAppColor(this.spec().actionTextRole, this.effectiveScheme())])
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              .accessibilityLevel('no');
           } else {
             Image(this.action(id).icon)
               .width(this.spec().actionIconSize).height(this.spec().actionIconSize)
@@ -161,10 +170,19 @@ export struct ReaderActionMenuSurface {
     Column({ space: 0 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: this.actionSheetSpec().rowGap }) {
-        if (this.action(id).icon !== undefined) {
+        if (this.action(id).icon !== undefined || this.action(id).symbol !== undefined) {
           Stack({ alignContent: Alignment.Center }) {
-            Image(this.action(id).icon).width(this.actionSheetSpec().iconSize).height(this.actionSheetSpec().iconSize)
-              .objectFit(ImageFit.Contain).accessibilityLevel('no');
+            if (this.action(id).symbol !== undefined) {
+              SymbolGlyph(this.action(id).symbol!)
+                .fontSize(this.actionSheetSpec().iconSize)
+                .fontWeight(FontWeight.Medium)
+                .fontColor([Color.White])
+                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                .accessibilityLevel('no');
+            } else {
+              Image(this.action(id).icon).width(this.actionSheetSpec().iconSize).height(this.actionSheetSpec().iconSize)
+                .objectFit(ImageFit.Contain).accessibilityLevel('no');
+            }
           }.width(this.actionSheetSpec().iconContainer).height(this.actionSheetSpec().iconContainer)
             .backgroundColor(readerAppColor(this.action(id).tone === 'danger' ? 'TOK_DOWNLOAD_DANGER' : 'TOK_GREEN', this.effectiveScheme()))
             .borderRadius(this.actionSheetSpec().iconRadius);
@@ -190,8 +208,12 @@ export struct ReaderActionMenuSurface {
           }.alignItems(HorizontalAlign.End).constraintSize({ maxWidth: '42%' }).flexShrink(1);
         }
         if (this.action(id).showChevron) {
-          Image(this.effectiveScheme() === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(this.actionSheetSpec().chevronSize).height(this.actionSheetSpec().chevronSize);
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(this.actionSheetSpec().chevronSize)
+            .fontWeight(FontWeight.Medium)
+            .fontColor([this.color('muted')])
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .accessibilityLevel('no');
         }
       }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(this.actionSheetSpec().rowHeight,
         this.actionSheetSpec().labelLineHeight, this.fontScale()) })

@@ -446,6 +446,7 @@ export struct ReadingExperience {
   }, this.sourceSwitchScene);
   @Prop bookTitle: string = '';
   @Prop bookAuthor: string = '';
+  @Prop bookCoverUrl: string = '';
   @Prop sourceName: string = '';
   @Prop totalChapters: number = 0;
   @Prop @Watch('onControlDirectoryDataChanged') directoryEntries: LocalReadingTocEntry[] = [];
@@ -481,6 +482,7 @@ export struct ReadingExperience {
     bookKind: (): string | undefined => this.bookKind,
     bookTitle: (): string => this.bookTitle,
     bookAuthor: (): string => this.bookAuthor,
+    bookCoverUrl: (): string => this.bookCoverUrl,
     localSourceId: LOCAL_READING_SOURCE_ID,
     chapterSelectionToken: (): number => this.chapterSelectionToken,
     advanceChapterSelectionToken: (): number => { this.chapterSelectionToken += 1; return this.chapterSelectionToken; },

@@ -1,6 +1,9 @@
 import lazy { motion } from '@kit.MultimodalAwarenessKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import type { ReaderHoldingHand } from './ReaderHoldingHand';
+
+export type ReaderHoldingHandSubscriptionStatus = 'subscribed' | 'unsupported' | 'retired-busy' | 'failed';
 
 const retiringListeners: Set<(status: motion.HoldingHandStatus) => void> =
   new Set<(status: motion.HoldingHandStatus) => void>();
@@ -16,17 +19,27 @@ function removeHoldingHandListener(listener: (status: motion.HoldingHandStatus) 
     motion.off('holdingHandChanged', listener);
     retiringListeners.delete(listener);
     return true;
-  } catch (_) {
+  } catch (error) {
     retiringListeners.add(listener);
+    hilog.warn(0x5244, 'Reader', 'HoldingHand unsubscribe failed: %{private}s', String(error));
     return false;
   }
 }
 
 /** Registration verifies device support and the system-granted permission. */
-export function subscribeReaderHoldingHand(publish: (hand: ReaderHoldingHand) => void): (() => void) | undefined {
-  if (!readerHarmonyCapabilities().grip) return undefined;
+export function subscribeReaderHoldingHand(
+  publish: (hand: ReaderHoldingHand) => void,
+  onStatus?: (status: ReaderHoldingHandSubscriptionStatus, detail?: string) => void,
+): (() => void) | undefined {
+  if (!readerHarmonyCapabilities().grip) {
+    onStatus?.('unsupported');
+    return undefined;
+  }
   for (const retiring of retiringListeners) {
-    if (!removeHoldingHandListener(retiring)) return undefined;
+    if (!removeHoldingHandListener(retiring)) {
+      onStatus?.('retired-busy');
+      return undefined;
+    }
   }
   let current: ((hand: ReaderHoldingHand) => void) | undefined = publish;
   const onChange = (status: motion.HoldingHandStatus): void => {
@@ -34,8 +47,12 @@ export function subscribeReaderHoldingHand(publish: (hand: ReaderHoldingHand) =>
   };
   try {
     motion.on('holdingHandChanged', onChange);
-  } catch (_) {
+    onStatus?.('subscribed');
+  } catch (error) {
     current = undefined;
+    const detail = String(error);
+    hilog.warn(0x5244, 'Reader', 'HoldingHand subscribe failed: %{private}s', detail);
+    onStatus?.('failed', detail);
     return undefined;
   }
   return (): void => {

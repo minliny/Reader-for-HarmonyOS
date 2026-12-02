@@ -183,45 +183,6 @@ export class ReaderImmersiveMaterialModifier implements AttributeModifier<Common
   }
 }
 
-export class ReaderSurfacePaintModifier implements AttributeModifier<CommonAttribute> {
-  private readonly material: ReaderSurfaceMaterialDecision | undefined;
-  private readonly solidBackground: ResourceColor;
-  private readonly frostedEffect: BackgroundEffectOptions;
-  private readonly border: BorderOptions | undefined;
-  private readonly shadow: ShadowOptions | undefined;
-
-  constructor(
-    material: ReaderSurfaceMaterialDecision | undefined,
-    solidBackground: ResourceColor,
-    frostedEffect: BackgroundEffectOptions,
-    border?: BorderOptions,
-    shadow?: ShadowOptions,
-  ) {
-    this.material = material;
-    this.solidBackground = solidBackground;
-    this.frostedEffect = frostedEffect;
-    this.border = border;
-    this.shadow = shadow;
-  }
-
-  applyNormalAttribute(instance: CommonAttribute): void {
-    if (this.material?.native === true) {
-      applyReaderImmersiveMaterial(instance, this.material);
-      return;
-    }
-    applyReaderImmersiveMaterial(instance, undefined);
-    if (this.material?.frosted === true) {
-      instance.backgroundColor(Color.Transparent).backgroundEffect(this.frostedEffect);
-    } else {
-      instance.backgroundEffect(undefined).backgroundColor(this.solidBackground);
-    }
-    if (this.border !== undefined) instance.border(this.border);
-    if (this.material?.frosted === true) instance.shadow(READER_NO_SHADOW);
-    else if (this.shadow !== undefined) instance.shadow(this.shadow);
-    instance.outline(undefined);
-  }
-}
-
 export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: ReaderSurfaceMaterialDecision): boolean {
   if (!decision.native) return false;
   if (deviceInfo.distributionOSApiVersion >= 260000) {
@@ -233,6 +194,21 @@ export function applyReaderPopupMaterial(options: CustomPopupOptions, decision: 
         return true;
       }
     } catch (_) { /* Use the popup's regular background. */ }
+  }
+  return false;
+}
+
+export function applyReaderSheetMaterial(options: SheetOptions, decision: ReaderSurfaceMaterialDecision): boolean {
+  if (!decision.native) return false;
+  if (deviceInfo.distributionOSApiVersion >= 260000) {
+    try {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        const material = readerImmersiveMaterial(decision);
+        if (material === undefined) return false;
+        options.systemMaterial = material;
+        return true;
+      }
+    } catch (_) { /* Use the sheet's regular background. */ }
   }
   return false;
 }

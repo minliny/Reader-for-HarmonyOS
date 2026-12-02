@@ -26,6 +26,9 @@ import { errorMessageOf, localReadFailureSummary } from '../app/ErrorMessage';
 import { ReaderStartupContentOwner } from '../app/ReaderStartupContentOwner';
 import { installMangaAtomicPayloadReader } from '../platform/reading-resources/MangaAtomicPayloadReader';
 import { ReaderSystemFileOpenHost } from '../app/composition/system-open/ReaderSystemFileOpenHost';
+import { ReaderAppShortcutHost } from '../app/composition/ReaderAppShortcutHost';
+import { ReaderContinuationState } from '../app/ReaderContinuationState';
+import { ReaderKnockShareHost } from '../platform/share/ReaderKnockShareHost';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { readerControlVerificationColdStartPage, readerDisableOptionalEntryMemory, readerRebuildableCacheClearEnabled, readerMangaOfflineProbeScope, readerMangaReadingProbeScope, readerMangaProbeSelectionMode } from '../app/ReaderControlVerificationLaunch';
@@ -134,6 +137,7 @@ export default class EntryAbility extends UIAbility {
     }
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
+    ReaderKnockShareHost.setForeground(true);
     if (this.publicFixture !== undefined) {
       CookieSessionStore.configurePublicFixture(this.publicFixture);
       ArkWebExecutor.instance.disableForPublicFixture();
@@ -296,7 +300,14 @@ export default class EntryAbility extends UIAbility {
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
     ReaderSystemFileOpenHost.install(owner, this.recoveryReady);
-    if (this.publicFixture === undefined) ReaderSystemFileOpenHost.receive(want);
+    if (this.publicFixture === undefined) {
+      ReaderSystemFileOpenHost.receive(want);
+      ReaderAppShortcutHost.receive(want);
+      if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
+        want.parameters?.['readerContinuationPayload'] !== undefined) {
+        ReaderContinuationState.stageFromWant(want.parameters);
+      }
+    }
     // This diagnostic is an explicit cold debug Want only. Normal starts and
     // warm external files perform no synthetic filesystem work.
     if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerAtomicSnapshotProbe === true) {
@@ -424,6 +435,20 @@ export default class EntryAbility extends UIAbility {
     // reading session before presenting a successfully imported file.
     this.scheduleRebuildableCacheClear?.(want, this.runtimeOwner);
     ReaderSystemFileOpenHost.receive(want);
+    ReaderAppShortcutHost.receive(want);
+    if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
+      want.parameters?.['readerContinuationPayload'] !== undefined) {
+      ReaderContinuationState.stageFromWant(want.parameters);
+    }
+  }
+
+  onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
+    if (this.coreCopyOnly || this.fixtureAdmissionRejected || this.publicFixture !== undefined) {
+      return AbilityConstant.OnContinueResult.MISMATCH;
+    }
+    return ReaderContinuationState.writeToWantParam(wantParam)
+      ? AbilityConstant.OnContinueResult.AGREE
+      : AbilityConstant.OnContinueResult.MISMATCH;
   }
 
   private scheduleRebuildableCacheClear(want: Want, owner: ReaderRuntimeOwner | undefined): void {
@@ -565,6 +590,7 @@ export default class EntryAbility extends UIAbility {
     if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
+    ReaderKnockShareHost.setForeground(true);
     this.runtimeOwner?.setReadingPreparationContext(true, false);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
@@ -577,6 +603,7 @@ export default class EntryAbility extends UIAbility {
     this.cancelAppearancePixelProbe = undefined;
     AppStorage.setOrCreate('readerAppForeground', false);
     ReaderDocumentPickerActivity.setForeground(false);
+    ReaderKnockShareHost.setForeground(false);
     this.runtimeOwner?.setReadingPreparationContext(false, false);
     this.runtimeOwner?.trimMemory('background');
     this.runtimeOwner?.releaseMangaOfflineProbe();
@@ -634,7 +661,11 @@ export default class EntryAbility extends UIAbility {
     ReaderWindowCoordinator.destroyWindow();
     AppStorage.setOrCreate('readerAppForeground', false);
     ReaderDocumentPickerActivity.setForeground(false);
+    ReaderKnockShareHost.setForeground(false);
     ReaderSystemFileOpenHost.detach(owner);
+    ReaderKnockShareHost.clear();
+    ReaderAppShortcutHost.clear();
+    ReaderContinuationState.clear();
     this.runtimeOwner = undefined;
     owner?.release().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);

@@ -138,6 +138,8 @@ export struct ReaderLabeledIconAction {
   @Prop surfaceColor: string | undefined = undefined;
   @Prop fillWidth: boolean = false;
   @Prop icon: Resource;
+  @Prop symbol: Resource | undefined = undefined;
+  @Prop symbolColor: ResourceColor | undefined = undefined;
   @Prop isDanger: boolean = false;
   @Prop showDivider: boolean = false;
   @Prop actionEnabled: boolean = true;
@@ -155,9 +157,23 @@ export struct ReaderLabeledIconAction {
   aboutToDisappear(): void { this.mounted = false; }
   @Builder
   private labelContents() {
-    Image(this.icon).width(resolveReaderLabeledIconActionSpec(this.specId).iconSize).height(resolveReaderLabeledIconActionSpec(this.specId).iconSize)
-      .objectFit(ImageFit.Contain).opacity(this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45))
-      .accessibilityLevel('no');
+    if (this.symbol !== undefined) {
+      SymbolGlyph(this.symbol)
+        .fontSize(resolveReaderLabeledIconActionSpec(this.specId).iconSize)
+        .fontWeight(FontWeight.Medium)
+        .fontColor([this.symbolColor ?? readerAppColor(
+          this.isDanger && resolveReaderLabeledIconActionSpec(this.specId).dangerRole !== undefined ?
+            resolveReaderLabeledIconActionSpec(this.specId).dangerRole! :
+            resolveReaderLabeledIconActionSpec(this.specId).textRole,
+          this.scheme)])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        .opacity(this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45))
+        .accessibilityLevel('no');
+    } else {
+      Image(this.icon).width(resolveReaderLabeledIconActionSpec(this.specId).iconSize).height(resolveReaderLabeledIconActionSpec(this.specId).iconSize)
+        .objectFit(ImageFit.Contain).opacity(this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45))
+        .accessibilityLevel('no');
+    }
     Text(this.label, this.textLayoutOptions).attributeModifier(new ReaderLabeledIconLabelModifier(this.specId, this.isDanger, this.scheme, this.fontScale()));
   }
   build() {

@@ -5,8 +5,7 @@ import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/Re
 import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { readerAppearanceLineHeight, readerAppearanceParagraphIndentPrefix, readerAppearanceSnapshotFontFamily,
   readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
-import { createDefaultReaderReadingLayout, READER_FACING_CHAPTER_GAP_VP,
-  type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import { createDefaultReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 
 /** Passive right leaf in a full-viewport reading stack. */
 @Component
@@ -60,14 +59,14 @@ export struct ReaderFacingChapterColumn {
           .width(this.layout.facingChapterWidth)
           .height(this.contentHeight())
           .alignItems(HorizontalAlign.Start)
-          .position({ x: READER_FACING_CHAPTER_GAP_VP / 2, y: 0 })
+          .position({ x: this.layout.facingChapterGap / 2, y: 0 })
           .clip(true);
         }
       }
     }
-    .width(this.layout.facingChapterWidth > 0 ? this.layout.facingChapterWidth + READER_FACING_CHAPTER_GAP_VP / 2 : 0)
+    .width(this.layout.facingChapterWidth > 0 ? this.layout.facingChapterWidth + this.layout.facingChapterGap / 2 : 0)
     .height(this.layout.facingChapterWidth > 0 ? this.contentHeight() : 0)
-    .position({ x: this.layout.contentLeft + this.layout.bodyWidth() + READER_FACING_CHAPTER_GAP_VP / 2,
+    .position({ x: this.layout.contentLeft + this.layout.bodyWidth() + this.layout.facingChapterGap / 2,
       y: this.layout.contentTop })
     .focusable(false)
     .hitTestBehavior(HitTestMode.None)

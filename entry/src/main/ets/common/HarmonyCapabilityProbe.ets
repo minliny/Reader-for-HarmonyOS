@@ -3,7 +3,7 @@ import lazy { uiMaterial } from '@kit.ArkUI';
 import lazy { hdsMaterial } from '@kit.UIDesignKit';
 import {
   harmonyDistributionSupportsApi24, probeHarmonyCapabilities, readHarmonyDistributionVersion,
-  type ReaderHarmonyCapabilities, type ReaderNativeNavigationMaterial,
+  type ReaderHarmonyCapabilities, type ReaderHarmonyMaterialLevel, type ReaderNativeNavigationMaterial,
 } from './HarmonyCapabilityPolicy';
 
 let capabilities: ReaderHarmonyCapabilities | undefined;
@@ -17,6 +17,21 @@ function nativeNavigationMaterial(api26: boolean): ReaderNativeNavigationMateria
   const supported = hdsMaterial.getSystemMaterialTypes();
   if (api26 && supported.includes(hdsMaterial.MaterialType.IMMERSIVE)) return 'immersive';
   return supported.some(type => type !== hdsMaterial.MaterialType.NONE) ? 'adaptive' : 'unavailable';
+}
+
+function nativeMaterialLevel(): ReaderHarmonyMaterialLevel {
+  if (deviceInfo.distributionOSApiVersion < 260000 || !deviceInfo.apiAvailable('26.0.0')) {
+    return 'unknown';
+  }
+  const info = uiMaterial.getMaterialInfo();
+  if (info?.state === uiMaterial.MaterialState.DISABLE) {
+    return 'disabled';
+  }
+  const level = uiMaterial.getGlobalMaterialLevel();
+  if (level === uiMaterial.MaterialLevel.EXQUISITE) return 'exquisite';
+  if (level === uiMaterial.MaterialLevel.GENTLE) return 'gentle';
+  if (level === uiMaterial.MaterialLevel.SMOOTH) return 'smooth';
+  return 'unknown';
 }
 
 /** The optional HDS module and API 26 method are reached only through their
@@ -34,6 +49,7 @@ export function readerHarmonyCapabilities(): ReaderHarmonyCapabilities {
       material: nativeNavigationMaterial,
       grip: (): boolean => canIUse('SystemCapability.MultimodalAwareness.Motion'),
       surfaceMaterial: (): boolean => uiMaterial.isImmersiveMaterialSupported(),
+      materialLevel: nativeMaterialLevel,
     });
   }
   return capabilities;

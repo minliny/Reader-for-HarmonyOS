@@ -1,0 +1,102 @@
+export interface ReaderContinuationPayload {
+  readonly version: 1;
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly chapterIndex?: number;
+  readonly bookTitle: string;
+  readonly bookAuthor?: string;
+}
+
+const CONTINUATION_PARAM_KEY = 'readerContinuationPayload';
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function serializeReaderContinuationPayload(payload: ReaderContinuationPayload): string {
+  return JSON.stringify(payload);
+}
+
+export function parseReaderContinuationPayload(raw: unknown): ReaderContinuationPayload | undefined {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (_) {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (record['version'] !== 1) return undefined;
+  const sourceId = nonEmptyString(record['sourceId']);
+  const bookId = nonEmptyString(record['bookId']);
+  const bookTitle = nonEmptyString(record['bookTitle']);
+  if (sourceId === undefined || bookId === undefined || bookTitle === undefined) return undefined;
+  const rawChapter = record['chapterIndex'];
+  const chapterIndex = typeof rawChapter === 'number' && Number.isSafeInteger(rawChapter) && rawChapter >= 0
+    ? rawChapter
+    : undefined;
+  const bookAuthor = nonEmptyString(record['bookAuthor']);
+  return {
+    version: 1,
+    sourceId,
+    bookId,
+    chapterIndex,
+    bookTitle,
+    bookAuthor,
+  };
+}
+
+/** Pure continuation state owner bridging active reading context and EntryAbility.onContinue. */
+export class ReaderContinuationState {
+  private static active: ReaderContinuationPayload | undefined = undefined;
+  private static incoming: ReaderContinuationPayload | undefined = undefined;
+  private static listeners: Set<() => void> = new Set();
+
+  static setActive(payload: ReaderContinuationPayload | undefined): void {
+    ReaderContinuationState.active = payload;
+  }
+
+  static clear(): void {
+    ReaderContinuationState.active = undefined;
+    ReaderContinuationState.incoming = undefined;
+  }
+
+  static writeToWantParam(wantParam: Record<string, Object>): boolean {
+    if (ReaderContinuationState.active === undefined) return false;
+    wantParam[CONTINUATION_PARAM_KEY] = serializeReaderContinuationPayload(ReaderContinuationState.active);
+    return true;
+  }
+
+  static stageFromWant(parameters?: Record<string, Object> | undefined): boolean {
+    const payload = parseReaderContinuationPayload(parameters?.[CONTINUATION_PARAM_KEY]);
+    if (payload === undefined) return false;
+    ReaderContinuationState.incoming = payload;
+    for (const listener of Array.from(ReaderContinuationState.listeners)) {
+      if (!ReaderContinuationState.listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch (_) { /* Continuation observer failures stay isolated. */ }
+    }
+    return true;
+  }
+
+  static peekIncoming(): ReaderContinuationPayload | undefined {
+    return ReaderContinuationState.incoming;
+  }
+
+  static consumeIncoming(): ReaderContinuationPayload | undefined {
+    const payload = ReaderContinuationState.incoming;
+    ReaderContinuationState.incoming = undefined;
+    return payload;
+  }
+
+  static subscribeIncoming(listener: () => void): () => void {
+    ReaderContinuationState.listeners.add(listener);
+    return (): void => {
+      ReaderContinuationState.listeners.delete(listener);
+    };
+  }
+}

@@ -2,6 +2,7 @@ export type ReaderNavigationOverride = 'unset' | 'systemNative';
 export type ReaderRenderMode = 'quality' | 'performance';
 export type ReaderNativeNavigationMaterial = 'unavailable' | 'adaptive' | 'immersive';
 export type ReaderNavigationAppearance = 'unified' | 'adaptive' | 'immersive';
+export type ReaderHarmonyMaterialLevel = 'exquisite' | 'gentle' | 'smooth' | 'disabled' | 'unknown';
 export type ReaderSurfaceMaterialRole = 'navigationBar' | 'chromeBar' | 'floatingDock' | 'sessionCapsule' | 'controlPanel' | 'popoverMenu' | 'modalSheet';
 export type ReaderImmersiveStyleName = 'ultraThin' | 'thin' | 'regular' | 'thick' | 'ultraThick';
 
@@ -44,6 +45,7 @@ export interface HarmonyCapabilityPort {
   material: (api26: boolean) => ReaderNativeNavigationMaterial;
   grip: () => boolean;
   surfaceMaterial?: () => boolean;
+  materialLevel?: () => ReaderHarmonyMaterialLevel;
 }
 
 export interface ReaderHarmonyCapabilities {
@@ -55,6 +57,7 @@ export interface ReaderHarmonyCapabilities {
   nativeMaterial: ReaderNativeNavigationMaterial;
   grip: boolean;
   immersiveSurfaceMaterial: boolean;
+  materialLevel: ReaderHarmonyMaterialLevel;
 }
 
 function readCapability(query: () => boolean): boolean {
@@ -87,24 +90,43 @@ export function probeHarmonyCapabilities(port: HarmonyCapabilityPort): ReaderHar
       }
     } catch (_) { /* Material probe failure keeps the conservative "unavailable" material, like readCapability. */ }
   }
-  const immersiveSurfaceMaterial = api26 && port.surfaceMaterial !== undefined && readCapability(port.surfaceMaterial);
+  let materialLevel: ReaderHarmonyMaterialLevel = 'unknown';
+  if (api26 && port.materialLevel !== undefined) {
+    try {
+      materialLevel = port.materialLevel();
+    } catch (_) { /* Material level probe failure keeps 'unknown' instead of disabling immersive material. */ }
+  }
+  const immersiveSurfaceMaterial = api26 && port.surfaceMaterial !== undefined && readCapability(port.surfaceMaterial) &&
+    materialLevel !== 'disabled' && materialLevel !== 'smooth';
   return { distributionVersion: version, api23, api24, api26, nativeNavigation, nativeMaterial,
-    grip: api23 && readCapability(port.grip), immersiveSurfaceMaterial };
+    grip: api23 && readCapability(port.grip), immersiveSurfaceMaterial, materialLevel };
 }
 
 export function normalizeReaderNavigationPreferences(value: ReaderNavigationPreferencesSnapshot | undefined):
   ReaderNavigationPreferences {
   const renderMode = value?.renderMode;
-  return { override: value?.override === 'systemNative' ? 'systemNative' : 'unset',
+  const override: ReaderNavigationOverride =
+    value?.override === undefined || value?.override === 'systemNative' ? 'systemNative' : 'unset';
+  return { override,
     renderMode: renderMode === 'performance' || (renderMode === undefined && value?.reduceTransparency === true) ?
       'performance' : 'quality' };
 }
 
-/** Select the HDS renderer only when it can show the same material as ArkUI. */
+/** Select HDS immersive on API 26 with system material, or HDS adaptive on API 23/24+. */
 export function resolveReaderNavigationAppearance(preferences: ReaderNavigationPreferences,
   capabilities: ReaderHarmonyCapabilities, appScheme: string, systemScheme: string): ReaderNavigationAppearance {
-  return canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme) &&
-    capabilities.nativeNavigation && capabilities.nativeMaterial === 'immersive' ? 'immersive' : 'unified';
+  if (!isReaderNativeChromeStyle(preferences) || !isReaderRealtimeBlurEnabled(preferences) ||
+    !capabilities.nativeNavigation || appScheme !== systemScheme || (appScheme !== 'day' && appScheme !== 'night')) {
+    return 'unified';
+  }
+  if (canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme) &&
+    capabilities.nativeMaterial === 'immersive') {
+    return 'immersive';
+  }
+  if (capabilities.nativeMaterial === 'adaptive' || capabilities.nativeMaterial === 'immersive') {
+    return 'adaptive';
+  }
+  return 'unified';
 }
 
 export function adoptReaderNavigationAppearance(current: ReaderNavigationAppearance,

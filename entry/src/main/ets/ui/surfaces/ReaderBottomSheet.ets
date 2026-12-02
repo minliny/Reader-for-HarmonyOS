@@ -1,5 +1,5 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
-import { resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
@@ -14,7 +14,7 @@ import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
 import { readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
   type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
+import { applyReaderSheetMaterial, defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
   readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
 
 /** The cover owns native modal isolation and system Back. The scrim and
@@ -46,6 +46,7 @@ export struct ReaderBottomSheet {
   onClosed: () => void = (): void => {};
 
   @State private coverVisible: boolean = false;
+  @State private nativeSheetVisible: boolean = false;
   @State private frameVisible: boolean = false;
   @State private measuredHeaderHeight: number = 0;
   @State private measuredFooterHeight: number = 0;
@@ -53,6 +54,8 @@ export struct ReaderBottomSheet {
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('bottom-sheet');
   private coverReady: boolean = false;
   private coverAppearance: number = 0;
+  private sheetAppearance: number = 0;
+  private activePresentationMode: 'none' | 'cover' | 'sheet' = 'none';
   private frameAttached: boolean = false;
   private frameGeneration: number = 0;
   private visibilityGeneration: number = 0;
@@ -68,12 +71,24 @@ export struct ReaderBottomSheet {
   aboutToDisappear(): void {
     this.mounted = false;
     this.coverAppearance += 1;
+    this.sheetAppearance += 1;
     this.frameGeneration += 1;
+    this.nativeSheetVisible = false;
+    this.activePresentationMode = 'none';
     this.clearCloseTimeout();
     this.releaseChromeClaim();
     if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
       publishReaderLayoutModal(this.layoutModalId, false, false, 0);
     }
+  }
+
+  private usesNativeSheet(): boolean {
+    return isReaderNativeChromeStyle(this.appearancePreferences);
+  }
+
+  private nativeSheetMaterial(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision('modalSheet', this.appearancePreferences, this.scheme,
+      this.systemScheme, 'nativeHost');
   }
 
   private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
@@ -105,16 +120,26 @@ export struct ReaderBottomSheet {
     const visibility = ++this.visibilityGeneration;
     this.clearCloseTimeout();
     if (this.visible) {
-      this.coverVisible = true;
-      if (this.coverReady) this.presentFrame();
+      if (this.activePresentationMode === 'sheet' || (this.activePresentationMode === 'none' && this.usesNativeSheet())) {
+        this.activePresentationMode = 'sheet';
+        this.nativeSheetVisible = true;
+      } else {
+        this.activePresentationMode = 'cover';
+        this.coverVisible = true;
+        if (this.coverReady) this.presentFrame();
+      }
     } else {
-      this.frameVisible = false;
-      if (this.coverReady && !this.frameAttached) this.coverVisible = false;
-      if (this.coverVisible) {
-        const frame = this.frameGeneration;
-        this.closeTimeout = setTimeout((): void => {
-          if (this.visibilityGeneration === visibility) this.finishMotion(false, frame);
-        }, this.closeDurationMs() + 120);
+      if (this.activePresentationMode === 'sheet' || this.nativeSheetVisible) {
+        this.nativeSheetVisible = false;
+      } else {
+        this.frameVisible = false;
+        if (this.coverReady && !this.frameAttached) this.coverVisible = false;
+        if (this.coverVisible) {
+          const frame = this.frameGeneration;
+          this.closeTimeout = setTimeout((): void => {
+            if (this.visibilityGeneration === visibility) this.finishMotion(false, frame);
+          }, this.closeDurationMs() + 120);
+        }
       }
     }
     this.reportLayoutModal();
@@ -122,7 +147,8 @@ export struct ReaderBottomSheet {
 
   private reportLayoutModal(): void {
     if (typeof READER_LAYOUT_DEBUG_BUILD !== 'boolean' || !READER_LAYOUT_DEBUG_BUILD) return;
-    publishReaderLayoutModal(this.layoutModalId, this.visible, this.coverVisible || this.coverReady, this.closeDurationMs());
+    const presented = this.coverVisible || this.coverReady || this.nativeSheetVisible;
+    publishReaderLayoutModal(this.layoutModalId, this.visible, presented, this.closeDurationMs());
   }
 
   private closeDurationMs(): number {
@@ -176,6 +202,7 @@ export struct ReaderBottomSheet {
         this.frameAttached = false;
         this.opened = false;
         this.coverVisible = false;
+        if (this.activePresentationMode === 'cover') this.activePresentationMode = 'none';
         this.reportLayoutModal();
         if (!this.mounted) return;
         if (!this.visible) this.onClosed();
@@ -189,13 +216,97 @@ export struct ReaderBottomSheet {
     };
   }
 
+  private nativeSheetOptions(): SheetOptions {
+    const material = this.nativeSheetMaterial();
+    const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
+      readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
+    const options: SheetOptions = {
+      height: SheetSize.FIT_CONTENT,
+      preferType: SheetType.BOTTOM,
+      dragBar: true,
+      showClose: false,
+      blurStyle: !material.native && material.frosted ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
+      backgroundColor: material.native ? Color.Transparent : readerAppColor(this.spec().hostBackgroundRole, this.scheme),
+      maskColor: scrimColor,
+      onWillAppear: (): void => {
+        if (!this.mounted) return;
+        this.claimChrome();
+        this.onOpening();
+      },
+      onAppear: (): void => {
+        if (!this.mounted) return;
+        this.opened = true;
+        this.reportLayoutModal();
+        this.onOpened();
+      },
+      onWillDismiss: (_action: DismissSheetAction): void => {
+        if (this.mounted && this.visible) this.onRequestClose();
+      },
+      onDisappear: (): void => {
+        const appearance = ++this.sheetAppearance;
+        this.clearCloseTimeout();
+        this.releaseChromeClaim();
+        this.opened = false;
+        this.nativeSheetVisible = false;
+        if (this.activePresentationMode === 'sheet') this.activePresentationMode = 'none';
+        this.reportLayoutModal();
+        if (!this.mounted) return;
+        if (!this.visible) {
+          this.onClosed();
+        } else {
+          void Promise.resolve().then((): void => {
+            if (this.mounted && this.visible && appearance === this.sheetAppearance) this.onVisibilityChanged();
+          });
+        }
+      },
+    };
+    applyReaderSheetMaterial(options, material);
+    return options;
+  }
+
+  @Builder
+  private nativeSheetContent() {
+    Column() {
+      if (this.hasHeader) {
+        Column() { this.header(); }.width('100%')
+          .onAreaChange((_old: Area, next: Area): void => {
+            const h = Number(next.height);
+            if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredHeaderHeight) > 0.1) {
+              this.measuredHeaderHeight = h;
+            }
+          });
+      }
+      if (this.scrollable) {
+        Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
+          .constraintSize({ maxHeight: this.scrollableMaxHeight() });
+      } else {
+        this.content();
+      }
+      if (this.hasFooter) {
+        Column() { this.footer(); }.width('100%')
+          .onAreaChange((_old: Area, next: Area): void => {
+            const h = Number(next.height);
+            if (this.mounted && Number.isFinite(h) && h >= 0 && Math.abs(h - this.measuredFooterHeight) > 0.1) {
+              this.measuredFooterHeight = h;
+            }
+          });
+      }
+    }
+    .width('100%')
+    .padding({ bottom: this.frameBottomPadding() })
+    .id(this.transitionNativeId());
+  }
+
   @Builder private emptyContent() {}
 
   build() {
     Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
       .onAppear((): void => {
-        if (this.mounted && this.drainPendingClose && !this.visible && !this.coverVisible) this.onClosed();
+        if (this.mounted && this.drainPendingClose && !this.visible && !this.coverVisible && !this.nativeSheetVisible) {
+          this.onClosed();
+        }
       })
+      .bindSheet(this.nativeSheetVisible, this.nativeSheetContent, this.nativeSheetOptions())
       .bindContentCover(this.coverVisible, this.sheetCoverContent, this.coverOptions());
   }
 

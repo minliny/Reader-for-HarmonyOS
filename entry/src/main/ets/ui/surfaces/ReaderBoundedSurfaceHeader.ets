@@ -1,4 +1,4 @@
-import { readerPaperActionIcon } from '../foundation/ReaderActionIconResources';
+import { readerPaperActionSymbol } from '../foundation/ReaderActionIconResources';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerLineHeightFp, TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
@@ -136,8 +136,12 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private drawerClose() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(this.drawerScheme() === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
-        .width(this.drawerSpec().closeIcon).height(this.drawerSpec().closeIcon).accessibilityLevel('no');
+      SymbolGlyph(readerPaperActionSymbol('close'))
+        .fontSize(this.drawerSpec().closeIcon)
+        .fontWeight(FontWeight.Medium)
+        .fontColor([readerAppColor('TOK_INK', this.drawerScheme())])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        .accessibilityLevel('no');
     }.id(this.closeFocusId).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
       .enabled(this.actionEnabled)
       .attributeModifier(new ReaderDrawerCloseFocusModifier(this.placement, this.actionEnabled, this.drawerScheme()))
@@ -200,8 +204,12 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private sheetClose() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(readerPaperActionIcon('close', this.drawerScheme()))
-        .width(this.sheetSpec().closeIcon).height(this.sheetSpec().closeIcon).accessibilityLevel('no');
+      SymbolGlyph(readerPaperActionSymbol('close'))
+        .fontSize(this.sheetSpec().closeIcon)
+        .fontWeight(FontWeight.Medium)
+        .fontColor([readerAppColor('TOK_INK', this.drawerScheme())])
+        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+        .accessibilityLevel('no');
     }.width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')

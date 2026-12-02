@@ -1,8 +1,11 @@
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderInsetsVp, ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport }
   from '../layout/ReaderOverlayGeometry';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
+import { applyReaderPopupMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision }
+  from '../surfaces/ReaderSurfaceMaterial';
 import { readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderSelect, type ReaderSelectVariant } from './ReaderSelect';
 import { ReaderSelectPanel } from './ReaderSelectPanel';
@@ -22,6 +25,9 @@ const POPUP_GAP = 4;
 @Component
 export struct ReaderInlineSelect {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @StorageLink('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop value: string = '';
   @Prop options: string[] = [];
@@ -67,13 +73,24 @@ export struct ReaderInlineSelect {
     this.open = false;
   }
 
+  private popupMaterialDecision(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision('popoverMenu', this.appearancePreferences, this.appThemeScheme,
+      this.systemScheme, 'nativeHost');
+  }
+
   private popupOptions(identity: string): CustomPopupOptions {
-    return { builder: (): void => this.selectPanel(identity),
+    const decision = this.popupMaterialDecision();
+    const options: CustomPopupOptions = {
+      builder: (): void => this.selectPanel(identity, decision.native),
       placement: this.popupAbove() ? Placement.Top : Placement.Bottom, targetSpace: POPUP_GAP,
       enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
-      radius: 0, shadow: readerSurfaceElevation('embedded', this.appThemeScheme), autoCancel: true, focusable: true,
+      radius: 0, shadow: decision.native ? READER_NO_SHADOW : readerSurfaceElevation('embedded', this.appThemeScheme),
+      autoCancel: true, focusable: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
-      onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); } };
+      onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); },
+    };
+    applyReaderPopupMaterial(options, decision);
+    return options;
   }
 
   private popupViewport(): ReaderRectVp {
@@ -98,8 +115,9 @@ export struct ReaderInlineSelect {
   }
 
   @Builder
-  private selectPanel(identity: string) {
+  private selectPanel(identity: string, hostOwnsNativeMaterial: boolean) {
       ReaderSelectPanel({ hosting: 'popup', hostBottomVp: this.popupViewportHeight(),
+        hostOwnsNativeMaterial,
         value: this.value, options: this.options, selectedIndex: this.selectedIndex,
         variant: this.variant, controlWidth: this.controlWidth, reduceMotion: this.reduceMotion,
         menuKind: this.menuKind, auditPopupAnchor: this.anchor,

@@ -4,7 +4,7 @@ import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes'
 import {
   readerPressOpacity, readerPressPointer, readerPressScale, readerPressSurface,
 } from '../../../ui/foundation/ReaderPressMotion';
-import { triggerReaderTouchHaptic } from '../../../ui/controls/ReaderTouchHaptic';
+import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -243,7 +243,7 @@ export class ReaderControlQuickHomeOwner {
     if (!this.brightnessInputEnabled()) return;
     this.brightnessAutoLastAutomatic = this.host.reading.brightness().automatic;
     this.brightnessAutoExpectTransition = true;
-    triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
+    triggerReaderHaptic('tap', this.host.geometry.reducedMotion());
     this.brightnessDragging = false;
     this.brightnessDragCurrent = undefined;
     this.resetBrightnessMotion();
@@ -558,7 +558,7 @@ export class ReaderControlQuickHomeOwner {
     const edge = detectBrightnessBoundaryEdge(clamped);
     const firedBoundaryHaptic = edge !== 'none' && edge !== this.brightnessLastBoundaryEdge;
     if (firedBoundaryHaptic) {
-      triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
+      triggerReaderHaptic('boundary', this.host.geometry.reducedMotion());
     }
     this.brightnessLastBoundaryEdge = edge;
     // The window writer owns coalescing. Emit every changed sample, including
@@ -569,7 +569,7 @@ export class ReaderControlQuickHomeOwner {
         this.brightnessAutoExpectTransition = true;
         if (!this.brightnessAutoUnlockHapticSent) {
           this.brightnessAutoUnlockHapticSent = true;
-          if (!firedBoundaryHaptic) triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
+          if (!firedBoundaryHaptic) triggerReaderHaptic('tick', this.host.geometry.reducedMotion());
         }
       }
       this.brightnessLastEmittedPercent = paint.brightnessPreviewPercent;
@@ -707,7 +707,7 @@ export class ReaderControlQuickHomeOwner {
       this.brightnessAutoExpectTransition = true;
     }
     if (hitBoundary || exitingAuto) {
-      triggerReaderTouchHaptic(this.host.geometry.reducedMotion());
+      triggerReaderHaptic(hitBoundary ? 'boundary' : 'tick', this.host.geometry.reducedMotion());
     }
     this.host.effects.intent({ kind: 'brightnessChange', percent: next });
   }

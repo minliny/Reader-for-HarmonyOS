@@ -11,6 +11,18 @@
     {
       "name": "EntryAbility_label",
       "value": "Reader"
+    },
+    {
+      "name": "shortcut_continue_reading",
+      "value": "继续阅读"
+    },
+    {
+      "name": "shortcut_open_search",
+      "value": "搜索书籍"
+    },
+    {
+      "name": "shortcut_import_local",
+      "value": "导入本地书"
     }
   ]
 }

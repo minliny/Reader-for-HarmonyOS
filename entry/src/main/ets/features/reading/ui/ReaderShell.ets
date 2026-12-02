@@ -276,6 +276,7 @@ export struct ReaderShell {
             (this.route === 'directory' || this.sourceSwitchPresented),
           bookTitle: this.bookTitle,
           bookAuthor: this.bookAuthor,
+          bookCoverUrl: this.bookCoverUrl,
           sourceName: this.sourceName,
           totalChapters: this.totalChapters,
           directoryEntries: this.tocEntries,

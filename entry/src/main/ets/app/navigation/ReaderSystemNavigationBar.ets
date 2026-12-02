@@ -2,7 +2,8 @@ import lazy { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import type { HdsTabsFloatingStyle } from '@kit.UIDesignKit';
 import { MAIN_TABS, readerNativeMainTabIconResource, type MainTabDef } from './ReaderMainTabs';
 import { isReaderRealtimeBlurEnabled, type ReaderNavigationAppearance, type ReaderNavigationPreferences,
-  type ReaderSurfaceMaterialDecision } from '../HarmonyCapabilityPolicy';
+  type ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
@@ -110,7 +111,8 @@ export struct ReaderSystemNavigationBar {
 
   private railMaterial(): ReaderSurfaceMaterialDecision | undefined {
     return this.appearance === 'immersive' ?
-      readerSurfaceMaterialDecision('navigationBar', this.navigationAppearance, this.scheme, this.systemScheme) : undefined;
+      readerSurfaceMaterialDecision('navigationBar', this.navigationAppearance, this.scheme, this.systemScheme, 'nativeHost') :
+      undefined;
   }
 
   private selectedIndex(): number {
@@ -122,7 +124,7 @@ export struct ReaderSystemNavigationBar {
       barWidth: { smallWidth: this.surfaceWidth, mediumWidth: this.surfaceWidth, largeWidth: this.surfaceWidth },
       barBottomMargin: NATIVE_FLOATING_SHADOW_BLEED_BOTTOM,
       gradientMask: { maskColor: Color.Transparent, maskHeight: 0 },
-      adaptToHandedness: false,
+      adaptToHandedness: readerHarmonyCapabilities().grip,
       systemMaterialEffect: {
         materialType: this.appearance === 'immersive' ? hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.ADAPTIVE,
         materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE,

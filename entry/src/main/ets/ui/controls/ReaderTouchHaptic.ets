@@ -46,10 +46,7 @@ export function triggerReaderHaptic(style: ReaderHapticStyle, reduceMotion: bool
   } catch (_) { /* Vibrator may be unavailable or unpermitted; tiered haptics are optional feedback. */ }
 }
 
-/** Subtle 10ms tactile confirmation for discrete state changes, respecting reduceMotion. */
+/** Tactile confirmation for discrete control interactions, using preset soft haptic with 10ms fallback. */
 export function triggerReaderTouchHaptic(reduceMotion: boolean): void {
-  if (reduceMotion) return;
-  try {
-    void vibrator.startVibration({ type: 'time', duration: 10 }, { usage: 'touch' }).catch((): void => {});
-  } catch (_) { /* Vibrator may be unavailable or unpermitted; the touch tick is optional feedback. */ }
+  triggerReaderHaptic('tap', reduceMotion);
 }

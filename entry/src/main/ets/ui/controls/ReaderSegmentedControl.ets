@@ -8,7 +8,7 @@ import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { FrameCallback } from '@kit.ArkUI';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerUnionTouchRegion } from './ReaderActionAccessibility';
-import { triggerReaderTouchHaptic } from './ReaderTouchHaptic';
+import { triggerReaderHaptic } from './ReaderTouchHaptic';
 
 interface ReaderSegmentOpening { identity: string; ids: string[]; }
 
@@ -241,7 +241,7 @@ export struct ReaderSegmentedControl {
   private select(identity: string, id: string): void {
     if (!this.canAct(identity, id)) return;
     const nextIndex = this.optionIds.indexOf(id);
-    if (nextIndex !== this.selectedIndex) triggerReaderTouchHaptic(this.reduceMotion);
+    if (nextIndex !== this.selectedIndex) triggerReaderHaptic('tick', this.reduceMotion);
     this.onSelect(nextIndex);
   }
 }

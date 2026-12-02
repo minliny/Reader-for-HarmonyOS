@@ -81,6 +81,8 @@ import {
 import { SyncPresentation } from '../../features/sync/presentation/SyncPresentation';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { JsonImportPresentation } from './JsonImportPresentation';
+import { ReaderNativeLaunchBridge, type NativeLaunchDispatchPort } from './ReaderNativeLaunchBridge';
+import type { ReaderContinuationPayload } from '../ReaderContinuationState';
 import {
   ReaderNavigation,
   retainedReaderRoute,
@@ -210,6 +212,7 @@ export class AppRouteJourneyBindings {
   private readonly navigationOwner: ReaderNavigation;
   private readonly routeCoordinator: AppRouteCoordinator;
   private readonly ports: AppRouteJourneyPorts;
+  private readonly nativeLaunchBridge: ReaderNativeLaunchBridge = new ReaderNativeLaunchBridge();
 
   constructor(navigationOwner: ReaderNavigation, routeCoordinator: AppRouteCoordinator, ports: AppRouteJourneyPorts) {
     this.navigationOwner = navigationOwner;
@@ -504,7 +507,14 @@ export class AppRouteJourneyBindings {
   private get appThemeScheme(): string { return this.ports.scheme(); }
 
   private getUIContext(): UIContext { return this.ports.ui(); }
-  private publishNavigation(snapshot: ReaderNavigationSnapshot): void { this.ports.publish(snapshot); }
+  private publishNavigation(snapshot: ReaderNavigationSnapshot): void {
+    this.ports.publish(snapshot);
+    this.nativeLaunchBridge.syncActiveReading(
+      this.route,
+      this.readingEntry.book,
+      this.readingEntry.directoryCurrentChapterIndex,
+    );
+  }
 
   runtime(): ReaderRuntimeOwner | undefined { return this.mountedRuntimeOwner; }
   retired(): boolean { return this.shelfReceiptRetired; }
@@ -589,6 +599,7 @@ export class AppRouteJourneyBindings {
     this.nativeAlertWindowUnsubscribe = undefined;
     this.documentPickerUnsubscribe?.();
     this.documentPickerUnsubscribe = undefined;
+    this.nativeLaunchBridge.dispose();
     this.readingExitActions.dispose();
     this.transientFeedback.reset();
     this.downloadPresentation.dispose();
@@ -657,6 +668,7 @@ export class AppRouteJourneyBindings {
     }
     void this.readingEntryActions.refreshDetailAcquisition();
     this.readingExitActions.navigationSettled();
+    this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
   }
 
   private setSettingsSection(section: SettingsSection): void {
@@ -1032,6 +1044,7 @@ export class AppRouteJourneyBindings {
     this.nativeAlertWindowUnsubscribe = ReaderNativeAlertWindow.subscribe(settled);
     this.documentPickerUnsubscribe = ReaderDocumentPickerActivity.subscribe(settled);
     this.readingExitActions.mountSystemFile(owner);
+    this.nativeLaunchBridge.mount(this.nativeLaunchPort());
   }
 
   private consumeSystemFileOpen(): void { this.readingExitActions.consumeSystemFile(); }
@@ -1093,5 +1106,42 @@ export class AppRouteJourneyBindings {
 
   private applyBookshelfState(state: BookshelfDataState): void {
     this.shelfRead.accept(state);
+    this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
+  }
+
+  private nativeLaunchPort(): NativeLaunchDispatchPort {
+    return {
+      canDispatch: (): boolean => !this.shelfReceiptRetired && this.searchAppForeground && !this.arkWebCapturesInput &&
+        this.mountedRuntimeOwner !== undefined && this.isCurrentRuntime(this.mountedRuntimeOwner) &&
+        !this.readingEntryActions.shelfPreparing && !this.readingEntry.sessionActive &&
+        !this.bookshelfModalVisible() && !this.bookRemovalConfirmation.isOpen() &&
+        this.jsonImportPresentation.opening === undefined && !this.sourceSwitchPresentation.isSurfacePresented(),
+      shelfReady: (): boolean => this.shelfRead.snapshot.visualAdmitted,
+      shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
+      openSearch: (): void => {
+        if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
+        this.libraryJourney.openSearch('header');
+      },
+      openImport: (): void => {
+        if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
+        this.shelfMutations.openImport();
+      },
+      openShelfBook: (book: ShelfBook): void => this.openShelfBook(book),
+      openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
+        this.readingEntryActions.openRemoteDetail({
+          seed: {
+            sourceId: payload.sourceId,
+            bookId: payload.bookId,
+            detailUrl: payload.bookId,
+            title: payload.bookTitle,
+            author: payload.bookAuthor ?? '',
+            coverUrl: '',
+            intro: '',
+            contentKind: 'text',
+          },
+          sourceName: this.sourceDisplayName(payload.sourceId),
+        }, 'bookshelf');
+      },
+    };
   }
 }

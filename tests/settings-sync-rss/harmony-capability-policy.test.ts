@@ -38,11 +38,14 @@ const roleSpecs = [
   ['modalSheet', 'ultraThick', false],
 ] as const satisfies ReadonlyArray<readonly [ReaderSurfaceMaterialRole, string, boolean]>;
 
-test('API 26 immersive capability requires a successful platform probe', () => {
+test('API 26 immersive capability requires a successful platform probe and non-degraded material level', () => {
   assert.equal(api26Capabilities.api26, true);
   assert.equal(api26Capabilities.immersiveSurfaceMaterial, true);
   assert.equal(probeHarmonyCapabilities({ ...api26Port, surfaceMaterial: () => false }).immersiveSurfaceMaterial, false);
   assert.equal(probeHarmonyCapabilities({ ...api26Port, surfaceMaterial: undefined }).immersiveSurfaceMaterial, false);
+  assert.equal(probeHarmonyCapabilities({ ...api26Port, materialLevel: () => 'disabled' }).immersiveSurfaceMaterial, false);
+  assert.equal(probeHarmonyCapabilities({ ...api26Port, materialLevel: () => 'smooth' }).immersiveSurfaceMaterial, false);
+  assert.equal(probeHarmonyCapabilities({ ...api26Port, materialLevel: () => 'gentle' }).immersiveSurfaceMaterial, true);
   assert.equal(probeHarmonyCapabilities({ ...api26Port, surfaceMaterial: () => {
     throw new Error('platform probe failed');
   } }).immersiveSurfaceMaterial, false);
@@ -70,17 +73,17 @@ test('seven surface roles use the requested thickness and light interaction in d
   }
 });
 
-test('each failed gate falls back from native to frosted glass in native quality mode', () => {
+test('each failed gate falls back from immersive to adaptive HDS or frosted glass in native quality mode', () => {
   const unsupported = probeHarmonyCapabilities({ ...api26Port, surfaceMaterial: () => false });
   const cases = [
-    [nativePreferences, unsupported, 'day', 'day'],
-    [nativePreferences, { ...api26Capabilities, api26: false }, 'day', 'day'],
-    [nativePreferences, api26Capabilities, 'day', 'night'],
-    [nativePreferences, api26Capabilities, 'other', 'other'],
+    [nativePreferences, unsupported, 'day', 'day', 'adaptive'],
+    [nativePreferences, { ...api26Capabilities, api26: false }, 'day', 'day', 'adaptive'],
+    [nativePreferences, api26Capabilities, 'day', 'night', 'unified'],
+    [nativePreferences, api26Capabilities, 'other', 'other', 'unified'],
   ] as const;
   assert.equal(resolveReaderNavigationAppearance(nativePreferences, api26Capabilities, 'day', 'day'), 'immersive');
-  for (const [preferences, capabilities, app, system] of cases) {
-    assert.equal(resolveReaderNavigationAppearance(preferences, capabilities, app, system), 'unified');
+  for (const [preferences, capabilities, app, system, expectedAppearance] of cases) {
+    assert.equal(resolveReaderNavigationAppearance(preferences, capabilities, app, system), expectedAppearance);
     for (const [role] of roleSpecs) {
       const decision = resolveReaderSurfaceMaterial(role, preferences, capabilities, app, system);
       assert.equal(decision.native, false, role);

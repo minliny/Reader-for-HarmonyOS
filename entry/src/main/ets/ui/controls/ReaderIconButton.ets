@@ -14,6 +14,8 @@ export struct ReaderIconButton {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop icon: Resource;
+  @Prop symbol: Resource | undefined = undefined;
+  @Prop symbolColor: ResourceColor | undefined = undefined;
   @Prop specId: ReaderIconButtonSpecId = 'toolbar-standard';
   @Prop accessibilityLabel: string = '';
   @Prop focusId: string = '';
@@ -80,12 +82,22 @@ export struct ReaderIconButton {
   @Builder
   private iconPaint() {
     Stack({ alignContent: Alignment.Center }) {
-      Image(this.icon)
-        .width(resolveReaderIconButtonSpec(this.specId).iconSize)
-        .height(resolveReaderIconButtonSpec(this.specId).iconSize)
-        .objectFit(ImageFit.Contain)
-        .opacity(this.specId === 'reader-chapter-step' || this.actionEnabled ? 1 : 0.45)
-        .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      if (this.symbol !== undefined) {
+        SymbolGlyph(this.symbol)
+          .fontSize(resolveReaderIconButtonSpec(this.specId).iconSize)
+          .fontWeight(FontWeight.Medium)
+          .fontColor([this.symbolColor ?? readerAppColor('TOK_INK', this.effectiveScheme())])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          .opacity(this.specId === 'reader-chapter-step' || this.actionEnabled ? 1 : 0.45)
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      } else {
+        Image(this.icon)
+          .width(resolveReaderIconButtonSpec(this.specId).iconSize)
+          .height(resolveReaderIconButtonSpec(this.specId).iconSize)
+          .objectFit(ImageFit.Contain)
+          .opacity(this.specId === 'reader-chapter-step' || this.actionEnabled ? 1 : 0.45)
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      }
     }.width(this.paintBoxSize()).height(this.paintBoxSize()).border(this.activeBorder()).borderRadius(this.restingRadius())
       .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
       .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion,

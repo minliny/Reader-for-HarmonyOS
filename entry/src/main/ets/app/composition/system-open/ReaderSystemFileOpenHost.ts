@@ -6,6 +6,7 @@ import { ReaderRuntimeOwner } from '../../ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../ReaderThemeHost';
 import { ReaderSystemFileOpenQueue, type ReaderSystemFileOpenOutcome,
   type ReaderSystemFileOpenResult } from './ReaderSystemFileOpenQueue';
+import { extractSystemFileOpenUris } from './SystemFileOpenUriParser';
 
 /** Platform Want/URI handling remains outside ArkUI. Original files are read-only. */
 export class ReaderSystemFileOpenHost {
@@ -67,11 +68,15 @@ export class ReaderSystemFileOpenHost {
     if (want.action !== 'ohos.want.action.viewData') return;
     const host = ReaderSystemFileOpenHost.instance;
     if (host === undefined) return;
-    const result = host.queue.enqueue(typeof want.uri === 'string' ? want.uri : '');
-    if (result === 'full') {
-      // Never log the user's URI or filenames. A bounded queue prevents an
-      // exported Ability from allocating unbounded private staging files.
-      hilog.warn(0x5244, 'Reader', 'System file open queue is full');
+    const uris = extractSystemFileOpenUris(typeof want.uri === 'string' ? want.uri : undefined, want.parameters, 10);
+    for (const uri of uris) {
+      const result = host.queue.enqueue(uri);
+      if (result === 'full') {
+        // Never log the user's URI or filenames. A bounded queue prevents an
+        // exported Ability from allocating unbounded private staging files.
+        hilog.warn(0x5244, 'Reader', 'System file open queue is full');
+        break;
+      }
     }
   }
 

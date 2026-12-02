@@ -111,6 +111,7 @@ export struct ReaderSelectPanel {
   @Prop @Watch('onReduceMotionChanged') reduceMotion: boolean = false;
   @Prop @Watch('onClosingChanged') closing: boolean = false;
   @Prop @Watch('onIdentityChanged') selectionId: string = '';
+  @Prop hostOwnsNativeMaterial: boolean = false;
   // 书源分组使用实测触发条宽。default 菜单独立测量选项。
   @Prop @Watch('onGeometryChanged') controlWidth: number = 0;
   @Prop @Watch('onGeometryChanged') menuHeaderHeight: number = 0;
@@ -389,6 +390,9 @@ export struct ReaderSelectPanel {
   private emptyMenuHeader() {}
 
   private panelMaterial(): ReaderSurfaceMaterialDecision {
+    if (this.hostOwnsNativeMaterial) {
+      return { native: true, frosted: false, style: 'thick', interactive: false, performanceMode: false };
+    }
     return readerSurfaceMaterialDecision('popoverMenu', this.appearancePreferences, this.appThemeScheme, this.systemScheme);
   }
 
@@ -426,8 +430,8 @@ export struct ReaderSelectPanel {
       .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
         { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(this.panelRadius())
-      .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial(),
-        readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
+      .attributeModifier(this.hostOwnsNativeMaterial ? undefined :
+        new ReaderImmersiveMaterialModifier(this.panelMaterial(), readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
       .clip(true);
     }
     .id(this.layoutOverlay?.id(this.nativeAnchorId) ?? this.nativeAnchorId)

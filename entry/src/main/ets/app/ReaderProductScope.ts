@@ -24,11 +24,14 @@ function configuredReaderProductProfile(): ReaderProductProfile {
 export const READER_PRODUCT_PROFILE: ReaderProductProfile = configuredReaderProductProfile();
 
 export function isReaderProductSurfaceEnabled(surface: ReaderProductSurface): boolean {
+  if (surface === 'wideNavigationRail') {
+    return true;
+  }
   if (READER_PRODUCT_PROFILE !== 'extended' && !readerVmJourneyFixtureActive()) {
     return false;
   }
   return surface === 'discover' || surface === 'rss' || surface === 'sync' ||
-    surface === 'wideNavigationRail' || surface === 'unimplementedSettings';
+    surface === 'unimplementedSettings';
 }
 
 /** Admission affects the effective navigation only; the persisted preference

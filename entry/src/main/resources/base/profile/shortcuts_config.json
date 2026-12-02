@@ -1,0 +1,49 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "continue_reading",
+      "label": "$string:shortcut_continue_reading",
+      "icon": "$media:start_icon",
+      "wants": [
+        {
+          "bundleName": "io.reader.minliny",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "readerShortcutAction": "continueReading"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "open_search",
+      "label": "$string:shortcut_open_search",
+      "icon": "$media:start_icon",
+      "wants": [
+        {
+          "bundleName": "io.reader.minliny",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "readerShortcutAction": "search"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "import_local",
+      "label": "$string:shortcut_import_local",
+      "icon": "$media:start_icon",
+      "wants": [
+        {
+          "bundleName": "io.reader.minliny",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "readerShortcutAction": "importLocal"
+          }
+        }
+      ]
+    }
+  ]
+}

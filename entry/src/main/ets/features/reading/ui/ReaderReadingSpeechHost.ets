@@ -65,6 +65,7 @@ export interface ReaderReadingSpeechSession {
   readonly scope: () => ReaderTtsPlaybackScope;
   readonly bookTitle?: () => string;
   readonly bookAuthor?: () => string;
+  readonly bookCoverUrl?: () => string;
   readonly uiContext: () => UIContext;
   readonly mounted: () => boolean;
   readonly mountedToken: (lifecycle: number) => boolean;
@@ -491,6 +492,7 @@ export class ReaderReadingSpeechHost {
       timerDurationMs: this.ttsTimerDurationMs(),
       bookTitle: this.session.bookTitle?.(),
       bookAuthor: this.session.bookAuthor?.(),
+      coverUri: this.session.bookCoverUrl?.(),
     };
   }
 

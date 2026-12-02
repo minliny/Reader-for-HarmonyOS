@@ -4,11 +4,13 @@ import { normalizeReaderNavigationPreferences } from '../../entry/src/main/ets/a
 import { createDefaultReaderSettingsSnapshot, normalizeReaderSettingsSnapshot,
   setReaderPageTurnStyle, readerPageTurnStyle } from '../../entry/src/main/ets/features/reading/application/ReaderSettingsState.ts';
 
-test('navigation defaults reset to default appearance and quality rendering', () => {
-  const defaults = { override: 'unset', renderMode: 'quality' };
+test('navigation defaults enable systemNative appearance with quality rendering while preserving explicit opt-out', () => {
+  const defaults = { override: 'systemNative', renderMode: 'quality' };
+  const optedOut = { override: 'unset', renderMode: 'quality' };
   assert.deepEqual(normalizeReaderNavigationPreferences(undefined), defaults);
   assert.deepEqual(normalizeReaderNavigationPreferences({}), defaults);
-  assert.deepEqual(normalizeReaderNavigationPreferences({ override: 'unified', reduceTransparency: false }), defaults);
+  assert.deepEqual(normalizeReaderNavigationPreferences({ override: 'unset', reduceTransparency: false }), optedOut);
+  assert.deepEqual(normalizeReaderNavigationPreferences({ override: 'unified', reduceTransparency: false }), optedOut);
 });
 
 test('legacy navigation settings migrate to the canonical keys and preserve a modern render mode', () => {

@@ -1,7 +1,7 @@
 import { isReaderRealtimeBlurEnabled, resolveReaderModalScrimSpec } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerActionIcon, readerActionSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerScrimmedOpaqueColor } from '../../../ui/surfaces/ReaderScrimColor';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { resolveDrawerSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -85,13 +85,15 @@ export function buildDownloadOperationsActions(
   const proofs = paint.actionChapters;
   const deletion = books.some((book: DownloadBookView): boolean => book.sourceId !== 'local') ? [
     new ReaderMenuActionView('deleteLocal', '删除本地内容', computeDownloadActionAvailable('deleteLocal', books, proofs),
-      readerActionIcon('trash', view.frame.scheme()), '删除本地内容', '', '', '', 'danger'),
+      readerActionIcon('trash', view.frame.scheme()), '删除本地内容', '', '', '', 'danger', false, false,
+      readerActionSymbol('trash')),
   ] : [];
   if (view.modal.sheet() === 'book-actions') {
     if (view.frame.mount.managing() && view.frame.mount.detailKey().length === 0) {
       return [
         new ReaderMenuActionView('cancel', '取消下载任务', computeDownloadActionAvailable('cancel', books, proofs),
-          readerActionIcon('close', view.frame.scheme())),
+          readerActionIcon('close', view.frame.scheme()), '取消下载任务', '', '', '', 'default', false, false,
+          readerActionSymbol('close')),
         ...deletion,
       ];
     }
@@ -104,20 +106,24 @@ export function buildDownloadOperationsActions(
     const actions: ReaderMenuActionView[] = [];
     if (complete) {
       actions.push(new ReaderMenuActionView('download', '已下载', false,
-        readerActionIcon('check', view.frame.scheme())));
+        readerActionIcon('check', view.frame.scheme()), '已下载', '', '', '', 'default', false, false,
+        readerActionSymbol('check')));
     } else {
       if (books.length === 1 && books[0].statusAction === 'pause' && computeDownloadActionAvailable('pause', books, proofs)) {
         actions.push(new ReaderMenuActionView('pause', '暂停', true,
-          readerActionIcon('pause', view.frame.scheme())));
+          readerActionIcon('pause', view.frame.scheme()), '暂停', '', '', '', 'default', false, false,
+          readerActionSymbol('pause')));
       } else if (resumeOrDownload) {
         const actionLabel = books.length === 1 && books[0].statusAction === 'resume' ? '继续下载' :
           books.length === 1 && books[0].statusAction === 'retry' ? '重试下载' : '选择章节下载';
         actions.push(new ReaderMenuActionView('download', actionLabel, true,
-          readerActionIcon('download', view.frame.scheme())));
+          readerActionIcon('download', view.frame.scheme()), actionLabel, '', '', '', 'default', false, false,
+          readerActionSymbol('download')));
       }
       if (cancel) {
         actions.push(new ReaderMenuActionView('cancel', '取消下载任务', true,
-          readerActionIcon('close', view.frame.scheme())));
+          readerActionIcon('close', view.frame.scheme()), '取消下载任务', '', '', '', 'default', false, false,
+          readerActionSymbol('close')));
       }
     }
     return actions.concat(deletion);
@@ -128,9 +134,11 @@ export function buildDownloadOperationsActions(
   return [
     new ReaderMenuActionView(running ? 'pause' : 'download', running ? '暂停' : '下载',
       computeDownloadActionAvailable(running ? 'pause' : 'download', books, proofs),
-      readerActionIcon(running ? 'pause' : 'download', view.frame.scheme())),
+      readerActionIcon(running ? 'pause' : 'download', view.frame.scheme()), running ? '暂停' : '下载', '', '', '',
+      'default', false, false, readerActionSymbol(running ? 'pause' : 'download')),
     new ReaderMenuActionView('cancel', '取消下载任务', computeDownloadActionAvailable('cancel', books, proofs),
-      readerActionIcon('close', view.frame.scheme())),
+      readerActionIcon('close', view.frame.scheme()), '取消下载任务', '', '', '', 'default', false, false,
+      readerActionSymbol('close')),
     ...deletion,
   ];
 }

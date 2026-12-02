@@ -30,7 +30,7 @@ export class ReaderSystemFileOpenQueue {
     if (this.disposed) return 'closed';
     if (this.pending.some((item: PendingSystemFileOpen): boolean => item.uri === uri)) return 'duplicate';
     // Includes the active item and a completed result waiting for a mounted UI.
-    if (this.pending.length >= 4) return 'full';
+    if (this.pending.length >= 10) return 'full';
     this.pending.push({ id: ++ReaderSystemFileOpenQueue.sequence, uri });
     void this.drain();
     return 'accepted';

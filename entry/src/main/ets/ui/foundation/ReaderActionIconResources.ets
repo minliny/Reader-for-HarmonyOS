@@ -22,6 +22,32 @@ export function readerActionIcon(kind: ReaderActionIconKind, scheme: string): Re
   return night ? $r('app.media.reader_action_import_theme_night') : $r('app.media.reader_action_import');
 }
 
+/** Native sys.symbol mappings for common monochrome action icons (SymbolGlyph pilot). */
+export function readerActionSymbol(kind: ReaderActionIconKind): Resource {
+  switch (kind) {
+    case 'check': return $r('sys.symbol.checkmark');
+    case 'info': return $r('sys.symbol.info_circle');
+    case 'folder': return $r('sys.symbol.folder');
+    case 'trash': return $r('sys.symbol.trash');
+    case 'pause': return $r('sys.symbol.pause_fill');
+    case 'play': return $r('sys.symbol.play_fill');
+    case 'close': return $r('sys.symbol.xmark');
+    case 'refresh': return $r('sys.symbol.arrow_clockwise');
+    case 'download': return $r('sys.symbol.download');
+    case 'storage': return $r('sys.symbol.externaldrive');
+    case 'more': return $r('sys.symbol.dot_grid_2x2');
+    case 'source': return $r('sys.symbol.book_pages');
+    case 'settings': return $r('sys.symbol.gearshape');
+    case 'import': return $r('sys.symbol.square_and_arrow_down');
+  }
+}
+
+export function readerPaperActionSymbol(kind: 'close' | 'trash' | 'download'): Resource {
+  if (kind === 'trash') return $r('sys.symbol.trash');
+  if (kind === 'download') return $r('sys.symbol.download');
+  return $r('sys.symbol.xmark');
+}
+
 /** Control foregrounds for paper, field and transparent surfaces. */
 export function readerPaperActionIcon(kind: 'close' | 'trash' | 'download', scheme: string): Resource {
   const night = scheme === 'night';

@@ -14,7 +14,7 @@ import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from './ReaderActionAccessibility';
-import { triggerReaderTouchHaptic } from './ReaderTouchHaptic';
+import { triggerReaderHaptic } from './ReaderTouchHaptic';
 import {
   optionGroupMinRowWidth,
   resolveSegmentThumbMetrics,
@@ -183,7 +183,7 @@ export struct ReaderOptionGroup {
   private selectChoice(choice: ReaderOptionChoice): void {
     if (!this.actionEnabled) return;
     if (choice.id !== this.selectedId) {
-      triggerReaderTouchHaptic(this.reduceMotion);
+      triggerReaderHaptic('tick', this.reduceMotion);
     }
     this.onSelect(choice.id);
   }
