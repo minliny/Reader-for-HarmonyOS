@@ -79,3 +79,45 @@ test('ratchet rejects bare empty catches, allows explained catches, and rewards 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ratchet enforces runtime value cycles, layer back-edges, BuildProfile facade, and 1500-line limit', () => {
+  const dir = makeSyntheticRepo({
+    'common/BuildProfileFacade.ets': "import BuildProfile from '../../../../build/default/generated/profile/default/BuildProfile';\nexport const p = BuildProfile;\n",
+    'app/Host.ts': "import { helper } from './Helper';\nexport const host = helper;\n",
+    'app/Helper.ts': "import type { HostType } from './Host';\nexport const helper: HostType | number = 1;\nexport type HostType = number;\n",
+    'platform/Net.ts': "export const net = 1;\n",
+    'ui/View.ets': "export const view = 1;\n",
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.invariants.runtimeValueCycles.count, 0);
+    assert.equal(baseline.invariants.directBuildProfileImports.count, 0);
+
+    // Runtime value cycle (Helper -> Host value import) fails
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/app/Helper.ts'),
+      "import { host } from './Host';\nexport const helper = host;\n",
+    );
+    // Forbidden back-edges, direct BuildProfile import, and >1500 line file fail
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/platform/Net.ts'),
+      "import { host } from '../app/Host';\nimport BuildProfile from '../../../../build/default/generated/profile/default/BuildProfile';\nexport const net = [host, BuildProfile];\n",
+    );
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/ui/View.ets'),
+      "import { host } from '../app/Host';\nimport { net } from '../platform/Net';\nexport const view = [host, net];\n" +
+      `${'// filler\n'.repeat(1500)}`,
+    );
+
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('runtimeValueCycles')));
+    assert.ok(regressed.violations.some(v => v.includes('platformToApp')));
+    assert.ok(regressed.violations.some(v => v.includes('uiToApp')));
+    assert.ok(regressed.violations.some(v => v.includes('uiToPlatform')));
+    assert.ok(regressed.violations.some(v => v.includes('directBuildProfileImports')));
+    assert.ok(regressed.violations.some(v => v.includes('line limit (1500L) exceeded')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
