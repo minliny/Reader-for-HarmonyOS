@@ -1,7 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../features/reading/application/ReadingGatewayRuntime';
 import { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
 import {
   SharedDownloadStorageGateway,
@@ -9,12 +8,13 @@ import {
   type SharedDownloadCleanupResult,
   type SharedDownloadStorageBindings,
   type SharedDownloadStoragePolicyResult,
+  type SharedDownloadStorageRuntime,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { DownloadStorageSummary } from '../features/downloads/presentation/SharedDownloadProjection';
 import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
 
 export interface ReaderRuntimeDownloadsPorts {
-  readonly runtime: ReadingGatewayRuntime;
+  readonly runtime: SharedDownloadStorageRuntime;
   readonly storage: () => ReadingImageDiskCache;
   readonly isCurrentReady: () => boolean;
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;

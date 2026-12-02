@@ -6,8 +6,8 @@ import type { BookshelfCatalogOwner } from '../../features/bookshelf/application
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfProjectionOwner, BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfProjectionOwner';
 import type { BookshelfNamedSource } from '../../features/bookshelf/application/BookshelfSourceNameProjection';
-import type { BookshelfCatalogPorts } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfDetailScope } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
+import type { BookshelfCatalogPorts, BookshelfCatalogPresentation } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
+import type { BookshelfDetailPresentation, BookshelfDetailScope } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
 import type { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
 import type { BookshelfManagementPresentation } from '../../features/bookshelf/presentation/BookshelfManagementPresentation';
 import type { BookshelfMutationPresentation, BookshelfMutationScope } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
