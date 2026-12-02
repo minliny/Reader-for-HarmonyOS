@@ -1,5 +1,9 @@
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
-import type { ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
+import type {
+  ReaderControlLocation,
+  ReaderControlSessionState,
+  ReaderControlTemporaryInputKind,
+} from './ReaderControlSessionState';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
@@ -27,7 +31,6 @@ import { ReaderControlLayoutSnapshot, readerControlExtentFits, type ReaderContro
 import curves from '@ohos.curves';
 import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
-import { type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
 import { readerControlHasFullContentSurface, readerControlHasQuickContentSurface, type ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 
 import {

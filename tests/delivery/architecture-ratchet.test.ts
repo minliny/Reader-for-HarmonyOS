@@ -121,3 +121,58 @@ test('ratchet enforces runtime value cycles, layer back-edges, BuildProfile faca
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ratchet rejects common -> features imports and duplicate module imports', () => {
+  const dir = makeSyntheticRepo({
+    'common/Shared.ts': 'export const shared = 1;\n',
+    'features/reading/application/Feature.ts': 'export const a = 1; export const b = 2;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.invariants.commonToFeatures.count, 0);
+    assert.equal(baseline.invariants.duplicateImports.count, 0);
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/common/Shared.ts'),
+      "import type { a } from '../features/reading/application/Feature';\n" +
+      "import { b } from '../features/reading/application/Feature';\n" +
+      "import { a as a2 } from '../features/reading/application/Feature';\n" +
+      'export const shared = [b, a2];\n',
+    );
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('commonToFeatures')));
+    assert.ok(regressed.violations.some(v => v.includes('duplicateImports')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet rejects files exceeding the maxImportsPerFile ceiling', () => {
+  const dir = makeSyntheticRepo({
+    'app/FanOut.ts': "import { x0 } from './Mod0';\nexport const out = x0;\n",
+    'app/Mod0.ts': 'export const x0 = 1;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.invariants.maxImportsPerFile.observedMax, 1);
+
+    const extraImports = Array.from({ length: 74 }, (_, i) => `import { m${i} } from './M${i}';`).join('\n');
+    const modFiles = {};
+    for (let i = 0; i < 74; i++) {
+      modFiles[`entry/src/main/ets/app/M${i}.ts`] = `export const m${i} = ${i};\n`;
+    }
+    for (const [p, content] of Object.entries(modFiles)) {
+      writeFileSync(join(dir, p), content, 'utf8');
+    }
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/app/FanOut.ts'),
+      `${extraImports}\nexport const out = m0;\n`,
+    );
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('File import limit (73) exceeded')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

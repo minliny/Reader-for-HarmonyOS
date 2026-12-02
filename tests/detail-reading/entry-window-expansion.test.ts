@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { ReadingEntryWindowExpansion,
   type ReadingEntryWindowLane } from '../../entry/src/main/ets/features/reading/application/ReadingEntryWindowExpansion.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
+import { extendReadingParagraphWindow } from '../../entry/src/main/ets/features/reading/application/ReadingDocumentWindow.ts';
 import { readingChapterLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
 
 function chapter(index: number): ReadingSessionChapter {
@@ -112,4 +113,44 @@ test('background failure reaches its owner and releases a later retry', async ()
   persistence.resolve();
   await retry;
   assert.deepEqual(fixtureState.admitted, [1]);
+});
+
+test('extendReadingParagraphWindow aborts when Core window makes no forward progress', async () => {
+  const partial: ReadingSessionChapter = {
+    sourceId: 'remote',
+    bookId: 'book',
+    chapterIndex: 0,
+    chapterTitle: 'Title',
+    chapterUrl: 'https://reader.test/ch1',
+    content: 'aa\nbb',
+    documentRange: { startScalar: 0, endScalar: 5, totalScalars: 20 },
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+    contentVersion: 'v1',
+    extractionVia: 'rule',
+    images: [],
+  };
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'reading.document.window.v1',
+    request: async () => ({
+      data: {
+        kind: 'ready',
+        sourceId: 'remote',
+        bookId: 'book',
+        chapterIndex: 0,
+        positionScope: { sourceId: 'remote', bookId: 'book', chapterIndex: 0, bodyVersion: 'b1', processingVersion: 'p1' },
+        startScalar: 0,
+        endScalar: 5,
+        totalScalars: 20,
+        hasMore: true,
+        baseUrl: 'https://reader.test/ch1',
+        content: 'aa\nbb',
+        blocks: [{ kind: 'text', startScalar: 0, endScalar: 5, text: 'aa\nbb' }],
+      },
+    }),
+  };
+  await assert.rejects(
+    extendReadingParagraphWindow(runtime as never, partial, 3, 'after', 'lineSeparated', () => true, false),
+    /made no progress/,
+  );
 });

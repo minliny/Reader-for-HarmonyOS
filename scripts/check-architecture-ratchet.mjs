@@ -6,8 +6,11 @@ import { fileURLToPath } from 'node:url';
 const ETS_ROOT_RELATIVE = 'entry/src/main/ets';
 export const DEFAULT_BASELINE_RELATIVE = 'scripts/architecture-ratchet-baseline.json';
 export const DEFAULT_MAX_PROD_FILE_LINES = 1500;
+export const DEFAULT_MAX_IMPORTS_PER_FILE = 73;
 
 const IMPORT_RE = /(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"](\.[^'"]+)['"]/g;
+const IMPORT_FROM_STATEMENT_RE = /(?:^|\n)[ \t]*import[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"]([^'"]+)['"]/g;
+const ALL_SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"]([^'"]+)['"]/g;
 const FROM_STATEMENT_RE = /(?:^|\n)[ \t]*(?:import|export)[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"](\.[^'"]+)['"]/g;
 const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"](\.[^'"]+)['"]/g;
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
@@ -139,9 +142,13 @@ export function scanArchitectureMetrics(repoRoot) {
   const platformToAppEdges = new Set();
   const uiToAppEdges = new Set();
   const uiToPlatformEdges = new Set();
+  const commonToFeaturesEdges = new Set();
+  const duplicateImportEntries = new Set();
   const directBuildProfileFiles = new Set();
   const overLimitFiles = [];
   let observedMaxLines = 0;
+  const overImportLimitFiles = [];
+  let observedMaxImports = 0;
 
   const files = collectSourceFiles(etsRoot);
   const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath) }));
@@ -170,6 +177,7 @@ export function scanArchitectureMetrics(repoRoot) {
     const isFeatureUi = /^features\/[^/]+\/ui\//.test(rel);
     const isPlatform = rel.startsWith('platform/');
     const isUi = rel.startsWith('ui/');
+    const isCommon = rel.startsWith('common/');
 
     IMPORT_RE.lastIndex = 0;
     let match;
@@ -192,6 +200,9 @@ export function scanArchitectureMetrics(repoRoot) {
       if (isUi && target.startsWith('platform/')) {
         uiToPlatformEdges.add(`${rel} -> ${target}`);
       }
+      if (isCommon && target.startsWith('features/')) {
+        commonToFeaturesEdges.add(`${rel} -> ${target}`);
+      }
 
       if (isFeatureUi && (target.startsWith('platform/') || posix.basename(target).includes('Gateway'))) {
         uiToPlatformOrGatewayEdges.add(`${rel} -> ${target}`);
@@ -207,6 +218,33 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const codeText = stripComments(text);
+    const importsByModule = new Map();
+    let fileImportCount = 0;
+    IMPORT_FROM_STATEMENT_RE.lastIndex = 0;
+    while ((match = IMPORT_FROM_STATEMENT_RE.exec(codeText)) !== null) {
+      fileImportCount += 1;
+      const mod = match[2];
+      const kind = isTypeOnlyImportClause(match[1]) ? 'type' : 'value';
+      const counts = importsByModule.get(mod) ?? { type: 0, value: 0 };
+      counts[kind] += 1;
+      importsByModule.set(mod, counts);
+    }
+    ALL_SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
+    while (ALL_SIDE_EFFECT_IMPORT_RE.exec(codeText) !== null) {
+      fileImportCount += 1;
+    }
+    if (fileImportCount > observedMaxImports) {
+      observedMaxImports = fileImportCount;
+    }
+    if (fileImportCount > DEFAULT_MAX_IMPORTS_PER_FILE) {
+      overImportLimitFiles.push({ file: rel, imports: fileImportCount });
+    }
+    for (const [mod, counts] of importsByModule.entries()) {
+      if (counts.type > 1 || counts.value > 1 || counts.type + counts.value > 2) {
+        duplicateImportEntries.add(`${rel} -> ${mod} (type=${counts.type}, value=${counts.value})`);
+      }
+    }
+
     const valueEdges = valueAdjacency.get(rel);
     FROM_STATEMENT_RE.lastIndex = 0;
     while ((match = FROM_STATEMENT_RE.exec(codeText)) !== null) {
@@ -240,8 +278,11 @@ export function scanArchitectureMetrics(repoRoot) {
   const sortedPlatformToApp = [...platformToAppEdges].sort((a, b) => a.localeCompare(b));
   const sortedUiToApp = [...uiToAppEdges].sort((a, b) => a.localeCompare(b));
   const sortedUiToPlatform = [...uiToPlatformEdges].sort((a, b) => a.localeCompare(b));
+  const sortedCommonToFeatures = [...commonToFeaturesEdges].sort((a, b) => a.localeCompare(b));
+  const sortedDuplicateImports = [...duplicateImportEntries].sort((a, b) => a.localeCompare(b));
   const sortedBuildProfileFiles = [...directBuildProfileFiles].sort((a, b) => a.localeCompare(b));
   const sortedOverLimit = overLimitFiles.sort((a, b) => a.file.localeCompare(b.file));
+  const sortedOverImportLimit = overImportLimitFiles.sort((a, b) => a.file.localeCompare(b.file));
   const sortedUiEdges = [...uiToPlatformOrGatewayEdges].sort((a, b) => a.localeCompare(b));
 
   return {
@@ -269,6 +310,14 @@ export function scanArchitectureMetrics(repoRoot) {
         count: sortedUiToPlatform.length,
         edges: sortedUiToPlatform,
       },
+      commonToFeatures: {
+        count: sortedCommonToFeatures.length,
+        edges: sortedCommonToFeatures,
+      },
+      duplicateImports: {
+        count: sortedDuplicateImports.length,
+        entries: sortedDuplicateImports,
+      },
       directBuildProfileImports: {
         count: sortedBuildProfileFiles.length,
         files: sortedBuildProfileFiles,
@@ -281,6 +330,11 @@ export function scanArchitectureMetrics(repoRoot) {
         limit: DEFAULT_MAX_PROD_FILE_LINES,
         observedMax: observedMaxLines,
         overLimit: sortedOverLimit,
+      },
+      maxImportsPerFile: {
+        limit: DEFAULT_MAX_IMPORTS_PER_FILE,
+        observedMax: observedMaxImports,
+        overLimit: sortedOverImportLimit,
       },
     },
   };
@@ -338,6 +392,8 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
   checkZeroInvariant('platformToApp', inv.platformToApp.count, inv.platformToApp.edges.join(', '));
   checkZeroInvariant('uiToApp', inv.uiToApp.count, inv.uiToApp.edges.join(', '));
   checkZeroInvariant('uiToPlatform', inv.uiToPlatform.count, inv.uiToPlatform.edges.join(', '));
+  checkZeroInvariant('commonToFeatures', inv.commonToFeatures.count, inv.commonToFeatures.edges.join(', '));
+  checkZeroInvariant('duplicateImports', inv.duplicateImports.count, inv.duplicateImports.entries.join(', '));
   checkZeroInvariant(
     'directBuildProfileImports',
     inv.directBuildProfileImports.count,
@@ -357,6 +413,14 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     );
   }
 
+  const maxImportsLimit = invBaseline.maxImportsPerFile?.limit ?? DEFAULT_MAX_IMPORTS_PER_FILE;
+  if (inv.maxImportsPerFile.overLimit.length > 0 || inv.maxImportsPerFile.observedMax > maxImportsLimit) {
+    const overDetails = inv.maxImportsPerFile.overLimit.map(item => `${item.file} (${item.imports})`).join(', ');
+    violations.push(
+      `File import limit (${maxImportsLimit}) exceeded (max=${inv.maxImportsPerFile.observedMax}): ${overDetails}`,
+    );
+  }
+
   const crossTotalCurrent = Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0);
   const crossTotalBaseline = Object.values(baselineCross).reduce((a, b) => a + b, 0);
 
@@ -371,12 +435,19 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         platformToApp: inv.platformToApp.count,
         uiToApp: inv.uiToApp.count,
         uiToPlatform: inv.uiToPlatform.count,
+        commonToFeatures: inv.commonToFeatures.count,
+        duplicateImports: inv.duplicateImports.count,
         directBuildProfileImports: inv.directBuildProfileImports.count,
         runtimeValueCycles: inv.runtimeValueCycles.count,
         maxProdFileLines: {
           limit: maxLinesLimit,
           observedMax: inv.maxProdFileLines.observedMax,
           overLimitCount: inv.maxProdFileLines.overLimit.length,
+        },
+        maxImportsPerFile: {
+          limit: maxImportsLimit,
+          observedMax: inv.maxImportsPerFile.observedMax,
+          overLimitCount: inv.maxImportsPerFile.overLimit.length,
         },
       },
     },
@@ -413,6 +484,8 @@ function main() {
         platformToApp: metrics.invariants.platformToApp.count,
         uiToApp: metrics.invariants.uiToApp.count,
         uiToPlatform: metrics.invariants.uiToPlatform.count,
+        commonToFeatures: metrics.invariants.commonToFeatures.count,
+        duplicateImports: metrics.invariants.duplicateImports.count,
         directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
         runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,
         observedMaxLines: metrics.invariants.maxProdFileLines.observedMax,

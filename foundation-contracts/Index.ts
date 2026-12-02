@@ -16,3 +16,5 @@ export * from './src/main/ets/contracts/ProductMotionTiming.ts';
 export * from './src/main/ets/contracts/MotionTimeline.ts';
 export * from './src/main/ets/contracts/MotionPointTrack.ts';
 export * from './src/main/ets/contracts/ReaderCoreGatewayTypes.ts';
+export * from './src/main/ets/contracts/ReaderWindowMetrics.ts';
+export * from './src/main/ets/contracts/ReaderFontFamilies.ts';

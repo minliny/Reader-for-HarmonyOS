@@ -1,3 +1,7 @@
+import type { ReadingDocumentRange } from '../../../common/reading/ReadingSessionChapter';
+
+export type { ReadingDocumentRange };
+
 /**
  * ReadingSurface-only position bridge.
  *
@@ -30,12 +34,6 @@ export type ReadingSurfaceLine = {
  * Exact boundary table for one unmodified Core chapter string. A boundary is
  * present before the first scalar, after every scalar, and at the UTF-16 end.
  */
-/** A resident range in the immutable chapter's absolute scalar space. */
-export type ReadingDocumentRange = {
-  readonly startScalar: number;
-  readonly endScalar: number;
-  readonly totalScalars: number;
-};
 
 export class ReadingSurfaceLayoutMap {
   private readonly scalarBoundaries: number[] = [0];

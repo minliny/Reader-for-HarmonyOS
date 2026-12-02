@@ -213,6 +213,16 @@ export struct ReaderControlDirectoryHost {
   @State private panelFrame: ReaderControlPanelFrame | undefined = undefined;
   @State @Watch('onNativeControlSessionChanged') private controlSession: ReaderControlSessionState = createReaderControlSessionState();
   private detach: (() => void) | undefined = undefined;
+  private applyingOwnerSession: boolean = false;
+
+  private applyOwnerControlSession(session: ReaderControlSessionState): void {
+    this.applyingOwnerSession = true;
+    try {
+      this.controlSession = session;
+    } finally {
+      this.applyingOwnerSession = false;
+    }
+  }
 
   private onFrameSyncChanged(): void {
     this.frameSync;
@@ -226,8 +236,10 @@ export struct ReaderControlDirectoryHost {
   aboutToAppear(): void {
     if (this.owner === undefined) return;
     this.onFrameSyncChanged();
-    this.controlSession = this.owner.read();
-    this.detach = this.owner.connect((session: ReaderControlSessionState): void => { this.controlSession = session; });
+    this.applyOwnerControlSession(this.owner.read());
+    this.detach = this.owner.connect((session: ReaderControlSessionState): void => {
+      this.applyOwnerControlSession(session);
+    });
   }
 
   aboutToDisappear(): void {
@@ -236,6 +248,7 @@ export struct ReaderControlDirectoryHost {
   }
 
   private onNativeControlSessionChanged(): void {
+    if (this.applyingOwnerSession) return;
     if (this.detach !== undefined && this.owner !== undefined) this.owner.admit(this.controlSession);
   }
 

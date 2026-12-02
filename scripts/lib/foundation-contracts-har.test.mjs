@@ -23,6 +23,8 @@ const contractEntries = [
   ['MotionTimeline', 'entry/src/main/ets/ui/foundation/MotionTimeline.ts'],
   ['MotionPointTrack', 'entry/src/main/ets/ui/foundation/MotionPointTrack.ts'],
   ['ReaderCoreGatewayTypes', 'entry/src/main/ets/app/ReaderCoreGatewayTypes.ts'],
+  ['ReaderWindowMetrics', 'entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts'],
+  ['ReaderFontFamilies', 'entry/src/main/ets/ui/foundation/ReaderFontFamilies.ts'],
 ];
 const contractNames = contractEntries.map(([name]) => name);
 const read = path => readFileSync(resolve(root, path), 'utf8');

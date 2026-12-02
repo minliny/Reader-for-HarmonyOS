@@ -23,6 +23,14 @@
       "count": 0,
       "edges": []
     },
+    "commonToFeatures": {
+      "count": 0,
+      "edges": []
+    },
+    "duplicateImports": {
+      "count": 0,
+      "entries": []
+    },
     "directBuildProfileImports": {
       "count": 0,
       "files": []
@@ -34,6 +42,11 @@
     "maxProdFileLines": {
       "limit": 1500,
       "observedMax": 1493,
+      "overLimit": []
+    },
+    "maxImportsPerFile": {
+      "limit": 73,
+      "observedMax": 73,
       "overLimit": []
     }
   }

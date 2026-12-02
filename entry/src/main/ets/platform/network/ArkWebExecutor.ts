@@ -38,6 +38,7 @@ const PAGE_SETTLE_MS = 500;
 const PROXY_ACK_TIMEOUT_MS = 5000;
 const SCRIPT_RETRY_MS = 500;
 const MAX_SCRIPT_EVALUATION_ATTEMPTS = 200;
+const MAX_INTERACTIVE_CLEAR_RETRIES = 5;
 const MAX_REQUEST_HEADERS = 64;
 const MAX_HEADER_NAME_LENGTH = 256;
 const MAX_HEADER_VALUE_LENGTH = 16 * 1024;
@@ -648,10 +649,13 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private async runInteractive(initial: ArkWebJob, params: JsonObject): Promise<JsonObject> {
     let job = initial;
-    while (true) {
+    for (let clearAttempt = 0; ; clearAttempt += 1) {
       const result = await this.run(job);
       const clear = job.clearInteractiveSession;
       if (job.clearRequested !== true || clear === undefined || job.profileId === undefined) return result;
+      if (clearAttempt >= MAX_INTERACTIVE_CLEAR_RETRIES) {
+        throw new Error('SOURCE_LOGIN_COOKIE_CLEAR_RETRY_EXCEEDED');
+      }
       // Wait for the original browser to detach before clearing the owner jar.
       // No callback from that Web may recapture credentials or finish the replacement.
       await this.waitForRetiredSurface(job);

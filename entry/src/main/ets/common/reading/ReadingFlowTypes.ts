@@ -4,7 +4,7 @@ import type { ShelfBook } from '@reader/foundation-contracts';
 import type { BookRequestOptions, BookRequestPriority } from '../BookRequestTypes';
 import type { BookAuthorIdentityProof } from '../../app/library/BookAuthorMetadata';
 import type { ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof';
-import type { ReadingSessionChapter } from '../../features/reading/application/ReadingChapterWindow';
+import type { ReadingSessionChapter } from './ReadingSessionChapter';
 import type {
   RemoteReadingHostCapabilityId,
   RemoteReadingIdentity,

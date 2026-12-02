@@ -6,7 +6,7 @@ import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resour
 import { assertWorkspaceLayout } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
 import { computeCoreDependencyUpdate, readCoreRustToolchain } from '../lib/core-dependency-sync.mjs';
-import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
+import { portableSpawnSync, resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { STORAGE_BOOTSTRAP_RESOURCE, storageBootstrapIdentityBytes } from '../lib/storage-delivery-contract.mjs';
 import { resolveHarmonyAbi, run } from './pipeline-runtime.mjs';
 import { parseBuildProfile } from './signing-and-verify.mjs';
@@ -278,4 +278,42 @@ export function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCo
   ], { inspectedHap: { ...evidence.inspectedHap, assertUnchanged: evidence.assertUnchanged },
     buildClass, cacheStrippedNative: buildClass === 'iteration', ...provenanceOptions });
   return { path: basename(output), manifest };
+}
+
+function findExecutableOnPath(command, env) {
+  const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH');
+  if (!pathKey || !env[pathKey]) return undefined;
+  for (const dir of env[pathKey].split(delimiter).filter(Boolean)) {
+    const candidate = join(dir.replace(/^"|"$/g, ''), command);
+    if (lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+  }
+  return undefined;
+}
+
+/** Probe whether sccache can wrap the Harmony SDK C++ compiler for bookturn_napi.
+ * Returns the launcher path on success or '' to fall back cleanly to direct compilation. */
+export function resolveBookturnCxxSccacheLauncher(sdkHome, probeRoot, abi = 'arm64-v8a', env = process.env) {
+  if (env.READER_DISABLE_SCCACHE === '1' || process.platform === 'win32') return '';
+  if (!sdkHome || !probeRoot) return '';
+  const launcher = env.READER_SCCACHE_BIN?.trim() || findExecutableOnPath('sccache', env);
+  if (!launcher || !lstatSync(launcher, { throwIfNoEntry: false })?.isFile()) return '';
+  const clangxx = resolve(sdkHome, 'native/llvm/bin/clang++');
+  if (!lstatSync(clangxx, { throwIfNoEntry: false })?.isFile()) return '';
+  const target = abi === 'x86_64' ? 'x86_64-linux-ohos' : 'aarch64-linux-ohos';
+  mkdirSync(probeRoot, { recursive: true });
+  const stage = mkdtempSync(join(probeRoot, 'bookturn-sccache-probe-'));
+  const probeSrc = join(stage, 'probe.cpp');
+  const probeObj = join(stage, 'probe.o');
+  try {
+    writeFileSync(probeSrc, 'int reader_bookturn_sccache_probe(void){return 0;}\n', 'utf8');
+    const probeEnv = { ...env, SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE || '10G' };
+    const result = portableSpawnSync(launcher, [clangxx, `--target=${target}`, '-c', probeSrc, '-o', probeObj], {
+      env: probeEnv,
+      stdio: 'ignore',
+      timeout: 10_000,
+    });
+    return result.error === undefined && result.status === 0 ? launcher : '';
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }

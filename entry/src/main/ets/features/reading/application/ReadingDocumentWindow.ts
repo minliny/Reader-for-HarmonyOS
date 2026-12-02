@@ -78,6 +78,9 @@ export async function readReadingDocumentWindow(runtime: ReadingGatewayRuntime, 
 
 export type ReadingParagraphWindowDirection = 'before' | 'after';
 
+const MAX_WINDOW_EXPANSION_ITERATIONS = 128;
+const MAX_LOOKBEHIND_RETRIES = 32;
+
 /** Extend only the missing original paragraph context, using the existing
  * scanner and version-bound block RPC. An admitted window is retained for the
  * current page preparation; its caller releases unused paragraphs after page
@@ -104,7 +107,7 @@ export async function extendReadingParagraphWindow(runtime: ReadingGatewayRuntim
   let startKnown = provenEdges || original.startScalar === 0;
   let endKnown = provenEdges || original.endScalar === original.totalScalars;
   let nextDirection = direction;
-  while (true) {
+  for (let iteration = 0; iteration < MAX_WINDOW_EXPANSION_ITERATIONS; iteration += 1) {
     check();
     const map = await prepareReadingChapterLayoutMap(working, current);
     const start = map.residentStart(), end = map.residentEnd(), total = map.scalarCount();
@@ -151,7 +154,7 @@ export async function extendReadingParagraphWindow(runtime: ReadingGatewayRuntim
     // to a stored block, but every request remains below its 65536 limit.
     let lookBehind = Math.min(start, 8192);
     let fetched: ReadingDocumentWindow | undefined;
-    while (true) {
+    for (let retry = 0; retry < MAX_LOOKBEHIND_RETRIES; retry += 1) {
       const requestStart = before ? start - lookBehind : Math.max(start, end - 1);
       const limit = before ? lookBehind + 1 : 8193;
       fetched = await readReadingDocumentWindow(runtime, scope, requestStart, limit, current);
@@ -175,6 +178,9 @@ export async function extendReadingParagraphWindow(runtime: ReadingGatewayRuntim
       throw new Error('reading paragraph window overlap mismatch');
     const images = mergeWindowImages(working.images, fetched.images, overlapStart, overlapEnd);
     const mergedStart = Math.min(start, fetched.startScalar), mergedEnd = Math.max(end, fetched.endScalar);
+    if (mergedStart >= start && mergedEnd <= end) {
+      throw new Error('reading paragraph window made no progress');
+    }
     const content = (mergedStart < start ? fetched.layout.slice(mergedStart, start) : '') + working.content +
       (mergedEnd > end ? fetched.layout.slice(end, mergedEnd) : '');
     if (mergedStart < start) startKnown = mergedStart === 0;
@@ -183,6 +189,7 @@ export async function extendReadingParagraphWindow(runtime: ReadingGatewayRuntim
       documentRange: { startScalar: mergedStart, endScalar: mergedEnd, totalScalars: total } };
     nextDirection = before ? 'after' : 'before';
   }
+  throw new Error('reading paragraph window exceeded expansion limit');
 }
 
 function mergeWindowImages(existing: ReadingSessionImage[], incoming: ReadingSessionImage[],

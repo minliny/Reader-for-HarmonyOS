@@ -6,7 +6,11 @@ import { READER_ACTION_MIN_TARGET } from '../../../ui/controls/ReaderActionAcces
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderPageInputClock } from './ReaderPageInputClock';
-import { READER_PAGE_GESTURE_LONG_PRESS_MS } from './ReaderPageGestureState';
+import {
+  READER_PAGE_GESTURE_LONG_PRESS_MS,
+  type ReaderPageTurnDirection,
+  type ReaderPageTurnOutcome,
+} from './ReaderPageGestureState';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import {
   createDefaultReaderAppearanceSnapshot,
@@ -26,10 +30,6 @@ import {
   ReadingSurface,
   ReadingSurfacePageFragment,
 } from './ReadingSurface';
-import {
-  type ReaderPageTurnDirection,
-  type ReaderPageTurnOutcome,
-} from './ReaderPageGestureState';
 
 class ContinuousLayoutFrame extends FrameCallback {
   private action: () => void;

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { prepareDuringNativePreflight } from '../hap-pipeline.mjs';
+import { resolveBookturnCxxSccacheLauncher } from '../hap-pipeline/native-inputs.mjs';
 
 function childFixture(t, exitCode = 0) {
   const root = mkdtempSync(join(tmpdir(), 'reader-native-preparation-'));
@@ -74,4 +75,40 @@ test('returns the original preparation error after a successful native command h
     throw failure;
   }), error => error === failure);
   assert.equal(fixture.childFinished(), true);
+});
+
+test('resolveBookturnCxxSccacheLauncher probes launcher and falls back cleanly on disable or failure', t => {
+  if (process.platform === 'win32') return;
+  const root = mkdtempSync(join(tmpdir(), 'reader-bookturn-sccache-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sdkHome = join(root, 'sdk');
+  const llvmBin = join(sdkHome, 'native/llvm/bin');
+  mkdirSync(llvmBin, { recursive: true });
+  const fakeClang = join(llvmBin, 'clang++');
+  writeFileSync(fakeClang, '#!/bin/sh\nexit 0\n', 'utf8');
+  chmodSync(fakeClang, 0o755);
+
+  const okLauncher = join(root, 'sccache-ok');
+  writeFileSync(okLauncher, '#!/bin/sh\nexit 0\n', 'utf8');
+  chmodSync(okLauncher, 0o755);
+
+  const failLauncher = join(root, 'sccache-fail');
+  writeFileSync(failLauncher, '#!/bin/sh\nexit 1\n', 'utf8');
+  chmodSync(failLauncher, 0o755);
+
+  assert.equal(
+    resolveBookturnCxxSccacheLauncher(sdkHome, root, 'arm64-v8a', { READER_SCCACHE_BIN: okLauncher }),
+    okLauncher,
+  );
+  assert.equal(
+    resolveBookturnCxxSccacheLauncher(sdkHome, root, 'arm64-v8a', {
+      READER_DISABLE_SCCACHE: '1',
+      READER_SCCACHE_BIN: okLauncher,
+    }),
+    '',
+  );
+  assert.equal(
+    resolveBookturnCxxSccacheLauncher(sdkHome, root, 'arm64-v8a', { READER_SCCACHE_BIN: failLauncher }),
+    '',
+  );
 });
