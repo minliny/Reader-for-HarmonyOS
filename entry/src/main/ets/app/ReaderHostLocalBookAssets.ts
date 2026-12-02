@@ -1,0 +1,771 @@
+import common from '@ohos.app.ability.common';
+import fileIo from '@ohos.file.fs';
+import statvfs from '@ohos.file.statvfs';
+import picker from '@ohos.file.picker';
+import fileUri from '@ohos.file.fileuri';
+import cryptoFramework from '@ohos.security.cryptoFramework';
+import util from '@ohos.util';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import type { JsonObject } from '@reader/core-harmony';
+import { localImportFailure, LocalBookSelectionFailure, type LocalImportFailure } from './LocalImportFailure';
+import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
+import { errorMessageOf } from './ErrorMessage';
+import type { ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
+import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from './diagnostics/ReaderVmJourneyData';
+import { READER_LOCAL_BOOK_PICKER_FILTER, isReaderLocalBookFileName } from './ReaderLocalBookFormatAdmission';
+import { ensureReaderHostDirectory, readBoundedUtf8Document, requireSelectedDocumentFileName, writeReaderAtomicUtf8File } from './ReaderHostJsonDocuments';
+
+const LOG_DOMAIN = 0x5244;
+
+export type LocalBookInput = {
+  fileName: string;
+  bookId: string;
+  stagedPath: string;
+  assetKind: 'source' | 'epub' | 'none';
+};
+
+export type LocalBookAssetCommit = {
+  bookId: string;
+  assetKind: 'source' | 'epub' | 'none';
+  path: string;
+  created: boolean;
+};
+
+export type LocalBookPreparation =
+  | { state: 'ready'; input: LocalBookInput }
+  | { state: 'failed'; fileName: string; failure?: LocalImportFailure };
+
+/**
+ * One opaque local-book compensation token which was durably committed by
+ * Core but whose `import.finalize` acknowledgement did not reach the Host.
+ * The token never enters page state or diagnostics; it stays inside the
+ * app-private recovery queue until Core accepts it exactly once.
+ */
+export type PendingLocalImportFinalize = {
+  transactionId: string;
+  rollbackToken: JsonObject;
+};
+
+/**
+ * Owns Host-side local-book picker selection, private SHA-256 staging,
+ * immutable source asset commits/rollbacks, abandoned-stage recovery, and the
+ * bounded `import.finalize` recovery queue.
+ */
+export class ReaderHostLocalBookAssets {
+  private static readonly LocalBookSelectionLimit = 50;
+  private static readonly LocalBookLimitBytes = 64 * 1024 * 1024;
+  private static readonly StageSpaceReserveBytes = 16 * 1024 * 1024;
+  private static readonly stageRecoveries = new Map<string, Promise<void>>();
+  private static readonly deferredStages = new Map<string, string[]>();
+  // Stage paths are allocated by short-lived Host instances as UIAbility
+  // windows are recreated. Share the sequence per directory so two such
+  // instances in one process cannot truncate each other's `.book` file.
+  private static readonly stageSequences = new Map<string, number>();
+  private static readonly stagingReservations = new Map<string, number>();
+  private static readonly HashChunkBytes = 1024 * 1024;
+  private static readonly LocalBookStagingConcurrency = 2;
+  /** Keep deferred cleanup bounded even if a caller repeatedly loses replies. */
+  private static readonly PendingLocalImportFinalizeFormatVersion = 1;
+  private static readonly PendingLocalImportFinalizeMaxEntries = 8;
+  // Local-book journals larger than 64 KiB are Core references. The inline
+  // form is therefore comfortably below this bound; this also fences a
+  // corrupt/malicious queue from consuming app-private storage at startup.
+  private static readonly PendingLocalImportFinalizeMaxTokenBytes = 256 * 1024;
+  private static readonly PendingLocalImportFinalizeMaxFileBytes = 2 * 1024 * 1024;
+
+  private readonly context: common.UIAbilityContext;
+  private readonly fixtureDirectory: string | undefined;
+  private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
+  private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
+  // Recovery is normally a single-flight startup task. Keep the reference
+  // mutable so a transient filesystem/permission failure can be retried by a
+  // later picker invocation in the same UIAbility instead of poisoning that
+  // instance with one permanently rejected Promise.
+  private stageRecovery: Promise<void>;
+  /** Serializes read/modify/write operations on the finalize queue. */
+  private pendingFinalizeWriteTail: Promise<void> = Promise.resolve();
+
+  constructor(
+    context: common.UIAbilityContext,
+    fixtureDirectory: string | undefined,
+    publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined,
+    publicSearchHttpIsCurrent: (() => boolean) | undefined,
+  ) {
+    this.context = context;
+    this.fixtureDirectory = fixtureDirectory;
+    this.publicSearchHttpFixture = publicSearchHttpFixture;
+    this.publicSearchHttpIsCurrent = publicSearchHttpIsCurrent;
+    const directory = this.localBookStageDirectory();
+    this.stageRecovery = ReaderHostLocalBookAssets.stageRecoveryFor(
+      directory,
+      (): Promise<boolean> => this.recoverAbandonedStages(),
+    );
+    void this.stageRecovery.catch((): void => {});
+  }
+
+  private static stageRecoveryFor(directory: string, recover: () => Promise<boolean>): Promise<void> {
+    const existing = ReaderHostLocalBookAssets.stageRecoveries.get(directory);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const pending = recover().then((complete: boolean): void => {
+      if (complete === false) ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
+    });
+    const retryable = pending.catch((error: Error): Promise<never> => {
+      if (ReaderHostLocalBookAssets.stageRecoveries.get(directory) === retryable) {
+        ReaderHostLocalBookAssets.stageRecoveries.delete(directory);
+      }
+      return Promise.reject(error);
+    });
+    ReaderHostLocalBookAssets.stageRecoveries.set(directory, retryable);
+    return retryable;
+  }
+
+  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+    const pickerWindowEpoch = ReaderDocumentPickerActivity.windowEpoch();
+    await this.ensureStageRecovery();
+    if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
+      const current = (): boolean => canOpenPicker() && this.publicSearchHttpIsCurrent?.() === true;
+      if (!current()) throw new Error('Public local-book selection is no longer current');
+      const source = `${this.fixtureDirectory}/reader-import/books/${READER_VM_LOCAL_SHA256}.source`;
+      const input = await this.stageLocalBook(fileUri.getUriFromPath(source), `${READER_VM_LOCAL_TITLE}.txt`);
+      if (input.bookId !== `local:${READER_VM_LOCAL_SHA256}` || !current()) {
+        await this.discardLocalBookInput(input);
+        throw new Error('Public local-book selection identity changed');
+      }
+      return [{ state: 'ready', input }];
+    }
+    const options = new picker.DocumentSelectOptions();
+    options.fileSuffixFilters = [
+      READER_LOCAL_BOOK_PICKER_FILTER,
+    ];
+    options.maxSelectNumber = ReaderHostLocalBookAssets.LocalBookSelectionLimit;
+
+    if (!canOpenPicker()) throw new Error('Local book picker opening is no longer current');
+    const pickerActivity = ReaderDocumentPickerActivity.begin(pickerWindowEpoch);
+    let uris: string[];
+    try { uris = await new picker.DocumentViewPicker(this.context).select(options); }
+    finally { pickerActivity.finish(); }
+    // Reject the complete provider response before parsing, allocating workers
+    // or touching staged files. A truncated batch would silently lose choices.
+    if (!Array.isArray(uris)) throw new LocalBookSelectionFailure('invalidSelection');
+    if (uris.length > ReaderHostLocalBookAssets.LocalBookSelectionLimit) throw new LocalBookSelectionFailure('selectionLimit');
+    for (const uri of uris) {
+      if (typeof uri !== 'string' || uri.length === 0) throw new LocalBookSelectionFailure('invalidSelection');
+    }
+    const selectedUris = uris;
+    if (selectedUris.length === 0) return [];
+    const prepared: LocalBookPreparation[] = new Array<LocalBookPreparation>(selectedUris.length);
+    let nextIndex = 0;
+    const workers: Promise<void>[] = [];
+    const workerCount = Math.min(ReaderHostLocalBookAssets.LocalBookStagingConcurrency, selectedUris.length);
+    for (let worker = 0; worker < workerCount; worker += 1) {
+      workers.push((async (): Promise<void> => {
+        while (nextIndex < selectedUris.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          const uri = selectedUris[index];
+          // Filename parsing is part of the per-item boundary. A malformed
+          // provider URI must become one failed row, not reject Promise.all
+          // and discard the outcomes of other selected files.
+          let fileName = '未命名文件';
+          try {
+            fileName = requireSelectedDocumentFileName(uri);
+            // A document provider may ignore the picker suffix filter. Check
+            // each returned file before allocating space or reading its bytes.
+            if (!isReaderLocalBookFileName(fileName)) throw new Error('Unsupported local book format');
+            prepared[index] = {
+              state: 'ready',
+              input: await this.stageLocalBook(uri, fileName),
+            };
+          } catch (error) {
+            const message = errorMessageOf(error);
+            hilog.error(LOG_DOMAIN, 'Reader', 'Local file staging failed for %{private}s: %{private}s',
+              fileName, message);
+            prepared[index] = { state: 'failed', fileName, failure: localImportFailure(message) };
+          }
+        }
+      })());
+    }
+    await Promise.all(workers);
+    return prepared;
+  }
+
+  /** Same bounded read/hash/private staging as the picker, using the OS URI grant. */
+  async prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
+    let fileName = '未命名文件';
+    try {
+      if (uri.length > 8192 || !uri.startsWith('file://') || /[\u0000\r\n]/.test(uri)) {
+        throw new Error('Selected document URI is invalid');
+      }
+      fileName = requireSelectedDocumentFileName(uri);
+      if (!isReaderLocalBookFileName(fileName) || admitFileName?.(fileName) === false) {
+        return { state: 'failed', fileName,
+          failure: { code: 'unsupportedFormat', message: '暂不支持此文件格式，请选择其他电子书文件' } };
+      }
+      await this.ensureStageRecovery();
+      return { state: 'ready', input: await this.stageLocalBook(uri, fileName) };
+    } catch (error) {
+      return { state: 'failed', fileName, failure: localImportFailure(errorMessageOf(error)) };
+    }
+  }
+
+  /**
+   * Commit the Host-owned source asset only after Core has accepted and
+   * persisted the parsed book. All formats retain their immutable original
+   * for resources, parser upgrades and interruption recovery.
+   */
+  async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
+    const hash = this.requireLocalBookHash(input.bookId);
+    const stagedPath = this.requireLocalBookStagePath(input, hash);
+    await ensureReaderHostDirectory(this.localBookAssetDirectory());
+    const finalPath = `${this.localBookAssetDirectory()}/${hash}.source`;
+    if (await fileIo.access(finalPath)) {
+      await this.discardLocalBookInput(input);
+      return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
+    }
+    try {
+      await fileIo.moveFile(stagedPath, finalPath);
+      return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: true };
+    } catch (error) {
+      // A second, identical import may have committed between access and
+      // move. Accept only the concrete final file and discard our stage.
+      if (await fileIo.access(finalPath)) {
+        await this.discardLocalBookInput(input);
+        return { bookId: input.bookId, assetKind: 'source', path: finalPath, created: false };
+      }
+      throw error;
+    }
+  }
+
+  /** Optional parser-upgrade input, confined to the retained immutable archive.
+   * No picker permission, copying, hashing or parsing belongs on this Host path. */
+  async retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> {
+    if (!isCurrent() || !/^local:[0-9a-f]{64}$/.test(bookId)) return undefined;
+    const hash = this.requireLocalBookHash(bookId);
+    for (const extension of ['source', 'epub']) {
+      const path = `${this.localBookAssetDirectory()}/${hash}.${extension}`;
+      const exists = await fileIo.access(path);
+      if (!isCurrent()) return undefined;
+      if (exists) return path;
+    }
+    return undefined;
+  }
+
+  async discardLocalBookInput(input: LocalBookInput): Promise<void> {
+    const hash = this.requireLocalBookHash(input.bookId);
+    const stagedPath = this.requireLocalBookStagePath(input, hash);
+    await this.unlinkIfPresent(stagedPath);
+  }
+
+  async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
+    if (commit.created) {
+      await this.unlinkIfPresent(this.requireLocalBookAssetPath(commit));
+    }
+  }
+
+  /**
+   * Release the Host-owned source archive after Core has committed a local
+   * book deletion. The legacy EPUB name remains eligible for cleanup after migration.
+   */
+  async releaseLocalBookAsset(bookId: string): Promise<void> {
+    const hash = this.requireLocalBookHash(bookId);
+    await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.source`);
+    await this.unlinkIfPresent(`${this.localBookAssetDirectory()}/${hash}.epub`);
+  }
+
+  /**
+   * Retain one opaque Core compensation token when the visible shelf commit
+   * succeeded but `import.finalize` did not receive an acknowledgement.
+   * This file is app-private, bounded, and atomically replaced; no token is
+   * written to logs, diagnostics, page state, or user export files.
+   */
+  async enqueuePendingLocalImportFinalize(rollbackToken: JsonObject): Promise<void> {
+    const pending = this.decodePendingLocalImportFinalizeToken(rollbackToken);
+    await this.withPendingFinalizeWrite(async (): Promise<void> => {
+      const entries = await this.readPendingLocalImportFinalizesUnsafe();
+      const existing = entries.findIndex(
+        (entry: PendingLocalImportFinalize): boolean => entry.transactionId === pending.transactionId,
+      );
+      if (existing >= 0) {
+        entries[existing] = pending;
+      } else {
+        entries.push(pending);
+      }
+      if (entries.length > ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxEntries) {
+        throw new Error('pending local import finalize queue is full');
+      }
+      await this.writePendingLocalImportFinalizesUnsafe(entries);
+    });
+  }
+
+  /** Read validated opaque cleanup work for the runtime startup drain. */
+  async readPendingLocalImportFinalizes(): Promise<PendingLocalImportFinalize[]> {
+    let entries: PendingLocalImportFinalize[] = [];
+    await this.withPendingFinalizeWrite(async (): Promise<void> => {
+      entries = await this.readPendingLocalImportFinalizesUnsafe();
+    });
+    return entries;
+  }
+
+  /** Remove one cleanup entry only after Core has accepted `import.finalize`. */
+  async removePendingLocalImportFinalize(transactionId: string): Promise<void> {
+    const normalized = this.requirePendingFinalizeTransactionId(transactionId);
+    await this.withPendingFinalizeWrite(async (): Promise<void> => {
+      const entries = await this.readPendingLocalImportFinalizesUnsafe();
+      const remaining = entries.filter(
+        (entry: PendingLocalImportFinalize): boolean => entry.transactionId !== normalized,
+      );
+      if (remaining.length !== entries.length) {
+        // Keep an empty, valid document rather than unlinking the file. This
+        // makes the successful removal itself crash-safe and idempotent.
+        await this.writePendingLocalImportFinalizesUnsafe(remaining);
+      }
+    });
+  }
+
+  private async ensureStageRecovery(): Promise<void> {
+    const directory = this.localBookStageDirectory();
+    try {
+      await this.stageRecovery;
+      if (!ReaderHostLocalBookAssets.deferredStages.has(directory)) return;
+    } catch (_) {
+      // Listing must succeed once before any live stages can be admitted.
+    }
+    this.stageRecovery = ReaderHostLocalBookAssets.stageRecoveryFor(
+      directory,
+      (): Promise<boolean> => this.recoverAbandonedStages(),
+    );
+    await this.stageRecovery;
+  }
+
+  private async stageLocalBook(uri: string, fileName: string): Promise<LocalBookInput> {
+    let stagePath = this.nextStagePath();
+    await ensureReaderHostDirectory(this.localBookStageDirectory());
+    try {
+      const contentHash = await this.copyAndHashLocalBook(uri, stagePath);
+      const abandoned = ReaderHostLocalBookAssets.deferredStages.get(this.localBookStageDirectory());
+      if (abandoned?.some((name: string): boolean =>
+        name.endsWith(`-${contentHash}.source`) || name.endsWith(`-${contentHash}.epub`)) === true) {
+        // A new import's rollback must not remove the asset that the older
+        // Core transaction may already reference.
+        throw new Error('Local book original is awaiting stage recovery');
+      }
+      // Every complete original gets a recovery identity before Core sees it.
+      const recoverablePath = `${stagePath.slice(0, -5)}-${contentHash}.source`;
+      await fileIo.moveFile(stagePath, recoverablePath);
+      stagePath = recoverablePath;
+      return {
+        fileName,
+        bookId: `local:${contentHash}`,
+        stagedPath: stagePath,
+        assetKind: 'source',
+      };
+    } catch (error) {
+      try { await this.unlinkIfPresent(stagePath); }
+      catch (cleanupError) {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Local-book stage cleanup deferred: %{private}s', errorMessageOf(cleanupError));
+      }
+      throw error;
+    }
+  }
+
+  private async copyAndHashLocalBook(uri: string, stagePath: string): Promise<string> {
+    const stat = await fileIo.stat(uri);
+    if (!Number.isSafeInteger(stat.size) || stat.size <= 0) {
+      throw new Error('Selected document has invalid file size');
+    }
+    if (stat.size > ReaderHostLocalBookAssets.LocalBookLimitBytes) { throw new Error('Local book exceeds 64 MiB limit'); }
+    const freeBytes = await statvfs.getFreeSize(this.context.filesDir);
+    const reserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
+    if (freeBytes < stat.size + reserved + ReaderHostLocalBookAssets.StageSpaceReserveBytes) {
+      throw new Error('Insufficient space for local book import');
+    }
+    ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, reserved + stat.size);
+    try {
+      const digest = cryptoFramework.createMd('SHA256');
+      const buffer = new ArrayBuffer(ReaderHostLocalBookAssets.HashChunkBytes);
+      const source = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      let copied = false;
+      try {
+        const destination = await fileIo.open(
+          stagePath,
+          fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC,
+        );
+        let written = false;
+        try {
+          let totalBytes = 0;
+          while (true) {
+            const bytesRead = await fileIo.read(source.fd, buffer);
+            if (bytesRead === 0) {
+              break;
+            }
+            totalBytes += bytesRead;
+            if (totalBytes > stat.size || totalBytes > ReaderHostLocalBookAssets.LocalBookLimitBytes) {
+              throw new Error('Selected document exceeded its staging limit');
+            }
+            const chunk = new Uint8Array(buffer, 0, bytesRead);
+            await digest.update({ data: chunk });
+            let writtenBytes = 0;
+            while (writtenBytes < bytesRead) {
+              const writable = chunk.slice(writtenBytes);
+              const writtenCount = await fileIo.write(destination.fd, writable.buffer);
+              if (!Number.isSafeInteger(writtenCount) || writtenCount <= 0 || writtenCount > writable.byteLength) {
+                throw new Error('Selected document staging destination stopped accepting bytes');
+              }
+              writtenBytes += writtenCount;
+            }
+          }
+          if (totalBytes !== stat.size) {
+            throw new Error('Selected document changed while being staged');
+          }
+          await fileIo.fsync(destination.fd);
+          written = true;
+        } finally {
+          try { await fileIo.close(destination); }
+          catch (error) { if (written) throw error; }
+        }
+        copied = true;
+      } finally {
+        try { await fileIo.close(source); }
+        catch (error) { if (copied) throw error; }
+      }
+      const output = await digest.digest();
+      return this.digestToHex(output.data);
+    } finally {
+      const currentReserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
+      ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, Math.max(0, currentReserved - stat.size));
+    }
+  }
+
+  /**
+   * Re-hash one completed staging file before crash recovery promotes it to
+   * the durable asset directory. A filename is only an identity hint: a
+   * torn/modified file must never become the bytes Core later reads for that
+   * content identity. `undefined` denotes a permanently invalid size; I/O
+   * failures still throw so recovery can retain the file for a later retry.
+   */
+  private async hashLocalBookFile(path: string): Promise<string | undefined> {
+    const stat = await fileIo.stat(path);
+    if (!Number.isSafeInteger(stat.size) || stat.size <= 0 ||
+      stat.size > ReaderHostLocalBookAssets.LocalBookLimitBytes) {
+      return undefined;
+    }
+    const digest = cryptoFramework.createMd('SHA256');
+    const buffer = new ArrayBuffer(ReaderHostLocalBookAssets.HashChunkBytes);
+    const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
+    let totalBytes = 0;
+    let read = false;
+    try {
+      while (true) {
+        const bytesRead = await fileIo.read(file.fd, buffer);
+        if (bytesRead === 0) {
+          break;
+        }
+        if (!Number.isSafeInteger(bytesRead) || bytesRead < 0 ||
+          bytesRead > buffer.byteLength) {
+          throw new Error('Staged local book returned an invalid read length');
+        }
+        totalBytes += bytesRead;
+        if (totalBytes > stat.size || totalBytes > ReaderHostLocalBookAssets.LocalBookLimitBytes) {
+          throw new Error('Staged local book changed while being verified');
+        }
+        await digest.update({ data: new Uint8Array(buffer, 0, bytesRead) });
+      }
+      if (totalBytes !== stat.size) {
+        throw new Error('Staged local book changed while being verified');
+      }
+      read = true;
+    } finally {
+      try { await fileIo.close(file); }
+      catch (error) { if (read) throw error; }
+    }
+    const finalStat = await fileIo.stat(path);
+    if (!Number.isSafeInteger(finalStat.size) || finalStat.size !== stat.size) {
+      throw new Error('Staged local book changed while being verified');
+    }
+    const output = await digest.digest();
+    return this.digestToHex(output.data);
+  }
+
+  private digestToHex(data: Uint8Array): string {
+    const alphabet = '0123456789abcdef';
+    let hex = '';
+    for (const value of data) {
+      hex += alphabet.charAt((value >>> 4) & 0x0f);
+      hex += alphabet.charAt(value & 0x0f);
+    }
+    return hex;
+  }
+
+  private async recoverAbandonedStages(): Promise<boolean> {
+    const directory = this.localBookStageDirectory();
+    let entries = ReaderHostLocalBookAssets.deferredStages.get(directory);
+    if (entries === undefined) {
+      // Capture the abandoned names before admitting any new staging. Later
+      // retries use just the failed entries, since a fresh listing would
+      // also contain live imports and their protected originals.
+      try { entries = await fileIo.listFile(directory); }
+      catch (error) {
+        if (this.isMissingFile(error)) return true;
+        throw error;
+      }
+    }
+    const deferred: string[] = [];
+    for (const name of entries) {
+      const stagePath = `${directory}/${name}`;
+      const complete = /^[0-9]+-[0-9]+-([0-9a-f]{64})\.(source|epub)$/.exec(name);
+      try {
+        if (complete !== null) {
+          const actualHash = await this.hashLocalBookFile(stagePath);
+          if (actualHash === undefined || actualHash !== complete[1]) {
+            hilog.error(LOG_DOMAIN, 'Reader',
+              'Discarding local-book stage with mismatched content identity: %{private}s', name);
+            await this.unlinkIfPresent(stagePath);
+            continue;
+          }
+          await ensureReaderHostDirectory(this.localBookAssetDirectory());
+          const destination = `${this.localBookAssetDirectory()}/${complete[1]}.${complete[2]}`;
+          if (await fileIo.access(destination)) {
+            await this.unlinkIfPresent(stagePath);
+          } else {
+            await fileIo.moveFile(stagePath, destination);
+          }
+        } else if (/^[0-9]+-[0-9]+\.book$/.test(name)) {
+          await this.unlinkIfPresent(stagePath);
+        }
+      } catch (error) {
+        try {
+          if (this.isMissingFile(error) && !(await fileIo.access(stagePath))) continue;
+        } catch (_) { /* The original failure still needs reconciliation. */ }
+        deferred.push(name);
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Local-book stage recovery deferred for %{private}s: %{private}s',
+          name, errorMessageOf(error));
+      }
+    }
+    if (deferred.length > 0) {
+      ReaderHostLocalBookAssets.deferredStages.set(directory, deferred);
+      return false;
+    }
+    ReaderHostLocalBookAssets.deferredStages.delete(directory);
+    return true;
+  }
+
+  private localBookStageDirectory(): string {
+    return `${this.pendingLocalImportFinalizeDirectory()}/staging`;
+  }
+
+  private localBookAssetDirectory(): string {
+    return `${this.pendingLocalImportFinalizeDirectory()}/books`;
+  }
+
+  private requireLocalBookHash(bookId: string): string {
+    const match = /^local:([0-9a-f]{64})$/.exec(bookId);
+    if (match === null) {
+      throw new Error('Local book identity is not a SHA-256 content identity');
+    }
+    return match[1];
+  }
+
+  /**
+   * A staged input is an internal capability, not a caller-supplied path.
+   * Bind it to the content identity and the exact staging directory before
+   * any move/unlink so a malformed in-process object cannot target another
+   * app file through path traversal or cross-book substitution.
+   */
+  private requireLocalBookStagePath(input: LocalBookInput, hash: string): string {
+    const path = input.stagedPath;
+    const prefix = `${this.localBookStageDirectory()}/`;
+    if (typeof path !== 'string' || !path.startsWith(prefix)) {
+      throw new Error('Local book staging path is outside the app staging directory');
+    }
+    const name = path.slice(prefix.length);
+    const match = /^[0-9]+-[0-9]+-([0-9a-f]{64})\.source$/.exec(name);
+    if (match === null || match[1] !== hash) {
+      throw new Error('Local book staging path does not match its content identity');
+    }
+    return path;
+  }
+
+  /** Return only the deterministic asset path emitted by this Host. */
+  private requireLocalBookAssetPath(commit: LocalBookAssetCommit): string {
+    const hash = this.requireLocalBookHash(commit.bookId);
+    let extension: string;
+    switch (commit.assetKind) {
+      case 'source':
+        extension = 'source';
+        break;
+      case 'epub':
+        extension = 'epub';
+        break;
+      default:
+        throw new Error('Local book rollback commit has no retained asset');
+    }
+    const expected = `${this.localBookAssetDirectory()}/${hash}.${extension}`;
+    if (commit.path !== expected) {
+      throw new Error('Local book rollback path does not match its content identity');
+    }
+    return expected;
+  }
+
+  private async unlinkIfPresent(path: string): Promise<void> {
+    try { await fileIo.unlink(path); }
+    catch (error) { if (!this.isMissingFile(error)) throw error; }
+  }
+
+  private isMissingFile(error: unknown): boolean {
+    const code = (error as { code?: number | string } | undefined)?.code;
+    return code === 13900002 || code === 'ENOENT';
+  }
+
+  private nextStagePath(): string {
+    const directory = this.localBookStageDirectory();
+    const timestamp = Date.now();
+    let next = (ReaderHostLocalBookAssets.stageSequences.get(directory) ?? 0) + 1;
+    const abandoned = ReaderHostLocalBookAssets.deferredStages.get(directory);
+    // A clock change or immediate process restart can repeat a timestamp.
+    while (abandoned?.some((name: string): boolean =>
+      name === `${timestamp}-${next}.book` || name.startsWith(`${timestamp}-${next}-`)) === true) next += 1;
+    ReaderHostLocalBookAssets.stageSequences.set(directory, next);
+    return `${directory}/${timestamp}-${next}.book`;
+  }
+
+  private pendingLocalImportFinalizeDirectory(): string {
+    return `${this.fixtureDirectory ?? this.context.filesDir}/reader-import`;
+  }
+
+  private pendingLocalImportFinalizePath(): string {
+    return `${this.pendingLocalImportFinalizeDirectory()}/pending-finalize-v1.json`;
+  }
+
+  private async readPendingLocalImportFinalizesUnsafe(): Promise<PendingLocalImportFinalize[]> {
+    const path = this.pendingLocalImportFinalizePath();
+    if (!(await fileIo.access(path))) {
+      return [];
+    }
+    // Read through the bounded chunked path rather than readText: a replaced
+    // file can never make startup allocate beyond the pre-checked limit.
+    const raw = await readBoundedUtf8Document(
+      path,
+      ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxFileBytes,
+    );
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (_) {
+      throw new Error('pending local import finalize queue is not valid JSON');
+    }
+    return this.decodePendingLocalImportFinalizeDocument(parsed);
+  }
+
+  private decodePendingLocalImportFinalizeDocument(value: unknown): PendingLocalImportFinalize[] {
+    if (!this.isJsonObject(value) || value['formatVersion'] !== ReaderHostLocalBookAssets.PendingLocalImportFinalizeFormatVersion ||
+      !Array.isArray(value['entries']) || Object.keys(value).some((key: string): boolean =>
+        key !== 'formatVersion' && key !== 'entries')) {
+      throw new Error('pending local import finalize queue envelope is invalid');
+    }
+    const rawEntries = value['entries'] as unknown[];
+    if (rawEntries.length > ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxEntries) {
+      throw new Error('pending local import finalize queue has too many entries');
+    }
+    const entries: PendingLocalImportFinalize[] = [];
+    const seen = new Set<string>();
+    for (const rawEntry of rawEntries) {
+      if (!this.isJsonObject(rawEntry) || Object.keys(rawEntry).some((key: string): boolean =>
+        key !== 'transactionId' && key !== 'rollbackToken')) {
+        throw new Error('pending local import finalize queue entry is invalid');
+      }
+      const transactionId = this.requirePendingFinalizeTransactionId(rawEntry['transactionId']);
+      const rollbackToken = this.decodePendingLocalImportFinalizeToken(rawEntry['rollbackToken']);
+      if (rollbackToken.transactionId !== transactionId || seen.has(transactionId)) {
+        throw new Error('pending local import finalize queue transaction identity is invalid');
+      }
+      seen.add(transactionId);
+      entries.push(rollbackToken);
+    }
+    return entries;
+  }
+
+  private decodePendingLocalImportFinalizeToken(value: unknown): PendingLocalImportFinalize {
+    if (!this.isJsonObject(value) || value['kind'] !== 'localBook' ||
+      Object.keys(value).some((key: string): boolean => key !== 'kind' && key !== 'token')) {
+      throw new Error('pending local import finalize token kind is invalid');
+    }
+    const body = value['token'];
+    if (!this.isJsonObject(body) || Object.keys(body).some((key: string): boolean =>
+      key !== 'transactionId' && key !== 'journal')) {
+      throw new Error('pending local import finalize token body is invalid');
+    }
+    const transactionId = this.requirePendingFinalizeTransactionId(body['transactionId']);
+    if (!this.isJsonObject(body['journal'])) {
+      throw new Error('pending local import finalize journal is invalid');
+    }
+    let encodedBytes: number;
+    try {
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) {
+        throw new Error('pending local import finalize token is not serializable');
+      }
+      encodedBytes = new util.TextEncoder().encodeInto(serialized).length;
+    } catch (_) {
+      throw new Error('pending local import finalize token is not serializable');
+    }
+    if (encodedBytes <= 0 || encodedBytes > ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxTokenBytes) {
+      throw new Error('pending local import finalize token exceeds its size limit');
+    }
+    return {
+      transactionId,
+      rollbackToken: value as JsonObject,
+    };
+  }
+
+  private requirePendingFinalizeTransactionId(value: unknown): string {
+    if (typeof value !== 'string' || value.length === 0 || value.trim() !== value ||
+      new util.TextEncoder().encodeInto(value).length > 256 || /[\u0000-\u001f\u007f]/.test(value)) {
+      throw new Error('pending local import finalize transaction id is invalid');
+    }
+    return value;
+  }
+
+  private isJsonObject(value: unknown): value is JsonObject {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  private async writePendingLocalImportFinalizesUnsafe(entries: PendingLocalImportFinalize[]): Promise<void> {
+    const payload = JSON.stringify({
+      formatVersion: ReaderHostLocalBookAssets.PendingLocalImportFinalizeFormatVersion,
+      entries: entries.map((entry: PendingLocalImportFinalize): JsonObject => ({
+        transactionId: entry.transactionId,
+        rollbackToken: entry.rollbackToken,
+      })),
+    });
+    const encodedBytes = new util.TextEncoder().encodeInto(payload).length;
+    if (encodedBytes <= 0 || encodedBytes > ReaderHostLocalBookAssets.PendingLocalImportFinalizeMaxFileBytes) {
+      throw new Error('pending local import finalize queue exceeds its size limit');
+    }
+    await ensureReaderHostDirectory(this.pendingLocalImportFinalizeDirectory());
+    await writeReaderAtomicUtf8File(
+      this.pendingLocalImportFinalizePath(),
+      payload,
+      encodedBytes,
+      'pending local import finalize queue write failed',
+      'pending local import finalize queue write was incomplete',
+    );
+  }
+
+  private async withPendingFinalizeWrite(operation: () => Promise<void>): Promise<void> {
+    const previous = this.pendingFinalizeWriteTail;
+    let release: (() => void) | undefined = undefined;
+    this.pendingFinalizeWriteTail = new Promise<void>((resolve: () => void): void => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      await operation();
+    } finally {
+      if (release !== undefined) {
+        release();
+      }
+    }
+  }
+}

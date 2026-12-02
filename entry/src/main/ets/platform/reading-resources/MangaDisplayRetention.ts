@@ -1,6 +1,6 @@
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
-import type { ReadingBodyImagePayload } from './ReadingBodyImageHost';
+import type { ReadingBodyImagePayload } from './ReadingBodyImageTypes';
 import type { MangaStorageChapter } from './ReadingImageDiskCache';
 import { readMangaAtomicPayload } from './MangaAtomicPayloadPort';
 

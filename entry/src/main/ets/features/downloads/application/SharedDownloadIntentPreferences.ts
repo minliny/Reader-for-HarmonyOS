@@ -4,7 +4,7 @@ import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
-import type { SettingsTextCleanupJournal } from './SharedDownloadStorageGateway';
+import type { SettingsTextCleanupJournal } from './SharedDownloadStorageTypes';
 import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './SharedDownloadCoordinator';
 
 /** Platform persistence for accepted complete download ranges. Core remains

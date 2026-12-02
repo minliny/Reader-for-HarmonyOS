@@ -1,6 +1,8 @@
 import type { ShelfBook, ShelfReadingPosition } from '../../../app/ReaderCoreGatewayTypes';
 import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
+import type { DownloadStorageSummary } from '../application/SharedDownloadStorageTypes';
+export type { DownloadStorageSummary } from '../application/SharedDownloadStorageTypes';
 
 export type DownloadContentKind = 'novel' | 'manga';
 export class SharedDownloadActionTarget {
@@ -19,16 +21,6 @@ export class SharedDownloadActionTarget {
 export type DownloadBookState = 'downloading' | 'downloaded' | 'none';
 export type DownloadBookStatusAction = 'pause' | 'retry' | 'resume' | 'range' | 'completed' | 'local';
 export type DownloadProjectionStatus = 'unloaded' | 'ready' | 'unavailable';
-
-/** Verified storage-owner measurements; unknown is never a bookshelf estimate. */
-export interface DownloadStorageSummary {
-  totalBytes?: number;
-  retainedBytes?: number;
-  automaticBytes?: number;
-  /** Executable candidates after protected reading/download content is excluded. */
-  cleanableBytes?: number;
-  availableBytes?: number;
-}
 
 export interface DownloadStoragePolicyView { capacityBytes: number; expiryDays: number; }
 

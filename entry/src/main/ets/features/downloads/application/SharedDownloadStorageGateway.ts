@@ -5,6 +5,8 @@ import type { DownloadStorageSummary } from '../presentation/SharedDownloadProje
 import type { ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingTextStorageChapter,
   ReadingImageCleanupFile, SharedDownloadStoragePolicy } from '../../../platform/reading-resources/ReadingImageDiskCache';
 import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferences';
+import type { SettingsTextCleanupJournal, SharedDownloadCleanupResult } from './SharedDownloadStorageTypes';
+export type { SettingsTextCleanupJournal, SharedDownloadCleanupResult } from './SharedDownloadStorageTypes';
 
 export interface SharedDownloadStorageBindings {
   retainedChapters: ReadingTextStorageChapter[];
@@ -20,22 +22,6 @@ export interface SharedDownloadLegacyProtectionPersistence {
   saveLegacyProtection(chapters: ReadingTextStorageChapter[]): Promise<void>;
   loadSettingsTextCleanup?(): Promise<SettingsTextCleanupJournal | undefined>;
   saveSettingsTextCleanup?(journal: SettingsTextCleanupJournal | undefined): Promise<void>;
-}
-export interface SharedDownloadCleanupResult extends DownloadStorageSummary {
-  /** Core canonical UTF-8 body bytes; SQLite file shrink is not promised. */
-  removedContentBytes: number;
-  /** Host inodes actually released after the exact claim/unlink handoff. */
-  deletedBytes: number;
-  deletedFiles: number;
-  cleanupError?: string;
-}
-export interface SettingsTextCleanupJournal {
-  version: 2; scope: 'text'; phase: 'pending' | 'core_confirmed' | 'host_completed' | 'confirmed';
-  result?: SharedDownloadCleanupResult;
-  removedContentBytes?: number;
-  beforeTextFiles?: ReadingImageCleanupFile[];
-  pendingHostChapters?: ReadingTextStorageChapter[];
-  cleanupError?: string;
 }
 interface StorageCleanupOptions { textOnly?: boolean; evidence?: ReaderWriteEvidence; current?: () => boolean; }
 export interface SharedDownloadStoragePolicyResult extends SharedDownloadStoragePolicy { maintenanceMessage?: string; }

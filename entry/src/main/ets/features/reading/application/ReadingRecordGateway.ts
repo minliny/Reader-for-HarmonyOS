@@ -3,7 +3,7 @@ import preferences from '@ohos.data.preferences';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
-import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { ReadingRecordIntent, ReadingRecordRecoveryError, type ReadingRecord, type ReadingRecordReceipt, type ReadingRecordRecoveryState } from './ReaderReadingRecordState';
 
@@ -27,7 +27,7 @@ type ReadingRecordJournal = {
  * This serial lane remains held until actual Preferences/native IO settles,
  * even when an exit-facing deadline has elapsed. No new journal races old ACKs. */
 export class ReadingRecordGateway {
-  private readonly runtimeOwner: ReaderRuntimeOwner;
+  private readonly runtimeOwner: ReaderRuntimeOwnerPort;
   private store: preferences.Preferences | undefined = undefined;
   private deviceIdTask: Promise<string> | undefined = undefined;
   private static writeTail: Promise<void> = Promise.resolve();
@@ -51,7 +51,7 @@ export class ReadingRecordGateway {
   private lastError: string = '';
   private lastConfirmedReadAt: number = 0;
 
-  constructor(runtimeOwner: ReaderRuntimeOwner = getCurrentRuntimeOwner() as ReaderRuntimeOwner) {
+  constructor(runtimeOwner: ReaderRuntimeOwnerPort = getCurrentRuntimeOwner() as ReaderRuntimeOwnerPort) {
     this.runtimeOwner = runtimeOwner;
     if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.currentReceiver = this;
   }
