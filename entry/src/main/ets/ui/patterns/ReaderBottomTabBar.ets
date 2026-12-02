@@ -10,7 +10,7 @@ import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
-  from '../../app/HarmonyCapabilityPolicy';
+  from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 
 export interface ReaderBottomTabItem {

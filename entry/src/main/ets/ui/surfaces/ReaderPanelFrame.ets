@@ -4,7 +4,7 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TOK_BORDER_W, TOK_RADIUS_XL } from '../foundation/ReaderTokens';
 import type { ReaderRaisedShape } from '../layout/ReaderRaisedShape';
-import type { ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
+import type { ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { applyReaderImmersiveMaterial, isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW, readerNativeSurfaceOutline } from './ReaderSurfaceMaterial';
 import { readerIslandCardPaint, readerReadingPanelPaint } from './ReaderReadingPanelPaint';
 

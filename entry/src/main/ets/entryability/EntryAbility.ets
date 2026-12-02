@@ -37,7 +37,7 @@ import { ReaderStartupTrace, type ReaderStartupSample } from '../app/ReaderStart
 import { ReaderCapacityProbe, type ReaderCapacityQueryOptions } from '../app/ReaderCapacityProbe';
 import type { JsonObject } from '@reader/core-harmony';
 import { readerMotionNowMs } from '../ui/foundation/ReaderMotionClock';
-import { DEBUG, BUILD_MODE_NAME } from '../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG, BUILD_MODE_NAME } from '../common/BuildProfileFacade';
 import { WebDavCredentialStore } from '../features/sync/application/WebDavCredentialStore';
 import { ReaderFrameworkCapture } from '../app/diagnostics/ReaderFrameworkCapture';
 import { ReaderAppearancePixelProbe } from '../app/diagnostics/ReaderAppearancePixelProbe';

@@ -15,6 +15,23 @@ import {
   isInteractiveCookieDomainScope,
 } from './CookieSecurityPolicy';
 
+import {
+  registerArkWebExecutionHost,
+  type ArkWebExecutionHostPort,
+  type ArkWebInteractiveHistory,
+  type ArkWebInteractiveNavigation,
+  type ArkWebLoginClearOutcome,
+  type ArkWebPresentation,
+  type ArkWebSurface,
+} from '../../common/network/ArkWebExecutionPort';
+export {
+  type ArkWebInteractiveHistory,
+  type ArkWebInteractiveNavigation,
+  type ArkWebLoginClearOutcome,
+  type ArkWebPresentation,
+  type ArkWebSurface,
+};
+
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 10 * 60 * 1000;
 const PAGE_SETTLE_MS = 500;
@@ -87,33 +104,6 @@ type ArkWebJob = {
   observedHosts: Set<string>;
 };
 
-export type ArkWebPresentation = {
-  surfaceId: number;
-  visible: boolean;
-  title: string;
-  currentUrl?: string;
-  canClear?: boolean;
-  clearOutcome?: ArkWebLoginClearOutcome;
-};
-
-export interface ArkWebLoginClearOutcome {
-  cookiesCleared: boolean;
-  report: 'cleared' | 'unsupported' | 'failed';
-}
-
-export type ArkWebInteractiveNavigation = 'back' | 'forward' | 'refresh' | 'stop';
-
-export interface ArkWebInteractiveHistory {
-  canGoBack: boolean;
-  canGoForward: boolean;
-}
-
-export type ArkWebSurface = {
-  readonly id: number;
-  readonly requestId: number;
-  readonly controller: webview.WebviewController;
-};
-
 type ArkWebSurfaceLease = {
   surface: ArkWebSurface;
   attached: boolean;
@@ -162,7 +152,7 @@ function delay(millis: number): Promise<void> {
  * hydrated from CookieSessionStore per job, preventing cross-source leakage
  * and keeping AssetStore as the sole persistent credential authority.
  */
-export class ArkWebExecutor {
+export class ArkWebExecutor implements ArkWebExecutionHostPort {
   static readonly instance: ArkWebExecutor = new ArkWebExecutor();
 
   private publicFixture: boolean = false;
@@ -1363,3 +1353,5 @@ export class ArkWebExecutor {
     return value.trim().length > 0 && value !== 'about:blank' ? value : undefined;
   }
 }
+
+registerArkWebExecutionHost(ArkWebExecutor.instance);

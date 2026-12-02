@@ -1,51 +1,15 @@
 import { ReaderOverlayChromeStack, type ReaderOverlayChromeEntry, type ReaderOverlayChromeMeta } from './ReaderOverlayChromeStack';
+import {
+  ReaderOverlayChromeLease,
+  type ReaderOverlayChromeLeaseContext,
+  type ReaderWindowChromeOwner,
+} from '../common/ReaderOverlayChromePort';
 
-export type ReaderWindowChromeOwner = 'app' | 'reader' | 'overlay';
-
-export interface ReaderOverlayChromeLeaseContext {
-  owner?: string;
-  routeGeneration?: number;
-  mountId?: string;
-  accepts?: () => boolean;
-}
+export { ReaderOverlayChromeLease, type ReaderOverlayChromeLeaseContext, type ReaderWindowChromeOwner };
 
 export interface ReaderWindowChromeDesiredState<T> {
   readonly owner: ReaderWindowChromeOwner;
   readonly style: T;
-}
-
-/** Opaque handle for one app overlay chrome lease; idempotent on repeated release or stale epoch. */
-export class ReaderOverlayChromeLease {
-  readonly token: string;
-  readonly leaseId: number;
-  readonly installEpoch: number;
-  readonly claimed: boolean;
-  private released: boolean = false;
-  private readonly onRelease: (token: string, leaseId: number, installEpoch: number) => void;
-
-  constructor(
-    token: string,
-    leaseId: number,
-    installEpoch: number,
-    claimed: boolean,
-    onRelease: (token: string, leaseId: number, installEpoch: number) => void = (): void => {},
-  ) {
-    this.token = token;
-    this.leaseId = leaseId;
-    this.installEpoch = installEpoch;
-    this.claimed = claimed;
-    this.onRelease = onRelease;
-  }
-
-  isActive(): boolean {
-    return this.claimed && !this.released;
-  }
-
-  release(): void {
-    if (!this.claimed || this.released) return;
-    this.released = true;
-    this.onRelease(this.token, this.leaseId, this.installEpoch);
-  }
 }
 
 /**

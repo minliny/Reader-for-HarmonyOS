@@ -8,7 +8,7 @@ import { readerControlDirectoryMinimumFacts, measureReaderDirectoryMinimum, type
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, readerControlModuleFactsGeometryKey, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../../common/BuildProfileFacade';
 import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';

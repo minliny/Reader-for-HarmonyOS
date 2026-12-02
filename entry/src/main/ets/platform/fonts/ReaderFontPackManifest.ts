@@ -15,6 +15,21 @@ import {
   READER_FONT_ZHUQUE_FANGSONG,
 } from '../../ui/foundation/ReaderFontFamilies';
 
+import {
+  isSingleSegmentFileName,
+  isSingleSegmentIdentifier,
+  isValidSha256Hex,
+  type FontPackEntry,
+  type FontPackManifest,
+} from '../../common/fonts/ReaderFontPackTypes';
+export {
+  isSingleSegmentFileName,
+  isSingleSegmentIdentifier,
+  isValidSha256Hex,
+  type FontPackEntry,
+  type FontPackManifest,
+};
+
 export const FONT_PACK_MANIFEST_SCHEMA = 'reader-harmony-font-packs.v1';
 export const MAXIMUM_FONT_PACK_BYTES = 32 * 1024 * 1024;
 export const MINIMUM_FONT_PACK_BYTES = 12;
@@ -26,25 +41,6 @@ export interface FontPackSlotSpec {
   readonly fallbackFamily: string;
   readonly licenseFile: string;
   readonly licenseName: string;
-}
-
-export interface FontPackEntry {
-  readonly id: string;
-  readonly family: string;
-  readonly fallbackFamily: string;
-  readonly fileName: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly url: string;
-  readonly licenseFile: string;
-  readonly licenseName: string;
-  readonly licenseVersion: string;
-}
-
-export interface FontPackManifest {
-  readonly schema: string;
-  readonly packVersion: string;
-  readonly packs: readonly FontPackEntry[];
 }
 
 export const ON_DEMAND_FONT_SLOTS: readonly FontPackSlotSpec[] = [
@@ -177,24 +173,6 @@ export function resolveActiveFontFamily(family: string, installedFamilies: Reado
   const slot = findFontPackSlotByFamily(family);
   if (slot === undefined) return family;
   return installedFamilies.has(family) ? family : slot.fallbackFamily;
-}
-
-export function isValidSha256Hex(value: string): boolean {
-  return /^[0-9a-f]{64}$/.test(value);
-}
-
-export function isSingleSegmentFileName(value: string): boolean {
-  if (value.length === 0 || value.includes('/') || value.includes('\\') || value.includes('..')) {
-    return false;
-  }
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(ttf|otf)$/.test(value);
-}
-
-export function isSingleSegmentIdentifier(value: string): boolean {
-  if (value.length === 0 || value.includes('/') || value.includes('\\') || value.includes('..')) {
-    return false;
-  }
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
 }
 
 export function isHttpsDownloadUrl(value: string): boolean {

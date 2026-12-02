@@ -1,6 +1,6 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../../common/BuildProfileFacade';
 import { readerReadingTopBarHeight } from '../../../ui/chrome/ReaderReadingTopBar';
 import { prepareReaderFontFamily, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';

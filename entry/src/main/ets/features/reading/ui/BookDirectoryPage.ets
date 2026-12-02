@@ -5,7 +5,7 @@ import type { ReaderDirectoryNavigationPortFactory } from '../application/Reader
 import { readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
 import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../../../../build/default/generated/profile/default/BuildProfile';
+import { DEBUG } from '../../../common/BuildProfileFacade';
 import inputMethod from '@ohos.inputMethod';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';

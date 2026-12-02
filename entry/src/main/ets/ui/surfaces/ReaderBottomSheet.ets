@@ -1,7 +1,7 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../app/HarmonyCapabilityPolicy';
-import { resolveReaderModalScrimColor } from '../../app/HarmonyCapabilityPolicy';
-import { readerAppScrimmedStatusChrome } from '../../app/ReaderOverlayChromeHelper';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../app/ReaderWindowCoordinator';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
+import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
+import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
@@ -83,8 +83,8 @@ export struct ReaderBottomSheet {
   private claimChrome(): void {
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, this.frameMaterial().native, true, false);
-    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken(),
-      readerAppScrimmedStatusChrome(this.scheme, scrimColor), {
+    const nextLease = acquireAppOverlayChrome(this.chromeClaimToken(),
+      readerUiScrimmedStatusChrome(this.scheme, scrimColor), {
         owner: 'bottom-sheet',
         mountId: `${this.layoutModalId}`,
         accepts: (): boolean => this.mounted && this.visible,
