@@ -176,7 +176,7 @@ export struct RulesReplaceRow {
   @Prop mutationAllowed: boolean = true;
   @Prop nonMutationAllowed: boolean = true;
   canDispatchMutation: () => boolean = (): boolean => false;
-  canDispatchNonMutation: () => boolean => false;
+  canDispatchNonMutation: () => boolean = (): boolean => false;
   onToggleSave: (draft: ReplaceRuleDraft) => void = (_draft: ReplaceRuleDraft): void => {};
   onEdit: (id: number) => void = (_id: number): void => {};
   onDelete: (id: number) => void = (_id: number): void => {};
@@ -242,7 +242,7 @@ export struct RulesTxtRow {
   @Prop mutationAllowed: boolean = true;
   @Prop nonMutationAllowed: boolean = true;
   canDispatchMutation: () => boolean = (): boolean => false;
-  canDispatchNonMutation: () => boolean => false;
+  canDispatchNonMutation: () => boolean = (): boolean => false;
   onToggleSave: (draft: TxtTocRuleDraft) => void = (_draft: TxtTocRuleDraft): void => {};
   onEdit: (id: number) => void = (_id: number): void => {};
   onDelete: (id: number) => void = (_id: number): void => {};
@@ -308,7 +308,7 @@ export struct RulesDictRow {
   @Prop mutationAllowed: boolean = true;
   @Prop nonMutationAllowed: boolean = true;
   canDispatchMutation: () => boolean = (): boolean => false;
-  canDispatchNonMutation: () => boolean => false;
+  canDispatchNonMutation: () => boolean = (): boolean => false;
   onToggleSave: (draft: DictRuleDraft) => void = (_draft: DictRuleDraft): void => {};
   onEdit: (name: string) => void = (_name: string): void => {};
   onDelete: (name: string) => void = (_name: string): void => {};
@@ -374,7 +374,7 @@ export struct RulesSubscriptionRow {
   @Prop mutationAllowed: boolean = true;
   @Prop nonMutationAllowed: boolean = true;
   canDispatchMutation: () => boolean = (): boolean => false;
-  canDispatchNonMutation: () => boolean => false;
+  canDispatchNonMutation: () => boolean = (): boolean => false;
   onEdit: (id: number) => void = (_id: number): void => {};
   onRefresh: (id: number) => void = (_id: number): void => {};
   onDelete: (id: number) => void = (_id: number): void => {};
