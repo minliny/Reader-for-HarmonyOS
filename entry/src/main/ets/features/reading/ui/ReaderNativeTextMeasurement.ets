@@ -1,13 +1,13 @@
 import { typeNode, LengthMetrics } from '@ohos.arkui.node';
 import { UIContext } from '@ohos.arkui.UIContext';
 import deviceInfo from '@ohos.deviceInfo';
+import type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
 
 // The chapter heading is part of the reading layout contract. Keep its size
 // beside native shaping so rendering and pagination cannot drift apart when
 // the selected reading family changes.
 export const READER_CHAPTER_TITLE_FONT_SIZE_FP: number = 23;
 
-import type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
 export type { ReaderNativeTextStyle } from '../presentation/ReadingPhysicalPageModels';
 
 // Identity belongs to the shaped node, not to a later presentation recipe.

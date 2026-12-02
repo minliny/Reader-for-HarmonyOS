@@ -238,7 +238,7 @@ export class HarmonySystemTtsHost implements ReaderTtsHost {
     this.speakGeneration += 1;
     this.engineGeneration += 1;
     this.currentRequestId = undefined;
-    this.listener = undefined;
+    this.events.clear();
     const engine = this.engine;
     this.engine = undefined;
     this.engineRequestedLanguage = undefined;

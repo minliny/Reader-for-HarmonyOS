@@ -2,7 +2,7 @@ import { MangaChapterPreparationCoordinator } from '../../manga/application/Mang
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingOperationIntents';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import type { BookAcquisitionCoordinator } from './BookAcquisitionCoordinator';
+import type { ReadingBookAcquisitionPort } from './ReadingFlowContracts';
 import { MangaSessionGateway } from '../../manga/application/MangaSessionGateway';
 import type { MangaChapterResult, MangaPreparedEntry } from '../../manga/application/MangaContract';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
@@ -429,7 +429,7 @@ export class ReadingOfflineGateway {
     // occupy the foreground's reserved request lane. Keep terminal lease
     // reports unguarded, exactly as in the explicit download path.
     const background: ReadingGatewayRuntime = coordinator === undefined ? runtime : {
-      bookAcquisitions: (): BookAcquisitionCoordinator => coordinator,
+      bookAcquisitions: (): ReadingBookAcquisitionPort => coordinator,
       captureReadingContentValidity: runtime.captureReadingContentValidity === undefined ? undefined :
         (sourceId: string, bookId: string): (() => boolean) => runtime.captureReadingContentValidity!(sourceId, bookId),
       supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,

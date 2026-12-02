@@ -24,6 +24,11 @@ export class HarmonyTtsEventChannel {
     this.listenerOwner = undefined;
   }
 
+  clear(): void {
+    this.listener = undefined;
+    this.listenerOwner = undefined;
+  }
+
   dispatch(event: ReaderTtsHostEvent): void {
     this.listener?.(event);
   }

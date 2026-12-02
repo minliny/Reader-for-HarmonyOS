@@ -239,7 +239,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     if (alreadyClosed) return;
     this.speakGeneration += 1;
     this.cancelActiveRequest('Reader HttpTTS audio request closed');
-    this.listener = undefined;
+    this.events.clear();
     this.currentRequestId = undefined;
     await this.releasePlayer();
     try {

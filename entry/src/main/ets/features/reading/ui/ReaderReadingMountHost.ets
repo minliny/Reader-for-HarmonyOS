@@ -8,7 +8,10 @@ import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryT
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
+import type {
+  ReaderReadingMountHostPort,
+  ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
+} from './ReaderReadingHostContracts';
 import type {
   ReadingChromeRenderSnapshot,
   ReadingPageTurnRenderSnapshot,
@@ -292,7 +295,7 @@ const LOCAL_READING_SOURCE_ID = 'local';
 
 /** Owns the route's acquisition, mounted continuation and catalog admission.
  * Native rendering and acknowledged progress remain owned by the same reader. */
-export class ReaderReadingMountHost {
+export class ReaderReadingMountHost implements ReaderReadingMountHostPort<ReadingSessionFlowGateway> {
   private entryProgress: LocalReadingProgressState | undefined = undefined;
   private consumedBookmarkRequest: number = -1;
   private readonly chapterWindow: ReadingChapterWindow;

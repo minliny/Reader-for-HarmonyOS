@@ -5,7 +5,10 @@ import type { ReaderAutoPageState } from './ReaderAutoPageState';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { formatReaderAutoPageFullTimerSummary, type ReaderAutoPageFullConfiguration } from './ReaderAutoPageFullState';
 import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
-import type { ReaderReadingMountHostPort as ReaderReadingMountHost } from './ReaderReadingHostContracts';
+import type {
+  ReaderControlDirectorySessionPort,
+  ReaderReadingMountHostPort as ReaderReadingMountHost,
+} from './ReaderReadingHostContracts';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReadingChromeRenderSnapshot, ReadingOverlayRenderSnapshot,
   ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot } from './ReadingRenderSnapshots';
@@ -65,7 +68,7 @@ export interface ReaderControlDirectoryLifecycle {
 
 /** Keeps session admission and the sparse native visual sample in the same owner.
  * The visual sample is consulted by Back and close without invalidating paper. */
-export class ReaderControlDirectorySession {
+export class ReaderControlDirectorySession implements ReaderControlDirectorySessionPort {
   private session: ReaderControlSessionState;
   private visual: ReaderControlSessionState = createReaderControlSessionState();
   private nativeWrite: ((session: ReaderControlSessionState) => void) | undefined = undefined;

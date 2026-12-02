@@ -50,13 +50,13 @@ import { SourceManagementSearchField, SourceManagementFilters, SourceManagementC
   type SourceManagementFiltersOwner } from './SourceManagementFiltersAndGroupSheet';
 import { SourceManagementReadState, SourceManagementRetainedReadFeedback, SourceManagementStatusAction,
   type SourceManagementRecoveryOwner } from './SourceManagementRecoveryBanner';
+import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 
 const SOURCE_TEXT_ROLES = ['status/all', 'category/all', 'row/title',
   'row/domain', 'footer/manage', 'footer/add'];
 const SOURCE_RESERVED_TEXT_ROLES = ['row/domain'];
 export type SourceTextOptions = (role: string, sourceId?: string, text?: string) => TextOptions | undefined;
 
-import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 export type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
 
 function sourceListItemSignature(source: BookSource): string {

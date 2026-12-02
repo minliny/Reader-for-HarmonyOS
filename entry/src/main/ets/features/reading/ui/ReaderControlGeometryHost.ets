@@ -37,6 +37,7 @@ import { readerControlContentLocation,
 import type { ReaderControlCandidateMinimum, ReaderControlContentMeasurer, ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
+import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 
 export interface ReaderControlGeometryScene {
   readonly scope: () => ReaderControlNavigationScope;
@@ -92,7 +93,6 @@ export interface ReaderControlGeometryEffects {
   readonly fontOrderDisplayed: (facts: ReaderControlFontOrderFacts) => void;
 }
 
-import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 export type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 
 /** Owns measured control geometry, the pending provider generation and the

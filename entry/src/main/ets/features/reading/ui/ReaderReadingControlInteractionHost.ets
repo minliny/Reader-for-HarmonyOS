@@ -13,7 +13,6 @@ import type {
   ReaderControlDirectorySessionPort as ReaderControlDirectorySession,
   ReaderReadingMountHostPort,
 } from './ReaderReadingHostContracts';
-type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
@@ -35,6 +34,8 @@ import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import { readerRenderStageKind } from './ReaderRenderStageSpec';
 import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 
 const READER_CONTENT_SEARCH_PAGE_SIZE = 50;
 

@@ -25,10 +25,11 @@ import type {
   ReaderReadingMountHostPort,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
 } from './ReaderReadingHostContracts';
-type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
+
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 
 export interface ReaderReadingProgressOwners {
   readonly progress: ReadingExitProgressCoordinator;
