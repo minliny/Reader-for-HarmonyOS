@@ -1,5 +1,4 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
-import { SyncWriteObservation, type SyncPresentationFacts } from './SyncOperationProjection';
+import { SyncWriteObservation } from './SyncOperationProjection';
 import { SyncHostConfigurationGateway } from './SyncHostConfiguration';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { JsonObject } from '@reader/core-harmony';
@@ -7,212 +6,73 @@ import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
-import fileIo from '@ohos.file.fs';
-import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
-import {
-  compressToZip, decompressFromZip, recoveryHashFile, recoveryOutput, recoveryUtf8, recoveryWithFile, zipOriginalSize,
-} from '../../../platform/backup/LocalRecoveryFile';
-import { LocalRecoveryGateway, type LocalRecoveryOutcome } from '../../bookshelf/application/LocalRecoveryGateway';
-import {
-  WEBDAV_META_ARCHIVE_MAX_BYTES, WebDavLibraryBackup, WebDavLibraryBackupError,
-  type WebDavArchiveRow,
-} from './WebDavLibraryBackup';
-import {
-  selectWebDavAutoBackupPruneTargets, shouldRunWebDavAutoBackup, WEBDAV_AUTO_BACKUP_RETENTION_LIMIT,
-  type WebDavAutoBackupFrequency, type WebDavAutoBackupState,
-} from './WebDavAutoBackupPolicy';
-import {
-  readWebDavAutoBackupState, readWebDavIncludeOriginals, recordWebDavAutoBackupAttempt, recordWebDavAutoBackupSuccess,
-  setWebDavAutoBackupFrequency, setWebDavIncludeOriginals,
-} from './WebDavAutoBackupPreferences';
+import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
+import type { WebDavAutoBackupFrequency } from './WebDavAutoBackupPolicy';
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
   type WebDavBackupJournal,
-  type WebDavConfigIntent,
   WebDavCredentialStore,
 } from './WebDavCredentialStore';
+import { SyncLibraryBackupCoordinator } from './SyncLibraryBackupCoordinator';
+import {
+  assertWebDavTransactionIdentity,
+  buildWebDavAuthorization,
+  copySyncSnapshot,
+  decodeWebDavBackupReceipt,
+  decodeWebDavConflict,
+  decodeWebDavTransaction,
+  DEFAULT_SYNC_SNAPSHOT,
+  isAlreadyClosedWebDavTransactionError,
+  MAX_TRANSACTION_STEPS,
+  requireSyncJsonObject,
+  requireWebDavBaseUrl,
+  requireWebDavCredentialPair,
+  requireWebDavDirectory,
+  reuseWebDavSecret,
+  syncFailureMessage,
+  validateStoredWebDavConfig,
+  WEBDAV_AUTH_FAILED,
+  WEBDAV_NOT_CONFIGURED,
+  WEBDAV_PROVIDER_CHANGED,
+  WEBDAV_READBACK_FAILED,
+  WEBDAV_RESTORE_PENDING,
+  WEBDAV_RETENTION_UNOWNED,
+  type CoreWebDavTransaction,
+  type SyncBackupQuery,
+  type SyncBackupReceipt,
+  type SyncBackupResult,
+  type SyncHistoryEntry,
+  type SyncLibraryArchiveRow,
+  type SyncLibraryBackupConfiguration,
+  type SyncLibraryBackupResult,
+  type SyncLibraryRecoveryAdapter,
+  type SyncLibrarySweepStatus,
+  type SyncRestoreConflict,
+  type SyncRestoreResult,
+  type SyncSaveResult,
+  type SyncSnapshot,
+  type SyncTestResult,
+} from './SyncWebDavCodec';
 
-const DEFAULT_WEBDAV_DIRECTORY = '/ReaderBackup/ReaderHarmony';
-const MAX_TRANSACTION_STEPS = 12;
-const MAX_TRANSACTION_REQUESTS = 100;
-const MAX_WEBDAV_DIRECTORY_LENGTH = 4096;
-const WEBDAV_AUTH_FAILED = 'WebDAV 认证失败或已过期，请更新账号与密码';
-const WEBDAV_READBACK_FAILED = '上传结果尚待核对，请核对本次备份';
-const WEBDAV_RETENTION_UNOWNED = '旧备份归属未核实，已保留远端历史';
-const WEBDAV_PROVIDER_CHANGED = 'WebDAV 配置已变化，请重新选择恢复备份';
-const WEBDAV_NOT_CONFIGURED = '请先安全保存 WebDAV 配置';
-const WEBDAV_EMPTY = '此 WebDAV 目录暂无 Reader 配置备份';
-const WEBDAV_INVALID_BACKUP = '此 WebDAV 配置备份损坏、超限或加密密码不正确';
-const WEBDAV_RESTORE_PENDING = '上一次恢复仍待核对，请完成已有恢复后再执行新操作';
-const WEBDAV_CANCELLED = '已取消 WebDAV 操作';
-const WEBDAV_FAILURE = '操作未完成，请核对当前配置或已有恢复记录';
-
-/** Project only finite messages. Raw native and HTTP errors can contain secrets. */
-export function syncFailureMessage(error: unknown): string {
-  if (error instanceof Error && [
-    WEBDAV_AUTH_FAILED, WEBDAV_READBACK_FAILED, WEBDAV_RETENTION_UNOWNED, WEBDAV_PROVIDER_CHANGED, WEBDAV_NOT_CONFIGURED,
-    WEBDAV_EMPTY, WEBDAV_INVALID_BACKUP, WEBDAV_RESTORE_PENDING, WEBDAV_CANCELLED,
-  ].includes(error.message)) return error.message;
-  if (error === null || typeof error !== 'object') return WEBDAV_FAILURE;
-  const event = (error as { event?: { error?: { code?: string; message?: string } } }).event;
-  const failure = event?.error;
-  if (failure?.code === 'CANCELLED') return WEBDAV_CANCELLED;
-  if (failure?.code === 'INVALID_PARAMS' &&
-    failure.message === 'WebDAV directory contains no Reader storage backup') return WEBDAV_EMPTY;
-  if (failure?.code === 'INVALID_PARAMS' && typeof failure.message === 'string' &&
-    /^(WebDAV (backup |authenticated config |decrypted |restore body |config payload )|invalid WebDAV backup)/.test(failure.message)) {
-    return WEBDAV_INVALID_BACKUP;
-  }
-  return WEBDAV_FAILURE;
-}
-
-export type SyncHistoryEntry = {
-  timestamp: string;
-  destination: string;
-  size: number;
-  ok: boolean;
-};
-
-export type SyncRestoreConflict = {
-  transactionId: string;
-  backupId: string;
-  remotePath: string;
-  localChecksum: string;
-  remoteChecksum: string;
-  localExportedAt: number;
-  remoteExportedAt: number;
-};
-
-export type SyncSnapshot = {
-  /** Actual committed save ID read from the same secure envelope. */
-  configSaveOperationId?: string;
-  /** Original unresolved identity overrides all historical envelope receipts. */
-  configSaveIntent?: WebDavConfigIntent;
-  configSaveHeadMatchesOriginal?: boolean;
-  canContinueConfigSave?: boolean;
-  configSavePayloadAvailable?: boolean;
-  backupReceipt?: SyncBackupReceipt;
-  restoreRecoveryOperationId?: string;
-  webdavUrl: string;
-  webdavUser: string;
-  /** Persisted secrets are never emitted back into ArkUI state. */
-  webdavPass: string;
-  backupPass: string;
-  webdavPath: string;
-  saveLocation: string;
-  backupFrequency: string;
-  backupScope: string;
-  history: SyncHistoryEntry[];
-  statusMessage: string;
-  restoreConflict?: SyncRestoreConflict;
-  /** Separate read lifecycle and durable mutation receipt; never contains secrets. */
-  facts?: SyncPresentationFacts;
-};
-
-export type SyncTestResult = { ok: boolean; error?: string; note?: string };
-export type SyncSaveResult = { ok: boolean; error?: string; snapshot?: SyncSnapshot };
-export type SyncBackupResult = { ok: boolean; size?: number; path?: string; error?: string };
-export type SyncBackupReceipt = {
-  operationId: string;
-  receiptState: string;
-  uploadQualified: boolean;
-  retentionCompleted: boolean;
-  retentionSkipped: boolean;
-  undispatched: boolean;
-  durable: boolean;
-  remotePath?: string;
-  contentBytes?: number;
-};
-type SyncBackupQuery = { receipt: SyncBackupReceipt; response?: JsonObject };
-
-export type SyncRestoreResult = {
-  ok: boolean;
-  applied?: boolean;
-  cancelled?: boolean;
-  conflictInvalidated?: boolean;
-  conflict?: SyncRestoreConflict;
-  path?: string;
-  error?: string;
-};
-
-export type SyncLibraryBackupState = LocalRecoveryOutcome['state'] | 'notConfigured' | 'authentication' |
-  'readOnly' | 'empty' | 'missingDirectory' | 'tooLarge' | 'providerChanged' | 'conflict' | 'unconfirmed' | 'cleanupPending' |
-  'listed' | 'retirementPending' | 'retirementCompleted' | 'retirementAbandoned' | 'retirementPaused' |
-  'deletionUnavailable' | 'cleanupFailed' | 'replacementUnverified' | 'replacementMissingOriginals';
-
-export interface SyncLibraryBackupResult {
-  state: SyncLibraryBackupState;
-  included?: number;
-  missing?: number;
-  archives?: SyncLibraryArchiveRow[];
-}
-
-export interface SyncLibraryArchiveRow extends WebDavArchiveRow {
-  providerIdentity: string;
-}
-
-export interface SyncLibraryBackupConfiguration {
-  url: string;
-  user: string;
-  directory: string;
-  allowInsecureTls: boolean;
-  autoBackupFrequency: WebDavAutoBackupFrequency;
-  includeOriginals: boolean;
-  configured: boolean;
-  providerIdentity?: string;
-  pendingPublication: boolean;
-  publicationUnavailable?: boolean;
-  cleanupReceipt?: string;
-  pendingConfigId?: string;
-  configNeedsOriginal?: boolean;
-  removal?: SyncLibraryRemovalStatus;
-  retirementUnavailable?: boolean;
-}
-
-export type SyncLibrarySweepStatus = 'done' | 'pending' | 'cancelled';
-
-export interface SyncLibraryRemovalStatus {
-  receipt: string;
-  phase: 'manifest' | 'waiting' | 'parts';
-  waitMinutes: number;
-}
-
-interface SyncLibraryProvider {
-  config: StoredWebDavConfig;
-  identity: string;
-  assertCurrent: () => Promise<void>;
-  transport: WebDavLibraryBackup;
-}
-
-class SyncLibraryProviderChanged extends Error {}
-
-type CoreWebDavTransaction = {
-  transactionId: string;
-  status: string;
-  phase: string;
-  requests: JsonObject[];
-  storageApply?: JsonObject;
-  hostConfig?: JsonObject;
-  conflict?: JsonObject;
-  backupId?: string;
-  remotePath?: string;
-  contentBytes?: number;
-  deletedCount?: number;
-};
-
-export const DEFAULT_SYNC_SNAPSHOT: SyncSnapshot = {
-  webdavUrl: '',
-  webdavUser: '',
-  webdavPass: '',
-  backupPass: '',
-  webdavPath: DEFAULT_WEBDAV_DIRECTORY,
-  saveLocation: 'WebDAV',
-  backupFrequency: '手动',
-  backupScope: '配置数据（不含离线书籍和正文，AES 加密）',
-  history: [],
-  statusMessage: '',
-};
+export {
+  DEFAULT_SYNC_SNAPSHOT,
+  syncFailureMessage,
+  type SyncBackupReceipt,
+  type SyncBackupResult,
+  type SyncHistoryEntry,
+  type SyncLibraryArchiveRow,
+  type SyncLibraryBackupConfiguration,
+  type SyncLibraryBackupResult,
+  type SyncLibraryBackupState,
+  type SyncLibraryRemovalStatus,
+  type SyncLibrarySweepStatus,
+  type SyncRestoreConflict,
+  type SyncRestoreResult,
+  type SyncSaveResult,
+  type SyncSnapshot,
+  type SyncTestResult,
+} from './SyncWebDavCodec';
 
 /**
  * Foreground WebDAV product gateway.
@@ -226,13 +86,10 @@ export class SyncGateway {
   private readonly hostConfiguration: SyncHostConfigurationGateway = new SyncHostConfigurationGateway();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly credentials: WebDavCredentialStore;
+  private readonly libraryCoordinator: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
   private static restoreRecoveries: Map<ReaderRuntimeOwner, Promise<boolean>> = new Map();
-  private static readonly libraryOperations: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
-  private static readonly librarySweeps: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
-  private static readonly libraryStaging: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
-  private libraryPreview: SyncLibraryProvider | undefined;
 
   constructor(
     runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
@@ -240,307 +97,68 @@ export class SyncGateway {
   ) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
+    this.libraryCoordinator = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
   }
 
   /** Explicit foreground book-library backup alongside historical settings backups. */
   async libraryBackupConfiguration(): Promise<SyncLibraryBackupConfiguration> {
-    this.assertOwner();
-    const pendingConfig = await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
-    const saved = await this.credentials.loadSerializedState();
-    const identity = this.libraryProviderIdentity(saved);
-    const configNeedsOriginal = pendingConfig !== undefined && !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
-    let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
-    let includeOriginals = false;
-    try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
-      includeOriginals = await readWebDavIncludeOriginals(ctx);
-    } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup preferences read failed: %{private}s', this.errorMessage(error)); }
-    this.assertOwner();
-    return { url: saved.config?.url ?? '', user: saved.config?.user ?? '',
-      directory: saved.config?.directory ?? DEFAULT_WEBDAV_DIRECTORY,
-      allowInsecureTls: saved.config?.allowInsecureTls === true,
-      autoBackupFrequency,
-      includeOriginals,
-      configured: identity !== undefined, providerIdentity: identity,
-      pendingPublication: false,
-      publicationUnavailable: false,
-      cleanupReceipt: undefined,
-      pendingConfigId: pendingConfig?.operationId,
-      configNeedsOriginal, removal: undefined, retirementUnavailable: false };
+    return this.libraryCoordinator.libraryBackupConfiguration();
   }
 
   async setLibraryAutoBackupFrequency(frequency: WebDavAutoBackupFrequency): Promise<boolean> {
-    this.assertOwner();
-    try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      await setWebDavAutoBackupFrequency(ctx, frequency);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return this.libraryCoordinator.setLibraryAutoBackupFrequency(frequency);
   }
 
   async setLibraryIncludeOriginals(enabled: boolean): Promise<boolean> {
-    this.assertOwner();
-    try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      await setWebDavIncludeOriginals(ctx, enabled);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return this.libraryCoordinator.setLibraryIncludeOriginals(enabled);
   }
 
   async sweepLibraryPayloads(expectedIdentity: string, current: () => boolean): Promise<SyncLibrarySweepStatus> {
-    if (!current() || !this.isOwner() || SyncGateway.librarySweeps.has(this.runtimeOwner)) return 'cancelled';
-    SyncGateway.librarySweeps.add(this.runtimeOwner);
-    try {
-      const saved = await this.credentials.loadSerializedState();
-      if (this.libraryProviderIdentity(saved) !== expectedIdentity) return 'cancelled';
-      return await this.retireUnusedLibraryPayloads(saved, current);
-    } catch (_) {
-      return current() && this.isOwner() ? 'pending' : 'cancelled';
-    } finally {
-      SyncGateway.librarySweeps.delete(this.runtimeOwner);
-    }
+    return this.libraryCoordinator.sweepLibraryPayloads(expectedIdentity, current);
+  }
+
+  private adaptRecovery(recovery: LocalRecoveryGateway): SyncLibraryRecoveryAdapter {
+    return {
+      captureForWebDav: (password: string, includeOriginals: boolean, current: () => boolean) =>
+        recovery.captureForWebDav(password, includeOriginals, current),
+      stageWebDavBackup: (
+        password: string,
+        content: string,
+        packageSha256: string,
+        availableOriginals: Map<string, string>,
+        current: () => boolean,
+      ) => recovery.stageWebDavBackup(password, content, packageSha256, availableOriginals, current),
+      clearPreview: (): void => recovery.clearPreview(),
+      applyPackage: (password: string, beforeWrite: () => Promise<void>) =>
+        recovery.applyPackage(password, beforeWrite),
+    };
   }
 
   async backupLibrary(recovery: LocalRecoveryGateway, includeOriginals: boolean, current: () => boolean,
     _cleanupReceipt?: string): Promise<SyncLibraryBackupResult> {
-    return this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-      const rootDir = this.libraryDirectory(provider.identity);
-      if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
-      const workDir = `${rootDir}/work-backup-${Date.now()}`;
-      await fileIo.mkdir(workDir, true);
-      try {
-        const captured = await recovery.captureForWebDav(provider.config.backupPassword, includeOriginals, current);
-        if (!('kind' in captured)) {
-          switch (captured.state) {
-            case 'tooLarge': return { state: 'tooLarge' };
-            case 'rejected': return { state: 'rejected' };
-            case 'cancelled': return { state: 'cancelled' };
-            case 'interrupted': return { state: 'interrupted' };
-            default: return { state: 'failed' };
-          }
-        }
-        await provider.assertCurrent();
-        const includedBooks: string[] = [];
-        if (includeOriginals) {
-          for (const book of captured.books) {
-            await provider.transport.publishBookArchive(
-              book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
-            includedBooks.push(book.sha256);
-          }
-        }
-        const createdAt = Date.now();
-        const published = await this.publishCapturedMetadataPackage(
-          provider, workDir, createdAt, captured.libraryId, captured.packageSha256,
-          captured.content, includeOriginals, includedBooks);
-        if (published.state === 'exported') {
-          try {
-            const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-            await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256);
-          } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup success record failed: %{private}s', this.errorMessage(error)); }
-        }
-        return published;
-      } finally {
-        await this.unlinkDirectoryRecursive(workDir);
-      }
-    }, 'staging');
+    return this.libraryCoordinator.backupLibrary(this.adaptRecovery(recovery), includeOriginals, current);
   }
 
   async runAutoLibraryBackup(trigger: 'foreground' | 'background',
     current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    if (!current() || !this.isOwner()) return 'skipped';
-    let autoState: WebDavAutoBackupState;
-    try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      autoState = await readWebDavAutoBackupState(ctx);
-      if (!shouldRunWebDavAutoBackup(trigger, autoState, Date.now())) return 'skipped';
-      const saved = await this.credentials.loadSerializedState();
-      if (this.libraryProviderIdentity(saved) === undefined) return 'skipped';
-      await recordWebDavAutoBackupAttempt(ctx, Date.now()).catch((): void => {});
-    } catch (_) {
-      return 'skipped';
-    }
-    let result: 'skipped' | 'unchanged' | 'exported' | 'failed' = 'failed';
-    try {
-      const recovery = new LocalRecoveryGateway(this.runtimeOwner);
-      await this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-        const rootDir = this.libraryDirectory(provider.identity);
-        if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
-        const workDir = `${rootDir}/work-auto-${Date.now()}`;
-        await fileIo.mkdir(workDir, true);
-        try {
-          const captured = await recovery.captureForWebDav(provider.config.backupPassword, false, current);
-          if (!('kind' in captured)) {
-            result = captured.state === 'cancelled' ? 'skipped' : 'failed';
-            return { state: captured.state };
-          }
-          const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-          if (autoState.lastPackageSha256.length > 0 && captured.packageSha256 === autoState.lastPackageSha256) {
-            await recordWebDavAutoBackupSuccess(ctx, Date.now(), captured.packageSha256).catch((): void => {});
-            result = 'unchanged';
-            return { state: 'cancelled' };
-          }
-          const createdAt = Date.now();
-          const published = await this.publishCapturedMetadataPackage(
-            provider, workDir, createdAt, captured.libraryId, captured.packageSha256, captured.content, false, []);
-          if (published.state === 'exported') {
-            await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256).catch((): void => {});
-            try {
-              const rows = await provider.transport.listArchives({});
-              const pruneTargets = selectWebDavAutoBackupPruneTargets(
-                rows.map((item: WebDavArchiveRow): string => item.fileName), WEBDAV_AUTO_BACKUP_RETENTION_LIMIT);
-              for (const name of pruneTargets) {
-                if (!current()) break;
-                await provider.transport.deleteBackupArchive(name).catch((): void => {});
-              }
-            } catch (error) { hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention prune failed: %{private}s', this.errorMessage(error)); }
-            result = 'exported';
-          } else {
-            result = published.state === 'cancelled' ? 'skipped' : 'failed';
-          }
-          return published;
-        } finally {
-          await this.unlinkDirectoryRecursive(workDir);
-        }
-      }, 'staging');
-    } catch (_) {
-      result = 'failed';
-    }
-    return result;
+    return this.libraryCoordinator.runAutoLibraryBackup(
+      trigger,
+      this.adaptRecovery(new LocalRecoveryGateway(this.runtimeOwner)),
+      current,
+    );
   }
 
-  private async publishCapturedMetadataPackage(
-    provider: SyncLibraryProvider,
-    workDir: string,
-    createdAt: number,
-    libraryId: string | undefined,
-    packageSha256: string,
-    content: string,
-    includeOriginals: boolean,
-    includedBooks: string[],
-  ): Promise<SyncLibraryBackupResult> {
-    const identity = await this.runtimeOwner.readLibraryBackupIdentity();
-    const metaDoc = {
-      format: 'reader.webdav.meta',
-      version: 3,
-      libraryId,
-      writerInstanceId: identity?.writerInstanceId,
-      createdAt,
-      packageSha256,
-      includeOriginals,
-      includedBooks,
-      content,
-    };
-    const metaJsonPath = `${workDir}/meta.json`;
-    const metaZipPath = `${workDir}/meta.zip`;
-    await recoveryOutput(metaJsonPath, async (emit): Promise<void> => {
-      await emit(recoveryUtf8(JSON.stringify(metaDoc)));
-    });
-    await compressToZip(metaJsonPath, metaZipPath);
-    const zipSize = (await fileIo.stat(metaZipPath)).size;
-    if (zipSize <= 0) return { state: 'failed' };
-    if (zipSize > WEBDAV_META_ARCHIVE_MAX_BYTES) return { state: 'tooLarge' };
-    const zipSha256 = await recoveryHashFile(metaZipPath);
-    await provider.transport.publishMetadataZip(metaZipPath, zipSha256, zipSize, {
-      createdAt,
-      libraryId: libraryId ?? identity?.libraryId,
-      writerInstanceId: identity?.writerInstanceId,
-    });
-    return { state: 'exported' };
-  }
-
-  async previewLibraryBackup(recovery: LocalRecoveryGateway, current: () => boolean, row?: SyncLibraryArchiveRow): Promise<SyncLibraryBackupResult> {
-    this.cancelLibraryPreview(recovery);
-    return this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-      if (row !== undefined && row.providerIdentity !== provider.identity) return { state: 'providerChanged' };
-      const rootDir = this.libraryDirectory(provider.identity);
-      if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
-      const workDir = `${rootDir}/work-restore-${Date.now()}`;
-      await fileIo.mkdir(workDir, true);
-      try {
-        const zipPath = `${workDir}/meta.zip`;
-        const downloaded = await provider.transport.downloadLatest(zipPath, row?.fileName);
-        if (downloaded === 'empty') return { state: 'empty' };
-        const origSize = await zipOriginalSize(zipPath);
-        if (!Number.isSafeInteger(origSize) || origSize <= 0 || origSize > 20 * 1024 * 1024) {
-          return { state: 'rejected' };
-        }
-        const unzipDir = `${workDir}/unzip`;
-        await fileIo.mkdir(unzipDir, true);
-        await decompressFromZip(zipPath, unzipDir);
-        const files = await fileIo.listFile(unzipDir);
-        const jsonName = files.find((name: string): boolean => name.endsWith('.json'));
-        if (jsonName === undefined) return { state: 'rejected' };
-        const metaRaw = await fileIo.readText(`${unzipDir}/${jsonName}`);
-        const meta = JSON.parse(metaRaw) as {
-          format?: string;
-          version?: number;
-          packageSha256?: string;
-          content?: string;
-        };
-        if (meta.format !== 'reader.webdav.meta' || meta.version !== 3 ||
-          typeof meta.content !== 'string' || typeof meta.packageSha256 !== 'string') {
-          return { state: 'rejected' };
-        }
-        const inspect = await this.runtimeOwner.request('library.package.inspect', {
-          content: meta.content,
-          password: provider.config.backupPassword,
-          includeLocalOriginals: true,
-        });
-        const rawOriginals = Array.isArray(inspect.data['localOriginals']) ?
-          inspect.data['localOriginals'] as Array<Record<string, unknown>> : [];
-        const availableOriginals = new Map<string, string>();
-        for (const entry of rawOriginals) {
-          const original = entry['original'] as { sha256?: unknown; byteLength?: unknown; sourceFormat?: unknown } | null | undefined;
-          if (original === null || original === undefined ||
-            typeof original.sha256 !== 'string' || typeof original.byteLength !== 'number' ||
-            typeof original.sourceFormat !== 'string' || availableOriginals.has(original.sha256)) {
-            continue;
-          }
-          const bookDest = `${workDir}/book-${original.sha256.slice(0, 12)}.${original.sourceFormat}`;
-          const ok = await provider.transport.downloadBookArchive(
-            original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir);
-          if (ok) {
-            availableOriginals.set(original.sha256, bookDest);
-          }
-        }
-        const result = await recovery.stageWebDavBackup(
-          provider.config.backupPassword, meta.content, meta.packageSha256, availableOriginals, current);
-        if (result.state === 'preview') {
-          await provider.assertCurrent();
-          this.libraryPreview = provider;
-        }
-        return result;
-      } finally {
-        await this.unlinkDirectoryRecursive(workDir);
-      }
-    });
+  async previewLibraryBackup(recovery: LocalRecoveryGateway, current: () => boolean,
+    row?: SyncLibraryArchiveRow): Promise<SyncLibraryBackupResult> {
+    return this.libraryCoordinator.previewLibraryBackup(this.adaptRecovery(recovery), current, row);
   }
 
   async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-      const identity = await this.runtimeOwner.readLibraryBackupIdentity();
-      const remote = await provider.transport.listArchives(identity ?? {});
-      const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow => ({
-        sha256: row.sha256, manifestSha256: row.manifestSha256, bytes: row.bytes, createdAt: row.createdAt,
-        latest: row.latest, canDelete: row.canDelete, library: row.library, providerIdentity: provider.identity,
-        fileName: row.fileName,
-      }));
-      return archives.length === 0 ? { state: 'empty', archives } : { state: 'listed', archives };
-    });
+    return this.libraryCoordinator.listLibraryArchives(current);
   }
 
   async removeLibraryArchive(row: SyncLibraryArchiveRow, current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-      if (row.providerIdentity !== provider.identity) return { state: 'providerChanged' };
-      if (!row.canDelete) return { state: 'conflict' };
-      await provider.transport.deleteBackupArchive(row.fileName);
-      return { state: 'retirementCompleted' };
-    });
+    return this.libraryCoordinator.removeLibraryArchive(row, current);
   }
 
   async resumeLibraryRetirement(_receipt: string, _current: () => boolean): Promise<SyncLibraryBackupResult> {
@@ -561,152 +179,11 @@ export class SyncGateway {
   }
 
   cancelLibraryPreview(recovery: LocalRecoveryGateway): void {
-    this.libraryPreview = undefined;
-    recovery.clearPreview();
+    this.libraryCoordinator.cancelLibraryPreview(this.adaptRecovery(recovery));
   }
 
   async restoreLibraryBackup(recovery: LocalRecoveryGateway, current: () => boolean): Promise<SyncLibraryBackupResult> {
-    const preview = this.libraryPreview;
-    if (preview === undefined) return { state: 'cancelled' };
-    return this.runLibraryOperation(current, async (provider): Promise<SyncLibraryBackupResult> => {
-      if (provider.identity !== preview.identity || this.libraryPreview !== preview) {
-        this.cancelLibraryPreview(recovery);
-        return { state: 'providerChanged' };
-      }
-      await provider.assertCurrent();
-      this.libraryPreview = undefined;
-      let admissionError: Error | undefined;
-      const outcome = await recovery.applyPackage(provider.config.backupPassword, async (): Promise<void> => {
-        try { await provider.assertCurrent(); }
-        catch (error) {
-          admissionError = error instanceof Error ? error : new Error('Provider admission changed');
-          throw admissionError;
-        }
-      });
-      if (admissionError !== undefined) throw admissionError;
-      return outcome;
-    });
-  }
-
-  private async runLibraryOperation(current: () => boolean,
-    action: (provider: SyncLibraryProvider) => Promise<SyncLibraryBackupResult>,
-    operation: 'remote' | 'staging' = 'remote'): Promise<SyncLibraryBackupResult> {
-    const usesStaging = operation === 'staging';
-    if (!current() || SyncGateway.libraryOperations.has(this.runtimeOwner) ||
-      (usesStaging && SyncGateway.libraryStaging.has(this.runtimeOwner))) return { state: 'cancelled' };
-    SyncGateway.libraryOperations.add(this.runtimeOwner);
-    if (usesStaging) SyncGateway.libraryStaging.add(this.runtimeOwner);
-    try {
-      this.assertOwner();
-      await this.credentials.requireConfigSettled();
-      const saved = await this.credentials.loadSerializedState();
-      const identity = this.libraryProviderIdentity(saved);
-      if (identity === undefined) return { state: 'notConfigured' };
-      const config = await this.requireStoredConfig(saved.config);
-      const assertCurrent = async (): Promise<void> => {
-        this.assertAdmission(current);
-        await this.credentials.requireConfigSettled();
-        const actual = await this.credentials.loadSerializedState();
-        if (this.libraryProviderIdentity(actual) !== identity || actual.savePayloadHash !== saved.savePayloadHash) {
-          throw new SyncLibraryProviderChanged();
-        }
-        this.assertAdmission(current);
-      };
-      const transport = new WebDavLibraryBackup(this.runtimeOwner, config, this.authorization(config), assertCurrent,
-        (): boolean => !this.isOwner() || !current());
-      return await action({ config, identity, assertCurrent, transport });
-    } catch (error) {
-      if (!current() || !this.isOwner()) return { state: 'cancelled' };
-      if (error instanceof SyncLibraryProviderChanged) return { state: 'providerChanged' };
-      if (error instanceof WebDavLibraryBackupError) {
-        switch (error.reason) {
-          case 'missing': return { state: 'missingDirectory' };
-          case 'corrupt': return { state: 'rejected' };
-          default: return { state: error.reason };
-        }
-      }
-      return { state: 'failed' };
-    } finally {
-      if (usesStaging) SyncGateway.libraryStaging.delete(this.runtimeOwner);
-      SyncGateway.libraryOperations.delete(this.runtimeOwner);
-    }
-  }
-
-  private libraryProviderIdentity(saved: StoredWebDavState): string | undefined {
-    const id = saved.saveOperationId;
-    return saved.config !== null && id !== undefined && /^[a-f0-9-]{36}$/.test(id) &&
-      /^[a-f0-9]{64}$/.test(saved.savePayloadHash ?? '') ? id : undefined;
-  }
-
-  private libraryDirectory(identity: string): string {
-    return `${this.libraryRoot()}/${identity}`;
-  }
-
-  private libraryRoot(): string {
-    return `${readerHostFilesDirectory(this.runtimeOwner.getUIAbilityContext().filesDir)}/reader-webdav-library`;
-  }
-
-  private async unlinkLibraryFile(path: string): Promise<void> {
-    try { await fileIo.unlink(path); }
-    catch (error) {
-      const code = (error as { code?: number | string }).code;
-      if (code !== 13900002 && code !== 'ENOENT') throw error;
-    }
-  }
-
-  /** An inaccessible journal must never be interpreted as absent. */
-  private async libraryLocalStat(path: string): Promise<fileIo.Stat | undefined> {
-    try { return await fileIo.lstat(path); }
-    catch (error) {
-      const code = (error as { code?: number | string }).code;
-      if (code === 13900002 || code === 'ENOENT') return undefined;
-      throw error;
-    }
-  }
-
-  private async retireUnusedLibraryPayloads(saved: StoredWebDavState, current: () => boolean): Promise<SyncLibrarySweepStatus> {
-    const root = this.libraryRoot();
-    const rootStat = await this.libraryLocalStat(root);
-    if (rootStat === undefined) return 'done';
-    if (!rootStat.isDirectory()) return 'pending';
-    let pending = false;
-    for (const identity of await fileIo.listFile(root)) {
-      if (!current() || !this.isOwner() || SyncGateway.libraryStaging.has(this.runtimeOwner)) return 'cancelled';
-      if (identity === saved.saveOperationId || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(identity)) continue;
-      try {
-        if (!await this.retireInactiveLibraryStaging(identity, saved, current)) return 'cancelled';
-      } catch (_) { pending = true; }
-    }
-    return pending ? 'pending' : 'done';
-  }
-
-  private async retireInactiveLibraryStaging(identity: string, saved: StoredWebDavState,
-    current: () => boolean): Promise<boolean> {
-    if (!current() || !this.isOwner() || SyncGateway.libraryStaging.has(this.runtimeOwner)) return false;
-    SyncGateway.libraryStaging.add(this.runtimeOwner);
-    try {
-      const directory = this.libraryDirectory(identity);
-      if (!(await this.libraryLocalStat(directory))?.isDirectory()) return true;
-      for (const name of await fileIo.listFile(directory)) {
-        if (name !== 'verify.readerbackup' && name !== 'publish.json' && name !== 'retirement.json' &&
-          !/^[a-f0-9]{64}\.readerbackup$/.test(name)) continue;
-        const path = `${directory}/${name}`;
-        if (!(await this.libraryLocalStat(path))?.isFile()) continue;
-        if (!await this.librarySweepIsCurrent(saved, current)) return false;
-        await this.unlinkLibraryFile(path);
-      }
-      await recoveryWithFile(directory, fileIo.OpenMode.READ_ONLY, (file): Promise<void> => fileIo.fsync(file.fd));
-      return true;
-    } finally {
-      SyncGateway.libraryStaging.delete(this.runtimeOwner);
-    }
-  }
-
-  private async librarySweepIsCurrent(saved: StoredWebDavState, current: () => boolean): Promise<boolean> {
-    await this.credentials.requireConfigSettled();
-    const actual = await this.credentials.loadSerializedState();
-    return current() && this.isOwner() && this.libraryProviderIdentity(actual) === saved.saveOperationId &&
-      actual.savePayloadHash === saved.savePayloadHash;
+    return this.libraryCoordinator.restoreLibraryBackup(this.adaptRecovery(recovery), current);
   }
 
   /** Runs before presenting the app and before any new sync. The durable
@@ -745,8 +222,8 @@ export class SyncGateway {
       transactionId: journal.operationId, appliedChecksum: journal.checksum, queryOnly: true,
     });
     this.assertOwner();
-    const receipt = this.decodeTransaction(queried.data);
-    this.assertTransactionIdentity(journal.operationId, receipt.transactionId, 'WebDAV restore receipt');
+    const receipt = decodeWebDavTransaction(queried.data, this.hostConfiguration);
+    assertWebDavTransactionIdentity(journal.operationId, receipt.transactionId, 'WebDAV restore receipt');
     if (receipt.phase === 'restoreReceiptMissing') {
       // Core config and receipt are one atomic SQLite replacement. With no
       // receipt, no Host choice has been applied: discard only the intent.
@@ -769,8 +246,8 @@ export class SyncGateway {
       hostConfigApplied: receipt.hostConfig !== undefined,
     });
     this.assertOwner();
-    const completed = this.decodeTransaction(committed.data);
-    this.assertTransactionIdentity(journal.operationId, completed.transactionId, 'WebDAV restore receipt commit');
+    const completed = decodeWebDavTransaction(committed.data, this.hostConfiguration);
+    assertWebDavTransactionIdentity(journal.operationId, completed.transactionId, 'WebDAV restore receipt commit');
     if (completed.status !== 'completed' || completed.phase !== 'restoreCompleted') throw new Error('未能确认恢复完成');
     await this.credentials.clearRestoreJournal(journal.operationId);
     if (observation !== undefined) observation.completed = true;
@@ -790,11 +267,11 @@ export class SyncGateway {
     const restoreRecoveryOperationId = (await this.credentials.loadRestoreJournal())?.operationId;
     this.assertOwner();
     if (config === null) {
-      return { ...this.copySnapshot(DEFAULT_SYNC_SNAPSHOT), statusMessage: WEBDAV_NOT_CONFIGURED,
+      return { ...copySyncSnapshot(DEFAULT_SYNC_SNAPSHOT), statusMessage: WEBDAV_NOT_CONFIGURED,
         backupReceipt, restoreRecoveryOperationId, configSaveIntent, configSaveHeadMatchesOriginal, canContinueConfigSave, configSavePayloadAvailable };
     }
     return {
-      ...this.copySnapshot(DEFAULT_SYNC_SNAPSHOT),
+      ...copySyncSnapshot(DEFAULT_SYNC_SNAPSHOT),
       webdavUrl: config.url,
       webdavUser: config.user,
       webdavPass: '',
@@ -818,24 +295,24 @@ export class SyncGateway {
     allowInsecureTls?: boolean,
   ): Promise<SyncSaveResult> {
     try {
-      if (SyncGateway.libraryOperations.has(this.runtimeOwner)) throw new Error('WebDAV library operation active');
+      if (SyncLibraryBackupCoordinator.isOperationActive(this.runtimeOwner)) throw new Error('WebDAV library operation active');
       await this.requireBackupSettled();
       const existing = await this.credentials.loadSerialized();
-      const normalizedUrl = this.requireBaseUrl(urlValue);
+      const normalizedUrl = requireWebDavBaseUrl(urlValue);
       const user = userValue.trim();
-      const password = this.reuseSecret(passValue, existing, normalizedUrl, user, false);
-      const backupPassword = this.reuseSecret(backupPassValue, existing, normalizedUrl, user, true);
+      const password = reuseWebDavSecret(passValue, existing, normalizedUrl, user, false);
+      const backupPassword = reuseWebDavSecret(backupPassValue, existing, normalizedUrl, user, true);
       const config: StoredWebDavConfig = {
         url: normalizedUrl,
         user,
         password,
         backupPassword,
-        directory: this.requireDirectory(directoryValue),
+        directory: requireWebDavDirectory(directoryValue),
       };
       if (allowInsecureTls === true) {
         config.allowInsecureTls = true;
       }
-      this.requireCredentialPair(config);
+      requireWebDavCredentialPair(config);
       if (config.backupPassword.length === 0) {
         throw new Error('请设置独立的备份加密密码');
       }
@@ -847,7 +324,7 @@ export class SyncGateway {
       return {
         ok: true,
         snapshot: {
-          ...this.copySnapshot(DEFAULT_SYNC_SNAPSHOT),
+          ...copySyncSnapshot(DEFAULT_SYNC_SNAPSHOT),
           webdavUrl: config.url,
           webdavUser: config.user,
           webdavPath: config.directory,
@@ -855,7 +332,7 @@ export class SyncGateway {
         },
       };
     } catch (error) {
-      return { ok: false, error: this.errorMessage(error) };
+      return { ok: false, error: syncFailureMessage(error) };
     }
   }
 
@@ -879,9 +356,9 @@ export class SyncGateway {
       // Missing original secure staging is recoverable only with the complete
       // exact input. Never reuse a different old envelope's secrets here.
       if (urlValue === undefined || userValue === undefined || passValue === undefined || backupPassValue === undefined || directoryValue === undefined) throw new Error('请重新填写原配置后继续原操作');
-      original = { url: this.requireBaseUrl(urlValue), user: userValue.trim(), password: passValue,
-        backupPassword: backupPassValue, directory: this.requireDirectory(directoryValue) };
-      this.requireCredentialPair(original);
+      original = { url: requireWebDavBaseUrl(urlValue), user: userValue.trim(), password: passValue,
+        backupPassword: backupPassValue, directory: requireWebDavDirectory(directoryValue) };
+      requireWebDavCredentialPair(original);
       if (original.backupPassword.length === 0) throw new Error('请重新填写原备份加密密码');
     }
     await this.credentials.continueConfigIntent(operationId, observation.write,
@@ -899,14 +376,14 @@ export class SyncGateway {
   ): Promise<SyncTestResult> {
     try {
       const config = await this.resolveConnectionConfig(urlValue, userValue, passValue, directoryValue, allowInsecureTls);
-      const auth = this.authorization(config);
+      const auth = buildWebDavAuthorization(config);
       const propfind = async (dir: string): Promise<number> => {
         const plan = await this.runtimeOwner.request('sync.webdav.directory.list.plan', {
           baseUrl: config.url,
           directory: dir,
         });
-        const req = this.requireObject(plan.data['request'], 'WebDAV PROPFIND');
-        const headers = req['headers'] === undefined ? {} : this.requireObject(req['headers'], 'WebDAV 请求头');
+        const req = requireSyncJsonObject(plan.data['request'], 'WebDAV PROPFIND');
+        const headers = req['headers'] === undefined ? {} : requireSyncJsonObject(req['headers'], 'WebDAV 请求头');
         if (auth !== undefined) headers['Authorization'] = auth;
         const collection = `${config.url}${dir === '/' ? '' : dir}/`;
         const resp = await HttpExecuteHost.instance.executeWebDav(
@@ -934,7 +411,7 @@ export class SyncGateway {
       if (allowInsecureTls !== true && /ssl|tls|cert|handshake|verify|2300060|2300051/i.test(msg)) {
         return { ok: false, error: 'HTTPS 证书校验失败；若为局域网自签证书，请开启「信任当前服务器证书」' };
       }
-      return { ok: false, error: this.errorMessage(error) };
+      return { ok: false, error: syncFailureMessage(error) };
     }
   }
 
@@ -944,14 +421,14 @@ export class SyncGateway {
     try {
       await this.requireBackupSettled();
       const storedState = await this.credentials.loadSerializedState();
-      const config = await this.requireStoredConfig(storedState.config);
+      const config = validateStoredWebDavConfig(storedState.config);
       this.assertAdmission(admitted);
       transactionId = 'webdav-' + util.generateRandomUUID(true).replace(/-/g, '').toLowerCase();
       actual.operationId = transactionId;
       await this.credentials.saveBackupJournal({ version: 1, operationId: transactionId, phase: 'prepared', configSaveOperationId: storedState.saveOperationId });
       this.assertAdmission(admitted);
       const started = await this.startTransaction('backup', config, true, admitted, transactionId);
-      this.assertTransactionIdentity(transactionId, started.transactionId, '创建 WebDAV 备份');
+      assertWebDavTransactionIdentity(transactionId, started.transactionId, '创建 WebDAV 备份');
       const completed = await this.driveTransaction(started, actual, admitted);
       if (completed.status !== 'completed' || completed.phase !== 'backupCompleted') {
         throw new Error('WebDAV 备份未完成');
@@ -972,7 +449,7 @@ export class SyncGateway {
       if (undispatched && transactionId.length > 0 && aborted) {
         try { await this.credentials.clearBackupJournal(transactionId); } catch (_) { /* exact Core undispatched receipt remains queryable */ }
       }
-      return { ok: false, error: this.errorMessage(error) };
+      return { ok: false, error: syncFailureMessage(error) };
     }
   }
 
@@ -1000,7 +477,7 @@ export class SyncGateway {
       transactionId: operationId, ...(checked.response === undefined ? {} : { response: checked.response }),
     });
     this.assertAdmission(admitted);
-    const receipt = this.decodeBackupReceipt(result.data, journal);
+    const receipt = decodeWebDavBackupReceipt(result.data, journal);
     if (!receipt.retentionCompleted && !receipt.retentionSkipped) throw new Error('结束清理尚未获得本地回执');
     return receipt;
   }
@@ -1010,41 +487,26 @@ export class SyncGateway {
     this.assertAdmission(admitted);
     const queried = await this.runtimeOwner.request('sync.webdav.backup.receipt.query', { transactionId: journal.operationId });
     this.assertAdmission(admitted);
-    let receipt = this.decodeBackupReceipt(queried.data, journal);
+    let receipt = decodeWebDavBackupReceipt(queried.data, journal);
     const requestValue = queried.data['request'];
     if (allowRemote && journal.phase === 'mayDispatch' && !receipt.uploadQualified && requestValue !== undefined) {
-      const request = this.requireObject(requestValue, '备份核对请求');
+      const request = requireSyncJsonObject(requestValue, '备份核对请求');
       if (request['method'] !== 'GET' || typeof request['url'] !== 'string') throw new Error('备份核对必须是原路径只读请求');
       const current = await this.credentials.loadSerializedState(); this.assertAdmission(admitted);
       if (current.config === null || journal.configSaveOperationId !== undefined && current.saveOperationId !== journal.configSaveOperationId) throw new Error('原备份凭据已变化，不能核对远端');
       const configured = url.URL.parseURL(current.config.url), target = url.URL.parseURL(request['url'] as string);
       if (target.protocol !== 'https:' || target.origin !== configured.origin ||
         !target.pathname.startsWith(configured.pathname.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
-      const headers = request['headers'] === undefined ? {} : this.requireObject(request['headers'], '备份核对请求头');
-      const authorization = this.authorization(current.config); if (authorization !== undefined) headers['Authorization'] = authorization;
+      const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], '备份核对请求头');
+      const authorization = buildWebDavAuthorization(current.config); if (authorization !== undefined) headers['Authorization'] = authorization;
       const response = await HttpExecuteHost.instance.execute({ ...request, headers, httpsOnly: true, sameOriginRedirectsOnly: true });
       this.assertAdmission(admitted);
       if (response['status'] === 401 || response['status'] === 403) throw new Error(WEBDAV_AUTH_FAILED);
       const checked = await this.runtimeOwner.request('sync.webdav.backup.receipt.query', { transactionId: journal.operationId, response });
-      this.assertAdmission(admitted); receipt = this.decodeBackupReceipt(checked.data, journal);
+      this.assertAdmission(admitted); receipt = decodeWebDavBackupReceipt(checked.data, journal);
       return { receipt, response };
     }
     return { receipt };
-  }
-
-  private decodeBackupReceipt(data: JsonObject, journal: WebDavBackupJournal): SyncBackupReceipt {
-    this.assertTransactionIdentity(journal.operationId, data['transactionId'] as string, '备份发布记录');
-    const state = data['receiptState'], uploaded = data['uploadQualified'], completed = data['retentionCompleted'], durable = data['durable'];
-    const skipped = data['retentionSkipped'] ?? false;
-    if (typeof state !== 'string' || !['missing','prepared','undispatched','uploadAcknowledged','retentionCompleted','retentionSkipped'].includes(state) ||
-      typeof uploaded !== 'boolean' || typeof completed !== 'boolean' || typeof durable !== 'boolean' || completed && !uploaded ||
-      typeof skipped !== 'boolean' || skipped && (!uploaded || completed) ||
-      (state === 'retentionSkipped') !== skipped || state === 'undispatched' && (uploaded || completed || skipped)) throw new Error('备份上传记录无效');
-    const undispatched = state === 'undispatched' || journal.phase === 'prepared' && !uploaded && !completed;
-    const path = data['remotePath'], bytes = data['contentBytes'];
-    if (path !== undefined && (typeof path !== 'string' || path.length > 4096) || bytes !== undefined && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)) throw new Error('备份上传摘要无效');
-    return { operationId: journal.operationId, receiptState: state, uploadQualified: uploaded && durable,
-      retentionCompleted: completed && durable, retentionSkipped: skipped && durable, durable, undispatched, remotePath: path as string | undefined, contentBytes: bytes as number | undefined };
   }
 
   private async requireBackupSettled(checkConfig: boolean = true): Promise<void> {
@@ -1079,13 +541,13 @@ export class SyncGateway {
     let transactionId = '';
     try {
       const configState = await this.credentials.loadSerializedState();
-      const config = await this.requireStoredConfig(configState.config);
+      const config = validateStoredWebDavConfig(configState.config);
       this.assertAdmission(admitted);
       const started = await this.startTransaction('restore', config, true, admitted);
       transactionId = started.transactionId;
       const outcome = await this.driveTransaction(started, observation, admitted);
       if (outcome.status === 'conflict') {
-        const conflict = this.decodeConflict(outcome);
+        const conflict = decodeWebDavConflict(outcome);
         this.pendingRestoreTransactionId = outcome.transactionId;
         this.pendingRestoreConfig = configState;
         return { ok: false, conflict, path: conflict.remotePath };
@@ -1096,7 +558,7 @@ export class SyncGateway {
       return { ok: true, applied: false, path: outcome.remotePath };
     } catch (error) {
       if (observation === undefined || observation.write.dispatchedCount === 0) await this.abortBestEffort(transactionId);
-      return { ok: false, applied: observation?.coreApplied, error: this.errorMessage(error) };
+      return { ok: false, applied: observation?.coreApplied, error: syncFailureMessage(error) };
     }
   }
 
@@ -1122,8 +584,8 @@ export class SyncGateway {
         transactionId,
         choice: overwriteLocal ? 'overwriteLocal' : 'cancel',
       });
-      const resolved = this.decodeTransaction(event.data);
-      this.assertTransactionIdentity(transactionId, resolved.transactionId,
+      const resolved = decodeWebDavTransaction(event.data, this.hostConfiguration);
+      assertWebDavTransactionIdentity(transactionId, resolved.transactionId,
         'sync.webdav.transaction.resolve');
       const outcome = await this.driveTransaction(resolved, observation, admitted);
       if (outcome.status !== 'completed') {
@@ -1145,7 +607,7 @@ export class SyncGateway {
         this.clearPendingRestore();
       }
       return { ok: false, applied: observation?.coreApplied, conflictInvalidated: dispatched || aborted,
-        error: this.errorMessage(error) };
+        error: syncFailureMessage(error) };
     }
   }
 
@@ -1189,7 +651,7 @@ export class SyncGateway {
       params['hostConfig'] = this.hostConfiguration.encode(await this.hostConfiguration.capture());
       params['systemScheme'] = ReaderThemeHost.observedSystemScheme();
     }
-    const authorization = this.authorization(config);
+    const authorization = buildWebDavAuthorization(config);
     if (authorization !== undefined) {
       params['auth'] = authorization;
     }
@@ -1198,7 +660,7 @@ export class SyncGateway {
     }
     this.assertAdmission(admitted);
     const event = await this.runtimeOwner.request('sync.webdav.transaction.start', params, { timeoutMs: 30000 });
-    return this.decodeTransaction(event.data);
+    return decodeWebDavTransaction(event.data, this.hostConfiguration);
   }
 
   private async driveTransaction(initial: CoreWebDavTransaction, observation?: SyncWriteObservation, admitted?: () => boolean): Promise<CoreWebDavTransaction> {
@@ -1246,7 +708,7 @@ export class SyncGateway {
             observation !== undefined && observation.write.dispatchedCount === 0) {
             observation.write.dispatched();
           }
-          const headers = request['headers'] === undefined ? {} : this.requireObject(request['headers'], 'WebDAV 请求头');
+          const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], 'WebDAV 请求头');
           if (uploads) headers['If-None-Match'] = '*';
           const response = await HttpExecuteHost.instance.execute({
             ...request, headers,
@@ -1268,8 +730,8 @@ export class SyncGateway {
           transactionId: current.transactionId,
           responses,
         }, { timeoutMs: 30000 });
-        const advanced = this.decodeTransaction(event.data);
-        this.assertTransactionIdentity(current.transactionId, advanced.transactionId,
+        const advanced = decodeWebDavTransaction(event.data, this.hostConfiguration);
+        assertWebDavTransactionIdentity(current.transactionId, advanced.transactionId,
           'sync.webdav.transaction.advance');
         current = advanced;
         continue;
@@ -1280,7 +742,7 @@ export class SyncGateway {
           throw new Error('WebDAV 恢复缺少数据描述');
         }
         const decodedHost = current.hostConfig === undefined ? undefined : this.hostConfiguration.decode(current.hostConfig);
-        const expectedManifest = this.requireObject(storageApply['manifest'], 'WebDAV restore manifest');
+        const expectedManifest = requireSyncJsonObject(storageApply['manifest'], 'WebDAV restore manifest');
         const checksum = expectedManifest['checksum'];
         if (typeof checksum !== 'string' || !/^[0-9a-f]{64}$/.test(checksum)) throw new Error('备份恢复校验值无效');
         // Persist only identity/checksum. Config credentials and full snapshots
@@ -1294,7 +756,7 @@ export class SyncGateway {
           const applied = await this.runtimeOwner.request('runtime.storage.apply', storageApply, { timeoutMs: 30000 });
           this.assertOwner();
           await this.runtimeOwner.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
-          const manifest = this.requireObject(applied.data['manifest'], 'runtime.storage.apply manifest');
+          const manifest = requireSyncJsonObject(applied.data['manifest'], 'runtime.storage.apply manifest');
           if (typeof manifest['checksum'] !== 'string' || !/^[0-9a-f]{64}$/.test(manifest['checksum'] as string)) {
             throw new Error('备份恢复结果校验值无效');
           }
@@ -1309,8 +771,8 @@ export class SyncGateway {
             transactionId: current.transactionId, appliedChecksum: checksum,
             hostConfigApplied: current.hostConfig !== undefined,
           });
-          completed = this.decodeTransaction(committed.data);
-          this.assertTransactionIdentity(current.transactionId, completed.transactionId, 'sync.webdav.transaction.commit');
+          completed = decodeWebDavTransaction(committed.data, this.hostConfiguration);
+          assertWebDavTransactionIdentity(current.transactionId, completed.transactionId, 'sync.webdav.transaction.commit');
           this.assertOwner();
           if (completed.status !== 'completed' || completed.phase !== 'restoreCompleted') throw new Error('未能确认恢复完成');
           await this.credentials.clearRestoreJournal(current.transactionId);
@@ -1346,119 +808,6 @@ export class SyncGateway {
     if (journal !== undefined) throw new Error(WEBDAV_RESTORE_PENDING);
   }
 
-  private assertTransactionIdentity(expected: string, actual: string, operation: string): void {
-    if (expected !== actual) {
-      throw new Error(`${operation} 返回了不匹配的事务身份`);
-    }
-  }
-
-  private decodeTransaction(data: JsonObject): CoreWebDavTransaction {
-    const transactionId = data['transactionId'];
-    const status = data['status'];
-    const phase = data['phase'];
-    if (typeof transactionId !== 'string' || transactionId.length === 0 || transactionId.length > 128 ||
-      transactionId.trim() !== transactionId || /[\u0000-\u001f\u007f]/.test(transactionId) ||
-      typeof status !== 'string' || !['hostRequired', 'conflict', 'applyRequired', 'completed'].includes(status) ||
-      typeof phase !== 'string' || phase.length === 0 || phase.length > 256 ||
-      phase.trim() !== phase || /[\u0000-\u001f\u007f]/.test(phase)) {
-      throw new Error('WebDAV 同步结果格式无效');
-    }
-    const requestsValue = data['requests'];
-    const requests: JsonObject[] = [];
-    if (requestsValue !== undefined) {
-      if (!Array.isArray(requestsValue)) {
-        throw new Error('WebDAV 同步请求列表格式无效');
-      }
-      if (requestsValue.length > MAX_TRANSACTION_REQUESTS) {
-        throw new Error(`WebDAV 同步请求数超过 ${MAX_TRANSACTION_REQUESTS} 项限制`);
-      }
-      for (let index = 0; index < requestsValue.length; index += 1) {
-        requests.push(this.requireObject(requestsValue[index], `WebDAV 网络请求[${index}]`));
-      }
-    }
-    const transaction: CoreWebDavTransaction = { transactionId, status, phase, requests };
-    const migrationReason = data['themeMigrationReason'];
-    if (migrationReason !== undefined) {
-      if (typeof migrationReason !== 'string' || migrationReason.length > 256 || /[\u0000-\u001f\u007f]/.test(migrationReason)) {
-        throw new Error('主题迁移信息格式无效');
-      }
-      if (migrationReason.length > 0) AppStorage.setOrCreate('readerThemeRestoreFallback', migrationReason);
-    }
-    if (data['storageApply'] !== undefined) {
-      transaction.storageApply = this.requireObject(data['storageApply'], 'WebDAV 存储数据');
-    }
-    if (data['hostConfig'] !== undefined) {
-      if (status !== 'applyRequired' && !(status === 'completed' && phase === 'restoreReceiptPresent')) {
-        throw new Error('未经手动确认不能应用本机配置');
-      }
-      transaction.hostConfig = this.requireObject(data['hostConfig'], 'WebDAV 本机配置');
-      this.hostConfiguration.decode(transaction.hostConfig);
-    }
-    if (data['conflict'] !== undefined) {
-      transaction.conflict = this.requireObject(data['conflict'], 'WebDAV 冲突信息');
-    }
-    const backupId = data['backupId'];
-    if (backupId !== undefined) {
-      if (typeof backupId !== 'string' || backupId.length === 0 ||
-        backupId.length > 256 || backupId.trim() !== backupId ||
-        /[\u0000-\u001f\u007f]/.test(backupId)) {
-        throw new Error('WebDAV 备份标识无效');
-      }
-      transaction.backupId = backupId;
-    }
-    const remotePath = data['remotePath'];
-    if (remotePath !== undefined) {
-      if (typeof remotePath !== 'string' || remotePath.length === 0 ||
-        remotePath.length > 4096 || remotePath.trim() !== remotePath ||
-        /[\u0000-\u001f\u007f]/.test(remotePath)) {
-        throw new Error('WebDAV 远端路径无效');
-      }
-      transaction.remotePath = remotePath;
-    }
-    if (data['contentBytes'] !== undefined) {
-      if (typeof data['contentBytes'] !== 'number' || !Number.isSafeInteger(data['contentBytes']) ||
-        data['contentBytes'] < 0) {
-        throw new Error('WebDAV 备份大小无效');
-      }
-      transaction.contentBytes = data['contentBytes'] as number;
-    }
-    if (data['deletedCount'] !== undefined) {
-      if (typeof data['deletedCount'] !== 'number' || !Number.isSafeInteger(data['deletedCount']) ||
-        data['deletedCount'] < 0) {
-        throw new Error('WebDAV 删除数量无效');
-      }
-      transaction.deletedCount = data['deletedCount'] as number;
-    }
-    return transaction;
-  }
-
-  private decodeConflict(transaction: CoreWebDavTransaction): SyncRestoreConflict {
-    const conflict = transaction.conflict;
-    if (conflict === undefined) {
-      throw new Error('WebDAV 冲突结果缺少摘要');
-    }
-    const backupId = conflict['backupId'];
-    const remotePath = conflict['remotePath'];
-    const localChecksum = conflict['localChecksum'];
-    const remoteChecksum = conflict['remoteChecksum'];
-    const localExportedAt = conflict['localExportedAt'];
-    const remoteExportedAt = conflict['remoteExportedAt'];
-    if (typeof backupId !== 'string' || typeof remotePath !== 'string' ||
-      typeof localChecksum !== 'string' || typeof remoteChecksum !== 'string' ||
-      typeof localExportedAt !== 'number' || typeof remoteExportedAt !== 'number') {
-      throw new Error('WebDAV 冲突摘要无效');
-    }
-    return {
-      transactionId: transaction.transactionId,
-      backupId,
-      remotePath,
-      localChecksum,
-      remoteChecksum,
-      localExportedAt,
-      remoteExportedAt,
-    };
-  }
-
   private async abortBestEffort(transactionId: string, publisherUndispatched: boolean = false): Promise<boolean> {
     if (transactionId.length === 0) {
       return true;
@@ -1472,26 +821,8 @@ export class SyncGateway {
       // deterministic INVALID_PARAMS error; treating it as success keeps a
       // stale restore id from becoming a permanent retry trap while still
       // preserving transient transport failures for a later retry.
-      return this.isAlreadyClosedTransactionError(error);
+      return isAlreadyClosedWebDavTransactionError(error);
     }
-  }
-
-  private isAlreadyClosedTransactionError(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) {
-      return false;
-    }
-    const event = (error as { event?: unknown })['event'];
-    if (typeof event !== 'object' || event === null) {
-      return false;
-    }
-    const structured = (event as { error?: unknown })['error'];
-    if (typeof structured !== 'object' || structured === null) {
-      return false;
-    }
-    const code = (structured as { code?: unknown })['code'];
-    const message = (structured as { message?: unknown })['message'];
-    return code === 'INVALID_PARAMS' && typeof message === 'string' &&
-      message.includes('unknown or completed WebDAV transaction');
   }
 
   private async resolveConnectionConfig(
@@ -1502,133 +833,19 @@ export class SyncGateway {
     allowInsecureTls?: boolean,
   ): Promise<StoredWebDavConfig> {
     const existing = await this.credentials.loadSerialized();
-    const normalizedUrl = this.requireBaseUrl(urlValue);
+    const normalizedUrl = requireWebDavBaseUrl(urlValue);
     const user = userValue.trim();
     const config: StoredWebDavConfig = {
       url: normalizedUrl,
       user,
-      password: this.reuseSecret(passValue, existing, normalizedUrl, user, false),
+      password: reuseWebDavSecret(passValue, existing, normalizedUrl, user, false),
       backupPassword: existing?.backupPassword ?? 'connection-test-only',
-      directory: this.requireDirectory(directoryValue),
+      directory: requireWebDavDirectory(directoryValue),
     };
     if (allowInsecureTls ?? existing?.allowInsecureTls === true) {
       config.allowInsecureTls = true;
     }
-    this.requireCredentialPair(config);
+    requireWebDavCredentialPair(config);
     return config;
-  }
-
-  private async unlinkDirectoryRecursive(dirPath: string): Promise<void> {
-    try { await fileIo.rmdir(dirPath); } catch (_) { /* Temporary work directory cleanup; a leftover directory is harmless. */ }
-  }
-
-  private reuseSecret(
-    entered: string,
-    existing: StoredWebDavConfig | null,
-    normalizedUrl: string,
-    user: string,
-    backup: boolean,
-  ): string {
-    if (entered.length > 0) {
-      return entered;
-    }
-    if (existing !== null && existing.url === normalizedUrl && existing.user === user) {
-      return backup ? existing.backupPassword : existing.password;
-    }
-    return '';
-  }
-
-  private async requireStoredConfig(observed?: StoredWebDavConfig | null): Promise<StoredWebDavConfig> {
-    const config = observed === undefined ? await this.credentials.loadSerialized() : observed;
-    if (config === null) {
-      throw new Error(WEBDAV_NOT_CONFIGURED);
-    }
-    this.requireBaseUrl(config.url);
-    this.requireDirectory(config.directory);
-    this.requireCredentialPair(config);
-    if (config.backupPassword.length === 0) {
-      throw new Error('安全配置中没有备份加密密码');
-    }
-    return config;
-  }
-
-  private authorization(config: StoredWebDavConfig): string | undefined {
-    if (config.user.length === 0) {
-      return undefined;
-    }
-    const bytes = new util.TextEncoder('utf-8').encodeInto(`${config.user}:${config.password}`);
-    return 'Basic ' + new util.Base64Helper().encodeToStringSync(bytes);
-  }
-
-  private requireCredentialPair(config: StoredWebDavConfig): void {
-    if ((config.user.length === 0) !== (config.password.length === 0)) {
-      throw new Error('WebDAV 账号和密码必须同时填写或同时留空');
-    }
-  }
-
-  private requireBaseUrl(value: string): string {
-    const normalized = value.trim().replace(/\/+$/, '');
-    let parsed: url.URL;
-    try {
-      parsed = url.URL.parseURL(normalized);
-    } catch (_) {
-      throw new Error('WebDAV 服务器地址无效');
-    }
-    // WebDAV credentials and encrypted snapshots cross this boundary.  Keep
-    // the product path HTTPS-only so an accidentally pasted `http://` URL
-    // can never turn the following Basic Authorization header into cleartext
-    // traffic.  Generic source HTTP remains a separate, explicitly bounded
-    // transport and does not weaken this credential-bearing surface.
-    if (parsed.protocol !== 'https:' || parsed.hostname.length === 0 ||
-      parsed.username.length > 0 || parsed.password.length > 0 || parsed.search.length > 0 || parsed.hash.length > 0) {
-      throw new Error('WebDAV 服务器地址必须是无凭据、query 和 fragment 的 HTTPS URL');
-    }
-    return normalized;
-  }
-
-  private requireDirectory(value: string): string {
-    let normalized = value.trim();
-    if (normalized.length === 0) {
-      normalized = DEFAULT_WEBDAV_DIRECTORY;
-    }
-    // Keep this Host-side admission in lockstep with Core's path validator.
-    // Encoded dot segments are decoded by some WebDAV servers, so rejecting
-    // only a literal `..` would leave a configuration that can escape its
-    // intended collection (or fail later after being persisted).
-    if (normalized.length > MAX_WEBDAV_DIRECTORY_LENGTH ||
-      !normalized.startsWith('/') || normalized.includes('..') || normalized.includes('\\') ||
-      normalized.indexOf('?') !== -1 || normalized.indexOf('#') !== -1 ||
-      /[\u0000-\u001f\u007f]/.test(normalized) ||
-      normalized.toLowerCase().includes('%2e')) {
-      throw new Error('WebDAV 同步目录必须是无上级跳转的绝对路径');
-    }
-    return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
-  }
-
-  private requireObject(value: unknown, name: string): JsonObject {
-    if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error(`${name} 无效`);
-    }
-    return value as JsonObject;
-  }
-
-  private copySnapshot(snapshot: SyncSnapshot): SyncSnapshot {
-    return {
-      webdavUrl: snapshot.webdavUrl,
-      webdavUser: snapshot.webdavUser,
-      webdavPass: '',
-      backupPass: '',
-      webdavPath: snapshot.webdavPath,
-      saveLocation: snapshot.saveLocation,
-      backupFrequency: snapshot.backupFrequency,
-      backupScope: snapshot.backupScope,
-      history: snapshot.history.slice(),
-      statusMessage: snapshot.statusMessage,
-      restoreConflict: snapshot.restoreConflict,
-    };
-  }
-
-  private errorMessage(error: unknown): string {
-    return syncFailureMessage(error);
   }
 }
