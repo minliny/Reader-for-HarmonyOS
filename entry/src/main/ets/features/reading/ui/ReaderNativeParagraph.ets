@@ -3,6 +3,7 @@ import { FrameNode, NodeController } from '@ohos.arkui.node';
 import { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderNativeTextMeasurement, ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
 import { ReaderNativeTextWindow, ReaderNativeGlyphRect } from './ReaderNativeTextWindow';
+import type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
 
 let paragraphSerial: number = 0;
 const paragraphResources: Map<string, ReaderNativeParagraphResource> = new Map();
@@ -11,7 +12,6 @@ export function readerNativeParagraphResource(key: string): ReaderNativeParagrap
   return paragraphResources.get(key);
 }
 
-import type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
 export type { ReaderNativeParagraphRecipe } from '../presentation/ReadingPhysicalPageModels';
 
 export interface ReaderNativeParagraphPosition {

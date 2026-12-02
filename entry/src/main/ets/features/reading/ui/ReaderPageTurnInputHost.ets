@@ -21,7 +21,10 @@ import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationH
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderAdjacentPageEvidence } from './ReaderPhysicalPaginationOwner';
-import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
+import type {
+  ReaderPageTurnInputHostPort,
+  ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
+} from './ReaderReadingHostContracts';
 import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
 import type { ReaderSessionCapsuleSnapshot } from './ReaderSessionCapsuleModel';
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from './ReaderTtsPageFollow';
@@ -94,7 +97,7 @@ export interface ReaderPageTurnInputEffects {
 /** Owns a held physical pointer segment and its frozen page/capsule. The
  * application coordinator remains the authority for gesture decisions and
  * rapid direction. This host connects those decisions to mounted surfaces. */
-export class ReaderPageTurnInputHost {
+export class ReaderPageTurnInputHost implements ReaderPageTurnInputHostPort {
   private readonly settlement: ReaderPageTurnSettlementHost;
   private readonly scene: ReaderPageTurnInputScene;
   private readonly render: ReaderPageTurnInputRender;

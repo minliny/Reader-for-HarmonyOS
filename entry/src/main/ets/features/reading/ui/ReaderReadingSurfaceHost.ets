@@ -91,6 +91,7 @@ import {
   type ReaderPagedReadingPaintFacts,
   type ReaderReadingStageActors,
 } from './ReaderReadingPaintBuilders';
+import type { ReaderReadingSurfaceHostPort } from './ReaderReadingHostContracts';
 
 export {
   ReadingChromeRenderSnapshot,
@@ -171,7 +172,7 @@ export interface ReaderContinuousSurfaceEffects {
 /** Owns the live continuous List frame and its scalar cursor. Every rebuild
  * publishes a whole frame under one revision; scroll/progress never recreates
  * the resident fragment list merely because the first visible scalar changed. */
-export class ReaderReadingSurfaceHost {
+export class ReaderReadingSurfaceHost implements ReaderReadingSurfaceHostPort {
   private readonly measuredPage: ReaderMeasuredPagePublication;
   private readonly view: ReaderContinuousSurfaceView;
   private readonly effects: ReaderContinuousSurfaceEffects;

@@ -9,25 +9,25 @@ import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './Sh
 
 /** Platform persistence for accepted complete download ranges. Core remains
  * the durable chapter queue; this file stores only Reader's user intent. */
-export class SharedDownloadIntentPreferences implements SharedDownloadIntentPersistence {
+export class SharedDownloadIntentPreferences<TSession = unknown> implements SharedDownloadIntentPersistence<TSession> {
   private static tail: Promise<void> = Promise.resolve();
   private readonly context: common.UIAbilityContext;
   private store?: preferences.Preferences;
 
   constructor(context: common.UIAbilityContext) { this.context = context; }
 
-  load(): Promise<SharedDownloadIntent[]> {
-    return this.serialized(async (): Promise<SharedDownloadIntent[]> => {
+  load(): Promise<SharedDownloadIntent<TSession>[]> {
+    return this.serialized(async (): Promise<SharedDownloadIntent<TSession>[]> => {
       const store = await this.ensureStore();
       const encoded = await store.get('intents_v1', '') as string;
       if (encoded === '') return [];
-      const decoded = JSON.parse(encoded) as SharedDownloadIntent[];
+      const decoded = JSON.parse(encoded) as SharedDownloadIntent<TSession>[];
       if (!Array.isArray(decoded)) throw new Error('下载记录无法读取，原记录已保留');
       return decoded;
     });
   }
 
-  save(intents: SharedDownloadIntent[]): Promise<void> {
+  save(intents: SharedDownloadIntent<TSession>[]): Promise<void> {
     // Freeze before the platform await; an accepted ACK requires flush.
     const encoded = JSON.stringify(intents);
     return this.serialized(async (): Promise<void> => {

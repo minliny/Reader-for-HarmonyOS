@@ -108,7 +108,7 @@ export class SharedDownloadCoordinator {
     if (persistence !== undefined) this.persistence = persistence;
     else {
       if (runtime.getUIAbilityContext === undefined) throw new Error('下载记录存储尚未就绪');
-      this.persistence = new SharedDownloadIntentPreferences(runtime.getUIAbilityContext());
+      this.persistence = new SharedDownloadIntentPreferences<RemoteReadingSession>(runtime.getUIAbilityContext());
     }
     this.intentWrites = new SharedDownloadIntentWriteQueue((): SharedDownloadIntent[] => this.intentSnapshot(),
       (snapshot: SharedDownloadIntent[]): Promise<void> => this.persistence.save(snapshot));

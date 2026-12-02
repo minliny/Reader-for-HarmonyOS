@@ -9,13 +9,14 @@ import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '.
 import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
 import type { ReadingSessionCommittedProgress, ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
-type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 import type { ReaderChapterSelectionOwner } from '../presentation/ReaderChapterSelectionOwner';
 import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,
   type ReaderMaterializedChapterContext,
 } from '../presentation/ReaderPagePresentationModels';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
+
+type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 
 export interface ReaderMeasuredPageAdmissionFacts {
   readonly layout: CoreReadingLayout;

@@ -247,5 +247,15 @@ export interface ReadingBookAcquisitionPort {
   acquireBookWithBackgroundRefresh(seed: RemoteReadingBookSeed, options?: RemoteReadingOpenOptions, priority?: BookRequestPriority): Promise<BookAcquisitionAdmission>;
   currentSourceVersion(sourceId: string): Promise<string | undefined>;
   beginAttempt(): number;
+  reportVerdict(
+    session: RemoteReadingSession,
+    chapterIndex: number,
+    chapterUrl: string,
+    contentVersion: string,
+    bodyVersion: string | undefined,
+    processingVersion: string | undefined,
+    message?: string,
+    checkedAt?: number,
+  ): Promise<void>;
   request(method: string, params?: JsonObject, options?: BookRequestOptions, priority?: BookRequestPriority): Promise<ReaderCoreResultEvent>;
 }

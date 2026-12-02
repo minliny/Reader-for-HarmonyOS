@@ -35,6 +35,7 @@ import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
 import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
+import { ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 
 export type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
 

@@ -55,13 +55,13 @@ import type {
   MangaDirectorySheetControls,
   MangaViewportChromeInput,
 } from './MangaReaderUiContracts';
+import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 export type {
   MangaChromeChapterNavigation,
   MangaChromeDirectory,
   MangaChromeReaderControls,
 } from './MangaReaderUiContracts';
 
-import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 class MangaSheetFrame extends ReaderPostLayoutFrame {}
 @Observed
 export class MangaChromeRenderState {
