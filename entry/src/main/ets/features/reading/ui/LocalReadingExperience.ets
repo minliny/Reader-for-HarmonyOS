@@ -480,6 +480,7 @@ export struct ReadingExperience {
     bookId: (): string => this.bookId,
     bookKind: (): string | undefined => this.bookKind,
     bookTitle: (): string => this.bookTitle,
+    bookAuthor: (): string => this.bookAuthor,
     localSourceId: LOCAL_READING_SOURCE_ID,
     chapterSelectionToken: (): number => this.chapterSelectionToken,
     advanceChapterSelectionToken: (): number => { this.chapterSelectionToken += 1; return this.chapterSelectionToken; },

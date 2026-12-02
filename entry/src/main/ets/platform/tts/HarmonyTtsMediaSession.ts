@@ -2,10 +2,37 @@ import common from '@ohos.app.ability.common';
 import deviceInfo from '@ohos.deviceInfo';
 import { avSession } from '@kit.AVSessionKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { type ReaderTtsHostEvent } from '../contracts/ReaderTtsHostContract';
+import { type ReaderTtsHostEvent, type ReaderTtsMediaMetadata } from '../contracts/ReaderTtsHostContract';
 import { isReaderTtsSupportedPlaybackRate, readerTtsSupportedPlaybackRates } from '../contracts/ReaderTtsPlaybackRates';
 
 const LOG_DOMAIN = 0x5244;
+const DEFAULT_MEDIA_METADATA: ReaderTtsMediaMetadata = {
+  assetId: 'reader-tts',
+  title: 'Reader 朗读',
+};
+
+function clipMetadataText(value: string | undefined, maxLength: number): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  return Array.from(trimmed).slice(0, maxLength).join('');
+}
+
+function normalizeMediaMetadata(metadata: ReaderTtsMediaMetadata): ReaderTtsMediaMetadata {
+  return {
+    assetId: clipMetadataText(metadata.assetId, 128) ?? DEFAULT_MEDIA_METADATA.assetId,
+    title: clipMetadataText(metadata.title, 120) ?? DEFAULT_MEDIA_METADATA.title,
+    subtitle: clipMetadataText(metadata.subtitle, 120),
+    artist: clipMetadataText(metadata.artist, 80),
+    mediaImage: clipMetadataText(metadata.mediaImage, 512),
+  };
+}
+
+function sameMediaMetadata(first: ReaderTtsMediaMetadata, second: ReaderTtsMediaMetadata): boolean {
+  return first.assetId === second.assetId && first.title === second.title &&
+    first.subtitle === second.subtitle && first.artist === second.artist &&
+    first.mediaImage === second.mediaImage;
+}
 
 export type ReaderTtsPublishedPlaybackState =
   'preparing' | 'playing' | 'paused' | 'completed' | 'stopped' | 'error';
@@ -16,6 +43,7 @@ export interface ReaderTtsMediaSessionBridge {
   deactivate(): Promise<void>;
   publish(state: ReaderTtsPublishedPlaybackState, rate?: number): void;
   setBackgroundPlaybackEnabled?(enabled: boolean): void;
+  updateMetadata?(metadata: ReaderTtsMediaMetadata): void;
   close(): Promise<void>;
 }
 
@@ -30,6 +58,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   private active: boolean = false;
   private backgroundPlaybackEnabled: boolean = false;
   private backgroundModePublished: boolean | undefined = undefined;
+  private metadata: ReaderTtsMediaMetadata = { ...DEFAULT_MEDIA_METADATA };
   // Retain exact unreleased native identities across a rebuilt runtime.
   // This is AVSession-specific retirement, never a business task/error bus.
   private static retiring: HarmonyTtsMediaSession[] = [];
@@ -100,6 +129,20 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
     this.observe(task);
   }
 
+  updateMetadata(metadata: ReaderTtsMediaMetadata): void {
+    if (this.closed) return;
+    const normalized = normalizeMediaMetadata(metadata);
+    if (sameMediaMetadata(this.metadata, normalized)) return;
+    this.metadata = normalized;
+    if (this.session === undefined) return;
+    const task = this.operationTail.then(async (): Promise<void> => {
+      if (!this.closed && this.initialized && this.session !== undefined) {
+        await this.session.setAVMetadata(this.buildAvMetadata(this.metadata));
+      }
+    });
+    this.observe(task);
+  }
+
   async close(): Promise<void> {
     this.closed = true; this.active = false; this.listener = undefined;
     if (HarmonyTtsMediaSession.retiring.indexOf(this) < 0) HarmonyTtsMediaSession.retiring.push(this);
@@ -132,8 +175,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
     if (this.closed) throw new Error('Reader TTS AVSession closed during initialization');
     try {
       // AVSession requires metadata for both the lock screen and headset commands.
-      // Use a stable Reader asset without exposing the current book on the lock screen.
-      await session.setAVMetadata({ assetId: 'reader-tts', title: 'Reader 朗读' });
+      await session.setAVMetadata(this.buildAvMetadata(this.metadata));
       if (this.closed) throw new Error('Reader TTS AVSession closed during initialization');
       session.on('play', (): void => this.emit(session, 'play'));
       session.on('pause', (): void => this.emit(session, 'pause'));
@@ -212,6 +254,27 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
     });
     HarmonyTtsMediaSession.releaseTail = task.catch((): void => {});
     return task;
+  }
+
+  private buildAvMetadata(metadata: ReaderTtsMediaMetadata): avSession.AVMetadata {
+    const result: avSession.AVMetadata = {
+      assetId: metadata.assetId,
+      title: metadata.title,
+    };
+    const secondary = metadata.subtitle ?? metadata.artist;
+    if (secondary !== undefined) {
+      result.artist = secondary;
+    }
+    if (metadata.artist !== undefined) {
+      result.author = metadata.artist;
+    }
+    if (metadata.subtitle !== undefined && metadata.artist !== undefined) {
+      result.album = metadata.subtitle;
+    }
+    if (metadata.mediaImage !== undefined) {
+      result.mediaImage = metadata.mediaImage;
+    }
+    return result;
   }
 
   private emit(session: avSession.AVSession, action: 'play' | 'pause' | 'stop' | 'next' | 'previous'): void {

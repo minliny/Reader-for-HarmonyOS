@@ -46,6 +46,8 @@ export interface TtsNavigationPort {
   ): Promise<ReaderTtsQueueSnapshot | undefined>;
   applyCoreSnapshot(snapshot: ReaderTtsQueueSnapshot): void;
   prepareChapterAdvance(snapshot: ReaderTtsQueueSnapshot): void;
+  refreshMediaMetadata(): void;
+  resetMediaMetadata(): void;
   speakSlice(active: ActiveSession, index: number, status: 'preparing'): Promise<boolean>;
   requireSnapshotIndex(snapshot: ReaderTtsQueueSnapshot, command: string): number;
   terminateToError(message: string, stopReason: ReaderTtsStopReason): Promise<void>;
@@ -232,6 +234,7 @@ export async function executeTtsAdvanceOrComplete(
     port.rememberCoreSnapshot(active, ratedSnapshot);
     if (!current()) return;
     port.applyCoreSnapshot(ratedSnapshot);
+    port.refreshMediaMetadata();
     await port.speakSlice(active, port.requireSnapshotIndex(nextSnapshot, 'tts.queue.play'), 'preparing');
   } catch (error) {
     const detail = errorMessageOf(error);
@@ -254,6 +257,7 @@ export async function executeTtsCompleteSession(port: TtsNavigationPort): Promis
     stopReason: 'completed',
   });
   port.setActive(undefined);
+  port.resetMediaMetadata();
   await port.getHost().deactivateAudioSession();
   port.setTransport({ ...port.getTransport(), audioSession: 'inactive', focus: 'none' });
 }

@@ -52,6 +52,19 @@ export class ReaderKeyboardAreaVp {
   }
 }
 
+export type ReaderFoldStatus = 'unknown' | 'expanded' | 'folded' | 'halfFolded';
+
+export interface ReaderFoldCreaseBand {
+  readonly left: number;
+  readonly right: number;
+  readonly width: number;
+}
+
+export interface ReaderWideSettingsSplitLayout {
+  readonly railWidth: number;
+  readonly gap: number;
+}
+
 export class ReaderWindowMetricsSnapshot {
   windowRect: ReaderRectVp;
   globalRect: ReaderRectVp;
@@ -76,6 +89,9 @@ export class ReaderWindowMetricsSnapshot {
   /** Last nonimmersive interactive top band for the current window geometry. */
   stableSafeTop: number;
   stableVisualSafeTop: number;
+  foldable: boolean;
+  foldStatus: ReaderFoldStatus;
+  foldCreaseRects: ReaderRectVp[];
 
   constructor(
     windowRect: ReaderRectVp = new ReaderRectVp(),
@@ -101,6 +117,9 @@ export class ReaderWindowMetricsSnapshot {
     stableSafeTop: number = Math.max(finiteInset(systemInsets.top), finiteInset(cutoutInsets.top),
       finiteInset(gestureInsets.top), finiteInset(navigationInsets.top)),
     stableVisualSafeTop: number = Math.max(finiteInset(systemInsets.top), finiteInset(cutoutInsets.top)),
+    foldable: boolean = false,
+    foldStatus: ReaderFoldStatus = 'unknown',
+    foldCreaseRects: ReaderRectVp[] = [],
   ) {
     this.windowRect = windowRect;
     this.globalRect = globalRect;
@@ -123,6 +142,9 @@ export class ReaderWindowMetricsSnapshot {
     this.stableSafeBottom = Math.max(this.stableVisualSafeBottom, finiteInset(stableSafeBottom));
     this.stableVisualSafeTop = finiteInset(stableVisualSafeTop);
     this.stableSafeTop = Math.max(this.stableVisualSafeTop, finiteInset(stableSafeTop));
+    this.foldable = foldable;
+    this.foldStatus = foldStatus;
+    this.foldCreaseRects = foldCreaseRects;
   }
 }
 
@@ -266,4 +288,61 @@ export function readerInteractiveSafeInsets(
     readerInteractiveSafeRight(metrics, includeKeyboard),
     readerInteractiveSafeBottom(metrics, includeKeyboard),
   );
+}
+
+/** Returns the vertical hinge/crease band within the window when unfolded/half-folded, or undefined. */
+export function readerVerticalFoldCrease(
+  metrics: ReaderWindowMetricsSnapshot,
+  minHeightFraction: number = 0.5,
+): ReaderFoldCreaseBand | undefined {
+  if (!metrics.foldable || metrics.foldStatus === 'folded' || metrics.foldCreaseRects.length === 0) {
+    return undefined;
+  }
+  const windowWidth = finiteInset(metrics.windowRect.width);
+  const windowHeight = finiteInset(metrics.windowRect.height);
+  if (windowWidth <= 0) return undefined;
+  for (const rect of metrics.foldCreaseRects) {
+    if (!Number.isFinite(rect.left) || !Number.isFinite(rect.width) || !Number.isFinite(rect.height)) continue;
+    if (rect.width <= 0 || rect.height <= rect.width) continue;
+    if (windowHeight > 0 && rect.height < windowHeight * minHeightFraction) continue;
+    const clampedLeft = Math.max(0, rect.left);
+    const clampedRight = Math.min(windowWidth, rect.left + rect.width);
+    const width = clampedRight - clampedLeft;
+    if (width > 0) {
+      return { left: clampedLeft, right: clampedRight, width };
+    }
+  }
+  return undefined;
+}
+
+/** Keeps the wide settings rail and split gutter off a vertical fold crease. */
+export function readerWideSettingsFoldSplitLayout(
+  metrics: ReaderWindowMetricsSnapshot,
+  collapsed: boolean,
+  baseLeftPadding: number,
+  baseGap: number = 10,
+): ReaderWideSettingsSplitLayout {
+  const defaultRailWidth = collapsed ? 56 : Math.min(208, Math.max(168, Math.round(metrics.windowRect.width * 0.25)));
+  const crease = readerVerticalFoldCrease(metrics);
+  if (crease === undefined) {
+    return { railWidth: defaultRailWidth, gap: baseGap };
+  }
+  const left = finiteInset(baseLeftPadding);
+  const minRailWidth = collapsed ? 56 : 148;
+  let railWidth = defaultRailWidth;
+  let gap = baseGap;
+  const railRight = left + railWidth;
+  if (railRight > crease.left && left < crease.right) {
+    const spaceBeforeCrease = Math.floor(crease.left - left);
+    if (spaceBeforeCrease >= minRailWidth) {
+      railWidth = Math.min(railWidth, spaceBeforeCrease);
+    }
+    const adjustedRight = left + railWidth;
+    if (adjustedRight <= crease.right) {
+      gap = Math.max(baseGap, Math.ceil(crease.right - adjustedRight) + 4);
+    }
+  } else if (railRight <= crease.left && railRight + baseGap >= crease.left - 8) {
+    gap = Math.max(baseGap, Math.ceil(crease.right - railRight) + 4);
+  }
+  return { railWidth, gap };
 }

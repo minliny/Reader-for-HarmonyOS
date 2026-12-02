@@ -1,6 +1,7 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { ReaderTtsCredentialStore } from '../../../platform/tts/ReaderTtsCredentialStore';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -62,6 +63,8 @@ export interface ReaderReadingSpeechPresentation {
 
 export interface ReaderReadingSpeechSession {
   readonly scope: () => ReaderTtsPlaybackScope;
+  readonly bookTitle?: () => string;
+  readonly bookAuthor?: () => string;
   readonly uiContext: () => UIContext;
   readonly mounted: () => boolean;
   readonly mountedToken: (lifecycle: number) => boolean;
@@ -169,6 +172,7 @@ export class ReaderReadingSpeechHost {
   private lastTtsCommittedProgress: ReadingCommit | undefined = undefined;
   private lastTtsCommittedChapter: ReadingSessionChapter | undefined = undefined;
   private lastTtsCommittedSelectionToken: number = -1;
+  private ttsPrivacyUnsubscribe: (() => void) | undefined = undefined;
 
   constructor(transientFeedback: ReaderTransientFeedback, session: ReaderReadingSpeechSession,
     view: ReaderReadingSpeechView, progress: ReaderReadingSpeechProgress,
@@ -245,6 +249,10 @@ export class ReaderReadingSpeechHost {
    * after chapter presentation and independently from the speech projection. */
   beginMount(): void {
     this.ttsPreferences.retireChoiceObservations();
+    this.ttsPrivacyUnsubscribe?.();
+    this.ttsPrivacyUnsubscribe = ReaderTtsPrivacyPreferences.subscribe((): void => {
+      this.ttsTransport.coordinator?.refreshMediaMetadata?.();
+    });
     this.ttsState = createReaderTtsState(false);
     this.publishPresentation();
   }
@@ -257,6 +265,8 @@ export class ReaderReadingSpeechHost {
    * The caller invokes disposal at its original point in teardown. */
   detach(): (() => void) | undefined {
     const coordinator = this.ttsTransport.coordinator;
+    this.ttsPrivacyUnsubscribe?.();
+    this.ttsPrivacyUnsubscribe = undefined;
     this.ttsConfigurationHost?.retire();
     this.ttsConfigurationHost = undefined;
     this.ttsConfigurationNotice = undefined;
@@ -375,6 +385,7 @@ export class ReaderReadingSpeechHost {
       userPaused: (): boolean => this.ttsState.pauseReason === 'user',
       stopAutoPage: (): void => this.controls.stopAutoPage(),
       waitForLaunchMotion: this.controls.waitForLaunchMotion,
+      hideMediaTitle: (): boolean => ReaderTtsPrivacyPreferences.isHidden(),
     });
     this.requireTtsConfigurationHost();
     return {
@@ -478,6 +489,8 @@ export class ReaderReadingSpeechHost {
       backgroundPlayback: this.ttsBackgroundPlayback,
       failurePolicy: this.ttsFailurePolicy,
       timerDurationMs: this.ttsTimerDurationMs(),
+      bookTitle: this.session.bookTitle?.(),
+      bookAuthor: this.session.bookAuthor?.(),
     };
   }
 

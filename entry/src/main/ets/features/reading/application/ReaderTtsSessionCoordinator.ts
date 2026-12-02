@@ -1,5 +1,10 @@
 import type { ReaderTtsPlaybackCoordinator } from './ReaderTtsPlaybackOwner';
-import type { ReaderTtsHost, ReaderTtsHostEvent, ReaderTtsNativeSpeakPoint } from './ReaderTtsHostContract.ts';
+import type {
+  ReaderTtsHost,
+  ReaderTtsHostEvent,
+  ReaderTtsMediaMetadata,
+  ReaderTtsNativeSpeakPoint,
+} from './ReaderTtsHostContract.ts';
 import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace.ts';
 import { errorMessageOf } from '../../../app/ErrorMessage.ts';
 import {
@@ -88,6 +93,37 @@ export type {
   ReaderTtsStartInput,
 };
 
+export const DEFAULT_TTS_MEDIA_METADATA: ReaderTtsMediaMetadata = {
+  assetId: 'reader-tts',
+  title: 'Reader 朗读',
+  artist: '本地有声朗读',
+};
+
+function nonEmptyMetadataText(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function resolveTtsMediaMetadata(
+  input: Pick<ReaderTtsStartInput, 'chapter' | 'bookTitle' | 'bookAuthor' | 'coverUri'>,
+  hideTitle: boolean,
+): ReaderTtsMediaMetadata {
+  if (hideTitle) {
+    return DEFAULT_TTS_MEDIA_METADATA;
+  }
+  const title = nonEmptyMetadataText(input.bookTitle) ?? DEFAULT_TTS_MEDIA_METADATA.title;
+  const subtitle = nonEmptyMetadataText(input.chapter.chapterTitle);
+  const artist = nonEmptyMetadataText(input.bookAuthor) ?? 'Reader';
+  const mediaImage = nonEmptyMetadataText(input.coverUri);
+  return {
+    assetId: `${input.chapter.sourceId}:${input.chapter.bookId}:${input.chapter.chapterIndex}`,
+    title,
+    subtitle,
+    artist,
+    mediaImage,
+  };
+}
+
 /**
  * Serial bridge between Core's queue and the actual Harmony system engine.
  * Every public intent and every Host callback enters one operation tail.
@@ -123,6 +159,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
   private readonly admitHostResume: ((origin: ReaderTtsHostResumeOrigin) => boolean) | undefined;
   private readonly onMediaRate: ((rate: number) => void) | undefined;
   private readonly waitForLaunchMotion: (() => Promise<void>) | undefined;
+  private readonly hideMediaTitle: (() => boolean) | undefined;
   private readonly startWaiters: StartWaiter[] = [];
   private startConfirmedRequestId: string | undefined = undefined;
   private startWatchdogHandle: number = -1;
@@ -147,6 +184,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
     this.admitHostResume = options?.admitHostResume;
     this.onMediaRate = options?.onMediaRate;
     this.waitForLaunchMotion = options?.waitForLaunchMotion;
+    this.hideMediaTitle = options?.hideMediaTitle;
     this.host.setEventListener((event: ReaderTtsHostEvent): void => {
       this.routeHostEvent(event);
     }, this.ownerToken);
@@ -282,6 +320,8 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
         this.prepareIntentQueue(active, index, paused, current, forceSeek),
       applyCoreSnapshot: (snapshot): void => { this.applyCoreSnapshot(snapshot); },
       prepareChapterAdvance: (snapshot): void => { this.prepareChapterAdvance(snapshot); },
+      refreshMediaMetadata: (): void => { this.refreshMediaMetadata(); },
+      resetMediaMetadata: (): void => { this.resetMediaMetadata(); },
       speakSlice: (active, index, status): Promise<boolean> => this.speakSlice(active, index, status),
       requireSnapshotIndex: (snapshot, command): number => this.requireSnapshotIndex(snapshot, command),
       terminateToError: (message, stopReason): Promise<void> => this.terminateToError(message, stopReason),
@@ -584,6 +624,17 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
     this.preferences.setVoiceForNextSpeech(this.preferencePort(), language, person, isAdmitted);
   }
 
+  refreshMediaMetadata(): void {
+    const metadata = this.active === undefined
+      ? DEFAULT_TTS_MEDIA_METADATA
+      : resolveTtsMediaMetadata(this.active.input, this.hideMediaTitle?.() === true);
+    this.host.updateMediaMetadata?.(metadata);
+  }
+
+  private resetMediaMetadata(): void {
+    this.host.updateMediaMetadata?.(DEFAULT_TTS_MEDIA_METADATA);
+  }
+
   setVoice(language: string, person: number): Promise<boolean> {
     return this.preferences.setVoice(this.preferencePort(), language, person);
   }
@@ -621,6 +672,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
     const hostStopTask = this.stopHostTransportImmediately();
     const receipt: ReaderTtsNativeStopReceipt = { sessionGeneration: this.transport.sessionGeneration, result: hostStopTask };
     this.nativeStopReceipt = receipt;
+    this.resetMediaMetadata();
     this.host.publishPlaybackState('stopped');
     return this.enqueue(async (): Promise<void> => {
       const hostStopError = await hostStopTask;
@@ -742,6 +794,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
       );
       if (!this.isSessionCurrent(identity)) return;
       this.applyCoreSnapshot(ratedSnapshot);
+      this.refreshMediaMetadata();
       const index = this.requireSnapshotIndex(snapshot, 'tts.queue.play');
       await this.speakSlice(active, index, 'preparing');
     } catch (error) {
@@ -779,6 +832,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
       audioSession: 'inactive',
       focus: 'none',
     };
+    this.resetMediaMetadata();
     this.host.publishPlaybackState('error');
     this.setState({
       ...this.state,
@@ -836,6 +890,7 @@ export class ReaderTtsSessionCoordinator implements ReaderTtsPlaybackCoordinator
       audioSession: 'inactive',
       focus: 'none',
     };
+    this.resetMediaMetadata();
     this.host.publishPlaybackState('error');
     this.setState({
       ...this.state,

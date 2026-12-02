@@ -34,6 +34,7 @@ export interface ReaderTtsPlaybackCoordinator {
   setDesiredPlaying(value: boolean): void;
   start(input: ReaderTtsStartInput, desiredPlaying: boolean, timing?: ReaderTtsCapsuleTiming): Promise<void>;
   whenStarted(): Promise<boolean>;
+  refreshMediaMetadata?(): void;
 }
 
 export interface ReaderTtsStartPage {

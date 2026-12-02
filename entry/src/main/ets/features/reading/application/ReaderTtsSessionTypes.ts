@@ -31,6 +31,8 @@ export type ReaderTtsCoordinatorOptions = {
   onMediaRate?: (rate: number) => void;
   /** Defer native speech setup while the capsule launch animation owns frames. */
   waitForLaunchMotion?: () => Promise<void>;
+  /** Whether lock screen / media center should hide book title and author details. */
+  hideMediaTitle?: () => boolean;
 };
 
 export type StartWaiter = { generation: number; resolve: (started: boolean) => void };
@@ -58,6 +60,9 @@ export type ReaderTtsStartInput = {
   backgroundPlayback?: boolean;
   failurePolicy?: 'skip' | 'stop';
   timerDurationMs?: number;
+  bookTitle?: string;
+  bookAuthor?: string;
+  coverUri?: string;
 };
 
 export type ReaderTtsProgressCommit = {

@@ -3,6 +3,7 @@ import {
   type ReaderTtsHostEvent,
   type ReaderTtsHostProbe,
   type ReaderTtsHostSpeakRequest,
+  type ReaderTtsMediaMetadata,
 } from '../contracts/ReaderTtsHostContract.ts';
 import type { ReaderTtsVoiceOption } from '../contracts/ReaderTtsVoiceContract.ts';
 import { ReaderStartupTrace } from '../../common/ReaderStartupTrace.ts';
@@ -294,6 +295,11 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
   publishPlaybackState(state: ReaderTtsPublishedPlaybackState, rate?: number): void {
     if (this.closed) return;
     this.mediaSession.publish(state, rate);
+  }
+
+  updateMediaMetadata(metadata: ReaderTtsMediaMetadata): void {
+    if (this.closed) return;
+    this.mediaSession.updateMetadata?.(metadata);
   }
 
   async close(): Promise<void> {

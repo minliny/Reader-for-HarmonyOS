@@ -32,6 +32,7 @@ import {
   ReaderDisplayCornerVp,
   ReaderWindowMetricsSnapshot,
   createDefaultReaderWindowMetrics,
+  type ReaderFoldStatus,
 } from '../ui/foundation/ReaderWindowMetrics';
 
 export { type ReaderWindowChromeTone };
@@ -181,6 +182,7 @@ export class ReaderWindowCoordinator {
   private static bottomSafeAreaAwaitingWrite: boolean = false;
   private static windowRectListener: ((options: window.RectChangeOptions) => void) | undefined = undefined;
   private static displayChangeListener: ((id: number) => void) | undefined = undefined;
+  private static foldStatusListener: ((status: display.FoldStatus) => void) | undefined = undefined;
   private static windowSizeListener: ((size: window.Size) => void) | undefined = undefined;
   private static avoidAreaListener: ((options: window.AvoidAreaOptions) => void) | undefined = undefined;
   private static desiredChrome: ReaderWindowChromeRequest =
@@ -314,8 +316,12 @@ export class ReaderWindowCoordinator {
     if (ReaderWindowCoordinator.displayChangeListener !== undefined) {
       try { display.off('change', ReaderWindowCoordinator.displayChangeListener); } catch (_error) { /* Teardown ignores detached display listener. */ }
     }
+    if (ReaderWindowCoordinator.foldStatusListener !== undefined) {
+      try { display.off('foldStatusChange', ReaderWindowCoordinator.foldStatusListener); } catch (_error) { /* Teardown ignores detached fold-status listener. */ }
+    }
     ReaderWindowCoordinator.windowRectListener = undefined;
     ReaderWindowCoordinator.displayChangeListener = undefined;
+    ReaderWindowCoordinator.foldStatusListener = undefined;
     ReaderWindowCoordinator.installEpoch += 1;
     ReaderWindowCoordinator.mainWindow = undefined;
     ReaderWindowCoordinator.configurationFontScale = undefined;
@@ -547,6 +553,17 @@ export class ReaderWindowCoordinator {
     try { win.on('windowRectChange', ReaderWindowCoordinator.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'windowRectChange listener unavailable: %{private}s', String(error)); }
     try { win.on('rectChangeInGlobalDisplay', ReaderWindowCoordinator.windowRectListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'rectChangeInGlobalDisplay listener unavailable: %{private}s', String(error)); }
     try { display.on('change', ReaderWindowCoordinator.displayChangeListener); } catch (error) { hilog.warn(0x5244, 'Reader', 'display.change listener unavailable: %{private}s', String(error)); }
+    if (ReaderWindowCoordinator.isDeviceFoldable()) {
+      ReaderWindowCoordinator.foldStatusListener = (_status: display.FoldStatus): void => {
+        refreshCurrent();
+      };
+      try {
+        display.on('foldStatusChange', ReaderWindowCoordinator.foldStatusListener);
+      } catch (error) {
+        ReaderWindowCoordinator.foldStatusListener = undefined;
+        hilog.warn(0x5244, 'Reader', 'display.foldStatusChange listener unavailable: %{private}s', String(error));
+      }
+    }
   }
 
   private static nextWindowPolicyRevision(): number {
@@ -794,6 +811,9 @@ export class ReaderWindowCoordinator {
     if (bottomPhase === 'revealing' && stableBottom.restored) ReaderWindowCoordinator.bottomSafeAreaRevealPending = false;
     const statusBarCutoutRect = ReaderWindowCoordinator.topAvoidRectVp(window.AvoidAreaType.TYPE_CUTOUT, density);
     const corners = ReaderWindowCoordinator.topCornersVp(displayInfo, globalRectVp, density);
+    const foldable = ReaderWindowCoordinator.isDeviceFoldable();
+    const foldStatus = foldable ? ReaderWindowCoordinator.currentFoldStatus() : 'unknown';
+    const foldCreaseRects = foldable ? ReaderWindowCoordinator.foldCreaseRectsVp(displayInfo, globalRectVp, density) : [];
     if (previous.ready && previous.statusBarHeight === statusBarHeight && previous.stableSafeBottom === stableBottom.interactive &&
       previous.stableVisualSafeBottom === stableBottom.visual &&
       previous.stableSafeTop === stableTop.interactive &&
@@ -810,6 +830,9 @@ export class ReaderWindowCoordinator {
       ReaderWindowCoordinator.sameInsetsVp(previous.navigationInsets, navigationInsets) &&
       ReaderWindowCoordinator.sameInsetsVp(previous.keyboardInsets, keyboardInsets) &&
       ReaderWindowCoordinator.sameKeyboardAreaVp(previous.keyboardArea, keyboardArea) &&
+      previous.foldable === foldable &&
+      previous.foldStatus === foldStatus &&
+      ReaderWindowCoordinator.sameRectVpArray(previous.foldCreaseRects, foldCreaseRects) &&
       previous.densityPixels === density &&
       previous.systemFontScale === systemFontScale) {
       // The revision broadcast re-renders every @StorageLink consumer including
@@ -832,7 +855,7 @@ export class ReaderWindowCoordinator {
       true,
       statusBarHeight,
       statusBarRect, statusBarCutoutRect, corners[0], corners[1], keyboardArea, stableBottom.interactive, stableBottom.visual,
-      stableTop.interactive, stableTop.visual,
+      stableTop.interactive, stableTop.visual, foldable, foldStatus, foldCreaseRects,
     );
     AppStorage.setOrCreate<number>('readerWindowMetricsRevision', revision);
   }
@@ -910,6 +933,61 @@ export class ReaderWindowCoordinator {
 
   private static sameCornerVp(a: ReaderDisplayCornerVp, b: ReaderDisplayCornerVp): boolean {
     return a.x === b.x && a.y === b.y && a.radius === b.radius;
+  }
+
+  private static sameRectVpArray(a: ReaderRectVp[], b: ReaderRectVp[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!ReaderWindowCoordinator.sameRectVp(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  private static isDeviceFoldable(): boolean {
+    if (typeof display.isFoldable !== 'function') return false;
+    try {
+      return display.isFoldable();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private static currentFoldStatus(): ReaderFoldStatus {
+    if (typeof display.getFoldStatus !== 'function') return 'unknown';
+    try {
+      const status = display.getFoldStatus();
+      if (status === display.FoldStatus.FOLD_STATUS_EXPANDED ||
+        status === display.FoldStatus.FOLD_STATUS_EXPANDED_WITH_SECOND_EXPANDED) {
+        return 'expanded';
+      }
+      if (status === display.FoldStatus.FOLD_STATUS_FOLDED) return 'folded';
+      if (status === display.FoldStatus.FOLD_STATUS_HALF_FOLDED) return 'halfFolded';
+      return 'unknown';
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  private static foldCreaseRectsVp(info: display.Display, globalRect: ReaderRectVp,
+    density: number): ReaderRectVp[] {
+    if (typeof display.getCurrentFoldCreaseRegion !== 'function') return [];
+    try {
+      const region = display.getCurrentFoldCreaseRegion();
+      if (region === undefined || region.displayId !== info.id) return [];
+      const rects: ReaderRectVp[] = [];
+      for (const rect of region.creaseRects) {
+        rects.push(new ReaderRectVp(
+          (rect.left + (info.x ?? 0)) / density - globalRect.left,
+          (rect.top + (info.y ?? 0)) / density - globalRect.top,
+          Math.max(0, rect.width / density),
+          Math.max(0, rect.height / density),
+        ));
+      }
+      return rects;
+    } catch (_error) {
+      /* Fold crease region may be unavailable on non-foldable or uninitialized displays. */
+      return [];
+    }
   }
 
   private static topAvoidRectVp(type: window.AvoidAreaType, density: number): ReaderRectVp {
