@@ -11,6 +11,7 @@ import type { ReaderAppThemeMode, ReaderThemeScheme } from '../ui/foundation/Rea
 import { ReaderNavigationAppearancePreferences } from '../app/ReaderNavigationAppearancePreferences';
 import { ReaderControlPlacementPreferences } from '../app/ReaderControlPlacementPreferences';
 import { ReaderSmartGesturePreferences } from '../app/ReaderSmartGesturePreferences';
+import { ReaderTtsPrivacyPreferences } from '../app/ReaderTtsPrivacyPreferences';
 import { HarmonySmartGestureHost } from '../platform/interaction/HarmonySmartGestureHost';
 import { readerSystemMigrationIncludesOriginals } from '../app/ReaderSystemMigrationPreferences';
 import { readerSystemMigrationNeedsRecovery, resumeReaderSystemMigration } from '../backup/ReaderSystemMigrationStartup';
@@ -173,6 +174,7 @@ export default class EntryAbility extends UIAbility {
       mangaSelectionMode, this.publicFixture);
     this.runtimeOwner = owner;
     ReaderSmartGesturePreferences.attach(this.context);
+    ReaderTtsPrivacyPreferences.attach(this.context);
     ReaderNavigationAppearancePreferences.attach(this.context);
     const appContext = this.context.getApplicationContext();
     AppStorage.setOrCreate('readerSystemMigrationOriginals', false);
@@ -625,6 +627,7 @@ export default class EntryAbility extends UIAbility {
     if (owner !== undefined && ReaderRuntimeOwner.isCurrent(owner)) {
       HarmonySmartGestureHost.detachCurrent();
       ReaderSmartGesturePreferences.detach();
+      ReaderTtsPrivacyPreferences.detach();
     }
     this.windowStageGeneration += 1;
     this.activeWindowStage = undefined;

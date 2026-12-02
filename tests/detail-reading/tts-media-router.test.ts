@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ReaderTtsHostEvent } from '../../entry/src/main/ets/features/reading/application/ReaderTtsHostContract.ts';
+import type {
+  ReaderTtsHostEvent,
+  ReaderTtsMediaMetadata,
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsHostContract.ts';
+import {
+  DEFAULT_TTS_MEDIA_METADATA,
+  resolveTtsMediaMetadata,
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
 import {
   HarmonyTtsHostRouter,
   type ReaderTtsBackgroundSessionBridge,
@@ -204,6 +211,71 @@ test('a missing native media acknowledgement does not block speech or admit call
   } finally {
     removal.resolve();
     nextActivation.resolve();
+    await router.close();
+  }
+});
+
+test('resolveTtsMediaMetadata respects lock-screen privacy toggle and falls back cleanly', () => {
+  const chapter = { sourceId: 'local', bookId: 'book-1', chapterIndex: 4, chapterTitle: '第五章 · 归途' };
+  const visible = resolveTtsMediaMetadata({
+    chapter,
+    bookTitle: '雪中悍刀行',
+    bookAuthor: '烽火戏诸侯',
+    coverUri: 'file:///covers/book-1.jpg',
+  }, false);
+  assert.deepEqual(visible, {
+    assetId: 'local:book-1:4',
+    title: '雪中悍刀行',
+    subtitle: '第五章 · 归途',
+    artist: '烽火戏诸侯',
+    mediaImage: 'file:///covers/book-1.jpg',
+  });
+
+  const hidden = resolveTtsMediaMetadata({
+    chapter,
+    bookTitle: '雪中悍刀行',
+    bookAuthor: '烽火戏诸侯',
+    coverUri: 'file:///covers/book-1.jpg',
+  }, true);
+  assert.deepEqual(hidden, DEFAULT_TTS_MEDIA_METADATA);
+
+  const blankFields = resolveTtsMediaMetadata({
+    chapter: { sourceId: 'local', bookId: 'book-1', chapterIndex: 4, chapterTitle: '   ' },
+    bookTitle: '  ',
+    bookAuthor: '',
+    coverUri: ' ',
+  }, false);
+  assert.deepEqual(blankFields, {
+    assetId: 'local:book-1:4',
+    title: DEFAULT_TTS_MEDIA_METADATA.title,
+    subtitle: undefined,
+    artist: 'Reader',
+    mediaImage: undefined,
+  });
+});
+
+test('HarmonyTtsHostRouter forwards updateMediaMetadata to the media session adapter', async () => {
+  const received: ReaderTtsMediaMetadata[] = [];
+  const router = new HarmonyTtsHostRouter(speechTransport(), speechTransport(), {
+    setEventListener() {},
+    activate: async () => {},
+    publish() {},
+    updateMetadata(metadata) { received.push(metadata); },
+    deactivate: async () => {},
+    close: async () => {},
+  });
+
+  try {
+    const sample: ReaderTtsMediaMetadata = {
+      assetId: 'local:book-2:0',
+      title: '三体',
+      subtitle: '第一章 科学边界',
+      artist: '刘慈欣',
+    };
+    router.updateMediaMetadata(sample);
+    router.updateMediaMetadata(DEFAULT_TTS_MEDIA_METADATA);
+    assert.deepEqual(received, [sample, DEFAULT_TTS_MEDIA_METADATA]);
+  } finally {
     await router.close();
   }
 });

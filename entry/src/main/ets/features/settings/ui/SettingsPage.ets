@@ -37,6 +37,7 @@ import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibil
 import type { SettingsSelectField } from './SettingsSelectOverlay';
 import { ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { SettingsLicensesPage } from './SettingsLicensesPage';
+import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildDisplay, readerAppBuildCopy, type ReaderAppBuildInfo } from '../../../platform/bundle/ReaderAppBuildInfo';
 import { copyReaderBuildIdentity } from '../../../platform/clipboard/ReaderClipboardHost';
@@ -80,7 +81,9 @@ export struct SettingsPage {
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageProp('readerNavigationAppearanceSavePending') private navigationSavePending: boolean = false;
   @StorageLink('readerDeveloperToolsUnlocked') private developerToolsUnlocked: boolean = false;
+  @StorageProp('readerTtsHideLockScreenTitle') private ttsHideLockScreenTitle: boolean = false;
   @State private navigationSaving: boolean = false;
+  @State private ttsPrivacySaving: boolean = false;
   @State private backupBusy: boolean = false;
   @State private webdavBackupBusy: boolean = false;
   @State private backupRestoreRevision: number = 0;
@@ -412,6 +415,9 @@ export struct SettingsPage {
         },
         onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string): void =>
           this.toggleSetting(key, value, identity),
+        onToggleTtsPrivacy: (hidden: boolean, identity: string): void => {
+          void this.saveTtsPrivacy(hidden, identity);
+        },
         onShowSmartGestureFailure: (): void => this.showFeedbackToast('智慧手势偏好保存失败，请重试'),
         onRequestClearTextCache: (identity: string): void => this.requestClearTextCache(identity),
         onOpenDownloads: this.onOpenDownloads,
@@ -830,6 +836,8 @@ export struct SettingsPage {
       resetTriggerId: this.resetTriggerId(this.temporaryBackIdentity),
       showReadRecovery: this.showReadRecovery(),
       readRecoveryIdentities: this.readRecoveryIdentities(),
+      ttsHideLockScreenTitle: this.ttsHideLockScreenTitle,
+      ttsPrivacySaving: this.ttsPrivacySaving,
       boundedOverlayVisible: route === this.settingsSubroute() && this.pendingFeedbackVisible(),
       openSelect: this.openSelect,
       selectionField: this.selectionField,
@@ -866,7 +874,6 @@ export struct SettingsPage {
     if (message.length === 0 || !current()) return;
     try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS }, current); } catch (_) { /* Feedback toast is best-effort; the page may have lost its UI context. */ }
   }
-
   private selectControlPlacement(index: number, identity: string): void {
     const current = (): boolean => this.controlPlacementCurrent(identity);
     if (!current() || this.controlPlacementSaving || this.controlPlacementPending !== 0 ||
@@ -900,6 +907,18 @@ export struct SettingsPage {
       this.developerPageId === '' && this.openSelect === '';
   }
 
+  private async saveTtsPrivacy(hidden: boolean, identity: string): Promise<void> {
+    const current = (): boolean => this.activeSection === 'general' && this.settingsInputIsCurrent(identity);
+    if (!current() || this.ttsPrivacySaving) return;
+    this.ttsPrivacySaving = true;
+    try {
+      await ReaderTtsPrivacyPreferences.setHidden(hidden, current);
+    } catch (_) {
+      if (current()) this.showFeedbackToast('锁屏隐私偏好保存失败，请重试');
+    } finally {
+      this.ttsPrivacySaving = false;
+    }
+  }
   private onSnapshotChanged(): void {
     this.syncSnapshotValues();
   }

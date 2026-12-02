@@ -78,6 +78,8 @@ export interface SettingsGeneralViewModel {
   resetTriggerId: string;
   showReadRecovery: boolean;
   readRecoveryIdentities: string[];
+  ttsHideLockScreenTitle: boolean;
+  ttsPrivacySaving: boolean;
 }
 
 export const EMPTY_SETTINGS_GENERAL_VIEW_MODEL: SettingsGeneralViewModel = {
@@ -114,6 +116,8 @@ export const EMPTY_SETTINGS_GENERAL_VIEW_MODEL: SettingsGeneralViewModel = {
   resetTriggerId: '',
   showReadRecovery: false,
   readRecoveryIdentities: [],
+  ttsHideLockScreenTitle: false,
+  ttsPrivacySaving: false,
 };
 
 @Component
@@ -322,6 +326,8 @@ export struct SettingsGeneralSection {
     (_field: SettingsSelectField, _anchor: ReaderRectVp): void => {};
   onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string) => void =
     (_key: SettingsToggleKey, _value: boolean, _identity: string): void => {};
+  onToggleTtsPrivacy: (hidden: boolean, identity: string) => void =
+    (_hidden: boolean, _identity: string): void => {};
   onOpenControlPlacement: (identity: string) => void = (_identity: string): void => {};
   onShowSmartGestureFailure: () => void = (): void => {};
   onToggleSelect: (key: SettingsSelectField) => void = (_key: SettingsSelectField): void => {};
@@ -409,12 +415,36 @@ export struct SettingsGeneralSection {
           onFailure: (): void => this.onShowSmartGestureFailure(),
         });
       }
+      this.ttsPrivacyRow();
       if (isReaderProductSurfaceEnabled('unimplementedSettings')) {
         this.selectRow('语言', 'language', this.model.languageValue, ['简体中文', '繁體中文', 'English', '日本語', '한국어']);
         this.selectRow('启动时打开', 'startup', this.model.startupValue, ['书架', '发现', 'RSS', '设置']);
         this.switchRow('崩溃日志', 'crashLog', this.model.crashLogValue, this.model.crashLogCanToggle, '', true);
       }
     }
+  }
+
+  @Builder
+  private ttsPrivacyRow() {
+    ForEach([this.model.temporaryBackIdentity], (identity: string): void => {
+      ReaderFormRow({
+        label: '锁屏隐藏朗读书名',
+        secondaryText: '开启后仅在系统播控中心显示通用提示',
+        actionEnabled: !this.model.ttsPrivacySaving && !this.model.resetInFlight,
+        isBusy: this.model.ttsPrivacySaving,
+        onLabelAction: (): void => { this.onToggleTtsPrivacy(!this.model.ttsHideLockScreenTitle, identity); },
+      }) {
+        ReaderToggle({
+          value: this.model.ttsHideLockScreenTitle,
+          specId: 'standard-toggle',
+          inputIdentity: `${identity}:ttsHideLockScreenTitle`,
+          accessibilityLabel: '锁屏隐藏朗读书名',
+          actionEnabled: !this.model.ttsPrivacySaving && !this.model.resetInFlight,
+          isBusy: this.model.ttsPrivacySaving,
+          onToggle: (next: boolean): void => { this.onToggleTtsPrivacy(next, identity); },
+        });
+      }
+    }, (identity: string): string => identity);
   }
 
   @Builder

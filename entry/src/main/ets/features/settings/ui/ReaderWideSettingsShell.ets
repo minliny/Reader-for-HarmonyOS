@@ -8,7 +8,13 @@ import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs'
 import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem,
   type SettingsPane } from '../presentation/SettingsNavigationItems';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import {
+  readerInteractiveSafeBottom,
+  readerInteractiveSafeLeft,
+  readerInteractiveSafeRight,
+  readerWideSettingsFoldSplitLayout,
+  type ReaderWideSettingsSplitLayout,
+} from '../../../ui/foundation/ReaderWindowMetrics';
 import { TYPE_APP_ROW_LABEL, TYPE_PAGE_TITLE,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
@@ -30,7 +36,7 @@ export struct ReaderWideSettingsShell {
 
   build() {
     Column() {
-      Row({ space: 10 }) {
+      Row({ space: this.splitLayout(this.metricsRevision).gap }) {
         this.rail();
         Stack({ alignContent: Alignment.TopStart }) { this.content(this.paneWidth); }
           .layoutWeight(1).height('100%').borderRadius(20).clip(true)
@@ -55,6 +61,11 @@ export struct ReaderWideSettingsShell {
   private safeRight(_revision: number): number { return Math.max(14, readerInteractiveSafeRight(readerWindowMetrics())); }
   private safeBottom(_revision: number): number {
     return this.sharedBottomNavigationHeight >= 0 ? 12 : Math.max(12, readerInteractiveSafeBottom(readerWindowMetrics()));
+  }
+
+  private splitLayout(_revision: number): ReaderWideSettingsSplitLayout {
+    const metrics = readerWindowMetrics();
+    return readerWideSettingsFoldSplitLayout(metrics, this.collapsed, this.safeLeft(_revision), 10);
   }
 
   @Builder
@@ -88,7 +99,7 @@ export struct ReaderWideSettingsShell {
         .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
         .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) })
         .clip(true);
-    }.width(this.collapsed ? 56 : Math.min(208, Math.max(168, Math.round(readerWindowMetrics().windowRect.width * 0.25))))
+    }.width(this.splitLayout(this.metricsRevision).railWidth)
       .animation(this.reduceMotion ? { duration: 0 } : readerMotionAnimateParam('app.navigation.tab', false))
       .constraintSize({ maxHeight: '100%' }).borderRadius(14)
       .shadow(readerSurfaceElevation('raised', this.scheme)).clip(false);

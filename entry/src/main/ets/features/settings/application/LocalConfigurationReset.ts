@@ -6,6 +6,7 @@ import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNavigationAppearancePreferences';
 import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
 import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
+import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { SettingsGateway, createDefaultSettingsSnapshot } from './SettingsGateway';
 import { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import { createDefaultReaderSettingsSnapshot } from '../../reading/application/ReaderSettingsState';
@@ -120,6 +121,8 @@ export class LocalConfigurationReset {
     await ReaderControlPlacementPreferences.resetDefaults();
     LocalConfigurationReset.assertOwner(owner);
     await ReaderSmartGesturePreferences.resetDefaults((): boolean => ReaderRuntimeOwner.isCurrent(owner));
+    LocalConfigurationReset.assertOwner(owner);
+    await ReaderTtsPrivacyPreferences.resetDefaults((): boolean => ReaderRuntimeOwner.isCurrent(owner));
     LocalConfigurationReset.assertOwner(owner);
     AppStorage.setOrCreate('readerBookshelfSelectedGroup', '');
     AppStorage.setOrCreate('readerBookshelfReadingFilter', 'all');

@@ -219,6 +219,7 @@ export interface ReadingExperiencePortHost {
   bookId: () => string;
   bookKind: () => string | undefined;
   bookTitle: () => string;
+  bookAuthor: () => string;
   localSourceId: string;
   chapterSelectionToken: () => number;
   advanceChapterSelectionToken: () => number;
@@ -1098,6 +1099,8 @@ export function buildSpeechPorts(host: ReadingExperiencePortHost): ReadingSpeech
       sourceId: host.sourceId(),
       bookId: host.bookId(),
     }),
+    bookTitle: (): string => host.bookTitle(),
+    bookAuthor: (): string => host.bookAuthor(),
     uiContext: (): UIContext => host.uiContext(),
     mounted: (): boolean => host.sessionStatus().mounted,
     mountedToken: (lifecycle: number): boolean => host.mountHost().isMountedToken(lifecycle),

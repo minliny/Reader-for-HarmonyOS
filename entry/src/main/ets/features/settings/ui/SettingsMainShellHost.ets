@@ -56,6 +56,8 @@ export interface SettingsMainShellState {
   resetTriggerId: string;
   showReadRecovery: boolean;
   readRecoveryIdentities: string[];
+  ttsHideLockScreenTitle: boolean;
+  ttsPrivacySaving: boolean;
   boundedOverlayVisible: boolean;
   openSelect: SettingsSelectField | '';
   selectionField: SettingsSelectField | '';
@@ -94,6 +96,8 @@ export const EMPTY_SETTINGS_MAIN_SHELL_STATE: SettingsMainShellState = {
   resetTriggerId: '',
   showReadRecovery: false,
   readRecoveryIdentities: [],
+  ttsHideLockScreenTitle: false,
+  ttsPrivacySaving: false,
   boundedOverlayVisible: false,
   openSelect: '',
   selectionField: '',
@@ -140,6 +144,8 @@ export struct SettingsMainShellHost {
     (_change: ReaderNavigationPreferenceChange, _generation: number): void => {};
   onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string) => void =
     (_key: SettingsToggleKey, _value: boolean, _identity: string): void => {};
+  onToggleTtsPrivacy: (hidden: boolean, identity: string) => void =
+    (_hidden: boolean, _identity: string): void => {};
   onShowSmartGestureFailure: () => void = (): void => {};
   onRequestClearTextCache: (identity: string) => void = (_identity: string): void => {};
   onOpenDownloads: () => void = (): void => {};
@@ -260,6 +266,8 @@ export struct SettingsMainShellHost {
       resetTriggerId: this.shellState.resetTriggerId,
       showReadRecovery: this.shellState.showReadRecovery,
       readRecoveryIdentities: this.shellState.readRecoveryIdentities,
+      ttsHideLockScreenTitle: this.shellState.ttsHideLockScreenTitle,
+      ttsPrivacySaving: this.shellState.ttsPrivacySaving,
     };
   }
 
@@ -316,6 +324,7 @@ export struct SettingsMainShellHost {
             this.recordSelectAnchor(field, anchor),
           onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string): void =>
             this.onToggleSetting(key, value, identity),
+          onToggleTtsPrivacy: (hidden: boolean, identity: string): void => this.onToggleTtsPrivacy(hidden, identity),
           onOpenControlPlacement: (identity: string): void => {
             if (this.canOpenControlPlacement(identity)) this.toggleSelectField('controlAlignment');
           },

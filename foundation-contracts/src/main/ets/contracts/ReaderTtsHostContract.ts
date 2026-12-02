@@ -3,6 +3,14 @@ export type ReaderTtsNativeSpeakPoint =
 
 export type ReaderTtsHostPlaybackState = 'preparing' | 'playing' | 'paused' | 'completed' | 'stopped' | 'error';
 
+export type ReaderTtsMediaMetadata = {
+  assetId: string;
+  title: string;
+  subtitle?: string;
+  artist?: string;
+  mediaImage?: string;
+};
+
 export type ReaderTtsHostSpeakRequest = {
   requestId: string;
   /** Process-local diagnostics identity, never speech/book/provider data. */
@@ -56,4 +64,6 @@ export interface ReaderTtsHost {
   publishPlaybackState(state: ReaderTtsHostPlaybackState, rate?: number): void;
   /** Optional policy gate for the platform continuous-task lease. */
   setBackgroundPlaybackEnabled?(enabled: boolean): void;
+  /** Optional AVSession lock-screen / media-center metadata update. */
+  updateMediaMetadata?(metadata: ReaderTtsMediaMetadata): void;
 }

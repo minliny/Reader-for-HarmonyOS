@@ -23,6 +23,7 @@ export interface ReaderTtsTransportHost {
   userPaused(): boolean;
   stopAutoPage(): void;
   waitForLaunchMotion?: () => Promise<void>;
+  hideMediaTitle?: () => boolean;
 }
 
 /** One mounted reader binds its original runtime, gateway and native listener.
@@ -56,6 +57,7 @@ export class ReaderTtsTransportOwner {
           return true;
         },
         waitForLaunchMotion: host.waitForLaunchMotion,
+        hideMediaTitle: host.hideMediaTitle,
       },
     );
     this.currentGateway = gateway;
