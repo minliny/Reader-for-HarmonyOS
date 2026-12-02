@@ -315,22 +315,35 @@ export function assertSameTargetBoot(initial, current) {
 // The caller binds the current confirmed VM's emulator log explicitly.
 // When `prior` is supplied from an earlier two-sample readiness pass in the
 // same session, capture a single continuation witness and skip the extra 2s wait.
-export function targetReadiness({ targetKind, query, vmLog, targetEndpoint, prior, now = Date.now, monotonicNow = () => performance.now(), wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000) }) {
+export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEndpoint, prior, now = Date.now, monotonicNow = () => performance.now(), wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000) }) {
   if (!['vm', 'physical'].includes(targetKind)) throw new Error('Invalid target kind');
   const continuation = prior !== undefined;
-  const boot = query('param get bootevent.boot.completed').trim();
+  const runBatch = typeof queryBatch === 'function' ? queryBatch : commands => commands.map(command => query(command));
+  const initialCommands = [
+    'param get bootevent.boot.completed',
+    ...(typeof queryBatch === 'function' ? ['cat /proc/sys/kernel/random/boot_id'] : []),
+    'pidof com.ohos.sceneboard',
+    ...(targetKind === 'vm' && typeof queryBatch === 'function' ? ['cat /proc/uptime'] : []),
+  ];
+  const initial = typeof queryBatch === 'function' ? runBatch(initialCommands) : null;
+  const boot = (initial ? initial[0] : query('param get bootevent.boot.completed')).trim();
   if (boot !== 'true') throw new Error('Target boot is not complete; stopped before Bundle Manager or application operations');
-  const bootId = procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
+  const bootId = initial
+    ? procRead(() => initial[1], '/proc/sys/kernel/random/boot_id', targetKind === 'physical')
+    : procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
   const physicalFallback = targetKind === 'physical' && bootId.denied;
   if (!BOOT_UUID.test(bootId.text) && !bootId.denied) throw new Error('Target boot identity is unavailable');
-  const sceneBoard = query('pidof com.ohos.sceneboard').trim();
+  const sceneBoard = (initial ? initial[2] : query('pidof com.ohos.sceneboard')).trim();
   if (!/^\d+$/.test(sceneBoard)) throw new Error('SceneBoard is not running as one stable process');
   const physicalSample = physicalFallback ? physicalBootSample(query, now, monotonicNow) : undefined;
   let physicalSecond, guestSecond;
   const guestOnly = targetKind === 'vm' && !vmLog;
   let logRecord, firstBytes, firstStat, fallback, firstSample, instance;
   if (targetKind === 'vm') {
-    const uptimeResult = procRead(query, '/proc/uptime'), uptime = Number(uptimeResult.text.split(/\s+/)[0]);
+    const uptimeResult = initial
+      ? procRead(() => initial[3], '/proc/uptime')
+      : procRead(query, '/proc/uptime');
+    const uptime = Number(uptimeResult.text.split(/\s+/)[0]);
     const validUptime = /^\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?)?$/.test(uptimeResult.text) && Number.isFinite(uptime) && uptime >= 0;
     if (!validUptime && !uptimeResult.denied) throw new Error('VM uptime is unavailable');
     fallback = bootId.denied || uptimeResult.denied;
@@ -405,8 +418,15 @@ export function targetReadiness({ targetKind, query, vmLog, targetEndpoint, prio
         logRecord = { ...logRecord, sha256: digest(observedBytes), bytes: observedBytes.length, instanceSha256: instance.identity };
       }
     }
-    const finalBootId = procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
-    if (query('param get bootevent.boot.completed').trim() !== 'true' || finalBootId.text !== bootId.text || finalBootId.denied !== bootId.denied || query('pidof com.ohos.sceneboard').trim() !== sceneBoard) throw new Error('Target boot/SceneBoard changed during readiness observation');
+    const finalResults = typeof queryBatch === 'function'
+      ? runBatch(['param get bootevent.boot.completed', 'cat /proc/sys/kernel/random/boot_id', 'pidof com.ohos.sceneboard'])
+      : null;
+    const finalBoot = (finalResults ? finalResults[0] : query('param get bootevent.boot.completed')).trim();
+    const finalBootId = finalResults
+      ? procRead(() => finalResults[1], '/proc/sys/kernel/random/boot_id', targetKind === 'physical')
+      : procRead(query, '/proc/sys/kernel/random/boot_id', targetKind === 'physical');
+    const finalSceneBoard = (finalResults ? finalResults[2] : query('pidof com.ohos.sceneboard')).trim();
+    if (finalBoot !== 'true' || finalBootId.text !== bootId.text || finalBootId.denied !== bootId.denied || finalSceneBoard !== sceneBoard) throw new Error('Target boot/SceneBoard changed during readiness observation');
   }
   return { status: 'PASS', checkedAt: new Date().toISOString(), bootIdSha256: physicalFallback ? digest(JSON.stringify([physicalSample.bootStart, physicalSample.milestones])) :
       bootId.denied ? (guestOnly ? digest(JSON.stringify([firstSample.bootStart, firstSample.milestones])) : instance.identity) : digest(bootId.text),

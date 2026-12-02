@@ -14,7 +14,7 @@ import { verifyAppContentEvidence } from '../lib/app-build-context.mjs';
 import { archivedContractSelection, HISTORICAL_CONTRACT_TIMEOUT_MS } from '../lib/archived-hap-contract-selection.mjs';
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
 import { BUNDLE_NAME, inspectHap, inspectHapAsync, measureBuildStep, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, run } from './build-and-sign.mjs';
-import { LOCK_ROOT, acquireLock, timestampId, writeJson } from './locks-and-retention.mjs';
+import { DEFAULT_ARTIFACT_ROOT, LOCK_ROOT, acquireLock, latestPublishedSignedHap, timestampId, writeJson } from './locks-and-retention.mjs';
 import { HAP_PIPELINE_INPUTS, REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
   controllerRequiresContractEvidence, fail, fileRecord, sha256Bytes, verifySnapshotIdentity } from './workspace-fingerprint.mjs';
 
@@ -29,6 +29,7 @@ export const REMOTE_VM_HDC_SERVER = '192.168.1.10:8710';
 // kills, or rediscovers HDC; it only serializes the already-authorized argv.
 let activeHdcSession;
 let activePreflightRoute;
+let activeSessionTimings;
 const preverifiedManifests = new Map();
 
 export function runTargetHdc(hdc, target, serverKey, args, options = {}, runner = run) {
@@ -54,19 +55,30 @@ export async function withDeploymentHdcSession(options, action, { preflight = fa
   // Run the read-only HDC preflight and async manifest/JVM verification in
   // parallel before opening the bounded deployment session on that server.
   const preflightActive = preflight && process.env.READER_HDC_PREFLIGHT !== 'off';
+  const sessionTimings = {};
   if (preflightActive || manifestPath) {
     await Promise.all([
-      preflightActive ? assertHdcPreflightAsync(hdc, target, route.serverKey) : Promise.resolve(),
-      manifestPath ? preverifyManifestAsync(manifestPath) : Promise.resolve(),
+      preflightActive ? (async () => {
+        const started = Date.now();
+        await assertHdcPreflightAsync(hdc, target, route.serverKey);
+        sessionTimings.preflightMs = Date.now() - started;
+      })() : Promise.resolve(),
+      manifestPath ? (async () => {
+        const started = Date.now();
+        await preverifyManifestAsync(manifestPath);
+        sessionTimings.verifyManifestMs = Date.now() - started;
+      })() : Promise.resolve(),
     ]);
   }
   return withHdcCommandSession({ hdc, target, serverKey: route.serverKey }, async session => {
     if (activeHdcSession) fail('nested HDC deployment session');
     activeHdcSession = session;
     activePreflightRoute = preflightActive ? { target, serverKey: route.serverKey } : undefined;
+    activeSessionTimings = sessionTimings;
     try { return await action(session); } finally {
       activeHdcSession = undefined;
       activePreflightRoute = undefined;
+      activeSessionTimings = undefined;
       if (manifestPath) preverifiedManifests.delete(resolve(manifestPath));
     }
   });
@@ -308,11 +320,24 @@ function statToken(path) {
 
 async function preverifyManifestAsync(path) {
   const absolute = resolve(path);
+  const existing = preverifiedManifests.get(absolute);
   const manifestStat = statToken(absolute);
+  if (existing && manifestStat === existing.manifestStat &&
+      existing.artifactStats.every(([artifactPath, token]) => statToken(artifactPath) === token)) {
+    return existing.verified;
+  }
   const verified = await verifyManifestWithInspectorAsync(absolute, inspectHapAsync);
   const artifactStats = verified.artifacts.map(item => [resolve(verified.directory, item.path), statToken(resolve(verified.directory, item.path))]);
   preverifiedManifests.set(absolute, { verified, manifestStat, artifactStats });
   return verified;
+}
+
+export function seedPreverifiedManifest(path, verified) {
+  if (!path || !verified?.artifacts?.length) return;
+  const absolute = resolve(path);
+  const manifestStat = statToken(absolute);
+  const artifactStats = verified.artifacts.map(item => [resolve(verified.directory, item.path), statToken(resolve(verified.directory, item.path))]);
+  preverifiedManifests.set(absolute, { verified, manifestStat, artifactStats });
 }
 
 export function verifyManifest(path) {
@@ -614,6 +639,74 @@ function installedMetadata(hdc, target, serverKey, settings = {}) {
   return parseBundleMetadata(output);
 }
 
+export function parseConnectedTargets(listing) {
+  const states = new Map();
+  for (const line of String(listing ?? '').split(/\r?\n/u)) {
+    const columns = line.trim().split(/\s+/u).filter(Boolean);
+    if (columns.length < 2) continue;
+    const target = columns[0];
+    if (!target || target === '[Empty]' || target.startsWith('[')) continue;
+    const state = /^(TCP|USB|UART|SERIAL)$/iu.test(columns[1]) ? columns[2] : columns[1];
+    if (/^Connected$/iu.test(state ?? '')) states.set(target, (states.get(target) ?? 0) + 1);
+  }
+  return [...states.entries()].filter(([, count]) => count === 1).map(([target]) => target);
+}
+
+export function discoverSingleConnectedTarget(hdc, serverKey, runner = run) {
+  const leaseArgs = [HDC_LEASE_SCRIPT, '--target', 'discovery', '--hdc', hdc, '--server-key', serverKey,
+    '--agent-id', 'reader-hap-discover', '--', '-s', serverKey, 'list', 'targets', '-v'];
+  const result = runner(process.execPath, leaseArgs, { encoding: 'utf8', env: hdcDirectEnvironment(), allowFailure: true });
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  if (result.status !== 0 || /Connect server failed/iu.test(output)) {
+    fail(`HDC server ${serverKey} is unreachable (${output.trim() || `exit ${result.status}`}).`, 3);
+  }
+  const connected = parseConnectedTargets(output);
+  if (connected.length === 0) fail(`No connected HDC target on server ${serverKey}.`, 3);
+  if (connected.length > 1) fail(`Multiple connected HDC targets on server ${serverKey} (${connected.join(', ')}); pass --target <exact>.`, 3);
+  return connected[0];
+}
+
+export function resolveManifestPath(rawManifest, abi, artifactRoot = DEFAULT_ARTIFACT_ROOT) {
+  if (!rawManifest || rawManifest === 'latest') {
+    const found = latestPublishedSignedHap(artifactRoot, abi);
+    if (!found) fail(`No published signed HAP manifest found under ${artifactRoot}${abi ? ` for ABI ${abi}` : ''}.`, 3);
+    return found.path;
+  }
+  return resolve(rawManifest);
+}
+
+function runBatchReadinessQuery(queryFn, commands) {
+  if (!commands.length) return [];
+  const token = sha256Bytes(`${Date.now()}:${Math.random()}`).slice(0, 12);
+  const begin = index => `__RDR_B_${token}_${index}__`;
+  const end = index => `__RDR_E_${token}_${index}__`;
+  const script = commands.map((cmd, index) => {
+    const suffix = cmd.startsWith('cat /proc/') ? '2>&1 || true' : '|| exit $?';
+    return `printf '%s\\n' '${begin(index)}' && ${cmd} ${suffix} && printf '\\n%s\\n' '${end(index)}'`;
+  }).join(' && ');
+  const batch = queryFn(script, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true });
+  if (batch.error || batch.signal || batch.status !== 0) {
+    return commands.map(command => readinessQueryOutput(command,
+      queryFn(command, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true })));
+  }
+  const raw = `${batch.stdout ?? ''}${batch.stderr ?? ''}`;
+  const outputs = [];
+  let cursor = 0;
+  for (let index = 0; index < commands.length; index += 1) {
+    const bMarker = `${begin(index)}\n`;
+    const b = raw.indexOf(bMarker, cursor);
+    const eMarker = `\n${end(index)}`;
+    const e = b >= 0 ? raw.indexOf(eMarker, b + bMarker.length) : -1;
+    if (b < 0 || e < 0) {
+      return commands.map(command => readinessQueryOutput(command,
+        queryFn(command, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true })));
+    }
+    outputs.push(raw.slice(b + bMarker.length, e).trim());
+    cursor = e + eMarker.length;
+  }
+  return outputs;
+}
+
 export async function observeInstalledHapIdentity(options) {
   const targetKind = requiredOption(options, '--target-kind');
   const target = requiredOption(options, '--target');
@@ -625,9 +718,10 @@ export async function observeInstalledHapIdentity(options) {
     const hdc = hdcBinary();
     const settings = { timeoutMs: 10000, maxBuffer: 1024 * 1024 };
     assertTargetConnected(hdc, target, route.serverKey);
-    const readiness = targetReadiness({ targetKind, targetEndpoint: target, vmLog, query: command =>
-      readinessQueryOutput(command, runTargetHdc(hdc, target, route.serverKey, ['-t', target, 'shell', command],
-        { ...settings, allowFailure: true })) });
+    const query = (command, querySettings = {}) => runTargetHdc(hdc, target, route.serverKey, ['-t', target, 'shell', command], querySettings);
+    const readiness = targetReadiness({ targetKind, targetEndpoint: target, vmLog,
+      query: command => readinessQueryOutput(command, query(command, { ...settings, allowFailure: true })),
+      queryBatch: commands => runBatchReadinessQuery(query, commands) });
     return { targetKind, targetRef: targetReference(target), ...hdcRouteEvidence(route), readiness,
       installed: installedMetadata(hdc, target, route.serverKey, settings) };
   }, { preflight: true });
@@ -676,21 +770,39 @@ function resolveDeployment(options, mode = 'inspect') {
     fail('Local VM deployment requires the current instance emulator log (--vm-log). ' +
       'For a remote VM, select --target-kind vm --vm-location remote to use guest-only readiness when host logs are unavailable.', 2);
   }
+  const verifyStarted = Date.now();
   const verified = verifyManifest(requiredOption(options, '--manifest'));
+  const sessionTimings = typeof activeSessionTimings === 'object' && activeSessionTimings !== null ? activeSessionTimings : undefined;
+  const verifyManifestMs = sessionTimings?.verifyManifestMs ?? (Date.now() - verifyStarted);
   const candidateAbi = verified.manifest.abi ?? 'arm64-v8a';
   const artifact = verified.artifacts.find(candidate => candidate.kind === artifactKind);
   if (!artifact?.storageCapability) fail('Deployment candidate has no verified storage capability companion', 3);
   const artifactPath = resolve(verified.directory, artifact.path);
+  const initialArtifactStat = typeof statToken === 'function'
+    ? (() => { try { return statToken(artifactPath); } catch { return undefined; } })()
+    : undefined;
+  const assertArtifactUnchanged = () => {
+    if (initialArtifactStat !== undefined && typeof statToken === 'function' && statToken(artifactPath) === initialArtifactStat) return;
+    const currentArtifact = fileRecord(artifactPath);
+    if (currentArtifact.sha256 !== artifact.sha256 || currentArtifact.bytes !== artifact.bytes) {
+      fail('candidate HAP changed after storage admission', 3);
+    }
+  };
   const hdc = hdcBinary();
   assertTargetConnected(hdc, target, hdcRoute.serverKey);
   const runHdc = (args, settings = {}) => runTargetHdc(hdc, target, hdcRoute.serverKey, args, settings);
   const query = (command, settings = {}) => runHdc(['-t', target, 'shell', command], settings);
   const observeReadiness = prior => targetReadiness({ targetKind, targetEndpoint: target, vmLog, prior,
     query: command => readinessQueryOutput(command,
-      query(command, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true })) });
+      query(command, { timeoutMs: 10000, maxBuffer: 1024 * 1024, allowFailure: true })),
+    ...(typeof runBatchReadinessQuery === 'function' ? { queryBatch: commands => runBatchReadinessQuery(query, commands) } : {}) });
   const observeInstalled = () => installedMetadata(hdc, target, hdcRoute.serverKey);
+  const readinessStarted = Date.now();
   const readiness = observeReadiness();
+  const readinessMs = Date.now() - readinessStarted;
+  const installedStarted = Date.now();
   const installed = observeInstalled();
+  const installedMetadataMs = Date.now() - installedStarted;
   let route = deploymentSigningRoute({ targetKind, installed, artifact });
   if (route.allowed && installed.bundlePresent) {
     if (!Number.isSafeInteger(installed.uid) || installed.uid <= 0 || installed.cpuAbi !== candidateAbi) {
@@ -701,7 +813,9 @@ function resolveDeployment(options, mode = 'inspect') {
     }
   }
   let storageAdmission;
+  let storageAdmissionMs = 0;
   if (route.allowed) {
+    const admissionStarted = Date.now();
     try {
       storageAdmission = collectStorageAdmission({ mode, target, targetKind, serverKey: hdcRoute.serverKey,
         bundleName: BUNDLE_NAME, bootIdSha256: readiness.bootIdSha256, initialReadiness: readiness, installed,
@@ -715,9 +829,15 @@ function resolveDeployment(options, mode = 'inspect') {
       }
     } catch (error) {
       route = { allowed: false, reason: error.message };
+    } finally {
+      storageAdmissionMs = Date.now() - admissionStarted;
     }
   }
-  return { verified, artifact, artifactPath, candidateAbi, hdc, hdcRoute, target, targetKind,
+  const timingsMs = {
+    ...(sessionTimings?.preflightMs !== undefined ? { preflightMs: sessionTimings.preflightMs } : {}),
+    verifyManifestMs, readinessMs, installedMetadataMs, storageAdmissionMs,
+  };
+  return { verified, artifact, artifactPath, assertArtifactUnchanged, timingsMs, candidateAbi, hdc, hdcRoute, target, targetKind,
     targetRef: targetReference(target), installed, route, readiness, storageAdmission };
 }
 
@@ -765,6 +885,7 @@ export function assertInstalledDeploymentIdentity({ before, after, artifact, can
 }
 
 export function installDeployment(options) {
+  const installTotalStarted = Date.now();
   const target = requiredOption(options, '--target');
   const targetKind = requiredOption(options, '--target-kind');
   const targetRef = targetReference(target);
@@ -786,37 +907,58 @@ export function installDeployment(options) {
       `retention-install-${resolved.targetKind}-${resolved.targetRef}.json`);
     writeJson(installProtection, { name: 'reader-hap-install-protection',
       runId: resolved.verified.manifest.runId, startedAt: new Date().toISOString() });
-    const currentArtifact = fileRecord(resolved.artifactPath);
-    if (currentArtifact.sha256 !== resolved.artifact.sha256 || currentArtifact.bytes !== resolved.artifact.bytes) {
-      fail('candidate HAP changed after storage admission', 3);
+    if (typeof resolved.assertArtifactUnchanged === 'function') {
+      resolved.assertArtifactUnchanged();
+    } else {
+      const currentArtifact = fileRecord(resolved.artifactPath);
+      if (currentArtifact.sha256 !== resolved.artifact.sha256 || currentArtifact.bytes !== resolved.artifact.bytes) {
+        fail('candidate HAP changed after storage admission', 3);
+      }
     }
+    const recheckStarted = Date.now();
     const dataRecheck = revalidateStorageAdmission(storageAdmission);
+    const dataRecheckMs = Date.now() - recheckStarted;
+    const hdcInstallStarted = Date.now();
     const install = runTargetHdc(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey, [
       '-t', resolved.target, 'install', '-r', resolved.artifactPath,
     ], { allowFailure: true });
+    const hdcInstallMs = Date.now() - hdcInstallStarted;
     const installOutput = `${install.stdout ?? ''}\n${install.stderr ?? ''}`;
     if (install.status !== 0 || !installOutput.includes('install bundle successfully')) {
       if (installOutput.includes('9568332')) fail('9568332 install sign info inconsistent; data was preserved', 3);
       if (installOutput.includes('9568320')) fail('9568320 no signature file; data was preserved', 3);
       fail(`HAP install failed while preserving data: ${installOutput.trim()}`, 3);
     }
+    const postInstallStarted = Date.now();
     const postInstall = installedMetadata(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey);
     assertInstalledDeploymentIdentity({ before: resolved.installed, after: postInstall,
       artifact: resolved.artifact, candidateAbi: resolved.candidateAbi,
       expectedVersion: resolved.verified.manifest.expectedVersion, targetKind: resolved.targetKind });
     const storageCandidateBinding = recordInstalledStorageCandidate(storageAdmission, postInstall);
+    const postInstallMs = Date.now() - postInstallStarted;
     let launch = 'NOT_RUN';
+    let launchMs = 0;
     if (options.get('--no-launch') !== true) {
+      const launchStarted = Date.now();
       const start = runTargetHdc(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey, [
         '-t', resolved.target, 'shell',
         `aa start -a EntryAbility -b ${BUNDLE_NAME} -m entry`,
       ], { allowFailure: true });
+      launchMs = Date.now() - launchStarted;
       const startOutput = `${start.stdout ?? ''}\n${start.stderr ?? ''}`;
       if (start.status !== 0 || !/start ability successfully/i.test(startOutput)) {
         fail(`HAP installed but launch failed: ${startOutput.trim()}`, 3);
       }
       launch = 'PASS';
     }
+    const timingsMs = {
+      ...(resolved.timingsMs ?? {}),
+      dataRecheckMs,
+      hdcInstallMs,
+      postInstallMs,
+      launchMs,
+      totalMs: Date.now() - installTotalStarted,
+    };
     const receipt = {
       schemaVersion: 1,
       name: 'reader-harmonyos-deployment-receipt',
@@ -837,6 +979,7 @@ export function installDeployment(options) {
       storageCandidateBinding,
       install: 'PASS',
       launch,
+      timingsMs,
       preInstall: resolved.installed,
       postInstall,
       completedAt: new Date().toISOString(),
@@ -852,7 +995,7 @@ export function installDeployment(options) {
     );
     writeJson(receiptPath, receipt);
     rmSync(installProtection);
-    console.log(JSON.stringify({ status: 'PASS', receipt: receiptPath, dataPreserved: true }));
+    console.log(JSON.stringify({ status: 'PASS', receipt: receiptPath, dataPreserved: true, timingsMs }));
   } finally {
     releaseStorageAdmission(storageAdmission);
     rmSync(lockDir, { recursive: true, force: true });

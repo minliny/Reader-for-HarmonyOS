@@ -17,6 +17,16 @@ export function resolveCoreProfile(profile = 'release') {
   return profile;
 }
 
+export function abiStorageIdentityPath(abi, repoRoot = REPO_ROOT) {
+  return resolve(repoRoot, '.reader-local/native-identities', resolveHarmonyAbi(abi), STORAGE_BOOTSTRAP_RESOURCE);
+}
+
+export function resolveStorageBootstrapIdentityPath(abi, repoRoot = REPO_ROOT) {
+  const perAbi = abiStorageIdentityPath(abi, repoRoot);
+  if (lstatSync(perAbi, { throwIfNoEntry: false })?.isFile()) return perAbi;
+  return resolve(repoRoot, 'entry/src/main/resources/rawfile', STORAGE_BOOTSTRAP_RESOURCE);
+}
+
 export function nativeInputPaths(coreRoot = CORE_ROOT, env = process.env) {
   // Cargo resolves relative target directories from the Core producer's cwd,
   // not from the Harmony checkout or the pipeline invocation directory.
@@ -51,7 +61,7 @@ export function nativeProvenanceArguments(env = process.env) {
     '--napi-manifest', inputs.packageManifest, '--native-so', inputs.nativeSo,
     '--app-native-so', resolve(REPO_ROOT, 'entry/libs', abi, 'libreader_core_napi.so'),
     '--harmony-vendor', resolve(REPO_ROOT, 'entry/vendor/core-harmony'),
-    '--storage-bootstrap-identity', resolve(REPO_ROOT, 'entry/src/main/resources/rawfile', STORAGE_BOOTSTRAP_RESOURCE),
+    '--storage-bootstrap-identity', resolveStorageBootstrapIdentityPath(abi),
     '--core-build-evidence', inputs.buildEvidence,
   ];
 }
@@ -160,16 +170,19 @@ export function syncNative(env = process.env) {
   const stagedSdk = join(stage, 'sdk');
   const stagedNative = join(stage, 'libreader_core_napi.so');
   const stagedBootstrap = join(stage, STORAGE_BOOTSTRAP_RESOURCE);
+  const stagedAbiBootstrap = join(stage, `${abi}-${STORAGE_BOOTSTRAP_RESOURCE}`);
   const stagedLock = join(stage, 'core-dependency.json');
   const sdk = resolve(REPO_ROOT, 'entry/vendor/core-harmony');
   const native = resolve(REPO_ROOT, 'entry/libs', abi, 'libreader_core_napi.so');
   const bootstrap = resolve(REPO_ROOT, 'entry/src/main/resources/rawfile', STORAGE_BOOTSTRAP_RESOURCE);
+  const abiBootstrap = abiStorageIdentityPath(abi);
   const lockPath = resolve(REPO_ROOT, 'scripts/core-dependency.json');
   const sdkBackup = join(stage, 'previous-sdk');
   const nativeBackup = join(stage, 'previous-native.so');
   const bootstrapBackup = join(stage, 'previous-storage-bootstrap.json');
+  const abiBootstrapBackup = join(stage, `previous-${abi}-storage-bootstrap.json`);
   const lockBackup = join(stage, 'previous-core-dependency.json');
-  let sdkMoved = false, nativeMoved = false, sdkInstalled = false, nativeInstalled = false, bootstrapMoved = false, bootstrapInstalled = false, lockMoved = false, lockInstalled = false;
+  let sdkMoved = false, nativeMoved = false, sdkInstalled = false, nativeInstalled = false, bootstrapMoved = false, bootstrapInstalled = false, abiBootstrapMoved = false, abiBootstrapInstalled = false, lockMoved = false, lockInstalled = false;
   try {
     if (!lstatSync(inputs.nativeSo).isFile()) fail('Native package must contain a regular SO');
     cpSync(packageRoot, stagedSdk, { recursive: true,
@@ -178,7 +191,9 @@ export function syncNative(env = process.env) {
     const coreIdentity = JSON.parse(readFileSync(inputs.identity, 'utf8'));
     const coreInputSnapshot = JSON.parse(readFileSync(inputs.inputSnapshot, 'utf8'));
     const storageContract = JSON.parse(readFileSync(inputs.storageContract, 'utf8'));
-    writeFileSync(stagedBootstrap, storageBootstrapIdentityBytes(storageContract), { flag: 'wx', mode: 0o644 });
+    const bootstrapBytes = storageBootstrapIdentityBytes(storageContract);
+    writeFileSync(stagedBootstrap, bootstrapBytes, { flag: 'wx', mode: 0o644 });
+    writeFileSync(stagedAbiBootstrap, bootstrapBytes, { flag: 'wx', mode: 0o644 });
     const depUpdate = computeCoreDependencyUpdate({
       lockPath,
       coreIdentity,
@@ -208,11 +223,16 @@ export function syncNative(env = process.env) {
     mkdirSync(dirname(native), { recursive: true });
     mkdirSync(dirname(sdk), { recursive: true });
     mkdirSync(dirname(bootstrap), { recursive: true });
+    mkdirSync(dirname(abiBootstrap), { recursive: true });
     if (existsSync(sdk)) { renameSync(sdk, sdkBackup); sdkMoved = true; }
     if (existsSync(native)) { renameSync(native, nativeBackup); nativeMoved = true; }
     if (existsSync(bootstrap)) {
       if (!lstatSync(bootstrap).isFile()) fail('storage bootstrap expectation must be a regular file');
       renameSync(bootstrap, bootstrapBackup); bootstrapMoved = true;
+    }
+    if (existsSync(abiBootstrap)) {
+      if (!lstatSync(abiBootstrap).isFile()) fail('per-ABI storage bootstrap expectation must be a regular file');
+      renameSync(abiBootstrap, abiBootstrapBackup); abiBootstrapMoved = true;
     }
     if (depUpdate.updated && existsSync(lockPath)) {
       if (!lstatSync(lockPath).isFile()) fail('scripts/core-dependency.json must be a regular file');
@@ -221,6 +241,7 @@ export function syncNative(env = process.env) {
     renameSync(stagedSdk, sdk); sdkInstalled = true;
     renameSync(stagedNative, native); nativeInstalled = true;
     renameSync(stagedBootstrap, bootstrap); bootstrapInstalled = true;
+    renameSync(stagedAbiBootstrap, abiBootstrap); abiBootstrapInstalled = true;
     if (depUpdate.updated) {
       renameSync(stagedLock, lockPath); lockInstalled = true;
     }
@@ -229,10 +250,12 @@ export function syncNative(env = process.env) {
       coreDependencyReason: depUpdate.reason, recovery: stage }));
   } catch (error) {
     if (lockInstalled) rmSync(lockPath);
+    if (abiBootstrapInstalled) rmSync(abiBootstrap);
     if (bootstrapInstalled) rmSync(bootstrap);
     if (nativeInstalled) rmSync(native);
     if (sdkInstalled) rmSync(sdk, { recursive: true });
     if (lockMoved) renameSync(lockBackup, lockPath);
+    if (abiBootstrapMoved) renameSync(abiBootstrapBackup, abiBootstrap);
     if (nativeMoved) renameSync(nativeBackup, native);
     if (sdkMoved) renameSync(sdkBackup, sdk);
     if (bootstrapMoved) renameSync(bootstrapBackup, bootstrap);

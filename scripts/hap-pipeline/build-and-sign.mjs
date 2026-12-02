@@ -16,15 +16,15 @@ import { hapStageReceipt } from '../lib/hap-stage-receipt.mjs';
 import { assertPrivateFilePermissions } from '../lib/private-file.cjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { startRegularInputSnapshots } from '../lib/regular-input-snapshot.mjs';
-import { publishStorageDeliveryContract } from '../lib/storage-delivery-contract.mjs';
+import { STORAGE_BOOTSTRAP_RESOURCE, publishStorageDeliveryContract } from '../lib/storage-delivery-contract.mjs';
 import { DEFAULT_ARTIFACT_ROOT, acquireHapBuildWorkspace, applyHapRetention, planHapRetention,
   timestampId, writeJson } from './locks-and-retention.mjs';
 import { checkNativeInputs, generateAcceptanceProvenance, nativeProvenanceArguments,
-  resolveCoreProfile } from './native-inputs.mjs';
+  resolveCoreProfile, resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, LIVE_SOURCE_TIMEOUT_MS, beginBuildTracking, buildTimingBreakdown,
   capture, endBuildTracking, finishBuildAttempt, getActiveBuildAttempt, getActiveBuildTimings, gitRecord,
-  isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, requiredOption,
-  resolveHarmonyAbi, retentionLimit, run, runNativePreflightWorker } from './pipeline-runtime.mjs';
+  isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, recordBuildElapsed,
+  requiredOption, resolveHarmonyAbi, retentionLimit, run, runNativePreflightWorker } from './pipeline-runtime.mjs';
 import { copySourceSandbox, incrementalDaemonToken, prepareHvigorWrapperTools, readWrapperTools,
   resolveSandboxDependencies, writeSandboxFile } from './sandbox-sync.mjs';
 import { assertIdeSigningUnchanged, bundledSourceEntry, composeSigningProfile, findBuiltHaps, freezeSigningMaterial,
@@ -64,7 +64,9 @@ export {
   findBuiltHaps,
 } from './signing-and-verify.mjs';
 export {
+  abiStorageIdentityPath,
   resolveCoreProfile,
+  resolveStorageBootstrapIdentityPath,
   nativeInputPaths,
   requireAcceptanceInputs,
   prepareIdeNativeInputs,
@@ -204,8 +206,20 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   const coreGateFile = option(options, '--core-gate-receipt', process.env.READER_CORE_GATE_RECEIPT);
   if (buildClass === 'acceptance' && coreGateFile) currentCoreGate(coreGateFile, CORE_ROOT);
   const precomputedRecords = appContentRecords(sourceBefore, harmonyGateBefore);
+  const bootstrapRelativePath = `entry/src/main/resources/rawfile/${STORAGE_BOOTSTRAP_RESOURCE}`;
+  const rawBootstrapPath = resolve(REPO_ROOT, bootstrapRelativePath);
+  const abiBootstrapPath = resolveStorageBootstrapIdentityPath(abi);
+  const abiBootstrapOverride = abiBootstrapPath !== rawBootstrapPath && existsSync(abiBootstrapPath)
+    ? readFileSync(abiBootstrapPath) : undefined;
+  const resourceRecords = abiBootstrapOverride ? new Map(precomputedRecords) : precomputedRecords;
+  if (abiBootstrapOverride) {
+    resourceRecords.set(bootstrapRelativePath, {
+      path: bootstrapRelativePath, type: 'file', mode: 0o644,
+      bytes: abiBootstrapOverride.length, sha256: sha256Bytes(abiBootstrapOverride),
+    });
+  }
   const requiredResources = measureBuildStep('requiredResourcesBefore', () =>
-    requiredHapResources(REPO_ROOT, { precomputedRecords, leanFonts }));
+    requiredHapResources(REPO_ROOT, { precomputedRecords: resourceRecords, leanFonts }));
 
   const buildLease = measureBuildStep('buildWorkspace', () => acquireHapBuildWorkspace(abi, incremental));
   const sandboxRoot = buildLease.path;
@@ -292,6 +306,9 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     moduleProfile.buildOption.externalNativeOptions.abiFilters = [abi];
     const overrides = new Map([['entry/build-profile.json5', { bytes: Buffer.from(JSON.stringify(moduleProfile, null, 2) + '\n'),
       mode: sourceRecord('entry/build-profile.json5').mode }]]);
+    if (abiBootstrapOverride) {
+      overrides.set(bootstrapRelativePath, { bytes: abiBootstrapOverride, mode: 0o644 });
+    }
     if (leanFonts) {
       const fontRel = 'entry/src/main/ets/ui/foundation/ReaderFonts.ets';
       const fontRecord = sourceRecord(fontRel);
@@ -579,7 +596,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     };
     const manifestPath = resolve(runDir, 'manifest.json');
     measureBuildStep('writeManifest', () => writeJson(manifestPath, manifest));
-    measureBuildStep('sealVerify', () => verifyManifestWithInspector(manifestPath, (candidate, kind, name, resources, actualAbi, version) => {
+    const sealedVerified = measureBuildStep('sealVerify', () => verifyManifestWithInspector(manifestPath, (candidate, kind, name, resources, actualAbi, version) => {
       const evidence = inspected.get(candidate);
       if (!evidence || evidence.artifact.kind !== kind || evidence.artifact.path !== name || actualAbi !== abi ||
           JSON.stringify(resources) !== JSON.stringify(evidence.artifact.requiredResources)) {
@@ -600,6 +617,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       console.warn(`Published HAP run ${runId}. The recovery marker remains at ${incompleteBuild}. ` +
         `The next incremental build requires cache recovery. ${recoveryMarkerCleanupError.message}`);
     }
+    const publishedManifestPath = resolve(publishedRunDir, 'manifest.json');
     console.log(JSON.stringify({
       status: 'PASS',
       runId,
@@ -614,9 +632,11 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       harmonyContracts: manifest.gates.harmonyContracts,
       selectedStatus: contracts.selectedStatus,
       fullSuite: contracts.fullSuite,
-      manifest: resolve(publishedRunDir, 'manifest.json'),
+      manifest: publishedManifestPath,
       artifacts: artifacts.map(({ kind, path, sha256, signature }) => ({ kind, path, sha256, signature })),
     }));
+    return { runId, manifestPath: publishedManifestPath,
+      verified: { ...sealedVerified, path: publishedManifestPath, directory: publishedRunDir } };
   } finally {
     try {
       await afterSnapshots?.stop();
