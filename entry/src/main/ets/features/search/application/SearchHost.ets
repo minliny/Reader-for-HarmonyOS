@@ -4,6 +4,7 @@ import { SearchOrchestrator, type SearchContinuationObserver, type SearchObsolet
 import type { SearchSource } from './SearchGateway';
 import type { SearchPresentation } from '../presentation/SearchPresentation';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 
 /**
  * Entry-owned Search surface.
@@ -17,6 +18,7 @@ export class SearchHost {
   readonly viewState: SearchViewState = new SearchViewState();
   readonly publication: SearchPublication = new SearchPublication();
   private orchestrator: SearchOrchestrator | undefined = undefined;
+  private boundRuntime: ReaderRuntimeOwner | undefined = undefined;
   private revision: number = 0;
   private shelfMembershipLoaded: boolean = false;
   private readonly onPublicationChanged: () => void;
@@ -95,7 +97,13 @@ export class SearchHost {
   }
 
   private getOrchestrator(): SearchOrchestrator {
+    const currentRuntime = ReaderRuntimeOwner.current();
+    if (this.orchestrator !== undefined && (this.boundRuntime === undefined || !ReaderRuntimeOwner.isCurrent(this.boundRuntime) || this.boundRuntime !== currentRuntime)) {
+      this.orchestrator.close();
+      this.orchestrator = undefined;
+    }
     if (this.orchestrator === undefined) {
+      this.boundRuntime = currentRuntime;
       this.orchestrator = new SearchOrchestrator(
         (presentation: SearchPresentation): void => {
           this.publication.publish(presentation);
@@ -108,6 +116,7 @@ export class SearchHost {
           this.advanceRevision();
         },
         this.isSearchVisible,
+        currentRuntime,
       );
       this.orchestrator.observeObsoleteWork(this.onObsoleteWork);
       this.orchestrator.observeContinuation(this.continuationObserver);

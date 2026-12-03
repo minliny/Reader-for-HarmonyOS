@@ -36,6 +36,7 @@ import {
   projectionRowHeightForProgress,
   type BookshelfProjectionMetrics,
 } from './BookshelfProjectionGeometry';
+import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 
 export interface BookshelfCoverImageCompletion {
@@ -186,7 +187,7 @@ export struct BookshelfRowSlotHost {
     // actors by their stable ids so the developer scanner can resolve every
     // column and the cover boundary at each column.
     .customProperty('readerLayoutDebugMountedIds',
-      this.layoutDebugMountedIds(this.slot.books));
+      READER_LAYOUT_DEBUG_BUILD ? this.layoutDebugMountedIds(this.slot.books) : undefined);
   }
 }
 

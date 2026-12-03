@@ -1375,40 +1375,42 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private header() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
-      this.bar();
-      if (this.searchMounted) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          ForEach([this.model.currentOwner()], (owner: number) => {
-            this.historyPanel(owner);
-          }, (owner: number): string => `search-history:${owner}`);
-          Column() {
-            Column().width('100%').height(1).backgroundColor(this.historyDividerColor());
-          }.width('100%').height(1)
-            .padding({ left: this.nativeChrome() ? 0 : this.spec.panelInnerInset, right: this.nativeChrome() ? 0 : this.spec.panelInnerInset })
-            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-        }.width('100%').height(this.historyViewportHeight() * this.historyProgress()).clip(true)
-          .id('reader-search-history-viewport')
-          .opacity(this.historyProgress() * this.reducedSearchOpacity)
-          .enabled(this.historyProgress() > 0)
-          .hitTestBehavior(this.historyInteractive() ? HitTestMode.Default : HitTestMode.None)
-          .accessibilityLevel(this.historyInteractive() ? 'auto' : 'no-hide-descendants');
-      }
-      }.width('100%')
-        .borderRadius(this.nativeChrome() ? 0 : Math.max(0, this.headerMaterialRadius() - this.spec.borderWidth)).clip(true);
-    }.width('100%').clip(false)
-      .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } :
-        this.headerMaterial()?.native ? this.spec.borderWidth : 0)
-      .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
-        this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
-      .backgroundColor(this.headerSurfaceBackground())
-      .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
-        readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
-      .border(this.headerSurfaceBorder())
-      .borderRadius(this.headerMaterialRadius()).hitTestBehavior(HitTestMode.Default)
-      .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.headerMaterial()?.native ? undefined : this.headerStackShadow())
-      .attributeModifier(this.headerMaterialModifier())
-      .onAreaChange(this.headerSurfaceAreaChange());
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column() {
+        this.bar();
+        if (this.searchMounted) {
+          Stack({ alignContent: Alignment.TopStart }) {
+            ForEach([this.model.currentOwner()], (owner: number) => {
+              this.historyPanel(owner);
+            }, (owner: number): string => `search-history:${owner}`);
+            Column() {
+              Column().width('100%').height(1).backgroundColor(this.historyDividerColor());
+            }.width('100%').height(1)
+              .padding({ left: this.nativeChrome() ? 0 : this.spec.panelInnerInset, right: this.nativeChrome() ? 0 : this.spec.panelInnerInset })
+              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+          }.width('100%').height(this.historyViewportHeight() * this.historyProgress()).clip(true)
+            .id('reader-search-history-viewport')
+            .opacity(this.historyProgress() * this.reducedSearchOpacity)
+            .enabled(this.historyProgress() > 0)
+            .hitTestBehavior(this.historyInteractive() ? HitTestMode.Default : HitTestMode.None)
+            .accessibilityLevel(this.historyInteractive() ? 'auto' : 'no-hide-descendants');
+        }
+        }.width('100%')
+          .borderRadius(this.nativeChrome() ? 0 : Math.max(0, this.headerMaterialRadius() - this.spec.borderWidth)).clip(true);
+      }.width('100%').clip(!this.nativeChrome())
+        .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } :
+          this.headerMaterial()?.native ? this.spec.borderWidth : 0)
+        .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+          this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
+        .backgroundColor(this.headerSurfaceBackground())
+        .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
+          readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
+        .border(this.headerSurfaceBorder())
+        .borderRadius(this.headerMaterialRadius()).hitTestBehavior(HitTestMode.Default)
+        .attributeModifier(this.headerMaterialModifier())
+        .onAreaChange(this.headerSurfaceAreaChange());
+    }.width('100%').borderRadius(this.headerMaterialRadius()).clip(false)
+      .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.headerMaterial()?.native ? undefined : this.headerStackShadow());
   }
   private headerStackShadow(): ShadowOptions {
     this.metricsRevision;

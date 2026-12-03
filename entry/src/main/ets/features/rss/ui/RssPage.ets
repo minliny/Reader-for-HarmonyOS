@@ -158,6 +158,12 @@ export struct RssPage {
       headerTopSafeInset: this.headerTopSafeInset,
       headerScrolled: this.headerScrolled,
       onMainTab: (key: string): void => this.onMainTab(key),
+      onHeaderHeightChange: (height: number): void => {
+        if (this.pillMounted && Number.isFinite(height) && height > 0 &&
+          Math.abs(height - this.measuredHeaderHeight) >= 0.1) {
+          this.measuredHeaderHeight = height;
+        }
+      },
       header: (): void => { this.rssHeader(); },
       content: (): void => { this.rssContent(); },
     });
@@ -206,8 +212,7 @@ export struct RssPage {
         }
       }.layoutWeight(1).constraintSize({ minHeight: this.useCoLocatedToolbar()
         ? RSS_CO_LOCATED_HEADER_HEIGHT
-        : RSS_FLOATING_HEADER_HEIGHT }).alignItems(HorizontalAlign.Start)
-        .onAreaChange((_old: Area, next: Area): void => { this.measuredHeaderHeight = this.numericAreaLength(next.height); });
+        : RSS_FLOATING_HEADER_HEIGHT }).alignItems(HorizontalAlign.Start);
     }.width('100%');
   }
 

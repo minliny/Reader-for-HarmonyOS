@@ -57,7 +57,7 @@ class ContinuousFragmentDataSource implements IDataSource {
   }
   replace(items: ReadingSurfacePageFragment[]): void {
     this.items = items;
-    for (const listener of this.listeners) listener.onDataReloaded();
+    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.RELOAD }]);
   }
   /** Same-version growth only: preserve every existing object and native row.
    * The two notifications each describe their current data source state. */
@@ -88,7 +88,7 @@ class ContinuousFragmentDataSource implements IDataSource {
       return;
     }
     this.items[index] = item;
-    for (const listener of this.listeners) listener.onDataChange(index);
+    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
   }
 }
 

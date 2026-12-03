@@ -260,25 +260,6 @@ export struct FullDirectoryCatalogFooter {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      if (!this.standaloneShort) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column()
-            .width(this.innerWidthValue)
-            .height(this.footerHeightValue + 44)
-            .position({ x: 0, y: -24 })
-            .linearGradient({
-              direction: GradientDirection.Top,
-              colors: [
-                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
-                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), .68],
-                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
-              ],
-            })
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no');
-        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None);
-      }
-
       ReaderDirectoryQuickActions({
         title: this.title,
         positionLabel: this.positionLabel,

@@ -220,8 +220,10 @@ export struct ReaderDirectoryNavigationSurface {
     this.openTree(true);
     const generation = this.generation, sourceId = this.sourceId, bookId = this.bookId;
     this.getUIContext().postFrameCallback(new ReaderDirectoryTraceFrame((): void => {
-      if (this.mounted && generation === this.generation && sourceId === this.sourceId && bookId === this.bookId &&
-        this.view === undefined) this.onTreeStateChange(false);
+      if (!this.mounted || sourceId !== this.sourceId || bookId !== this.bookId) return;
+      if (this.view === undefined && (generation === this.generation || this.settledFlat)) {
+        this.onTreeStateChange(false);
+      }
     }));
   }
 
@@ -500,13 +502,18 @@ export struct ReaderDirectoryNavigationSurface {
           this.loadFailed = !this.settledFlat;
           if (this.settledFlat) {
             this.locateCurrentPending = false;
-            if (this.awaitingRulesRefresh || explicitLocateCurrent && this.view !== undefined) {
+            if (this.awaitingRulesRefresh || explicitLocateCurrent || this.view !== undefined) {
               this.view = undefined;
               this.awaitingRulesRefresh = false;
               this.onTreeStateChange(false);
+            } else {
+              this.onTreeStateChange(false);
             }
           }
-          if (this.loadFailed) this.notifyReadFailure(generation, sourceId, bookId);
+          if (this.loadFailed) {
+            if (this.view === undefined) this.onTreeStateChange(false);
+            this.notifyReadFailure(generation, sourceId, bookId);
+          }
           return;
         }
         if (this.settledFlat || (first && this.interacted)) {

@@ -359,10 +359,22 @@ export class ReaderDirectoryOperations {
             '部分书签结果已确认，其余操作未继续' : '书签操作已确认');
         } else this.ports.feedback('书签操作未提交');
       };
+      const snapshot = host.snapshot();
+      const discarding = continueOriginal && snapshot?.canContinueOriginal !== true && snapshot?.canDiscardOriginal === true;
       const attempt = continueOriginal
-        ? (host.snapshot()?.canDiscardOriginal === true ? host.discardBlockedBookmark(generation, binding) : host.continueOriginal(generation, binding))
+        ? (discarding ? host.discardBlockedBookmark(generation, binding) : host.continueOriginal(generation, binding))
         : host.reconcile(generation, binding);
-      void attempt.then((admitted: boolean): void => { if (admitted) reportResult(); }, reportResult);
+      void attempt.then((admitted: boolean): void => {
+        if (!admitted) return;
+        if (discarding && host.snapshot() === undefined) {
+          const current = this.ports.scene();
+          if (binding.current() && current.foreground && identity === this.presentationId(current)) {
+            this.ports.feedback('已清除阻塞的旧书签记录');
+          }
+          return;
+        }
+        reportResult();
+      }, reportResult);
     }
   }
 

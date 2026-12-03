@@ -21,7 +21,8 @@ import { registerReaderFonts, prepareMangaSheetFonts } from '../../../ui/foundat
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
 import { readerStableContentSafeTop, readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerInteractiveSafeTop, readerStableInteractiveSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
@@ -278,6 +279,7 @@ export struct BookDirectoryPage {
           onScrollOffset: (offset: number): void => {
             const scrolled = Number.isFinite(offset) && offset > 4;
             if (scrolled !== this.mangaListScrolled) this.mangaListScrolled = scrolled;
+            if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
           },
           onClearSearch: (): void => {
             if (this.navigationActive && this.directoryInputIsCurrent(identity)) { this.searchDraft = ''; this.applySearch(''); }
@@ -355,8 +357,8 @@ export struct BookDirectoryPage {
       .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme))
       .border({ width: { bottom: 1 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } })
       .shadow(!inline && this.mangaListScrolled ?
-        { radius: 8, color: this.appThemeScheme === 'night' ? '#40000000' : '#141D1B18', offsetX: 0, offsetY: 3 } :
-        { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
+        readerSurfaceElevation('floating', this.appThemeScheme) :
+        READER_NO_SHADOW)
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {})
       .position(inline ? undefined : { x: 0,
@@ -373,26 +375,6 @@ export struct BookDirectoryPage {
   @Builder
   private mangaCurrentFooter(measurement: ReaderNativeSlotMeasurement = this.footerMeasurement) {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (!this.mangaFlowFooter()) {
-        // Keep the fade out of the scaffold's footer measurement loop.
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column()
-            .width(this.viewportWidth > 0 ? this.viewportWidth : readerWindowMetrics().windowRect.width)
-            .height(this.mangaFooterHeight() + this.geometry.footer.bottom + 24)
-            .position({ x: -this.geometry.footer.insetLeft, y: -24 })
-            .linearGradient({
-              direction: GradientDirection.Top,
-              colors: [
-                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
-                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), .68],
-                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
-              ],
-            })
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no');
-        }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None);
-      }
-
       ReaderDirectoryQuickActions({ title: this.mangaCurrentTitle(), positionLabel: '',
         scheme: this.appThemeScheme, fontScale: this.mangaFontScale(),
         locateEnabled: this.interactive && !this.selectionBusy && this.currentChapterIndex >= 0,
@@ -532,6 +514,11 @@ export struct BookDirectoryPage {
       },
       onUserScrollIntent: (): void => {
         if (!this.navigationActive && this.directoryInputIsCurrent(identity)) this.onListUserScroll();
+      },
+      onScrollOffset: (offset: number): void => {
+        const scrolled = Number.isFinite(offset) && offset > 4;
+        if (scrolled !== this.mangaListScrolled) this.mangaListScrolled = scrolled;
+        if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
       },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>) => { this.mangaFlatRow(item.item, identity); },
       emptyBuilder: (): void => { this.mangaEmptyState(identity); },
@@ -1043,6 +1030,7 @@ export struct BookDirectoryPage {
 
   private detailTopSafeInset(): number {
     if (this.catalogContext !== 'detail' || !isReaderNativeChromeStyle(this.navigationPreferences)) return 0;
+    if (this.headerTopSafeInset >= 0) return this.headerTopSafeInset;
     return this.readerWindowMetricsRevision < 0 ? 0 : readerStableContentSafeTop(readerWindowMetrics());
   }
 

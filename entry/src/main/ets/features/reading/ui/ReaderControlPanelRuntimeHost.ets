@@ -183,6 +183,7 @@ export class ReaderControlPanelRuntimeHost {
     this.acceptRuntime(this.runtime.start(this.host.linkedSession()));
     this.onRuntimeEnabledChanged();
     this.host.minimum.registerFonts();
+    this.host.minimum.warmFonts();
     this.geo = new ReaderControlGeometry(this.layoutGeometry.isExpanded());
     const lifecycle = this.runtimeLifecycle;
     if (!this.host.paint().controlActorsRetained && this.host.facts().geometry.verification?.observing() !== true) {
@@ -628,6 +629,7 @@ export class ReaderControlPanelRuntimeHost {
     // continuity. The first open command itself admits the tree at progress 0.
     if (visual.visibilityProgress > 0 || targetVisibility > 0 || update.session.heldPointerId >= 0) {
       if (this.prewarmTimer >= 0) { clearTimeout(this.prewarmTimer); this.prewarmTimer = -1; }
+      this.host.minimum.warmFonts();
       this.host.paint().controlActorsRetained = true;
     }
     if (this.host.topBar.menuVisible() && targetVisibility <= 0) this.host.topBar.dismiss();

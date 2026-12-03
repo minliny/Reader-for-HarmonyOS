@@ -2,6 +2,8 @@ import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderD
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MangaDirectoryCurrentFooter } from './MangaDirectoryCurrentFooter';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
@@ -477,8 +479,8 @@ function MangaDirectoryUtility(host: MangaDirectoryDrawer, identity: string) {
       .padding({ left: host.scene.sheet().panelContentInset(), right: host.scene.sheet().panelContentInset(), bottom: 10 })
       .border({ width: { bottom: 1 }, color: { bottom: host.scene.sheet().lineColor(host.scene.sheet().sheetScheme()) } })
       .shadow(host.state.directoryScrolled ?
-        { radius: 8, color: host.scene.sheet().sheetScheme() === 'night' ? '#40000000' : '#141D1B18', offsetX: 0, offsetY: 3 } :
-        { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
+        readerSurfaceElevation('floating', host.scene.sheet().sheetScheme()) :
+        READER_NO_SHADOW)
       .onAreaChange((_old: Area, area: Area): void => {
         const height = Number(area.height);
         if (identity === host.directoryOuterIdentity() && Number.isFinite(height) && height > 0 &&

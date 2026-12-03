@@ -8,6 +8,7 @@ import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TYPE_APP_INHERITED_BODY, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
@@ -47,6 +48,8 @@ export struct SettingsAboutPage {
   @Prop developerModeValue: boolean = false;
   @Prop canUnlockDeveloper: boolean = false;
   @Prop boundedOverlayVisible: boolean = false;
+  @State private paneOriginX: number = 0;
+  @State private paneWidth: number = 0;
   private developerTapCount: number = 0;
   private developerLastTap: number = 0;
 
@@ -103,6 +106,11 @@ export struct SettingsAboutPage {
       content: (): void => { this.pageContent(); },
       boundedOverlayVisible: this.boundedOverlayVisible,
       boundedOverlayContent: (): void => { this.boundedOverlayContent(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      const width = readerPageAreaLength(next.width);
+      if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.1) this.paneOriginX = originX;
+      if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
     });
   }
 
@@ -112,6 +120,8 @@ export struct SettingsAboutPage {
       floating: true,
       centered: true,
       elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       showBack: !this.embeddedWide,
       title: '关于 Reader',
       onBack: (): void => { this.onBack(this.identity); },
@@ -177,6 +187,8 @@ export struct SettingsDeveloperPage {
   @Prop actionEnabled: boolean = true;
   @Prop toggleBusy: boolean = false;
   @Prop boundedOverlayVisible: boolean = false;
+  @State private paneOriginX: number = 0;
+  @State private paneWidth: number = 0;
 
   isInputAllowed: () => boolean = (): boolean => false;
   onBack: (identity: string) => void = (_identity: string): void => {};
@@ -197,6 +209,11 @@ export struct SettingsDeveloperPage {
       content: (): void => { this.pageContent(); },
       boundedOverlayVisible: this.boundedOverlayVisible,
       boundedOverlayContent: (): void => { this.boundedOverlayContent(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      const width = readerPageAreaLength(next.width);
+      if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.1) this.paneOriginX = originX;
+      if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
     });
   }
 
@@ -206,6 +223,8 @@ export struct SettingsDeveloperPage {
       floating: true,
       centered: true,
       elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       title: '开发者模式',
       onBack: (): void => { this.onBack(this.identity); },
     });

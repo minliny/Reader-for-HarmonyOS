@@ -14,7 +14,7 @@ import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/
 import { readerPageAreaLength, readerPresentedHeaderBottom, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft, readerPageSafeRight, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { prepareSharedDownloadFonts, sharedDownloadFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
@@ -469,22 +469,6 @@ export struct SharedDownloadPage {
   private fixedDock() {
     if (this.fixedFooterDockVisible()) {
       Stack({ alignContent: Alignment.TopStart }) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column()
-            .width(this.pageViewportWidth())
-            .height(this.resolvedDockHeight() + this.bottomInset() + 24)
-            .position({ x: -this.dockLeftInset(), y: -24 })
-            .linearGradient({
-              direction: GradientDirection.Top,
-              colors: [
-                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
-                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), 0.65],
-                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
-              ],
-            })
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no');
-        }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
         if (this.managing || this.bookList.detail() !== undefined) {
           SharedDownloadSelectionDock({ owner: this.bookList });
         } else {
@@ -837,6 +821,10 @@ export struct SharedDownloadPage {
       (this.embeddedWide ? 1 : 0);
   }
 
+  private footerMode(): ReaderFooterMode {
+    return this.fixedFooterDockVisible() ? 'floatingActionBar' : 'floating';
+  }
+
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
     return resolveReaderPageChromeFrameStyle({
@@ -849,6 +837,7 @@ export struct SharedDownloadPage {
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       edgeToEdgeNativeTop: this.edgeToEdgeNativeTop(),
       footerBackground: pageBackground,
+      footerMode: this.footerMode(),
     });
   }
 
@@ -925,11 +914,11 @@ export struct SharedDownloadPage {
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: input.headerHeight,
     });
-    input.footerHeight = fixedDock ? this.resolvedDockHeight() : 0;
     input.footerBottom = fixedDock ? this.bottomInset() : 0;
     input.footerInsetLeft = fixedDock ? this.dockLeftInset() : 0;
     input.footerInsetRight = fixedDock ? this.dockRightInset() : 0;
-    input.contentEndInset = fixedDock ? this.contentBottom(0) : this.bottomInset();
+    applyReaderPageChromeFooter(input, this.footerMode(), fixedDock ? this.resolvedDockHeight() : 0,
+      fixedDock ? 12 : this.bottomInset());
     return resolveReaderPageGeometry(input);
   }
 

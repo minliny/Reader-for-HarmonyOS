@@ -75,6 +75,7 @@ export class ReaderDirectoryHost {
 
   private readonly dependencies: ReaderDirectoryDependencies;
   private generation: number = 0;
+  private writeLockGeneration: number = 0;
   private active: boolean = false;
   /** One latest captured read intent may join accepted work after UI recreation.
    * It never becomes a mutation or obtains a fresh operation identity. */
@@ -407,10 +408,12 @@ export class ReaderDirectoryHost {
         const confirmed = issue.confirmed === true || previous?.projection.receipt.confirmation === 'confirmed';
         const requestedCount = previous?.requestedCount ?? pending.context.requestedCount ?? 1;
         const confirmedCount = confirmed ? Math.min(requestedCount, (previous?.confirmedCount ?? pending.context.confirmedBefore ?? 0) + (previous?.projection.receipt.confirmation === 'confirmed' ? 0 : 1)) : previous?.confirmedCount ?? pending.context.confirmedBefore ?? 0;
+        const canContinueOriginal = pending.context.title !== undefined && pending.context.author !== undefined &&
+          !confirmed && issue.blocked !== true;
         this.operation = { action: pending.context.ownerAction === 'createChapterStart' ? 'createChapterStart' : pending.method === 'bookmark.delete' ? 'delete' : 'createPosition',
           book: { ...binding.book }, generation, requestedCount, confirmedCount, completion: confirmed ? (confirmedCount === requestedCount ? 'complete' : 'partial') : 'unknown',
-          canContinueOriginal: pending.context.title !== undefined && pending.context.author !== undefined && !confirmed && issue.blocked !== true,
-          canDiscardOriginal: !confirmed,
+          canContinueOriginal,
+          canDiscardOriginal: !confirmed && !canContinueOriginal,
           recoveryAction: previous?.recoveryAction,
           projection: projectPersistedReceipt({ confirmation: confirmed ? 'confirmed' : 'unknown', readback: 'failed', generation, canRetry: true,
             message: issue.message, blockedReason: issue.blocked ? issue.message : undefined, refreshError: issue.message, value: binding.currentEntries(), stale: true }) };
@@ -463,6 +466,7 @@ export class ReaderDirectoryHost {
       this.settled(binding, false); return;
     }
     const generation = ++this.generation;
+    const writeLock = ++this.writeLockGeneration;
     ++this.readGeneration;
     const book = { ...binding.book };
     const evidence = new ReaderWriteEvidence();
@@ -483,7 +487,7 @@ export class ReaderDirectoryHost {
     } finally {
       await this.refreshWriteAdmission(binding);
       this.settled(binding, evidence.confirmation() === 'confirmed' && evidence.confirmedCount === requestedCount);
-      if (generation === this.generation) this.active = false;
+      if (writeLock === this.writeLockGeneration) this.active = false;
       this.publishWriteAdmission(binding);
       this.drainPendingRead();
     }

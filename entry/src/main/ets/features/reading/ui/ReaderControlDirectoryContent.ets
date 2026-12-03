@@ -28,7 +28,7 @@ import {
   type ReaderNavigationPreferences,
 } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -1341,7 +1341,7 @@ export struct ReaderControlDirectoryContent {
         .position({ x: 1, y: this.contentGeometry().toolbarTop }).clip(true)
         .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
         .shadow(this.directoryScrolled && this.progress > 0.9 ?
-          { radius: 8, color: this.appThemeScheme === 'night' ? '#40000000' : '#141D1B18', offsetX: 0, offsetY: 3 } :
+          readerSurfaceElevation('floating', this.appThemeScheme) :
           READER_NO_SHADOW)
         .enabled(this.progress > 0)
         .accessibilityLevel(this.queryInteractive() ? 'auto' : 'no-hide-descendants')
@@ -1367,7 +1367,7 @@ export struct ReaderControlDirectoryContent {
         .width(Math.max(0, this.availableWidth - 2)).height(this.listViewportHeight())
         .position({ x: 1, y: this.listTop() }).clip(true)
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
-      if (this.directoryScrolled && this.progress > 0.9 && !this.shortContent) {
+      if (this.directoryScrolled && this.progress > 0.9 && !this.shortContent && !this.isFrostedInner()) {
         Row()
           .width(Math.max(0, this.availableWidth - 2)).height(8)
           .position({ x: 1, y: this.listTop() })
@@ -1383,19 +1383,6 @@ export struct ReaderControlDirectoryContent {
       }
       if (!this.shortContent && this.tab === 'directory' && this.contentGeometry().footerViewportHeight > 0) {
         Stack({ alignContent: Alignment.Bottom }) {
-          Column()
-            .width('100%').height(54 + 18)
-            .position({ x: 0, y: -18 })
-            .linearGradient({
-              direction: GradientDirection.Top,
-              colors: [
-                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
-                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), 0.68],
-                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
-              ],
-            })
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no');
           Row({ space: 6 }) {
             Button({ type: ButtonType.Normal, stateEffect: false }) {
               Row({ space: 6 }) {

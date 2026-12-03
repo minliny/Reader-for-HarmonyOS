@@ -18,19 +18,20 @@ let cacheCleanupGeneration: number = 0;
 /** The cache-clear authority is shared with Offline. This owner retains only
  * Settings presentation facts; exact receipt/sequence/IO belong to that domain. */
 export class SettingsCacheCleanupOwner {
-  private static retainedRuntime: ReaderRuntimeOwner | undefined;
-  private static retainedOwner: SettingsCacheCleanupOwner | undefined;
+  private static readonly retainedOwners: WeakMap<ReaderRuntimeOwner, SettingsCacheCleanupOwner> = new WeakMap();
   static peekForRuntime(owner: ReaderRuntimeOwner): SettingsCacheCleanupOwner | undefined {
-    return ReaderRuntimeOwner.isCurrent(owner) && SettingsCacheCleanupOwner.retainedRuntime === owner ? SettingsCacheCleanupOwner.retainedOwner : undefined;
+    return ReaderRuntimeOwner.isCurrent(owner) ? SettingsCacheCleanupOwner.retainedOwners.get(owner) : undefined;
   }
   static forRuntime(owner: ReaderRuntimeOwner, emit: (snapshot: SettingsCacheCleanupSnapshot) => void): SettingsCacheCleanupOwner | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
-    if (SettingsCacheCleanupOwner.retainedRuntime === owner && SettingsCacheCleanupOwner.retainedOwner !== undefined) {
-      SettingsCacheCleanupOwner.retainedOwner.emit = emit;
-      return SettingsCacheCleanupOwner.retainedOwner;
+    const existing = SettingsCacheCleanupOwner.retainedOwners.get(owner);
+    if (existing !== undefined) {
+      existing.emit = emit;
+      return existing;
     }
     const current = new SettingsCacheCleanupOwner(owner, emit);
-    SettingsCacheCleanupOwner.retainedRuntime = owner; SettingsCacheCleanupOwner.retainedOwner = current; return current;
+    SettingsCacheCleanupOwner.retainedOwners.set(owner, current);
+    return current;
   }
   private readonly owner: ReaderRuntimeOwner;
   private readonly gateway: SettingsCacheGateway;

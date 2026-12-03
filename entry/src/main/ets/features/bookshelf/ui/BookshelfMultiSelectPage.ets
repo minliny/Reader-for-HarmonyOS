@@ -5,7 +5,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { APP_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -129,6 +129,7 @@ export struct BookshelfMultiSelectPage {
   private headerInputs: string = '';
   private footerInputs: string = '';
   @State private headerFontRevision: number = 0;
+  @State private headerScrolled: boolean = false;
   @State private listTextFontRevision: number = 0;
   private readonly listTextBudget: BookshelfListTextBudget = new BookshelfListTextBudget();
   private headerFontPreparationGeneration: number = 0;
@@ -136,6 +137,7 @@ export struct BookshelfMultiSelectPage {
   private measurementRevision: number = 0;
   private viewportHeight: number = 0;
   private mounted: boolean = false;
+  private readonly listScroller: Scroller = new Scroller();
   private readonly rowDataSource: BookshelfMultiSelectRowDataSource = new BookshelfMultiSelectRowDataSource();
   private readonly measurements: ReaderMeasurementStore = new ReaderMeasurementStore();
 
@@ -154,6 +156,7 @@ export struct BookshelfMultiSelectPage {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.headerScrolled = false;
     this.delayedPress.cancel();
     this.headerFontPreparationGeneration += 1;
     this.listTextFontGeneration += 1;
@@ -169,10 +172,11 @@ export struct BookshelfMultiSelectPage {
       navigationPreferences: this.appearancePreferences,
       backgroundColor: pageBackground,
       floatingHeader: true,
-      scrolled: false,
+      scrolled: this.headerScrolled,
       topSafeInset: Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0,
       edgeToEdgeNativeTop: false,
       footerBackground: pageBackground,
+      footerMode: 'floatingActionBar',
     });
   }
 
@@ -218,7 +222,7 @@ export struct BookshelfMultiSelectPage {
         .padding({ top: this.geometry.content.startInset, bottom: this.geometry.content.endInset })
         .justifyContent(FlexAlign.Center);
     } else {
-    List({ space: GRID_ROW_GAP }) {
+    List({ space: GRID_ROW_GAP, scroller: this.listScroller }) {
       if (hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter)) {
         ListItem() {
           Row() {
@@ -260,7 +264,13 @@ export struct BookshelfMultiSelectPage {
     .contentEndOffset(readerScrollEndOffset(this.scrollLayout()))
     .alignListItem(ListItemAlign.Center)
     .scrollBar(BarState.Off)
-    .onScrollStart((): void => this.delayedPress.cancel());
+    .onScrollStart((): void => this.delayedPress.cancel())
+    .onDidScroll((): void => {
+      let offset = 0;
+      try { offset = this.listScroller.currentOffset()?.yOffset ?? 0; } catch (_unbound) { offset = 0; }
+      const scrolled = offset > 4;
+      if (this.headerScrolled !== scrolled) this.headerScrolled = scrolled;
+    });
     }
   }
 
@@ -289,7 +299,8 @@ export struct BookshelfMultiSelectPage {
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
       ? { role: 'fixed-header', id: 'bookshelf-multi-select-header', expectedTopGapVp: 0 } as LayoutInvariantTag : undefined)
     .padding({ left: 20, right: 20, top: 7, bottom: 7 })
-    .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
+    .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(true))
+    .onTouch((): void => {});
   }
 
   @Builder
@@ -366,10 +377,15 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private selectionCard(book: ShelfBook) {
+    this.selectionCardResolved(this.currentBook(book));
+  }
+
+  @Builder
+  private selectionCardResolved(resolved: ShelfBook) {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.BottomEnd }) {
-        if (this.hasCover(this.currentBook(book))) {
-          ForEach([this.coverUrl(this.currentBook(book)) ?? ''], (url: string): void => {
+        if (this.hasCover(resolved)) {
+          ForEach([this.coverUrl(resolved) ?? ''], (url: string): void => {
             Image(url)
               .width(this.cardWidth())
               .height(this.coverHeight())
@@ -380,25 +396,25 @@ export struct BookshelfMultiSelectPage {
           }, (url: string): string => url);
         } else {
           NoCoverCover({ coverWidth: this.cardWidth(), coverHeight: this.coverHeight(),
-            glyph: noCoverGlyph(this.currentBook(book).title),
-            kindLabel: ShelfBookPresentation.coverKindLabel(this.currentBook(book)),
-            author: this.currentBook(book).author });
+            glyph: noCoverGlyph(resolved.title),
+            kindLabel: ShelfBookPresentation.coverKindLabel(resolved),
+            author: resolved.author });
         }
 
-        this.selectionBadge(book, 4);
+        this.selectionBadge(resolved, 4);
       }
       .width(this.cardWidth())
       .height(this.coverHeight())
       .backgroundColor(readerAppColor(
-        this.hasCover(this.currentBook(book))
+        this.hasCover(resolved)
           ? 'app.cover.placeholder'
-          : (this.currentBook(book).contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
+          : (resolved.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
         this.appThemeScheme,
       ))
       .borderRadius(8)
       .clip(true);
 
-      Text(this.currentBook(book).title)
+      Text(resolved.title)
         .width(this.cardWidth())
         .fontFamily(TYPE_SHELF_SELECTION_TITLE.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_TITLE.fontWeight)
@@ -408,7 +424,7 @@ export struct BookshelfMultiSelectPage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
 
-      Text(this.currentBook(book).author)
+      Text(resolved.author)
         .width(this.cardWidth())
         .fontFamily(TYPE_SHELF_SELECTION_AUTHOR.fontFamily)
         .fontWeight(TYPE_SHELF_SELECTION_AUTHOR.fontWeight)
@@ -421,22 +437,21 @@ export struct BookshelfMultiSelectPage {
     .width(this.cardWidth())
     .height(this.cardHeight())
     .alignItems(HorizontalAlign.Start)
-    .attributeModifier(this.selectionRowAction(book))
+    .attributeModifier(this.selectionRowAction(resolved))
     .onTouch((event: TouchEvent): void => {
-      this.delayedPress.observe(event, this.bookKey(book), this.selectionInputEnabled());
+      this.delayedPress.observe(event, this.bookKey(resolved), this.selectionInputEnabled());
     })
-    .onClick((): void => this.toggleBook(book));
+    .onClick((): void => this.toggleBook(resolved));
   }
 
   @Builder
   private removeBar() {
     ReaderBottomActionDock({
       scheme: this.appThemeScheme,
+      mode: 'floatingActionBar',
       topRadius: 24,
       paddingTop: 12,
       paddingBottom: this.bottomInset(),
-      paddingLeft: this.leftSafeInset(),
-      paddingRight: this.rightSafeInset(),
       content: (): void => { this.removeDockContent(); },
     });
   }
@@ -549,13 +564,11 @@ export struct BookshelfMultiSelectPage {
     input.headerInsetRight = readerInteractiveSafeRight(input.metrics);
     input.footerInsetLeft = input.headerInsetLeft;
     input.footerInsetRight = input.headerInsetRight;
-    input.footerHeight = this.removeBarClearance();
+    applyReaderPageChromeFooter(input, 'floatingActionBar', this.removeBarClearance(), 20);
     input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentHorizontalSafeArea = 'interactive';
     input.contentGap = 12;
-    input.contentNativeEndInset = input.footerHeight;
-    input.contentEndInset = 20;
     this.geometry = resolveReaderPageGeometry(input);
     this.syncRowDataSource();
   }
@@ -681,10 +694,15 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private selectionListCard(book: ShelfBook) {
+    this.selectionListCardResolved(this.currentBook(book));
+  }
+
+  @Builder
+  private selectionListCardResolved(resolved: ShelfBook) {
     Row({ space: BOOKSHELF_LIST_DETAILS_GAP }) {
       Stack({ alignContent: Alignment.BottomEnd }) {
-        if (this.hasCover(this.currentBook(book))) {
-          ForEach([this.coverUrl(this.currentBook(book)) ?? ''], (url: string): void => {
+        if (this.hasCover(resolved)) {
+          ForEach([this.coverUrl(resolved) ?? ''], (url: string): void => {
             Image(url)
               .width(BOOKSHELF_LIST_COVER_WIDTH)
               .height(this.listContentHeight())
@@ -693,24 +711,24 @@ export struct BookshelfMultiSelectPage {
               .onError(this.coverErrorHandler(url));
           }, (url: string): string => url);
         } else {
-          NoCoverCover({ coverWidth: BOOKSHELF_LIST_COVER_WIDTH, coverHeight: this.listContentHeight(), glyph: noCoverGlyph(this.currentBook(book).title),
-            kindLabel: ShelfBookPresentation.coverKindLabel(this.currentBook(book)),
-            author: this.currentBook(book).author, cornerRadius: 6 });
+          NoCoverCover({ coverWidth: BOOKSHELF_LIST_COVER_WIDTH, coverHeight: this.listContentHeight(), glyph: noCoverGlyph(resolved.title),
+            kindLabel: ShelfBookPresentation.coverKindLabel(resolved),
+            author: resolved.author, cornerRadius: 6 });
         }
-        this.selectionBadge(book, 2);
+        this.selectionBadge(resolved, 2);
       }
       .width(BOOKSHELF_LIST_COVER_WIDTH)
       .height(this.listContentHeight())
       .backgroundColor(readerAppColor(
-        this.hasCover(this.currentBook(book))
+        this.hasCover(resolved)
           ? 'app.cover.placeholder'
-          : (this.currentBook(book).contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
+          : (resolved.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
         this.appThemeScheme,
       ))
       .borderRadius(6)
       .clip(true);
       ShelfBookListDetails({
-        book: this.currentBook(book), textFrame: this.listTextFrame(), targetHeight: this.listContentHeight(),
+        book: resolved, textFrame: this.listTextFrame(), targetHeight: this.listContentHeight(),
       }).layoutWeight(1).constraintSize({ minWidth: 0 });
     }
     .width(this.listCardWidth())
@@ -718,11 +736,11 @@ export struct BookshelfMultiSelectPage {
     .padding(BOOKSHELF_LIST_CARD_PADDING)
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
     .alignItems(VerticalAlign.Center)
-    .attributeModifier(this.selectionRowAction(book, readerAppColor('TOK_CARD_BG', this.appThemeScheme)))
+    .attributeModifier(this.selectionRowAction(resolved, readerAppColor('TOK_CARD_BG', this.appThemeScheme)))
     .onTouch((event: TouchEvent): void => {
-      this.delayedPress.observe(event, this.bookKey(book), this.selectionInputEnabled());
+      this.delayedPress.observe(event, this.bookKey(resolved), this.selectionInputEnabled());
     })
-    .onClick((): void => this.toggleBook(book));
+    .onClick((): void => this.toggleBook(resolved));
   }
 
   @Builder
@@ -851,15 +869,5 @@ export struct BookshelfMultiSelectPage {
   private bottomInset(): number {
     this.readerWindowMetricsRevision;
     return Math.max(12, readerStableInteractiveSafeBottom(ReaderWindowCoordinator.metrics()));
-  }
-
-  private leftSafeInset(): number {
-    this.readerWindowMetricsRevision;
-    return readerInteractiveSafeLeft(ReaderWindowCoordinator.metrics());
-  }
-
-  private rightSafeInset(): number {
-    this.readerWindowMetricsRevision;
-    return readerInteractiveSafeRight(ReaderWindowCoordinator.metrics());
   }
 }

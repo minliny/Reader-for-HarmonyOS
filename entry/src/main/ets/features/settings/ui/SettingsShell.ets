@@ -40,6 +40,8 @@ export struct SettingsShell {
   @Builder private emptySlot() {}
   homeScroller: Scroller = new Scroller();
   private readonly generalScroller: Scroller = new Scroller();
+  @State private paneOriginX: number = -1;
+  @State private paneWidthVp: number = -1;
 
   build() {
     if (this.embeddedWide) {
@@ -93,6 +95,7 @@ export struct SettingsShell {
   @Builder
   private embeddedTopBar() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: false,
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1, paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
       title: this.activeSection === 'home' ? '设置' : '通用设置' });
   }
 
@@ -112,10 +115,13 @@ export struct SettingsShell {
   }
 
   private reportOverlayOrigin(area: Area): void {
+    const x = readerPageAreaLength(area.globalPosition.x);
+    const width = readerPageAreaLength(area.width);
+    if (Number.isFinite(x)) this.paneOriginX = x;
+    if (Number.isFinite(width) && width > 0) this.paneWidthVp = width;
     if (!this.routeCurrent) return;
     // Area.globalPosition 已是 vp 单位，不能再 px2vp。
-    this.onOverlayOriginChange(readerPageAreaLength(area.globalPosition.x),
-      readerPageAreaLength(area.globalPosition.y), readerPageAreaLength(area.width), readerPageAreaLength(area.height));
+    this.onOverlayOriginChange(x, readerPageAreaLength(area.globalPosition.y), width, readerPageAreaLength(area.height));
   }
 
   private onMainTab(key: string): void {

@@ -41,5 +41,5 @@ test('manga reader drawer is self-contained with floating bottom shortcuts and z
   assert.equal(drawerSource.includes('onLocateCurrent:'), true);
   assert.equal(drawerSource.includes('onTop:'), true);
   assert.equal(drawerSource.includes('onBottom:'), true);
-  assert.equal(footerSource.includes("readerAppColor('app.directory.edgeFade'"), true);
+  assert.equal(footerSource.includes("readerAppColor('app.directory.edgeFade'"), false);
 });

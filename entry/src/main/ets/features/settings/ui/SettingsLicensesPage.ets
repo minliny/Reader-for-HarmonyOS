@@ -4,6 +4,7 @@ import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { TYPE_APP_INHERITED_BODY } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { CategorySection } from './CategorySection';
 
@@ -43,6 +44,8 @@ export struct SettingsLicensesPage {
   @State private content: string = '';
   @State private loading: boolean = false;
   @State private failed: boolean = false;
+  @State private paneOriginX: number = 0;
+  @State private paneWidth: number = 0;
   private requestId: number = 0;
   private readonly scroller: Scroller = new Scroller();
   onBack: () => void = (): void => {};
@@ -61,12 +64,19 @@ export struct SettingsLicensesPage {
       scroller: this.scroller,
       header: (): void => { this.pageHeader(); },
       content: (): void => { this.pageContent(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      const width = readerPageAreaLength(next.width);
+      if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.1) this.paneOriginX = originX;
+      if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
     });
   }
 
   @Builder
   private pageHeader() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       title: this.selected?.label ?? '开源许可与声明', onBack: (): void => {
         if (this.current && !this.closeDocument()) this.onBack();
       } });

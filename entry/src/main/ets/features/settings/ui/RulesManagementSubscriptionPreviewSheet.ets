@@ -104,7 +104,7 @@ export struct RulesManagementSubscriptionPreviewSheet {
   @Builder
   private subscriptionPreviewDialog(widthVp: number) {
     ReaderDialogSurface({
-      specId: 'source-v9-check',
+      specId: 'rules-subscription-preview',
       containerWidthVp: widthVp,
       title: `确认书源订阅更新 · ${this.previewState.subscription.name}`,
       showCloseButton: true,

@@ -240,6 +240,9 @@ export class SharedDownloadCoordinator {
     let stage: DownloadOperationStage = 'intent-resolve';
     let lastConfirmed: DownloadOperationConfirmation = 'none';
     let createdTransientIntent = false;
+    let previousStatus: SharedDownloadJobStatus | undefined;
+    let previousRequested: number[] = [];
+    let previousPaused: number[] = [];
     return this.serialized(key, async (): Promise<SharedDownloadAcceptance | undefined> => {
       let intent = this.intents.get(key);
       if (intent === undefined) {
@@ -262,6 +265,9 @@ export class SharedDownloadCoordinator {
       if (target.chapterIndexes !== undefined) await this.assertChapterIdentities(intent, selected);
       const active = this.executions.get(key);
       const wasRunning = active !== undefined;
+      previousStatus = intent.status;
+      previousRequested = intent.requestedIndexes.slice();
+      previousPaused = intent.pausedIndexes.slice();
       if (action === 'pause') {
         const requested = new Set(intent.requestedIndexes);
         intent.pausedIndexes = this.union(intent.pausedIndexes, selected.filter(index => requested.has(index)));
@@ -354,7 +360,16 @@ export class SharedDownloadCoordinator {
         throw new SharedDownloadProjectionRefreshError(action, error);
       }
       if (intent !== undefined && this.current()) {
-        intent.status = 'failed'; intent.error = this.publicFailure(error as Error); intent.updatedAt = Date.now();
+        if (action === 'delete' && previousStatus === 'completed' && lastConfirmed !== 'content-deleted') {
+          intent.status = 'completed';
+          intent.requestedIndexes = previousRequested;
+          intent.pausedIndexes = previousPaused;
+          intent.error = '';
+        } else {
+          intent.status = 'failed';
+          intent.error = this.publicFailure(error as Error);
+        }
+        intent.updatedAt = Date.now();
         try { await this.persist(); this.publish(); }
         catch (persistenceError) {
           this.controlDiagnostic(action, 'state-persist', lastConfirmed, persistenceError);
@@ -870,16 +885,23 @@ export class SharedDownloadCoordinator {
     return this.intentWrites.request();
   }
   private intentSnapshot(): SharedDownloadIntent[] {
-    return Array.from(this.intents.values(), (intent: SharedDownloadIntent): SharedDownloadIntent => {
+    const rows: SharedDownloadIntent[] = [];
+    for (const intent of this.intents.values()) {
+      if (intent.status === 'cancelled' && intent.requestedIndexes.length === 0 &&
+        intent.pausedIndexes.length === 0 && intent.retainedIndexes.length === 0 &&
+        intent.preservedRetentions.length === 0) {
+        continue;
+      }
       const book = intent.book;
       const position = book.readingPosition;
-      return { version: intent.version, key: intent.key,
+      rows.push({ version: intent.version, key: intent.key,
         book: { ...book, readingPosition: position === undefined ? undefined : { ...position } },
         session: this.persistedSession(intent.session), requestedIndexes: intent.requestedIndexes.slice(),
         retainedIndexes: intent.retainedIndexes.slice(), preservedRetentions: intent.preservedRetentions.map(row =>
           ({ chapterIndex: row.chapterIndex, chapterId: row.chapterId })),
-        pausedIndexes: intent.pausedIndexes.slice(), status: intent.status, error: intent.error, updatedAt: intent.updatedAt };
-    });
+        pausedIndexes: intent.pausedIndexes.slice(), status: intent.status, error: intent.error, updatedAt: intent.updatedAt });
+    }
+    return rows;
   }
   private serialized<T>(key: string, operation: () => Promise<T>): Promise<T> {
     const prior = this.operations.get(key) ?? Promise.resolve();

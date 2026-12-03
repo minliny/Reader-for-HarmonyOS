@@ -89,10 +89,29 @@ class DownloadChapterDataSource implements IDataSource {
         continue;
       }
       for (let index = 0; index < next.length; index += 1) {
-        if (next[index] !== previous[index]) listener.onDataChange(index);
+        if (!sameDownloadChapterView(next[index], previous[index])) listener.onDataChange(index);
       }
     }
   }
+}
+
+function sameDownloadChapterView(left: DownloadChapterView, right: DownloadChapterView | undefined): boolean {
+  return right !== undefined &&
+    left.key === right.key &&
+    left.sourceId === right.sourceId &&
+    left.bookId === right.bookId &&
+    left.index === right.index &&
+    left.title === right.title &&
+    left.chapterId === right.chapterId &&
+    left.navigable === right.navigable &&
+    left.level === right.level &&
+    left.localComplete === right.localComplete &&
+    left.stateLabel === right.stateLabel &&
+    left.queueState === right.queueState &&
+    left.cachedBytes === right.cachedBytes &&
+    left.mangaManifestVersion === right.mangaManifestVersion &&
+    left.mangaTotalPages === right.mangaTotalPages &&
+    left.mangaSavedPages === right.mangaSavedPages;
 }
 
 /** Owns the chapter scroller and exact chapter input, return focus and reading handoff proofs. */

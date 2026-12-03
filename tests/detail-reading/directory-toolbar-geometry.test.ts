@@ -17,8 +17,11 @@ test('catalog and reader directory spend 36vp per icon with adjacent 44vp respon
       actionsWidth: DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP + DIRECTORY_CATALOG_SORT_PILL_WIDTH });
   assert.deepEqual(readerDirectoryToolbarBudget(320, true, 36, 78, 0, true, false),
     { stacked: false, height: 44, fieldMinimumWidth: 146, actionsWidth: DIRECTORY_CATALOG_SORT_PILL_WIDTH });
+  const chapterActionsWidth = 2 * DIRECTORY_TOOL_SIZE + DIRECTORY_CATALOG_SORT_PILL_WIDTH + 2 * DIRECTORY_TOOL_GAP;
   assert.deepEqual(readerDirectoryToolbarBudget(320, true, 36, 78),
-    { stacked: false, height: 44, fieldMinimumWidth: 142, actionsWidth: 124 });
+    { stacked: true, height: 88, fieldMinimumWidth: 142, actionsWidth: chapterActionsWidth });
+  assert.deepEqual(readerDirectoryToolbarBudget(360, true, 36, 78),
+    { stacked: false, height: 44, fieldMinimumWidth: 142, actionsWidth: chapterActionsWidth });
   assert.equal(readerDirectoryToolbarBudget(320, false, 36, 78).actionsWidth, 0);
 });
 
@@ -140,7 +143,7 @@ test('full directory pages align top bar, toolbar visible top inset, bottom fade
 
   // Manga toolbar top clearance: mangaVisibleTopInset accounts for toolbar height (content.startInset), and toolbar has bottom hairline.
   assert.match(bookDirectorySource, /private mangaVisibleTopInset\(\): number \{\s*return this\.mangaFlowFooter\(\) \? this\.geometry\.header\.bottom : this\.geometry\.content\.startInset;/);
-  assert.equal(bookDirectorySource.includes("readerAppColor('app.detail.footerFadeSolid'"), true);
+  assert.equal(bookDirectorySource.includes("readerAppColor('app.detail.footerFadeSolid'"), false);
   assert.equal(navListSource.includes('if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0)'), true);
 
   // Floating quick actions dock uses compact 52vp single-line height formula at 1x font scale.

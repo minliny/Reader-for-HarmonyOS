@@ -713,9 +713,9 @@ export class ReaderPageTurnRuntimeHost {
         const measured = document.measured();
         measured.adjacentMeasurementContext = context;
         measured.beginMeasurement(scene.lifecycle());
-        return scene.phase() === 'measuring';
+        return measured.isAdjacentMeasurementRunning();
       },
-      clearContext: (): void => { document.measured().adjacentMeasurementContext = undefined; },
+      clearContext: (): void => { document.measured().clearAdjacentMeasurementContext(); },
       finishContext: (): void => document.measured().finishAdjacentMeasurementContext(),
       retirePreviousDiscovery: (): void => {
         const measured = document.measured();

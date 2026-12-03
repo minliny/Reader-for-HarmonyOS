@@ -152,7 +152,9 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
   private notifyCoreChanged(index: number): void {
     const displayIndex = this.displayIndex(index);
     if (displayIndex === undefined) return;
-    for (const listener of this.listeners) listener.onDataChange(displayIndex);
+    for (const listener of this.listeners) {
+      listener.onDatasetChange([{ type: DataOperationType.CHANGE, index: displayIndex }]);
+    }
   }
 
   currentView(): ReaderDirectoryNavigationReady | undefined { return this.view; }
@@ -296,7 +298,7 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
       notifyKeyedListDiff(this.listeners, ops);
       return;
     }
-    for (const listener of this.listeners) listener.onDataReloaded();
+    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.RELOAD }]);
   }
 
   admit(offset: number, page: ReaderDirectoryNavigationPage): void {

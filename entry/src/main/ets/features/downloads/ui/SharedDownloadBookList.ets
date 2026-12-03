@@ -26,7 +26,7 @@ import { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindow
 import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
 import { currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
-import { readerSurfaceElevation, readerFrostedBarMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation, readerFrostedSurfaceElevation, readerFrostedBarMaterial, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
@@ -437,7 +437,21 @@ export class SharedDownloadBookListOwner {
     this.view.publishViewState();
   }
 
-  visibleBooks(): DownloadBookView[] { return filterDownloadBooks(this.view.input.books(), this.view.filters()); }
+  private cachedVisibleBooksSource?: DownloadBookView[];
+  private cachedVisibleFiltersKey: string = '';
+  private cachedVisibleBooksResult: DownloadBookView[] = [];
+
+  visibleBooks(): DownloadBookView[] {
+    const books = this.view.input.books();
+    const filters = this.view.filters();
+    const key = `${filters.query}\0${filters.type}\0${filters.state}\0${filters.sourceId}\0${filters.sort}\0${filters.direction}`;
+    if (this.cachedVisibleBooksSource !== books || this.cachedVisibleFiltersKey !== key) {
+      this.cachedVisibleBooksSource = books;
+      this.cachedVisibleFiltersKey = key;
+      this.cachedVisibleBooksResult = filterDownloadBooks(books, filters);
+    }
+    return this.cachedVisibleBooksResult;
+  }
 
   detail(): DownloadBookView | undefined { return this.view.input.books().find((book: DownloadBookView): boolean => book.key === this.view.frame.mount.detailKey()); }
 
@@ -1011,12 +1025,17 @@ interface SharedDownloadBookRowInput {
 
 @Builder
 export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input: SharedDownloadBookRowInput) {
+  SharedDownloadBookRowResolved(owner, input, input.book());
+}
+
+@Builder
+function SharedDownloadBookRowResolved(owner: SharedDownloadBookListOwner, input: SharedDownloadBookRowInput, book: DownloadBookView) {
   Row({ space: 12 }) {
     if (!input.secondary && owner.view.frame.mount.managing()) {
-      if (input.book().sourceId !== 'local') {
+      if (book.sourceId !== 'local') {
         Stack({ alignContent: Alignment.Center }) {
-          Checkbox().select(owner.paint().selectedBookKeys.includes(input.book().key)).width(18).height(18)
-            .accessibilityText(`选择书籍：${input.book().title}，${owner.authorSource(input.book())}`)
+          Checkbox().select(owner.paint().selectedBookKeys.includes(book.key)).width(18).height(18)
+            .accessibilityText(`选择书籍：${book.title}，${owner.authorSource(book)}`)
             .responseRegion(readerActionTouchRegion(18, 18))
             .selectedColor(downloadVisualColor('green', owner.view.frame.scheme()))
             .unselectedColor(downloadVisualColor('muted', owner.view.frame.scheme()))
@@ -1031,74 +1050,74 @@ export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input:
       }
     }
     Stack() {
-      SharedDownloadBookCover({ bookKey: input.book().key, coverUrl: input.book().coverUrl ?? '',
+      SharedDownloadBookCover({ bookKey: book.key, coverUrl: book.coverUrl ?? '',
         presentationGeneration: input.ownerGeneration, coverWidth: DOWNLOAD_VISUAL.coverWidth,
         coverHeight: DOWNLOAD_VISUAL.coverHeight, cornerRadius: DOWNLOAD_VISUAL.coverRadius,
-        bookTitle: input.book().title,
-        kindLabel: input.book().contentKind === undefined ? '' : input.book().contentKind === 'manga' ? '漫画' : '小说' });
+        bookTitle: book.title,
+        kindLabel: book.contentKind === undefined ? '' : book.contentKind === 'manga' ? '漫画' : '小说' });
     }.width(DOWNLOAD_VISUAL.coverWidth).height(DOWNLOAD_VISUAL.coverHeight).borderRadius(DOWNLOAD_VISUAL.coverRadius).clip(true)
       .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.cover.border', owner.view.frame.scheme()) })
-      .backgroundColor(downloadVisualColor(input.book().contentKind === 'manga' ? 'softGreen' : 'soft', owner.view.frame.scheme()));
+      .backgroundColor(downloadVisualColor(book.contentKind === 'manga' ? 'softGreen' : 'soft', owner.view.frame.scheme()));
     Column({ space: 0 }) {
       Row({ space: DOWNLOAD_VISUAL.bookTopGap }) {
-        Text(input.secondary ? downloadChapterBookTitle(input.book()) : input.book().title)
+        Text(input.secondary ? downloadChapterBookTitle(book) : book.title)
           .fontFamily(TYPE_DOWNLOAD_BOOK_TITLE.fontFamily).fontWeight(TYPE_DOWNLOAD_BOOK_TITLE.fontWeight)
           .fontSize(TYPE_DOWNLOAD_BOOK_TITLE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_BOOK_TITLE.lineHeightFp, TYPE_DOWNLOAD_BOOK_TITLE.fontSizeFp)).halfLeading(true)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(downloadVisualColor('ink', owner.view.frame.scheme())).layoutWeight(1).textAlign(TextAlign.Start).wordBreak(WordBreak.BREAK_WORD);
-        if (!input.secondary && input.book().contentKind !== undefined) {
-          Text(input.book().contentKind === 'manga' ? '漫画' : '小说')
+        if (!input.secondary && book.contentKind !== undefined) {
+          Text(book.contentKind === 'manga' ? '漫画' : '小说')
             .fontFamily(TYPE_DOWNLOAD_TAG.fontFamily).fontWeight(TYPE_DOWNLOAD_TAG.fontWeight)
             .fontSize(TYPE_DOWNLOAD_TAG.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_TAG.lineHeightFp, TYPE_DOWNLOAD_TAG.fontSizeFp)).halfLeading(true)
-            .fontColor(input.book().contentKind === 'manga' ?
+            .fontColor(book.contentKind === 'manga' ?
               readerAppColor('app.status.warning', owner.view.frame.scheme()) :
               downloadVisualColor('green', owner.view.frame.scheme()))
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .backgroundColor(input.book().contentKind === 'manga' ?
+            .backgroundColor(book.contentKind === 'manga' ?
               readerAppColor('app.status.warningSoft', owner.view.frame.scheme()) :
               downloadVisualColor('softGreen', owner.view.frame.scheme()))
             .borderRadius(6).flexShrink(0);
         }
-        if (!input.secondary && !owner.view.frame.mount.managing() && input.book().sourceId !== 'local') {
+        if (!input.secondary && !owner.view.frame.mount.managing() && book.sourceId !== 'local') {
           Stack({ alignContent: Alignment.Center }) {
-            SharedDownloadMoreButton(owner.view.frame, { label: (): string => `${input.book().title}的书籍操作`, action: (): void => {
+            SharedDownloadMoreButton(owner.view.frame, { label: (): string => `${book.title}的书籍操作`, action: (): void => {
               const current = owner.eventBook(input.book, input.ownerGeneration);
               if (current === undefined) return;
               owner.view.actions.openBookActions(current.key);
-            }, chapter: false, focusTarget: (): string => 'book-menu:' + input.book().key });
+            }, chapter: false, focusTarget: (): string => 'book-menu:' + book.key });
           }.width(DOWNLOAD_VISUAL.moreWidth).constraintSize({ minHeight: 22 });
         }
       }.constraintSize({ minHeight: Math.max(22, Math.ceil(20 * owner.view.frame.fontScale())) }).width('100%').alignItems(VerticalAlign.Center);
-      Text(owner.authorSource(input.book())).fontFamily(TYPE_DOWNLOAD_SOURCE.fontFamily).fontWeight(TYPE_DOWNLOAD_SOURCE.fontWeight)
+      Text(owner.authorSource(book)).fontFamily(TYPE_DOWNLOAD_SOURCE.fontFamily).fontWeight(TYPE_DOWNLOAD_SOURCE.fontWeight)
         .fontSize(TYPE_DOWNLOAD_SOURCE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_SOURCE.lineHeightFp, TYPE_DOWNLOAD_SOURCE.fontSizeFp)).halfLeading(true)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).width('100%')
         .constraintSize({ minHeight: Math.ceil(16 * owner.view.frame.fontScale()) }).margin({ top: 3 });
       Row({ space: 8 }) {
-        Text(owner.downloadCount(input.book(), input.secondary)).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
+        Text(owner.downloadCount(book, input.secondary)).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
           .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(downloadVisualColor('muted', owner.view.frame.scheme())).layoutWeight(1)
           .constraintSize({ minHeight: Math.ceil(15 * owner.view.frame.fontScale()) });
         if (input.secondary) {
-          Text(input.book().stateLabel === '下载失败' ? '下载失败' : input.book().totalChapters === undefined ? '' : `目录 ${input.book().totalChapters}${sharedDownloadChapterUnit(input.book())}`)
+          Text(book.stateLabel === '下载失败' ? '下载失败' : book.totalChapters === undefined ? '' : `目录 ${book.totalChapters}${sharedDownloadChapterUnit(book)}`)
             .fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(TYPE_DOWNLOAD_META.fontWeight)
             .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
-            .fontColor(downloadVisualColor(input.book().stateLabel === '下载失败' ? 'danger' : 'green', owner.view.frame.scheme()));
-        } else if (input.book().stateLabel.length > 0) {
-          DownloadStatusButton(owner, { book: input.book, ownerGeneration: input.ownerGeneration });
+            .fontColor(downloadVisualColor(book.stateLabel === '下载失败' ? 'danger' : 'green', owner.view.frame.scheme()));
+        } else if (book.stateLabel.length > 0) {
+          DownloadStatusButton(owner, { book: input.book, ownerGeneration: input.ownerGeneration }, book);
         }
       }.width('100%').alignItems(VerticalAlign.Center)
         .constraintSize({ minHeight: input.secondary ? Math.ceil(16 * owner.view.frame.fontScale()) : readerScaledControlHeight(26, 15, owner.view.frame.fontScale()) })
         .margin({ top: 6 });
-      if (input.book().stateLabel === '下载失败' && (input.book().downloadError?.trim().length ?? 0) > 0) {
-        Text(input.book().downloadError ?? '').fontFamily(TYPE_DOWNLOAD_META_LINE.fontFamily).fontWeight(TYPE_DOWNLOAD_META_LINE.fontWeight)
+      if (book.stateLabel === '下载失败' && (book.downloadError?.trim().length ?? 0) > 0) {
+        Text(book.downloadError ?? '').fontFamily(TYPE_DOWNLOAD_META_LINE.fontFamily).fontWeight(TYPE_DOWNLOAD_META_LINE.fontWeight)
           .fontSize(TYPE_DOWNLOAD_META_LINE.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META_LINE.lineHeightFp, TYPE_DOWNLOAD_META_LINE.fontSizeFp)).halfLeading(true)
           .fontColor(downloadVisualColor('danger', owner.view.frame.scheme())).width('100%').wordBreak(WordBreak.BREAK_WORD)
           .margin({ top: 6 });
       }
-      if (input.book().progressPercent !== undefined) {
-        Progress({ value: input.book().progressPercent ?? 0, total: 100, type: ProgressType.Linear })
+      if (book.progressPercent !== undefined) {
+        Progress({ value: book.progressPercent ?? 0, total: 100, type: ProgressType.Linear })
           .width('100%').height(3.5).borderRadius(2).margin({ top: 8 })
           .color(downloadVisualColor('green', owner.view.frame.scheme()))
           .backgroundColor(readerAppColor('app.segment.surface', owner.view.frame.scheme()))
@@ -1108,18 +1127,18 @@ export function SharedDownloadBookRow(owner: SharedDownloadBookListOwner, input:
       .justifyContent(FlexAlign.Center);
   }.width('100%').alignItems(VerticalAlign.Center)
     .padding({ left: 12, right: 12, top: DOWNLOAD_VISUAL.bookPaddingY, bottom: DOWNLOAD_VISUAL.bookPaddingY })
-    .id(input.secondary ? '' : sharedDownloadFocusKey('book-title:' + input.book().key))
+    .id(input.secondary ? '' : sharedDownloadFocusKey('book-title:' + book.key))
     .accessibilityRole(AccessibilityRoleType.BUTTON)
-    .accessibilityText(input.secondary ? '' : (owner.view.frame.mount.managing() && input.book().sourceId === 'local'
-      ? `${input.book().title}，本地导入，无需下载管理`
-      : `${input.book().title}，${owner.authorSource(input.book())}，${owner.downloadCount(input.book(), false)}` +
-        (owner.view.frame.mount.managing() ? `，${owner.paint().selectedBookKeys.includes(input.book().key) ? '取消选择' : '选择'}` : '，打开书籍')))
-    .accessibilitySelected(!input.secondary && owner.view.frame.mount.managing() && input.book().sourceId !== 'local' && owner.paint().selectedBookKeys.includes(input.book().key))
-    .accessibilityLevel(input.secondary || (owner.view.frame.mount.managing() && input.book().sourceId === 'local') ? 'no' : 'yes')
-    .focusable(!input.secondary && !(owner.view.frame.mount.managing() && input.book().sourceId === 'local') && owner.view.frame.uiInputIsCurrent(input.ownerGeneration) && !owner.view.actions.modalBlocking())
-    .enabled(input.secondary || !(owner.view.frame.mount.managing() && input.book().sourceId === 'local'))
-    .opacity(!input.secondary && owner.view.frame.mount.managing() && input.book().sourceId === 'local' ? DOWNLOAD_VISUAL.disabledOpacity : 1)
-    .onClick((): void => { if (!input.secondary && !(owner.view.frame.mount.managing() && input.book().sourceId === 'local')) owner.view.openBook(input.book(), input.ownerGeneration); })
+    .accessibilityText(input.secondary ? '' : (owner.view.frame.mount.managing() && book.sourceId === 'local'
+      ? `${book.title}，本地导入，无需下载管理`
+      : `${book.title}，${owner.authorSource(book)}，${owner.downloadCount(book, false)}` +
+        (owner.view.frame.mount.managing() ? `，${owner.paint().selectedBookKeys.includes(book.key) ? '取消选择' : '选择'}` : '，打开书籍')))
+    .accessibilitySelected(!input.secondary && owner.view.frame.mount.managing() && book.sourceId !== 'local' && owner.paint().selectedBookKeys.includes(book.key))
+    .accessibilityLevel(input.secondary || (owner.view.frame.mount.managing() && book.sourceId === 'local') ? 'no' : 'yes')
+    .focusable(!input.secondary && !(owner.view.frame.mount.managing() && book.sourceId === 'local') && owner.view.frame.uiInputIsCurrent(input.ownerGeneration) && !owner.view.actions.modalBlocking())
+    .enabled(input.secondary || !(owner.view.frame.mount.managing() && book.sourceId === 'local'))
+    .opacity(!input.secondary && owner.view.frame.mount.managing() && book.sourceId === 'local' ? DOWNLOAD_VISUAL.disabledOpacity : 1)
+    .onClick((): void => { if (!input.secondary && !(owner.view.frame.mount.managing() && book.sourceId === 'local')) owner.view.openBook(input.book(), input.ownerGeneration); })
     .backgroundColor(readerAppColor('TOK_CARD_BG', owner.view.frame.scheme()))
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', owner.view.frame.scheme()) })
     .borderRadius(14);
@@ -1131,49 +1150,49 @@ interface DownloadStatusButtonInput {
 }
 
 @Builder
-function DownloadStatusButton(owner: SharedDownloadBookListOwner, input: DownloadStatusButtonInput) {
-  if (input.book().statusAction === 'completed') {
+function DownloadStatusButton(owner: SharedDownloadBookListOwner, input: DownloadStatusButtonInput, book: DownloadBookView) {
+  if (book.statusAction === 'completed') {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 4 }) {
-        Image(owner.statusIcon(input.book())).width(13).height(13)
-        .attributeModifier(readerSvgTint(owner.statusInk(input.book())));
+        Image(owner.statusIcon(book)).width(13).height(13)
+        .attributeModifier(readerSvgTint(owner.statusInk(book)));
         Text('阅读').fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
           .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(owner.statusInk(input.book())).textAlign(TextAlign.Center);
+          .fontColor(owner.statusInk(book)).textAlign(TextAlign.Center);
       }.justifyContent(FlexAlign.Center);
-    }.id(sharedDownloadFocusKey('book-status:' + input.book().key))
+    }.id(sharedDownloadFocusKey('book-status:' + book.key))
       .flexShrink(0).constraintSize({ minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112), minHeight: readerScaledControlHeight(26, 15, owner.view.frame.fontScale()) })
       .responseRegion(readerUnionTouchRegion('100%', readerScaledControlHeight(26, 15, owner.view.frame.fontScale())))
-      .padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(input.book()))
-      .border({ width: TOK_BORDER_W, color: owner.statusBorder(input.book()) })
+      .padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(book))
+      .border({ width: TOK_BORDER_W, color: owner.statusBorder(book) })
       .enabled(!owner.view.frame.mount.managing()).opacity(owner.view.frame.mount.managing() ? DOWNLOAD_VISUAL.disabledOpacity : 1)
-      .accessibilityText(`${input.book().title}，阅读`).onClick((): void => {
+      .accessibilityText(`${book.title}，阅读`).onClick((): void => {
         const current = owner.eventBook(input.book, input.ownerGeneration);
         if (current !== undefined) owner.readCompletedBook(current, input.ownerGeneration);
       });
-  } else if (input.book().statusAction === 'local') {
+  } else if (book.statusAction === 'local') {
     Row({ space: 4 }) {
-      Text(input.book().stateLabel).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
+      Text(book.stateLabel).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
         .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(owner.statusInk(input.book())).textAlign(TextAlign.Center);
+        .fontColor(owner.statusInk(book)).textAlign(TextAlign.Center);
     }.justifyContent(FlexAlign.Center).flexShrink(0).constraintSize({
       minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112), minHeight: readerScaledControlHeight(26, 15, owner.view.frame.fontScale()),
-    }).padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(input.book()))
-      .border({ width: TOK_BORDER_W, color: owner.statusBorder(input.book()) });
+    }).padding({ left: 10, right: 10 }).borderRadius(999).backgroundColor(owner.statusSurface(book))
+      .border({ width: TOK_BORDER_W, color: owner.statusBorder(book) });
   } else {
   Button({ type: ButtonType.Normal }) {
     Row({ space: 4 }) {
-      Image(owner.statusIcon(input.book())).width(13).height(13)
-        .attributeModifier(readerSvgTint(owner.statusInk(input.book())));
-      Text(owner.statusActionLabel(input.book())).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
+      Image(owner.statusIcon(book)).width(13).height(13)
+        .attributeModifier(readerSvgTint(owner.statusInk(book)));
+      Text(owner.statusActionLabel(book)).fontFamily(TYPE_DOWNLOAD_META.fontFamily).fontWeight(500)
         .fontSize(TYPE_DOWNLOAD_META.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_DOWNLOAD_META.lineHeightFp, TYPE_DOWNLOAD_META.fontSizeFp)).halfLeading(true)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(owner.statusInk(input.book()))
+        .fontColor(owner.statusInk(book))
         .textAlign(TextAlign.Center);
     }.justifyContent(FlexAlign.Center);
-  }.id(sharedDownloadFocusKey('book-status:' + input.book().key))
+  }.id(sharedDownloadFocusKey('book-status:' + book.key))
     .flexShrink(0)
     .constraintSize({
       minWidth: readerScaledWidth(56, owner.view.frame.fontScale(), 112),
@@ -1184,10 +1203,10 @@ function DownloadStatusButton(owner: SharedDownloadBookListOwner, input: Downloa
       readerScaledControlHeight(26, 15, owner.view.frame.fontScale()),
     ))
     .padding({ left: 10, right: 10 }).borderRadius(999)
-    .backgroundColor(owner.statusSurface(input.book()))
-    .border({ width: TOK_BORDER_W, color: owner.statusBorder(input.book()) })
+    .backgroundColor(owner.statusSurface(book))
+    .border({ width: TOK_BORDER_W, color: owner.statusBorder(book) })
     .enabled(!owner.view.frame.mount.managing()).opacity(owner.view.frame.mount.managing() ? DOWNLOAD_VISUAL.disabledOpacity : 1)
-    .accessibilityText(owner.statusActionAccessibility(input.book()))
+    .accessibilityText(owner.statusActionAccessibility(book))
     .onClick((): void => {
       const current = owner.eventBook(input.book, input.ownerGeneration);
       if (owner.view.frame.mount.managing() || current === undefined ||
@@ -1245,9 +1264,8 @@ export function SharedDownloadStorageDock($$: SharedDownloadBookListOwnerSlot) {
       });
   }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 14, right: 10, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native ||
-      sharedDownloadDockMaterial($$.owner.view.frame).frosted ? Color.Transparent :
-      readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native || sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      Color.Transparent : readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
     .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
       readerFrostedBarMaterial($$.owner.view.frame.scheme()) : undefined)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
@@ -1256,7 +1274,9 @@ export function SharedDownloadStorageDock($$: SharedDownloadBookListOwnerSlot) {
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(false));
   }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false))
     .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
-      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+      sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+        readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
+        readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
     .clip(false);
 }
 
@@ -1413,11 +1433,10 @@ export function SharedDownloadSelectionDock($$: SharedDownloadBookListOwnerSlot)
       }
     }.width('100%');
   }.width('100%').padding(DOWNLOAD_VISUAL.selectionPadding)
-    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native ||
-      sharedDownloadDockMaterial($$.owner.view.frame).frosted ? Color.Transparent :
-      readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native || sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      Color.Transparent : readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
     .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
-      readerFrostedBarMaterial($$.owner.view.frame.scheme()) : undefined)
+      readerFrostedPanelMaterial($$.owner.view.frame.scheme()) : undefined)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
     .borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true)).clip(true)
     .attributeModifier(new ReaderImmersiveMaterialModifier(sharedDownloadDockMaterial($$.owner.view.frame)))
@@ -1426,7 +1445,9 @@ export function SharedDownloadSelectionDock($$: SharedDownloadBookListOwnerSlot)
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(true));
   }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true))
     .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
-      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+      sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+        readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
+        readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
     .clip(false).hitTestBehavior(HitTestMode.Default)
     .responseRegion(readerLayoutCarrierResponseRegion());
 }

@@ -43,22 +43,6 @@ export struct MangaDirectoryCurrentFooter {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Column()
-          .width('100%')
-          .height(this.pillHeight() + 12 + this.bottomInset() + 26)
-          .linearGradient({
-            direction: GradientDirection.Top,
-            colors: [
-              [readerAppColor('app.directory.edgeFade', this.scheme), 0],
-              [readerAppColor('app.directory.edgeFade', this.scheme), 0.58],
-              [readerAppColor('app.directory.edgeFadeTransparent', this.scheme), 1],
-            ],
-          })
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no');
-      }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None);
-
       Column() {
         Row({ space: 6 }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {

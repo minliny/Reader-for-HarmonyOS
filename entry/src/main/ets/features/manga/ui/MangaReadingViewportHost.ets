@@ -963,10 +963,18 @@ export class MangaReadingViewportHost implements MangaDirectoryPosition, MangaCh
     if (persist) {
       this.scene.book.settingsGateway?.updateMangaFit(this.state.fitPreference).catch((error: Error): void => { if (current()) this.scene.chapter.reportError(error.message); });
     }
-    try { await controller?.setPreviewMode(this.effectiveFit() === 'contain', anchor?.ordinal ?? this.state.horizontalPage); }
-    catch (error) { if (current()) this.scene.chapter.reportError(error instanceof Error ? error.message : '漫画布局失败'); }
-    if (!current()) return;
-    if (anchor !== undefined) this.restore(anchor.ordinal, anchor.y, anchor.x ?? 0);
+    try {
+      await controller?.setPreviewMode(this.effectiveFit() === 'contain', anchor?.ordinal ?? this.state.horizontalPage);
+      if (!current()) return;
+      if (anchor !== undefined) this.restore(anchor.ordinal, anchor.y, anchor.x ?? 0);
+      else this.state.restoringAnchor = false;
+    } catch (error) {
+      if (current()) this.scene.chapter.reportError(error instanceof Error ? error.message : '漫画布局失败');
+    } finally {
+      if (anchor === undefined || !current()) {
+        this.state.restoringAnchor = false;
+      }
+    }
   }
   imageError(row: MangaStripRow): string {
     return this.scene.book.controller?.tile(row.ordinal, row.tileIndex)?.error ??

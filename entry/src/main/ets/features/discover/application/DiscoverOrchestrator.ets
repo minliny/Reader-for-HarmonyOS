@@ -84,6 +84,9 @@ export class DiscoverOrchestrator {
     if (this.presentationLease?.identity !== identity) return;
     this.sourceActionUnregister?.(); this.sourceActionUnregister = undefined;
     this.presentationLease = undefined; this.session += 1;
+    const settled = this.copy(this.presentation);
+    settled.loading = false;
+    this.presentation = settled;
   }
   isPresentationCurrent(identity: string): boolean {
     return this.presentationLease?.identity === identity && ReaderRuntimeOwner.isCurrent(this.owner) && this.currentPresentation();
@@ -168,14 +171,23 @@ export class DiscoverOrchestrator {
     this.publish({ loading: true, operation: this.copyFacts(operation, false) });
     this.enqueue(async (): Promise<void> => {
       try {
-        if (!this.isCurrentSession(session)) return;
+        if (!this.isCurrentSession(session)) {
+          if (this.presentation.loading) this.publish({ loading: false });
+          return;
+        }
         if (read.kind === 'sources') await this.loadSources(session);
         else if (read.kind === 'source') {
-          if (read.sources[read.sourceIndex]?.sourceId !== read.sourceId) return;
+          if (read.sources[read.sourceIndex]?.sourceId !== read.sourceId) {
+            this.publish({ loading: false });
+            return;
+          }
           await this.loadSource(session, read.sourceIndex, read.sources);
         } else {
           if (this.currentSource()?.sourceId !== read.sourceId ||
-            this.presentation.kinds[read.kindIndex]?.url !== read.url) return;
+            this.presentation.kinds[read.kindIndex]?.url !== read.url) {
+            this.publish({ loading: false });
+            return;
+          }
           await this.loadPage(session, read.kindIndex, read.page, read.probingNext);
         }
       } finally { if (session === this.session) this.retryQueued = false; }

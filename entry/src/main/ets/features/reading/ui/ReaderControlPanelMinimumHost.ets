@@ -79,6 +79,7 @@ export class ReaderControlPanelMinimumHost {
   private moduleMinimumIdentity: string = '';
   private moduleMinimumModule: string = '';
   private minimumFontsReady: boolean = false;
+  private minimumFontsPreparingLifecycle: number = -1;
   private readonly minimumProfiles: Map<string, ReaderControlMeasuredProfile> = new Map();
   private minimumProfileTicket: string = '';
   private minimumFactsSignature: string = '';
@@ -114,7 +115,14 @@ export class ReaderControlPanelMinimumHost {
   }
 
   prepareFonts(): void {
+    if (!this.view.mounted()) return;
+    if (this.minimumFontsReady) {
+      this.publishMinimumMeasurer();
+      return;
+    }
     const lifecycle = this.view.mountGeneration();
+    if (this.minimumFontsPreparingLifecycle === lifecycle) return;
+    this.minimumFontsPreparingLifecycle = lifecycle;
     const families: string[] = [TYPE_READER_CONTROL_BOOK_TITLE.fontFamily,
       TYPE_READER_CONTROL_CHAPTER_SOURCE.fontFamily, TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily,
       TYPE_READER_CONTROL_CHAPTER_TITLE.fontFamily,
@@ -128,12 +136,15 @@ export class ReaderControlPanelMinimumHost {
         if (!this.view.mounted() || lifecycle !== this.view.mountGeneration()) return;
         this.minimumFontsReady = true;
         this.publishMinimumMeasurer();
-      }).catch((): void => {});
+      }).catch((_error: Error): void => {
+        if (this.minimumFontsPreparingLifecycle === lifecycle) this.minimumFontsPreparingLifecycle = -1;
+      });
   }
 
   retireFontsAndMeasurers(): void {
     this.view.onIntent({ kind: 'minimumMeasurerReady', identity: this.view.facts().geometry.minimum.identity, measurer: undefined });
     this.minimumFontsReady = false;
+    this.minimumFontsPreparingLifecycle = -1;
     this.minimumProfiles.clear();
     this.basePreparedInputSource = undefined;
     this.basePreparedInputScope = '';

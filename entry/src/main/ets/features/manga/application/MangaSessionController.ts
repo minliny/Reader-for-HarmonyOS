@@ -865,9 +865,16 @@ export class MangaSessionController {
       }
       return entry.promise;
     }
+    let firstResolve: () => void = (): void => {};
+    let firstReject: (reason: Error) => void = (): void => {};
+    const firstPromise = new Promise<void>((resolve, reject): void => {
+      firstResolve = resolve;
+      firstReject = reject;
+    });
     const runLoop = async (): Promise<void> => {
       let next: (() => Promise<void>) | undefined = executeSave;
       let pendingEntry: MangaProgressPending | undefined = undefined;
+      let firstSettled = false;
       try {
         while (next !== undefined) {
           const activePending = pendingEntry;
@@ -875,13 +882,17 @@ export class MangaSessionController {
             await next();
             if (activePending !== undefined) {
               for (const w of activePending.waiters) w.resolve();
+            } else if (!firstSettled) {
+              firstSettled = true;
+              firstResolve();
             }
           } catch (error) {
             const err = error instanceof Error ? error : new Error(String(error));
             if (activePending !== undefined) {
               for (const w of activePending.waiters) w.reject(err);
-            } else {
-              throw err;
+            } else if (!firstSettled) {
+              firstSettled = true;
+              firstReject(err);
             }
           }
           pendingEntry = lane.pending;
@@ -889,6 +900,10 @@ export class MangaSessionController {
           next = pendingEntry?.execute;
         }
       } finally {
+        if (!firstSettled) {
+          firstSettled = true;
+          firstReject(new Error('MANGA_SESSION_CANCELLED'));
+        }
         const trailing = lane.pending;
         if (trailing !== undefined) {
           lane.pending = undefined;
@@ -902,7 +917,7 @@ export class MangaSessionController {
     const task = runLoop();
     lane.settled = task.then((): void => undefined, (): void => undefined);
     lanes.set(key, lane);
-    await task;
+    await firstPromise;
   }
 
   close(intent: 'exit' | 'chapter' | 'candidate' = 'exit'): Promise<void> {

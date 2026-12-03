@@ -223,7 +223,10 @@ export class RssOrchestrator {
       this.publishOperation(operation.action, operation.subscriptionId, session, 'reading',
         undefined, undefined, operation.projection.receipt.confirmation);
     }
-    this.mutationChain = this.mutationChain.then((): Promise<void> => this.loadList(session));
+    this.mutationChain = this.mutationChain.then((): Promise<void> => this.loadList(session))
+      .catch((error: Error): void => {
+        if (this.isCurrentSession(session)) this.publishRead(session, 'failed', error.message);
+      });
   }
 
   /** Retry a failed read only. Generation rejects stale or double-click intents. */
@@ -234,6 +237,8 @@ export class RssOrchestrator {
         !this.latestRead.canRetry) return;
       this.publishRead(session, 'loading');
       await this.loadList(session);
+    }).catch((error: Error): void => {
+      if (this.isCurrentSession(session)) this.publishRead(session, 'failed', error.message);
     });
   }
 
@@ -245,13 +250,25 @@ export class RssOrchestrator {
       if (!this.isCurrentSession(session) || operation === undefined ||
         operation.projection.facts.generation !== expected.projection.facts.generation ||
         !operation.projection.facts.canRetry) return;
-      if (operation.original!==undefined) {
-        const result=await this.gateway.recoverOriginalRss((): boolean => this.isCurrentSession(session),operation.original);
-        if (result.original!==undefined && result.original.operationId===operation.original.operationId && result.original.scope==='management')
-          operation.projection=projectPersistedReceipt<RssSubscription[]>({confirmation:result.original.confirmation,readback:'reading',value:operation.projection.value});
+      if (operation.original !== undefined) {
+        try {
+          const result = await this.gateway.recoverOriginalRss((): boolean => this.isCurrentSession(session), operation.original);
+          if (result.original !== undefined && result.original.operationId === operation.original.operationId && result.original.scope === 'management')
+            operation.projection = projectPersistedReceipt<RssSubscription[]>({ confirmation: result.original.confirmation, readback: 'reading', value: operation.projection.value });
+        } catch (recoveryError) {
+          this.publishOperation(operation.action, operation.subscriptionId, session, 'failed',
+            (recoveryError as Error).message, undefined, operation.projection.receipt.confirmation);
+          return;
+        }
       }
       await this.readBack(operation.action, operation.subscriptionId, session,
         operation.projection.receipt.confirmation);
+    }).catch((error: Error): void => {
+      const operation = this.latestOperation;
+      if (this.isCurrentSession(session) && operation !== undefined) {
+        this.publishOperation(operation.action, operation.subscriptionId, session, 'failed',
+          error.message, undefined, operation.projection.receipt.confirmation);
+      }
     });
   }
 
@@ -618,11 +635,15 @@ export class RssOrchestrator {
 
   private async loadList(session: number): Promise<void> {
     if (!this.isCurrentSession(session)) return;
-    const recovery=await this.gateway.recoverOriginalRss((): boolean => this.isCurrentSession(session));
-    if (recovery.original!==undefined && (recovery.original.blocked || this.latestOperation===undefined ||
-      this.latestOperation.original?.operationId===recovery.original.operationId))
-      this.publishOperation('original-recovery',recovery.original.subscriptionId,session,'reading',recovery.original.message,
-        undefined,recovery.original.confirmation);
+    try {
+      const recovery = await this.gateway.recoverOriginalRss((): boolean => this.isCurrentSession(session));
+      if (recovery.original !== undefined && (recovery.original.blocked || this.latestOperation === undefined ||
+        this.latestOperation.original?.operationId === recovery.original.operationId))
+        this.publishOperation('original-recovery', recovery.original.subscriptionId, session, 'reading', recovery.original.message,
+          undefined, recovery.original.confirmation);
+    } catch (recoveryError) {
+      logRssWarning('RSS management original recovery failed: err=%{private}s', (recoveryError as Error).message);
+    }
     let subscriptions: RssSubscription[];
     try {
       subscriptions = await this.loadSubscriptionsWithRetry();
