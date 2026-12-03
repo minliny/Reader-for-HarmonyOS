@@ -2620,6 +2620,39 @@
       "effectiveHost": "当前书架多选或书架路由的 ReaderTransientFeedback 宿主，绑定原 runtime、route、selection 和 operation 准入。",
       "retireRule": "多选页或书架路由退场、runtime 变化或原分组 operation 代次变化时拒绝旧消息，Core 写入和回执继续由 BookshelfGroupPresentation 与 BookshelfManagementOrchestrator 持有。",
       "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets#ReaderWebDavLibraryPanel.actions::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/sync/ui/ReaderWebDavLibraryPanel.ets",
+      "owner": "ReaderWebDavLibraryPanel",
+      "member": "actions",
+      "family": "shared.recovery-notice",
+      "category": "WebDAV 旧配置缺少备份加密密码时的补充引导",
+      "effectiveHost": "L0 设置「备份与恢复」页及扩展备份与同步页的 WebDAV 面板；保留原有服务器信息但 backupPasswordMissing 为真时展示，仅打开配置编辑表单。",
+      "retireRule": "面板退役、修订代次变化或补全保存备份密码后撤下；点击受 current(expected) 与 canAct() 保护。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets#ReaderBottomSheet.nativeSheetContent::shared.transient-presentation",
+      "file": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets",
+      "owner": "ReaderBottomSheet",
+      "member": "nativeSheetContent",
+      "family": "shared.transient-presentation",
+      "category": "底部原生 Sheet 内的普通短反馈公共呈现宿主",
+      "effectiveHost": "当前启用 hostTransientToast 的原生 bindSheet 底部弹层内，优先级 20，按弹层边界与底栏偏移避让。",
+      "retireRule": "弹层关闭或退场后随原生 Sheet 卸载释放公共呈现注册；短反馈事实与失效规则仍由原业务 owner 持有。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets#ReaderBottomSheet.sheetCoverContent::shared.transient-presentation",
+      "file": "entry/src/main/ets/ui/surfaces/ReaderBottomSheet.ets",
+      "owner": "ReaderBottomSheet",
+      "member": "sheetCoverContent",
+      "family": "shared.transient-presentation",
+      "category": "底部覆盖层 Sheet 内的普通短反馈公共呈现宿主",
+      "effectiveHost": "当前启用 hostTransientToast 且 frameVisible 为真的 bindContentCover 底部弹层内，优先级 20，按底栏偏移避让。",
+      "retireRule": "弹层关闭或覆盖层退场后卸载释放公共呈现注册；短反馈事实与失效规则仍由原业务 owner 持有。",
+      "status": "registered-source-entry"
     }
   ],
   "dedicatedExceptions": [

@@ -1162,7 +1162,9 @@ export struct ReaderControlDirectoryContent {
         try {
           const offset = this.scroller.currentOffset().yOffset;
           this.updateDirectoryScrolled(offset);
-        } catch (_) {}
+        } catch (_) {
+          // Scroller may not be attached yet; ignore offset query until the directory list mounts.
+        }
       })
       .onScrollStop((): void => this.observeDirectoryScrollSettled())
       .onAreaChange((_old: Area, area: Area): void => {

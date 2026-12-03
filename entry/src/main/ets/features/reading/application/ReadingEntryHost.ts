@@ -9,7 +9,7 @@ import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
 import { SourceGateway } from '../../../app/services/SourceService';
 import { LocalReadingFlowGateway, LOCAL_SOURCE_ID, type LocalReadingTocEntry } from './LocalReadingFlowGateway';
-import { LocalBookImportGateway } from '../../bookshelf/application/LocalBookImportGateway';
+import { LocalBookImportGateway } from '../../../app/services/LocalBookImportService';
 import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteReadingBookSeed, type RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
 import { sameRemoteSessionEvidence, copyRemoteReadingSession, preparedRemoteChapterMatches,

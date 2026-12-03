@@ -20,8 +20,8 @@ import type {
   LocalBookPreparation,
 } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { LocalReadingFlowGateway } from '../../reading/application/LocalReadingFlowGateway';
-import { isLocalBookPositionMigrationRequiredError } from '../../reading/application/RemoteContentAdmission';
+import { LocalReadingFlowGateway } from '../../../app/services/LocalReadingService';
+import { isLocalBookPositionMigrationRequiredError } from '../../../app/services/RemoteContentAdmission';
 
 export type { LocalImportBatch, LocalImportItem };
 

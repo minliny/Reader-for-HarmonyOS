@@ -3,10 +3,10 @@
   "version": 1,
   "contractSource": "{\n  \"format\": \"reader.storage-contract\",\n  \"version\": 1,\n  \"productCompatibilityLine\": \"0.2\",\n  \"dataFormatGenerations\": [\n    1\n  ],\n  \"acceptedDirectoryPolicies\": [\n    \"reader-directory-broad-v1\",\n    \"reader-directory-visible-content-v2\"\n  ],\n  \"normalOpen\": {\n    \"migrateExisting\": false,\n    \"acceptedLayouts\": [\n      44,\n      45,\n      46,\n      47\n    ]\n  },\n  \"layouts\": [\n    {\n      \"schemaVersion\": 44,\n      \"layoutId\": \"reader-sqlite-44-v1\",\n      \"read\": true,\n      \"write\": true,\n      \"syncProtocolVersions\": [],\n      \"syncEpochOwner\": \"none\",\n      \"syncLogReceipts\": false\n    },\n    {\n      \"schemaVersion\": 45,\n      \"layoutId\": \"reader-sqlite-45-v1\",\n      \"read\": true,\n      \"write\": true,\n      \"syncProtocolVersions\": [\n        1\n      ],\n      \"syncEpochOwner\": \"state\",\n      \"syncLogReceipts\": false\n    },\n    {\n      \"schemaVersion\": 46,\n      \"layoutId\": \"reader-sqlite-46-v1\",\n      \"read\": true,\n      \"write\": true,\n      \"syncProtocolVersions\": [\n        2\n      ],\n      \"syncEpochOwner\": \"state\",\n      \"syncLogReceipts\": true\n    },\n    {\n      \"schemaVersion\": 47,\n      \"layoutId\": \"reader-sqlite-47-v1\",\n      \"read\": true,\n      \"write\": true,\n      \"syncProtocolVersions\": [\n        2\n      ],\n      \"syncEpochOwner\": \"clock\",\n      \"syncLogReceipts\": true\n    },\n    {\n      \"schemaVersion\": 47,\n      \"layoutId\": \"reader-sqlite-47-remote\",\n      \"schemaProfileSha256\": \"78ec3da13ad542c869b6825e4c008ddffe8310edf0fc268ceb80f0e42203d28b\",\n      \"read\": true,\n      \"write\": true,\n      \"syncProtocolVersions\": [],\n      \"syncEpochOwner\": \"none\",\n      \"syncLogReceipts\": false\n    }\n  ],\n  \"migrations\": {\n    \"automaticExisting\": false,\n    \"targetSchemaVersion\": 44,\n    \"explicitLegacyRange\": [\n      0,\n      43\n    ],\n    \"preserveLegacyFactsBefore\": [\n      8,\n      9\n    ]\n  }\n}\n",
   "contractSha256": "ac94d1e219d3da64665317840584a7143dc790e0a304c4f4ce5bc3beb052aa86",
-  "coreBuildId": "a05d231d4f8480787c85d25f706cf0a9794e61dbe389315954d256751f866f23",
-  "coreBuildIdentitySha256": "34bd855372986a777e27f099cf8e277e80b02930c717fea76a7335d582fcdbd6",
-  "coreInputFingerprint": "442e7dc5f3d666e4f71b1e027579e835e4bb8db8f3017250842eb37ed4adde52",
-  "storageInspectorFingerprint": "ab019d33e5ac7b6800faf4b08bfb65c41c1afb6136873c19b34deabb9848399e",
-  "nativeSha256": "dd553235cd8cf6e68aec28f5c264ccd1b5b119bc607c5092f0010af1f4564559",
-  "nativeBytes": 50088088
+  "coreBuildId": "b0b0b685a1a1ce90a5a1e36ecbe63ae6ea757228d95fbccd79fb482879fd48e5",
+  "coreBuildIdentitySha256": "9322c10e72ec95a824f186689c839b7e9daca65789e4b8216195fa9968747529",
+  "coreInputFingerprint": "aa00a528534b75c3d80a7ba7f2c821bfec34d93e11166066967ad2ecfad247a0",
+  "storageInspectorFingerprint": "c87655a75ff737ebec67dfc88b8e35b6fa38f7315ccd70b4b298fb20ac0b1d8e",
+  "nativeSha256": "ce433f293c970afe771f3feb1d0c0887c1f721c92e847892790664177da1a443",
+  "nativeBytes": 46206128
 }

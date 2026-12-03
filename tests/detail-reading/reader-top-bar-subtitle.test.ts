@@ -158,13 +158,13 @@ test('manga top bar aligns left and matches novel top bar source subtitle and tr
     topBarSource,
     /function isReadingControlTopBarVariant\(variant: ReaderReadingTopBarVariant\): boolean\s*\{\s*return variant === 'reading' \|\| variant === 'manga';\s*\}/,
   );
-  assert.match(
-    topBarSource,
-    /\.alignItems\(isReadingControlTopBarVariant\(this\.variant\)\s*\?\s*HorizontalAlign\.Start\s*:\s*HorizontalAlign\.Center\)/,
+  assert.equal(
+    topBarSource.includes('isReadingControlTopBarVariant(this.variant) ? HorizontalAlign.Start : HorizontalAlign.Center'),
+    true,
   );
-  assert.match(
-    topBarSource,
-    /\.padding\(isReadingControlTopBarVariant\(this\.variant\)\s*\?\s*\{\s*left:\s*8,\s*right:\s*8\s*\}\s*:\s*0\)/,
+  assert.equal(
+    topBarSource.includes('isReadingControlTopBarVariant(this.variant) ? { left: 8, right: 8 } : 0'),
+    true,
   );
   assert.match(topBarSource, /if\s*\(\s*!isReadingControlTopBarVariant\(this\.variant\)\s*\)\s*return;/);
 

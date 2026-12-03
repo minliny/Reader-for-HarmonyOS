@@ -58,7 +58,6 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { LocalBookImportGateway } from '../../bookshelf/application/LocalBookImportGateway';
 import { ReaderStartupTrace } from '../../../app/ReaderStartupTrace';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -83,7 +82,10 @@ import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMe
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
 import type { ReadingSessionSource } from '../application/ReadingSessionContracts';
-import { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import {
+  LocalBookImportController,
+  ReadingSessionController as ReadingSessionFlowGateway,
+} from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
@@ -843,7 +845,7 @@ export class ReaderReadingMountHost implements ReaderReadingMountHostPort<Readin
       rematerializeLocalBook: async (current: () => boolean): Promise<boolean> => {
         const route = this.routes.current();
         if (route.sourceId !== LOCAL_READING_SOURCE_ID || !current()) return false;
-        return new LocalBookImportGateway(ReaderRuntimeOwner.current())
+        return new LocalBookImportController(ReaderRuntimeOwner.current())
           .rematerializeRetainedLocalBook(route.bookId, route.remoteBookSeed?.title);
       },
       admitFullToc: (entries: LocalReadingTocEntry[]): void => {

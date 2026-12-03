@@ -1482,20 +1482,12 @@ export class SearchOrchestrator {
   }
 
   private flushPendingPresentRefresh(): void {
-    if (this.refreshDebounceTimer >= 0) {
-      clearTimeout(this.refreshDebounceTimer);
-      this.refreshDebounceTimer = -1;
-    }
-    if (!this.sessionOpen || this.unsubscribeBooks === undefined || this.pendingPresentRefreshIdentities.size === 0) {
-      return;
-    }
+    if (this.refreshDebounceTimer >= 0) { clearTimeout(this.refreshDebounceTimer); this.refreshDebounceTimer = -1; }
+    if (!this.sessionOpen || this.unsubscribeBooks === undefined || this.pendingPresentRefreshIdentities.size === 0) return;
     const identities = Array.from(this.pendingPresentRefreshIdentities.values());
     this.pendingPresentRefreshIdentities.clear();
     void this.refreshSharedBooks({ reset: false, identities });
   }
 
-  private presentSources(sources: SearchSource[]): void {
-    this.sources = sources;
-    this.emitSources(sources);
-  }
+  private presentSources(sources: SearchSource[]): void { this.sources = sources; this.emitSources(sources); }
 }

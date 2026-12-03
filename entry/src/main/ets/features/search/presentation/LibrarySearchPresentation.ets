@@ -9,7 +9,7 @@ import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layo
 import type { RemoteReadingEntryInput } from '../../../app/services/ReadingEntryHost';
 import { readingEntryInputForShelfSnapshot } from '../../../app/services/ReadingEntryDto';
 import { readingFailureHint } from '../../../app/services/ReadingFailurePresentation';
-import { remoteReadingFailureKindOf } from '../../reading/application/RemoteContentAdmission';
+import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
 import type { RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';

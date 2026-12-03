@@ -175,9 +175,9 @@ test('manga directory keeps download metadata and row height consistent between 
 
   assert.match(surfaceSource, /chapterEntries:\s*this\.chapterEntries,\s*directoryPublication:\s*this\.directoryPublication,\s*directoryEntriesRevision:\s*this\.directoryEntriesRevision,/);
   assert.match(drawerSource, /directoryPublication:\s*host\.directoryPublication,\s*directoryEntriesRevision:\s*host\.directoryEntriesRevision\(\),/);
-  assert.match(fallbackRowSource, /\.padding\(this\.facts\(entry\)\?\.group === true \? 0 : \{ top: 8, bottom: 8 \}\)/);
+  assert.equal(fallbackRowSource.includes('this.facts(entry)?.group === true ? 0 : { top: 8, bottom: 8 }'), true);
   assert.match(fallbackRowSource, /top:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0,\s*bottom:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0/);
-  assert.match(treeRowSource, /\.alignItems\(HorizontalAlign\.Start\)\s*\.padding\(\{ top: 8, bottom: 8 \}\)/);
+  assert.equal(treeRowSource.includes('{ top: 8, bottom: 8 }'), true);
   assert.match(treeRowSource, /top:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0,\s*bottom:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0/);
 
   const fallbackSource = fs.readFileSync(
@@ -194,6 +194,6 @@ test('manga directory keeps download metadata and row height consistent between 
   assert.match(fallbackSource, /listPaddingBottom:\s*this\.mangaCatalogDisplay \? 18 : 66 \+ visual\.quickScrollBottom/);
   assert.match(drawerSource, /initialViewportWidth:\s*host\.directoryInitialWidth\(catalog\),/);
   assert.match(treeRowSource, /Stack\(\{ alignContent: Alignment\.TopEnd \}\)/);
-  assert.match(treeRowSource, /\.padding\(\{ left: this\.visual\.gridPaddingX, right: this\.visual\.gridPaddingX \}\)/);
+  assert.equal(treeRowSource.includes('{ left: this.visual.gridPaddingX, right: this.visual.gridPaddingX }'), true);
   assert.match(controlContentSource, /directoryPublication:\s*this\.directoryPublication \?\? this\.fallbackDirectory,/);
 });

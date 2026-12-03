@@ -223,6 +223,8 @@ export default class EntryAbility extends UIAbility {
     this.themeReady = trace.measure('startup.theme', (): Promise<void> => ReaderThemeHost.install(owner,
       initialSystemScheme, syncColorMode))
       .then((): void => {
+        if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
+        void new ReaderSettingsGateway(owner).load().catch((): void => {});
         setTimeout((): void => {
           if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
           const snapshot = owner.getAppearanceStore().current();

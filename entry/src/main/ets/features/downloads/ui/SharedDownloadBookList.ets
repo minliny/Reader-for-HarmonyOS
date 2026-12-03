@@ -109,6 +109,7 @@ export interface SharedDownloadChrome {
   readonly manageSelectAllAction: (generation: number) => (() => void);
   readonly managementGeneration: () => number;
   readonly renderManageAction: () => void;
+  readonly renderSelectAllAction: () => void;
 }
 
 export type SharedDownloadFilterField = 'query' | 'type' | 'state' | 'sourceId' | 'sort' | 'direction';
@@ -1303,7 +1304,7 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
       leadingActionLabel: '取消',
       onLeadingAction: (): void => $$.owner.view.chrome.back(),
       onHeightChange: (): void => {},
-      trailing: (): void => { SharedDownloadHeaderSelectAll($$); },
+      trailing: (): void => { $$.owner.view.chrome.renderSelectAllAction(); },
     });
   } else {
     PageBackBar({
@@ -1327,7 +1328,7 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
 }
 
 @Builder
-function SharedDownloadHeaderSelectAll($$: SharedDownloadBookListOwnerSlot) {
+export function SharedDownloadHeaderSelectAll($$: SharedDownloadBookListOwnerSlot) {
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Text($$.owner.view.chrome.allSelected() ? '取消全选' : '全选')
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)

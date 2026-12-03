@@ -9,6 +9,8 @@ import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmark
 import { RemoteReadingGatewayError } from './RemoteReadingContract.ts';
 import { isLocalBookUnmaterializedError, RemoteReadingSourceError } from './RemoteContentAdmission.ts';
 import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
+import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { LocalBookImportGateway } from '../../../app/services/LocalBookImportService';
 
 export type InitialReadingSnapshot = ReadingEntrySnapshot | PreparedReadingEntry;
 
