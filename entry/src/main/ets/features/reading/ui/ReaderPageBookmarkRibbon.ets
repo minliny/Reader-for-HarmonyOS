@@ -13,18 +13,28 @@ export struct ReaderPageBookmarkGlyph {
     return this.heightVp * READER_BOOKMARK_RIBBON_WIDTH / READER_BOOKMARK_RIBBON_HEIGHT;
   }
 
+  private vpToPx(): number {
+    try {
+      const px = this.getUIContext().vp2px(1);
+      return Number.isFinite(px) && px > 0 ? px : 1;
+    } catch (_error) {
+      return 1;
+    }
+  }
+
   private pathCommands(): string {
     this.metricsRevision;
     // Path commands take pixels. Keep the original silhouette and scale both
     // axes equally for the bookmark button and the paper-top ribbon.
-    const unit = this.getUIContext().vp2px(1) * this.heightVp / READER_BOOKMARK_RIBBON_HEIGHT;
-    return `M${1.5 * unit},${0.5 * unit} H${14.5 * unit} V${33 * unit} ` +
-      `L${8 * unit},${27.5 * unit} L${1.5 * unit},${33 * unit} Z`;
+    const unit = this.vpToPx() * this.heightVp / READER_BOOKMARK_RIBBON_HEIGHT;
+    return `M${1.5 * unit},${0.7 * unit} H${18.5 * unit} V${38.8 * unit} ` +
+      `L${10 * unit},${32.3 * unit} L${1.5 * unit},${38.8 * unit} Z`;
   }
 
   build() {
     Path({ width: this.widthVp(), height: this.heightVp, commands: this.pathCommands() })
-      .fill(this.filled ? this.color : Color.Transparent).stroke(this.color).strokeWidth(1)
+      .fill(this.filled ? this.color : Color.Transparent).stroke(this.color)
+      .strokeWidth(1.4).strokeLineJoin(LineJoinStyle.Round)
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
   }
 }
@@ -34,7 +44,7 @@ export struct ReaderPageBookmarkGlyph {
 export struct ReaderPageBookmarkRibbon {
   @Prop x: number = 0;
   @Prop paperTop: number = 0;
-  @Prop paperScale: number = 1;
+  @Prop stretchY: number = 1;
   @Prop offsetY: number = 0;
   @Prop fillHeight: number = 0;
   @Prop alpha: number = 0;
@@ -62,7 +72,7 @@ export struct ReaderPageBookmarkRibbon {
     }
     .width(READER_BOOKMARK_RIBBON_WIDTH).height(READER_BOOKMARK_RIBBON_HEIGHT).clip(true)
     .position({ x: this.x, y: this.paperTop })
-    .scale(this.paperScale < 1 ? { x: this.paperScale, y: this.paperScale, centerX: 0, centerY: 0 } : undefined)
+    .scale({ x: 1, y: this.stretchY, centerX: '50%', centerY: 0 })
     .accessibilityText('本页已添加书签').accessibilityLevel(this.bookmarked ? 'yes' : 'no')
     .hitTestBehavior(HitTestMode.None);
   }

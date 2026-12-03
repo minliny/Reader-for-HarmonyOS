@@ -1,6 +1,5 @@
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { findReaderTheme, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { READER_BOOKMARK_TRIGGER_VP } from '../presentation/ReaderPageBookmarkModel';
 import {
   readerBookmarkWellHeight,
   readerBookmarkWellOpacity,
@@ -58,33 +57,23 @@ export interface ReaderBookmarkPullFeedbackInput {
   ink: string;
   offset: number;
   paperTop: number;
-  day: boolean;
 }
 
 @Builder
 export function ReaderBookmarkPullFeedback($$: ReaderBookmarkPullFeedbackInput) {
-  Column({ space: 4 }) {
+  Column() {
     if ($$.alpha > 0) {
       Text($$.text)
         .fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
         .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
         .fontColor($$.ink)
         .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: '100%', maxHeight: Math.max(0, $$.offset - 6.5) })
+        .constraintSize({ maxWidth: '100%' })
         .opacity($$.alpha);
     }
-    Stack({ alignContent: Alignment.Start }) {
-      Stack()
-        .width(48 * Math.min(1, $$.offset / READER_BOOKMARK_TRIGGER_VP)).height('100%')
-        .borderRadius(1.25).backgroundColor($$.ink)
-        .id('reader-bookmark-pull-fill');
-    }
-    .width(48).height(2.5).borderRadius(1.25).clip(true)
-    .backgroundColor($$.day ?
-      '#242B241D' : '#29ECE8E0')
-    .id('reader-bookmark-pull-track').accessibilityLevel('no');
   }
-  .width('100%').height($$.offset).justifyContent(FlexAlign.Center).clip(true)
+  .width('100%').height($$.offset).padding({ left: 16, right: 16 })
+  .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).clip(true)
   .position({ x: 0, y: $$.paperTop })
   .id('reader-bookmark-pull-feedback').hitTestBehavior(HitTestMode.None);
 }

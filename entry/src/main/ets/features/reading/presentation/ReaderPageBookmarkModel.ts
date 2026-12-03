@@ -3,43 +3,53 @@
 export type ReaderPageBookmarkMode = 'hidden' | 'filled' | 'outline';
 
 export const READER_BOOKMARK_TRIGGER_VP = 46;
-export const READER_BOOKMARK_RIBBON_WIDTH = 16;
-export const READER_BOOKMARK_RIBBON_HEIGHT = 34;
+export const READER_BOOKMARK_MAX_PULL_VP = 86;
+export const READER_BOOKMARK_RIBBON_WIDTH = 20;
+export const READER_BOOKMARK_RIBBON_HEIGHT = 40;
 export const READER_BOOKMARK_GLYPH_HEIGHT_VP = 14;
 export const READER_BOOKMARK_GLYPH_WIDTH_VP =
   READER_BOOKMARK_GLYPH_HEIGHT_VP * READER_BOOKMARK_RIBBON_WIDTH / READER_BOOKMARK_RIBBON_HEIGHT;
-export const READER_BOOKMARK_RIBBON_REST_Y = -13;
+export const READER_BOOKMARK_RIBBON_REST_Y = -16;
+export const READER_BOOKMARK_RIBBON_REST_EXPOSED_VP = READER_BOOKMARK_RIBBON_HEIGHT + READER_BOOKMARK_RIBBON_REST_Y;
 export const READER_BOOKMARK_RIBBON_HIDDEN_Y = -READER_BOOKMARK_RIBBON_HEIGHT;
+export const READER_BOOKMARK_RIBBON_OVERPULL_MAX_STRETCH = 0.05;
 
 export class ReaderBookmarkRibbonFrame {
   y: number;
   fillHeight: number;
   opacity: number;
+  stretchY: number;
 
-  constructor(y: number, fillHeight: number, opacity: number) {
+  constructor(y: number, fillHeight: number, opacity: number, stretchY: number = 1) {
     this.y = y;
     this.fillHeight = fillHeight;
     this.opacity = opacity;
+    this.stretchY = stretchY;
   }
 }
 
 export function readerBookmarkRibbonRest(bookmarked: boolean, reduceMotion: boolean = false): ReaderBookmarkRibbonFrame {
   return new ReaderBookmarkRibbonFrame(bookmarked || reduceMotion ? READER_BOOKMARK_RIBBON_REST_Y :
-    READER_BOOKMARK_RIBBON_HIDDEN_Y, bookmarked ? READER_BOOKMARK_RIBBON_HEIGHT : 0, bookmarked ? 1 : 0);
+    READER_BOOKMARK_RIBBON_HIDDEN_Y, bookmarked ? READER_BOOKMARK_RIBBON_HEIGHT : 0, bookmarked ? 1 : 0, 1);
 }
 
 export function readerBookmarkRibbonPull(offset: number, bookmarked: boolean, reduceMotion: boolean): ReaderBookmarkRibbonFrame {
   if (offset <= 0) return readerBookmarkRibbonRest(bookmarked, reduceMotion);
   const progress = Math.min(1, offset / READER_BOOKMARK_TRIGGER_VP);
-  const y = bookmarked ? READER_BOOKMARK_RIBBON_REST_Y - progress * 9 :
-    Math.min(0, READER_BOOKMARK_RIBBON_HIDDEN_Y + offset);
-  const fillHeight = READER_BOOKMARK_RIBBON_HEIGHT * (bookmarked ? 1 - progress : progress);
-  const opacity = bookmarked ? 1 - progress * 0.42 : Math.min(1, (offset / 8) * (0.35 + progress * 0.65));
+  const overRatio = Math.max(0, Math.min(1, (offset - READER_BOOKMARK_TRIGGER_VP) /
+    (READER_BOOKMARK_MAX_PULL_VP - READER_BOOKMARK_TRIGGER_VP)));
+  const y = bookmarked ? READER_BOOKMARK_RIBBON_REST_Y - progress * 6 :
+    Math.min(0, READER_BOOKMARK_RIBBON_HIDDEN_Y + offset * (READER_BOOKMARK_RIBBON_HEIGHT / 36));
+  const visibleTop = Math.max(0, -y);
+  const visibleHeight = Math.max(0, READER_BOOKMARK_RIBBON_HEIGHT - visibleTop);
+  const fillHeight = visibleTop + visibleHeight * (bookmarked ? 1 - progress : progress);
+  const opacity = bookmarked ? 1 - progress * 0.35 : Math.min(1, (offset / 8) * (0.35 + progress * 0.65));
+  const stretchY = bookmarked ? 1 : 1 + overRatio * READER_BOOKMARK_RIBBON_OVERPULL_MAX_STRETCH;
   if (reduceMotion) {
     return new ReaderBookmarkRibbonFrame(READER_BOOKMARK_RIBBON_REST_Y, bookmarked ?
-      READER_BOOKMARK_RIBBON_HEIGHT : 0, opacity);
+      READER_BOOKMARK_RIBBON_HEIGHT : 0, opacity, 1);
   }
-  return new ReaderBookmarkRibbonFrame(y, fillHeight, opacity);
+  return new ReaderBookmarkRibbonFrame(y, fillHeight, opacity, stretchY);
 }
 
 export function readerBookmarkHintAlpha(offset: number): number {
