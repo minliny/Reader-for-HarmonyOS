@@ -804,7 +804,7 @@ export struct SourceSwitchWindow {
         } else {
           NoCoverCover({ coverWidth: this.heroCoverWidth(), coverHeight: this.heroCoverHeight(),
             glyph: this.bookTitle, kindLabel: this.contentKind === 'manga' ? '漫画' : '小说',
-            cornerRadius: SOURCE_SWITCH_VISUAL.coverRadius });
+            author: this.author, cornerRadius: SOURCE_SWITCH_VISUAL.coverRadius });
         }
         Column({ space: 6 }) {
           Column({ space: 2 }) {

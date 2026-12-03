@@ -230,6 +230,7 @@ export struct SearchResultCard {
               coverHeight: this.coverHeight(),
               glyph: noCoverGlyph(this.displayBook().title),
               kindLabel: this.resultKindLabel(this.displayBook()),
+              author: this.displayBook().author,
               cornerRadius: 6,
             });
           }
@@ -237,7 +238,9 @@ export struct SearchResultCard {
         .width(this.coverWidth())
         .height(this.coverHeight())
         .backgroundColor(readerAppColor(
-          this.group.coverUrl.length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
+          this.group.coverUrl.length > 0
+            ? 'app.cover.placeholder'
+            : (this.resultKindLabel(this.displayBook()) === '漫画' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
           this.appThemeScheme,
         ))
         .border(this.group.coverUrl.length > 0 ? {

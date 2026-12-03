@@ -10,7 +10,7 @@ import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceL
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { bookContentKindLabel, bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
+import { bookContentKindLabel, bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
@@ -778,8 +778,13 @@ export struct LocalBookDetail {
         })
         .onError(this.coverErrorHandler(this.displayCoverUrl()));
     } else {
-      NoCoverCover({ coverWidth: width, coverHeight: height, glyph: this.book.title,
-        kindLabel: this.contentKindLabel() });
+      NoCoverCover({
+        coverWidth: width,
+        coverHeight: height,
+        glyph: this.book.title,
+        kindLabel: bookCoverKindLabel(this.book.sourceId, this.book.contentKind, this.book.kind),
+        author: bookAuthorLabel(this.book.author, this.book.authorIdentity, this.book.sourceVersion),
+      });
     }
   }
 

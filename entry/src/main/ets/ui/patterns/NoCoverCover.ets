@@ -1,8 +1,10 @@
 import {
+  READER_FONT_NOTO_SANS_SC_UI_BOLD,
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR,
   READER_FONT_NOTO_SERIF_SC_BOLD,
 } from '../foundation/ReaderFontFamilies';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../foundation/ReaderFonts';
-import { TYPE_SHELF_COVER_PLACEHOLDER, TYPE_SHELF_SELECTION_AUTHOR_WIDE } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import {
   computeNoCoverLayout,
@@ -16,12 +18,12 @@ export function noCoverGlyph(title: string | undefined): string {
 }
 
 /**
- * Generated default cover aligned with Paper & Pine 2.0 (mineral finished covers).
- * - Novel: solid pine cloth spine with a thin bronze thread, warm parchment board,
- *   serif title and elevated bottom-left kind caption.
- * - Comic: crisp elevated/panel canvas, bold sans title and lightweight bronze
- *   kind caption on the same elevated baseline.
- * Grid covers reserve top clearance only when an update badge is present.
+ * D2 Editorial × Monogram default cover aligned with Paper & Pine 2.0:
+ * - Novel: warm xuan paper surface + pine top rule + upright serif hero-glyph watermark +
+ *   left-aligned bold sans title + bottom-left divider & author/fallback.
+ * - Comic: full-bleed deep copper surface + warm bronze top rule + tilted (-6deg) heavy sans
+ *   hero-glyph watermark + inverted warm ivory bold sans title + divider & author/fallback.
+ * Small covers (< 68vp) automatically collapse footer text to a crisp short accent rule.
  */
 @Component
 export struct NoCoverCover {
@@ -30,6 +32,7 @@ export struct NoCoverCover {
   @Prop coverHeight: number = 0;
   @Prop glyph: string = '';
   @Prop kindLabel: string = '';
+  @Prop author: string = '';
   @Prop cornerRadius: number = 8;
   @Prop reserveTopBadge: boolean = false;
   @State private serifFontReady: boolean = readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD);
@@ -37,7 +40,7 @@ export struct NoCoverCover {
 
   aboutToAppear(): void {
     this.mounted = true;
-    if (this.kindLabel.trim() !== '漫画' && !readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD)) {
+    if (!readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD)) {
       void prepareReaderFontFamily(READER_FONT_NOTO_SERIF_SC_BOLD).then((): void => {
         if (this.mounted) this.serifFontReady = true;
       }).catch((): void => {});
@@ -56,6 +59,7 @@ export struct NoCoverCover {
       this.kindLabel,
       this.cornerRadius,
       this.reserveTopBadge,
+      this.author,
     ));
   }
 
@@ -63,34 +67,136 @@ export struct NoCoverCover {
   private coverSurface(layout: NoCoverLayoutMetrics) {
     Stack({ alignContent: Alignment.TopStart }) {
       if (layout.width > 0 && layout.height > 0) {
-        if (layout.variant === 'comic') {
-          this.comicArtwork(layout);
-        } else {
-          this.novelArtwork(layout);
+        // 1. Top full-width editorial accent bar
+        Row()
+          .width(layout.width)
+          .height(layout.topBarHeightVp)
+          .backgroundColor(readerAppColor(
+            layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
+            this.appThemeScheme,
+          ))
+          .position({ x: 0, y: 0 });
+
+        // 2. Left physical book-spine crease & highlight
+        Row()
+          .width(layout.spineCreaseWidthVp)
+          .height(layout.height)
+          .linearGradient({
+            angle: 90,
+            colors: [
+              [readerAppColor('app.cover.spineShadow', this.appThemeScheme), 0],
+              [readerAppColor('app.cover.spineHighlight', this.appThemeScheme), 0.34],
+              [Color.Transparent, 1],
+            ],
+          })
+          .position({ x: 0, y: 0 });
+
+        // 3. Bottom-right cropped oversized hero monogram watermark
+        if (layout.watermark.show) {
+          Stack({ alignContent: Alignment.BottomEnd }) {
+            Text(layout.watermark.glyph)
+              .fontFamily(this.watermarkFontFamily(layout))
+              .fontWeight(layout.variant === 'comic' ? 900 : 700)
+              .fontSize(`${layout.watermark.fontSizeVp}vp`)
+              .lineHeight(`${layout.watermark.lineHeightVp}vp`)
+              .minFontScale(1)
+              .maxFontScale(1)
+              .fontColor(readerAppColor(
+                layout.variant === 'comic' ? 'app.cover.comicWatermark' : 'app.cover.novelWatermark',
+                this.appThemeScheme,
+              ))
+              .rotate({ angle: layout.watermark.rotationDeg })
+              .translate({
+                x: layout.watermark.offsetRightVp,
+                y: layout.watermark.offsetBottomVp,
+              });
+          }
+          .width(layout.width)
+          .height(layout.height)
+          .position({ x: 0, y: 0 });
         }
 
-        Stack({
-          alignContent: Alignment.TopStart,
-        }) {
+        // 4. Top-left editorial micro tag (NOVEL / EPUB / TXT / MANGA)
+        if (layout.topTag.show) {
+          Text(layout.topTag.text)
+            .width(layout.topTag.box.width)
+            .height(layout.topTag.box.height)
+            .textAlign(TextAlign.Start)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+            .fontWeight(700)
+            .fontSize(`${layout.topTag.fontSizeVp}vp`)
+            .lineHeight(`${layout.topTag.lineHeightVp}vp`)
+            .letterSpacing(layout.topTag.letterSpacingVp)
+            .minFontScale(1)
+            .maxFontScale(1)
+            .fontColor(readerAppColor(
+              layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
+              this.appThemeScheme,
+            ))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Clip })
+            .position({ x: layout.topTag.box.x, y: layout.topTag.box.y });
+        }
+
+        // 5. Left-aligned UI Sans Bold book title
+        Stack({ alignContent: Alignment.TopStart }) {
           Text(layout.title.text)
             .width('100%')
-            .fontFamily(this.titleFontFamily(layout))
-            .fontWeight(700)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+            .fontWeight(layout.title.fontWeight)
             .fontSize(`${layout.title.fontSizeVp}vp`)
             .lineHeight(`${layout.title.lineHeightVp}vp`)
             .letterSpacing(layout.title.letterSpacingVp)
             .minFontScale(1)
             .maxFontScale(1)
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-            .textAlign(layout.title.textAlign === 'start' ? TextAlign.Start : TextAlign.Center)
+            .fontColor(readerAppColor(
+              layout.variant === 'comic' ? 'app.cover.comicTitleInk' : 'TOK_INK',
+              this.appThemeScheme,
+            ))
+            .textAlign(TextAlign.Start)
             .wordBreak(layout.title.wordBreak === 'break-word' ? WordBreak.BREAK_WORD : WordBreak.BREAK_ALL)
             .maxLines(layout.title.maxLines)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         .width(layout.title.box.width)
         .height(layout.title.box.height)
-        .padding({ top: layout.title.opticalPaddingTopVp })
         .position({ x: layout.title.box.x, y: layout.title.box.y });
+
+        // 6. Bottom-left divider rule + conditional 1-line author/fallback
+        if (layout.footer.showRule) {
+          Row()
+            .width(layout.footer.rule.width)
+            .height(layout.footer.rule.height)
+            .borderRadius(layout.footer.showText ? 0.4 : 0.75)
+            .backgroundColor(readerAppColor(
+              layout.footer.showText
+                ? (layout.variant === 'comic' ? 'app.cover.comicRule' : 'app.cover.border')
+                : (layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule'),
+              this.appThemeScheme,
+            ))
+            .opacity(layout.footer.showText ? 1 : (layout.variant === 'comic' ? 0.76 : 0.44))
+            .position({ x: layout.footer.rule.x, y: layout.footer.rule.y });
+        }
+
+        if (layout.footer.showText) {
+          Text(layout.footer.text)
+            .width(layout.footer.textBox.width)
+            .height(layout.footer.textBox.height)
+            .textAlign(TextAlign.Start)
+            .fontFamily(layout.variant === 'comic' ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+            .fontWeight(layout.variant === 'comic' ? 500 : 400)
+            .fontSize(`${layout.footer.fontSizeVp}vp`)
+            .lineHeight(`${layout.footer.lineHeightVp}vp`)
+            .minFontScale(1)
+            .maxFontScale(1)
+            .fontColor(readerAppColor(
+              layout.variant === 'comic' ? 'app.cover.comicMetaInk' : 'TOK_MUTED',
+              this.appThemeScheme,
+            ))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .position({ x: layout.footer.textBox.x, y: layout.footer.textBox.y });
+        }
       }
     }
     .width(this.coverWidth)
@@ -113,7 +219,10 @@ export struct NoCoverCover {
     })
     .border(layout.width <= 0 || layout.height <= 0 ? undefined : {
       width: this.appThemeScheme === 'night' ? 0.9 : 0.8,
-      color: readerAppColor('app.cover.border', this.appThemeScheme),
+      color: readerAppColor(
+        layout.variant === 'comic' ? 'app.cover.comicBorder' : 'app.cover.border',
+        this.appThemeScheme,
+      ),
     })
     .borderRadius(layout.cornerRadius)
     .clip(true)
@@ -121,92 +230,10 @@ export struct NoCoverCover {
     .accessibilityLevel('no-hide-descendants');
   }
 
-  private titleFontFamily(layout: NoCoverLayoutMetrics): string {
-    if (layout.variant === 'comic') return TYPE_SHELF_COVER_PLACEHOLDER.fontFamily;
+  private watermarkFontFamily(layout: NoCoverLayoutMetrics): string {
+    if (layout.variant === 'comic') return READER_FONT_NOTO_SANS_SC_UI_BOLD;
     return this.serifFontReady || readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD)
       ? READER_FONT_NOTO_SERIF_SC_BOLD
-      : TYPE_SHELF_COVER_PLACEHOLDER.fontFamily;
-  }
-
-  @Builder
-  private novelArtwork(layout: NoCoverLayoutMetrics) {
-    // Rich pine cloth spine on the left.
-    Row()
-      .width(layout.novel.spineWidth)
-      .height(layout.height)
-      .linearGradient({
-        angle: 180,
-        colors: [
-          [readerAppColor('app.cover.novelSpineStart', this.appThemeScheme), 0],
-          [readerAppColor('app.cover.novelSpineEnd', this.appThemeScheme), 1],
-        ],
-      })
-      .position({ x: 0, y: 0 });
-
-    // Thin bronze binding thread inside the spine.
-    Row()
-      .width(0.8)
-      .height(layout.height)
-      .backgroundColor(readerAppColor('TOK_ACCENT', this.appThemeScheme))
-      .opacity(0.72)
-      .position({ x: layout.novel.spineLineX, y: 0 });
-
-    // Elevated bottom-left bronze accent rule + muted kind caption.
-    if (layout.novel.showFooterRule) {
-      Row()
-        .width(layout.novel.footerRule.width)
-        .height(layout.novel.footerRule.height)
-        .borderRadius(0.6)
-        .backgroundColor(readerAppColor('TOK_ACCENT', this.appThemeScheme))
-        .position({ x: layout.novel.footerRule.x, y: layout.novel.footerRule.y });
-    }
-    if (layout.novel.showFooter) {
-      Text(layout.kindText)
-        .width(layout.novel.footerBox.width)
-        .height(layout.novel.footerBox.height)
-        .textAlign(TextAlign.Start)
-        .fontFamily(TYPE_SHELF_SELECTION_AUTHOR_WIDE.fontFamily)
-        .fontWeight(600)
-        .fontSize(`${layout.novel.footerFontSizeVp}vp`)
-        .lineHeight(`${layout.novel.footerLineHeightVp}vp`)
-        .letterSpacing(layout.novel.footerLetterSpacingVp)
-        .minFontScale(1)
-        .maxFontScale(1)
-        .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .position({ x: layout.novel.footerBox.x, y: layout.novel.footerBox.y });
-    }
-  }
-
-  @Builder
-  private comicArtwork(layout: NoCoverLayoutMetrics) {
-    // Lightweight elevated bronze marker + label aligned with the novel baseline.
-    if (layout.comic.showAccentMark) {
-      Row()
-        .width(layout.comic.accentMark.width)
-        .height(layout.comic.accentMark.height)
-        .borderRadius(1)
-        .backgroundColor(readerAppColor('TOK_ACCENT', this.appThemeScheme))
-        .position({ x: layout.comic.accentMark.x, y: layout.comic.accentMark.y });
-    }
-
-    if (layout.comic.showBadge) {
-      Text(layout.kindText)
-        .width(layout.comic.badgeBox.width)
-        .height(layout.comic.badgeBox.height)
-        .textAlign(TextAlign.Start)
-        .fontFamily(TYPE_SHELF_COVER_PLACEHOLDER.fontFamily)
-        .fontWeight(700)
-        .fontSize(`${layout.comic.badgeFontSizeVp}vp`)
-        .lineHeight(`${layout.comic.badgeLineHeightVp}vp`)
-        .letterSpacing(0.6)
-        .minFontScale(1)
-        .maxFontScale(1)
-        .fontColor(readerAppColor('TOK_ACCENT', this.appThemeScheme))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .position({ x: layout.comic.badgeBox.x, y: layout.comic.badgeBox.y });
-    }
+      : READER_FONT_NOTO_SANS_SC_UI_BOLD;
   }
 }

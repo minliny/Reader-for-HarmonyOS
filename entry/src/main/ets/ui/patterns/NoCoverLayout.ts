@@ -22,6 +22,7 @@ export interface NoCoverTitleLayout {
   readonly fontSizeVp: number;
   readonly lineHeightVp: number;
   readonly letterSpacingVp: number;
+  readonly fontWeight: number;
   readonly maxLines: number;
   readonly textAlign: NoCoverTextAlign;
   readonly verticalAlign: NoCoverVerticalAlign;
@@ -29,25 +30,33 @@ export interface NoCoverTitleLayout {
   readonly wordBreak: NoCoverWordBreak;
 }
 
-export interface NoCoverNovelLayout {
-  readonly spineWidth: number;
-  readonly spineLineX: number;
-  readonly showFooter: boolean;
-  readonly showFooterRule: boolean;
-  readonly footerRule: NoCoverRect;
-  readonly footerBox: NoCoverRect;
-  readonly footerFontSizeVp: number;
-  readonly footerLineHeightVp: number;
-  readonly footerLetterSpacingVp: number;
+export interface NoCoverTopTagLayout {
+  readonly show: boolean;
+  readonly text: string;
+  readonly box: NoCoverRect;
+  readonly fontSizeVp: number;
+  readonly lineHeightVp: number;
+  readonly letterSpacingVp: number;
 }
 
-export interface NoCoverComicLayout {
-  readonly showBadge: boolean;
-  readonly badgeBox: NoCoverRect;
-  readonly badgeFontSizeVp: number;
-  readonly badgeLineHeightVp: number;
-  readonly showAccentMark: boolean;
-  readonly accentMark: NoCoverRect;
+export interface NoCoverFooterLayout {
+  readonly showRule: boolean;
+  readonly rule: NoCoverRect;
+  readonly showText: boolean;
+  readonly text: string;
+  readonly textBox: NoCoverRect;
+  readonly fontSizeVp: number;
+  readonly lineHeightVp: number;
+}
+
+export interface NoCoverWatermarkLayout {
+  readonly show: boolean;
+  readonly glyph: string;
+  readonly fontSizeVp: number;
+  readonly lineHeightVp: number;
+  readonly rotationDeg: number;
+  readonly offsetRightVp: number;
+  readonly offsetBottomVp: number;
 }
 
 export interface NoCoverFooterInsets {
@@ -63,14 +72,19 @@ export interface NoCoverLayoutMetrics {
   readonly variant: NoCoverVariant;
   readonly density: NoCoverDensity;
   readonly kindText: string;
+  readonly topBarHeightVp: number;
+  readonly spineCreaseWidthVp: number;
   readonly footerBottomInsetVp: number;
   readonly footerRightInsetVp: number;
+  readonly topTag: NoCoverTopTagLayout;
   readonly title: NoCoverTitleLayout;
-  readonly novel: NoCoverNovelLayout;
-  readonly comic: NoCoverComicLayout;
+  readonly footer: NoCoverFooterLayout;
+  readonly watermark: NoCoverWatermarkLayout;
 }
 
 const ZERO_RECT: NoCoverRect = { x: 0, y: 0, width: 0, height: 0 };
+const LOCAL_FORMAT_PATTERN = /^(?:本地\s*)?(TXT|EPUB|MOBI|AZW3|AZW|KF8|PDF)$/i;
+const EDITION_SUFFIX_PATTERN = /[（(][^）)]*(?:精校|全本|完结|未删减|校对|典藏|修订)[^）)]*[）)]$/i;
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -94,18 +108,85 @@ function isNarrowAsciiPunctuation(cp: number): boolean {
 }
 
 export function noCoverDisplayTitle(title: string | undefined): string {
-  const trimmed = title?.trim() ?? '';
-  return trimmed.length > 0 ? trimmed : '未命名';
+  let cleaned = (title ?? '').trim().replace(EDITION_SUFFIX_PATTERN, '').trim();
+  if (cleaned.startsWith('《') && cleaned.endsWith('》')) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  cleaned = cleaned.replace(EDITION_SUFFIX_PATTERN, '').trim();
+  return cleaned.length > 0 ? cleaned : '未命名';
+}
+
+function isCjkLetterCodePoint(cp: number): boolean {
+  return (cp >= 0x4E00 && cp <= 0x9FFF) ||
+    (cp >= 0x3400 && cp <= 0x4DBF) ||
+    (cp >= 0x3040 && cp <= 0x30FF) ||
+    (cp >= 0xAC00 && cp <= 0xD7AF) ||
+    (cp >= 0x20000 && cp <= 0x2EBEF);
+}
+
+export function noCoverHeroGlyph(title: string | undefined): string {
+  const display = noCoverDisplayTitle(title);
+  if (display === '未命名') return '书';
+  const chars = Array.from(display);
+  for (const ch of chars) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && isCjkLetterCodePoint(cp)) return ch;
+  }
+  for (const ch of chars) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && ((cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) || (cp >= 0x30 && cp <= 0x39))) {
+      return ch;
+    }
+  }
+  return chars[0] ?? '书';
 }
 
 export function noCoverVariant(kindLabel: string | undefined): NoCoverVariant {
-  return kindLabel?.trim() === '漫画' ? 'comic' : 'novel';
+  const normalized = (kindLabel ?? '').trim().toLowerCase();
+  return normalized === '漫画' || normalized === 'manga' ? 'comic' : 'novel';
 }
 
 export function noCoverResolvedKindLabel(kindLabel: string | undefined, variant: NoCoverVariant): string {
-  const trimmed = kindLabel?.trim() ?? '';
-  if (variant === 'comic') return trimmed.length > 0 ? trimmed : '漫画';
+  const trimmed = (kindLabel ?? '').trim();
+  if (variant === 'comic') return '漫画';
+  const formatMatch = LOCAL_FORMAT_PATTERN.exec(trimmed);
+  if (formatMatch !== null) return formatMatch[1].toUpperCase();
   return trimmed;
+}
+
+export function noCoverTopTag(kindLabel: string | undefined, variant: NoCoverVariant): string {
+  if (variant === 'comic') return 'MANGA';
+  const trimmed = (kindLabel ?? '').trim();
+  const formatMatch = LOCAL_FORMAT_PATTERN.exec(trimmed);
+  if (formatMatch !== null) return formatMatch[1].toUpperCase();
+  if (trimmed === '有声' || trimmed.toLowerCase() === 'audio') return 'AUDIO';
+  return 'NOVEL';
+}
+
+export function noCoverCleanAuthor(author: string | undefined): string {
+  let cleaned = (author ?? '').trim().replace(/^作\s*者\s*[:：]\s*/, '').trim();
+  const lastBreak = Math.max(cleaned.lastIndexOf('\r'), cleaned.lastIndexOf('\n'));
+  if (lastBreak >= 0 && cleaned.slice(lastBreak + 1).trim() === '进入作者主页 →' &&
+    cleaned.slice(0, lastBreak).trim().length > 0) {
+    cleaned = cleaned.slice(0, lastBreak).trim();
+  }
+  const lower = cleaned.toLowerCase();
+  if (cleaned.length === 0 || cleaned === '未知' || cleaned === '未知作者' || cleaned === '佚名' || lower === 'unknown') {
+    return '';
+  }
+  return cleaned;
+}
+
+export function noCoverFooterText(
+  author: string | undefined,
+  kindLabel: string | undefined,
+  variant: NoCoverVariant,
+): string {
+  const cleanedAuthor = noCoverCleanAuthor(author);
+  if (cleanedAuthor.length > 0) return cleanedAuthor;
+  if (variant === 'comic') return '漫画';
+  const resolvedKind = noCoverResolvedKindLabel(kindLabel, variant);
+  return resolvedKind.length > 0 ? resolvedKind : '小说';
 }
 
 export function noCoverFooterInsets(coverWidth: number, coverHeight: number): NoCoverFooterInsets {
@@ -170,144 +251,16 @@ export function estimateNoCoverTitleUnits(title: string): NoCoverTitleMeasure {
   };
 }
 
+/**
+ * D2 responsive density tiers:
+ * - 'micro' (< 52vp) & 'compact' (52..<68vp): Tier S -> short divider bar, author hidden.
+ * - 'regular' (68..<120vp) & 'large' (>= 120vp): Tier M/L -> divider hairline + 1-line author/fallback.
+ */
 function resolveDensity(width: number): NoCoverDensity {
   if (width < 52) return 'micro';
-  if (width < 76) return 'compact';
+  if (width < 68) return 'compact';
   if (width < 120) return 'regular';
   return 'large';
-}
-
-function buildNovelLayout(
-  width: number,
-  height: number,
-  u: number,
-  density: NoCoverDensity,
-  kindText: string,
-  padBottom: number,
-  reserveTopBadge: boolean,
-): { layout: NoCoverNovelLayout; titleBox: NoCoverRect } {
-  const spineWidth = clamp(width * 0.165, 7, 22);
-  const spineLineX = Math.max(0, spineWidth - 2.5);
-  const padX = clamp(u * 7.2, 3.8, 12);
-
-  const showFooter = kindText.length > 0 && density !== 'micro';
-  const footerFontSizeVp = clamp(u * 7.0, 6.5, 11.0);
-  const footerLineHeightVp = footerFontSizeVp * 1.25;
-  const footerLetterSpacingVp = clamp(u * 0.8, 0.4, 1.4);
-  const footerY = Math.max(0, height - padBottom - footerLineHeightVp);
-
-  const showFooterRule = showFooter;
-  const ruleW = clamp(u * 8.0, 4.5, 12.5);
-  const ruleGap = clamp(u * 3.0, 2.0, 5.0);
-  const footerRule: NoCoverRect = showFooterRule
-    ? {
-        x: spineWidth + padX,
-        y: footerY + Math.max(0, (footerLineHeightVp - 1.2) / 2),
-        width: ruleW,
-        height: 1.2,
-      }
-    : ZERO_RECT;
-
-  const footerTextX = showFooterRule ? footerRule.x + footerRule.width + ruleGap : spineWidth + padX;
-  const footerMaxRight = Math.min(width - padX, width * 0.56);
-  const footerBox: NoCoverRect = showFooter
-    ? {
-        x: footerTextX,
-        y: footerY,
-        width: Math.max(0, footerMaxRight - footerTextX),
-        height: footerLineHeightVp,
-      }
-    : ZERO_RECT;
-
-  const naturalTopY = clamp(u * 12, 6, 18);
-  const topY = reserveTopBadge && width >= 76 ? Math.max(30, naturalTopY) : naturalTopY;
-  const bottomY = showFooter
-    ? Math.max(topY, footerY - clamp(u * 5, 3.5, 8))
-    : Math.max(topY, height - padBottom);
-
-  const titleBox: NoCoverRect = {
-    x: spineWidth + padX,
-    y: topY,
-    width: Math.max(0, width - spineWidth - padX * 1.8),
-    height: Math.max(0, bottomY - topY),
-  };
-
-  return {
-    layout: {
-      spineWidth,
-      spineLineX,
-      showFooter,
-      showFooterRule,
-      footerRule,
-      footerBox,
-      footerFontSizeVp,
-      footerLineHeightVp,
-      footerLetterSpacingVp,
-    },
-    titleBox,
-  };
-}
-
-function buildComicLayout(
-  width: number,
-  height: number,
-  u: number,
-  density: NoCoverDensity,
-  padBottom: number,
-  reserveTopBadge: boolean,
-): { layout: NoCoverComicLayout; titleBox: NoCoverRect } {
-  const padX = clamp(u * 8.5, 5, 14);
-  const showBadge = density !== 'micro';
-  const badgeFontSizeVp = clamp(u * 7.2, 6.5, 11.5);
-  const badgeLineHeightVp = badgeFontSizeVp * 1.25;
-  const footerY = Math.max(0, height - padBottom - badgeLineHeightVp);
-
-  const showAccentMark = showBadge;
-  const markSize = clamp(u * 4.0, 3.5, 6.5);
-  const markGap = clamp(u * 3.2, 2.0, 5.0);
-  const accentMark: NoCoverRect = showAccentMark
-    ? {
-        x: padX,
-        y: footerY + Math.max(0, (badgeLineHeightVp - markSize) / 2),
-        width: markSize,
-        height: markSize,
-      }
-    : ZERO_RECT;
-
-  const badgeTextX = showAccentMark ? accentMark.x + accentMark.width + markGap : padX;
-  const badgeMaxRight = Math.min(width - padX, width * 0.56);
-  const badgeBox: NoCoverRect = showBadge
-    ? {
-        x: badgeTextX,
-        y: footerY,
-        width: Math.max(0, badgeMaxRight - badgeTextX),
-        height: badgeLineHeightVp,
-      }
-    : ZERO_RECT;
-
-  const naturalTopY = clamp(u * 12, 6, 18);
-  const topY = reserveTopBadge && width >= 76 ? Math.max(30, naturalTopY) : naturalTopY;
-  const bottomY = showBadge
-    ? Math.max(topY, footerY - clamp(u * 5, 3.5, 8))
-    : Math.max(topY, height - padBottom);
-  const titleBox: NoCoverRect = {
-    x: padX,
-    y: topY,
-    width: Math.max(0, width - padX * 2),
-    height: Math.max(0, bottomY - topY),
-  };
-
-  return {
-    layout: {
-      showBadge,
-      badgeBox,
-      badgeFontSizeVp,
-      badgeLineHeightVp,
-      showAccentMark,
-      accentMark,
-    },
-    titleBox,
-  };
 }
 
 function solveTitleLayout(
@@ -317,9 +270,8 @@ function solveTitleLayout(
   variant: NoCoverVariant,
   density: NoCoverDensity,
   u: number,
-  coverHeight: number,
-  reserveTopBadge: boolean,
 ): NoCoverTitleLayout {
+  const fontWeight = variant === 'comic' ? 800 : 700;
   if (titleBox.width <= 0 || titleBox.height <= 0 || u <= 0) {
     return {
       text,
@@ -327,96 +279,63 @@ function solveTitleLayout(
       fontSizeVp: 8,
       lineHeightVp: 10,
       letterSpacingVp: 0,
+      fontWeight,
       maxLines: 1,
-      textAlign: variant === 'comic' ? 'start' : 'center',
+      textAlign: 'start',
       verticalAlign: 'top',
       opticalPaddingTopVp: 0,
       wordBreak: measure.preferWordBreak ? 'break-word' : 'break-all',
     };
   }
 
-  let baseUnits = 8.8;
+  let baseUnits = 11.4;
   if (measure.visualUnits <= 4) {
-    baseUnits = variant === 'comic' ? 14.5 : 15.2;
+    baseUnits = variant === 'comic' ? 14.8 : 14.4;
   } else if (measure.visualUnits <= 8) {
-    baseUnits = variant === 'comic' ? 12.6 : 13.0;
-  } else if (measure.visualUnits <= 14) {
-    baseUnits = variant === 'comic' ? 11.0 : 11.2;
-  } else if (measure.visualUnits <= 24) {
-    baseUnits = variant === 'comic' ? 9.8 : 10.0;
+    baseUnits = variant === 'comic' ? 13.8 : 13.5;
+  } else if (measure.visualUnits <= 15) {
+    baseUnits = 12.6;
+  } else {
+    baseUnits = 11.6;
   }
 
-  const floorForDensity = density === 'micro' ? 7.2 : density === 'compact' ? 8.0 : density === 'regular' ? 9.0 : 11.5;
+  const floorForDensity = density === 'micro' ? 7.5 : density === 'compact' ? 9.2 : density === 'regular' ? 10.5 : 13.0;
+  const ceilingForDensity = density === 'micro' ? 10.5 : density === 'compact' ? 12.2 : density === 'regular' ? 16.5 : 24.0;
   const minFontVp = Math.min(floorForDensity, Math.max(1, titleBox.height * 0.65));
-  let fontSizeVp = Math.max(minFontVp, baseUnits * u);
+  let fontSizeVp = clamp(baseUnits * u, minFontVp, ceilingForDensity);
 
-  let estimatedLines = 1;
-  let lineRatio = 1.28;
+  const densityLineCap = density === 'micro' || density === 'compact' ? 2 : density === 'regular' ? 3 : 4;
+  const lineRatio = variant === 'comic' ? 1.24 : 1.26;
 
   for (let step = 0; step < 8; step++) {
-    const charsPerLine = Math.max(1.5, titleBox.width / (fontSizeVp * 1.04));
-    estimatedLines = Math.max(1, Math.ceil(measure.visualUnits / charsPerLine));
-    lineRatio = estimatedLines <= 2 ? 1.28 : estimatedLines <= 4 ? 1.23 : 1.19;
-    if (estimatedLines * fontSizeVp * lineRatio <= titleBox.height + 0.5 || fontSizeVp <= minFontVp) {
+    const charsPerLine = Math.max(1.5, titleBox.width / (fontSizeVp * 1.03));
+    const neededLines = Math.min(densityLineCap, Math.max(1, Math.ceil(measure.visualUnits / charsPerLine)));
+    if (neededLines * fontSizeVp * lineRatio <= titleBox.height + 0.4 || fontSizeVp <= minFontVp) {
       break;
     }
     fontSizeVp = Math.max(minFontVp, fontSizeVp * 0.92);
   }
 
-  const finalCharsPerLine = Math.max(1.5, titleBox.width / (fontSizeVp * 1.04));
-  estimatedLines = Math.max(1, Math.ceil(measure.visualUnits / finalCharsPerLine));
-  lineRatio = estimatedLines <= 2 ? 1.28 : estimatedLines <= 4 ? 1.23 : 1.19;
-
   let lineHeightVp = fontSizeVp * lineRatio;
-  if (lineHeightVp > titleBox.height + 0.5) {
+  if (lineHeightVp > titleBox.height + 0.4) {
     lineHeightVp = titleBox.height;
     fontSizeVp = Math.min(fontSizeVp, titleBox.height * 0.85);
   }
 
-  const densityLineCap = density === 'micro' ? 3 : density === 'compact' ? 4 : 5;
-  const fitLines = Math.floor((titleBox.height + 0.5) / Math.max(0.5, lineHeightVp));
+  const fitLines = Math.floor((titleBox.height + 0.4) / Math.max(0.5, lineHeightVp));
   const maxLines = Math.max(1, Math.min(densityLineCap, fitLines));
-
-  let textAlign: NoCoverTextAlign = 'start';
-  const verticalAlign: NoCoverVerticalAlign = 'top';
-  let letterSpacingVp = 0;
-
-  if (variant === 'novel') {
-    if (estimatedLines <= 2) {
-      textAlign = 'center';
-      if (measure.visualUnits <= 4) {
-        letterSpacingVp = clamp(u * 0.8, 0.3, 1.5);
-      } else if (measure.visualUnits <= 8) {
-        letterSpacingVp = clamp(u * 0.35, 0.1, 0.8);
-      }
-    } else {
-      textAlign = 'start';
-    }
-  } else {
-    textAlign = 'start';
-  }
-
-  let opticalPaddingTopVp = 0;
-  if (estimatedLines <= 2) {
-    const actualLines = Math.min(maxLines, estimatedLines);
-    const estTextHeight = actualLines * lineHeightVp;
-    const targetCenterY = reserveTopBadge
-      ? Math.max(titleBox.y + estTextHeight / 2 + 2, coverHeight * 0.43)
-      : coverHeight * 0.375;
-    const rawOffset = targetCenterY - estTextHeight / 2 - titleBox.y;
-    opticalPaddingTopVp = clamp(rawOffset, 0, Math.max(0, titleBox.height - estTextHeight));
-  }
 
   return {
     text,
     box: titleBox,
     fontSizeVp,
     lineHeightVp,
-    letterSpacingVp,
+    letterSpacingVp: 0,
+    fontWeight,
     maxLines,
-    textAlign,
-    verticalAlign,
-    opticalPaddingTopVp,
+    textAlign: 'start',
+    verticalAlign: 'top',
+    opticalPaddingTopVp: 0,
     wordBreak: measure.preferWordBreak ? 'break-word' : 'break-all',
   };
 }
@@ -428,37 +347,22 @@ export function computeNoCoverLayout(
   kindLabel: string | undefined,
   requestedRadius: number = 8,
   reserveTopBadge: boolean = false,
+  author: string | undefined = '',
 ): NoCoverLayoutMetrics {
   const width = finitePositive(coverWidth);
   const height = finitePositive(coverHeight);
   const variant = noCoverVariant(kindLabel);
   const kindText = noCoverResolvedKindLabel(kindLabel, variant);
   const displayTitle = noCoverDisplayTitle(title);
+  const heroGlyph = noCoverHeroGlyph(title);
+  const topTagText = noCoverTopTag(kindLabel, variant);
+  const footerText = noCoverFooterText(author, kindLabel, variant);
   const density = resolveDensity(width);
   const defaultRadius = width < 56 ? 5 : width < 72 ? 6 : 8;
   const safeRequested = Number.isFinite(requestedRadius) && requestedRadius >= 0 ? requestedRadius : 8;
   const cornerRadius = width > 0 && height > 0 ? Math.min(safeRequested, defaultRadius) : 0;
 
   if (width <= 0 || height <= 0) {
-    const emptyNovel: NoCoverNovelLayout = {
-      spineWidth: 0,
-      spineLineX: 0,
-      showFooter: false,
-      showFooterRule: false,
-      footerRule: ZERO_RECT,
-      footerBox: ZERO_RECT,
-      footerFontSizeVp: 7,
-      footerLineHeightVp: 8.75,
-      footerLetterSpacingVp: 0,
-    };
-    const emptyComic: NoCoverComicLayout = {
-      showBadge: false,
-      badgeBox: ZERO_RECT,
-      badgeFontSizeVp: 7,
-      badgeLineHeightVp: 8.75,
-      showAccentMark: false,
-      accentMark: ZERO_RECT,
-    };
     const measure = estimateNoCoverTitleUnits(displayTitle);
     return {
       width: 0,
@@ -467,21 +371,130 @@ export function computeNoCoverLayout(
       variant,
       density,
       kindText,
+      topBarHeightVp: 0,
+      spineCreaseWidthVp: 0,
       footerBottomInsetVp: 0,
       footerRightInsetVp: 0,
-      title: solveTitleLayout(ZERO_RECT, displayTitle, measure, variant, density, 0, 0, reserveTopBadge),
-      novel: emptyNovel,
-      comic: emptyComic,
+      topTag: {
+        show: false,
+        text: topTagText,
+        box: ZERO_RECT,
+        fontSizeVp: 7,
+        lineHeightVp: 8,
+        letterSpacingVp: 0.4,
+      },
+      title: solveTitleLayout(ZERO_RECT, displayTitle, measure, variant, density, 0),
+      footer: {
+        showRule: false,
+        rule: ZERO_RECT,
+        showText: false,
+        text: footerText,
+        textBox: ZERO_RECT,
+        fontSizeVp: 8,
+        lineHeightVp: 10,
+      },
+      watermark: {
+        show: false,
+        glyph: heroGlyph,
+        fontSizeVp: 32,
+        lineHeightVp: 32,
+        rotationDeg: variant === 'comic' ? -6 : 0,
+        offsetRightVp: 0,
+        offsetBottomVp: 0,
+      },
     };
   }
 
   const u = Math.min(width / 90, height / 124);
   const footerInsets = noCoverFooterInsets(width, height);
-  const novelBuilt = buildNovelLayout(width, height, u, density, kindText, footerInsets.bottom, reserveTopBadge);
-  const comicBuilt = buildComicLayout(width, height, u, density, footerInsets.bottom, reserveTopBadge);
-  const titleBox = variant === 'comic' ? comicBuilt.titleBox : novelBuilt.titleBox;
-  const measure = estimateNoCoverTitleUnits(displayTitle);
+  const isSmallTier = density === 'micro' || density === 'compact';
 
+  const topBarHeightVp = isSmallTier ? 3.0 : density === 'regular' ? 3.5 : 4.2;
+  const spineCreaseWidthVp = clamp(u * 7.5, 5.0, 10.0);
+  const padX = density === 'micro' ? 5.5 : density === 'compact' ? 7.0 : clamp(u * 10.2, 9.0, 16.0);
+  const padBottom = density === 'micro' ? 5.0 : density === 'compact' ? 6.5 : clamp(u * 9.0, 7.5, 14.0);
+
+  // Top-left micro tag (NOVEL / EPUB / TXT / MANGA), shifted down when grid update badge is active.
+  const showTopTag = height >= 56 && width >= 42;
+  const tagFontSizeVp = density === 'micro' ? 7.0 : density === 'compact' ? 8.0 : clamp(u * 9.0, 8.5, 11.5);
+  const tagLineHeightVp = tagFontSizeVp * 1.18;
+  const tagLetterSpacingVp = variant === 'comic' ? clamp(u * 0.85, 0.45, 1.3) : clamp(u * 0.6, 0.3, 1.0);
+  const naturalTagY = topBarHeightVp + clamp(u * 6.5, 3.8, 10.0);
+  const tagY = reserveTopBadge && width >= 76 ? Math.max(29.0, naturalTagY) : naturalTagY;
+  const topTag: NoCoverTopTagLayout = {
+    show: showTopTag,
+    text: topTagText,
+    box: showTopTag
+      ? { x: padX, y: tagY, width: Math.max(0, width - padX * 2), height: tagLineHeightVp }
+      : ZERO_RECT,
+    fontSizeVp: tagFontSizeVp,
+    lineHeightVp: tagLineHeightVp,
+    letterSpacingVp: tagLetterSpacingVp,
+  };
+
+  // Footer: Tier M/L (>= 68vp) shows hairline divider + author/fallback; Tier S (< 68vp) shows short accent bar only.
+  let footer: NoCoverFooterLayout;
+  let footerTopY: number;
+  if (!isSmallTier) {
+    const footerFontSizeVp = clamp(u * 9.4, 8.6, 12.2);
+    const footerLineHeightVp = footerFontSizeVp * 1.26;
+    const maxRight = Math.min(width - padX, width * 0.58);
+    const textWidth = Math.max(0, maxRight - padX);
+    const textY = Math.max(0, height - padBottom - footerLineHeightVp);
+    const ruleGap = clamp(u * 3.4, 2.4, 5.2);
+    const ruleY = Math.max(0, textY - ruleGap - 0.8);
+    footer = {
+      showRule: textWidth > 0,
+      rule: textWidth > 0 ? { x: padX, y: ruleY, width: textWidth, height: 0.8 } : ZERO_RECT,
+      showText: textWidth > 0,
+      text: footerText,
+      textBox: textWidth > 0 ? { x: padX, y: textY, width: textWidth, height: footerLineHeightVp } : ZERO_RECT,
+      fontSizeVp: footerFontSizeVp,
+      lineHeightVp: footerLineHeightVp,
+    };
+    footerTopY = ruleY;
+  } else {
+    const shortRuleWidth = Math.min(clamp(width * 0.20, 9.5, 13.0), Math.max(0, width - padX * 2));
+    const ruleY = Math.max(0, height - padBottom - 1.5);
+    footer = {
+      showRule: shortRuleWidth > 0,
+      rule: shortRuleWidth > 0 ? { x: padX, y: ruleY, width: shortRuleWidth, height: 1.5 } : ZERO_RECT,
+      showText: false,
+      text: footerText,
+      textBox: ZERO_RECT,
+      fontSizeVp: 8,
+      lineHeightVp: 10,
+    };
+    footerTopY = ruleY;
+  }
+
+  // Title box between top tag and footer divider.
+  const tagGap = showTopTag ? clamp(u * 3.6, 2.4, 5.6) : 0;
+  const rawTitleY = showTopTag
+    ? topTag.box.y + topTag.box.height + tagGap
+    : (reserveTopBadge && width >= 76 ? 30.0 : topBarHeightVp + clamp(u * 7.5, 4.5, 11.5));
+  const titleY = reserveTopBadge && width >= 76 ? Math.max(30.0, rawTitleY) : rawTitleY;
+  const footerClearance = clamp(u * 4.5, 3.0, 7.5);
+  const titleBottomY = Math.max(titleY, footerTopY - footerClearance);
+  const titleBox: NoCoverRect = {
+    x: padX,
+    y: titleY,
+    width: Math.max(0, width - padX * 2),
+    height: Math.max(0, titleBottomY - titleY),
+  };
+
+  const wmFontSizeVp = Math.round(clamp(width * 0.78, 30, 152));
+  const watermark: NoCoverWatermarkLayout = {
+    show: width >= 40 && height >= 54,
+    glyph: heroGlyph,
+    fontSizeVp: wmFontSizeVp,
+    lineHeightVp: wmFontSizeVp,
+    rotationDeg: variant === 'comic' ? -6 : 0,
+    offsetRightVp: variant === 'comic' ? clamp(width * 0.04, 1.5, 6.0) : clamp(width * 0.055, 2.0, 8.0),
+    offsetBottomVp: variant === 'comic' ? clamp(height * 0.055, 3.0, 12.0) : clamp(height * 0.075, 4.0, 16.0),
+  };
+
+  const measure = estimateNoCoverTitleUnits(displayTitle);
   return {
     width,
     height,
@@ -489,10 +502,13 @@ export function computeNoCoverLayout(
     variant,
     density,
     kindText,
+    topBarHeightVp,
+    spineCreaseWidthVp,
     footerBottomInsetVp: footerInsets.bottom,
     footerRightInsetVp: footerInsets.right,
-    title: solveTitleLayout(titleBox, displayTitle, measure, variant, density, u, height, reserveTopBadge),
-    novel: novelBuilt.layout,
-    comic: comicBuilt.layout,
+    topTag,
+    title: solveTitleLayout(titleBox, displayTitle, measure, variant, density, u),
+    footer,
+    watermark,
   };
 }
