@@ -5,7 +5,7 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W, TOK_RADIUS_PILL, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
-import { readerFrostedBarMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
@@ -89,8 +89,9 @@ export struct ReaderBottomTabBar {
     }.width(this.hasPaintGeometry() ? this.surfaceWidth : 0)
       .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
       .borderRadius(this.hasPaintGeometry() ? this.materialRadius() : 0)
-      .shadow(!this.hasPaintGeometry() || this.material().native || this.material().frosted ?
-        READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
+      .shadow(!this.hasPaintGeometry() || this.material().native ? READER_NO_SHADOW :
+        this.material().frosted ? readerFrostedSurfaceElevation('raised', this.scheme) :
+        readerSurfaceElevation('raised', this.scheme))
       .clip(false)
       .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants');

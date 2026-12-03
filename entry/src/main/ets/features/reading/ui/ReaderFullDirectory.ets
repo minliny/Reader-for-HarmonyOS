@@ -440,10 +440,18 @@ export struct ReaderFullDirectory {
 
 
 
+  private detailHeaderSubtitle(): string {
+    const name = this.bookTitle.trim();
+    const count = this.entries.length;
+    if (name.length > 0 && count > 0) return `${name} · 共 ${count} 章`;
+    if (name.length > 0) return name;
+    return count > 0 ? `共 ${count} 章` : '';
+  }
+
   @Builder
   private topBar(identity: string = this.temporaryBackIdentity, bookId: string = this.bookId) {
     if (this.catalogContext === 'detail') {
-      PageBackBar({ title: '章节目录', floating: true, centered: true,
+      PageBackBar({ title: '目录', subtitle: this.detailHeaderSubtitle(), floating: true, centered: true,
         elevation: 'floating', material: 'veil',
         onBack: (): void => { this.consumeBack(identity); },
         trailing: (): void => {

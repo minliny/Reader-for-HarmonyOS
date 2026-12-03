@@ -448,7 +448,7 @@ export struct ReaderShell {
         reduceMotion: this.reduceMotion,
         offline: this.requestedMangaOfflineChapterId !== undefined ||
           ReaderRuntimeOwner.current().mangaOfflineProbeFor?.(this.sourceId, this.bookId) === true ||
-          this.remoteSession?.acquisitionMode === 'offline',
+          (this.remoteSession?.acquisitionMode === 'offline' && this.remoteSession?.requiresContextRefresh !== true),
         settingsGateway: this.mangaSettingsGateway,
         bookTitle: this.bookTitle, inBookshelf: this.inBookshelf,
         downloadEnabled: this.mangaDownloadEnabled,

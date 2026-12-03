@@ -2,7 +2,7 @@ import { util } from '@kit.ArkTS';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -368,6 +368,7 @@ export struct ReaderDirectoryTreeTitle {
   @Prop titleMaxLines: number = 1;
   @Prop scheme: string = 'day';
   @Prop active: boolean = false;
+  @Prop showActiveBadge: boolean = false;
   @Prop dimmed: boolean = false;
   @Prop @Watch('clearPress') inputEnabled: boolean = true;
   @Prop @Watch('clearPress') viewId: string = '';
@@ -384,14 +385,31 @@ export struct ReaderDirectoryTreeTitle {
   aboutToDisappear(): void { this.clearPress(); }
 
   build() {
-    Text(this.title).id(this.focusId).height(this.rowHeight).layoutWeight(1)
+    Row({ space: 6 }) {
+      Text(this.title)
+        .layoutWeight(this.showActiveBadge ? 0 : 1)
+        .flexShrink(this.showActiveBadge ? 1 : 0)
+        .constraintSize({ minWidth: 0 })
+        .fontFamily(this.active ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_TITLE.fontFamily)
+        .fontSize(this.expandedLayout || !this.compactSheet ? 14 : TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+        .lineHeight(this.expandedLayout || !this.compactSheet ? '20fp' : undefined)
+        .fontWeight(this.active ? FontWeight.Bold : TYPE_READER_DIRECTORY_TITLE.fontWeight)
+        .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+        .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis });
+      if (this.showActiveBadge) {
+        Text('在读')
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+          .fontSize(11).lineHeight('14fp').halfLeading(true).fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+          .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+          .borderRadius(6)
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .flexShrink(0)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
+    }.id(this.focusId).height(this.rowHeight).layoutWeight(1)
       .padding({ left: this.leftPadding, right: 9 })
-      .fontFamily(this.active ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_TITLE.fontFamily)
-      .fontSize(this.expandedLayout || !this.compactSheet ? 14 : TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
-      .lineHeight(this.expandedLayout || !this.compactSheet ? '20fp' : undefined)
-      .fontWeight(this.active ? FontWeight.Bold : TYPE_READER_DIRECTORY_TITLE.fontWeight)
-      .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-      .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .alignItems(VerticalAlign.Center)
       .backgroundColor(readerPressSurface(Color.Transparent, this.scheme, this.pressed, this.reduceMotion))
       .scale(readerPressScale(this.pressed, this.reduceMotion)).opacity(readerPressOpacity(this.pressed, this.reduceMotion))
       .accessibilityText(this.label).responseRegion(readerActionTouchRegion('100%', '100%'))
@@ -481,11 +499,25 @@ export struct ReaderDirectoryTextChapterAccessories {
     Row({ space: 0 }) {
       if (this.showDownload) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Image(this.downloadCompleted ?
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
-            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
-            .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
-        }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+          if (!this.compactSheet && this.downloadCompleted) {
+            Row({ space: 3 }) {
+              Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') :
+                $r('app.media.reader_directory_marker_check'))
+                .width(13).height(13).accessibilityLevel('no');
+              Text('已缓存').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(FontWeight.Regular)
+                .fontSize(11).lineHeight('14fp').halfLeading(true)
+                .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }.padding({ left: 6, right: 2 });
+          } else {
+            Image(this.downloadCompleted ?
+              (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
+              (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
+              .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
+          }
+        }.constraintSize({ minWidth: this.compactSheet ? 34 : 44 })
+          .width(this.compactSheet ? 34 : (this.downloadCompleted ? undefined : 44))
+          .height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
           .accessibilityText(this.downloadLabel).enabled(this.downloadVisualEnabled)
           .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
           .attributeModifier(new ReaderActionAccessibility(this.downloadLabel, this.downloadVisualEnabled, false, true,

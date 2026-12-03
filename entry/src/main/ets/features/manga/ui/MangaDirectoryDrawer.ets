@@ -1,12 +1,13 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
-import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MangaDirectoryCurrentFooter } from './MangaDirectoryCurrentFooter';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryLineBox, mangaDirectoryFooterHeight, mangaDirectoryQuickFlowGaps, mangaDirectoryQuickMinimumListHeight } from './MangaDirectoryVisual';
-import { MANGA_DIRECTORY_UTILITY_ACTION_LINE, mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry } from './MangaDirectoryUtilityGeometry';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryQuickMinimumListHeight } from './MangaDirectoryVisual';
+import { mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry } from './MangaDirectoryUtilityGeometry';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
@@ -37,7 +38,6 @@ export type {
 @Observed
 export class MangaDirectoryRenderState {
   @Track quickHeaderMeasured: number = 0;
-  @Track quickToolsMeasured: number = 0;
   @Track directoryUtilityMeasured: number = 0;
   @Track quickFooterMeasured: number = 0;
   @Track directoryQuery: string = '';
@@ -106,14 +106,7 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
 
   get state(): MangaDirectoryRenderState { return this.readState(); }
 
-  readonly directoryOuterScroller: Scroller = new Scroller();
-  private quickOuterViewportHeight: number = 0;
-  private quickOuterContentHeight: number = 0;
-  private quickOuterListReady: boolean = false;
-  private quickOuterPositioned: boolean = false;
-  private quickOuterOverflow: boolean = false;
-  private quickOuterUserScrolled: boolean = false;
-  private quickOuterPositionRevision: number = 0;
+  readonly directoryListScroller: Scroller = new Scroller();
   async openDirectory(focusSearch: boolean = false): Promise<void> {
     const session = this.scene.book.remoteSession;
     if (session?.contentKind === 'manga' && session.identity.sourceId === this.scene.book.sourceId && session.identity.bookId === this.scene.book.bookId)
@@ -165,7 +158,21 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
     return mangaDirectoryUtilityGeometry(this.directoryFontScale());
   }
   directoryUtilityHeight(): number {
-    return Math.max(this.directoryUtilityGeometry().height, this.state.directoryUtilityMeasured);
+    return Math.max(this.directoryUtilityGeometry().searchHeight + 12, this.state.directoryUtilityMeasured);
+  }
+  directoryPositionSummary(): string {
+    const entries = this.directoryEntries();
+    const currentIndex = this.directoryCurrentIndex();
+    if (currentIndex < 0) return '';
+    let readable = 0;
+    let rank = -1;
+    for (const entry of entries) {
+      if (entry.navigable === false) continue;
+      if (entry.index === currentIndex) rank = readable;
+      readable += 1;
+    }
+    if (rank >= 0 && readable > 0) return `${rank + 1}/${readable}`;
+    return this.directoryCurrentPagePosition();
   }
   directorySortIcon(): Resource {
     if (this.state.directoryAscending) return this.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_sort_ascending_theme_night') :
@@ -217,12 +224,8 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
     return `${saved.pageOrdinal + 1} / ${saved.totalPages} 页`;
   }
   onDirectoryMetricsChanged(): void {
-    this.state.quickHeaderMeasured = 0; this.state.quickToolsMeasured = 0; this.state.quickFooterMeasured = 0;
+    this.state.quickHeaderMeasured = 0; this.state.quickFooterMeasured = 0;
     this.state.directoryUtilityMeasured = 0;
-    // Wait for the new physical viewport/content areas before using their
-    // scroll extent; old font measurements cannot reposition a retained Scroll.
-    this.quickOuterViewportHeight = 0; this.quickOuterContentHeight = 0;
-    this.quickOuterPositionRevision += 1;
   }
   directoryOuterIdentity(): string {
     return JSON.stringify([this.scene.book.sourceId, this.scene.book.bookId, this.state.directoryOpenRevision]);
@@ -235,75 +238,32 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
     return catalog ? this.scene.sheet().readerPanelForeground() && (this.scene.sheet().phase === 'closed' || this.scene.sheet().phase === 'open') :
       this.directorySheetInputCurrent(identity);
   }
-  openDirectoryDestination(catalog: boolean, identity: string): void {
-    if (!catalog && !this.directorySheetInputCurrent(identity)) return;
-    void this.scene.sheet().performPanelAction((): void => {
-      if (catalog || this.scene.sheet().readerPanelForeground()) this.scene.actions.onDirectory();
-    });
+  locateCurrentChapter(identity: string): void {
+    if (!this.directorySheetInputCurrent(identity) || this.directoryCurrentIndex() < 0) return;
+    if (this.state.directoryQuery.length > 0) this.state.directoryQuery = '';
+    this.state.directoryRevision += 1;
+  }
+  scrollDirectoryEdge(edge: Edge, identity: string): void {
+    if (!this.directorySheetInputCurrent(identity)) return;
+    try {
+      this.directoryListScroller.scrollEdge(edge);
+    } catch (_error) {
+      return;
+    }
   }
   beginSheetOpening(): void {
     this.state.directoryQuery = ''; this.state.directoryOpenRevision += 1; this.resetDirectoryOuterLayout();
   }
 
-  settleSheetOpening(): void { this.scheduleDirectoryOuterPosition(this.directoryOuterIdentity()); }
+  settleSheetOpening(): void {}
 
   resetDirectoryOuterLayout(): void {
-    this.state.quickToolsMeasured = 0;
-    this.quickOuterViewportHeight = 0; this.quickOuterContentHeight = 0;
-    this.quickOuterListReady = false; this.quickOuterPositioned = false;
-    this.quickOuterOverflow = false; this.quickOuterUserScrolled = false;
-    this.quickOuterPositionRevision += 1;
-  }
-  onDirectoryOuterArea(identity: string, height: number): void {
-    if (!this.scene.chapter.mounted || identity !== this.directoryOuterIdentity() || this.scene.window.panel !== 'directory' || !Number.isFinite(height) || height <= 0) return;
-    this.quickOuterViewportHeight = height;
-    this.scheduleDirectoryOuterPosition(identity);
-  }
-  onDirectoryOuterContentArea(identity: string, height: number): void {
-    if (!this.scene.chapter.mounted || identity !== this.directoryOuterIdentity() || this.scene.window.panel !== 'directory' || !Number.isFinite(height) || height <= 0) return;
-    this.quickOuterContentHeight = height;
-    this.scheduleDirectoryOuterPosition(identity);
-  }
-  onDirectoryListFirstLayout(identity: string): void {
-    if (!this.scene.chapter.mounted || identity !== this.directoryOuterIdentity() || this.scene.window.panel !== 'directory') return;
-    this.quickOuterListReady = true;
-    this.scheduleDirectoryOuterPosition(identity);
-  }
-  onDirectoryOuterUserScroll(identity: string): void {
-    if (identity !== this.directoryOuterIdentity()) return;
-    this.quickOuterUserScrolled = true;
-    this.quickOuterPositionRevision += 1;
-  }
-  scheduleDirectoryOuterPosition(identity: string): void {
-    if (!this.scene.chapter.mounted || this.scene.window.panel !== 'directory') return;
-    const revision = ++this.quickOuterPositionRevision;
-    setTimeout((): void => {
-      if (!this.scene.chapter.mounted || !this.scene.book.isReaderIdentityCurrent() || identity !== this.directoryOuterIdentity() ||
-        revision !== this.quickOuterPositionRevision || this.scene.window.panel !== 'directory' || this.scene.sheet().phase !== 'open' ||
-        !this.quickOuterListReady || this.quickOuterViewportHeight <= 0 || this.quickOuterContentHeight <= 0) return;
-      const overflow = !this.scene.sheet().widePanel() && this.quickOuterContentHeight - this.quickOuterViewportHeight > .1;
-      const wasOverflow = this.quickOuterOverflow;
-      this.quickOuterOverflow = overflow;
-      if (!overflow) {
-        if (wasOverflow || !this.quickOuterPositioned) {
-          this.directoryOuterScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
-          this.quickOuterPositioned = true;
-        }
-        return;
-      }
-      if (!wasOverflow) this.quickOuterPositioned = false;
-      if (this.quickOuterUserScrolled || this.quickOuterPositioned || this.state.quickToolsMeasured <= 0) return;
-      const offset = Math.min(this.directoryQuickToolsHeight() + visual.quickGap,
-        Math.max(0, this.quickOuterContentHeight - this.quickOuterViewportHeight));
-      this.directoryOuterScroller.scrollTo({ xOffset: 0, yOffset: offset, animation: false });
-      this.quickOuterPositioned = true;
-    }, 0);
+    this.state.quickFooterMeasured = 0;
   }
   directoryFontScale(): number {
     const revision = this.scene.window.windowMetricsRevision;
     return mangaDirectoryScale(revision < 0 ? 1 : ReaderWindowCoordinator.metrics().systemFontScale);
   }
-  directoryToolHeight(): number { return mangaDirectoryLineBox(visual.toolHeight, visual.toolLineHeight, visual.toolPaddingY * 2, this.directoryFontScale()); }
   directoryInitialWidth(catalog: boolean): number {
     if (catalog) return Math.max(0, this.directoryColumnWidth() - this.scene.window.windowInteractiveInsets(this.scene.window.windowMetricsRevision).left);
     const insets = this.scene.sheet().panelInsets(this.scene.window.windowMetricsRevision);
@@ -315,16 +275,13 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
       Math.max(44 + visual.wideHeaderPaddingY * 2 + 1, visual.wideHeaderMinHeight, visual.wideHeaderLineHeight * this.directoryFontScale() + visual.wideHeaderPaddingY * 2)) + visual.wideHeaderBottom;
     return Math.max(visual.closeTop + 44 + 8, visual.handleZone + (this.state.quickHeaderMeasured > 0 ? this.state.quickHeaderMeasured : visual.quickHeaderLineHeight * this.directoryFontScale() + visual.quickHeaderPaddingBottom));
   }
-  private directoryQuickToolsHeight(): number {
-    return this.state.quickToolsMeasured > 0 ? this.state.quickToolsMeasured : this.directoryToolHeight() + visual.toolsTop + visual.toolsBottom;
-  }
   private directoryQuickRemainingHeight(): number {
-    const tools = this.directoryQuickToolsHeight();
-    const chrome = this.directoryHeaderChrome() + tools + (this.state.quickFooterMeasured > 0 ? this.state.quickFooterMeasured : mangaDirectoryFooterHeight(this.directoryFontScale(), this.directoryInitialWidth(false), this.directoryCurrentPagePosition())) + mangaDirectoryQuickFlowGaps() + (this.scene.sheet().widePanel() ? 22 : visual.quickPaddingBottom);
+    const bottomReserve = this.scene.sheet().widePanel() ? 22 : 0;
+    const chrome = this.directoryHeaderChrome() + bottomReserve;
     return this.scene.sheet().panelContentHeight() - chrome - this.directoryUtilityHeight();
   }
   directoryQuickHeight(): number {
-    return Math.min(visual.quickMaxListHeight, Math.max(mangaDirectoryQuickMinimumListHeight(this.directoryFontScale()), this.directoryQuickRemainingHeight()));
+    return Math.min(visual.quickMaxListHeight + 60, Math.max(mangaDirectoryQuickMinimumListHeight(this.directoryFontScale()), this.directoryQuickRemainingHeight()));
   }
   directoryCurrentOpenInset(catalog: boolean): number {
     if (!catalog && this.scene.sheet().widePanel()) return 7;
@@ -383,16 +340,7 @@ export function MangaDirectorySheet(host: MangaDirectoryDrawer, directoryIdentit
           if (host.scene.sheet().widePanel()) { MangaDirectorySideHeader(host, opening); }
           else { MangaDirectoryBottomHeader(host, opening); }
           MangaDirectoryUtility(host, directoryIdentity);
-          if (host.scene.sheet().widePanel()) {
-            MangaDirectoryPanel(host, directoryIdentity);
-          } else {
-            Scroll(host.directoryOuterScroller) { MangaDirectoryPanel(host, directoryIdentity); }
-              .width('100%').constraintSize({ maxHeight: Math.max(1, host.scene.sheet().panelContentHeight() - host.directoryHeaderChrome() - host.directoryUtilityHeight()) })
-              .scrollBar(BarState.Auto).scrollBarWidth(visual.scrollbarWidth)
-              .scrollBarColor(mangaDirectoryColor('scrollbar', host.scene.sheet().sheetScheme()))
-              .onAreaChange((_old: Area, area: Area): void => host.onDirectoryOuterArea(directoryIdentity, Number(area.height)))
-              .onWillStartDragging((): void => host.onDirectoryOuterUserScroll(directoryIdentity));
-          }
+          MangaDirectoryPanel(host, directoryIdentity);
         }.width('100%').height(host.scene.sheet().widePanel() ? host.scene.sheet().panelContentHeight() : undefined)
           .constraintSize({ minHeight: host.scene.sheet().widePanel() ? 0 : Math.min(260, host.scene.sheet().panelContentHeight()),
             maxHeight: host.scene.sheet().panelContentHeight() });
@@ -471,67 +419,57 @@ function MangaDirectoryBottomHeader(host: MangaDirectoryDrawer, opening: number)
 
 @Builder
 function MangaDirectoryPanel(host: MangaDirectoryDrawer, directoryIdentity: string) {
-    Column({ space: visual.quickGap }) {
-      MangaDirectoryTools(host, directoryIdentity);
-      MangaDirectoryBody(host, false, directoryIdentity);
-      MangaDirectoryFooterContent({ host: host });
-    }.layoutWeight(host.scene.sheet().widePanel() ? 1 : 0).width('100%')
-      .padding({ left: host.scene.sheet().widePanel() ? host.scene.sheet().panelContentInset() - 8 : visual.quickPaddingX,
-        right: host.scene.sheet().widePanel() ? host.scene.sheet().panelContentInset() - 8 : visual.quickPaddingX, bottom: host.scene.sheet().widePanel() ? 22 : visual.quickPaddingBottom })
-      .onAreaChange((_old: Area, area: Area): void => host.onDirectoryOuterContentArea(directoryIdentity, Number(area.height)));
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        MangaDirectoryBody(host, false, directoryIdentity);
+      }.width('100%').height(host.scene.sheet().widePanel() ? '100%' : undefined)
+        .padding({ left: host.scene.sheet().widePanel() ? host.scene.sheet().panelContentInset() - 8 : visual.quickPaddingX,
+          right: host.scene.sheet().widePanel() ? host.scene.sheet().panelContentInset() - 8 : visual.quickPaddingX });
+      MangaDirectoryFooterContent({ host: host, directoryIdentity: directoryIdentity });
+    }.layoutWeight(host.scene.sheet().widePanel() ? 1 : 0).width('100%');
   }
 
 @Builder
 function MangaDirectoryUtility(host: MangaDirectoryDrawer, identity: string) {
-    Column({ space: host.directoryUtilityGeometry().gap }) {
-      ReaderSearchField({ variant: 'readerDirectory', mode: 'live', colorScheme: host.scene.sheet().sheetScheme(), text: host.state.directoryQuery,
-        naturalFieldHeightVp: host.directoryUtilityGeometry().searchHeight,
-        placeholder: host.directoryFontScale() >= 1.75 ? '话名或序号' : '搜索话名或序号…',
-        accessibilityLabel: '搜索话名或序号', editingFocusId: `reader-manga-directory-query:${identity}`,
-        editingCurrent: (): boolean => host.directorySheetInputCurrent(identity),
-        onTextChange: (value: string): void => {
-          if (host.directorySheetInputCurrent(identity)) host.state.directoryQuery = value;
-        } });
-      Row({ space: 8 }) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Row({ space: 4 }) {
-            Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_sheet_locate_theme_night') : $r('app.media.manga_sheet_locate'))
-              .width(14).height(14).accessibilityLevel('no');
-            Text('定位当前话').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(500).fontSize(12)
-              .lineHeight(`${MANGA_DIRECTORY_UTILITY_ACTION_LINE}fp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
-              .fontColor(host.scene.sheet().greenColor(host.scene.sheet().sheetScheme()));
-          }.accessibilityLevel('no-hide-descendants');
-        }.constraintSize({ minWidth: 44 }).height(host.directoryUtilityGeometry().actionHeight).padding({ left: 8, right: 8 })
-          .responseRegion({ x: 0, y: host.directoryUtilityGeometry().actionResponseY,
-            width: '100%', height: host.directoryUtilityGeometry().actionResponseHeight })
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.scene.sheet().sheetScheme(), 8, 8, host.directoryCurrentIndex() >= 0))
-          .accessibilityText('定位当前话').enabled(host.directoryCurrentIndex() >= 0)
-          .onClick((): void => {
-            if (!host.directorySheetInputCurrent(identity) || host.directoryCurrentIndex() < 0) return;
-            if (host.state.directoryQuery.length > 0) host.state.directoryQuery = '';
-            host.state.directoryRevision += 1;
-          });
-        Blank();
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Row({ space: 4 }) {
-            Image(host.directorySortIcon()).width(14).height(14).accessibilityLevel('no');
-            Text(host.state.directoryAscending ? '正序' : '倒序').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(500).fontSize(12)
-              .lineHeight(`${MANGA_DIRECTORY_UTILITY_ACTION_LINE}fp`).halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
-              .fontColor(host.scene.sheet().greenColor(host.scene.sheet().sheetScheme()));
-          }.accessibilityLevel('no-hide-descendants');
-        }.constraintSize({ minWidth: 44 }).height(host.directoryUtilityGeometry().actionHeight).padding({ left: 8, right: 8 })
-          .responseRegion({ x: 0, y: host.directoryUtilityGeometry().actionResponseY,
-            width: '100%', height: host.directoryUtilityGeometry().actionResponseHeight })
-          .attributeModifier(new ReaderPressFeedback(Color.Transparent, host.scene.sheet().sheetScheme(), 8))
-          .accessibilityText(host.state.directoryAscending ? '正序，切换倒序' : '倒序，切换正序')
-          .onClick((): void => {
-            if (host.directorySheetInputCurrent(identity)) host.state.directoryAscending = !host.state.directoryAscending;
-          });
-      }.width('100%').height(host.directoryUtilityGeometry().actionHeight);
-    }.width('100%').padding({ left: host.scene.sheet().panelContentInset(), right: host.scene.sheet().panelContentInset(),
-      bottom: host.directoryUtilityGeometry().bottomInset })
+    Row({ space: 8 }) {
+      Row() {
+        ReaderSearchField({ variant: 'readerDirectory', mode: 'live', colorScheme: host.scene.sheet().sheetScheme(), text: host.state.directoryQuery,
+          naturalFieldHeightVp: host.directoryUtilityGeometry().searchHeight,
+          placeholder: host.directoryFontScale() >= 1.75 ? '话名或序号' : '搜索话名或序号…',
+          accessibilityLabel: '搜索话名或序号', editingFocusId: `reader-manga-directory-query:${identity}`,
+          editingCurrent: (): boolean => host.directorySheetInputCurrent(identity),
+          onTextChange: (value: string): void => {
+            if (host.directorySheetInputCurrent(identity)) host.state.directoryQuery = value;
+          } });
+      }.layoutWeight(1).constraintSize({ minWidth: 0 });
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 5 }) {
+          Image(host.directorySortIcon()).width(14).height(14).accessibilityLevel('no');
+          Text(host.state.directoryAscending ? '正序' : '倒序')
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium).fontSize(12)
+            .lineHeight('16fp').halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale()))
+            .fontColor(host.state.directoryAscending ? host.scene.sheet().inkColor(host.scene.sheet().sheetScheme()) :
+              readerAppColor('TOK_PRIMARY_DARK', host.scene.sheet().sheetScheme()));
+        }.accessibilityLevel('no-hide-descendants');
+      }.height(host.directoryUtilityGeometry().searchHeight).padding({ left: 12, right: 12 }).flexShrink(0)
+        .border({ width: 1, color: host.state.directoryAscending ?
+          host.scene.sheet().lineColor(host.scene.sheet().sheetScheme()) :
+          readerAppColor('TOK_PRIMARY_BORDER', host.scene.sheet().sheetScheme()) })
+        .responseRegion(readerActionTouchRegion('100%', host.directoryUtilityGeometry().searchHeight))
+        .attributeModifier(new ReaderActionAccessibility(host.state.directoryAscending ? '正序，切换倒序' : '倒序，切换正序',
+          true, !host.state.directoryAscending, true,
+          new ReaderPressFeedback(host.state.directoryAscending ?
+            readerAppColor('TOK_CARD_BG', host.scene.sheet().sheetScheme()) :
+            readerAppColor('TOK_PRIMARY_SOFT', host.scene.sheet().sheetScheme()),
+            host.scene.sheet().sheetScheme(), 999, 999, true),
+          'nativeButton'))
+        .onClick((): void => {
+          if (host.directorySheetInputCurrent(identity)) host.state.directoryAscending = !host.state.directoryAscending;
+        });
+    }.width('100%').alignItems(VerticalAlign.Center)
+      .padding({ left: host.scene.sheet().panelContentInset(), right: host.scene.sheet().panelContentInset(), bottom: 10 })
+      .border({ width: { bottom: 1 }, color: { bottom: host.scene.sheet().lineColor(host.scene.sheet().sheetScheme()) } })
       .onAreaChange((_old: Area, area: Area): void => {
         const height = Number(area.height);
         if (identity === host.directoryOuterIdentity() && Number.isFinite(height) && height > 0 &&
@@ -539,55 +477,9 @@ function MangaDirectoryUtility(host: MangaDirectoryDrawer, identity: string) {
       });
   }
 
-@Builder
-function MangaDirectoryTools(host: MangaDirectoryDrawer, directoryIdentity: string) {
-      Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(visual.toolsGap), cross: LengthMetrics.vp(visual.toolsGap) } }) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Row({ space: visual.toolGap }) {
-          Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_previous_theme_night') : $r('app.media.manga_directory_previous')).width(visual.toolIcon).height(visual.toolIcon);
-          Text('上一章节').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
-        }.accessibilityLevel('no-hide-descendants');
-        }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-          .constraintSize({ minHeight: host.directoryToolHeight() }).enabled(host.scene.navigation().adjacentChapter(-1) !== undefined)
-          .opacity(host.scene.navigation().adjacentChapter(-1) === undefined ? 0.36 : 1)
-          .attributeModifier(new MangaDirectoryPressFeedback(host.scene.navigation().adjacentChapter(-1) !== undefined, true, host.scene.sheet().sheetScheme(), 'nativeButton'))
-          .onClick((): void => {
-            if (host.directorySheetInputCurrent(directoryIdentity)) void host.scene.navigation().selectAdjacentChapter(-1, true);
-          }).accessibilityText('上一章节');
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Row({ space: visual.toolGap }) {
-          Text('完整目录').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
-          Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_chevron_right_accent_theme_night') : $r('app.media.manga_directory_chevron_right_accent')).width(visual.toolIcon).height(visual.toolIcon);
-        }.accessibilityLevel('no-hide-descendants');
-        }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-          .constraintSize({ minHeight: host.directoryToolHeight() })
-          .attributeModifier(new MangaDirectoryPressFeedback(true, true, host.scene.sheet().sheetScheme(), 'nativeButton'))
-          .onClick((): void => host.openDirectoryDestination(false, directoryIdentity)).accessibilityText('完整目录');
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Row({ space: visual.toolGap }) {
-          Text('下一章节').fontSize(visual.toolFontSize).lineHeight(`${visual.toolLineHeight}fp`).halfLeading(true).minFontScale(Math.min(1, host.directoryFontScale())).maxFontScale(Math.max(1, host.directoryFontScale())).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontColor(host.scene.sheet().accentColor(host.scene.sheet().sheetScheme()));
-          Image(host.scene.sheet().sheetScheme() === 'night' ? $r('app.media.manga_directory_chevron_right_accent_theme_night') : $r('app.media.manga_directory_chevron_right_accent')).width(visual.toolIcon).height(visual.toolIcon);
-        }.accessibilityLevel('no-hide-descendants');
-        }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-          .constraintSize({ minHeight: host.directoryToolHeight() }).enabled(host.scene.navigation().adjacentChapter(1) !== undefined)
-          .opacity(host.scene.navigation().adjacentChapter(1) === undefined ? 0.36 : 1)
-          .attributeModifier(new MangaDirectoryPressFeedback(host.scene.navigation().adjacentChapter(1) !== undefined, true, host.scene.sheet().sheetScheme(), 'nativeButton'))
-          .onClick((): void => {
-            if (host.directorySheetInputCurrent(directoryIdentity)) void host.scene.navigation().selectAdjacentChapter(1, true);
-          }).accessibilityText('下一章节');
-      }.width('100%').margin({ top: visual.toolsTop, bottom: visual.toolsBottom })
-        .onAreaChange((_old: Area, area: Area): void => {
-          if (!host.scene.chapter.mounted || directoryIdentity !== host.directoryOuterIdentity() || host.scene.window.panel !== 'directory') return;
-          const next = Number(area.height) + visual.toolsTop + visual.toolsBottom;
-          if (Number.isFinite(next) && next > 0) {
-            if (Math.abs(next - host.state.quickToolsMeasured) > .1) host.state.quickToolsMeasured = next;
-            host.scheduleDirectoryOuterPosition(directoryIdentity);
-          }
-        });
-  }
-
 interface MangaDirectoryFooterContentInput {
   readonly host: MangaDirectoryDrawer;
+  readonly directoryIdentity: string;
 }
 
 @Builder
@@ -595,11 +487,18 @@ function MangaDirectoryFooterContent($$: MangaDirectoryFooterContentInput) {
     Row() {
     MangaDirectoryCurrentFooter({ title: $$.host.directoryCurrentTitle(),
       pagePosition: $$.host.directoryCurrentPagePosition(),
+      positionSummary: $$.host.directoryPositionSummary(),
       scheme: $$.host.scene.sheet().sheetScheme(),
       availableWidth: $$.host.directoryInitialWidth(false),
+      widePanel: $$.host.scene.sheet().widePanel(),
+      locateEnabled: $$.host.directoryCurrentIndex() >= 0,
+      edgeEnabled: $$.host.directoryEntries().length > 0,
+      onLocateCurrent: (): void => $$.host.locateCurrentChapter($$.directoryIdentity),
+      onTop: (): void => $$.host.scrollDirectoryEdge(Edge.Top, $$.directoryIdentity),
+      onBottom: (): void => $$.host.scrollDirectoryEdge(Edge.Bottom, $$.directoryIdentity),
       onHeightChanged: (height: number): void => { if (Math.abs(height - $$.host.state.quickFooterMeasured) > .1) $$.host.state.quickFooterMeasured = height; },
     }).width('100%');
-    }.width('100%');
+    }.width('100%').hitTestBehavior(HitTestMode.Transparent);
   }
 
 @Builder
@@ -612,6 +511,8 @@ function MangaDirectoryBody(host: MangaDirectoryDrawer, catalog: boolean, direct
       locateCurrentRevision: host.state.directoryRevision, mangaDisplay: true,
       mangaInitialViewportWidth: host.directoryInitialWidth(catalog),
       mangaScheme: catalog ? host.scene.sheet().chromeScheme() : host.scene.sheet().sheetScheme(), rowHeight: 58, listPaddingX: 0, listPaddingY: 0,
+      listPaddingBottom: catalog ? 18 : 66,
+      scroller: catalog ? undefined : host.directoryListScroller,
       chapterEntries: host.directoryEntries(), mangaRowMinHeight: 58,
       mangaCurrentOpenInset: host.directoryCurrentOpenInset(catalog),
       mangaCatalogDisplay: catalog, mangaCatalogNarrow: catalog ? host.scene.window.stageWidth <= 700 :
@@ -624,8 +525,6 @@ function MangaDirectoryBody(host: MangaDirectoryDrawer, catalog: boolean, direct
         if (catalog || host.directorySheetInputCurrent(directoryIdentity)) void host.scene.sheet().openDownloadActions(index);
       },
       onClearSearch: (): void => { if (catalog || host.directorySheetInputCurrent(directoryIdentity)) host.state.directoryQuery = ''; },
-      onFirstLayout: (): void => { if (!catalog) host.onDirectoryListFirstLayout(directoryIdentity); },
-      onUserScrollIntent: (): void => { if (!catalog) host.onDirectoryOuterUserScroll(directoryIdentity); },
       fallbackBuilder: (): void => { host.scene.slots.directoryFallback(catalog, directoryIdentity); },
       onSelectTarget: (chapterIndex: number, _offset: number, _scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof): void => {
         if (catalog || host.directorySheetInputCurrent(directoryIdentity)) void host.selectDirectoryTarget(chapterIndex, proof, catalog);
@@ -646,8 +545,7 @@ export function MangaDirectoryFallback(host: MangaDirectoryDrawer, catalog: bool
       rowHeight: 58, mangaCatalogDisplay: catalog, mangaCatalogNarrow: catalog ? host.scene.window.stageWidth <= 700 :
         host.scene.sheet().widePanel() ? Number(host.scene.sheet().panelWidth()) <= 340 : (host.scene.window.stageWidth > 0 ? host.scene.window.stageWidth : host.scene.position().viewportWidth) <= visual.narrowWidth,
       currentOpenInset: host.directoryCurrentOpenInset(catalog),
-      onListFirstLayout: (): void => { if (!catalog) host.onDirectoryListFirstLayout(directoryIdentity); },
-      onListUserScroll: (): void => { if (!catalog) host.onDirectoryOuterUserScroll(directoryIdentity); },
+      scroller: catalog ? undefined : host.directoryListScroller,
       chapterDownloadEnabled: host.scene.book.downloadEnabled,
       onDownloadChapter: (index: number): void => {
         if (catalog || host.directorySheetInputCurrent(directoryIdentity)) void host.scene.sheet().openDownloadActions(index);
@@ -655,7 +553,6 @@ export function MangaDirectoryFallback(host: MangaDirectoryDrawer, catalog: bool
       onSelectChapter: (index: number): void => {
         if (catalog || host.directorySheetInputCurrent(directoryIdentity)) void host.selectDirectoryTarget(index, undefined, catalog);
       },
-      onOpenFullDirectory: (): void => host.openDirectoryDestination(catalog, directoryIdentity),
       onClearSearch: (): void => { if (catalog || host.directorySheetInputCurrent(directoryIdentity)) host.state.directoryQuery = ''; },
     }).hitTestBehavior((catalog ? host.scene.sheet().phase === 'closed' || host.scene.sheet().phase === 'open' : host.directorySheetInputCurrent(directoryIdentity)) ?
       HitTestMode.Default : HitTestMode.None);

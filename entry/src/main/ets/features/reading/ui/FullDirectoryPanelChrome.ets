@@ -249,6 +249,7 @@ export struct FullDirectoryCatalogFooter {
   @Prop positionLabel: string = '';
   @Prop appThemeScheme: string = 'day';
   @Prop fontScaleValue: number = 1;
+  @Prop standaloneShort: boolean = false;
   @Prop locateEnabled: boolean = false;
   @Prop edgeEnabled: boolean = false;
   @Prop innerWidthValue: number = 338;
@@ -258,7 +259,26 @@ export struct FullDirectoryCatalogFooter {
   onBottom: () => void = (): void => {};
 
   build() {
-    Column() {
+    Stack({ alignContent: Alignment.Top }) {
+      if (!this.standaloneShort) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column()
+            .width(this.innerWidthValue)
+            .height(this.footerHeightValue + 44)
+            .position({ x: 0, y: -24 })
+            .linearGradient({
+              direction: GradientDirection.Top,
+              colors: [
+                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
+                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), .68],
+                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
+              ],
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None);
+      }
+
       ReaderDirectoryQuickActions({
         title: this.title,
         positionLabel: this.positionLabel,
@@ -270,7 +290,7 @@ export struct FullDirectoryCatalogFooter {
         onTop: (): void => this.onTop(),
         onBottom: (): void => this.onBottom(),
       }).width(Math.min(540, this.innerWidthValue));
-    }.width('100%').height(this.footerHeightValue).alignItems(HorizontalAlign.Center);
+    }.width('100%').height(this.footerHeightValue).clip(false);
   }
 }
 

@@ -11,6 +11,8 @@ import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentatio
 import { ReaderSessionLaunchSharpSource, type ReaderSessionLaunchSharpSourceInput } from './ReaderSessionLaunchSharpSource';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { READER_LAUNCH_LEADING, READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL, READER_LAUNCH_PAUSE,
   READER_LAUNCH_PROXY, READER_LAUNCH_SHARP, READER_LAUNCH_SHARP_SCALE, READER_LAUNCH_SOURCE,
@@ -110,11 +112,18 @@ export struct ReaderSessionLaunchStage {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Stack({ alignContent: Alignment.TopStart }) {
       // MorphSurface · canonical capsule shell.
-      Row() {}
-        .id('reader-session-launch-surface')
-        .width('100%').height('100%')
-        .attributeModifier(this.capsuleFrameModifier())
-        .opacity(this.sample.canonicalSurfaceOpacity).hitTestBehavior(HitTestMode.None);
+      Stack() {
+        Row() {}
+          .id('reader-session-launch-surface')
+          .width('100%').height('100%')
+          .attributeModifier(this.capsuleFrameModifier());
+      }
+      .width('100%').height('100%')
+      .borderRadius(READER_SESSION_CAPSULE_RADIUS)
+      .shadow(this.material?.frosted === true ?
+        readerFrostedSurfaceElevation('popover', this.themeScheme) : READER_NO_SHADOW)
+      .clip(false)
+      .opacity(this.sample.canonicalSurfaceOpacity).hitTestBehavior(HitTestMode.None);
 
       // The live card and this source region use the same ownership decision.
       // The shell and its content have independent tracks during the flight.

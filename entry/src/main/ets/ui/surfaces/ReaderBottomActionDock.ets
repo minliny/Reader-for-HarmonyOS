@@ -1,6 +1,6 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { readerFrostedBarMaterial, readerFrostedSheetBorder, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerFrostedSheetBorder, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
 
 /**
@@ -63,8 +63,9 @@ export struct ReaderBottomActionDock {
     }
     .width('100%')
     .borderRadius(this.topRadius > 0 ? { topLeft: this.topRadius, topRight: this.topRadius } : 0)
-    .shadow(this.isFrosted() ? READER_NO_SHADOW :
-      this.dockElevated ? readerSurfaceElevation('sheet', this.effectiveScheme()) : READER_NO_SHADOW)
+    .shadow(this.dockElevated ?
+      (this.isFrosted() ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
+        readerSurfaceElevation('sheet', this.effectiveScheme())) : READER_NO_SHADOW)
     .clip(false)
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {});

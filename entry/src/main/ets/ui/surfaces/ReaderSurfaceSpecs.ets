@@ -56,9 +56,69 @@ export function readerSurfaceElevation(kind: ReaderSurfaceElevationKind, scheme:
     color: readerAppColor(spec.shadowRole, scheme) };
 }
 
-export function readerFloatingHudShadow(scheme: string, placement: 'top' | 'bottom' = 'top'): ShadowOptions {
+export function readerFrostedSurfaceElevation(
+  kind: 'floating' | 'raised' | 'popover' | 'sheet',
+  scheme: string,
+): ShadowOptions {
   const observedDensity = readerWindowMetrics().densityPixels;
   const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
+  if (kind === 'sheet') {
+    return {
+      radius: (scheme === 'night' ? 18 : 16) * density,
+      offsetX: 0,
+      offsetY: -2 * density,
+      color: scheme === 'night' ? '#66000000' : '#1F181A18',
+      type: ShadowType.COLOR,
+      fill: false,
+    };
+  }
+  if (kind === 'popover') {
+    return {
+      radius: (scheme === 'night' ? 14 : 12) * density,
+      offsetX: 0,
+      offsetY: 3 * density,
+      color: scheme === 'night' ? '#66000000' : '#1E181A18',
+      type: ShadowType.COLOR,
+      fill: false,
+    };
+  }
+  return {
+    radius: (scheme === 'night' ? 12 : 10) * density,
+    offsetX: 0,
+    offsetY: 2 * density,
+    color: scheme === 'night' ? '#59000000' : '#1C181A18',
+    type: ShadowType.COLOR,
+    fill: false,
+  };
+}
+
+export function readerFloatingHudShadow(
+  scheme: string,
+  placement: 'top' | 'bottom' = 'top',
+  frosted: boolean = false,
+): ShadowOptions {
+  const observedDensity = readerWindowMetrics().densityPixels;
+  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
+  if (frosted) {
+    if (placement === 'bottom') {
+      return {
+        radius: (scheme === 'night' ? 20 : 18) * density,
+        offsetX: 0,
+        offsetY: -2 * density,
+        color: scheme === 'night' ? '#66000000' : '#1F181A18',
+        type: ShadowType.COLOR,
+        fill: false,
+      };
+    }
+    return {
+      radius: (scheme === 'night' ? 16 : 14) * density,
+      offsetX: 0,
+      offsetY: (scheme === 'night' ? 4 : 3) * density,
+      color: scheme === 'night' ? '#59000000' : '#1C181A18',
+      type: ShadowType.COLOR,
+      fill: false,
+    };
+  }
   if (placement === 'bottom') {
     return {
       radius: (scheme === 'night' ? 24 : 22) * density,

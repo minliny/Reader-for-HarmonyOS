@@ -468,7 +468,7 @@ export struct ReaderBottomSheet {
       return READER_NO_SHADOW;
     }
     if (this.frameMaterial().frosted) {
-      return readerFloatingHudShadow(this.scheme, 'bottom');
+      return readerFloatingHudShadow(this.scheme, 'bottom', true);
     }
     return readerSurfaceElevation(this.spec().hostElevation, this.scheme);
   }

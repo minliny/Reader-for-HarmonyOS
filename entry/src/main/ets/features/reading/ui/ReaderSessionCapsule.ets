@@ -12,7 +12,7 @@ import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { applyReaderImmersiveMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
 const TTS_CAPSULE_MIN_WIDTH = 94;
@@ -271,24 +271,35 @@ export struct ReaderSessionCapsule {
 
   aboutToDisappear(): void { this.pressPointer = -1; }
 
+  private capsuleMaterial(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision('sessionCapsule', this.navigationPreferences, this.themeScheme, this.systemScheme);
+  }
+
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ReaderSessionCapsuleLeading({
-        type: this.type, countdown: this.countdown, textColor: this.textColor,
-        primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor,
-        themeScheme: this.themeScheme, capsuleWidth: this.finalWidth(), capsuleHeight: this.metrics().paintHeight,
-        labelWidth: this.metrics().labelWidth, labelHeight: this.metrics().labelHeight, countdownSize: this.metrics().countdownSize,
-      });
-      ReaderSessionCapsulePause({ sessionState: this.sessionState, themeScheme: this.themeScheme, desiredPlaying: this.desiredPlaying,
-        primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor })
-        .position({ x: this.finalWidth() - 20, y: (this.metrics().paintHeight - 16) / 2 });
-    }
-    .width(this.finalWidth()).height(this.metrics().paintHeight)
-    .attributeModifier(new ReaderSessionCapsuleFrame(this.themeScheme, this.surfaceColor, this.surfaceBorderColor, this.shadowColor,
-      this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels, this.interactionEnabled && this.pressPointer >= 0,
-      readerSurfaceMaterialDecision('sessionCapsule', this.navigationPreferences, this.themeScheme, this.systemScheme)))
-    .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+      Stack() {
+        Stack({ alignContent: Alignment.TopStart }) {
+          ReaderSessionCapsuleLeading({
+            type: this.type, countdown: this.countdown, textColor: this.textColor,
+            primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor,
+            themeScheme: this.themeScheme, capsuleWidth: this.finalWidth(), capsuleHeight: this.metrics().paintHeight,
+            labelWidth: this.metrics().labelWidth, labelHeight: this.metrics().labelHeight, countdownSize: this.metrics().countdownSize,
+          });
+          ReaderSessionCapsulePause({ sessionState: this.sessionState, themeScheme: this.themeScheme, desiredPlaying: this.desiredPlaying,
+            primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor })
+            .position({ x: this.finalWidth() - 20, y: (this.metrics().paintHeight - 16) / 2 });
+        }
+        .width('100%').height('100%')
+        .attributeModifier(new ReaderSessionCapsuleFrame(this.themeScheme, this.surfaceColor, this.surfaceBorderColor, this.shadowColor,
+          this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels, this.interactionEnabled && this.pressPointer >= 0,
+          this.capsuleMaterial()));
+      }
+      .width(this.finalWidth()).height(this.metrics().paintHeight)
+      .borderRadius(READER_SESSION_CAPSULE_RADIUS)
+      .shadow(this.capsuleMaterial().frosted ?
+        readerFrostedSurfaceElevation('popover', this.themeScheme) : READER_NO_SHADOW)
+      .clip(false)
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }
     .id(READER_SESSION_CAPSULE_TOGGLE_ID)
     .padding(0)

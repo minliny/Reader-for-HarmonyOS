@@ -11,7 +11,7 @@ import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryT
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { mangaDirectoryDisplay } from '../../../ui/patterns/MangaDirectoryDisplay';
 import { mangaDirectoryContextEntries, mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryHeaderHeight, mangaDirectoryFullFlowFooter } from '../../../ui/patterns/MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale, mangaDirectoryHeaderHeight, mangaDirectoryFullFlowFooter } from '../../../ui/patterns/MangaDirectoryVisual';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -39,7 +39,6 @@ import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries,
   type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
 import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { MangaDirectoryEntryRow } from '../../../app/composition/MangaDirectoryEntryRowBridge';
-import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
@@ -132,7 +131,7 @@ export struct BookDirectoryPage {
   private readonly flowFooterMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
   private readonly treeFooterMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
   private readonly measurements: ReaderMeasurementStore = new ReaderMeasurementStore();
-  @State private mangaToolsHeight: number = 175;
+  @State private mangaToolsHeight: number = 62;
   @State private mangaFooterMeasured: number = 0;
   @State @Watch('invalidateFrame') private mangaFontsReady: boolean = false;
   @State private mangaFontsFailed: boolean = false;
@@ -244,8 +243,8 @@ export struct BookDirectoryPage {
           interacted: this.navigationInteracted, mangaDisplay: true, mangaFullCatalog: true,
           mangaInitialViewportWidth: this.viewportWidth > 0 ? this.viewportWidth : readerWindowMetrics().windowRect.width,
           mangaVisibleTopInset: this.mangaVisibleTopInset(), mangaCatalogNarrow: this.mangaNarrow(),
-          rowHeight: visual.gridHeight, listPaddingX: this.geometry.content.frame.left,
-          listPaddingRight: this.geometry.content.frame.right,
+          rowHeight: visual.gridHeight, listPaddingX: Math.max(0, this.geometry.content.frame.left - 18),
+          listPaddingRight: Math.max(0, this.geometry.content.frame.right - 18),
           listPaddingY: visual.gridGap, listPaddingTop: 0, listPaddingBottom: 0,
           scrollLayout: this.directoryScrollLayout(),
           headerCount: this.mangaFlowFooter() ? 1 : 0,
@@ -299,7 +298,7 @@ export struct BookDirectoryPage {
 
   @Builder
   private mangaHeader() {
-    PageBackBar({ title: '章节目录', floating: true, centered: true, variant: 'mangaDirectory',
+    PageBackBar({ title: '目录', subtitle: this.mangaHeaderSubtitle(), floating: true, centered: true,
       elevation: 'floating', material: 'veil',
       onBack: (): void => {
         if (this.directoryInputIsCurrent() && !this.consumeTemporaryBack(this.temporaryBackIdentity)) this.onBack();
@@ -322,10 +321,9 @@ export struct BookDirectoryPage {
     measurement: ReaderNativeSlotMeasurement = this.toolsMeasurement) {
     Column() {
       Column() {
-        if (!this.mangaFlowFooter()) { this.mangaSummary(); }
         ReaderDirectoryToolbar({ editingHost: this.editingHost,
           editingCurrent: (): boolean => this.directoryInputIsCurrent(identity) && !this.selectionBusy,
-          variant: 'standalone-catalog', text: this.searchDraft, placeholder: '搜索章名或序号',
+          variant: 'standalone-catalog', text: this.searchDraft, placeholder: '搜索章节名称…',
           availableWidthVp: this.geometry.content.frame.width,
           actionEnabled: !this.selectionBusy,
           ascending: this.ascending, mangaFontScale: this.mangaFontScale(),
@@ -338,7 +336,7 @@ export struct BookDirectoryPage {
             if (this.directoryInputIsCurrent(identity) && !this.selectionBusy) this.onOpenCacheManagement();
           },
         }).hitTestBehavior(HitTestMode.Default);
-      }.width('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 8 })
         .id(measurement.id)
         .onAppear((): void => measurement.mount(this.getUIContext(), this.mangaMeasurementKey,
           (height: number, key: number): void => this.recordMangaHeight('tools', height, key)))
@@ -348,6 +346,7 @@ export struct BookDirectoryPage {
       .padding(inline ? undefined : { left: this.geometry.content.frame.left, right: this.geometry.content.frame.right })
       .alignItems(HorizontalAlign.Start)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme))
+      .border({ width: { bottom: 1 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } })
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {})
       .position(inline ? undefined : { x: 0,
@@ -355,42 +354,49 @@ export struct BookDirectoryPage {
   }
 
   @Builder
-  private mangaSummary() {
-    Column({ space: visual.summaryGap }) {
-      Text(this.bookTitle || '漫画目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
-        .fontWeight(visual.summaryFontWeight).fontSize(visual.summaryFontSize).lineHeight(`${visual.summaryLineHeight}fp`)
-        .halfLeading(true).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
-        .fontColor(mangaDirectoryColor('ink', this.appThemeScheme)).width('100%').wordBreak(WordBreak.BREAK_WORD);
-      Text(this.mangaSummaryLabel()).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontWeight(visual.bodyFontWeight).fontSize(visual.countFontSize).lineHeight(`${visual.countLineHeight}fp`)
-        .halfLeading(true).minFontScale(Math.min(1, this.mangaFontScale())).maxFontScale(Math.max(1, this.mangaFontScale()))
-        .fontColor(mangaDirectoryColor('muted', this.appThemeScheme)).width('100%');
-    }.width('100%').alignItems(HorizontalAlign.Start).margin({ bottom: visual.summaryBottom });
-  }
-
-  @Builder
   private mangaFlowSummary(measurement: ReaderNativeSlotMeasurement) {
     Column() {
-      this.mangaSummary();
       this.mangaCurrentFooter(measurement);
     }.width('100%').padding({ top: this.mangaFooterBottomOffset() });
   }
 
   @Builder
   private mangaCurrentFooter(measurement: ReaderNativeSlotMeasurement = this.footerMeasurement) {
-    ReaderDirectoryQuickActions({ title: this.mangaCurrentTitle(), positionLabel: this.mangaCurrentPosition() === '—' ? '' : this.mangaCurrentPosition(),
-      scheme: this.appThemeScheme, fontScale: this.mangaFontScale(),
-      locateEnabled: this.interactive && !this.selectionBusy && this.currentChapterIndex >= 0,
-      edgeEnabled: this.interactive && !this.selectionBusy && (this.mangaLayoutRows.length > 0 || this.navigationActive),
-      onLocateCurrent: (): void => this.locateCurrent(),
-      onTop: (): void => this.jumpToEdge(Edge.Top),
-      onBottom: (): void => this.jumpToEdge(Edge.Bottom),
-    }).width(this.mangaFooterFrame(this.geometry.content.frame).width)
-      .id(measurement.id)
-      .onAppear((): void => measurement.mount(this.getUIContext(), this.mangaMeasurementKey,
-        (height: number, key: number): void => this.recordMangaHeight('footer', height, key)))
-      .onDisAppear((): void => measurement.unmount())
-      .onAreaChange(this.mangaHeightHandler('footer', this.mangaMeasurementKey));
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (!this.mangaFlowFooter()) {
+        // Keep the fade out of the scaffold's footer measurement loop.
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column()
+            .width(this.viewportWidth > 0 ? this.viewportWidth : readerWindowMetrics().windowRect.width)
+            .height(this.mangaFooterHeight() + this.geometry.footer.bottom + 24)
+            .position({ x: -this.geometry.footer.insetLeft, y: -24 })
+            .linearGradient({
+              direction: GradientDirection.Top,
+              colors: [
+                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
+                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), .68],
+                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
+              ],
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+        }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None);
+      }
+
+      ReaderDirectoryQuickActions({ title: this.mangaCurrentTitle(), positionLabel: '',
+        scheme: this.appThemeScheme, fontScale: this.mangaFontScale(),
+        locateEnabled: this.interactive && !this.selectionBusy && this.currentChapterIndex >= 0,
+        edgeEnabled: this.interactive && !this.selectionBusy && (this.mangaLayoutRows.length > 0 || this.navigationActive),
+        onLocateCurrent: (): void => this.locateCurrent(),
+        onTop: (): void => this.jumpToEdge(Edge.Top),
+        onBottom: (): void => this.jumpToEdge(Edge.Bottom),
+      }).width(this.mangaFooterFrame(this.geometry.content.frame).width)
+        .id(measurement.id)
+        .onAppear((): void => measurement.mount(this.getUIContext(), this.mangaMeasurementKey,
+          (height: number, key: number): void => this.recordMangaHeight('footer', height, key)))
+        .onDisAppear((): void => measurement.unmount())
+        .onAreaChange(this.mangaHeightHandler('footer', this.mangaMeasurementKey));
+    }.width(this.mangaFooterFrame(this.geometry.content.frame).width).clip(false);
   }
 
   private mangaHeightHandler(slot: 'tools' | 'footer', presentedKey: number): (_old: Area, next: Area) => void {
@@ -412,7 +418,7 @@ export struct BookDirectoryPage {
   }
 
   private mangaVisibleTopInset(): number {
-    return this.geometry.header.bottom;
+    return this.mangaFlowFooter() ? this.geometry.header.bottom : this.geometry.content.startInset;
   }
 
   private mangaFlowFooter(): boolean {
@@ -427,7 +433,7 @@ export struct BookDirectoryPage {
 
   private mangaFooterHeight(): number {
     return this.mangaFooterMeasured > 0 ? this.mangaFooterMeasured :
-      readerDirectoryQuickActionsHeight(this.mangaFontScale(), this.mangaCurrentPosition() !== '—');
+      readerDirectoryQuickActionsHeight(this.mangaFontScale(), false);
   }
   private mangaBottomInset(): number { return Math.max(0, readerStableInteractiveSafeBottom(readerWindowMetrics())); }
   /** The footer follows the safe area closely; the released 4vp is usable list space. */
@@ -439,10 +445,14 @@ export struct BookDirectoryPage {
     return this.mangaBottomClearance() + (this.mangaFlowFooter() ? 0 : 18);
   }
 
-  private mangaFooterFrame(frame: SurfaceHorizontalFrame = this.contentFrame()): SurfaceHorizontalFrame {
-    // The approved catalog uses 18vp content and a 30vp light dock.
-    const inset = Math.max(Math.min(visual.detailDockInset - 18, frame.width / 2), (frame.width - 540) / 2);
-    return new SurfaceHorizontalFrame(frame.left + inset, frame.right + inset, Math.max(0, frame.width - inset * 2));
+  private mangaFooterFrame(_frame: SurfaceHorizontalFrame = this.contentFrame()): SurfaceHorizontalFrame {
+    const metrics = readerWindowMetrics();
+    const width = this.viewportWidth > 0 ? this.viewportWidth : metrics.windowRect.width;
+    const sideSafe = Math.max(12, readerInteractiveSafeLeft(metrics), readerInteractiveSafeRight(metrics));
+    const usable = Math.max(0, width - sideSafe * 2);
+    const dockWidth = Math.min(540, usable);
+    const inset = Math.max(sideSafe, (width - dockWidth) / 2);
+    return new SurfaceHorizontalFrame(inset, inset, dockWidth);
   }
 
   private headerFrame(): SurfaceHorizontalFrame {
@@ -503,8 +513,8 @@ export struct BookDirectoryPage {
       materializedInsets: this.mangaFlowFooter(),
       prefixBuilder: (): void => { this.mangaFlatPrefix(); },
       tailBuilder: (): void => { this.mangaFlowSummary(this.flowFooterMeasurement); },
-      listPaddingX: this.geometry.content.frame.left, listPaddingY: 8,
-      listPaddingRight: this.geometry.content.frame.right,
+      listPaddingX: Math.max(0, this.geometry.content.frame.left - 18), listPaddingY: 8,
+      listPaddingRight: Math.max(0, this.geometry.content.frame.right - 18),
       listPaddingTop: this.geometry.content.startInset, listPaddingBottom: this.geometry.content.endInset,
       edgeEffectMode: EdgeEffect.Spring, scroller: this.listScroller,
       onFirstLayout: (): void => {
@@ -620,15 +630,19 @@ export struct BookDirectoryPage {
     return this.mangaSummaryText;
   }
 
+  private mangaHeaderSubtitle(): string {
+    const name = this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : '漫画目录';
+    const summary = this.mangaSummaryLabel();
+    return summary.length > 0 ? `${name} · ${summary}` : name;
+  }
+
   private refreshMangaSummary(entries: LocalReadingTocEntry[]): void {
     let readable = 0, groups = 0;
-    let unknown = false;
     for (const entry of entries) {
       if (entry.navigable === true) readable++;
-      if (entry.navigable === undefined) unknown = true;
       if (this.mangaIsGroup(entry)) groups++;
     }
-    this.mangaSummaryText = `${readable} 个${unknown ? '已确认' : ''}可读条目${groups > 0 ? ` · ${groups} 个卷组` : ''}`;
+    this.mangaSummaryText = readable > 0 ? `共 ${readable} 话${groups > 0 ? ` · ${groups} 卷` : ''}` : '';
   }
 
   private mangaIsGroup(entry: LocalReadingTocEntry): boolean {
@@ -1079,7 +1093,7 @@ export struct BookDirectoryPage {
     input.footerInsetRight = footer.right;
     input.footerBottom = this.mangaBottomInset() + this.mangaFooterBottomOffset();
     input.footerHeight = this.mangaFlowFooter() ? 0 : this.mangaFooterHeight();
-    input.contentGap = visual.contentTop - visual.headerHeight - visual.headerSafeGap + this.mangaToolsHeight;
+    input.contentGap = this.mangaFlowFooter() ? 0 : this.mangaToolsHeight;
     input.contentMaxWidth = visual.contentWidthMax;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentEndInset = this.mangaListBottomClearance();

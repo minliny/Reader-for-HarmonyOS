@@ -1,4 +1,5 @@
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -217,113 +218,149 @@ export struct ReaderDirectoryMangaRowView {
   onTouchRow: (event: TouchEvent) => void = (_e: TouchEvent): void => {};
   onSelect: () => void = (): void => {};
 
+  private scheme(): string {
+    return this.visual.nightTheme ? 'night' : 'day';
+  }
+
   @Builder
   private rowBody() {
-    Row({ space: this.nodeKind === 'group' ? this.visual.groupGap : this.visual.namedGap }) {
-      if (this.isPlaceholder) {
-        Text('…').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
-          .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-          .fontSize(13).fontColor(this.visual.mutedColor);
-      } else {
-        if (this.nodeKind === 'group') {
-          Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Baseline }) {
-            Text(this.nodeTitle).flexShrink(1).constraintSize({ minWidth: 0 })
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
-              .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-              .fontSize(this.visual.groupFontSize).lineHeight(`${this.visual.groupLineHeight}fp`)
-              .fontWeight(this.visual.groupFontWeight).fontColor(this.visual.inkColor);
-            if (this.readableDescendantCount >= 0) {
-              Text(`${this.readableDescendantCount} 个可读条目`).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(this.visual.bodyFontWeight)
-                .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-                .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
-                .fontColor(this.visual.mutedColor).wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1)
-                .margin({ left: this.visual.groupCountGap });
-            }
-          }.layoutWeight(1).constraintSize({ minWidth: 0 });
+    Stack({ alignContent: Alignment.Start }) {
+      Row({ space: this.nodeKind === 'group' ? this.visual.groupGap : this.visual.namedGap }) {
+        if (this.isPlaceholder) {
+          Text('…').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
+            .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+            .fontSize(13).fontColor(this.visual.mutedColor);
         } else {
-          Column({ space: this.visual.contentGap }) {
-            Text(this.nodeTitle).width('100%').wordBreak(WordBreak.BREAK_WORD)
-              .fontFamily(this.isCurrent ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-              .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-              .fontSize(this.visual.namedFontSize).lineHeight(`${this.visual.namedLineHeight}fp`)
-              .fontWeight(this.isCurrent ? this.visual.currentFontWeight : this.visual.bodyFontWeight)
-              .fontColor(this.isCurrent ? this.visual.accentColor : this.visual.inkColor);
-            if (this.statusText.length > 0) {
-              Text(this.statusText).width('100%').wordBreak(WordBreak.BREAK_WORD)
-                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
+          if (this.nodeKind === 'group') {
+            Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Baseline }) {
+              Text(this.nodeTitle).flexShrink(1).constraintSize({ minWidth: 0 })
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
                 .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-                .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
-                .fontColor(this.visual.mutedColor);
-            }
-            if (this.searchActive && this.contextTitle.length > 0) {
-              Text(this.contextTitle).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(this.visual.bodyFontWeight)
-                .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-                .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
-                .fontColor(this.visual.mutedColor);
-            }
-            if (this.nodeKind === 'target' && this.hasChildren) {
-              Text('可直接阅读').width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-                .fontWeight(this.visual.bodyFontWeight)
-                .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-                .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`).fontColor(this.visual.mutedColor);
-            }
-          }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
-        }
-        if (this.showDownload) {
-          Stack() {
+                .fontSize(this.visual.groupFontSize).lineHeight(`${this.visual.groupLineHeight}fp`)
+                .fontWeight(this.visual.groupFontWeight).fontColor(this.visual.inkColor);
+              if (this.readableDescendantCount >= 0) {
+                Text(`共 ${this.readableDescendantCount} 话`).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                  .fontWeight(this.visual.bodyFontWeight)
+                  .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                  .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
+                  .fontColor(this.visual.mutedColor).wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1)
+                  .margin({ left: this.visual.groupCountGap });
+              }
+            }.layoutWeight(1).constraintSize({ minWidth: 0 });
+          } else {
+            Column({ space: this.visual.contentGap }) {
+              Row({ space: 6 }) {
+                Text(this.nodeTitle).flexShrink(1).constraintSize({ minWidth: 0 })
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontFamily(this.isCurrent ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                  .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                  .fontSize(this.visual.namedFontSize).lineHeight(`${this.visual.namedLineHeight}fp`)
+                  .fontWeight(this.isCurrent ? FontWeight.Medium : this.visual.bodyFontWeight)
+                  .fontColor(this.isCurrent ? this.visual.accentColor : this.visual.inkColor);
+                if (this.nodeKind === 'target' && this.isCurrent) {
+                  Text('在读')
+                    .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                    .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                    .fontSize(11).lineHeight('14fp').fontWeight(FontWeight.Medium)
+                    .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme()))
+                    .backgroundColor(this.visual.accentColor)
+                    .borderRadius(6)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .flexShrink(0)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                }
+              }.width('100%').alignItems(VerticalAlign.Center);
+              if (this.statusText.length > 0) {
+                Text(this.statusText).width('100%').wordBreak(WordBreak.BREAK_WORD)
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
+                  .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                  .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
+                  .fontColor(this.visual.mutedColor);
+              }
+              if (this.searchActive && this.contextTitle.length > 0) {
+                Text(this.contextTitle).width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                  .fontWeight(this.visual.bodyFontWeight)
+                  .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                  .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
+                  .fontColor(this.visual.mutedColor);
+              }
+              if (this.nodeKind === 'target' && this.hasChildren) {
+                Text('可直接阅读').width('100%').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                  .fontWeight(this.visual.bodyFontWeight)
+                  .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                  .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`).fontColor(this.visual.mutedColor);
+              }
+            }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
+          }
+          if (this.showDownload) {
+            Stack() {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                if (this.downloadCompleted) {
+                  Row({ space: 3 }) {
+                    Image(this.visual.nightTheme ? $r('app.media.reader_directory_marker_check_theme_night') :
+                      $r('app.media.reader_directory_marker_check'))
+                      .width(13).height(13).accessibilityLevel('no');
+                    Text('已缓存').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
+                      .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+                      .fontSize(11).lineHeight('14fp').fontColor(readerAppColor('TOK_GREEN', this.scheme()))
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  }.padding({ left: 6, right: 2 });
+                } else {
+                  Image(this.visual.nightTheme ? $r('app.media.reader_directory_marker_download_theme_night') :
+                    $r('app.media.reader_directory_marker_download'))
+                    .width(15).height(15).accessibilityLevel('no');
+                }
+              }.constraintSize({ minWidth: 44 }).height(Math.max(44, this.visual.namedLineHeight * this.visual.fontScale))
+                .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+                .accessibilityText(this.downloadLabel).enabled(this.downloadVisualEnabled)
+                .responseRegion(readerActionTouchRegion(44, Math.max(44, this.visual.namedLineHeight * this.visual.fontScale)))
+                .attributeModifier(new ReaderActionAccessibility(this.downloadLabel, this.downloadVisualEnabled, false, true,
+                  new ReaderPressFeedback(Color.Transparent, this.visual.pressScheme, 0, 0,
+                    this.downloadTouchEnabled, this.downloadPressed, false), 'nativeButton'))
+                .onTouch((event: TouchEvent): void => this.onTouchDownload(event))
+                .onClick((): void => this.onDownload());
+            }.constraintSize({ minWidth: 44 }).height(Math.max(44, this.visual.namedLineHeight * this.visual.fontScale))
+              .focusable(false).accessibilityLevel('no').onClick((): void => {});
+          }
+          if (this.showGroupChevron) {
             Button({ type: ButtonType.Normal, stateEffect: false }) {
-              Image(this.downloadCompleted ?
-                (this.visual.nightTheme ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
-                (this.visual.nightTheme ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
-                .width(15).height(15).accessibilityLevel('no');
-            }.width(44).height(Math.max(44, this.visual.namedLineHeight * this.visual.fontScale))
-              .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-              .accessibilityText(this.downloadLabel).enabled(this.downloadVisualEnabled)
-              .responseRegion(readerActionTouchRegion(44, Math.max(44, this.visual.namedLineHeight * this.visual.fontScale)))
-              .attributeModifier(new ReaderActionAccessibility(this.downloadLabel, this.downloadVisualEnabled, false, true,
+              Image(this.visual.nightTheme ? $r('app.media.manga_sheet_chevron_down_theme_night') : $r('app.media.manga_sheet_chevron_down'))
+                .width(16).height(16).rotate({ angle: this.reduceMotion || this.expanded ? 0 : -90 })
+                .animation(readerMotionAnimateParam('manga.directory.fold', this.reduceMotion)).accessibilityLevel('no');
+            }.width(44).height(44).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+              .accessibilityText(`${this.expanded ? '折叠' : '展开'}${this.nodeTitle}子目录`)
+              .responseRegion(readerActionTouchRegion(44, 44))
+              .attributeModifier(new ReaderActionAccessibility(`${this.expanded ? '折叠' : '展开'}${this.nodeTitle}子目录`, !this.searchActive, false, true,
                 new ReaderPressFeedback(Color.Transparent, this.visual.pressScheme, 0, 0,
-                  this.downloadTouchEnabled, this.downloadPressed, false), 'nativeButton'))
-              .onTouch((event: TouchEvent): void => this.onTouchDownload(event))
-              .onClick((): void => this.onDownload());
-          }.width(44).height(Math.max(44, this.visual.namedLineHeight * this.visual.fontScale))
-            .focusable(false).accessibilityLevel('no').onClick((): void => {});
+                  this.interactionEnabled && !this.searchActive, this.foldPressed, false), 'nativeButton'))
+              .onTouch((event: TouchEvent): void => this.onTouchFold(event))
+              .onClick((): void => this.onToggleFold());
+          } else if (this.nodeKind === 'disabled') {
+            Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
+              .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
+              .fontSize(this.visual.stateFontSize).lineHeight(`${this.visual.stateLineHeight}fp`).fontColor(this.visual.mutedColor);
+          }
         }
-        if (this.showGroupChevron) {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Image(this.visual.nightTheme ? $r('app.media.manga_sheet_chevron_down_theme_night') : $r('app.media.manga_sheet_chevron_down'))
-              .width(16).height(16).rotate({ angle: this.reduceMotion || this.expanded ? 0 : -90 })
-              .animation(readerMotionAnimateParam('manga.directory.fold', this.reduceMotion)).accessibilityLevel('no');
-          }.width(44).height(44).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-            .accessibilityText(`${this.expanded ? '折叠' : '展开'}${this.nodeTitle}子目录`)
-            .responseRegion(readerActionTouchRegion(44, 44))
-            .attributeModifier(new ReaderActionAccessibility(`${this.expanded ? '折叠' : '展开'}${this.nodeTitle}子目录`, !this.searchActive, false, true,
-              new ReaderPressFeedback(Color.Transparent, this.visual.pressScheme, 0, 0,
-                this.interactionEnabled && !this.searchActive, this.foldPressed, false), 'nativeButton'))
-            .onTouch((event: TouchEvent): void => this.onTouchFold(event))
-            .onClick((): void => this.onToggleFold());
-        } else if (this.nodeKind === 'target' && this.isCurrent) {
-          Text('正在读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
-            .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-            .fontSize(this.visual.stateFontSize).lineHeight(`${this.visual.stateLineHeight}fp`).fontColor(this.visual.accentColor);
-        } else if (this.nodeKind === 'target') {
-          Image(this.visual.nightTheme ? $r('app.media.manga_sheet_chevron_right_theme_night') : $r('app.media.manga_sheet_chevron_right'))
-            .width(13).height(13);
-        } else if (this.nodeKind === 'disabled') {
-          Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.visual.bodyFontWeight)
-            .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
-            .fontSize(this.visual.stateFontSize).lineHeight(`${this.visual.stateLineHeight}fp`).fontColor(this.visual.mutedColor);
-        }
+      }.width('100%')
+        .padding({ left: this.nodeKind === 'group' ? this.rowPaddingLeft :
+            (this.rowPaddingLeft === this.visual.namedPaddingX ? 16 : this.rowPaddingLeft),
+          right: this.nodeKind === 'group' ? this.visual.groupPaddingX : 16,
+          top: this.nodeKind === 'group' ? this.visual.groupPaddingY : 8,
+          bottom: this.nodeKind === 'group' ? this.visual.groupPaddingY : 8 });
+      if (this.nodeKind === 'target' && this.isCurrent) {
+        Row()
+          .width(3)
+          .height(32)
+          .borderRadius({ topRight: 2, bottomRight: 2 })
+          .backgroundColor(this.visual.accentColor)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
       }
     }.width('100%').layoutWeight(1)
-      .constraintSize({ minHeight: this.nodeKind === 'group' ? this.visual.groupMinHeight : this.visual.namedMinHeight })
-      .padding({ left: this.rowPaddingLeft,
-        right: this.nodeKind === 'group' ? this.visual.groupPaddingX : this.visual.namedPaddingX,
-        top: this.nodeKind === 'group' ? this.visual.groupPaddingY : this.visual.namedPaddingY,
-        bottom: this.nodeKind === 'group' ? this.visual.groupPaddingY : this.visual.namedPaddingY })
+      .constraintSize({ minHeight: this.nodeKind === 'group' ? this.visual.groupMinHeight :
+        Math.max(48, Math.ceil(this.visual.namedLineHeight * this.visual.fontScale) + 16) })
       .margin({ top: this.groupSpacing })
-      .border({ width: { top: this.firstDisplayRow && !this.showTargetChildrenFold ? this.visual.gridBorder : 0,
+      .border({ width: { top: 0,
         bottom: this.nodeKind === 'group' || this.showTargetChildrenFold ? 0 : this.visual.gridBorder },
         color: { top: this.visual.lineColor, bottom: this.visual.lineColor } })
       .backgroundColor(readerPressSurface(this.nodeKind === 'target' && this.isCurrent ?

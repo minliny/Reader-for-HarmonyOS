@@ -5,7 +5,7 @@ import type {
 } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
-  readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation,
+  readerFrostedSheetBorder, readerFrostedSheetMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation,
   resolvePopupSpec, resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec,
   type SheetSpecId } from './ReaderSurfaceSpecs';
 import { ReaderInsetsVp } from '../foundation/ReaderWindowMetrics';
@@ -248,10 +248,16 @@ export struct ReaderBoundedSurface {
       return undefined;
     }
     const material = this.surfaceMaterial();
-    if (material?.native === true || material?.frosted === true) {
+    if (material?.native === true) {
       return READER_NO_SHADOW;
     }
     const scheme = this.effectiveScheme();
+    if (material?.frosted === true) {
+      return readerFrostedSurfaceElevation(
+        this.specId === 'source-switch-drawer' || this.specId === 'download-sheet' ? 'sheet' : 'popover',
+        scheme,
+      );
+    }
     if (this.specId === 'source-switch-drawer') {
       return readerSurfaceElevation('sheet', scheme);
     }

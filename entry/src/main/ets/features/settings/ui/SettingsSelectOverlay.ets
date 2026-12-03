@@ -13,7 +13,7 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
-  readerSurfaceElevation, resolvePopupSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+  readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -276,8 +276,10 @@ export struct SettingsSelectOverlay {
     .width(this.tabletFrame().width).height(this.tabletFrame().height)
     .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-tablet:${this.field}` : '')
     .borderRadius(this.tabletSpec().borderRadius)
-    .shadow(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ?
-      READER_NO_SHADOW : readerSurfaceElevation('popover', this.appThemeScheme))
+    .shadow(this.panelMaterial('popoverMenu').native ? READER_NO_SHADOW :
+      this.panelMaterial('popoverMenu').frosted ?
+        readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
+        readerSurfaceElevation('popover', this.appThemeScheme))
     .clip(false)
     .position({
       x: this.tabletFrame().left - this.hostGeometry.left,
