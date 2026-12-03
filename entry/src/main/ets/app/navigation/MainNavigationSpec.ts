@@ -37,13 +37,13 @@ export function readerMainViewport(_revision: number = 0): MainViewport {
 
 
 export const WIDE_NAVIGATION_RAIL_STORAGE_KEY = 'readerWideNavigationRail';
-export const MAIN_TAB_RAIL_WIDTH = 82;
+export const MAIN_TAB_RAIL_WIDTH = 72;
 export const MAIN_TAB_RAIL_LEFT_GAP = 17;
 export const MAIN_TAB_RAIL_CONTENT_GAP = 20;
 export const MAIN_TAB_RAIL_CONTENT_RIGHT_GAP = 21;
-export const MAIN_TAB_RAIL_PADDING = 8;
-export const MAIN_TAB_RAIL_ITEM_GAP = 6;
-export const MAIN_TAB_BOTTOM_WIDTH_PER_TAB = 98;
+export const MAIN_TAB_RAIL_PADDING = 5;
+export const MAIN_TAB_RAIL_ITEM_GAP = 4;
+export const MAIN_TAB_BOTTOM_WIDTH_PER_TAB = 92;
 export const MAIN_TAB_BOTTOM_MAX_WIDTH = 360;
 
 const RAIL_PAIR_GAP = 24;

@@ -18,7 +18,7 @@ import { TYPE_READER_BOOKMARK_SHEET_CHAPTER, TYPE_READER_BOOKMARK_SHEET_EXCERPT,
   TYPE_READER_DIRECTORY_FOOTER_META, TYPE_READER_DIRECTORY_SHEET_TAB, TYPE_SEARCH_DIRECTORY_SHEET_INPUT,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -56,7 +56,7 @@ import type { ReaderControlModuleMeasurer, ReaderControlCandidateWidths, ReaderC
 
 import { sampleReaderControlBookmark, type ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
-import { TOK_BORDER_W, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { DIRECTORY_SHEET_FIELD_HEIGHT, readerDirectorySheetToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 
@@ -206,6 +206,7 @@ export struct ReaderControlDirectoryContent {
   @State private navigationActive: boolean = false;
   @State private locateCurrentRevision: number = 0;
   @State private query: string = '';
+  @State private directoryScrolled: boolean = false;
   private flatRefreshTimer: number = -1;
   private pendingFlatTop: boolean = false;
   private readonly fallbackDirectory: ReaderDirectoryDataPublication = new ReaderDirectoryDataPublication();
@@ -429,6 +430,7 @@ export struct ReaderControlDirectoryContent {
     this.previousRowHeight = this.rowHeight();
     this.navigationInteracted = false;
     this.navigationActive = false;
+    this.directoryScrolled = false;
     this.pendingFlatTop = false;
     this.refreshData(true, false);
   }
@@ -721,6 +723,13 @@ export struct ReaderControlDirectoryContent {
   private listTop(): number { return this.editingPrefixHeight(); }
   private listHeight(): number { return Math.max(0, this.availableHeight - this.listTop() -
     (this.shortContent ? 0 : this.contentGeometry().footerReservation)); }
+  private listViewportHeight(): number {
+    return this.listHeight() + (!this.shortContent && this.tab === 'directory' ? this.contentGeometry().footerReservation : 0);
+  }
+  private updateDirectoryScrolled(offset: number): void {
+    const scrolled = Number.isFinite(offset) && offset > 4;
+    if (scrolled !== this.directoryScrolled) this.directoryScrolled = scrolled;
+  }
   private rowPadding(): number { return this.tab === 'bookmarks' ? this.value(15, 10) : this.value(16, 10); }
   private rowWidth(): number { return Math.max(0, this.availableWidth - 2 - this.rowPadding() * 2); }
   private placeholder(): string { return this.tab === 'bookmarks' ? '搜索书签内容' : '搜索章节名称'; }
@@ -1041,6 +1050,33 @@ export struct ReaderControlDirectoryContent {
   }
 
   @Builder
+  private floatingEdgeButton(top: boolean) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image(top ?
+          (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_top_theme_night') : $r('app.media.reader_directory_top')) :
+          (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_bottom_theme_night') : $r('app.media.reader_directory_bottom')))
+          .width(13.5).height(13.5);
+      }.width(34).height(34).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+    }
+      .width(34).height(34).padding(0).borderRadius(17)
+      .responseRegion(readerActionTouchRegion(40, 44))
+      .attributeModifier(new ReaderActionAccessibility(
+        top ? '回到目录顶部' : '前往目录底部',
+        this.toolbarInteractive(), false, true,
+        new ReaderPressFeedback(this.isFrostedInner() ?
+          readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
+          readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme),
+          this.appThemeScheme, 17, 17, this.toolbarInteractive()),
+        'nativeButton'))
+      .onClick((): void => {
+        if (this.currentContent(this.layoutPresentation) && this.toolbarInteractive()) {
+          this.scrollCatalogEdge(!top);
+        }
+      });
+  }
+
+  @Builder
   private shortTool(kind: string, title: string, presentation: number) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack({ alignContent: Alignment.Center }) {
@@ -1115,15 +1151,22 @@ export struct ReaderControlDirectoryContent {
       // for a new opening or changed row data.
       }, (row: ReaderControlDirectoryRow): string => `${this.layoutPresentation}:${this.dataSource.rowKey(row)}`);
       }
-    }.width('100%').height('100%').padding({ left: this.rowPadding(), right: this.rowPadding() })
+    }.width('100%').height('100%').padding({ left: this.rowPadding(), right: this.rowPadding(),
+      bottom: !this.shortContent && this.tab === 'directory' ? 62 : 0 })
       .scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring).cachedCount(4)
       .enableScrollInteraction(this.currentInputEnabled())
       .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): ScrollResult =>
         ({ offsetRemain: this.currentInputEnabled() || source === ScrollSource.SCROLLER ? offset : 0 }))
       .onWillStartDragging((): void => this.userScroll())
+      .onDidScroll((): void => {
+        try {
+          const offset = this.scroller.currentOffset().yOffset;
+          this.updateDirectoryScrolled(offset);
+        } catch (_) {}
+      })
       .onScrollStop((): void => this.observeDirectoryScrollSettled())
       .onAreaChange((_old: Area, area: Area): void => {
-        if (this.mounted && Math.abs(readerPageAreaLength(area.height) - this.listHeight()) <= 1 &&
+        if (this.mounted && Math.abs(readerPageAreaLength(area.height) - this.listViewportHeight()) <= 1 &&
           Math.abs(readerPageAreaLength(area.width) - Math.max(0, this.availableWidth - 2)) <= 1) this.onListLayout();
       });
   }
@@ -1225,6 +1268,7 @@ export struct ReaderControlDirectoryContent {
           interacted: this.navigationInteracted, locateCurrentRevision: this.locateCurrentRevision, rowHeight: this.rowHeight(),
           compactSheet: true,
           listPaddingX: this.rowPadding(), listPaddingY: 0,
+          listPaddingBottom: !this.shortContent && this.tab === 'directory' ? 62 : 12,
           edgeEffectMode: EdgeEffect.Spring, interactionEnabled: this.currentInputEnabled(),
           showLoadStatus: this.displayCatalogComplete(),
           directoryPublication: this.directoryPublication, directoryEntriesRevision: this.directoryEntriesRevision,
@@ -1237,6 +1281,7 @@ export struct ReaderControlDirectoryContent {
               this.onSelectNavigationTarget(chapterIndex, chapterOffsetScalar, positionScope, directoryTargetProof);
           },
           onUserScrollIntent: (): void => { if (this.directoryInputCurrent(presentation)) this.userScroll(); },
+          onScrollOffset: (offset: number): void => { this.updateDirectoryScrolled(offset); },
           onObservedScrollSettled: (): void => {
             if (this.currentContent(presentation)) this.observeDirectoryScrollSettled();
           },
@@ -1294,6 +1339,9 @@ export struct ReaderControlDirectoryContent {
         .width(Math.max(0, this.availableWidth - 2)).height(this.toolbarHeight())
         .position({ x: 1, y: this.contentGeometry().toolbarTop }).clip(true)
         .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
+        .shadow(this.directoryScrolled && this.progress > 0.9 ?
+          { radius: 8, color: this.appThemeScheme === 'night' ? '#40000000' : '#141D1B18', offsetX: 0, offsetY: 3 } :
+          READER_NO_SHADOW)
         .enabled(this.progress > 0)
         .accessibilityLevel(this.queryInteractive() ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.queryInteractive() ? HitTestMode.Default : HitTestMode.None);
@@ -1305,7 +1353,7 @@ export struct ReaderControlDirectoryContent {
       }
         }.width(this.availableWidth).height(this.contentGeometry().nominalListTop + (this.shortContent ? 49 : 0));
       }.width(this.availableWidth).height(this.editingPrefixHeight())
-        .id(this.editingScroll.id).scrollBar(BarState.Off).clip(true)
+        .id(this.editingScroll.id).scrollBar(BarState.Off).clip(true).zIndex(2)
         .onAppear((): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller))
         .onDisAppear((): void => this.editingScroll.unmount())
         .onAreaChange((): void => this.editingHost.refresh());
@@ -1315,58 +1363,97 @@ export struct ReaderControlDirectoryContent {
         }, (presentation: number): string => presentation.toString());
       }
         .id('reader-control-directory-body-' + this.tab)
-        .width(Math.max(0, this.availableWidth - 2)).height(this.listHeight())
+        .width(Math.max(0, this.availableWidth - 2)).height(this.listViewportHeight())
         .position({ x: 1, y: this.listTop() }).clip(true)
         .opacity(this.presentation().contentOpacity).blur(this.presentation().contentBlur);
+      if (this.directoryScrolled && this.progress > 0.9 && !this.shortContent) {
+        Row()
+          .width(Math.max(0, this.availableWidth - 2)).height(8)
+          .position({ x: 1, y: this.listTop() })
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [
+              [this.appThemeScheme === 'night' ? '#36000000' : '#141D1B18', 0],
+              ['#00000000', 1],
+            ],
+          })
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }
       if (!this.shortContent && this.tab === 'directory' && this.contentGeometry().footerViewportHeight > 0) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          Column({ space: 0 }) {
-          Row().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Row({ space: 6 }) {
-              Image(this.appThemeScheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') :
-                $r('app.media.manga_sheet_locate'))
-                .width(14).height(14).flexShrink(0).accessibilityLevel('no');
-              Text('在读：' + this.displaySnapshot().currentTitle)
-                .layoutWeight(1)
-                .fontFamily(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontFamily)
-                .fontWeight(FontWeight.Medium)
-                .fontSize(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontSizeFp)
-                .lineHeight('18fp')
-                .halfLeading(true)
-                .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-              Text(this.displaySnapshot().currentPosition)
-                .fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string)
-                .fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp)
-                .lineHeight('16fp')
-                .halfLeading(true)
-                .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-                .flexShrink(0)
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .textAlign(TextAlign.End);
-            }.width('100%').height(this.footerHeight() - 1).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
-              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-          }
-            .width('100%')
-            .height(this.footerHeight() - 1)
-            .padding(0)
-            .responseRegion(readerActionTouchRegion('100%', this.footerHeight()))
-            .attributeModifier(new ReaderActionAccessibility(
-              `定位当前章节：${this.displaySnapshot().currentTitle}`,
-              this.currentChapterIndex >= 0, false, true,
-              new ReaderPressFeedback(this.isFrostedInner() ?
-                readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
-                readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
-                this.appThemeScheme, 0, 0, this.toolbarInteractive() && this.currentChapterIndex >= 0),
-              'nativeButton'))
-            .onClick((): void => { this.locateCurrentChapter(this.layoutPresentation); });
-          }.width('100%').height(this.footerHeight())
-            .position({ x: 0, y: this.contentGeometry().footerContentY });
-        }.width(Math.max(0, this.availableWidth - 2)).height(this.contentGeometry().footerViewportHeight)
-          .position({ x: 1, y: this.contentGeometry().footerTop }).clip(true)
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width('100%').height(54 + 18)
+            .position({ x: 0, y: -18 })
+            .linearGradient({
+              direction: GradientDirection.Top,
+              colors: [
+                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
+                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), 0.68],
+                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
+              ],
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+          Row({ space: 6 }) {
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Row({ space: 6 }) {
+                Image(this.appThemeScheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') :
+                  $r('app.media.manga_sheet_locate'))
+                  .width(14).height(14).flexShrink(0).accessibilityLevel('no');
+                Text('在读：' + this.displaySnapshot().currentTitle)
+                  .layoutWeight(1)
+                  .constraintSize({ minWidth: 0 })
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                  .fontWeight(FontWeight.Medium)
+                  .fontSize(12)
+                  .lineHeight('16fp')
+                  .halfLeading(true)
+                  .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                if (this.displaySnapshot().currentPosition.length > 0) {
+                  Text(this.displaySnapshot().currentPosition)
+                    .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                    .fontSize(11)
+                    .lineHeight('14fp')
+                    .halfLeading(true)
+                    .fontFeature('"tnum" 1')
+                    .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+                    .flexShrink(0)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .textAlign(TextAlign.End);
+                }
+              }.width('100%').height(34).padding({ left: 10, right: 10 })
+                .alignItems(VerticalAlign.Center)
+                .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+            }
+              .layoutWeight(1).height(34).padding(0).borderRadius(17)
+              .opacity(this.currentChapterIndex >= 0 ? 1 : 0.55)
+              .responseRegion(readerActionTouchRegion('100%', 44))
+              .attributeModifier(new ReaderActionAccessibility(
+                `定位当前章节：${this.displaySnapshot().currentTitle}`,
+                this.currentChapterIndex >= 0, false, true,
+                new ReaderPressFeedback(this.isFrostedInner() ?
+                  readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
+                  readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme),
+                  this.appThemeScheme, 17, 17, this.toolbarInteractive() && this.currentChapterIndex >= 0),
+                'nativeButton'))
+              .onClick((): void => { this.locateCurrentChapter(this.layoutPresentation); });
+            this.floatingEdgeButton(true);
+            this.floatingEdgeButton(false);
+          }.width(Math.max(0, this.availableWidth - 2 - 20))
+            .padding(5).borderRadius(22).margin({ bottom: 6 })
+            .backgroundColor(this.isFrostedInner() ?
+              readerFrostedInnerSurfaceColor('elevated', this.appThemeScheme) :
+              readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
+            .shadow(readerFloatingPlateShadow(this.appThemeScheme))
+            .hitTestBehavior(HitTestMode.Default)
+            .onTouch((): void => {});
+        }.width(Math.max(0, this.availableWidth - 2)).height(54)
+          .position({ x: 1, y: Math.max(0, this.availableHeight - 54) }).clip(false)
           .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-          .hitTestBehavior(this.toolbarInteractive() ? HitTestMode.Default : HitTestMode.None)
+          .hitTestBehavior(this.toolbarInteractive() ? HitTestMode.Transparent : HitTestMode.None)
           .accessibilityLevel(this.progress === 0 ? 'no-hide-descendants' : 'auto');
       }
     }.width(this.availableWidth).height(this.availableHeight).clip(true)

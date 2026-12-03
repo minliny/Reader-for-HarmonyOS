@@ -18,6 +18,8 @@ export const DIRECTORY_SHEET_TOOL_GAP = 4;
 export const DIRECTORY_SHEET_TOOL_SIDE_INSET = 12;
 export const DIRECTORY_SHEET_TOOLBAR_CHROME_Y = 6;
 export const DIRECTORY_SHEET_CLEAR_SLOT = SEARCH_SHEET_CLEAR_SLOT;
+export const DIRECTORY_SHEET_SORT_PILL_WIDTH = 62;
+export const DIRECTORY_CATALOG_SORT_PILL_WIDTH = 68;
 
 export interface ReaderFullDirectoryHeights {
   panel: number;
@@ -43,14 +45,15 @@ export function readerDirectoryFieldChromeWidth(readingPalette: boolean): number
 /** An 8vp gap leaves room for each 36vp action's 4vp response outset. */
 export function readerDirectoryToolbarBudget(width: number, chapterTools: boolean,
   fieldHeight: number, editableMinimum: number, naturalHeight: number = 0,
-  catalog: boolean = false): ReaderDirectoryToolbarBudget {
+  catalog: boolean = false, showCacheTool: boolean = true): ReaderDirectoryToolbarBudget {
   const field = Math.max(DIRECTORY_TOOL_SIZE, Number.isFinite(fieldHeight) ? fieldHeight : DIRECTORY_TOOL_SIZE);
   const text = Math.max(44, Number.isFinite(editableMinimum) ? editableMinimum : 60);
   const fieldMinimumWidth = readerDirectoryFieldChromeWidth(!catalog) + text;
-  const actions = catalog ? 2 : chapterTools ? 3 : 0;
-  const actionsWidth = actions * DIRECTORY_TOOL_SIZE + Math.max(0, actions - 1) * DIRECTORY_TOOL_GAP;
+  const actionsWidth = catalog ?
+    (showCacheTool ? DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP : 0) + DIRECTORY_CATALOG_SORT_PILL_WIDTH :
+    chapterTools ? 3 * DIRECTORY_TOOL_SIZE + 2 * DIRECTORY_TOOL_GAP : 0;
   const gutter = (catalog ? 0 : 2 * DIRECTORY_TOOL_SIDE_INSET) + DIRECTORY_TOOL_GAP;
-  const stacked = actions > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
+  const stacked = actionsWidth > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
   const row = Math.max(DIRECTORY_TOOL_TARGET, field);
   return { stacked, height: Math.max(Number.isFinite(naturalHeight) ? naturalHeight : 0,
     stacked ? field + DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP + 2 * DIRECTORY_TOOL_OUTSET : row),
@@ -68,10 +71,9 @@ export function readerDirectorySheetToolbarBudget(width: number, chapterTools: b
   const field = Math.max(DIRECTORY_SHEET_FIELD_HEIGHT, Number.isFinite(fieldHeight) ? fieldHeight : DIRECTORY_SHEET_FIELD_HEIGHT);
   const text = Math.max(44, Number.isFinite(editableMinimum) ? editableMinimum : 60);
   const fieldMinimumWidth = readerDirectorySheetFieldChromeWidth() + text;
-  const actions = chapterTools ? 3 : 0;
-  const actionsWidth = actions * DIRECTORY_SHEET_TOOL_SIZE + Math.max(0, actions - 1) * DIRECTORY_SHEET_TOOL_GAP;
-  const gutter = 2 * DIRECTORY_SHEET_TOOL_SIDE_INSET + (actions > 0 ? 6 : 0);
-  const stacked = actions > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
+  const actionsWidth = chapterTools ? DIRECTORY_SHEET_SORT_PILL_WIDTH : 0;
+  const gutter = 2 * DIRECTORY_SHEET_TOOL_SIDE_INSET + (actionsWidth > 0 ? 6 : 0);
+  const stacked = actionsWidth > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
   const row = Math.max(field, DIRECTORY_SHEET_TOOL_SIZE) + DIRECTORY_SHEET_TOOLBAR_CHROME_Y;
   return { stacked, height: Math.max(Number.isFinite(naturalHeight) ? naturalHeight : 0,
     stacked ? field + DIRECTORY_SHEET_TOOL_SIZE + 6 + 8 : row),

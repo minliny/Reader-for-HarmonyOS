@@ -586,6 +586,7 @@ export struct FullDirectoryPanel {
       searchPlaceholder: this.searchPlaceholder(),
       ascending: this.ascending,
       showChapterTools: this.activeTab === 'directory',
+      showCacheTool: this.chapterDownloadEnabled,
       availableWidthVp: this.innerWidth(),
       inputMinimumWidthVp: this.toolbarInputMinimumWidth(),
       naturalFieldHeightVp: this.queryHeight(),

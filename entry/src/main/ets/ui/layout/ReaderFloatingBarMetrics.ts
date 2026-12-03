@@ -4,7 +4,7 @@ import { ReaderWindowMetricsSnapshot, readerStableInteractiveSafeBottom } from '
 
 // These are content clearances, not viewport padding. Scrolling surfaces keep
 // their full size and carry the clearance inside their scrollable content.
-export const READER_FLOATING_TAB_BAR_HEIGHT: number = 68;
+export const READER_FLOATING_TAB_BAR_HEIGHT: number = 58;
 
 export function readerFloatingBarBottomInset(metrics: ReaderWindowMetricsSnapshot, minimum: number): number {
   return Math.max(minimum, readerStableInteractiveSafeBottom(metrics));
@@ -28,7 +28,7 @@ export function readerFloatingTabContentInset(metrics: ReaderWindowMetricsSnapsh
 
 /** Single size owner for the label growth in both navigation orientations. */
 export function readerMainTabItemHeight(fontScale: number, vertical: boolean = false): number {
-  return readerScaledControlHeight(vertical ? 58 : 50, MAIN_TAB_LABEL_LINE_HEIGHT, fontScale);
+  return readerScaledControlHeight(vertical ? 54 : 46, MAIN_TAB_LABEL_LINE_HEIGHT, fontScale);
 }
 
 export function readerFloatingTabBarHeight(fontScale: number): number {
