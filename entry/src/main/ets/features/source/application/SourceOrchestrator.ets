@@ -538,11 +538,12 @@ export class SourceOrchestrator {
     this.enqueueToggles([id], enabled);
   }
 
-  toggleSources(ids: string[], enabled: boolean, onApplied?: () => void): void {
-    this.enqueueToggles(selectedSupportedSourceIds(this.sources, ids), enabled, onApplied);
+  toggleSources(ids: string[], enabled: boolean, onApplied?: () => void, suppressSuccessStatus: boolean = false): void {
+    this.enqueueToggles(selectedSupportedSourceIds(this.sources, ids), enabled, onApplied, suppressSuccessStatus);
   }
 
-  private enqueueToggles(ids: string[], enabled: boolean, onApplied?: () => void): void {
+  private enqueueToggles(ids: string[], enabled: boolean, onApplied?: () => void,
+    suppressSuccessStatus: boolean = false): void {
     if (ids.length === 0) return;
     if (!this.isCurrentSession(this.session) || (this.latestProjection.receipt?.receipt.confirmation === 'unknown' || this.originalBlocked())) return;
     const session = this.session;
@@ -556,7 +557,8 @@ export class SourceOrchestrator {
     const observation = ids.length === 1
       ? observeSourceToggleAdmission(this.presentationIdentity, this.sources, tickets[0].id, enabled, seq)
       : undefined;
-    void this.enqueueOperation((): Promise<void> => this.applyToggles(tickets, enabled, seq, session, observation, onApplied))
+    void this.enqueueOperation((): Promise<void> =>
+      this.applyToggles(tickets, enabled, seq, session, observation, onApplied, suppressSuccessStatus))
       .catch((error: Error): void => {
         if (this.isCurrentSession(session)) {
           this.publishStatus('error', `书源启停失败：${error.message}`);
@@ -844,7 +846,8 @@ export class SourceOrchestrator {
   }
 
   private async applyToggles(tickets: SourceToggleTicket[], enabled: boolean, seq: number, session: number,
-    observation: SourceToggleObservationIdentity | undefined, onApplied?: () => void): Promise<void> {
+    observation: SourceToggleObservationIdentity | undefined, onApplied?: () => void,
+    suppressSuccessStatus: boolean = false): Promise<void> {
     const toggleCtx: SourceBatchToggleFlowContext = {
       toggleAdmission: this.toggleAdmission,
       isBlocked: (): boolean => this.latestProjection.receipt?.receipt.confirmation === 'unknown' || this.originalBlocked(),
@@ -889,7 +892,7 @@ export class SourceOrchestrator {
       scheduleExternalSilentRefresh: (): void => this.scheduleExternalSilentRefresh(),
       logger: this.mutationLogger,
     };
-    await runSourceBatchToggles(toggleCtx, tickets, enabled, seq, session, observation, onApplied);
+    await runSourceBatchToggles(toggleCtx, tickets, enabled, seq, session, observation, onApplied, suppressSuccessStatus);
   }
 
   private presentToggledSources(changed: Set<string>, enabled: boolean): void {

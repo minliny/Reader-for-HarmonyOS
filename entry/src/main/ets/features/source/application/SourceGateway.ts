@@ -257,7 +257,8 @@ export class SourceGateway {
   handlesSourceCleanup(): boolean { return this.supportsOriginalSourceManagement(); }
 
   private async finishOriginalSourceCleanup(method: string, params: JsonObject): Promise<boolean> {
-    const ids = method === 'source.delete' ? params['sourceIds'] as string[] : [params['sourceId'] as string];
+    if (method !== 'source.delete') return true;
+    const ids = params['sourceIds'] as string[];
     let complete = true;
     for (const id of ids) {
       if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) return false;
@@ -631,9 +632,7 @@ export class SourceGateway {
           const event = await request('source.update', params);
           this.qualifyOriginalSource('source.update', params, event.data);
           confirmed();
-        }, this.writeEvidence, patch.enabled === false
-          ? (): Promise<boolean> => this.finishOriginalSourceCleanup('source.update', params)
-          : undefined);
+        }, this.writeEvidence, undefined);
       return;
     }
     const result = await this.runtimeOwner.request('source.update', {

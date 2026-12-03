@@ -146,7 +146,7 @@ export function projectSourceV9Check(source: BookSource, history: SourceCheckHis
   const latest = history[0];
   const reportWasCleared = clearedAt > 0 && latest === undefined;
   let loginState: BookSource['loginState'] = 'unknown';
-  if (source.enabled && (source.loginUrl?.trim().length ?? 0) > 0) {
+  if ((source.loginUrl?.trim().length ?? 0) > 0) {
     const denied = latest !== undefined && !latest.stale && latest.report.steps.some((step: SourceCheckReportStep): boolean =>
       step.executed && step.status === 'fail' && sourceV9LoginDenialReason(step.reason));
     if (denied || deniedCurrentReport) loginState = 'expired';
