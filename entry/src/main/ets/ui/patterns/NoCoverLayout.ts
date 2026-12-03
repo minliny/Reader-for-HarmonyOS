@@ -116,13 +116,21 @@ export function noCoverDisplayTitle(title: string | undefined): string {
   return cleaned.length > 0 ? cleaned : '未命名';
 }
 
+function isCjkLetterCodePoint(cp: number): boolean {
+  return (cp >= 0x4E00 && cp <= 0x9FFF) ||
+    (cp >= 0x3400 && cp <= 0x4DBF) ||
+    (cp >= 0x3040 && cp <= 0x30FF) ||
+    (cp >= 0xAC00 && cp <= 0xD7AF) ||
+    (cp >= 0x20000 && cp <= 0x2EBEF);
+}
+
 export function noCoverHeroGlyph(title: string | undefined): string {
   const display = noCoverDisplayTitle(title);
   if (display === '未命名') return '书';
   const chars = Array.from(display);
   for (const ch of chars) {
     const cp = ch.codePointAt(0);
-    if (cp !== undefined && cp >= 0x2E80) return ch;
+    if (cp !== undefined && isCjkLetterCodePoint(cp)) return ch;
   }
   for (const ch of chars) {
     const cp = ch.codePointAt(0);

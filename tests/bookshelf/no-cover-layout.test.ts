@@ -67,6 +67,7 @@ test('D2 title cleaning, hero monogram extraction, variant, top tag, and author 
   assert.equal(noCoverHeroGlyph('Re:Zero 异世界生活'), '异');
   assert.equal(noCoverHeroGlyph('The Chronicles'), 'T');
   assert.equal(noCoverHeroGlyph('Spider-Man: Homecoming!'), 'S');
+  assert.equal(noCoverHeroGlyph('Spider-Man: Homecoming！'), 'S');
   assert.equal(noCoverHeroGlyph('   '), '书');
 
   assert.equal(noCoverVariant('漫画'), 'comic');
