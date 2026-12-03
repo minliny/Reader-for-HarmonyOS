@@ -61,7 +61,7 @@ export function inventoryMessageEntrypoints({ files } = {}) {
       parseErrors.push({ file, line: tree.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1,
         message: ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ') });
     }
-    const scopes = new Map(), classScopes = new Map(), imports = new Map();
+    const scopes = new Map(), classScopes = new Map(), interfaceScopes = new Map(), imports = new Map();
     const isClass = node => !!node?.members && !!node?.name &&
       (ts.isClassDeclaration(node) || ts.isClassExpression(node) || node.kind === ts.SyntaxKind.StructDeclaration);
     const isFunction = node => ts.isFunctionLike(node);
@@ -114,7 +114,7 @@ export function inventoryMessageEntrypoints({ files } = {}) {
         if (owners.has(actual)) return [{ instanceOf: actual }];
         if (actual === 'UIContext') return [{ resolvedKind: 'ui-context' }];
         if (actual === 'PromptAction') return [{ resolvedKind: 'prompt-action' }];
-        return [];
+        return actual ? [{ typeRef: actual }] : [];
       });
     }
     function collect(node) {
@@ -124,6 +124,15 @@ export function inventoryMessageEntrypoints({ files } = {}) {
           for (const specifier of bindings.elements) imports.set(specifier.name.text, specifier.propertyName?.text ?? specifier.name.text);
         }
         if (node.importClause?.name && String(node.moduleSpecifier.text).includes('promptAction')) imports.set(node.importClause.name.text, 'promptAction');
+      }
+      if (ts.isInterfaceDeclaration(node) && node.name) {
+        const bindings = new Map();
+        interfaceScopes.set(nameOf(node.name), bindings);
+        for (const member of node.members) {
+          if (ts.isPropertySignature(member) && nameOf(member.name)) {
+            bindings.set(nameOf(member.name), instanceBindings(member));
+          }
+        }
       }
       if (isClass(node)) {
         classScopes.set(node, new Map());
@@ -182,6 +191,13 @@ export function inventoryMessageEntrypoints({ files } = {}) {
         const owner = classFor(node), candidates = classScopes.get(owner)?.get(property) ?? [];
         return union(candidates.map(value => resolveValue(value, new Set(seen))));
       }
+      const receiverValues = resolveValue(receiver, new Set(seen));
+      const interfaceMembers = [...receiverValues]
+        .filter(value => value.startsWith('interface:'))
+        .flatMap(value => interfaceScopes.get(value.slice('interface:'.length))?.get(property) ?? []);
+      if (interfaceMembers.length > 0) {
+        return union(interfaceMembers.map(value => resolveValue(value, new Set(seen))));
+      }
       return new Set();
     }
     function resolveValue(node, seen = new Set()) {
@@ -189,6 +205,7 @@ export function inventoryMessageEntrypoints({ files } = {}) {
       seen.add(node);
       if (node.instanceOf) return new Set([`instance:${node.instanceOf}`]);
       if (node.resolvedKind) return new Set([node.resolvedKind]);
+      if (node.typeRef) return interfaceScopes.has(node.typeRef) ? new Set([`interface:${node.typeRef}`]) : new Set();
       if (node.bindingObject) return propertyValue(node.bindingObject, node.bindingProperty, node.bindingObject, seen);
       if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)) return resolveValue(node.expression, seen);
       if (ts.isIdentifier(node)) {
