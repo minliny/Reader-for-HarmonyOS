@@ -84,8 +84,7 @@ export interface NoCoverLayoutMetrics {
 
 const ZERO_RECT: NoCoverRect = { x: 0, y: 0, width: 0, height: 0 };
 const LOCAL_FORMAT_PATTERN = /^(?:本地\s*)?(TXT|EPUB|MOBI|AZW3|AZW|KF8|PDF)$/i;
-const EDITION_SUFFIX_PATTERN = /[（(][^）)]*(?:精校|全本|完结|未删减|校对|典藏|修订)[^）)]*[）)]$/gi;
-const LEADING_NON_HERO_PATTERN = /^[0-9a-zA-Z\s·—\-:：\[\]【】「」『』()（）《》]+/;
+const EDITION_SUFFIX_PATTERN = /[（(][^）)]*(?:精校|全本|完结|未删减|校对|典藏|修订)[^）)]*[）)]$/i;
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -109,7 +108,10 @@ function isNarrowAsciiPunctuation(cp: number): boolean {
 }
 
 export function noCoverDisplayTitle(title: string | undefined): string {
-  let cleaned = (title ?? '').trim().replace(/^《\s*|\s*》$/g, '').trim();
+  let cleaned = (title ?? '').trim().replace(EDITION_SUFFIX_PATTERN, '').trim();
+  if (cleaned.startsWith('《') && cleaned.endsWith('》')) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
   cleaned = cleaned.replace(EDITION_SUFFIX_PATTERN, '').trim();
   return cleaned.length > 0 ? cleaned : '未命名';
 }
@@ -117,9 +119,17 @@ export function noCoverDisplayTitle(title: string | undefined): string {
 export function noCoverHeroGlyph(title: string | undefined): string {
   const display = noCoverDisplayTitle(title);
   if (display === '未命名') return '书';
-  const stripped = display.replace(LEADING_NON_HERO_PATTERN, '');
-  const candidate = stripped.length > 0 ? stripped : display;
-  const chars = Array.from(candidate);
+  const chars = Array.from(display);
+  for (const ch of chars) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && cp >= 0x2E80) return ch;
+  }
+  for (const ch of chars) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && ((cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) || (cp >= 0x30 && cp <= 0x39))) {
+      return ch;
+    }
+  }
   return chars[0] ?? '书';
 }
 

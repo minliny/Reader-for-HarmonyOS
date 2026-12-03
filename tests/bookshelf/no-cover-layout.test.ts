@@ -58,12 +58,15 @@ test('D2 title cleaning, hero monogram extraction, variant, top tag, and author 
   assert.equal(noCoverDisplayTitle(undefined), '未命名');
   assert.equal(noCoverDisplayTitle('   '), '未命名');
   assert.equal(noCoverDisplayTitle('  《雪中悍刀行》  '), '雪中悍刀行');
+  assert.equal(noCoverDisplayTitle('《剑来》（修订版）'), '剑来');
+  assert.equal(noCoverDisplayTitle('《剑来（修订版）》'), '剑来');
   assert.equal(noCoverDisplayTitle('《诡秘之主（精校典藏版）》'), '诡秘之主');
   assert.equal(noCoverDisplayTitle('Re:Zero 异世界生活（修订版）'), 'Re:Zero 异世界生活');
 
   assert.equal(noCoverHeroGlyph('《剑来》'), '剑');
   assert.equal(noCoverHeroGlyph('Re:Zero 异世界生活'), '异');
   assert.equal(noCoverHeroGlyph('The Chronicles'), 'T');
+  assert.equal(noCoverHeroGlyph('Spider-Man: Homecoming!'), 'S');
   assert.equal(noCoverHeroGlyph('   '), '书');
 
   assert.equal(noCoverVariant('漫画'), 'comic');
