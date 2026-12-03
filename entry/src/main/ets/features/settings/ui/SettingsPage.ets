@@ -987,13 +987,15 @@ export struct SettingsPage {
   private requestClearTextCache(identity: string): void {
     const current = (): boolean => this.canClearTextCache(identity);
     if (!current()) return;
-    this.nativeAlertOwner.present((native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native), 'confirmation', {
-      title: '清理文字缓存',
-      message: '清理可重新获取的文字正文与正文图片。保留下载任务、受保护内容、书籍、阅读进度和书签。',
-      primaryButton: { value: '取消', action: (): void => {} },
-      secondaryButton: { value: settingsCacheActionLabel(this.cacheCleanup), fontColor: readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme),
-        action: (): void => this.clearTextCache(identity) },
-    }, current);
+    try {
+      this.nativeAlertOwner.present((native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native), 'confirmation', {
+        title: '清理文字缓存',
+        message: '清理可重新获取的文字正文与正文图片。保留下载任务、受保护内容、书籍、阅读进度和书签。',
+        primaryButton: { value: '取消', action: (): void => {} },
+        secondaryButton: { value: settingsCacheActionLabel(this.cacheCleanup), fontColor: readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme),
+          action: (): void => this.clearTextCache(identity) },
+      }, current);
+    } catch (_error) { /* Detached UIContext or native alert failure must not crash click handler. */ }
   }
 
   private canClearTextCacheBusiness(): boolean {

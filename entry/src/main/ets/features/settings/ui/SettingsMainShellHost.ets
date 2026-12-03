@@ -123,6 +123,7 @@ export struct SettingsMainShellHost {
   @State private originX: number = 0;
   @State private originY: number = 0;
   @State private paneWidth: number = 0;
+  private pendingOpenSelect: SettingsSelectField | '' = '';
   @State private paneHeight: number = 0;
   private selectAnchors: Map<SettingsSelectField, ReaderRectVp> = new Map();
 
@@ -189,12 +190,22 @@ export struct SettingsMainShellHost {
       return;
     }
     this.selectAnchors.set(field, anchor);
-    if (this.shellState.openSelect === field) this.selectAnchor = anchor;
+    if (this.shellState.openSelect === field) {
+      this.selectAnchor = anchor;
+    } else if (this.pendingOpenSelect === field) {
+      this.pendingOpenSelect = '';
+      this.selectAnchor = anchor;
+      this.onToggleSelection(field);
+    }
   }
 
   private toggleSelectField(key: SettingsSelectField): void {
     const anchor = this.selectAnchors.get(key);
-    if (this.shellState.openSelect !== key && anchor === undefined && this.paneExpanded()) return;
+    if (this.shellState.openSelect !== key && anchor === undefined && this.paneExpanded()) {
+      this.pendingOpenSelect = key;
+      return;
+    }
+    this.pendingOpenSelect = '';
     if (anchor !== undefined) this.selectAnchor = anchor;
     this.onToggleSelection(key);
   }
@@ -207,6 +218,7 @@ export struct SettingsMainShellHost {
   }
 
   private commitSelection(option: string, identity: string | undefined): void {
+    this.pendingOpenSelect = '';
     if (!this.ownsSelection(identity) || this.shellState.openSelect === '' ||
       !settingsSelectOptions(this.shellState.openSelect).includes(option)) return;
     const field = this.shellState.openSelect;
@@ -296,48 +308,54 @@ export struct SettingsMainShellHost {
       onOverlayOriginChange: (x: number, y: number, width: number, height: number): void => {
         if (this.shellState.routeCurrent) this.recordShellArea(x, y, width, height);
       },
-      homeContent: (): void => {
-        SettingsHomeSection({
-          resetInFlight: this.shellState.resetInFlight,
-          cacheBusy: this.shellState.cacheCleanup?.busy === true,
-          cacheMessage: this.shellState.cacheCleanup?.operation.message ?? '',
-          showReadRecovery: this.shellState.showReadRecovery,
-          readRecoveryIdentities: this.shellState.readRecoveryIdentities,
-          isInputAllowed: (): boolean => this.isInputAllowed(),
-          onDispatchRecovery: (identity: string): void => this.onDispatchRecovery(identity),
-          onOpenDestination: (pane: SettingsPane): void => this.onOpenDestination(pane),
-        });
-      },
-      generalContent: (): void => {
-        SettingsGeneralSection({
-          model: this.buildGeneralViewModel(),
-          isInputAllowed: (): boolean => this.isInputAllowed(),
-          isGeneralInputCurrent: (): boolean => this.isGeneralInputCurrent(),
-          onSelectAppTheme: (index: number, identity: string): void => this.onSelectAppTheme(index, identity),
-          onApplyNavigationPreference: (change: ReaderNavigationPreferenceChange, generation: number): void => {
-            this.onApplyNavigationPreference(change, generation);
-          },
-          onOpenRenderMode: (generation: number): void => {
-            if (this.canOpenRenderMode(generation) && !this.navigationSavePending) this.toggleSelectField('renderMode');
-          },
-          onRecordSelectAnchor: (field: SettingsSelectField, anchor: ReaderRectVp): void =>
-            this.recordSelectAnchor(field, anchor),
-          onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string): void =>
-            this.onToggleSetting(key, value, identity),
-          onToggleTtsPrivacy: (hidden: boolean, identity: string): void => this.onToggleTtsPrivacy(hidden, identity),
-          onOpenControlPlacement: (identity: string): void => {
-            if (this.canOpenControlPlacement(identity)) this.toggleSelectField('controlAlignment');
-          },
-          onShowSmartGestureFailure: (): void => this.onShowSmartGestureFailure(),
-          onToggleSelect: (key: SettingsSelectField): void => this.toggleSelectField(key),
-          onRequestClearTextCache: (identity: string): void => this.onRequestClearTextCache(identity),
-          onOpenDownloads: this.onOpenDownloads,
-          onRequestRestoreDefaults: (): void => this.onRequestRestoreDefaults(),
-          onDispatchRecovery: (identity: string): void => this.onDispatchRecovery(identity),
-        });
-      },
+      homeContent: (): void => { this.buildHomeContent(); },
+      generalContent: (): void => { this.buildGeneralContent(); },
       overlayContent: (): void => { this.buildOverlay(); },
     }).enabled(!this.shellState.resetInFlight);
+  }
+
+  @Builder
+  private buildHomeContent() {
+    SettingsHomeSection({
+      resetInFlight: this.shellState.resetInFlight,
+      cacheBusy: this.shellState.cacheCleanup?.busy === true,
+      cacheMessage: this.shellState.cacheCleanup?.operation.message ?? '',
+      showReadRecovery: this.shellState.showReadRecovery,
+      readRecoveryIdentities: this.shellState.readRecoveryIdentities,
+      isInputAllowed: (): boolean => this.isInputAllowed(),
+      onDispatchRecovery: (identity: string): void => this.onDispatchRecovery(identity),
+      onOpenDestination: (pane: SettingsPane): void => this.onOpenDestination(pane),
+    });
+  }
+
+  @Builder
+  private buildGeneralContent() {
+    SettingsGeneralSection({
+      model: this.buildGeneralViewModel(),
+      isInputAllowed: (): boolean => this.isInputAllowed(),
+      isGeneralInputCurrent: (): boolean => this.isGeneralInputCurrent(),
+      onSelectAppTheme: (index: number, identity: string): void => this.onSelectAppTheme(index, identity),
+      onApplyNavigationPreference: (change: ReaderNavigationPreferenceChange, generation: number): void => {
+        this.onApplyNavigationPreference(change, generation);
+      },
+      onOpenRenderMode: (generation: number): void => {
+        if (this.canOpenRenderMode(generation) && !this.navigationSavePending) this.toggleSelectField('renderMode');
+      },
+      onRecordSelectAnchor: (field: SettingsSelectField, anchor: ReaderRectVp): void =>
+        this.recordSelectAnchor(field, anchor),
+      onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string): void =>
+        this.onToggleSetting(key, value, identity),
+      onToggleTtsPrivacy: (hidden: boolean, identity: string): void => this.onToggleTtsPrivacy(hidden, identity),
+      onOpenControlPlacement: (identity: string): void => {
+        if (this.canOpenControlPlacement(identity)) this.toggleSelectField('controlAlignment');
+      },
+      onShowSmartGestureFailure: (): void => this.onShowSmartGestureFailure(),
+      onToggleSelect: (key: SettingsSelectField): void => this.toggleSelectField(key),
+      onRequestClearTextCache: (identity: string): void => this.onRequestClearTextCache(identity),
+      onOpenDownloads: this.onOpenDownloads,
+      onRequestRestoreDefaults: (): void => this.onRequestRestoreDefaults(),
+      onDispatchRecovery: (identity: string): void => this.onDispatchRecovery(identity),
+    });
   }
 
   @Builder

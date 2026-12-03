@@ -661,25 +661,27 @@ export struct RulesManagementPage {
     if (!this.actionAllowed(true)) return;
     const opening = this.draftOpening;
     const isCurrent = (): boolean => this.mounted && this.draftOpening === opening && this.actionAllowed(true);
-    this.nativeAlertOwner.present(
-      (native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native),
-      'confirmation-cancelable',
-      {
-        title,
-        message,
-        primaryButton: {
-          value: '取消',
-          fontColor: readerAppColor('TOK_INK', this.appThemeScheme),
-          action: (): void => {},
+    try {
+      this.nativeAlertOwner.present(
+        (native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native),
+        'confirmation-cancelable',
+        {
+          title,
+          message,
+          primaryButton: {
+            value: '取消',
+            fontColor: readerAppColor('TOK_INK', this.appThemeScheme),
+            action: (): void => {},
+          },
+          secondaryButton: {
+            value: '删除',
+            fontColor: readerAppColor('app.action.destructive', this.appThemeScheme),
+            action: (): void => { if (isCurrent()) onConfirm(); },
+          },
         },
-        secondaryButton: {
-          value: '删除',
-          fontColor: readerAppColor('app.action.destructive', this.appThemeScheme),
-          action: (): void => { if (isCurrent()) onConfirm(); },
-        },
-      },
-      isCurrent,
-    );
+        isCurrent,
+      );
+    } catch (_error) { /* Detached UIContext or native alert failure must not crash click handler. */ }
   }
 
   private tabChoices(): ReaderOptionChoice[] {

@@ -57,7 +57,9 @@ export class ReaderStartupContentOwner {
   }
   retry(): void {
     if (this.retired || !this.state.canRetry || this.exiting) return;
-    if (this.driver.retryAdmission !== undefined) {
+    if (this.state.reason !== 'main-load-failed' &&
+      this.state.reason !== 'main-load-pending' &&
+      this.driver.retryAdmission !== undefined) {
       this.admission = this.driver.retryAdmission();
       void this.admission.catch((): void => {});
     }

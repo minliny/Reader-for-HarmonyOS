@@ -1207,20 +1207,22 @@ export struct SourceToolsPage {
     const revision = this.exportRevision;
     const sourceRevision = this.snapshot.sourceListRevision;
     const selectionRevision = this.snapshot.selectionRevision;
-    this.nativeAlertOwner.present((native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native), 'confirmation-cancelable', {
-      title: '导出文件含登录凭据',
-      message: '导出的书源 JSON 会原样保留 Cookie、Authorization 等登录凭据，' +
-        '请勿转发给不可信的对象或公开渠道。是否继续导出？',
-      primaryButton: {
-        value: '继续导出',
-        action: (): void => action(),
-      },
-      secondaryButton: {
-        value: '取消',
-        action: (): void => {},
-      },
-    }, (): boolean => openingCurrent() && !this.snapshot.busy && revision === this.exportRevision &&
-      sourceRevision === this.snapshot.sourceListRevision && selectionRevision === this.snapshot.selectionRevision);
+    try {
+      this.nativeAlertOwner.present((native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native), 'confirmation-cancelable', {
+        title: '导出文件含登录凭据',
+        message: '导出的书源 JSON 会原样保留 Cookie、Authorization 等登录凭据，' +
+          '请勿转发给不可信的对象或公开渠道。是否继续导出？',
+        primaryButton: {
+          value: '继续导出',
+          action: (): void => action(),
+        },
+        secondaryButton: {
+          value: '取消',
+          action: (): void => {},
+        },
+      }, (): boolean => openingCurrent() && !this.snapshot.busy && revision === this.exportRevision &&
+        sourceRevision === this.snapshot.sourceListRevision && selectionRevision === this.snapshot.selectionRevision);
+    } catch (_error) { /* Detached UIContext or native alert failure must not crash click handler. */ }
   }
 
 

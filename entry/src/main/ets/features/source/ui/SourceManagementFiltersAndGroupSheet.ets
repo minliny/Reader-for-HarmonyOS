@@ -24,7 +24,7 @@ import { type BookSource } from '../../../common/SourceContracts';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';
-import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
@@ -240,9 +240,9 @@ export class SourceManagementFiltersOwner {
 
   hasGroupTypographyProbe(): boolean { return this.verificationGroupTextMetrics !== undefined; }
 
-  retireGroupSelection(): void {
+  retireGroupSelection(cancelPendingCommit: boolean = true): void {
     this.cancelGroupFocus();
-    this.cancelGroupCommit();
+    if (cancelPendingCommit) this.cancelGroupCommit();
     this.verificationGroupTextMetrics = undefined;
     this.host.presentation.setGroupOpen(false);
     this.paint().groupClosing = false;
@@ -298,7 +298,7 @@ export class SourceManagementFiltersOwner {
     // Defer the heavy list projection & LazyForEach reload off the tap frame so collapse animates smoothly.
     this.groupCommitTimer = setTimeout((): void => {
       this.groupCommitTimer = undefined;
-      if (!this.host.opening.mounted() || this.paint().groupValue !== option) return;
+      if (!this.host.opening.managementOpeningIsCurrent() || this.paint().groupValue !== option) return;
       this.results.changed('group');
     }, 16);
   }
@@ -319,7 +319,7 @@ export class SourceManagementFiltersOwner {
 
   dismissGroupSelection(identity: string): void {
     if (!this.ownsGroupSelection(identity)) return;
-    this.retireGroupSelection();
+    this.retireGroupSelection(false);
     this.host.opening.observeVerificationOverlay('dismiss', 'group', identity);
     const fallback = this.host.focus.toolsFocusId('header');
     this.scheduleGroupFocus(this.groupOptions().length > 1 ? [this.groupTriggerFocusId(), fallback] : [fallback]);
@@ -647,9 +647,14 @@ export class SourceManagementFiltersOwner {
     const text = this.paint().groupValue.length > 4 ? this.paint().groupValue : '全部分组';
     const style = TYPE_SELECT_SOURCE_GROUP_VALUE;
     const fallback = Math.ceil(style.fontSizeFp * text.length * this.host.native.fontScale());
-    const context = this.host.native.getUIContext();
-    const measured = context.px2vp(context.getMeasureUtils().measureText({ textContent: text,
-      fontSize: style.fontSizeFp, fontFamily: style.fontFamily, fontWeight: style.fontWeight }));
+    let measured = Number.NaN;
+    try {
+      const context = this.host.native.getUIContext();
+      measured = context.px2vp(context.getMeasureUtils().measureText({ textContent: text,
+        fontSize: style.fontSizeFp, fontFamily: style.fontFamily, fontWeight: style.fontWeight }));
+    } catch (_error) {
+      measured = Number.NaN;
+    }
     const label = Number.isFinite(measured) && measured > 0 ? Math.ceil(measured) : fallback;
     return Math.min(Math.max(96, label + 42), Math.max(0, Math.min(Math.round(132 * this.host.native.fontScale()), available * 0.42)));
   }
@@ -768,8 +773,10 @@ export function SourceManagementMoreMenu($$: SourceManagementFiltersOwnerSlot) {
           readerNativeSurfaceOutline($$.owner.host.presentation.appThemeScheme(), resolvePopupSpec('source-v9-more-menu').borderRadius)));
     }.width($$.owner.moreMenuRect().width)
       .borderRadius(resolvePopupSpec('source-v9-more-menu').borderRadius)
-      .shadow($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
-        READER_NO_SHADOW : readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
+      .shadow($$.owner.moreMenuMaterial().native ? READER_NO_SHADOW :
+        $$.owner.moreMenuMaterial().frosted ?
+          readerFrostedSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()) :
+          readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
       .clip(false)
       .position({ x: $$.owner.moreMenuRect().left, y: $$.owner.moreMenuRect().top })
       .transition($$.owner.moreTransition());
