@@ -1,5 +1,5 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { bookContentKindLabel } from '../../../app/library/BookCoverDisplay.ts';
+import { bookContentKindLabel, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay.ts';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation.ts';
 
 export type ShelfProgressVariant = 'list-status' | 'grid-caption';
@@ -101,6 +101,10 @@ export class ShelfBookPresentation {
 
   static contentLabel(book: ShelfBook | undefined): string {
     return book === undefined ? '' : bookContentKindLabel(book.sourceId, book.contentKind);
+  }
+
+  static coverKindLabel(book: ShelfBook | undefined): string {
+    return book === undefined ? '' : bookCoverKindLabel(book.sourceId, book.contentKind, book.kind);
   }
 
   static originLabel(book: ShelfBook): string {

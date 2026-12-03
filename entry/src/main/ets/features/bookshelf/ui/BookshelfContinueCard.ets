@@ -100,14 +100,17 @@ export struct BookshelfContinueCard {
           coverWidth: this.continueCardFrame().coverWidth,
           coverHeight: this.continueCardFrame().coverHeight,
           glyph: noCoverGlyph(this.continueReading?.title),
-          kindLabel: ShelfBookPresentation.contentLabel(this.continueReading),
+          kindLabel: ShelfBookPresentation.coverKindLabel(this.continueReading),
+          author: this.continueReading?.author ?? '',
         });
       }
     }
     .width(this.continueCardFrame().coverWidth)
     .height(this.continueCardFrame().coverHeight)
     .backgroundColor(readerAppColor(
-      this.coverUrl(this.continueReading) !== undefined ? 'app.cover.placeholder' : 'TOK_META_BG',
+      this.coverUrl(this.continueReading) !== undefined
+        ? 'app.cover.placeholder'
+        : (this.continueReading?.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
       this.appThemeScheme,
     ))
     .borderRadius(6)

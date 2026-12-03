@@ -380,7 +380,9 @@ export struct BookshelfMultiSelectPage {
           }, (url: string): string => url);
         } else {
           NoCoverCover({ coverWidth: this.cardWidth(), coverHeight: this.coverHeight(),
-            glyph: noCoverGlyph(this.currentBook(book).title), kindLabel: ShelfBookPresentation.contentLabel(this.currentBook(book)) });
+            glyph: noCoverGlyph(this.currentBook(book).title),
+            kindLabel: ShelfBookPresentation.coverKindLabel(this.currentBook(book)),
+            author: this.currentBook(book).author });
         }
 
         this.selectionBadge(book, 4);
@@ -388,7 +390,9 @@ export struct BookshelfMultiSelectPage {
       .width(this.cardWidth())
       .height(this.coverHeight())
       .backgroundColor(readerAppColor(
-        this.hasCover(this.currentBook(book)) ? 'app.cover.placeholder' : 'TOK_META_BG',
+        this.hasCover(this.currentBook(book))
+          ? 'app.cover.placeholder'
+          : (this.currentBook(book).contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
         this.appThemeScheme,
       ))
       .borderRadius(8)
@@ -690,14 +694,17 @@ export struct BookshelfMultiSelectPage {
           }, (url: string): string => url);
         } else {
           NoCoverCover({ coverWidth: BOOKSHELF_LIST_COVER_WIDTH, coverHeight: this.listContentHeight(), glyph: noCoverGlyph(this.currentBook(book).title),
-            kindLabel: ShelfBookPresentation.contentLabel(this.currentBook(book)), cornerRadius: 6 });
+            kindLabel: ShelfBookPresentation.coverKindLabel(this.currentBook(book)),
+            author: this.currentBook(book).author, cornerRadius: 6 });
         }
         this.selectionBadge(book, 2);
       }
       .width(BOOKSHELF_LIST_COVER_WIDTH)
       .height(this.listContentHeight())
       .backgroundColor(readerAppColor(
-        this.hasCover(this.currentBook(book)) ? 'app.cover.placeholder' : 'TOK_META_BG',
+        this.hasCover(this.currentBook(book))
+          ? 'app.cover.placeholder'
+          : (this.currentBook(book).contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'),
         this.appThemeScheme,
       ))
       .borderRadius(6)

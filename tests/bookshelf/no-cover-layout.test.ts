@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  bookContentKindLabel,
+  bookCoverKindLabel,
+} from '../../entry/src/main/ets/app/library/BookCoverDisplay.ts';
+import {
   coverProgressArcCommands,
   coverProgressBadgeText,
   coverProgressIsComplete,
@@ -8,9 +12,13 @@ import {
 import {
   computeNoCoverLayout,
   estimateNoCoverTitleUnits,
+  noCoverCleanAuthor,
   noCoverDisplayTitle,
   noCoverFooterInsets,
+  noCoverFooterText,
+  noCoverHeroGlyph,
   noCoverResolvedKindLabel,
+  noCoverTopTag,
   noCoverVariant,
 } from '../../entry/src/main/ets/ui/patterns/NoCoverLayout.ts';
 
@@ -40,75 +48,121 @@ const COVER_SIZES: CoverSizeSample[] = [
 const SAMPLE_TITLES: string[] = [
   '终宋',
   '诡秘之主',
-  '关于我转生变成史莱姆这档事',
+  '《关于我在末日靠囤货苟成满级大佬这件事（精校全本）》',
   '在地下城寻求邂逅是否搞错了什么外传剑姬神圣谭特别篇',
   'The Chronicles of an Unlikely Hero in the Floating Archipelago',
   'Re:Zero 异世界生活 — 第十三卷：星之彼端（修订版）',
 ];
 
-test('variant, fallback title, and resolved kind labels remain distinct and deterministic', () => {
+test('D2 title cleaning, hero monogram extraction, variant, top tag, and author fallback are deterministic', () => {
   assert.equal(noCoverDisplayTitle(undefined), '未命名');
   assert.equal(noCoverDisplayTitle('   '), '未命名');
-  assert.equal(noCoverDisplayTitle('  雪中悍刀行  '), '雪中悍刀行');
+  assert.equal(noCoverDisplayTitle('  《雪中悍刀行》  '), '雪中悍刀行');
+  assert.equal(noCoverDisplayTitle('《诡秘之主（精校典藏版）》'), '诡秘之主');
+  assert.equal(noCoverDisplayTitle('Re:Zero 异世界生活（修订版）'), 'Re:Zero 异世界生活');
+
+  assert.equal(noCoverHeroGlyph('《剑来》'), '剑');
+  assert.equal(noCoverHeroGlyph('Re:Zero 异世界生活'), '异');
+  assert.equal(noCoverHeroGlyph('The Chronicles'), 'T');
+  assert.equal(noCoverHeroGlyph('   '), '书');
 
   assert.equal(noCoverVariant('漫画'), 'comic');
-  assert.equal(noCoverVariant(' 漫画 '), 'comic');
+  assert.equal(noCoverVariant(' MANGA '), 'comic');
   assert.equal(noCoverVariant('小说'), 'novel');
+  assert.equal(noCoverVariant('EPUB'), 'novel');
+  assert.equal(noCoverVariant('TXT'), 'novel');
   assert.equal(noCoverVariant('有声'), 'novel');
   assert.equal(noCoverVariant(''), 'novel');
   assert.equal(noCoverVariant(undefined), 'novel');
 
+  assert.equal(noCoverTopTag('漫画', 'comic'), 'MANGA');
+  assert.equal(noCoverTopTag('EPUB', 'novel'), 'EPUB');
+  assert.equal(noCoverTopTag('本地 TXT', 'novel'), 'TXT');
+  assert.equal(noCoverTopTag('MOBI', 'novel'), 'MOBI');
+  assert.equal(noCoverTopTag('有声', 'novel'), 'AUDIO');
+  assert.equal(noCoverTopTag('小说', 'novel'), 'NOVEL');
+  assert.equal(noCoverTopTag('', 'novel'), 'NOVEL');
+
   assert.equal(noCoverResolvedKindLabel('漫画', 'comic'), '漫画');
-  assert.equal(noCoverResolvedKindLabel('', 'comic'), '漫画');
+  assert.equal(noCoverResolvedKindLabel('本地 EPUB', 'novel'), 'EPUB');
   assert.equal(noCoverResolvedKindLabel('小说', 'novel'), '小说');
-  assert.equal(noCoverResolvedKindLabel('', 'novel'), '');
+
+  assert.equal(noCoverCleanAuthor(' 作者：爱潜水的乌贼 '), '爱潜水的乌贼');
+  assert.equal(noCoverCleanAuthor('未知'), '');
+  assert.equal(noCoverCleanAuthor('未知作者'), '');
+  assert.equal(noCoverCleanAuthor('佚名'), '');
+  assert.equal(noCoverCleanAuthor('unknown'), '');
+
+  assert.equal(noCoverFooterText('爱潜水的乌贼', 'EPUB', 'novel'), '爱潜水的乌贼');
+  assert.equal(noCoverFooterText('未知', 'EPUB', 'novel'), 'EPUB');
+  assert.equal(noCoverFooterText('', '小说', 'novel'), '小说');
+  assert.equal(noCoverFooterText('', '漫画', 'comic'), '漫画');
+
+  assert.equal(bookContentKindLabel('local', 'text'), '小说');
+  assert.equal(bookCoverKindLabel('local', 'text', 'local'), 'TXT');
+  assert.equal(bookCoverKindLabel('local', 'text', 'epub'), 'EPUB');
+  assert.equal(bookCoverKindLabel('https://example.org', 'manga', 'comic'), '漫画');
+  assert.equal(bookCoverKindLabel('https://example.org', 'text', undefined), '小说');
 });
 
-test('all cover sizes, title lengths, and badge modes stay bounded without clipping or overlap', () => {
+test('all cover sizes, title lengths, formats, and badge modes stay bounded without clipping or overlap', () => {
   for (const size of COVER_SIZES) {
     for (const title of SAMPLE_TITLES) {
-      for (const kindLabel of ['小说', '漫画', '']) {
+      for (const kindLabel of ['小说', 'EPUB', 'TXT', '漫画', '']) {
         for (const reserveTopBadge of [false, true]) {
-          const layout = computeNoCoverLayout(size.width, size.height, title, kindLabel, 8, reserveTopBadge);
-          assert.equal(layout.cornerRadius, size.expectedRadius, `${size.name} radius`);
-          assert.ok(Number.isFinite(layout.title.fontSizeVp) && layout.title.fontSizeVp > 0);
-          assert.ok(Number.isFinite(layout.title.lineHeightVp) && layout.title.lineHeightVp > 0);
-          assert.ok(layout.title.opticalPaddingTopVp >= 0);
-          assert.ok(layout.title.box.x >= 0 && layout.title.box.y >= 0);
-          assert.ok(layout.title.box.x + layout.title.box.width <= size.width + 0.01,
-            `${size.name} ${kindLabel} title box exceeds width`);
-          assert.ok(layout.title.box.y + layout.title.box.height <= size.height + 0.01,
-            `${size.name} ${kindLabel} title box exceeds height`);
-          assert.ok(layout.title.maxLines * layout.title.lineHeightVp <= layout.title.box.height + 0.5,
-            `${size.name} ${kindLabel} maxLines * lineHeight overflows title box`);
+          for (const author of ['烽火戏诸侯', '']) {
+            const layout = computeNoCoverLayout(size.width, size.height, title, kindLabel, 8, reserveTopBadge, author);
+            assert.equal(layout.cornerRadius, size.expectedRadius, `${size.name} radius`);
+            assert.ok(layout.topBarHeightVp >= 3 && layout.topBarHeightVp <= 4.5);
+            assert.ok(layout.spineCreaseWidthVp >= 5 && layout.spineCreaseWidthVp <= 10);
+            assert.equal(layout.title.textAlign, 'start');
+            assert.equal(layout.title.opticalPaddingTopVp, 0);
+            assert.equal(layout.title.fontWeight, layout.variant === 'comic' ? 800 : 700);
+            assert.equal(layout.watermark.rotationDeg, layout.variant === 'comic' ? -6 : 0);
+            assert.ok(layout.watermark.show);
 
-          const minExpectedFont = layout.density === 'micro' ? 7.2 : layout.density === 'compact' ? 8.0
-            : layout.density === 'regular' ? 9.0 : 11.5;
-          assert.ok(layout.title.fontSizeVp >= minExpectedFont - 0.01,
-            `${size.name} ${kindLabel} font ${layout.title.fontSizeVp} below floor ${minExpectedFont}`);
+            assert.ok(Number.isFinite(layout.title.fontSizeVp) && layout.title.fontSizeVp > 0);
+            assert.ok(Number.isFinite(layout.title.lineHeightVp) && layout.title.lineHeightVp > 0);
+            assert.ok(layout.title.box.x >= 0 && layout.title.box.y >= 0);
+            assert.ok(layout.title.box.x + layout.title.box.width <= size.width + 0.01,
+              `${size.name} ${kindLabel} title box exceeds width`);
+            assert.ok(layout.title.box.y + layout.title.box.height <= size.height + 0.01,
+              `${size.name} ${kindLabel} title box exceeds height`);
+            assert.ok(layout.title.maxLines * layout.title.lineHeightVp <= layout.title.box.height + 0.5,
+              `${size.name} ${kindLabel} maxLines * lineHeight overflows title box`);
 
-          if (reserveTopBadge && size.width >= 76) {
-            assert.ok(layout.title.box.y >= 30,
-              `${size.name} ${kindLabel} title (${layout.title.box.y}) must clear top-right update badge`);
-          }
-
-          if (layout.variant === 'novel') {
-            assert.ok(layout.title.box.x >= layout.novel.spineWidth, `${size.name} novel overlaps cloth spine`);
-            if (layout.novel.showFooter) {
-              assert.ok(layout.title.box.y + layout.title.box.height <= layout.novel.footerBox.y + 0.01,
-                `${size.name} novel title overlaps footer`);
-              assert.ok(layout.novel.footerBox.y + layout.novel.footerBox.height <= size.height - layout.footerBottomInsetVp + 0.1,
-                `${size.name} novel footer violates elevated bottom margin`);
-              assert.ok(layout.novel.footerBox.x + layout.novel.footerBox.width <= size.width * 0.58 + 0.01,
-                `${size.name} novel footer stays clear of bottom-right progress/selection slot`);
+            if (layout.topTag.show) {
+              assert.ok(layout.topTag.box.y >= layout.topBarHeightVp);
+              assert.ok(layout.title.box.y >= layout.topTag.box.y + layout.topTag.box.height - 0.01,
+                `${size.name} title overlaps top tag`);
             }
-          } else if (layout.comic.showBadge) {
-            assert.ok(layout.title.box.y + layout.title.box.height <= layout.comic.badgeBox.y + 0.01,
-              `${size.name} comic title overlaps kind caption`);
-            assert.ok(layout.comic.badgeBox.y + layout.comic.badgeBox.height <= size.height - layout.footerBottomInsetVp + 0.1,
-              `${size.name} comic caption violates elevated bottom margin`);
-            assert.ok(layout.comic.badgeBox.x + layout.comic.badgeBox.width <= size.width * 0.58 + 0.01,
-              `${size.name} comic badge stays clear of bottom-right progress/selection slot`);
+
+            if (reserveTopBadge && size.width >= 76) {
+              if (layout.topTag.show) {
+                assert.ok(layout.topTag.box.y >= 29,
+                  `${size.name} ${kindLabel} topTag (${layout.topTag.box.y}) must clear top-right update badge`);
+              }
+              assert.ok(layout.title.box.y >= 30,
+                `${size.name} ${kindLabel} title (${layout.title.box.y}) must clear top-right update badge`);
+            }
+
+            if (size.width < 68) {
+              // Tier S: compact covers hide author text and retain only a crisp short divider rule.
+              assert.equal(layout.footer.showText, false, `${size.name} compact cover must hide footer text`);
+              assert.equal(layout.footer.showRule, true, `${size.name} compact cover keeps short accent rule`);
+              assert.ok(layout.title.box.y + layout.title.box.height <= layout.footer.rule.y + 0.01,
+                `${size.name} title overlaps short footer rule`);
+            } else {
+              // Tier M/L: regular & large covers show divider hairline + 1-line author/fallback.
+              assert.equal(layout.footer.showText, true, `${size.name} regular/large cover shows footer text`);
+              assert.equal(layout.footer.showRule, true, `${size.name} regular/large cover shows divider rule`);
+              assert.ok(layout.title.box.y + layout.title.box.height <= layout.footer.rule.y + 0.01,
+                `${size.name} title overlaps footer divider rule`);
+              assert.ok(layout.footer.rule.y + layout.footer.rule.height <= layout.footer.textBox.y + 0.01,
+                `${size.name} footer divider overlaps footer text`);
+              assert.ok(layout.footer.textBox.x + layout.footer.textBox.width <= size.width * 0.58 + 0.01,
+                `${size.name} footer stays clear of bottom-right progress/selection slot`);
+            }
           }
         }
       }
@@ -116,35 +170,32 @@ test('all cover sizes, title lengths, and badge modes stay bounded without clipp
   }
 });
 
-test('dynamic badge avoidance lifts short titles into the optical upper half without hurting long titles', () => {
-  const shortNovel = computeNoCoverLayout(96.7, 132, '终宋', '小说', 8, false);
-  assert.ok(shortNovel.title.box.y < 20, 'unbadged phone cover should not waste 33vp at top');
-  const novelVisualCenterY = shortNovel.title.box.y + shortNovel.title.opticalPaddingTopVp + shortNovel.title.lineHeightVp / 2;
-  assert.ok(novelVisualCenterY < 132 * 0.46, `short novel visual center (${novelVisualCenterY}) should sit in upper optical area`);
+test('D2 responsive typography scales cleanly between short and long titles and preserves word-break rules', () => {
+  const shortNovel = computeNoCoverLayout(96.7, 132, '终宋', '小说', 8, false, '怪诞的表哥');
+  assert.equal(shortNovel.topTag.text, 'NOVEL');
+  assert.equal(shortNovel.footer.text, '怪诞的表哥');
+  assert.ok(shortNovel.topTag.box.y < 16, 'unbadged phone cover places micro tag near top rule');
 
-  const badgedShortNovel = computeNoCoverLayout(96.7, 132, '终宋', '小说', 8, true);
+  const badgedShortNovel = computeNoCoverLayout(96.7, 132, '终宋', '小说', 8, true, '怪诞的表哥');
+  assert.ok(badgedShortNovel.topTag.box.y >= 29);
   assert.ok(badgedShortNovel.title.box.y >= 30);
 
-  const shortComic = computeNoCoverLayout(96.7, 132, '海贼王', '漫画', 8, false);
-  assert.ok(shortComic.title.box.y < 20);
-  const comicVisualCenterY = shortComic.title.box.y + shortComic.title.opticalPaddingTopVp + shortComic.title.lineHeightVp / 2;
-  assert.ok(comicVisualCenterY < 132 * 0.46, `short comic visual center (${comicVisualCenterY}) should sit in upper optical area`);
+  const localEpubNoAuthor = computeNoCoverLayout(86, 118, '诡秘之主', 'EPUB', 8, false, '未知');
+  assert.equal(localEpubNoAuthor.topTag.text, 'EPUB');
+  assert.equal(localEpubNoAuthor.footer.text, 'EPUB');
+
+  const listCompact = computeNoCoverLayout(62, 88, '剑来', 'TXT', 6, false, '烽火戏诸侯');
+  assert.equal(listCompact.footer.showText, false);
+  assert.equal(listCompact.footer.showRule, true);
+  assert.equal(listCompact.topTag.text, 'TXT');
 
   const longNovel = computeNoCoverLayout(96.7, 132, SAMPLE_TITLES[3], '小说');
   assert.ok(longNovel.title.fontSizeVp < shortNovel.title.fontSizeVp);
-  assert.ok(longNovel.title.maxLines > 2);
-  assert.equal(shortNovel.title.textAlign, 'center');
-  assert.equal(longNovel.title.textAlign, 'start');
-  assert.equal(longNovel.title.opticalPaddingTopVp, 0);
   assert.equal(longNovel.title.wordBreak, 'break-all');
 
-  const longComic = computeNoCoverLayout(96.7, 132, SAMPLE_TITLES[3], '漫画');
-  assert.ok(longComic.title.fontSizeVp < shortComic.title.fontSizeVp);
-  assert.equal(shortComic.title.textAlign, 'start');
-  assert.equal(longComic.title.textAlign, 'start');
-  assert.equal(longComic.title.verticalAlign, 'top');
-
-  const englishComic = computeNoCoverLayout(86, 118, SAMPLE_TITLES[4], '漫画');
+  const englishComic = computeNoCoverLayout(86, 118, SAMPLE_TITLES[4], '漫画', 8, false, 'Author');
+  assert.equal(englishComic.variant, 'comic');
+  assert.equal(englishComic.topTag.text, 'MANGA');
   assert.equal(englishComic.title.wordBreak, 'break-word');
   const mixedUnits = estimateNoCoverTitleUnits('Re:Zero 123');
   assert.ok(mixedUnits.preferWordBreak);

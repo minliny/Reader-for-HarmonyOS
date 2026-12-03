@@ -38,6 +38,18 @@ export function bookContentKindLabel(sourceId: string, contentKind: string | und
   return contentKind === 'text' || sourceId === 'local' ? '小说' : '';
 }
 
+/** Cover-specific format/genre tag so local books surface TXT / EPUB / MOBI on D2 covers. */
+export function bookCoverKindLabel(sourceId: string, contentKind: string | undefined, kind?: string): string {
+  if (contentKind === 'manga') return '漫画';
+  if (contentKind === 'audio') return '有声';
+  if (sourceId === 'local') {
+    const raw = kind?.trim() ?? '';
+    if (raw.length === 0 || raw.toLowerCase() === 'local' || raw.toLowerCase() === 'txt') return 'TXT';
+    return raw.toUpperCase();
+  }
+  return bookContentKindLabel(sourceId, contentKind);
+}
+
 export function rememberBookCoverFailure(current: string[], url: string): string[] {
   if (current.includes(url)) return current;
   const retained = current.slice(Math.max(0, current.length - (MAX_FAILED_COVER_ENTRIES - 1)));

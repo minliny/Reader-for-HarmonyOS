@@ -243,31 +243,22 @@ export struct BookshelfBookSlotHost {
   @Builder
   private coverProgressOverlay(book: ShelfBook, metrics: BookshelfProjectionMetrics) {
     Stack({ alignContent: Alignment.BottomEnd }) {
-      if (this.hasCover(book)) {
-        CoverProgressBadge({
-          percent: ShelfBookPresentation.progressPercent(book),
-          variant: 'pill',
-          compactScale: noCoverFooterInsets(metrics.gridCardWidth, metrics.gridCoverHeight).scale,
-        })
-          .margin({ right: 5, bottom: 5 })
-          .opacity(this.viewSwitchGridContentOpacity);
-      } else {
-        CoverProgressBadge({
-          percent: ShelfBookPresentation.progressPercent(book),
-          variant: 'inline',
-          compactScale: noCoverFooterInsets(metrics.gridCardWidth, metrics.gridCoverHeight).scale,
-        })
-          .margin({
-            right: noCoverFooterInsets(metrics.gridCardWidth, metrics.gridCoverHeight).right,
-            bottom: noCoverFooterInsets(metrics.gridCardWidth, metrics.gridCoverHeight).bottom,
-          })
-          .opacity(this.viewSwitchGridContentOpacity);
-      }
+      CoverProgressBadge({
+        percent: ShelfBookPresentation.progressPercent(book),
+        variant: 'pill',
+        compactScale: noCoverFooterInsets(metrics.gridCardWidth, metrics.gridCoverHeight).scale,
+      })
+        .margin({ right: 5, bottom: 5 })
+        .opacity(this.viewSwitchGridContentOpacity);
     }
     .width('100%')
     .height('100%')
     .hitTestBehavior(HitTestMode.None)
     .accessibilityLevel('no-hide-descendants');
+  }
+
+  private defaultCoverSurfaceRole(book: ShelfBook): 'app.cover.comicSurfaceStart' | 'app.cover.novelSurfaceStart' {
+    return book.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart';
   }
 
   @Builder
@@ -279,7 +270,7 @@ export struct BookshelfBookSlotHost {
     .height(metrics.gridCoverHeight)
     .id(bookshelfCardCoverMotionId(book, this.navigationGeneration))
     .backgroundColor(readerAppColor(
-      this.hasCover(book) ? 'app.cover.placeholder' : 'app.cover.novelSurfaceStart',
+      this.hasCover(book) ? 'app.cover.placeholder' : this.defaultCoverSurfaceRole(book),
       this.appThemeScheme,
     ))
     .borderRadius(this.projectionCoverRadius(expandedLayout))
@@ -324,7 +315,8 @@ export struct BookshelfBookSlotHost {
           coverWidth: metrics.gridCardWidth,
           coverHeight: metrics.gridCoverHeight,
           glyph: noCoverGlyph(book.title),
-          kindLabel: ShelfBookPresentation.contentLabel(book),
+          kindLabel: ShelfBookPresentation.coverKindLabel(book),
+          author: book.author,
           cornerRadius: this.projectionCoverRadius(expandedLayout),
           reserveTopBadge: (book.unreadCount ?? 0) > 0,
         });
@@ -356,7 +348,7 @@ export struct BookshelfBookSlotHost {
     .width(metrics.gridCardWidth)
     .height(metrics.gridCoverHeight)
     .backgroundColor(readerAppColor(
-      this.hasCover(book) ? 'app.cover.placeholder' : 'app.cover.novelSurfaceStart',
+      this.hasCover(book) ? 'app.cover.placeholder' : this.defaultCoverSurfaceRole(book),
       this.appThemeScheme,
     ))
     .borderRadius(this.projectionCoverRadius(expandedLayout))
