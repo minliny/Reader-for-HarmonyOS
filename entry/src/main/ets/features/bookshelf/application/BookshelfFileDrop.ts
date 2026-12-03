@@ -1,7 +1,8 @@
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import type { unifiedDataChannel, uniformDataStruct } from '@kit.ArkData';
 
-export const BOOKSHELF_DROP_FILE_LIMIT = 50;
+import { BOOKSHELF_DROP_FILE_LIMIT } from '../../../common/LocalBookImportContracts';
+export { BOOKSHELF_DROP_FILE_LIMIT };
 
 export interface BookshelfFileDrop {
   readonly uris: string[];

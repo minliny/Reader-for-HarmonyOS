@@ -1,3 +1,5 @@
+export const BOOKSHELF_DROP_FILE_LIMIT = 50;
+
 export type LocalImportFailureCode = 'positionMigration' | 'incomplete' | 'tooLarge' | 'noSpace' |
   'invalidBook' | 'unsupportedFormat' | 'readFailed' | 'recoveryPending' | 'unknown';
 export interface LocalImportFailure { code: LocalImportFailureCode; message: string; }

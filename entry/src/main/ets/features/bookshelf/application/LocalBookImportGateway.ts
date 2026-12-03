@@ -3,6 +3,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import {
+  BOOKSHELF_DROP_FILE_LIMIT,
   clearLocalBookRematerializeFailureMessage,
   LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
   localBookRematerializeFailureMessage,
@@ -13,7 +14,6 @@ import {
   type LocalImportFailure,
   type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
-import { BOOKSHELF_DROP_FILE_LIMIT } from './BookshelfFileDrop';
 import type {
   LocalBookAssetCommit,
   LocalBookInput,
