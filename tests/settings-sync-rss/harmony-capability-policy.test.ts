@@ -346,8 +346,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow/, `${rel} must suppress drop shadow on frosted surfaces`);
   }
 
-  assert.match(controlPanel, /this\.surfaceMaterial\('controlPanel'\)\.native\s*\|\|\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\s*\?\s*READER_NO_SHADOW/,
-    'ReaderControlPanel motion shell must suppress shadow when frosted');
+  assert.match(controlPanel, /this\.surfaceMaterial\('controlPanel'\)\.native\s*\?\s*READER_NO_SHADOW\s*:\s*readerFloatingHudShadow\(this\.appScheme,\s*'bottom',\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\)\)[\s\S]*?\.clip\(false\)/,
+    'ReaderControlPanel motion shell must use fill:false outer HUD shadow with .clip(false) when frosted');
   assert.match(controlPanel, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
     'ReaderControlPanel frosted inner shell must enable .clip(true)');
 
@@ -355,8 +355,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(sessionCapsule, /this\.material\?\.frosted\s*===\s*true[\s\S]*?\.shadow\(READER_NO_SHADOW\)[\s\S]*?\.clip\(true\)/,
     'ReaderSessionCapsule frosted branch must clear shadow and enable .clip(true)');
 
-  assert.match(backBar, /this\.nativeChrome\(\)\s*\|\|\s*this\.surfaceMaterial\(\)\?\.frosted\s*===\s*true\s*\?\s*READER_NO_SHADOW/,
-    'PageBackBar must suppress shadow when frosted');
+  assert.match(backBar, /this\.nativeChrome\(\)\s*\?\s*READER_NO_SHADOW\s*:[\s\S]*?this\.surfaceMaterial\(\)\?\.frosted\s*===\s*true\s*\?[\s\S]*?readerFrostedSurfaceElevation\([\s\S]*?:\s*READER_NO_SHADOW\)[\s\S]*?\.clip\(false\)/,
+    'PageBackBar must keep fixed frosted bars shadowless and route raised/floating frosted bars through fill:false readerFrostedSurfaceElevation with .clip(false)');
 
   const mangaChrome = readFileSync(join(etsRoot, 'features/manga/ui/MangaReaderChrome.ets'), 'utf8');
   assert.match(mangaChrome, /Scroll\(\)\s*\{\s*MangaBottomControls[\s\S]*?new ReaderPanelFrame\('manga-dock'[\s\S]*?readerPanelOuterShadow\('manga-dock'/,
@@ -402,6 +402,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'MainTabBar frosted rail container must enable .clip(true)');
 
   assert.match(surfaceSpecs, /export function readerFloatingHudShadow\([\s\S]*fill:\s*false/);
+  assert.match(surfaceSpecs, /export function readerFrostedSurfaceElevation\([\s\S]*?fill:\s*false/,
+    'readerFrostedSurfaceElevation must use fill: false so frosted outer shadows never bleed through translucent backing');
   assert.match(controlPanel, /readerFloatingHudShadow/);
   assert.match(readingTopBar, /readerFloatingHudShadow/);
 });
