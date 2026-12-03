@@ -5,8 +5,8 @@
   "contractSha256": "ac94d1e219d3da64665317840584a7143dc790e0a304c4f4ce5bc3beb052aa86",
   "coreBuildId": "d37b219b2cade97077820b37f04435345d1433568bb4a901360ec33f16b58b78",
   "coreBuildIdentitySha256": "9cb4d42df4c203013d04ed29dda9b93c2309413295b5fab8677ee89567dc4c6a",
-  "coreInputFingerprint": "442e7dc5f3d666e4f71b1e027579e835e4bb8db8f3017250842eb37ed4adde52",
-  "storageInspectorFingerprint": "ab019d33e5ac7b6800faf4b08bfb65c41c1afb6136873c19b34deabb9848399e",
-  "nativeSha256": "8fdf534552251f83ed53ca584ce19b9f37c5749d58cb46e233b310ca66084652",
-  "nativeBytes": 47176520
+  "coreInputFingerprint": "73893d56631cc2a1fb2fc3e19abfb70f92e17b127b596513127ca35b37ca3a4c",
+  "storageInspectorFingerprint": "a56dfb6d6b411b797427a249cf6e2d2d1f773109c2e1bd6a64f60cac1c80d83b",
+  "nativeSha256": "50d09ffc2b0072616e51df2a505ba14a051a0299853f7db82f6482ab8c8ade95",
+  "nativeBytes": 50088000
 }
