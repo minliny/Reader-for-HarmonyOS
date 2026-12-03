@@ -164,7 +164,7 @@ export struct ReaderControlAutoPageIslandSection {
           this.islandRows();
         }.width('100%').height('100%').justifyContent(FlexAlign.Start);
       }
-    }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight)
+    }.id('reader-control-module-autoPage-island').width(this.availableWidth).height(this.availableHeight)
       .hitTestBehavior(this.inputReady ? HitTestMode.Default : HitTestMode.None).clip(true);
   }
 

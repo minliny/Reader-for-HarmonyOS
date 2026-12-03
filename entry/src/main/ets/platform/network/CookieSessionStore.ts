@@ -4,6 +4,7 @@ import url from '@ohos.url';
 import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
 import {
+  interactiveCookieDomainScopes,
   isCookieVisibleToScript,
   isExactCookieDomainScope,
   isInteractiveCookieDomainScope,
@@ -703,7 +704,11 @@ export class CookieSessionStore {
     if (separator <= 0) {
       return null;
     }
-    const name = this.requireCookieName(first.substring(0, separator).trim());
+    const rawName = first.substring(0, separator).trim();
+    if (!this.isSafeCookieName(rawName)) {
+      return null;
+    }
+    const name = rawName;
     const value = first.substring(separator + 1).trim();
     if (!this.isSafeCookieValue(value)) {
       return null;
@@ -726,11 +731,17 @@ export class CookieSessionStore {
       const attributeValue = equals < 0 ? '' : trimmed.substring(equals + 1).trim();
       if (attributeName === 'domain' && attributeValue.length > 0) {
         const requestedDomain = this.normalizeDomain(attributeValue);
-        if (!isExactCookieDomainScope(requestUrl.hostname, requestedDomain)) {
+        if (isExactCookieDomainScope(requestUrl.hostname, requestedDomain)) {
+          domain = requestedDomain;
+          hostOnly = true;
+        } else if (interactiveCookieDomainScopes([requestUrl.hostname]).includes(requestedDomain)) {
+          // Clamp non-PSL parent-domain Set-Cookie strictly to the request host
+          // so same-host sessions work without widening cookie scope to sibling subdomains.
+          domain = requestUrl.hostname.toLowerCase();
+          hostOnly = true;
+        } else {
           return null;
         }
-        domain = requestedDomain;
-        hostOnly = true;
       } else if (attributeName === 'path' && attributeValue.length > 0) {
         path = this.normalizePath(attributeValue);
       } else if (attributeName === 'expires' && attributeValue.length > 0) {
@@ -844,7 +855,7 @@ export class CookieSessionStore {
 
   private isSafeCookieValue(value: string): boolean {
     return value.length <= MAX_COOKIE_VALUE_LENGTH &&
-      !/[;,\u0000-\u001f\u007f]/.test(value);
+      !/[;\u0000-\u001f\u007f]/.test(value);
   }
 
   private isSafeCookiePath(value: string): boolean {

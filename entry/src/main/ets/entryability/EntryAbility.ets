@@ -79,6 +79,7 @@ export default class EntryAbility extends UIAbility {
   private retryCoreRecovery: (() => Promise<void>) | undefined = undefined;
   private bookshelfModeReady: Promise<void> = Promise.resolve();
   private shelfFontsReady: Promise<void> = Promise.resolve();
+  private shelfFontsFailed: boolean = false;
   private eventLoopProbe: ReaderEventLoopProbe | undefined = undefined;
   private capacityProbe: ReaderCapacityProbe | undefined = undefined;
   private mangaPlatformDiagnostic: ReaderMangaPlatformDiagnostic | undefined = undefined;
@@ -153,11 +154,18 @@ export default class EntryAbility extends UIAbility {
         }
       }).catch((): void => {});
     configureReaderFontsRoot(this.context.filesDir);
-    this.shelfFontsReady = trace.measure('startup.shelf-fonts', (): Promise<void> => prepareReaderShelfFonts());
+    const loadShelfFonts = (): Promise<void> =>
+      trace.measure('startup.shelf-fonts', (): Promise<void> => prepareReaderShelfFonts())
+        .then((): void => {
+          this.shelfFontsFailed = false;
+        }, (error: Error): never => {
+          this.shelfFontsFailed = true;
+          hilog.error(DOMAIN, 'Reader', 'Shelf font preparation failed: %{private}s', error.message);
+          throw error;
+        });
+    this.shelfFontsReady = loadShelfFonts();
     const coverFailureCacheReady = BookCoverFailureCache.attachCacheDir(this.context.cacheDir).catch((): void => {});
-    void this.shelfFontsReady.catch((error: Error): void => {
-      hilog.error(DOMAIN, 'Reader', 'Shelf font preparation failed: %{private}s', error.message);
-    });
+    void this.shelfFontsReady.catch((): void => {});
     // Selection diagnostics have no inferred identity. Conflicting diagnostic
     // flags reject both selection modes; exact Want scope semantics stay intact.
     const mangaSelectFlag = parameters?.readerMangaOfflineProbeSelectManga === true ||
@@ -312,7 +320,7 @@ export default class EntryAbility extends UIAbility {
     // Method-level probes may execute onCreate without private helpers; the
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
-    ReaderSystemFileOpenHost.install(owner, this.recoveryReady);
+    ReaderSystemFileOpenHost.install(owner, (): Promise<void> => this.recoveryReady);
     if (this.publicFixture === undefined) {
       ReaderSystemFileOpenHost.receive(want);
       ReaderAppShortcutHost.receive(want);
@@ -562,6 +570,16 @@ export default class EntryAbility extends UIAbility {
         const nextRecovery = this.retryCoreRecovery !== undefined ? this.retryCoreRecovery() : Promise.resolve();
         this.recoveryReady = nextRecovery;
         void nextRecovery.catch((): void => {});
+        if (this.shelfFontsFailed) {
+          this.shelfFontsReady = prepareReaderShelfFonts().then((): void => {
+            this.shelfFontsFailed = false;
+          }, (error: Error): never => {
+            this.shelfFontsFailed = true;
+            hilog.error(DOMAIN, 'Reader', 'Shelf font preparation failed: %{private}s', error.message);
+            throw error;
+          });
+          void this.shelfFontsReady.catch((): void => {});
+        }
         return Promise.all([windowReady, nextRecovery, this.shelfFontsReady]).then((): void => {});
       } : undefined,
       ready: (): void => { if (generation === this.windowStageGeneration) {

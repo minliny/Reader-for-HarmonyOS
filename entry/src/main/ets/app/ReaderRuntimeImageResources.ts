@@ -45,6 +45,7 @@ export class ReaderRuntimeImageResources {
   private mangaImageActive: boolean = false;
   private mangaImageUrgentStreak: number = 0;
   private mangaImageIdle: (() => void) | undefined;
+  private readonly mangaImageDrains: Set<Promise<void>> = new Set<Promise<void>>();
   /** Each live chapter keeps a bounded set of optional prepared aliases.
    * Visible tiles borrow independent physical file leases from this owner. */
   private readonly mangaDisplaySessions: Map<number, MangaDisplaySession> = new Map<number, MangaDisplaySession>();
@@ -61,7 +62,12 @@ export class ReaderRuntimeImageResources {
     this.bindMangaStorage();
   }
 
-  waitForIdle(): Promise<void> { return this.mangaImageTail; }
+  async waitForIdle(): Promise<void> {
+    while (this.mangaImagePending > 0 || this.mangaImageDrains.size > 0) {
+      if (this.mangaImagePending > 0) await this.mangaImageTail;
+      if (this.mangaImageDrains.size > 0) await Promise.all([...this.mangaImageDrains]);
+    }
+  }
 
   retireInvalidDisplaySessions(): void {
     for (const [sessionId, session] of this.mangaDisplaySessions) {
@@ -474,7 +480,12 @@ export class ReaderRuntimeImageResources {
         try { this.assertReadingImageCurrent(current); resolve(await run(work)); }
         catch (error) { reject(error); }
         finally {
-          try { await work.drain; } catch (_) { /* The write owner reports failure. */ }
+          if (work.drain !== undefined) {
+            const drain: Promise<void> = work.drain
+              .catch((): void => { /* The write owner reports failure. */ })
+              .finally((): void => { this.mangaImageDrains.delete(drain); });
+            this.mangaImageDrains.add(drain);
+          }
         }
       } });
       this.drainMangaImageWork();

@@ -1,5 +1,3 @@
-import type { UIContext } from '@ohos.arkui.UIContext';
-
 export const READER_TRANSIENT_TOAST_STORAGE_KEY: string = 'readerTransientToast';
 export const READER_TRANSIENT_HOST_STORAGE_KEY: string = 'readerTransientHost';
 
@@ -187,7 +185,7 @@ export class ReaderTransientFeedback {
   private lastShownAt: number = -1;
   private lastPublishedGeneration: number = -1;
 
-  show(context: () => UIContext, options: ReaderTransientFeedbackOptions, isCurrent: () => boolean): boolean {
+  show(context: () => Object, options: ReaderTransientFeedbackOptions, isCurrent: () => boolean): boolean {
     try {
       if (AppStorage.get<boolean>('readerAppForeground') === false ||
         !isCurrent() || options.message.trim().length === 0) return false;

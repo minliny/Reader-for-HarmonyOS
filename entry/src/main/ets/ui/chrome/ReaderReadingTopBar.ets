@@ -7,7 +7,7 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerFloatingHudShadow, readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerFrostedSurfaceElevation, readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
@@ -216,7 +216,9 @@ export struct ReaderReadingTopBar {
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()));
     }.width(this.barWidth).height(this.resolvedHeight())
       .borderRadius(this.resolvedHeight() / 2)
-      .shadow(this.materialDecision().native || this.materialDecision().frosted ? READER_NO_SHADOW : readerSurfaceElevation('raised', this.scheme))
+      .shadow(this.materialDecision().native ? READER_NO_SHADOW :
+        this.materialDecision().frosted ? readerFrostedSurfaceElevation('raised', this.scheme) :
+        readerSurfaceElevation('raised', this.scheme))
       .clip(false)
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

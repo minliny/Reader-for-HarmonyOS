@@ -1,11 +1,11 @@
-import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 export function readerDirectoryQuickActionsHeight(fontScale: number, showPosition: boolean): number {
-  return Math.max(44, Math.ceil((showPosition ? 28 : 16) * fontScale) + 8) + 12;
+  return Math.max(40, Math.ceil((showPosition ? 28 : 16) * fontScale) + 12) + 12;
 }
 
 /** Standalone directory's non-scrolling shortcuts. List operations stay with its owner. */
@@ -25,6 +25,10 @@ export struct ReaderDirectoryQuickActions {
     return readerDirectoryQuickActionsHeight(this.fontScale, this.positionLabel.length > 0) - 12;
   }
 
+  private pillTouchRegion(): Rectangle {
+    return readerActionTouchRegion('100%', this.actionHeight());
+  }
+
   @Builder
   private locate() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -33,7 +37,7 @@ export struct ReaderDirectoryQuickActions {
           .width(14).height(14).flexShrink(0);
         Column() {
           Text(`在读：${this.title}`).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true)
             .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
           if (this.positionLabel.length > 0) {
             Text(this.positionLabel).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -41,9 +45,10 @@ export struct ReaderDirectoryQuickActions {
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
           }
         }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
-      }.width('100%').height(this.actionHeight() - 8).padding({ left: 12, right: 8 })
+      }.width('100%').height(this.actionHeight()).padding({ left: 12, right: 12 })
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.layoutWeight(1).constraintSize({ minWidth: 44 }).height(this.actionHeight()).padding(0)
+      .responseRegion(this.pillTouchRegion())
       .opacity(this.locateEnabled ? 1 : .55)
       .attributeModifier(new ReaderActionAccessibility(`在读：${this.title}${this.positionLabel.length > 0 ? `，${this.positionLabel}` : ''}`,
         this.locateEnabled, false, true, new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
@@ -63,9 +68,10 @@ export struct ReaderDirectoryQuickActions {
           .fontSize(12).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(readerAppColor('TOK_INK', this.scheme));
-      }.constraintSize({ minWidth: 44 }).height(this.actionHeight() - 8).padding({ left: 8, right: 8 })
+      }.constraintSize({ minWidth: 44 }).height(this.actionHeight()).padding({ left: 12, right: 12 })
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.height(this.actionHeight()).constraintSize({ minWidth: 44 }).flexShrink(0).padding(0)
+      .responseRegion(this.pillTouchRegion())
       .opacity(this.edgeEnabled ? 1 : .55)
       .attributeModifier(new ReaderActionAccessibility(top ? '回到目录顶部' : '前往目录底部',
         this.edgeEnabled, false, true, new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme),

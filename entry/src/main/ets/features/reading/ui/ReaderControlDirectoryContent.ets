@@ -732,6 +732,30 @@ export struct ReaderControlDirectoryContent {
   private currentContent(presentation: number): boolean {
     return this.mounted && presentation === (this.layoutPresentation ?? 0);
   }
+  private locateCurrentChapter(presentation: number): void {
+    if (!this.currentContent(presentation) || !this.toolbarInteractive() || this.currentChapterIndex < 0) return;
+    if (this.draft.length > 0 || this.query.length > 0) {
+      this.draft = '';
+      this.query = '';
+      this.leadingRow = undefined;
+      this.leadingKey = undefined;
+      if (!this.navigationActive) this.refreshData(true);
+    }
+    if (this.navigationActive) {
+      this.navigationInteracted = false;
+      this.locateCurrentRevision += 1;
+      return;
+    }
+    const targetRow = this.displaySnapshot().targetRow;
+    if (targetRow >= 0 && targetRow < this.displaySnapshot().rows.length) {
+      try {
+        this.scroller.scrollToIndex(targetRow + this.headerCount(), true, ScrollAlign.CENTER);
+      } catch (_error) {
+        return;
+      }
+    }
+  }
+
   private directoryFocusId(): string {
     return `reader-control-directory-query:${this.sessionKey}:${this.tab}`;
   }
@@ -1298,24 +1322,51 @@ export struct ReaderControlDirectoryContent {
         Stack({ alignContent: Alignment.TopStart }) {
           Column({ space: 0 }) {
           Row().width('100%').height(1).backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme));
-          Row({ space: 8 }) {
-            Text('当前章节').fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
-              .flexShrink(0);
-            Text(this.displaySnapshot().currentTitle).layoutWeight(1).fontFamily(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontFamily)
-              .fontWeight(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontWeight).fontSize(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontSizeFp).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Text(this.displaySnapshot().currentPosition).fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string).fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp)
-              .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).flexShrink(0).maxLines(1).textAlign(TextAlign.End);
-          }.width('100%').height(this.footerHeight() - 1).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
-            .backgroundColor(this.isFrostedInner() ?
-              readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
-              readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme));
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 6 }) {
+              Image(this.appThemeScheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') :
+                $r('app.media.manga_sheet_locate'))
+                .width(14).height(14).flexShrink(0).accessibilityLevel('no');
+              Text('在读：' + this.displaySnapshot().currentTitle)
+                .layoutWeight(1)
+                .fontFamily(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontFamily)
+                .fontWeight(FontWeight.Medium)
+                .fontSize(TYPE_READER_DIRECTORY_CURRENT_TITLE.fontSizeFp)
+                .lineHeight('18fp')
+                .halfLeading(true)
+                .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              Text(this.displaySnapshot().currentPosition)
+                .fontFamily(TYPE_READER_DIRECTORY_FOOTER_META.fontFamily as string)
+                .fontSize(TYPE_READER_DIRECTORY_FOOTER_META.fontSizeFp)
+                .lineHeight('16fp')
+                .halfLeading(true)
+                .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+                .flexShrink(0)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textAlign(TextAlign.End);
+            }.width('100%').height(this.footerHeight() - 1).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: 1 })
+              .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+          }
+            .width('100%')
+            .height(this.footerHeight() - 1)
+            .padding(0)
+            .responseRegion(readerActionTouchRegion('100%', this.footerHeight()))
+            .attributeModifier(new ReaderActionAccessibility(
+              `定位当前章节：${this.displaySnapshot().currentTitle}`,
+              this.currentChapterIndex >= 0, false, true,
+              new ReaderPressFeedback(this.isFrostedInner() ?
+                readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
+                readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme),
+                this.appThemeScheme, 0, 0, this.toolbarInteractive() && this.currentChapterIndex >= 0),
+              'nativeButton'))
+            .onClick((): void => { this.locateCurrentChapter(this.layoutPresentation); });
           }.width('100%').height(this.footerHeight())
             .position({ x: 0, y: this.contentGeometry().footerContentY });
         }.width(Math.max(0, this.availableWidth - 2)).height(this.contentGeometry().footerViewportHeight)
           .position({ x: 1, y: this.contentGeometry().footerTop }).clip(true)
           .opacity(this.progress * this.presentation().contentOpacity).blur(this.presentation().contentBlur)
-          .hitTestBehavior(HitTestMode.None)
+          .hitTestBehavior(this.toolbarInteractive() ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.progress === 0 ? 'no-hide-descendants' : 'auto');
       }
     }.width(this.availableWidth).height(this.availableHeight).clip(true)

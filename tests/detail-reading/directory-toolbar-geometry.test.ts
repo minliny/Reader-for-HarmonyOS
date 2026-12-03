@@ -71,3 +71,82 @@ test('directory tree handoff keeps single-line rhythm and owner rowHeight withou
   assert.equal(surfaceSource.includes('readerHarmonyApi24'), false);
   assert.equal(surfaceSource.includes('resolveReaderDirectoryNavigationRowMetrics'), true);
 });
+
+test('FullDirectoryPanel geometry spec is strictly acyclic across base, measured, and standaloneShort layers', () => {
+  const panelSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets', import.meta.url),
+    'utf8',
+  );
+  const modelSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/FullDirectoryPanelModel.ets', import.meta.url),
+    'utf8',
+  );
+  const baseBlock = panelSource.match(/private baseGeometrySpec\(\): FullDirectoryBaseGeometrySpec \{[\s\S]*?\n  \}/);
+  const fullBlock = panelSource.match(/private geometrySpec\(\): FullDirectoryGeometrySpec \{[\s\S]*?\n  \}/);
+  assert.ok(baseBlock, 'FullDirectoryPanel must define baseGeometrySpec()');
+  assert.ok(fullBlock, 'FullDirectoryPanel must define geometrySpec()');
+
+  for (const forbidden of ['toolbarInputMinimumWidth', 'standaloneShort', 'standaloneBookmarkSize', 'geometrySpec(']) {
+    assert.equal(baseBlock[0].includes(forbidden), false, `baseGeometrySpec must not call ${forbidden}`);
+  }
+  assert.equal(fullBlock[0].includes('this.baseGeometrySpec()'), true);
+  assert.equal(fullBlock[0].includes('computeInnerWidth(base)'), true);
+  assert.equal(fullBlock[0].includes('computeBookmarkRowWidth(base)'), true);
+  assert.equal(fullBlock[0].includes('resolveFullDirectoryGeometrySpec('), true);
+  assert.equal(fullBlock[0].includes('this.standaloneShort('), false);
+
+  for (const getter of ['panelWidth', 'innerWidth', 'panelHeight', 'directoryRowHeight', 'bookmarkRowWidth']) {
+    const match = panelSource.match(new RegExp(`private ${getter}\\(\\): number \\{[^}]+\\}`));
+    assert.ok(match, `missing getter ${getter}`);
+    assert.equal(match[0].includes('this.baseGeometrySpec()'), true, `${getter} must use baseGeometrySpec()`);
+    assert.equal(match[0].includes('this.geometrySpec()'), false, `${getter} must not call geometrySpec()`);
+  }
+
+  assert.equal(modelSource.includes('export function computeStandaloneShort('), true);
+  assert.equal(modelSource.includes('export function resolveFullDirectoryGeometrySpec('), true);
+});
+
+test('full directory pages align top bar, toolbar visible top inset, bottom fade and single-line dock', () => {
+  const bookDirectorySource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/BookDirectoryPage.ets', import.meta.url),
+    'utf8',
+  );
+  const fullDirectorySource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderFullDirectory.ets', import.meta.url),
+    'utf8',
+  );
+  const pageBackBarSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/ui/chrome/PageBackBar.ets', import.meta.url),
+    'utf8',
+  );
+  const quickActionsSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryQuickActions.ets', import.meta.url),
+    'utf8',
+  );
+  const navListSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationList.ets', import.meta.url),
+    'utf8',
+  );
+
+  // PageBackBar supports subtitle in standard chrome; BookDirectoryPage adopts standard chrome with title + subtitle.
+  assert.equal(/@Prop\s+subtitle:\s*string\s*=\s*''/.test(pageBackBarSource), true);
+  assert.equal(bookDirectorySource.includes("variant: 'mangaDirectory'"), false);
+  assert.equal(bookDirectorySource.includes("title: '目录', subtitle: this.mangaHeaderSubtitle()"), true);
+  assert.equal(fullDirectorySource.includes("title: '目录', subtitle: this.detailHeaderSubtitle()"), true);
+
+  // Manga toolbar top clearance: mangaVisibleTopInset accounts for toolbar height (content.startInset), and toolbar has bottom hairline.
+  assert.match(bookDirectorySource, /private mangaVisibleTopInset\(\): number \{\s*return this\.mangaFlowFooter\(\) \? this\.geometry\.header\.bottom : this\.geometry\.content\.startInset;/);
+  assert.equal(bookDirectorySource.includes("readerAppColor('app.detail.footerFadeSolid'"), true);
+  assert.equal(navListSource.includes('if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0)'), true);
+
+  // Floating quick actions dock uses compact 52vp single-line height formula at 1x font scale.
+  assert.equal(quickActionsSource.includes('return Math.max(40, Math.ceil((showPosition ? 28 : 16) * fontScale) + 12) + 12;'), true);
+
+  // Novel reader drawer footer locates current chapter without jumping to a separate directory page.
+  const controlContentSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets', import.meta.url),
+    'utf8',
+  );
+  assert.equal(controlContentSource.includes('locateCurrentChapter('), true);
+  assert.equal(controlContentSource.includes("Text('在读：' + this.displaySnapshot().currentTitle)"), true);
+});

@@ -26,7 +26,7 @@ import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';
 import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/BookshelfFileDrop';
 import { dispatchBookshelfFileDrop, showBookshelfFileDropFeedback } from './BookshelfFileDropEvent';
-import { BookshelfRowDataSource, BookshelfRowSlot, bookshelfFileDropHint, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfPageDataSource';
+import { BookshelfMotionFrameCallback, BookshelfRowDataSource, BookshelfRowSlot, bookshelfFileDropHint, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfPageDataSource';
 import { BookshelfContinueCard } from './BookshelfContinueCard';
 import { projectionListDetailsWidthValue, projectionRowTopMarginForProgress, resolveBookshelfViewSwitchPlan, type BookshelfProjectionMetrics } from './BookshelfProjectionGeometry';
 import { BookshelfRowSlotHost, bookshelfCardActionFocusKey } from './BookshelfRowSlotHosts';
@@ -79,7 +79,7 @@ export struct BookshelfPage {
   @Prop noticeTopInset: number = 0;
   @State private recoveryViewportHeight: number = -1;
   @State private recoveryOriginY: number = 0;
-  @Prop @Watch('scheduleContinueCardMeasurement') headerBottom: number = bookshelfHeaderSpec().frameHeight;
+  @Prop @Watch('onHeaderBottomChanged') headerBottom: number = bookshelfHeaderSpec().frameHeight;
   @Prop @Watch('scheduleContinueCardMeasurement') measuredFooterHeight: number = 0;
   @Prop @Watch('onScrollToTopRequested') scrollToTopToken: number = 0;
   @Prop @Watch('onShelfPresentationChanged') navigationGeneration: number = 0;
@@ -155,9 +155,12 @@ export struct BookshelfPage {
   private readonly webDavCredentials: WebDavCredentialStore = WebDavCredentialStore.instance;
   private lastModeFeedback: string = '';
   @State private modeReconcileBusy: boolean = false;
+  private previousStartInset: number = -1;
+  private headerTopAlignGeneration: number = 0;
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.previousStartInset = this.shelfContentStartInset();
     this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
     this.actionSession.detailReturnFocus = this.takeDetailReturnFocus(this.navigationGeneration);
     registerReaderShelfFonts(this.getUIContext().getFont());
@@ -198,6 +201,7 @@ export struct BookshelfPage {
     if (this.filterMotion.naturalHeight > 0) this.viewState.filterMeasuredHeight = this.filterMotion.naturalHeight;
     this.filterMotion.dispose();
     this.viewportRestoreGeneration += 1;
+    this.headerTopAlignGeneration += 1;
     this.mounted = false;
     this.modeReconcileBusy = false;
     this.bookActionSheetVisible = false;
@@ -282,7 +286,7 @@ export struct BookshelfPage {
       if (this.fileDropHover && this.fileDropEnabled && this.actionSheetId.length === 0) {
         bookshelfFileDropHint(this.headerBottom, this.appThemeScheme);
       }
-      if (isViewModePending(this.viewModeSnapshot)) {
+      if (isViewModePending(this.viewModeSnapshot) && this.feedbackEnabled && this.actionSheetId.length === 0) {
         Column() {
           ReaderRecoveryNotice({
             maxHeightVp: resolveViewModeRecoveryMaxHeight(this.viewportEnv(), this.recoveryViewportHeight, this.recoveryOriginY, this.noticeTopInset),
@@ -447,7 +451,7 @@ export struct BookshelfPage {
       LazyForEach(this.rowDataSource, (slot: BookshelfRowSlot) => {
         ListItem() {
           BookshelfRowSlotHost({
-            slot, expandedLayout: this.isWideViewport(), rowCount: this.rowCount,
+            slot: slot, expandedLayout: this.isWideViewport(), rowCount: this.rowCount,
             metrics: this.projectionMetrics(this.isWideViewport()), listTextFrame: this.listTextFrame(this.isWideViewport()),
             continueCardFontScale: resolveContinueCardFontScale(this.readerWindowMetricsRevision),
             viewMode: this.viewMode, visualListProgress: this.visualListProgress,
@@ -730,6 +734,30 @@ export struct BookshelfPage {
   private onContinueReadingChanged(): void {
     if (!this.mounted) return;
     this.continueTracker.clearContinueCardForChangedBook(this.continueCardBookKey(), this.navigationGeneration, this.onContinueCardRect);
+    this.scheduleContinueCardMeasurement();
+  }
+
+  private onHeaderBottomChanged(): void {
+    const prevInset = this.previousStartInset;
+    const nextInset = this.shelfContentStartInset();
+    this.previousStartInset = nextInset;
+    const atTop = !this.viewState.anchorCaptured ||
+      (this.viewState.anchorKey.length === 0 && Math.abs(this.viewState.anchorOffset) <= bookshelfHeaderSpec().scrollThreshold);
+    if (this.mounted && prevInset >= 0 && Math.abs(nextInset - prevInset) > 0.5 && this.firstVisibleItem === 0 && atTop) {
+      const navigation = this.navigationGeneration;
+      const alignGen = ++this.headerTopAlignGeneration;
+      this.getUIContext().postFrameCallback(new BookshelfMotionFrameCallback((): void => {
+        if (!this.mounted || !this.isShelfPresentationCurrent(navigation) ||
+          alignGen !== this.headerTopAlignGeneration || this.firstVisibleItem !== 0 || !this.viewportRestored) return;
+        try {
+          const first = this.shelfScroller.getItemRect(0);
+          if (Number.isFinite(first.y) && Math.abs(first.y - prevInset) <= bookshelfHeaderSpec().scrollThreshold + 2) {
+            this.shelfScroller.scrollEdge(Edge.Top);
+            this.scheduleContinueCardMeasurement();
+          }
+        } catch (_error) { /* Shelf scroller may be detached during route transition. */ }
+      }));
+    }
     this.scheduleContinueCardMeasurement();
   }
 

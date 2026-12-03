@@ -895,7 +895,12 @@ export struct MangaReadingSurface {
         },
         secondaryActionLabel: '切换书源', onSecondaryAction: (): void => { void this.openSourceSwitch(); } });
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-      .padding(this.interactiveInsets(this.windowMetricsRevision));
+      .padding(this.interactiveInsets(this.windowMetricsRevision))
+      .onClick((): void => {
+        if (this.error.length === 0 || this.openingRetry) {
+          this.chrome.toggleControls();
+        }
+      });
   }
   // Custom child slots use this mounted ViewPU as their render receiver.
   @Builder

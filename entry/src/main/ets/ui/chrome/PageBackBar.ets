@@ -8,6 +8,7 @@ import { MangaDirectoryPressFeedback } from '../foundation/MangaDirectoryPressFe
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import {
   readerFrostedBarMaterial,
+  readerFrostedSurfaceElevation,
   readerHeaderVeilBorder,
   readerSurfaceElevation,
 } from '../surfaces/ReaderSurfaceSpecs';
@@ -49,6 +50,7 @@ export struct PageBackBar {
 
   @StorageProp('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
   @Prop title: string = '';
+  @Prop subtitle: string = '';
   @Prop trailingWidthVp: number = 44;
   @Prop leadingActionLabel: string = '';
   onLeadingAction: () => void = (): void => {};
@@ -135,6 +137,38 @@ export struct PageBackBar {
           .textAlign(TextAlign.Center).layoutWeight(1)
           .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'header-content', id: 'back-bar-title' } as LayoutInvariantTag : undefined);
+      } else if (this.subtitle.length > 0 && this.variant === 'standard') {
+        Column({ space: 1 }) {
+          Text(this.title)
+            .fontFamily(TYPE_PAGE_TITLE.fontFamily)
+            .fontWeight(TYPE_PAGE_TITLE.fontWeight)
+            .fontSize(16)
+            .lineHeight('20fp')
+            .halfLeading(true)
+            .minFontScale(0)
+            .maxFontScale(Math.max(1, this.fontScale()))
+            .fontColor(this.titleColor.length > 0 ? this.titleColor : readerAppColor('TOK_INK', this.appThemeScheme))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .accessibilityText(this.title)
+            .textAlign(this.centered ? TextAlign.Center : TextAlign.Start)
+            .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+              ? { role: 'header-content', id: 'back-bar-title' } as LayoutInvariantTag : undefined);
+          Text(this.subtitle)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+            .fontWeight(FontWeight.Regular)
+            .fontSize(11)
+            .lineHeight('14fp')
+            .halfLeading(true)
+            .minFontScale(0)
+            .maxFontScale(Math.max(1, this.fontScale()))
+            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(this.centered ? TextAlign.Center : TextAlign.Start);
+        }
+        .layoutWeight(1)
+        .alignItems(this.centered ? HorizontalAlign.Center : HorizontalAlign.Start);
       } else {
         Text(this.title)
           .fontFamily(this.variant === 'mangaDirectory' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_PAGE_TITLE.fontFamily)
@@ -211,8 +245,11 @@ export struct PageBackBar {
     .constraintSize({ minHeight: this.barHeight(),
       maxWidth: this.effectiveFloating() ? 580 : undefined })
     .borderRadius(this.panelRadius())
-    .shadow(this.nativeChrome() || this.surfaceMaterial()?.frosted === true ? READER_NO_SHADOW :
+    .shadow(this.nativeChrome() ? READER_NO_SHADOW :
       this.surfaceMaterial()?.native ? undefined :
+      this.surfaceMaterial()?.frosted === true ?
+        (this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
+          readerFrostedSurfaceElevation(this.raised() ? 'raised' : 'floating', this.appThemeScheme) : READER_NO_SHADOW) :
       readerSurfaceElevation(this.raised() ? 'raised' : this.effectiveFloating() && this.elevation === 'floating' ? 'floating' : 'fixed', this.appThemeScheme))
     .clip(false)
     .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(this.nativeChrome() || this.veil() || this.surface === 'solid'))
@@ -359,10 +396,11 @@ export struct PageBackBar {
         TYPE_DOWNLOAD_HEADER_TITLE.lineHeightFp ?? 24, this.fontScale(), DOWNLOAD_HEADER_PADDING_Y);
     }
     if (this.variant === 'mangaDirectory') return mangaDirectoryHeaderHeight(this.mangaFontScale());
-    return this.effectiveFloating()
+    const baseHeight = this.effectiveFloating()
       ? readerScaledBarHeight(this.minimumBarHeightVp > 0 ? this.minimumBarHeightVp : APP_FLOATING_HEADER_BAR_HEIGHT, TYPE_PAGE_TITLE.lineHeightFp as number, this.fontScale(), 0)
       : Math.min(this.standardTitleHeightLimit(),
         readerScaledBarHeight(APP_HEADER_BAR_HEIGHT, TYPE_PAGE_TITLE.lineHeightFp as number, this.fontScale(), 0));
+    return this.subtitle.length > 0 ? Math.max(baseHeight, Math.ceil(35 * this.fontScale()) + 12) : baseHeight;
   }
 
   private leftInset(): number {

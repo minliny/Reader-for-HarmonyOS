@@ -1,73 +1,169 @@
+import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryFooterStacked } from './MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale } from './MangaDirectoryVisual';
 
-/** Shared current-position surface; only its title may be ellipsized. */
+/** Floating directory shortcuts + current chapter dock with edge-to-edge fade. */
 @Component
 export struct MangaDirectoryCurrentFooter {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop title: string = '';
   @Prop pagePosition: string = '';
+  @Prop positionSummary: string = '';
   @Prop scheme: string = 'day';
   @Prop availableWidth: number = 0;
+  @Prop widePanel: boolean = false;
+  @Prop locateEnabled: boolean = false;
+  @Prop edgeEnabled: boolean = false;
+  onLocateCurrent: () => void = (): void => {};
+  onTop: () => void = (): void => {};
+  onBottom: () => void = (): void => {};
   onHeightChanged: (height: number) => void = (_height: number): void => {};
-  @State private measuredWidth: number = 0;
 
   private footerFontScale(): number {
     const revision = this.metricsRevision;
     return mangaDirectoryScale(revision < 0 ? 1 : ReaderWindowCoordinator.metrics().systemFontScale);
   }
-  private stacked(): boolean { return mangaDirectoryFooterStacked(this.availableWidth > 0 ? this.availableWidth : this.measuredWidth, this.footerFontScale(), this.pagePosition); }
 
-  @Builder
-  private label() {
-    Text('当前章节').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-      .fontSize(visual.footerMetaFontSize).lineHeight(`${visual.footerMetaLineHeight}fp`).halfLeading(true)
-      .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
-      .fontColor(readerAppColor('TOK_ACCENT', this.scheme)).flexShrink(0);
+  private pillHeight(): number {
+    return Math.max(36, Math.ceil(16 * this.footerFontScale()) + 12);
   }
-  @Builder
-  private chapter() {
-    Text(this.title).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(visual.footerFontWeight)
-      .fontSize(visual.footerTitleFontSize).lineHeight(`${visual.footerTitleLineHeight}fp`).halfLeading(true)
-      .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
-      .fontColor(mangaDirectoryColor('ink', this.scheme)).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+
+  private effectivePosition(): string {
+    return this.positionSummary.length > 0 ? this.positionSummary : this.pagePosition;
   }
-  @Builder
-  private page() {
-    if (this.pagePosition.length > 0) {
-      Text(this.pagePosition).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(visual.bodyFontWeight)
-        .fontSize(visual.footerMetaFontSize).lineHeight(`${visual.footerMetaLineHeight}fp`).halfLeading(true).fontFeature("'tnum' 1")
-        .minFontScale(Math.min(1, this.footerFontScale())).maxFontScale(Math.max(1, this.footerFontScale()))
-        .fontColor(readerAppColor('TOK_ACCENT', this.scheme)).wordBreak(WordBreak.BREAK_WORD).flexShrink(0);
-    }
+
+  private bottomInset(): number {
+    return this.widePanel ? 16 : 12;
   }
+
   build() {
-    Column() {
-      if (this.stacked()) {
-        Column({ space: visual.footerStackGap }) {
-          this.label();
-          this.chapter();
-          this.page();
-        }.width('100%').alignItems(HorizontalAlign.Start);
-      } else {
-        Row({ space: visual.footerGap }) {
-          this.label();
-          Row() { this.chapter(); }.layoutWeight(1).constraintSize({ minWidth: 0 });
-          this.page();
-        }.width('100%');
+    Stack({ alignContent: Alignment.Bottom }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column()
+          .width('100%')
+          .height(this.pillHeight() + 12 + this.bottomInset() + 26)
+          .linearGradient({
+            direction: GradientDirection.Top,
+            colors: [
+              [readerAppColor('app.directory.edgeFade', this.scheme), 0],
+              [readerAppColor('app.directory.edgeFade', this.scheme), 0.58],
+              [readerAppColor('app.directory.edgeFadeTransparent', this.scheme), 1],
+            ],
+          })
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None);
+
+      Column() {
+        Row({ space: 6 }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: 6 }) {
+            Image(this.scheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') :
+              $r('app.media.manga_sheet_locate'))
+              .width(14).height(14).flexShrink(0).accessibilityLevel('no');
+            Text(this.title)
+              .layoutWeight(1)
+              .constraintSize({ minWidth: 0 })
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(12)
+              .lineHeight('16fp')
+              .halfLeading(true)
+              .minFontScale(Math.min(1, this.footerFontScale()))
+              .maxFontScale(Math.max(1, this.footerFontScale()))
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
+            if (this.effectivePosition().length > 0) {
+              Text(this.effectivePosition())
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                .fontWeight(FontWeight.Medium)
+                .fontSize(11)
+                .lineHeight('14fp')
+                .halfLeading(true)
+                .fontFeature('"tnum" 1')
+                .opacity(0.75)
+                .minFontScale(Math.min(1, this.footerFontScale()))
+                .maxFontScale(Math.max(1, this.footerFontScale()))
+                .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(0);
+            }
+          }.width('100%').height(this.pillHeight()).padding({ left: 12, right: 12 })
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+        }
+          .layoutWeight(1)
+          .constraintSize({ minWidth: 44 })
+          .height(this.pillHeight())
+          .padding(0)
+          .opacity(this.locateEnabled ? 1 : 0.55)
+          .responseRegion(readerActionTouchRegion('100%', this.pillHeight()))
+          .attributeModifier(new ReaderActionAccessibility(
+            `定位当前章节：${this.title}${this.effectivePosition().length > 0 ? `，${this.effectivePosition()}` : ''}`,
+            this.locateEnabled, false, true,
+            new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
+              this.pillHeight() / 2, this.pillHeight() / 2, this.locateEnabled),
+            'nativeButton'))
+          .onClick((): void => { if (this.locateEnabled) this.onLocateCurrent(); });
+
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Image(this.scheme === 'night' ? $r('app.media.reader_directory_top_theme_night') :
+            $r('app.media.reader_directory_top'))
+            .width(15).height(15).accessibilityLevel('no');
+        }
+          .width(this.pillHeight())
+          .height(this.pillHeight())
+          .flexShrink(0)
+          .padding(0)
+          .opacity(this.edgeEnabled ? 1 : 0.55)
+          .responseRegion(readerActionTouchRegion(this.pillHeight(), this.pillHeight()))
+          .attributeModifier(new ReaderActionAccessibility('回到目录顶部', this.edgeEnabled, false, true,
+            new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
+              this.pillHeight() / 2, this.pillHeight() / 2, this.edgeEnabled),
+            'nativeButton'))
+          .onClick((): void => { if (this.edgeEnabled) this.onTop(); });
+
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Image(this.scheme === 'night' ? $r('app.media.reader_directory_bottom_theme_night') :
+            $r('app.media.reader_directory_bottom'))
+            .width(15).height(15).accessibilityLevel('no');
+        }
+          .width(this.pillHeight())
+          .height(this.pillHeight())
+          .flexShrink(0)
+          .padding(0)
+          .opacity(this.edgeEnabled ? 1 : 0.55)
+          .responseRegion(readerActionTouchRegion(this.pillHeight(), this.pillHeight()))
+          .attributeModifier(new ReaderActionAccessibility('前往目录底部', this.edgeEnabled, false, true,
+            new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
+              this.pillHeight() / 2, this.pillHeight() / 2, this.edgeEnabled),
+            'nativeButton'))
+          .onClick((): void => { if (this.edgeEnabled) this.onBottom(); });
+        }
+          .width('100%')
+          .padding(6)
+          .borderRadius(999)
+          .backgroundColor(readerAppColor('app.navigation.floatingSurface', this.scheme))
+          .border({ width: visual.borderWidth, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
+          .shadow(readerSurfaceElevation('floating', this.scheme))
+          .hitTestBehavior(HitTestMode.Default)
+          .onTouch((): void => {});
       }
-    }.width('100%').constraintSize({ minHeight: visual.footerHeight })
-      .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Start)
-      .padding({ left: visual.footerPaddingX, right: visual.footerPaddingX, top: visual.footerPaddingY, bottom: visual.footerPaddingY })
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-      .border({ width: visual.borderWidth, color: mangaDirectoryColor('line', this.scheme) }).borderRadius(visual.footerRadius)
-      .accessibilityText(`当前阅读位置：${this.title}${this.pagePosition.length > 0 ? `，${this.pagePosition}` : ''}`)
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: this.bottomInset() })
+        .hitTestBehavior(HitTestMode.Transparent);
+    }
+      .width('100%')
+      .clip(false)
+      .hitTestBehavior(HitTestMode.Transparent)
       .onAreaChange((_old: Area, area: Area): void => {
-        const width = readerPageAreaLength(area.width), height = readerPageAreaLength(area.height);
-        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.measuredWidth) > .1) this.measuredWidth = width;
+        const height = readerPageAreaLength(area.height);
         if (Number.isFinite(height) && height > 0) this.onHeightChanged(height);
       });
   }

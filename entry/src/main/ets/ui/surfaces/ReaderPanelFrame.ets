@@ -1,4 +1,4 @@
-import { readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
 import { DIRECTORY_CHROME_VISUAL, mangaDirectoryColor } from '../foundation/ReaderDirectoryChromeVisual';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
@@ -18,8 +18,24 @@ export type ReaderOuterShadowFrameId = 'manga-dock' | 'floating-action-dock' | '
 /** Resolve the outer container shadow so clipped frosted/solid inner nodes never host drop shadows. */
 export function readerPanelOuterShadow(id: ReaderOuterShadowFrameId, scheme: string,
   material: ReaderSurfaceMaterialDecision | undefined, side: boolean = false): ShadowOptions {
-  if (material?.native === true || material?.frosted === true) {
+  if (material?.native === true) {
     return READER_NO_SHADOW;
+  }
+  if (material?.frosted === true) {
+    if (id === 'manga-dock') {
+      return readerFrostedSurfaceElevation('sheet', scheme);
+    }
+    if (id === 'floating-action-dock') {
+      return readerFrostedSurfaceElevation('raised', scheme);
+    }
+    return side ? {
+      radius: 22 * readerWindowMetrics().densityPixels,
+      color: scheme === 'night' ? '#66000000' : '#1F181A18',
+      offsetX: -8 * readerWindowMetrics().densityPixels,
+      offsetY: 0,
+      type: ShadowType.COLOR,
+      fill: false,
+    } : readerFrostedSurfaceElevation('sheet', scheme);
   }
   if (id === 'manga-dock') {
     return readerSurfaceElevation('sheet', scheme);

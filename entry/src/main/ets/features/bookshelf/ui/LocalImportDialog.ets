@@ -153,6 +153,7 @@ export struct LocalImportDialog {
   private onForegroundChanged(): void {
     if (!this.foreground) this.pickerAdmissionRevision += 1;
     this.onPresentationChanged();
+    this.onRecoveryChanged();
   }
 
   private canSelectFiles(): boolean {
@@ -218,9 +219,10 @@ export struct LocalImportDialog {
         Column() {
           ReaderRecoveryNotice({ maxHeightVp: this.recoveryMaxHeight(), view: this.recovery, tag: '导入待确认', actionLabel: '核对导入结果',
             onReconcile: (generation: number): void => this.reconcilePendingImport(generation) });
-        }.width('100%').padding({ left: this.panelFrame().left, right: this.panelFrame().right,
-          top: this.recoveryTop() })
-          .align(Alignment.Top).hitTestBehavior(HitTestMode.Transparent);
+        }.width('100%').height('100%').justifyContent(FlexAlign.Start)
+          .padding({ left: this.panelFrame().left, right: this.panelFrame().right,
+            top: this.recoveryTop() })
+          .hitTestBehavior(HitTestMode.Transparent);
       }
     }
     .id(this.embeddedPreview ? undefined : this.layoutOverlay?.id())
@@ -603,6 +605,8 @@ export struct LocalImportDialog {
       this.resultInputReady = false;
       this.pendingHandoff = false;
       this.handoffEndsAt = 0;
+      this.measuredResultHeight = 0;
+      this.shellHeight = 0;
     }
     if (this.state === 'importing') {
       this.wasImporting = true;
@@ -633,9 +637,13 @@ export struct LocalImportDialog {
     if (!this.pendingHandoff) {
       const remaining = Math.max(0, this.handoffEndsAt - readerMotionNowMs());
       if (remaining > 0 && !this.handoffReduced && this.foreground) {
-        this.getUIContext().animateTo(
-          { duration: remaining, curve: readerMotionCurve('bookshelf.import.handoff.resize') },
-          (): void => { this.shellHeight = height; });
+        try {
+          this.getUIContext().animateTo(
+            { duration: remaining, curve: readerMotionCurve('bookshelf.import.handoff.resize') },
+            (): void => { this.shellHeight = height; });
+        } catch (_unavailable) {
+          this.shellHeight = height;
+        }
       } else this.shellHeight = height;
       return;
     }
@@ -663,13 +671,20 @@ export struct LocalImportDialog {
       return;
     }
     this.handoffEndsAt = readerMotionNowMs() + readerMotionDurationMs('bookshelf.import.handoff.resize', false);
-    this.getUIContext().animateTo(motionAnimateParam('bookshelf.import.handoff.fade'),
-      (): void => { this.importingOpacity = 0; });
-    this.getUIContext().animateTo(motionAnimateParam('bookshelf.import.handoff.resize'),
-      (): void => { this.shellHeight = height; });
-    this.getUIContext().animateTo(motionAnimateParamDelayed('bookshelf.import.handoff.reveal',
-      READER_LOCAL_IMPORT_HANDOFF_REVEAL_DELAY_MS, (): void => this.finishResultHandoff(generation)),
-      (): void => { this.resultOpacity = 1; });
+    try {
+      this.getUIContext().animateTo(motionAnimateParam('bookshelf.import.handoff.fade'),
+        (): void => { this.importingOpacity = 0; });
+      this.getUIContext().animateTo(motionAnimateParam('bookshelf.import.handoff.resize'),
+        (): void => { this.shellHeight = height; });
+      this.getUIContext().animateTo(motionAnimateParamDelayed('bookshelf.import.handoff.reveal',
+        READER_LOCAL_IMPORT_HANDOFF_REVEAL_DELAY_MS, (): void => this.finishResultHandoff(generation)),
+        (): void => { this.resultOpacity = 1; });
+    } catch (_unavailable) {
+      this.shellHeight = height;
+      this.importingOpacity = 0;
+      this.resultOpacity = 1;
+      this.finishResultHandoff(generation);
+    }
   }
 
   private finishResultHandoff(generation: number): void {
@@ -703,9 +718,12 @@ export struct LocalImportDialog {
   private lastRecoveryFeedback: string = '';
   private onRecoveryChanged(): void {
     if (!this.recovery.visible || !this.recovery.canRetry || this.pendingImport()) { this.lastRecoveryFeedback = ''; return; }
-    if (!this.mounted || this.recovery.message === this.lastRecoveryFeedback) return;
-    this.lastRecoveryFeedback = this.recovery.message;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted); } catch (_) { /* Transient recovery toast is best-effort; the recovery panel still shows the message. */ }
+    if (!this.mounted || !this.foreground || this.recovery.message === this.lastRecoveryFeedback) return;
+    try {
+      if (this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery.message, duration: READER_FEEDBACK_BRIEF_MS }, (): boolean => this.mounted && this.foreground)) {
+        this.lastRecoveryFeedback = this.recovery.message;
+      }
+    } catch (_) { /* Transient recovery toast is best-effort; the recovery panel still shows the message. */ }
   }
 
   private resultCountText(): string {

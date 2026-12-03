@@ -45,7 +45,7 @@ const MAX_NOVEL_IMAGE_WORKING_BYTES = 64 * 1024 * 1024;
 const NOVEL_IMAGE_DECODE_CONCURRENCY = 2;
 // Conservative codec-surface admission, independently tunable from the fixed
 // 1Mi-pixel manga output budget. This is not a total-process memory guarantee.
-const MAX_MANGA_DECODE_WORKING_BYTES = 4 * 1024 * 1024;
+const MAX_MANGA_DECODE_WORKING_BYTES = 32 * 1024 * 1024;
 const MAX_MANGA_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_READING_IMAGE_DIMENSION = 4096;
 const MAX_READING_DISPLAY_FILE_BYTES = 32 * 1024 * 1024;
@@ -191,7 +191,8 @@ export class ReadingBodyImageHost {
 
   async loadMangaBytes(bytes: Uint8Array, chapter: MangaStorageChapter, isCurrent?: () => boolean,
     mangaPosition: number = 0, mangaPreview: boolean = false,
-    priority: 'foreground' | 'chapter' | 'background' | 'download' = 'foreground'): Promise<ReadingBodyImagePayload> {
+    priority: 'foreground' | 'chapter' | 'background' | 'download' = 'foreground',
+    precomputedByteHash?: string): Promise<ReadingBodyImagePayload> {
     const generation = this.resourceGeneration;
     const retention = this.mangaDisplay;
     const reserve = this.mangaDisplayReserve;
@@ -201,7 +202,8 @@ export class ReadingBodyImageHost {
     this.assertCurrent(current);
     if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
     if (retention === undefined) throw new Error('MANGA_DISPLAY_UNAVAILABLE');
-    const key = await retention.key(chapter, await this.sha256(bytes), mangaPosition, mangaPreview);
+    const byteHash = precomputedByteHash ?? await this.sha256(bytes);
+    const key = await retention.key(chapter, byteHash, mangaPosition, mangaPreview);
     const cached = await retention.lookup(key, chapter, current, (payload: ReadingBodyImagePayload): void => {
       const path = this.pathFromFileUri(payload.fileUri);
       if (path === undefined) throw new Error('MANGA_DISPLAY_IDENTITY');
@@ -221,7 +223,7 @@ export class ReadingBodyImageHost {
       Math.max(bytes.byteLength, MAX_MANGA_OUTPUT_BYTES) + 65536, priority);
     let payload: ReadingBodyImagePayload | undefined;
     try {
-      payload = await this.decodeBytes(bytes, current, mangaPosition, mangaPreview, key);
+      payload = await this.decodeBytes(bytes, current, mangaPosition, mangaPreview, key, byteHash);
       const files = await retention.store(key, chapter, payload, current);
       await publish?.(files);
       return payload;
@@ -237,14 +239,15 @@ export class ReadingBodyImageHost {
   async prepareMangaDisplay(bytes: Uint8Array, chapter: MangaStorageChapter, current: () => boolean,
     priority: 'foreground' | 'chapter' | 'background' | 'download',
     onPrepared?: (payload: ReadingBodyImagePayload, position: number) => void): Promise<void> {
-    const header = await this.loadMangaBytes(bytes, chapter, current, 0, false, priority);
+    const byteHash = await this.sha256(bytes);
+    const header = await this.loadMangaBytes(bytes, chapter, current, 0, false, priority, byteHash);
     const width = header.intrinsicWidth, height = header.intrinsicHeight;
     try { onPrepared?.(header, 0); }
     finally { this.release(header.fileUri); }
     const tileHeight = Math.min(height, 2048, Math.max(1, Math.floor(1024 * 1024 / width)));
     for (let y = tileHeight; y < height; y += tileHeight) {
       this.assertCurrent(current);
-      const tile = await this.loadMangaBytes(bytes, chapter, current, y / height, false, priority);
+      const tile = await this.loadMangaBytes(bytes, chapter, current, y / height, false, priority, byteHash);
       try { onPrepared?.(tile, y / height); }
       finally { this.release(tile.fileUri); }
     }
@@ -438,6 +441,7 @@ export class ReadingBodyImageHost {
     mangaPosition?: number,
     mangaPreview: boolean = false,
     mangaDisplayKey?: string,
+    precomputedByteHash?: string,
   ): Promise<ReadingBodyImagePayload> {
     const generation = this.resourceGeneration;
     const current = (): boolean => generation === this.resourceGeneration && isCurrent?.() !== false;
@@ -445,7 +449,7 @@ export class ReadingBodyImageHost {
     if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) {
       throw new Error(`reading body image must contain 1..${MAX_READING_IMAGE_BYTES} bytes`);
     }
-    const byteHash = await this.sha256(bytes);
+    const byteHash = precomputedByteHash ?? await this.sha256(bytes);
     this.assertCurrent(current);
     return this.withDecodedPixelMap(bytes, current, async (
       pixelMap: image.PixelMap,

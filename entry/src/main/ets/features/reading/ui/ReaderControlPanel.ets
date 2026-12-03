@@ -516,8 +516,8 @@ export struct ReaderControlPanel {
           .position({ x: 0, y: this.motion.baseLayoutFrame().shell.y })
           .borderRadius(TOK_RADIUS_XL)
           .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-          .shadow(this.surfaceMaterial('controlPanel').native || this.surfaceMaterial('controlPanel').frosted ?
-            READER_NO_SHADOW : readerFloatingHudShadow(this.appScheme, 'bottom'))
+          .shadow(this.surfaceMaterial('controlPanel').native ? READER_NO_SHADOW :
+            readerFloatingHudShadow(this.appScheme, 'bottom', this.surfaceMaterial('controlPanel').frosted))
           .clip(false)
           .opacity(this.motion.baseLayoutFrame().shell.opacity)
           // The shell is a visual actor only.  A full-size Block here steals

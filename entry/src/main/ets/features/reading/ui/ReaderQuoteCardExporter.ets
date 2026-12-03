@@ -93,13 +93,15 @@ export async function exportReaderQuoteCard(ui: UIContext, text: string, title: 
       if (stat.size <= 0 || stat.size > READER_QUOTE_CARD_MAX_BYTES || !current()) return undefined;
       await fileIo.fsync(file.fd);
     } finally {
-      await fileIo.close(file);
+      try { await fileIo.close(file); } catch (_) { /* Keep export error or result intact on close failure. */ }
     }
     retained = current();
     return retained ? { path, release: (): Promise<void> => removeReaderShareCopy(ownedDirectory) } : undefined;
   } finally {
     // The share action owns a completed copy. Everything else stays with the exporter.
-    if (directory !== undefined && !retained) await removeReaderShareCopy(directory);
+    if (directory !== undefined && !retained) {
+      try { await removeReaderShareCopy(directory); } catch (_) { /* Native resource cleanup below must always run. */ }
+    }
     if (packer !== undefined) void packer.release().catch((): void => {});
     if (pixels !== undefined) void pixels.release().catch((): void => {});
     try { content.dispose(); } catch (_) { /* Cleanup does not replace the export result. */ }

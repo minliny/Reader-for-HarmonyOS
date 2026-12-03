@@ -520,16 +520,19 @@ export class ReaderReadingInputDevices {
   }
 
   key(event: KeyEvent): boolean {
+    const loading = this.actors.sourceSwitch.shouldShowPreparation() ||
+      this.actors.chapterPresentation.shouldShowChapterLoading() || this.view.session().phase !== 'ready';
     const action = readerHardwareKeyboardShortcut(event, {
       bodyOwnsInput: this.view.pageInputCurrent() && !this.view.windowOverlay() &&
         !this.view.sourceSwitchVisible() && this.view.sourceSwitchFailure().length === 0 &&
-        !this.view.sourceSwitchRollingBack() && !this.actors.sourceSwitch.shouldShowPreparation() && !this.actors.chapterPresentation.shouldShowChapterLoading() &&
+        !this.view.sourceSwitchRollingBack() &&
         this.actors.geometry.temporaryLayer.length === 0 && !ReaderNativeAlertWindow.isPresented() &&
-        this.view.overlay().sessionLaunch === undefined && !this.actors.recovery.requestCurrent() && this.view.session().phase === 'ready',
+        this.view.overlay().sessionLaunch === undefined && !this.actors.recovery.requestCurrent(),
       inputFocused: readerControlKeyboardVisible(ReaderWindowCoordinator.metrics()),
       selectionActive: this.actors.selection.active(),
     });
     if (action === undefined) return false;
+    if (loading && (action === 'next' || action === 'previous')) return false;
     if (action === 'back') this.actors.progress.requestExit();
     else if (action === 'next' || action === 'previous') this.actors.turn.input.request(action);
     else this.view.openControl(action);
@@ -806,6 +809,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       ReaderMountedReadingGestures({
         projection: $$.projection, actors: $$.actors.stage,
         interactionEnabled: !$$.projection.textSelectionActive && $$.session.phase !== 'failed' && $$.view.sourceSwitchFailure().length === 0 &&
+          !$$.actors.chapterPresentation.shouldShowChapterLoading() && !$$.actors.sourceSwitch.shouldShowPreparation() &&
           ($$.chrome.readerSettingsSnapshot.navigationMode === 'paged' ||
             !$$.actors.surface.hasContinuousRenderContent()) && $$.actors.controls.isReaderPageInteractionEnabled(),
         tapOnly: $$.actors.turn.tapOnlyInput(), width: $$.chrome.viewportWidth, height: $$.chrome.viewportHeight,
@@ -851,7 +855,10 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           topInset: readerVisualSafeTop(readingStageWindowMetrics($$.view.windowMetricsRevision())),
           leftInset: readerInteractiveSafeLeft(readingStageWindowMetrics($$.view.windowMetricsRevision())),
           onBack: (): void => { if ($$.actors.controls.readerInputIsCurrent()) $$.actors.progress.beginExit(); },
-        }).zIndex(9);
+          onToggleControl: (): void => $$.actors.controls.openReaderControl(),
+          onSwitchSource: $$.view.sourceId() !== 'local' ? (): void =>
+            $$.view.switchSource(sourceSwitchTriggerFocusId($$.view.sourceId(), $$.view.bookId(), 'reader-recovery')) : undefined,
+        }).zIndex(6);
       }
       if ($$.session.phase === 'failed' || $$.view.sourceSwitchFailure().length > 0) {
         ReaderReadingFailureSurface({
@@ -920,7 +927,22 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           active: $$.view.windowChromeActive(),
           topInset: readerVisualSafeTop(readingStageWindowMetrics($$.view.windowMetricsRevision())),
           bottomInset: readerInteractiveSafeBottom(readingStageWindowMetrics($$.view.windowMetricsRevision())),
-        }).zIndex(9);
+          rollbackBusy: $$.view.sourceSwitchRollingBack(),
+          onToggleControl: (): void => $$.actors.controls.openReaderControl(),
+          onSwitchSource: $$.view.sourceId() !== 'local' ? (): void =>
+            $$.view.switchSource(sourceSwitchTriggerFocusId($$.view.sourceId(), $$.view.bookId(), 'reader-recovery')) : undefined,
+          onRollback: $$.view.sourceSwitchTransaction() !== undefined ? (): void => {
+            const transactionId = $$.view.sourceSwitchTransaction();
+            if (transactionId !== undefined) {
+              $$.actors.recovery.rollbackSourceSwitch({
+                transactionId,
+                scopeId: $$.view.sourceSwitchScope(),
+                selectionToken: $$.view.selection(),
+              });
+            }
+          } : undefined,
+          onBack: (): void => { if ($$.actors.controls.readerInputIsCurrent()) $$.actors.progress.beginExit(); },
+        }).zIndex(6);
       }
       if (!$$.view.sourceSwitchVisible() && $$.actors.recovery.hasContent()) {
         ReaderRecoveryOverlay({

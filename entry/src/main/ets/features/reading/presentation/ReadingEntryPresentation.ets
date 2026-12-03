@@ -959,9 +959,11 @@ export class ReadingEntryPresentation {
     if (changedScope || previous?.seed !== snapshot.seed || previous?.book !== snapshot.book ||
       previous?.session?.sourceVersion !== snapshot.session?.sourceVersion) {
       this.seed = snapshot.seed ?? (snapshot.book !== undefined && snapshot.book.sourceId !== LOCAL_SOURCE_ID ?
-        { sourceId: snapshot.book.sourceId, bookId: snapshot.book.bookId, detailUrl: snapshot.book.bookId,
-          title: snapshot.book.title, author: snapshot.book.author, kind: snapshot.book.kind, coverUrl: snapshot.book.coverUrl,
-          intro: snapshot.book.intro, lastChapter: snapshot.book.lastChapter, sourceVersion: snapshot.session?.sourceVersion } : undefined);
+        { sourceId: snapshot.book.sourceId, bookId: snapshot.book.bookId, detailUrl: snapshot.book.sourcePageUrl ?? snapshot.book.bookId,
+          title: snapshot.book.title, author: snapshot.book.author, authorIdentity: snapshot.book.authorIdentity,
+          kind: snapshot.book.kind, contentKind: snapshot.book.contentKind ?? snapshot.session?.contentKind,
+          coverUrl: snapshot.book.coverUrl, intro: snapshot.book.intro, lastChapter: snapshot.book.lastChapter,
+          sourceVersion: snapshot.session?.sourceVersion, searchVariables: snapshot.session?.continuationVariables } : undefined);
     }
     if (changedScope || previous?.toc !== snapshot.toc) this.toc = snapshot.toc;
     this.inBookshelf = snapshot.inBookshelf;

@@ -18,7 +18,7 @@ import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
-import { remoteReadingEntryKind, type ReadingBookDetail } from '../presentation/ReadingBookDetail';
+import { remoteReadingEntryKind, remoteReadingSeedForSession, type ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
@@ -321,7 +321,12 @@ export class ReadingEntryHost {
   bindReader(book: ReadingBookDetail, session: RemoteReadingSession | undefined, toc: LocalReadingTocEntry[],
     inBookshelf: boolean, lease: ReadingEntryLease): void {
     if (session !== undefined && !this.sameBook(session, book)) throw new Error('READING_ENTRY_SESSION_IDENTITY_MISMATCH');
-    const scope = this.begin(lease, book, inBookshelf, '', undefined, session, toc, undefined, false);
+    const seed: RemoteReadingBookSeed | undefined = session !== undefined ? remoteReadingSeedForSession(session) :
+      (book.sourceId !== LOCAL_SOURCE_ID ? { sourceId: book.sourceId, bookId: book.bookId,
+        detailUrl: book.sourcePageUrl ?? book.bookId, title: book.title, author: book.author,
+        authorIdentity: book.authorIdentity, kind: book.kind, contentKind: book.contentKind,
+        coverUrl: book.coverUrl, intro: book.intro, lastChapter: book.lastChapter, sourceVersion: book.sourceVersion } : undefined);
+    const scope = this.begin(lease, book, inBookshelf, '', seed, session, toc, undefined, false);
     const runtimeCurrent = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime);
     const directory = ReaderDirectoryHost.forRuntime(this.runtime, runtimeCurrent, undefined,
       new BookmarkOperationIntentStore(this.runtime, runtimeCurrent));

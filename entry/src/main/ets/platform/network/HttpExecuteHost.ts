@@ -496,6 +496,26 @@ export class HttpExecuteHost {
     return this.requestWithPolicy(url, method, headers, body, requestCharset, maxRedirects, retry, deadline, sessionId, assetSink);
   }
 
+  private isRetryableHttpFailure(error: unknown): boolean {
+    if (error instanceof SourceHttpTransportError) {
+      return error.retryable;
+    }
+    if (error instanceof NetworkEnvironmentError) {
+      return false;
+    }
+    const message = errorMessageOf(error).toLowerCase();
+    return !(
+      message.includes('cancelled') ||
+      message.includes('exceeded redirect limit') ||
+      message.includes('cross-origin redirect') ||
+      message.includes('private') ||
+      message.includes('httpsonly') ||
+      message.includes('response exceeds') ||
+      message.includes('binary consumer requires') ||
+      message.includes('without response content')
+    );
+  }
+
   private async requestWithPolicy(
     url: string,
     method: ParsedMethod,
@@ -521,13 +541,14 @@ export class HttpExecuteHost {
           throw new Error('http.execute: cancelled');
         }
         lastError = error instanceof Error ? error : new Error(errorMessageOf(error));
-        if (attempt < attempts) {
-          const remaining = deadline.deadlineAt - Date.now();
-          if (remaining <= 0) {
-            throw new Error('http.execute: exceeded total deadline');
-          }
-          await sleepRetryBackoff(retry, attempt, remaining);
+        if (attempt >= attempts || !this.isRetryableHttpFailure(error)) {
+          break;
         }
+        const remaining = deadline.deadlineAt - Date.now();
+        if (remaining <= 0) {
+          throw new Error('http.execute: exceeded total deadline');
+        }
+        await sleepRetryBackoff(retry, attempt, remaining);
       }
     }
     this.reportTypeError(lastError, 'request.chain');

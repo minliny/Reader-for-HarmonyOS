@@ -1,6 +1,23 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import connection from '@ohos.net.connection';
+import { HttpDnsLookupCoordinator } from './HttpRequestOwnership';
 import { httpUrlHostname, isPrivateNetworkTarget, isWebDavLanAddress } from './HttpTransportPolicy';
+
+const DNS_LOOKUP_CONCURRENCY = 6;
+const DNS_CACHE_TTL_MS = 30_000;
+const DNS_CACHE_MAX_ENTRIES = 256;
+const DNS_RETRY_DELAY_MS = 250;
+
+const networkDnsLookupCoordinator = new HttpDnsLookupCoordinator({
+  maxConcurrent: DNS_LOOKUP_CONCURRENCY,
+  cacheTtlMs: DNS_CACHE_TTL_MS,
+  maxCacheEntries: DNS_CACHE_MAX_ENTRIES,
+  retryDelayMs: DNS_RETRY_DELAY_MS,
+});
+
+export function resetNetworkDnsResolutionCacheForTests(): void {
+  networkDnsLookupCoordinator.clearCache();
+}
 
 export type NetworkTarget = {
   host: string;
@@ -183,16 +200,27 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     throw new NetworkEnvironmentError('route', '无法确定当前系统网络，请检查代理或网络连接后重试');
   }
   let addresses: string[];
+  const dnsKey = `${network.handle.netId}:${network.appBound ? 1 : 0}:${host.toLowerCase()}`;
   try {
-    // Only an existing app binding selects an explicit DNS network. The global
-    // API preserves the OS's UID/VPN DNS policy when the app has no binding.
-    const resolved = network.appBound ? await network.handle.getAddressesByName(host) : await connection.getAddressesByName(host);
-    addresses = resolved.map((item: connection.NetAddress): string =>
-      item.address.trim().replace(/^\[/, '').replace(/\]$/, '').split('%')[0]);
-  } catch (_) {
-    throw new NetworkEnvironmentError('dns', '当前网络无法解析书源域名，请检查代理或网络连接后重试');
+    addresses = await networkDnsLookupCoordinator.resolve(dnsKey, async (): Promise<string[]> => {
+      // Only an existing app binding selects an explicit DNS network. The global
+      // API preserves the OS's UID/VPN DNS policy when the app has no binding.
+      const resolved = network.appBound ? await network.handle.getAddressesByName(host) : await connection.getAddressesByName(host);
+      const normalized = resolved
+        .map((item: connection.NetAddress): string =>
+          item.address.trim().replace(/^\[/, '').replace(/\]$/, '').split('%')[0])
+        .filter((address: string): boolean => address.length > 0);
+      if (normalized.length === 0) {
+        throw new NetworkEnvironmentError('dns', '当前网络未返回书源地址，请稍后重试', 'getAddressesByName');
+      }
+      return normalized;
+    });
+  } catch (error) {
+    if (error instanceof NetworkEnvironmentError) throw error;
+    throw NetworkEnvironmentError.fromPlatform('dns', '当前网络无法解析书源域名，请检查代理或网络连接后重试',
+      'getAddressesByName', error);
   }
-  if (addresses.length === 0) throw new NetworkEnvironmentError('dns', '当前网络未返回书源地址，请稍后重试');
+  if (addresses.length === 0) throw new NetworkEnvironmentError('dns', '当前网络未返回书源地址，请稍后重试', 'getAddressesByName');
   const synthetic = addresses.filter((address: string): boolean => isSyntheticDnsAddress(address));
   for (const address of addresses) {
     const allowedPrivateAddress = webDavOrigin ? isWebDavLanAddress(address) : isSyntheticDnsAddress(address);

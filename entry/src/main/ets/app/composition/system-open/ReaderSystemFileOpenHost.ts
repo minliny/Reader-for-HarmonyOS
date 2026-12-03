@@ -14,7 +14,7 @@ export class ReaderSystemFileOpenHost {
   private readonly queue: ReaderSystemFileOpenQueue;
   private readonly owner: ReaderRuntimeOwner;
 
-  private constructor(owner: ReaderRuntimeOwner, ready: Promise<void>) {
+  private constructor(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)) {
     this.owner = owner;
     this.queue = new ReaderSystemFileOpenQueue(async (uri: string,
       isCurrent: () => boolean): Promise<ReaderSystemFileOpenOutcome> => {
@@ -25,7 +25,7 @@ export class ReaderSystemFileOpenHost {
       const gateway = new LocalBookImportGateway(owner);
       let handedToImport = false;
       try {
-        await ready;
+        await (typeof ready === 'function' ? ready() : ready);
         if (!isCurrent()) return {};
         // Startup permits a recoverable UI after a failed recovery attempt;
         // that is not permission to mutate data over an unfinished restore.
@@ -59,7 +59,7 @@ export class ReaderSystemFileOpenHost {
     });
   }
 
-  static install(owner: ReaderRuntimeOwner, ready: Promise<void>): void {
+  static install(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)): void {
     ReaderSystemFileOpenHost.instance?.queue.dispose();
     ReaderSystemFileOpenHost.instance = new ReaderSystemFileOpenHost(owner, ready);
   }

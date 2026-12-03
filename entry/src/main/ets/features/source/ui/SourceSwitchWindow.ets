@@ -158,8 +158,13 @@ struct SourceSwitchNovelRow {
   }
 
   private dividerColor(): ResourceColor {
-    const color = ColorMetrics.resourceColor(readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme));
-    return ColorMetrics.rgba(color.red, color.green, color.blue, color.alpha / 255 * SOURCE_SWITCH_VISUAL.rowDividerOpacity).color;
+    const fallback = readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme);
+    try {
+      const color = ColorMetrics.resourceColor(fallback);
+      return ColorMetrics.rgba(color.red, color.green, color.blue, color.alpha / 255 * SOURCE_SWITCH_VISUAL.rowDividerOpacity).color;
+    } catch (_) {
+      return fallback;
+    }
   }
 
   build() {

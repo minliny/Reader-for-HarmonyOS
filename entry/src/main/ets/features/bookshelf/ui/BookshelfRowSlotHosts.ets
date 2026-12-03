@@ -155,7 +155,7 @@ export struct BookshelfRowSlotHost {
       this.projectionListRowBackdrop(this.metrics);
       ForEach(this.slot.slots, (bookSlot: BookshelfBookSlot) => {
         BookshelfBookSlotHost({
-          bookSlot,
+          bookSlot: bookSlot,
           rowIndex: this.slot.rowIndex,
           expandedLayout: this.expandedLayout,
           metrics: this.metrics,

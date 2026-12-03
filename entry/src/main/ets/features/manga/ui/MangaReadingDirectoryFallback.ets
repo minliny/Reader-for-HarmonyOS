@@ -283,10 +283,6 @@ export struct MangaReadingDirectoryFallback {
           .constraintSize({ minHeight: visual.quietEmptyClearHeight })
           .attributeModifier(new MangaDirectoryPressFeedback(true, true, this.mangaScheme))
           .onClick((): void => { if (this.currentInputEnabled()) this.onClearSearch(); }).accessibilityText('清除目录搜索');
-      } else if (this.admittedEntries.length === 0) {
-        Button() { this.emptyActionLabel('打开完整目录'); }.constraintSize({ minHeight: visual.gridHeight })
-          .attributeModifier(new MangaDirectoryPressFeedback(true, true, this.mangaScheme, 'nativeButton'))
-          .onClick((): void => { if (this.currentInputEnabled()) this.onOpenFullDirectory(); });
       }
     }.width('100%').constraintSize({ minHeight: visual.quietEmptyMinHeight })
       .padding({ left: visual.quietEmptyPaddingX, right: visual.quietEmptyPaddingX,
@@ -310,7 +306,7 @@ export struct MangaReadingDirectoryFallback {
   build() {
     ReaderDirectoryList({
       entries: this.layoutEntryRows(), rowHeight: 44, naturalRowHeight: true,
-      listPaddingX: 0, listPaddingY: 0, listPaddingBottom: this.mangaCatalogDisplay ? 18 : 14, scroller: this.activeScroller(),
+      listPaddingX: 0, listPaddingY: 0, listPaddingBottom: this.mangaCatalogDisplay ? 18 : 66, scroller: this.activeScroller(),
       onFirstLayout: (): void => this.onFirstLayout(),
       onViewportChanged: (width: number, _height: number): void => this.onViewportChanged(width),
       onUserScrollIntent: (): void => this.onUserScrollIntent(),

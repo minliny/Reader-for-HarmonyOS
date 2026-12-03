@@ -24,7 +24,7 @@ import {
   type ReaderControlListViewport,
 } from './ReaderControlListPositioning';
 
-export interface FullDirectoryGeometrySpec {
+export interface FullDirectoryBaseGeometrySpec {
   readonly embeddedInControl: boolean;
   readonly standaloneCatalog: boolean;
   readonly detailPage: boolean;
@@ -43,10 +43,7 @@ export interface FullDirectoryGeometrySpec {
   readonly quickListHeight: number;
   readonly fullListHeight: number;
   readonly systemFontScale: number;
-  readonly toolbarInputMinWidth: number;
   readonly standaloneFooterHeight: number;
-  readonly standaloneShort: boolean;
-  readonly standaloneBookmarkRowHeight?: number;
   readonly motionStableDirectoryRowHeight: number;
   readonly motionStableDirectoryViewportHeight: number;
   readonly motionStableDirectoryPaddingX: number;
@@ -54,6 +51,15 @@ export interface FullDirectoryGeometrySpec {
   readonly motionStableBookmarkViewportWidth: number;
   readonly motionStableBookmarkViewportHeight: number;
   readonly motionStableBookmarkPaddingX: number;
+}
+
+export interface FullDirectoryMeasuredGeometrySpec extends FullDirectoryBaseGeometrySpec {
+  readonly toolbarInputMinWidth: number;
+  readonly standaloneBookmarkRowHeight?: number;
+}
+
+export interface FullDirectoryGeometrySpec extends FullDirectoryMeasuredGeometrySpec {
+  readonly standaloneShort: boolean;
 }
 
 export interface FullDirectoryMotionState {
@@ -108,19 +114,19 @@ export function directoryFontScale(systemFontScale: number): number {
   return readerReadableFontScale(systemFontScale);
 }
 
-export function computePanelWidth(spec: FullDirectoryGeometrySpec): number {
+export function computePanelWidth(spec: FullDirectoryBaseGeometrySpec): number {
   if (spec.panelWidthOverride > 0) return spec.panelWidthOverride;
   const p = clampControlProgress(spec.motionProgress);
   return spec.embeddedInControl ? lerpControlValue(286, 338, p) : (spec.expandedLayout ? 720 : 364);
 }
 
-export function computeInnerWidth(spec: FullDirectoryGeometrySpec): number {
+export function computeInnerWidth(spec: FullDirectoryBaseGeometrySpec): number {
   const pw = computePanelWidth(spec);
   if (spec.embeddedInControl || spec.detailPage) return pw;
   return Math.max(0, pw - 26);
 }
 
-export function computePanelHeight(spec: FullDirectoryGeometrySpec): number {
+export function computePanelHeight(spec: FullDirectoryBaseGeometrySpec): number {
   if (spec.panelHeightOverride >= 0) return spec.panelHeightOverride;
   const p = clampControlProgress(spec.motionProgress);
   return spec.embeddedInControl ? lerpControlValue(190, 666, p) : (spec.expandedLayout ? 852 : 736);
@@ -142,7 +148,7 @@ export function computeQueryHeight(fontScale: number): number {
   return readerCompactSearchHeight(DIRECTORY_TOOL_SIZE, TYPE_SEARCH_DIRECTORY_INPUT.lineHeightFp as number, fontScale);
 }
 
-export function computeSearchControlsHeight(spec: FullDirectoryGeometrySpec): number {
+export function computeSearchControlsHeight(spec: FullDirectoryMeasuredGeometrySpec): number {
   const fontScale = directoryFontScale(spec.systemFontScale);
   const catalog = spec.standaloneCatalog && !spec.embeddedInControl && spec.activeTab === 'directory';
   return readerDirectoryToolbarBudget(
@@ -155,7 +161,7 @@ export function computeSearchControlsHeight(spec: FullDirectoryGeometrySpec): nu
   ).height + (spec.embeddedInControl ? 0 : 1);
 }
 
-export function computeDirectoryHeights(spec: FullDirectoryGeometrySpec): ReaderFullDirectoryHeights {
+export function computeDirectoryHeights(spec: FullDirectoryMeasuredGeometrySpec): ReaderFullDirectoryHeights {
   const fontScale = directoryFontScale(spec.systemFontScale);
   const heights = readerFullDirectoryHeights(computePanelHeight(spec));
   const headerGrowth = computePanelHeaderHeight(fontScale) - 30;
@@ -176,16 +182,98 @@ export function computeStandaloneAvailableHeight(spec: FullDirectoryGeometrySpec
   return Math.max(0, spec.standaloneShort ? ph - 12 : computeDirectoryHeights(spec).content);
 }
 
-export function computeStandaloneEditorNaturalHeight(spec: FullDirectoryGeometrySpec): number {
+export function computeStandaloneEditorNaturalHeight(spec: FullDirectoryMeasuredGeometrySpec): number {
   const fontScale = directoryFontScale(spec.systemFontScale);
   const headerHeight = spec.detailPage ? 0 : computePanelHeaderHeight(fontScale) + TOK_SPACE_XS;
   const tabStripHeight = spec.detailPage ? 0 : computeTabHeight(spec.embeddedInControl, fontScale) + 6;
   return headerHeight + tabStripHeight + computeSearchControlsHeight(spec) + 2;
 }
 
-export function computeDirectoryRowHeight(spec: FullDirectoryGeometrySpec): number {
+export function computeDirectoryRowHeight(spec: FullDirectoryBaseGeometrySpec): number {
   const base = spec.detailPage ? 48 : 44;
   return readerScaledControlHeight(base, 20, directoryFontScale(spec.systemFontScale));
+}
+
+export function computeStandaloneShort(spec: FullDirectoryMeasuredGeometrySpec): boolean {
+  if (spec.embeddedInControl) return false;
+  if (spec.detailPage) {
+    const needed = spec.activeTab === 'bookmarks'
+      ? computeListRowHeight(spec, 'bookmarks')
+      : computeDirectoryRowHeight(spec) + spec.standaloneFooterHeight;
+    return computePanelHeight(spec) - computeStandaloneEditorNaturalHeight(spec) < needed;
+  }
+  const heights = computeDirectoryHeights(spec);
+  return spec.activeTab === 'bookmarks'
+    ? heights.bookmarkList < computeListRowHeight(spec, 'bookmarks')
+    : heights.chapterList < computeDirectoryRowHeight(spec);
+}
+
+export function resolveFullDirectoryGeometrySpec(
+  base: FullDirectoryBaseGeometrySpec,
+  toolbarInputMinWidth: number,
+  standaloneBookmarkRowHeight?: number,
+): FullDirectoryGeometrySpec {
+  const measured: FullDirectoryMeasuredGeometrySpec = {
+    embeddedInControl: base.embeddedInControl,
+    standaloneCatalog: base.standaloneCatalog,
+    detailPage: base.detailPage,
+    expandedLayout: base.expandedLayout,
+    activeTab: base.activeTab,
+    motionProgress: base.motionProgress,
+    motionDirectionIncreasing: base.motionDirectionIncreasing,
+    panelWidthOverride: base.panelWidthOverride,
+    panelHeightOverride: base.panelHeightOverride,
+    controlQuickContentWidth: base.controlQuickContentWidth,
+    controlFullContentWidth: base.controlFullContentWidth,
+    controlQuickContentHeight: base.controlQuickContentHeight,
+    controlFullContentHeight: base.controlFullContentHeight,
+    quickListWidth: base.quickListWidth,
+    fullListWidth: base.fullListWidth,
+    quickListHeight: base.quickListHeight,
+    fullListHeight: base.fullListHeight,
+    systemFontScale: base.systemFontScale,
+    standaloneFooterHeight: base.standaloneFooterHeight,
+    motionStableDirectoryRowHeight: base.motionStableDirectoryRowHeight,
+    motionStableDirectoryViewportHeight: base.motionStableDirectoryViewportHeight,
+    motionStableDirectoryPaddingX: base.motionStableDirectoryPaddingX,
+    motionStableBookmarkRowHeight: base.motionStableBookmarkRowHeight,
+    motionStableBookmarkViewportWidth: base.motionStableBookmarkViewportWidth,
+    motionStableBookmarkViewportHeight: base.motionStableBookmarkViewportHeight,
+    motionStableBookmarkPaddingX: base.motionStableBookmarkPaddingX,
+    toolbarInputMinWidth,
+    standaloneBookmarkRowHeight,
+  };
+  return {
+    embeddedInControl: measured.embeddedInControl,
+    standaloneCatalog: measured.standaloneCatalog,
+    detailPage: measured.detailPage,
+    expandedLayout: measured.expandedLayout,
+    activeTab: measured.activeTab,
+    motionProgress: measured.motionProgress,
+    motionDirectionIncreasing: measured.motionDirectionIncreasing,
+    panelWidthOverride: measured.panelWidthOverride,
+    panelHeightOverride: measured.panelHeightOverride,
+    controlQuickContentWidth: measured.controlQuickContentWidth,
+    controlFullContentWidth: measured.controlFullContentWidth,
+    controlQuickContentHeight: measured.controlQuickContentHeight,
+    controlFullContentHeight: measured.controlFullContentHeight,
+    quickListWidth: measured.quickListWidth,
+    fullListWidth: measured.fullListWidth,
+    quickListHeight: measured.quickListHeight,
+    fullListHeight: measured.fullListHeight,
+    systemFontScale: measured.systemFontScale,
+    standaloneFooterHeight: measured.standaloneFooterHeight,
+    motionStableDirectoryRowHeight: measured.motionStableDirectoryRowHeight,
+    motionStableDirectoryViewportHeight: measured.motionStableDirectoryViewportHeight,
+    motionStableDirectoryPaddingX: measured.motionStableDirectoryPaddingX,
+    motionStableBookmarkRowHeight: measured.motionStableBookmarkRowHeight,
+    motionStableBookmarkViewportWidth: measured.motionStableBookmarkViewportWidth,
+    motionStableBookmarkViewportHeight: measured.motionStableBookmarkViewportHeight,
+    motionStableBookmarkPaddingX: measured.motionStableBookmarkPaddingX,
+    toolbarInputMinWidth: measured.toolbarInputMinWidth,
+    standaloneBookmarkRowHeight: measured.standaloneBookmarkRowHeight,
+    standaloneShort: computeStandaloneShort(measured),
+  };
 }
 
 export function computeStandaloneEditorHeight(spec: FullDirectoryGeometrySpec): number {
@@ -234,12 +322,12 @@ export function computeBookmarkPaddingXAt(embeddedInControl: boolean, progress: 
   return 15 + (10 - 15) * p;
 }
 
-export function computeBookmarkRowWidth(spec: FullDirectoryGeometrySpec): number {
+export function computeBookmarkRowWidth(spec: FullDirectoryBaseGeometrySpec): number {
   const p = clampControlProgress(spec.motionProgress);
   return Math.max(0, computeInnerWidth(spec) - 2 - 2 * (spec.embeddedInControl ? lerpControlValue(15, 10, p) : TOK_SPACE_CONTROL_INLINE));
 }
 
-export function computeBookmarkContentWidthAt(spec: FullDirectoryGeometrySpec, progress: number): number {
+export function computeBookmarkContentWidthAt(spec: FullDirectoryBaseGeometrySpec, progress: number): number {
   if (!spec.embeddedInControl) return computeInnerWidth(spec);
   const p = clampControlProgress(progress);
   const currentProgress = clampControlProgress(spec.motionProgress);
@@ -251,7 +339,7 @@ export function computeBookmarkContentWidthAt(spec: FullDirectoryGeometrySpec, p
   return Math.max(0, quick + (full - quick) * p);
 }
 
-export function computeBookmarkContentHeightAt(spec: FullDirectoryGeometrySpec, progress: number): number {
+export function computeBookmarkContentHeightAt(spec: FullDirectoryBaseGeometrySpec, progress: number): number {
   if (!spec.embeddedInControl) return computePanelHeight(spec);
   const p = clampControlProgress(progress);
   const currentProgress = clampControlProgress(spec.motionProgress);
@@ -264,19 +352,19 @@ export function computeBookmarkContentHeightAt(spec: FullDirectoryGeometrySpec, 
   return Math.max(0, quick + (full - quick) * p);
 }
 
-export function computeBookmarkVisualRowWidthAt(spec: FullDirectoryGeometrySpec, progress: number): number {
+export function computeBookmarkVisualRowWidthAt(spec: FullDirectoryBaseGeometrySpec, progress: number): number {
   const contentWidth = computeBookmarkContentWidthAt(spec, progress);
   const padding = spec.embeddedInControl ? computeBookmarkPaddingXAt(spec.embeddedInControl, progress) : TOK_SPACE_CONTROL_INLINE;
   return Math.max(0, contentWidth - 2 - 2 * padding);
 }
 
-export function computeBookmarkVisualRowHeight(spec: FullDirectoryGeometrySpec, progress: number): number {
+export function computeBookmarkVisualRowHeight(spec: FullDirectoryBaseGeometrySpec, progress: number): number {
   return spec.embeddedInControl
     ? sampleReaderControlBookmark(progress, computeBookmarkVisualRowWidthAt(spec, progress)).card.height
     : BOOKMARK_ROW_HEIGHT;
 }
 
-export function computeBookmarkViewportHeightAt(spec: FullDirectoryGeometrySpec, progress: number): number {
+export function computeBookmarkViewportHeightAt(spec: FullDirectoryBaseGeometrySpec, progress: number): number {
   if (!spec.embeddedInControl) return 0;
   const p = clampControlProgress(progress);
   return Math.max(0, computeBookmarkContentHeightAt(spec, p) - lerpControlValue(47, 99, p) - 1);
@@ -289,7 +377,7 @@ export function computeBookmarkBodyViewportHeight(spec: FullDirectoryGeometrySpe
   return Math.max(0, computeBookmarkContentHeightAt(spec, p) - lerpControlValue(47, 99, p) - growth - 1);
 }
 
-export function computeListRowHeight(spec: FullDirectoryGeometrySpec, tab: string): number {
+export function computeListRowHeight(spec: FullDirectoryMeasuredGeometrySpec, tab: string): number {
   if (tab !== 'bookmarks') return computeDirectoryRowHeight(spec);
   return spec.embeddedInControl
     ? sampleReaderControlBookmark(clampControlProgress(spec.motionProgress), computeBookmarkRowWidth(spec)).card.height

@@ -244,7 +244,13 @@ export interface ReadingBookAcquisitionPort {
   readingProjectionRevision(): number;
   hasCurrentCatalogProjection(session: RemoteReadingSession): boolean;
   acquireBook(seed: RemoteReadingBookSeed, options?: BookPreparationOpenOptions, priority?: BookRequestPriority): Promise<RemoteReadingSession>;
-  acquireBookWithBackgroundRefresh(seed: RemoteReadingBookSeed, options?: RemoteReadingOpenOptions, priority?: BookRequestPriority): Promise<BookAcquisitionAdmission>;
+  acquireBookWithBackgroundRefresh(
+    seed: RemoteReadingBookSeed,
+    options?: RemoteReadingOpenOptions,
+    priority?: BookRequestPriority,
+    canDispatchBackground?: () => boolean,
+  ): Promise<BookAcquisitionAdmission>;
+  visibilityChanged?(): void;
   currentSourceVersion(sourceId: string): Promise<string | undefined>;
   beginAttempt(): number;
   reportVerdict(

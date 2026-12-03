@@ -31,7 +31,10 @@ export function markReaderFontFallbackReady(family: string): void {
   readyFontFamilies.add(family);
 }
 
-export function loadReaderFontChecked(family: string, source: Resource | string): Promise<void> {
+export function loadReaderFontChecked(
+  family: string,
+  source: Parameters<text.FontCollection['loadFontWithCheck']>[1],
+): Promise<void> {
   const existing = fontLoads.get(family);
   if (existing !== undefined) return existing;
   let operation: Promise<void>;

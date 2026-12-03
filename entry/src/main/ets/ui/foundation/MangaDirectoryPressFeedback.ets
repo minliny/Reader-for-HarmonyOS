@@ -22,9 +22,11 @@ export class MangaDirectoryPressFeedback implements AttributeModifier<CommonAttr
 
   private applyFocusBox(instance: CommonAttribute, enabled: boolean = this.enabled): void {
     if (this.target === 'custom') instance.focusable(enabled);
-    instance.focusBox({ strokeWidth: LengthMetrics.vp(MANGA_DIRECTORY_VISUAL.focusWidth),
-      strokeColor: ColorMetrics.resourceColor(mangaDirectoryColor('accent', this.scheme)),
-      margin: LengthMetrics.vp(MANGA_DIRECTORY_VISUAL.focusMargin) });
+    try {
+      instance.focusBox({ strokeWidth: LengthMetrics.vp(MANGA_DIRECTORY_VISUAL.focusWidth),
+        strokeColor: ColorMetrics.resourceColor(mangaDirectoryColor('accent', this.scheme)),
+        margin: LengthMetrics.vp(MANGA_DIRECTORY_VISUAL.focusMargin) });
+    } catch (_) { /* Fallback focus visuals omit border if color resolution fails. */ }
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {

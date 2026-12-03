@@ -22,6 +22,11 @@ export struct SourceSwitchProgress {
   @Prop active: boolean = true;
   @Prop @Watch('cancelRoleChanged') allowCancel: boolean = false;
   onCancel: () => void = (): void => {};
+  @Prop rollbackBusy: boolean = false;
+  onToggleControl: (() => void) | undefined = undefined;
+  onSwitchSource: (() => void) | undefined = undefined;
+  onRollback: (() => void) | undefined = undefined;
+  onBack: (() => void) | undefined = undefined;
   @Prop focusId: string = '';
   onFocusReady: () => void = (): void => {};
   @Prop topInset: number = 0;
@@ -81,13 +86,96 @@ export struct SourceSwitchProgress {
             .fontSize(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.lineHeightFp, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontSizeFp)).halfLeading(true)
             .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).textAlign(TextAlign.Center)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+          if (this.onToggleControl !== undefined) {
+            Text('轻触空白处可唤起控制栏')
+              .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION.fontFamily)
+              .fontSize(12)
+              .lineHeight(readerLineHeightFp(16, 12))
+              .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+              .opacity(0.76)
+              .textAlign(TextAlign.Center)
+              .margin({ top: 12 });
+          }
         }.width('100%').constraintSize({ maxWidth: SOURCE_SWITCH_VISUAL.switchContentMaxWidth })
           .padding({ left: 14, right: 14, top: 18, bottom: 18 }).borderRadius(20)
           .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
           .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme))
           .shadow(readerSurfaceElevation('card', this.appThemeScheme));
         }
-      }.width('100%').constraintSize({ minHeight: this.availableHeight() }).justifyContent(FlexAlign.Center);
+        if (this.onSwitchSource !== undefined || this.onRollback !== undefined || this.onBack !== undefined) {
+          Row({ space: 10 }) {
+            if (this.onSwitchSource !== undefined) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Text('切换书源')
+                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
+                  .fontSize(13)
+                  .lineHeight(readerLineHeightFp(18, 13))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
+              }
+              .height(36)
+              .padding({ left: 16, right: 16 })
+              .border({ width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) })
+              .attributeModifier(new ReaderPressFeedback(
+                readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
+                this.appThemeScheme,
+                18,
+                18,
+                this.active && !this.rollbackBusy,
+              ))
+              .enabled(!this.rollbackBusy)
+              .accessibilityText('切换书源')
+              .onClick((): void => { if (this.mounted && this.active && !this.rollbackBusy) this.onSwitchSource?.(); });
+            }
+            if (this.onRollback !== undefined) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Text(this.rollbackBusy ? '换回中…' : '换回原书源')
+                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
+                  .fontSize(13)
+                  .lineHeight(readerLineHeightFp(18, 13))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
+              }
+              .height(36)
+              .padding({ left: 16, right: 16 })
+              .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+              .attributeModifier(new ReaderPressFeedback(
+                readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),
+                this.appThemeScheme,
+                18,
+                18,
+                this.active && !this.rollbackBusy,
+              ))
+              .enabled(!this.rollbackBusy)
+              .accessibilityText('换回原书源')
+              .onClick((): void => { if (this.mounted && this.active && !this.rollbackBusy) this.onRollback?.(); });
+            }
+            if (this.onBack !== undefined) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Text('返回')
+                  .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS.fontFamily)
+                  .fontSize(13)
+                  .lineHeight(readerLineHeightFp(18, 13))
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
+              }
+              .height(36)
+              .padding({ left: 14, right: 14 })
+              .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+              .attributeModifier(new ReaderPressFeedback(
+                readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),
+                this.appThemeScheme,
+                18,
+                18,
+                this.active,
+              ))
+              .accessibilityText('返回')
+              .onClick((): void => { if (this.mounted && this.active) this.onBack?.(); });
+            }
+          }.margin({ top: 18 }).justifyContent(FlexAlign.Center);
+        }
+      }.width('100%').constraintSize({ minHeight: this.availableHeight() }).justifyContent(FlexAlign.Center)
+        .onClick((): void => { if (this.mounted && this.active) this.onToggleControl?.(); });
     }.width('100%').height('100%').scrollBar(BarState.Off)
       .padding({ left: SOURCE_SWITCH_VISUAL.switchPadding, right: SOURCE_SWITCH_VISUAL.switchPadding, top: this.topInset, bottom: this.bottomInset })
       .backgroundColor(readerAppColor('TOK_SS_PROGRESS_BG', this.appThemeScheme))

@@ -1,6 +1,6 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
-import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline,
   readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { FrameCallback } from '@kit.ArkUI';
@@ -442,7 +442,11 @@ export struct ReaderSelectPanel {
     .borderRadius(this.panelRadius())
     .opacity(this.panelOpacity)
     .scale({ x: 1, y: this.panelScaleY, centerY: 0 })
-    .shadow(this.panelMaterial().native || this.panelMaterial().frosted ? READER_NO_SHADOW : this.panelShadow())
+    .shadow(this.panelMaterial().native ? READER_NO_SHADOW :
+      this.panelMaterial().frosted ?
+        (this.variant === 'sourceGroup' || this.variant === 'appearanceLibrary' ?
+          readerFrostedSurfaceElevation('popover', this.appThemeScheme) : READER_NO_SHADOW) :
+        this.panelShadow())
     .clip(false)
     .onAppear((): void => {
       this.layoutOverlay?.mount(this.getUIContext(), this.nativeAnchorId);

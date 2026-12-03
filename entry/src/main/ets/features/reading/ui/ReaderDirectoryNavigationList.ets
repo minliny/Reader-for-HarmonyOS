@@ -551,7 +551,11 @@ export struct ReaderDirectoryNavigationList {
     if (plan.startAtCatalogTop) {
       if (!this.layoutReady) return;
       try {
-        this.scroller.scrollToIndex(0, false, ScrollAlign.START);
+        if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0) {
+          this.scroller.scrollEdge(Edge.Top);
+        } else {
+          this.scroller.scrollToIndex(0, false, ScrollAlign.START);
+        }
         this.initialPositionPending = false;
         this.positionPlan = undefined;
       } catch (_detached) { /* The first native layout can still admit this plan. */ }
@@ -848,8 +852,7 @@ export struct ReaderDirectoryNavigationList {
       44 + MANGA_DIRECTORY_VISUAL.groupPaddingY * 2,
       MANGA_DIRECTORY_VISUAL.groupLineHeight * this.mangaFontScale() + MANGA_DIRECTORY_VISUAL.groupPaddingY * 2) +
       this.mangaGroupSpacing({ node, index, key: node.nodeId }) :
-      Math.max(MANGA_DIRECTORY_VISUAL.namedMinHeight, MANGA_DIRECTORY_VISUAL.namedPaddingY * 2 +
-        MANGA_DIRECTORY_VISUAL.namedLineHeight * this.mangaFontScale() + MANGA_DIRECTORY_VISUAL.gridBorder);
+      Math.max(48, 16 + MANGA_DIRECTORY_VISUAL.namedLineHeight * this.mangaFontScale() + MANGA_DIRECTORY_VISUAL.gridBorder);
   }
 
   private isCurrentMangaNode(item: ReaderDirectoryNavigationItem): boolean {
@@ -1171,14 +1174,25 @@ export struct ReaderDirectoryNavigationList {
     }
   }
 
+  private textRowBorder(active: boolean): BorderOptions {
+    if (this.compactSheet) {
+      return !active ? { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } :
+        { width: 0 };
+    }
+    if (this.expandedLayout) {
+      return active ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) } : { width: 0 };
+    }
+    return { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } };
+  }
+
   @Builder
   private textChapterRow(node: ReaderDirectoryNavigationNode, active: boolean, viewId: string) {
     Row() {
       if (active) {
         Row()
           .width(3)
-          .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : this.rowHeight)
-          .borderRadius(1.5)
+          .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : Math.max(24, this.rowHeight - 16))
+          .borderRadius(this.compactSheet ? 1.5 : { topRight: 2, bottomRight: 2 })
           .margin({ left: this.compactSheet ? 4 : 0 })
           .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
       }
@@ -1186,8 +1200,8 @@ export struct ReaderDirectoryNavigationList {
         title: node.title, label: this.textRowAccessibility(node),
         focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
         compactSheet: this.compactSheet, expandedLayout: this.expandedLayout,
-        leftPadding: 9 + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
-        scheme: this.appThemeScheme, active: active,
+        leftPadding: (active ? 6 : 9) + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
+        scheme: this.appThemeScheme, active: active, showActiveBadge: active && !this.compactSheet,
         inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
         viewId: viewId,
         activate: (): void => {
@@ -1222,11 +1236,9 @@ export struct ReaderDirectoryNavigationList {
       if (node.kind === 'target' && node.chapterIndex !== undefined) {
         this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
       }
-    }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 6)
+    }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 0)
       .alignItems(VerticalAlign.Center)
-      .border(!active && (this.compactSheet || (!this.mangaDisplay && !this.expandedLayout)) ?
-        { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } :
-        this.expandedLayout && active ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) } : { width: 0 })
+      .border(this.textRowBorder(active))
       .backgroundColor(active ?
         (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
           readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) :

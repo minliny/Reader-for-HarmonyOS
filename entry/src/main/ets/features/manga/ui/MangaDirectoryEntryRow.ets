@@ -2,6 +2,7 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor, mangaDirectoryScale } from './MangaDirectoryVisual';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -148,23 +149,37 @@ export struct MangaDirectoryEntryRow {
     if (this.downloadable(entry)) {
       Stack() {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Image(this.liveEntry(entry)?.downloadState === 'completed' ?
-          (this.scheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
-          (this.scheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
-          .width(grid ? 12 : 15).height(grid ? 12 : 15).accessibilityLevel('no');
-      }.width(grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : 44).height(grid ? this.cellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2 :
-        Math.max(44, MANGA_DIRECTORY_VISUAL.namedLineHeight * this.fontScale()))
-        .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0,
-          this.interactionEnabled, this.pressedKey === `dl:${entry.index}`, false))
-        .accessibilityText(`管理${this.title(entry)}下载`)
-        .onTouch((event: TouchEvent): void => {
-          this.delayedPress.observe(event, `dl:${entry.index}`, this.interactionEnabled && this.downloadable(entry));
-        })
-        .onClick((): void => {
-          const current = this.liveEntry(entry);
-          if (current !== undefined && this.interactionEnabled && this.downloadable(current)) this.onDownloadEntry(current);
-        });
-      }.width(grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : 44)
+          if (!grid && this.liveEntry(entry)?.downloadState === 'completed') {
+            Row({ space: 3 }) {
+              Image(this.scheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check'))
+                .width(13).height(13).accessibilityLevel('no');
+              Text('已缓存').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+                .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true)
+                .fontSize(11).lineHeight('14fp').fontColor(readerAppColor('TOK_GREEN', this.scheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }.padding({ left: 6, right: 2 });
+          } else {
+            Image(this.liveEntry(entry)?.downloadState === 'completed' ?
+            (this.scheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
+            (this.scheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
+            .width(grid ? 12 : 15).height(grid ? 12 : 15).accessibilityLevel('no');
+          }
+        }.constraintSize({ minWidth: grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : 44 })
+          .width(grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : undefined)
+          .height(grid ? this.cellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2 :
+            Math.max(44, MANGA_DIRECTORY_VISUAL.namedLineHeight * this.fontScale()))
+          .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0,
+            this.interactionEnabled, this.pressedKey === `dl:${entry.index}`, false))
+          .accessibilityText(`管理${this.title(entry)}下载`)
+          .onTouch((event: TouchEvent): void => {
+            this.delayedPress.observe(event, `dl:${entry.index}`, this.interactionEnabled && this.downloadable(entry));
+          })
+          .onClick((): void => {
+            const current = this.liveEntry(entry);
+            if (current !== undefined && this.interactionEnabled && this.downloadable(current)) this.onDownloadEntry(current);
+          });
+      }.constraintSize({ minWidth: grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : 44 })
+        .width(grid ? MANGA_DIRECTORY_VISUAL.downloadGridWidth : undefined)
         .height(grid ? this.cellHeight() - MANGA_DIRECTORY_VISUAL.gridBorder * 2 : Math.max(44, MANGA_DIRECTORY_VISUAL.namedLineHeight * this.fontScale()))
         // Native child clicks win the default exclusive arena. If the child
         // is disabled, this inert actor prevents a chapter click behind it.
@@ -254,63 +269,91 @@ export struct MangaDirectoryEntryRow {
 
   @Builder
   private fullWidthEntryBody(entry: LocalReadingTocEntry) {
-    Row({ space: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupGap : MANGA_DIRECTORY_VISUAL.namedGap }) {
-      Column({ space: MANGA_DIRECTORY_VISUAL.contentGap }) {
-        Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Baseline }) {
-          Text(this.title(entry)).wordBreak(WordBreak.BREAK_WORD).flexShrink(1).constraintSize({ minWidth: 0 })
-            .fontFamily(this.facts(entry)?.group === true ? READER_FONT_NOTO_SANS_SC_UI_BOLD :
-              this.current(entry) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-            .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize)
-            .lineHeight(`${this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupLineHeight : MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
-            .fontWeight(this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupFontWeight :
-              this.current(entry) ? MANGA_DIRECTORY_VISUAL.currentFontWeight : MANGA_DIRECTORY_VISUAL.bodyFontWeight)
-            .fontColor(this.color(this.current(entry) ? 'accent' : 'ink'));
-          if (this.facts(entry)?.group === true && this.facts(entry)?.countComplete === true) {
-            Text(`${this.facts(entry)?.readableDescendantCount} 个可读条目`)
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
-              .fontColor(this.color('muted')).margin({ left: MANGA_DIRECTORY_VISUAL.groupCountGap })
-              .wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1);
+    Stack({ alignContent: Alignment.Start }) {
+      Row({ space: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupGap : MANGA_DIRECTORY_VISUAL.namedGap }) {
+        Column({ space: MANGA_DIRECTORY_VISUAL.contentGap }) {
+          if (this.facts(entry)?.group === true) {
+            Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Baseline }) {
+              Text(this.title(entry)).wordBreak(WordBreak.BREAK_WORD).flexShrink(1).constraintSize({ minWidth: 0 })
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+                .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize)
+                .lineHeight(`${MANGA_DIRECTORY_VISUAL.groupLineHeight}fp`)
+                .fontWeight(MANGA_DIRECTORY_VISUAL.groupFontWeight)
+                .fontColor(this.color('ink'));
+              if (this.facts(entry)?.countComplete === true) {
+                Text(`共 ${this.facts(entry)?.readableDescendantCount} 话`)
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
+                  .fontColor(this.color('muted')).margin({ left: MANGA_DIRECTORY_VISUAL.groupCountGap })
+                  .wordBreak(WordBreak.BREAK_WORD).constraintSize({ maxWidth: '100%' }).flexShrink(1);
+              }
+            }.width('100%');
+          } else {
+            Row({ space: 6 }) {
+              Text(this.title(entry)).flexShrink(1).constraintSize({ minWidth: 0 })
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontFamily(this.current(entry) ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.namedFontSize)
+                .lineHeight(`${MANGA_DIRECTORY_VISUAL.namedLineHeight}fp`)
+                .fontWeight(this.current(entry) ? FontWeight.Medium : MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+                .fontColor(this.color(this.current(entry) ? 'accent' : 'ink'));
+              if (this.current(entry)) {
+                Text('在读')
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+                  .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true)
+                  .fontSize(11).lineHeight('14fp').fontWeight(FontWeight.Medium)
+                  .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+                  .backgroundColor(this.color('accent'))
+                  .borderRadius(6)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .flexShrink(0)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              }
+            }.width('100%').alignItems(VerticalAlign.Center);
           }
           if (this.status(entry).length > 0) {
             Text(this.status(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
               .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
               .halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize)
               .lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`).fontColor(this.color('muted'))
-              .margin({ left: MANGA_DIRECTORY_VISUAL.contentGap }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.width('100%');
-        if (this.facts(entry)?.readableParent === true) {
-          Text('可阅读，含子目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
-            .fontColor(this.color('muted')).width('100%');
+          if (this.facts(entry)?.readableParent === true) {
+            Text('可阅读，含子目录').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
+              .fontColor(this.color('muted')).width('100%');
+          }
+          if (this.query.trim().length > 0 && this.contextTitle(entry).length > 0) {
+            Text(this.contextTitle(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
+              .fontColor(this.color('muted')).width('100%');
+          }
+        }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
+        this.download(entry, false);
+        if (this.branchControlsEnabled && this.facts(entry)?.group === true && this.facts(entry)?.hasChildren === true) {
+          this.branchToggle(entry);
+        } else if (this.liveEntry(entry)?.navigable === false) {
+          Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
+            .fontColor(this.color('muted')).flexShrink(0);
+        } else if (this.liveEntry(entry)?.navigable === undefined) {
+          Text('状态待确认').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
+            .fontColor(this.color('muted')).flexShrink(0);
         }
-        if (this.query.trim().length > 0 && this.contextTitle(entry).length > 0) {
-          Text(this.contextTitle(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
-            .fontColor(this.color('muted')).width('100%');
-        }
-      }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
-      this.download(entry, false);
-      if (this.branchControlsEnabled && this.facts(entry)?.group === true && this.facts(entry)?.hasChildren === true) {
-        this.branchToggle(entry);
-      } else if (this.liveEntry(entry)?.navigable === false) {
-        Text('暂不可读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
-          .fontColor(this.color('muted')).flexShrink(0);
-      } else if (this.liveEntry(entry)?.navigable === undefined) {
-        Text('状态待确认').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
-          .fontColor(this.color('muted')).flexShrink(0);
-      } else if (this.current(entry)) {
-        Text('正在读').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
-          .fontColor(this.color('accent')).flexShrink(0);
-      } else {
-        Image(this.scheme === 'night' ? $r('app.media.manga_sheet_chevron_right_theme_night') :
-          $r('app.media.manga_sheet_chevron_right')).width(13).height(13);
+      }.width('100%')
+        .padding({ left: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX :
+            this.query.trim().length > 0 || this.showContext || (this.liveEntry(entry)?.level ?? 1) <= 1 ? 16 : MANGA_DIRECTORY_VISUAL.childPaddingLeft,
+          right: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX : 16,
+          top: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 8,
+          bottom: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 8 });
+      if (this.facts(entry)?.group !== true && this.current(entry)) {
+        Row()
+          .width(3)
+          .height(32)
+          .borderRadius({ topRight: 2, bottomRight: 2 })
+          .backgroundColor(this.color('accent'))
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
       }
     }.width('100%').layoutWeight(this.branchControlsEnabled && this.facts(entry)?.readableParent === true ? 1 : 0)
-      .constraintSize({ minHeight: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupMinHeight : MANGA_DIRECTORY_VISUAL.namedMinHeight })
-      .padding({ left: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX :
-          this.query.trim().length > 0 || this.showContext || (this.liveEntry(entry)?.level ?? 1) <= 1 ? MANGA_DIRECTORY_VISUAL.namedPaddingX : MANGA_DIRECTORY_VISUAL.childPaddingLeft,
-        right: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX : MANGA_DIRECTORY_VISUAL.namedPaddingX,
-        top: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : MANGA_DIRECTORY_VISUAL.namedPaddingY,
-        bottom: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : MANGA_DIRECTORY_VISUAL.namedPaddingY })
+      .constraintSize({ minHeight: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupMinHeight :
+        Math.max(48, Math.ceil(MANGA_DIRECTORY_VISUAL.namedLineHeight * this.fontScale()) + 16) })
       .margin({ top: this.row.groupSpacing ?? 0 })
       .border({ width: { bottom: this.facts(entry)?.group === true ||
         this.branchControlsEnabled && this.facts(entry)?.readableParent === true ? 0 : MANGA_DIRECTORY_VISUAL.gridBorder }, color: this.color('line') })
@@ -357,7 +400,6 @@ export struct MangaDirectoryEntryRow {
         }.width('100%').padding({ top: this.row.runStart === false ? 0 : MANGA_DIRECTORY_VISUAL.gridRunMargin,
           bottom: this.row.runEnd === false ? MANGA_DIRECTORY_VISUAL.gridGap : MANGA_DIRECTORY_VISUAL.gridRunMargin });
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
-      .border({ width: { top: this.row.startIndex === 0 ? MANGA_DIRECTORY_VISUAL.gridBorder : 0 }, color: this.color('line') });
+    }.width('100%').alignItems(HorizontalAlign.Start);
   }
 }
