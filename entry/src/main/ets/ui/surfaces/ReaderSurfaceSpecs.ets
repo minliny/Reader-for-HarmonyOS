@@ -591,13 +591,14 @@ export function resolveDialogSpec(id: DialogSpecId): DialogSurfaceSpec {
  * and width; the sheet content reads one shared contract for its measured
  * frame, handle, title and action rows.
  */
-export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet' | 'settings-select';
+export type SheetSpecId = 'bookshelf-book-action' | 'search-result-filter' | 'search-task-status' | 'download-sheet' | 'settings-select' | 'source-v9-check';
 
 export interface SheetSurfaceSpecOptions {
   readonly compactHeader?: boolean;
   readonly maxWidth?: number;
   readonly horizontalInset?: number;
   readonly titleInset?: number;
+  readonly titleBottom?: number;
   readonly contentBottom?: number;
   readonly hostBackgroundRole?: ReaderAppColorRole;
   readonly hostBorderRole?: ReaderAppColorRole;
@@ -645,6 +646,7 @@ export class SheetSurfaceSpec {
     if (options?.horizontalInset !== undefined) this.horizontalInset = options.horizontalInset;
     if (options?.titleInset !== undefined) this.titleInset = options.titleInset;
     else if (options?.horizontalInset !== undefined) this.titleInset = options.horizontalInset;
+    if (options?.titleBottom !== undefined) this.titleBottom = options.titleBottom;
     if (options?.contentBottom !== undefined) this.contentBottom = options.contentBottom;
     if (options?.hostBackgroundRole !== undefined) this.hostBackgroundRole = options.hostBackgroundRole;
     if (options?.hostBorderRole !== undefined) this.hostBorderRole = options.hostBorderRole;
@@ -667,6 +669,13 @@ const SHEET_SPECS: Record<SheetSpecId, SheetSurfaceSpec> = {
     contentBottom: 20,
     hostBackgroundRole: 'app.surface.sheetBacking',
     hostBorderRole: 'app.border.sheetTopSubtle',
+  }),
+  'source-v9-check': new SheetSurfaceSpec(true, {
+    maxWidth: READER_BOTTOM_SHEET_MAX_WIDTH,
+    horizontalInset: 20,
+    titleInset: 20,
+    titleBottom: 0,
+    contentBottom: 16,
   }),
 };
 

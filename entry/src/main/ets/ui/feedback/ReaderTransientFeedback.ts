@@ -5,8 +5,21 @@ export const READER_TRANSIENT_HOST_STORAGE_KEY: string = 'readerTransientHost';
  * route/recovery facts with more text keep the extended reading beat. */
 export const READER_FEEDBACK_BRIEF_MS: 2000 = 2000;
 export const READER_FEEDBACK_EXTENDED_MS: 2200 = 2200;
+export const READER_FEEDBACK_ACTION_MS: 5000 = 5000;
+export const READER_FEEDBACK_ACTION_LONG_MS: 6000 = 6000;
 /** Repeated facts from the same owner inside this window are deduplicated. */
 export const READER_FEEDBACK_DEDUPE_MS: 2000 = 2000;
+
+export interface ReaderTransientAction {
+  readonly label: string;
+  readonly onAction: () => void;
+}
+
+interface ReaderTransientActionRegistration {
+  readonly generation: number;
+  readonly label: string;
+  readonly onAction: () => void;
+}
 
 interface ReaderTransientHostRegistration { id: number; priority: number; }
 let nextHostId: number = 0;
@@ -29,6 +42,7 @@ interface ReaderTransientTextRegistration {
 
 // The optional observer belongs to one published generation and stays outside AppStorage.
 let transientTextRegistration: ReaderTransientTextRegistration | undefined;
+let transientActionRegistration: ReaderTransientActionRegistration | undefined;
 let hostPublishedKey: string = '';
 let hostPublishedAt: number = -1;
 type ReaderSourceActionHandler = (action: string, sourceId: string | undefined) => boolean;
@@ -109,12 +123,33 @@ export function retireReaderTransientToast(generation: number): void {
   AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
     visible: false, generation: current.generation, title: current.title, message: current.message,
     duration: current.duration, key: current.key, tone: current.tone,
+    mark: current.mark ?? '', actionLabel: '',
   });
+  if (transientActionRegistration?.generation === generation) {
+    transientActionRegistration = undefined;
+  }
   if (transientTextRegistration?.generation === generation) {
     const retired = transientTextRegistration;
     transientTextRegistration = undefined;
     notifyTransientTextRetired(retired);
   }
+}
+
+export function invokeReaderTransientAction(generation: number, hostId: number): boolean {
+  const registration = transientActionRegistration;
+  if (registration === undefined || registration.generation !== generation || hostId <= 0) return false;
+  const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+  if (current?.visible !== true || current.generation !== generation ||
+    AppStorage.get<number>(READER_TRANSIENT_HOST_STORAGE_KEY) !== hostId ||
+    AppStorage.get<boolean>('readerAppForeground') === false) return false;
+  transientActionRegistration = undefined;
+  retireReaderTransientToast(generation);
+  try {
+    registration.onAction();
+  } catch (_) {
+    // Owner callback errors are handled by the owner and must not crash the toast host.
+  }
+  return true;
 }
 
 
@@ -129,6 +164,8 @@ export interface ReaderTransientToastState {
   duration: number;
   key: string;
   tone: 'info' | 'success' | 'error';
+  mark?: string;
+  actionLabel?: string;
 }
 
 export function createReaderTransientToastState(): ReaderTransientToastState {
@@ -140,6 +177,8 @@ export function createReaderTransientToastState(): ReaderTransientToastState {
     duration: READER_FEEDBACK_BRIEF_MS,
     key: '',
     tone: 'info',
+    mark: '',
+    actionLabel: '',
   };
 }
 
@@ -158,8 +197,10 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
     const previous = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY) ??
       createReaderTransientToastState();
     const generation = Number.isSafeInteger(previous.generation) ? previous.generation + 1 : 1;
+    transientActionRegistration = undefined;
     AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
       visible: true, generation, title: '', message: normalized, duration, key, tone: 'info',
+      mark: '', actionLabel: '',
     });
     hostPublishedKey = key;
     hostPublishedAt = now;
@@ -169,12 +210,14 @@ export function publishReaderTransientFeedbackFromHost(message: string, duration
 
 export interface ReaderTransientFeedbackOptions {
   message: string;
-  duration?: 2000 | 2200;
+  duration?: 2000 | 2200 | 5000 | 6000;
   key?: string;
   dedupeMs?: number;
   /** Optional title for a fact with a useful secondary detail. */
   title?: string;
   tone?: 'info' | 'success' | 'error';
+  mark?: string;
+  action?: ReaderTransientAction;
   textObserver?: ReaderTransientTextObserver;
 }
 
@@ -200,11 +243,18 @@ export class ReaderTransientFeedback {
       const previous = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY) ??
         createReaderTransientToastState();
       const generation = Number.isSafeInteger(previous.generation) ? previous.generation + 1 : 1;
-      const duration = options.duration ?? READER_FEEDBACK_BRIEF_MS;
+      const actionLabel = options.action?.label.trim() ?? '';
+      const duration = options.duration ?? (actionLabel.length > 0 ? READER_FEEDBACK_ACTION_MS : READER_FEEDBACK_BRIEF_MS);
       const previousText = transientTextRegistration;
+      const previousAction = transientActionRegistration;
       const registration: ReaderTransientTextRegistration | undefined = options.textObserver === undefined ? undefined :
         { generation, durationMs: duration, observer: options.textObserver };
+      const actionRegistration: ReaderTransientActionRegistration | undefined =
+        actionLabel.length > 0 && options.action !== undefined
+          ? { generation, label: actionLabel, onAction: options.action.onAction }
+          : undefined;
       transientTextRegistration = registration;
+      transientActionRegistration = actionRegistration;
       try {
         AppStorage.setOrCreate<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY, {
           visible: true,
@@ -214,9 +264,12 @@ export class ReaderTransientFeedback {
           duration,
           key,
           tone: options.tone ?? 'info',
+          mark: options.mark?.trim() ?? '',
+          actionLabel,
         });
       } catch (error) {
         if (transientTextRegistration === registration) transientTextRegistration = previousText;
+        if (transientActionRegistration === actionRegistration) transientActionRegistration = previousAction;
         throw error;
       }
       this.lastKey = key;

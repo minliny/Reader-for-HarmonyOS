@@ -112,7 +112,8 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         .backgroundColor(replaceBackground).borderRadius(12);
       return;
     }
-    if (this.id === 'bookshelf-book-action' || this.id === 'search-result-filter' || this.id === 'search-task-status') {
+    if (this.id === 'bookshelf-book-action' || this.id === 'search-result-filter' ||
+      this.id === 'search-task-status' || this.id === 'source-v9-check') {
       // ReaderBottomSheet owns the frame and merged bottom padding (max(spec.contentBottom, bottomSafeInset)).
       instance.width('100%');
       return;
