@@ -186,6 +186,7 @@ export type NativeReaderCoreModule = {
   readPreparedEntry?(runtime: NativeRuntimeHandle, paramsJson: string): string;
   cancelRequest(runtime: NativeRuntimeHandle, requestId: number): void;
   readEvent(runtime: NativeRuntimeHandle, timeoutMs?: number): string | null;
+  setEventWakeup?(runtime: NativeRuntimeHandle, callback: (() => void) | null): void;
   pendingEventCount(runtime: NativeRuntimeHandle): number;
   /** Both functions must be present before selecting receipt-based delivery. */
   enableEventAcknowledgements?(runtime: NativeRuntimeHandle): void;
@@ -584,6 +585,7 @@ export class ReaderCoreRuntime {
   private readonly abandonedRequestIds = new Set<number>();
   private nextRequestId = 1;
   private closed = false;
+  private readonly hasPushWakeup: boolean;
   private capabilityRouter: CapabilityRouter | null = null;
   private readonly activeHostRequests = new Map<number, ReaderCoreHostRequestEvent>();
   private readonly resultWaiters = new Map<number, Set<ResultWaiter>>();
@@ -596,6 +598,17 @@ export class ReaderCoreRuntime {
     if (this.deliveryMode === "explicitAck") {
       try { nativeModule.enableEventAcknowledgements!(this.runtime); }
       catch (error) { nativeModule.releaseRuntime(this.runtime); throw error; }
+    }
+    this.hasPushWakeup = typeof nativeModule.setEventWakeup === "function";
+    if (this.hasPushWakeup) {
+      try {
+        nativeModule.setEventWakeup!(this.runtime, () => {
+          this.onNativeWakeup();
+        });
+      } catch (error) {
+        nativeModule.releaseRuntime(this.runtime);
+        throw error;
+      }
     }
   }
 
@@ -690,6 +703,13 @@ export class ReaderCoreRuntime {
     this.acceptedRequestIds.clear();
     this.diagnosticRequestMethods.clear();
     this.terminalMetadata.length = 0;
+    if (this.hasPushWakeup) {
+      try {
+        this.native.setEventWakeup?.(this.runtime, null);
+      } catch (_) {
+        // Ignore teardown wakeup unregister errors during runtime close.
+      }
+    }
     this.native.releaseRuntime(this.runtime);
   }
 
@@ -884,7 +904,10 @@ export class ReaderCoreRuntime {
         const event = this.takePendingForRequest(requestId);
         if (event === null) {
           if (parkedForNative && Date.now() >= deadline) break;
-          await this.waitForNativePoll(waiter, Math.min(Date.now() + pollMs, deadline), !parkedForNative);
+          const wakeAt = this.hasPushWakeup
+            ? (options.shouldCancel ? Math.min(Date.now() + 100, deadline) : deadline)
+            : Math.min(Date.now() + pollMs, deadline);
+          await this.waitForNativePoll(waiter, wakeAt, !parkedForNative);
           parkedForNative = true;
           continue;
         }
@@ -1190,6 +1213,11 @@ export class ReaderCoreRuntime {
     });
   }
 
+  private onNativeWakeup(): void {
+    if (this.closed) return;
+    this.driveNativePoll();
+  }
+
   private kickNativePoll(): void {
     if (this.closed || this.nativePollWaits.size === 0 || this.nativePollQueued ||
         (this.nativePollTimer !== undefined && this.nativePollTimerAt <= Date.now())) return;
@@ -1444,7 +1472,7 @@ function readTimeoutMs(value: number | undefined): number {
 }
 
 function readPollMs(value: number | undefined): number {
-  const pollMs = value ?? 10;
+  const pollMs = value ?? 80;
   if (!isNonNegativeSafeInteger(pollMs) || pollMs === 0) {
     throw new Error("pollMs must be a positive safe integer");
   }
