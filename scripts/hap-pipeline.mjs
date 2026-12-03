@@ -7,8 +7,8 @@ import { prepareAppIdentity } from './lib/app-build-context.mjs';
 import { build, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, retentionLimit, runNativePreflightWorker,
   syncNative, syncSigning } from './hap-pipeline/build-and-sign.mjs';
 import { LOCAL_HDC_SERVER, REMOTE_VM_HDC_SERVER, discoverSingleConnectedTarget, inspectDeployment, installDeployment,
-  parseConnectedTargets, resolveHdcServer, resolveManifestPath, seedPreverifiedManifest, verifyManifest,
-  verifyManifestWithInspector, withDeploymentHdcSession } from './hap-pipeline/deploy-and-verify.mjs';
+  parseConnectedTargets, resolveHdcServer, resolveManifestPath, seedPreverifiedManifest, startDeploymentPreflight,
+  verifyManifest, verifyManifestWithInspector, withDeploymentHdcSession } from './hap-pipeline/deploy-and-verify.mjs';
 import { buildFontsPack, syncFontsPack } from './hap-pipeline/fonts-pack.mjs';
 import { DEFAULT_ARTIFACT_ROOT, applyHapRetention, planHapRetention, withArtifactLock, withHapRunLock } from './hap-pipeline/locks-and-retention.mjs';
 import { resolveHarmonyTool } from './lib/harmony-toolchain.mjs';
@@ -87,7 +87,7 @@ function parseOptions(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (options.has(key)) fail(`duplicate argument: ${key}`, 2);
-    if (key === '--live-sources' || key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--lean-fonts') {
+    if (key === '--live-sources' || key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--lean-fonts' || key === '--backup-storage') {
       options.set(key, true);
       continue;
     }
@@ -102,13 +102,13 @@ function usage() {
   console.error(`Usage:
   node scripts/hap-pipeline.mjs identity [--channel DEV] [--abi arm64-v8a|x86_64] [--build-mode debug|release]
   node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--lean-fonts] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--live-source-ids <exact IDs> --rationale <necessity>] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
-  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--lean-fonts] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--no-launch] [--keep-runs 10]
+  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--lean-fonts] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
   node scripts/hap-pipeline.mjs prune [--artifact-root <directory>] [--keep-runs 10] [--apply]
   node scripts/hap-pipeline.mjs sync-signing [--profile <private-local-profile.json5>]
   node scripts/hap-pipeline.mjs sync-native [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [sync-core alias]
   node scripts/hap-pipeline.mjs verify --manifest <manifest.json|latest>
   node scripts/hap-pipeline.mjs inspect --manifest <manifest.json|latest> --artifact signed --target <exact> <route flags>
-  node scripts/hap-pipeline.mjs install --manifest <manifest.json|latest> --artifact signed --target <exact> <route flags> [--no-launch]
+  node scripts/hap-pipeline.mjs install --manifest <manifest.json|latest> --artifact signed --target <exact> <route flags> [--backup-storage] [--no-launch]
   node scripts/hap-pipeline.mjs deploy-remote-vm [--manifest <manifest.json|latest>] [--target <exact>] [--no-launch]
   node scripts/hap-pipeline.mjs build-fonts
   node scripts/hap-pipeline.mjs sync-fonts --target <exact> <route flags> [--manifest <fonts-manifest.json>]
@@ -161,7 +161,7 @@ function resolveRemoteVmDeployOptions(options) {
 function splitBuildAndInstallOptions(options) {
   const buildAllowed = new Set(['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts',
     '--signing', '--live-sources', '--live-source-ids', '--keep-runs', '--artifact-root', '--contracts-scope', '--rationale']);
-  const deployAllowed = new Set(['--target', '--target-kind', '--vm-location', '--vm-log', '--no-launch']);
+  const deployAllowed = new Set(['--target', '--target-kind', '--vm-location', '--vm-log', '--backup-storage', '--no-launch']);
   const buildOptions = new Map();
   const deployOptions = new Map([['--artifact', 'signed']]);
   for (const [key, value] of options.entries()) {
@@ -210,7 +210,14 @@ async function main() {
   else if (command === 'build') await build(options, verifyManifestWithInspector);
   else if (command === 'build-and-install') {
     const { buildOptions, deployOptions, route } = splitBuildAndInstallOptions(options);
-    const built = await build(buildOptions, verifyManifestWithInspector);
+    const preflightTask = deployOptions.has('--target') ? startDeploymentPreflight(deployOptions) : undefined;
+    let built;
+    try {
+      built = await build(buildOptions, verifyManifestWithInspector);
+    } catch (error) {
+      preflightTask?.promise.catch(() => {});
+      throw error;
+    }
     seedPreverifiedManifest(built.manifestPath, built.verified);
     deployOptions.set('--manifest', built.manifestPath);
     if (!deployOptions.has('--target')) {
@@ -220,7 +227,7 @@ async function main() {
       ));
     }
     await withDeploymentHdcSession(deployOptions, () => withHapRunLock(dirname(built.manifestPath),
-      () => installDeployment(deployOptions)), { preflight: true });
+      () => installDeployment(deployOptions)), { preflight: true, preflightTask });
   }
   else if (command === 'sync-signing') syncSigning(options);
   else if (command === 'sync-native' || command === 'sync-core') {

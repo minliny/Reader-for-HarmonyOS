@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { contentSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
 import { assertBuildTools } from '../../tools/reader-build-tools.mjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
-import { assertPrivateFilePermissions } from '../lib/private-file.cjs';
+import { assertPrivateFilePermissions, restrictPrivateFilePermissions } from '../lib/private-file.cjs';
 import { regularInputSnapshot, sameIdentity, snapshotFileRecords as snapshottedFiles,
   captureSealedInputSnapshot } from '../lib/regular-input-snapshot.mjs';
 import { measureBuildStep, run } from './pipeline-runtime.mjs';
@@ -14,11 +14,22 @@ import { BUILD_INPUTS, DEPENDENCY_INPUTS, REPO_ROOT, assertResolvedCorePackage, 
   fail, fileRecord, sha256Bytes, snapshotSubset, sourceSnapshot } from './workspace-fingerprint.mjs';
 
 export function writeSandboxFile(path, bytes, mode) {
+  const expectedMode = process.platform === 'win32' ? ((mode & 0o200) ? 0o666 : 0o444) : mode;
+  const needsWindowsPrivateAcl = process.platform === 'win32' && (mode & 0o077) === 0;
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat?.isFile() && (stat.mode & 0o777) === mode && readFileSync(path).equals(bytes)) return;
+  if (stat?.isFile() && (stat.mode & 0o777) === expectedMode && readFileSync(path).equals(bytes)) {
+    if (!needsWindowsPrivateAcl) return;
+    try {
+      assertPrivateFilePermissions(path);
+    } catch {
+      restrictPrivateFilePermissions(path);
+    }
+    return;
+  }
   if (stat && !stat.isFile()) rmSync(path, { recursive: true });
   writeFileSync(path, bytes, { mode });
   chmodSync(path, mode);
+  if (needsWindowsPrivateAcl) restrictPrivateFilePermissions(path);
 }
 
 export function copySourceSandbox(source, destination, sandboxRoot, {
@@ -106,6 +117,7 @@ export function copySourceSandbox(source, destination, sandboxRoot, {
     for (const name of readdirSync(origin)) {
       const input = resolve(origin, name);
       if (skipCopy(input)) continue;
+      const local = toPosix(input);
       const output = resolve(target, name);
       const originStat = lstatSync(input, { bigint: true });
       const targetStat = lstatSync(output, { bigint: true, throwIfNoEntry: false });
@@ -144,7 +156,11 @@ export function copySourceSandbox(source, destination, sandboxRoot, {
   for (const [path, { bytes, mode }] of overrides) writeSandboxFile(resolve(destination, path), bytes, mode);
   const files = before.files.filter(file => !omit(file.path)).map(file => {
     const override = overrides.get(file.path);
-    return override ? { ...file, mode: override.mode, bytes: override.bytes.length, sha256: sha256Bytes(override.bytes) } : file;
+    if (!override) return file;
+    const effectiveMode = process.platform === 'win32'
+      ? ((override.mode & 0o200) ? 0o666 : 0o444)
+      : override.mode;
+    return { ...file, mode: effectiveMode, bytes: override.bytes.length, sha256: sha256Bytes(override.bytes) };
   });
   const expected = snapshottedFiles(files, BUILD_INPUTS);
   assertSnapshotUnchanged(expected, measureBuildStep('verifyCopiedInputs', () =>
@@ -174,6 +190,20 @@ export function resolveSandboxDependencies(sandboxRoot, sandboxRepo, sourceBefor
   measureBuildStep('ohpm', () => run(ohpm, ['install', '--no-link', '--cache', resolve(sandboxRoot, 'ohpm-cache')], {
     cwd: resolve(sandboxRepo, 'entry'), stdio: 'inherit',
   }));
+  if (process.platform === 'win32') {
+    for (const file of dependencies.files) {
+      if (!/(?:^|\/)oh-package-lock\.json5$/.test(file.path)) continue;
+      const lockPath = resolve(sandboxRepo, file.path);
+      if (!existsSync(lockPath)) continue;
+      const raw = readFileSync(lockPath);
+      if (raw.includes(0x0d)) {
+        const normalized = Buffer.from(raw.toString('utf8').replaceAll('\r\n', '\n'), 'utf8');
+        if (normalized.length === file.bytes && sha256Bytes(normalized) === file.sha256) {
+          writeFileSync(lockPath, normalized);
+        }
+      }
+    }
+  }
   measureBuildStep('verifyDependencyInputs', () => assertSnapshotUnchanged(dependencies,
     regularInputSnapshot(sandboxRepo, DEPENDENCY_INPUTS, 'Sandbox dependency inputs'), 'dependency manifests and vendor SDK'));
   measureBuildStep('verifyInstalledCorePackage', () => assertResolvedCorePackage(sandboxRepo, vendor));

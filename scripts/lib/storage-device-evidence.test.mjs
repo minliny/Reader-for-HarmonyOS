@@ -31,9 +31,8 @@ function prepareToolInputs(t) {
     coreInputFingerprint: hash('fixture Core inputs'),
     contractSha256: hash('fixture storage contract'),
   };
-  const host = 'fixture-host';
   const inspector = join(cache, 'storage-inspector');
-  const examples = join(cache, host, 'debug/examples');
+  const examples = join(cache, 'debug/examples');
   mkdirSync(inspector);
   mkdirSync(examples, { recursive: true });
 
@@ -47,7 +46,7 @@ function prepareToolInputs(t) {
   writeFileSync(join(examples, 'storage_inspect'), binary);
   writeFileSync(join(inspector, 'core-input-snapshot.json'), snapshot);
   writeFileSync(join(inspector, 'identity.json'), JSON.stringify({
-    format: 'reader.storage-inspector-build', version: 1, platform: process.platform, arch: process.arch, host,
+    format: 'reader.storage-inspector-build', version: 1, platform: process.platform, arch: process.arch, host: `${process.platform}-${process.arch}`,
     binarySha256: hash(binary), binaryBytes: Buffer.byteLength(binary), snapshotSha256: hash(snapshot), ...candidate,
   }));
   return candidate;

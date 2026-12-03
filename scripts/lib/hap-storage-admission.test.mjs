@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deploymentRoute, deploymentSigningRoute, assertInstalledDeploymentIdentity, hdcRouteEvidence,
   resolveHdcServer } from '../hap-pipeline.mjs';
+import { verifyDeviceStartupAdmission } from '../hap-pipeline/deploy-and-verify.mjs';
 import { embeddedStorageCompatibility, readInstalledSqliteVersion, readInstalledStorageLineage, storageUpdateRoute, validateStorageTransitionProof, bindStorageTransitionTarget, storageTransitionResources, readStoppedStorageTransitionState, STORAGE_TRANSITION_CONTRACT, STORAGE_TRANSITION_CASES, LIBRARY47_OBJECT_SET_SHA256 } from './hap-storage-admission.mjs';
 import { collectStorageAdmission, installedStorageIdentity, releaseStorageAdmission, revalidateStorageAdmission,
   storageAdmissionAllowed } from './storage-deployment-admission.mjs';
@@ -323,10 +324,18 @@ test('actual deployment resolution never reads live headers or logs and revalida
   assert.throws(() => revalidateStorageAdmission(inspected.storageAdmission), /untrusted/);
   releaseStorageAdmission(inspected.storageAdmission);
 
+  // Default install without --backup-storage skips external host DB pull.
+  const defaultInstall = resolveActual(options, 'install');
+  assert.equal(defaultInstall.route.allowed, true, defaultInstall.route.reason);
+  assert.equal(defaultInstall.storageAdmission, undefined);
+  assert.equal(defaultInstall.backupStorage, false);
+  assert.equal(collections, 1);
+
+  options.set('--backup-storage', true);
   options.set('--storage-transition', '/synthetic/proof.json');
   assert.throws(() => resolveActual(options, 'install'), /requires live storage admission/);
   assert.equal(collections, 1);
-  assert.equal(metadataReads, 1);
+  assert.equal(metadataReads, 2);
   options.delete('--storage-transition');
 
   const admitted = resolveActual(options, 'install');
@@ -446,5 +455,47 @@ test('actual install checks UID before start and rejects the old missing-UID-fen
   const stale = invoke(pipelineSource, { staleBeforeReplacement: true });
   assert.match(stale.error?.message ?? '', /stale source/);
   assert.deepEqual(stale.calls, ['lock', 'revalidate', 'release', 'cleanup']);
+});
+
+test('verifyDeviceStartupAdmission admits matching bootstrap and Core hilog markers and rejects recovery failure', () => {
+  const buildId = 'a'.repeat(64);
+  const ok = verifyDeviceStartupAdmission({
+    target: '127.0.0.1:5555',
+    bundleName,
+    expectedCoreBuildId: buildId,
+    timeoutMs: 1000,
+    intervalMs: 10,
+    runHdc: args => {
+      if (args.at(-1) === `pidof ${bundleName}`) return { status: 0, stdout: '4567\n' };
+      return {
+        status: 0,
+        stdout: [
+          `12-03 00:00:01.000  4567  4567 I A005244/Reader: Storage bootstrap identity: ${JSON.stringify({ schemaVersion: 1, buildId, contractSha256: 'b'.repeat(64), coreInputFingerprint: 'c'.repeat(64), matched: true })}`,
+          `12-03 00:00:01.050  4567  4567 I A005244/Reader: Core build identity: ${JSON.stringify({ schemaVersion: 1, buildId, sqliteUserVersion: 47 })}`,
+          `12-03 00:00:01.060  4567  4567 I A005244/Reader: READER_STARTUP ${JSON.stringify({ stage: 'startup.runtime-published', status: 'ready' })}`,
+        ].join('\n'),
+      };
+    },
+  });
+  assert.equal(ok.status, 'PASS');
+  assert.equal(ok.pid, 4567);
+  assert.equal(ok.bootstrapIdentityMatched, true);
+  assert.equal(ok.sqliteUserVersion, 47);
+  assert.equal(ok.runtimePublished, true);
+
+  assert.throws(() => verifyDeviceStartupAdmission({
+    target: '127.0.0.1:5555',
+    bundleName,
+    expectedCoreBuildId: buildId,
+    timeoutMs: 1000,
+    intervalMs: 10,
+    runHdc: args => {
+      if (args.at(-1) === `pidof ${bundleName}`) return { status: 0, stdout: '4568\n' };
+      return {
+        status: 0,
+        stdout: '12-03 00:00:02.000  4568  4568 E A005244/Reader: Core or confirmed restore recovery failed summary=code=INTERNAL category=none cause=native-sqlite-open field=none detail=blocked',
+      };
+    },
+  }), /device startup storage admission failed after install without touching user data/);
 });
 

@@ -58,6 +58,7 @@ def main():
         source.execute("PRAGMA query_only=ON")
         destination = sqlite3.connect(logical)
         try:
+            destination.execute("PRAGMA synchronous=NORMAL")
             source.backup(destination)
             checked = destination.execute("PRAGMA quick_check").fetchall()
             if checked != [("ok",)]:

@@ -3,6 +3,7 @@
 // There is deliberately no CLI argument for an externally asserted PASS JSON.
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { portableSpawnSync, resolveHarmonyTool } from './harmony-toolchain.mjs';
@@ -134,6 +135,17 @@ function probeCopy(inspector, database) {
   return admission;
 }
 
+function resolveStorageDeploymentRoot() {
+  const configured = process.env.READER_STORAGE_DEPLOYMENT_DIR?.trim();
+  if (configured) return resolve(configured);
+  if (process.platform === 'linux' && /^\/mnt\/[a-z]\//i.test(hostRoot) &&
+      (Boolean(process.env.WSL_DISTRO_NAME) || existsSync('/proc/sys/fs/binfmt_misc/WSLInterop'))) {
+    // Stage 100MB+ SQLite backup/quick_check/inspector I/O on native Linux ext4 rather than WSL2 9P DrvFs.
+    return resolve(homedir(), '.local/share/reader-storage-deployment');
+  }
+  return resolve(hostRoot, '.reader-local/storage-deployment');
+}
+
 export function collectStorageDeviceEvidence(context) {
   if (context.bundleName !== 'io.reader.minliny' || !context.installed?.bundlePresent) throw new Error('a readable installed Reader sandbox is required to establish retained storage facts');
   // Missing/stale tools fail before stopping the application or acquiring data.
@@ -150,7 +162,8 @@ export function collectStorageDeviceEvidence(context) {
   requireStopped(context, bundle.uid);
   const before = deviceFiles(context);
   if (before[0].sha256 === null) throw new Error('no database found; missing or empty storage has not been proven by this collector');
-  const deploymentRoot = resolve(hostRoot, '.reader-local/storage-deployment');
+  const deploymentRoot = resolveStorageDeploymentRoot();
+  mkdirSync(deploymentRoot, { recursive: true, mode: 0o700 });
   pruneOldStorageDeployments(deploymentRoot);
   const directory = resolve(deploymentRoot, randomUUID());
   const raw = resolve(directory, 'raw');

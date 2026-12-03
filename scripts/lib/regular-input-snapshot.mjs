@@ -6,6 +6,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 
 const CHUNK_BYTES = 1024 ** 2;
 const MAX_WORKERS = 2;
+const toPosix = value => value.replaceAll('\\', '/');
 
 function requireInput(condition, label, message) {
   if (!condition) throw new Error(label + ': ' + message);
@@ -58,7 +59,7 @@ function fileRecord(repo, path, before, buffer, label) {
       offset += count;
     }
     assertCurrent();
-    return { path: relative(repo, path), type: 'file', mode: Number(before.mode & 0o777n), bytes, sha256: hash.digest('hex') };
+    return { path: toPosix(relative(repo, path)), type: 'file', mode: Number(before.mode & 0o777n), bytes, sha256: hash.digest('hex') };
   } finally {
     closeSync(fd);
   }
@@ -92,7 +93,7 @@ function captureRegularInputSnapshot(repo, inputs, label = 'Build inputs', valid
       requireInput(sameIdentity(before, stat(path)), label, 'directory changed while taking the snapshot: ' + relative(repo, path));
     } else if (allowLinks && before.isSymbolicLink()) {
       const target = readlinkSync(path);
-      const record = { path: relative(repo, path), type: 'symlink', target, sha256: createHash('sha256').update(target).digest('hex') };
+      const record = { path: toPosix(relative(repo, path)), type: 'symlink', target, sha256: createHash('sha256').update(target).digest('hex') };
       recordSeal(path, before, true, { record });
       requireInput(sameIdentity(before, stat(path)), label, 'tool link changed while taking the snapshot: ' + relative(repo, path));
       records.push(record);
@@ -101,7 +102,7 @@ function captureRegularInputSnapshot(repo, inputs, label = 'Build inputs', valid
       const cached = validatedDigests?.get(path);
       let record;
       if (cached && sameIdentity(cached.stat, before)) {
-        record = { path: relative(repo, path), type: 'file', mode: Number(before.mode & 0o777n),
+        record = { path: toPosix(relative(repo, path)), type: 'file', mode: Number(before.mode & 0o777n),
           bytes: Number(before.size), sha256: cached.sha256 };
         requireInput(sameIdentity(before, stat(path)), label, 'regular input changed while verifying the cached digest: ' + relative(repo, path));
       } else {

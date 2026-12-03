@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { contentSnapshot, coreBuildSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
 import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
-import { assertWorkspaceLayout } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
+import { assertWorkspaceLayout, harmonySdkContainerRoot } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
 import { assertSigningMaterialAuthority, readSigningAuthority } from '../../tools/reader-signing-authority.mjs';
+import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
 import { selectBundledSources } from '../../tools/verify-bundled-test-book-sources-live.mjs';
 import { APP_IDENTITY_SCHEMA, assertAppVersion } from '../lib/app-build-identity.mjs';
 import { assertAppIdentityUnchanged, prepareAppIdentity } from '../lib/app-build-context.mjs';
@@ -20,7 +22,8 @@ import { STORAGE_BOOTSTRAP_RESOURCE, publishStorageDeliveryContract } from '../l
 import { DEFAULT_ARTIFACT_ROOT, acquireHapBuildWorkspace, applyHapRetention, planHapRetention,
   timestampId, writeJson } from './locks-and-retention.mjs';
 import { checkNativeInputs, generateAcceptanceProvenance, nativeProvenanceArguments,
-  resolveBookturnCxxSccacheLauncher, resolveCoreProfile, resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
+  resolveBookturnCxxSccacheLauncher, resolveCoreProfile, requireAcceptanceInputs,
+  resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, LIVE_SOURCE_TIMEOUT_MS, beginBuildTracking, buildTimingBreakdown,
   capture, endBuildTracking, finishBuildAttempt, getActiveBuildAttempt, getActiveBuildTimings, gitRecord,
   isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, recordBuildElapsed,
@@ -31,7 +34,8 @@ import { assertIdeSigningUnchanged, bundledSourceEntry, composeSigningProfile, f
   inspectBuiltHapForSeal, inspectHap, inspectHapAsync, parseBuildProfile, prepareIdeAppBuildIdentity,
   prepareIdeSigningProfile, profileIdentity, resolveSigningMode, signingMaterialSnapshot, syncSigning,
   validateLocalSigningProfile, verifiedProfileIdentity } from './signing-and-verify.mjs';
-import { APP_CONTENT_INPUTS, BUILD_INPUTS, CONTRACT_EVIDENCE_POLICY_INPUT, CORE_ROOT, REPO_ROOT, WORKSPACE_ROOT,
+import { APP_CONTENT_INPUTS, BUILD_INPUTS, CONTRACT_EVIDENCE_POLICY_INPUT, CORE_ROOT,
+  HARMONY_GATE_INPUTS, REPO_ROOT, WORKSPACE_ROOT,
   appContentRecords, assertGitRecordUnchanged, assertResolvedCorePackage, assertSnapshotUnchanged,
   controllerRequiresContractEvidence, controllerSnapshot, fail, fileRecord, sha256Bytes, snapshotDescriptor,
   snapshotSubset, workspaceContractSnapshot } from './workspace-fingerprint.mjs';
@@ -131,8 +135,68 @@ function validateBuildOptions(options, root = REPO_ROOT) {
   }
 }
 
+function parseSdkApiNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  const paren = trimmed.match(/\((\d+)\)\s*$/);
+  if (paren) return Number(paren[1]);
+  const semver = trimmed.match(/^(\d+)\.\d+\.\d+$/);
+  if (semver && Number(semver[1]) >= 20) return Number(semver[1]);
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return undefined;
+}
+
+function preflightBuildPrerequisites(options) {
+  assertWorkspaceLayout(WORKSPACE_ROOT);
+  const abi = resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
+  const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
+  const requestedSigning = option(options, '--signing', 'auto');
+  if (!['auto', 'local', 'unsigned'].includes(requestedSigning)) {
+    fail('--signing must be auto, local, or unsigned', 2);
+  }
+  const buildClass = option(options, '--class', 'iteration');
+  if (requestedSigning !== 'unsigned') {
+    readSigningAuthority();
+    const localProfile = resolve(process.env.READER_HARMONY_SIGNING_PROFILE || DEFAULT_SIGNING_PROFILE);
+    const signingMode = resolveSigningMode(requestedSigning, existsSync(localProfile));
+    if (buildClass === 'acceptance' && signingMode !== 'local') {
+      fail('acceptance build requires the local signed debug profile');
+    }
+    if (signingMode === 'local') {
+      validateLocalSigningProfile(localProfile);
+    }
+  }
+  const sdkHome = resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT });
+  for (const tool of ['hvigorw', 'ohpm', 'hvigorPlugin', 'java', 'openssl', 'signTool', 'objcopy']) {
+    resolveHarmonyTool(tool, { cwd: REPO_ROOT });
+  }
+  const etsPkgPath = resolve(sdkHome, 'ets/oh-uni-package.json');
+  if (existsSync(etsPkgPath)) {
+    const sdkApi = Number(JSON.parse(readFileSync(etsPkgPath, 'utf8')).apiVersion);
+    const projectProfile = parseBuildProfile(resolve(REPO_ROOT, 'build-profile.json5'));
+    const defaultProduct = projectProfile?.app?.products?.find(item => item.name === 'default');
+    for (const [field, raw] of [
+      ['targetSdkVersion', defaultProduct?.targetSdkVersion],
+      ['compatibleSdkVersion', defaultProduct?.compatibleSdkVersion],
+    ]) {
+      const requiredApi = parseSdkApiNumber(raw);
+      if (Number.isFinite(sdkApi) && requiredApi !== undefined && sdkApi < requiredApi) {
+        fail(`Selected HarmonyOS SDK (${sdkHome}, API ${sdkApi}) is older than ${field} (${raw}, API ${requiredApi}); ` +
+          `configure READER_HARMONY_SDK_HOME, HVIGORW, and READER_HVIGOR_PLUGIN_PACKAGE to match API ${requiredApi}.`);
+      }
+    }
+  }
+  const sharedHvigorTools = resolve(process.env.HVIGOR_SHARED_TOOLS || resolve(homedir(), '.hvigor/wrapper/tools'));
+  if (!existsSync(sharedHvigorTools) || !existsSync(resolve(sharedHvigorTools, 'node_modules/pnpm/package.json'))) {
+    fail('prepared Hvigor wrapper tools are missing: ' + sharedHvigorTools);
+  }
+  requireAcceptanceInputs(CORE_ROOT, { ...process.env, READER_HARMONY_ABI: abi, READER_HARMONY_CORE_PROFILE: coreProfile });
+}
+
 export async function build(options, verifyManifestWithInspector) {
   validateBuildOptions(options);
+  preflightBuildPrerequisites(options);
   const buildStarted = performance.now();
   const acceptance = option(options, '--class', 'iteration') === 'acceptance';
   if (acceptance) assertCleanMainline(gitRecord(REPO_ROOT, true), gitRecord(CORE_ROOT, true));
@@ -143,18 +207,23 @@ export async function build(options, verifyManifestWithInspector) {
     const harmony = measureBuildStep('gitHarmonyBefore', () => gitRecord(REPO_ROOT, acceptance));
     const core = measureBuildStep('gitCoreBefore', () => gitRecord(CORE_ROOT, acceptance));
     if (acceptance) assertCleanMainline(harmony, core);
-    beforeSnapshot = startRegularInputSnapshots([{ repo: REPO_ROOT, inputs: BUILD_INPUTS, label: 'Host build inputs' }]);
+    beforeSnapshot = startRegularInputSnapshots([
+      { repo: REPO_ROOT, inputs: BUILD_INPUTS, label: 'Host build inputs' },
+      { repo: REPO_ROOT, inputs: HARMONY_GATE_INPUTS, label: 'Host controller inputs' },
+    ]);
     const coreBuildInputs = measureBuildStep('coreBuildInputs', () => coreBuildSnapshot(CORE_ROOT));
-    const controller = measureBuildStep('controllerBefore', () => controllerSnapshot());
-    const [source] = await beforeSnapshot.result;
-    getActiveBuildTimings()?.steps.set('sourceBefore', beforeSnapshot.timingsMs()[0]);
+    const [source, controller] = await beforeSnapshot.result;
+    const [sourceBeforeMs, controllerBeforeMs] = beforeSnapshot.timingsMs();
+    getActiveBuildTimings()?.steps.set('sourceBefore', sourceBeforeMs);
+    getActiveBuildTimings()?.steps.set('controllerBefore', controllerBeforeMs);
     beforeSnapshot.assertUnchanged();
     const inputs = {
       harmony, core, coreBuildInputs, source, controller,
     };
     measureBuildStep('bindAttemptInputs', () => attempt.bindInputs(inputs));
-    await buildImpl(options, inputs, buildStarted, verifyManifestWithInspector);
+    const built = await buildImpl(options, inputs, buildStarted, verifyManifestWithInspector);
     finishBuildAttempt();
+    return built;
   } catch (error) {
     finishBuildAttempt(error);
     error.message = attempt.redact(error.message);
@@ -179,7 +248,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   const omittedLeanFontArchiveEntries = leanFonts ? LEAN_OMITTED_FONT_FILES.map(name => `resources/rawfile/${name}`) : [];
   const nativeEnvironment = { ...process.env, READER_HARMONY_ABI: abi, READER_HARMONY_CORE_PROFILE: coreProfile };
   const { harmony: sourceGitBefore, core: coreGitBefore, source: sourceBefore, controller: harmonyGateBefore } = inputs;
-  const sourceRecord = name => sourceBefore.files.find(file => file.path === name.split('/').join(sep));
+  const sourceRecord = name => sourceBefore.files.find(file => file.path === name.replaceAll('\\', '/'));
   const requestedSigning = option(options, '--signing', 'auto');
   if (!['auto', 'local', 'unsigned'].includes(requestedSigning)) {
     fail('--signing must be auto, local, or unsigned', 2);
@@ -241,11 +310,25 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     ]);
     let prepared;
     if (buildClass === 'iteration' && !options.has('--live-source-ids')) {
-      prepared = await prepareDuringNativePreflight(nativeArgs, () => ({
-        workspaceContract: readWorkspaceContract(),
-        appIdentity: readAppIdentity(),
-        wrapperTools: readWrapperTools(buildClass, incremental, true),
-      }), milliseconds => activeBuildTimings?.steps.set('nativePreflight', milliseconds));
+      const nativePreflightTask = Promise.resolve().then(() => {
+        const started = performance.now();
+        try {
+          generateBuildProvenance(nativeArgs.slice(1), {
+            buildClass,
+            precomputedGit: { core: coreGitBefore, harmony: sourceGitBefore },
+            precomputedCoreSnapshot: inputs.coreBuildInputs,
+          });
+        } finally {
+          activeBuildTimings?.steps.set('nativePreflight', performance.now() - started);
+        }
+      });
+      const [, workspaceContract, appIdentity, wrapperTools] = await Promise.all([
+        nativePreflightTask,
+        Promise.resolve().then(() => readWorkspaceContract()),
+        Promise.resolve().then(() => readAppIdentity()),
+        Promise.resolve().then(() => readWrapperTools(buildClass, incremental, true)),
+      ]);
+      prepared = { workspaceContract, appIdentity, wrapperTools };
       measureBuildStep('toolchain.verifyPreparedInputs', () => prepared.wrapperTools.assertUnchanged());
     } else {
       measureBuildStep('nativePreflight', () => run(process.execPath, nativeArgs));
@@ -284,11 +367,16 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     console.log(JSON.stringify({ stage: 'appBuildIdentity', ...appIdentity.expectedVersion, requiredResourceProfile }));
     const hvigorw = resolveHarmonyTool('hvigorw', { cwd: REPO_ROOT });
     const hvigorUserHome = resolve(sandboxRoot, 'hvigor-user-home');
+    const resolvedSdkContainer = harmonySdkContainerRoot(resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT }))?.containerRoot;
+    const sdkEnvironment = resolvedSdkContainer ? {
+      DEVECO_SDK_HOME: process.env.DEVECO_SDK_HOME || resolvedSdkContainer,
+      HOS_SDK_HOME: process.env.HOS_SDK_HOME || resolvedSdkContainer,
+    } : {};
     let existingDaemon = incremental && existsSync(hvigorUserHome);
     const stopSandboxDaemon = () => {
       if (!existingDaemon) return;
       if (!lstatSync(sandboxRepo).isDirectory()) fail('incremental HAP cache requires a real sandbox project');
-      run(hvigorw, ['--stop-daemon'], { cwd: sandboxRepo, stdio: 'inherit', env: { ...buildLease.env, HVIGOR_USER_HOME: hvigorUserHome } });
+      run(hvigorw, ['--stop-daemon'], { cwd: sandboxRepo, stdio: 'inherit', env: { ...buildLease.env, ...sdkEnvironment, HVIGOR_USER_HOME: hvigorUserHome } });
       existingDaemon = false;
     };
     if (incremental && lstatSync(incompleteBuild, { throwIfNoEntry: false })) {
@@ -372,8 +460,16 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       token: pipelineToken, profileSha256: effectiveProfile.sha256, appIdentitySha256: fileRecord(identityInputPath).sha256,
     })), 0o600);
     markerWritten = true;
+    const pathKey = Object.keys(buildLease.env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
+    const javaBinDir = dirname(resolveHarmonyTool('java', { cwd: REPO_ROOT }));
+    const currentPathEntries = (buildLease.env[pathKey] || '').split(delimiter).filter(Boolean);
+    const hvigorPath = currentPathEntries.some(entry => entry.toLowerCase() === javaBinDir.toLowerCase())
+      ? buildLease.env[pathKey]
+      : [javaBinDir, ...currentPathEntries].join(delimiter);
     const buildEnvironment = {
       ...buildLease.env,
+      [pathKey]: hvigorPath,
+      ...sdkEnvironment,
       READER_HARMONY_ABI: abi,
       READER_HARMONY_CORE_PROFILE: coreProfile,
       HVIGOR_USER_HOME: hvigorUserHome,

@@ -1,17 +1,29 @@
 import { createRequire } from 'node:module';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { resolveHarmonyTool, portableSpawnSync } from './harmony-toolchain.mjs';
 import { APP_RELEASE_LEDGER, appContentSnapshot, createAppBuildIdentity, canonicalAppJson, appContentHash, assertAppVersion, validateReleaseLedgerAdvance } from './app-build-identity.mjs';
+
+const commandVersionCache = new Map();
+const committedLedgerCache = new Map();
 
 export function appIdentityParser(root, env = process.env) {
   const plugin = resolveHarmonyTool('hvigorPlugin', { cwd: root, env });
   return createRequire(plugin)('json5').parse;
 }
 function commandVersion(binary, args, env) {
+  let statKey;
+  try {
+    const stat = statSync(binary);
+    statKey = `${binary}\0${args.join('\0')}\0${stat.size}\0${stat.mtimeMs}`;
+    const cached = commandVersionCache.get(statKey);
+    if (cached !== undefined) return cached;
+  } catch { /* Fall back to uncached probe if stat fails. */ }
   const result = portableSpawnSync(binary, args, { env, encoding: 'utf8', timeout: 10_000 });
   if (result.error || result.status !== 0) throw new Error('App identity cannot determine a selected toolchain version');
-  return `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim().split(/\r?\n/)[0];
+  const value = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.trim().split(/\r?\n/)[0];
+  if (statKey) commandVersionCache.set(statKey, value);
+  return value;
 }
 export function appBuildToolchain(root, env = process.env) {
   const sdk = resolveHarmonyTool('sdkHome', { cwd: root, env });
@@ -34,6 +46,12 @@ export function appBuildToolchain(root, env = process.env) {
 }
 
 function committedReleaseLedger(root, parseJson5, env) {
+  const headResult = portableSpawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' });
+  const headCommit = headResult.status === 0 ? headResult.stdout.trim() : undefined;
+  const cacheKey = headCommit ? `${resolve(root)}\0${headCommit}` : undefined;
+  if (cacheKey && committedLedgerCache.has(cacheKey)) {
+    return committedLedgerCache.get(cacheKey);
+  }
   const readCommitted = (path, optional = false) => {
     const listing = portableSpawnSync('git', ['-C', root, 'ls-tree', 'HEAD', '--', path], { env, encoding: 'utf8' });
     if (listing.error || listing.status !== 0) throw new Error('Committed app version baseline is unavailable');
@@ -43,10 +61,15 @@ function committedReleaseLedger(root, parseJson5, env) {
     return result.stdout;
   };
   const previous = readCommitted(APP_RELEASE_LEDGER, true);
-  if (previous !== undefined) return JSON.parse(previous);
-  const app = parseJson5(readCommitted('AppScope/app.json5')).app;
-  return { schemaVersion: 1, productVersion: app.versionName, versionCode: app.versionCode,
-    developmentChannel: 'DEV', releases: [] };
+  const baseline = previous !== undefined
+    ? JSON.parse(previous)
+    : (() => {
+        const app = parseJson5(readCommitted('AppScope/app.json5')).app;
+        return { schemaVersion: 1, productVersion: app.versionName, versionCode: app.versionCode,
+          developmentChannel: 'DEV', releases: [] };
+      })();
+  if (cacheKey) committedLedgerCache.set(cacheKey, baseline);
+  return baseline;
 }
 
 export function prepareAppIdentity(root, inputs, { abi, buildMode = 'debug', product = 'default', channel,
