@@ -171,7 +171,10 @@ export class ReaderReadingControlInteractionHost {
       this.actors.verification.accept(verificationOrigin, this.view.session(), nextControl, this.view.openRevision());
     }
     this.actors.session.request(nextControl);
-    void this.actors.acquisition().loadContentMetricsIfNeeded(this.scene.scope().lifecycleToken);
+    const lifecycleToken = this.scene.scope().lifecycleToken;
+    setTimeout((): void => {
+      void this.actors.acquisition().loadContentMetricsIfNeeded(lifecycleToken);
+    }, 0);
     void this.actors.contentMutation().loadChineseConversionMode(this.scene.scope().lifecycleToken);
     void this.actors.preferences().loadReaderSettingsSnapshot(this.scene.scope().lifecycleToken);
     this.actors.brightness().refresh();

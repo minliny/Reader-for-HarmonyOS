@@ -106,6 +106,7 @@ export struct ReaderRecoveryOverlay {
         originalBookmarks: grouped ? this.bookmarkRecovery.originalBookmarks : undefined,
         bookmarksKind: this.bookmarkRecovery.bookmarksKind, bookmarksReadbackFailed: this.bookmarkRecovery.bookmarksReadbackFailed,
         bookmarksBusy: this.bookmarkRecovery.bookmarksBusy, canContinueBookmarks: this.bookmarkRecovery.canContinueBookmarks,
+        canDiscardBookmarks: this.bookmarkRecovery.canDiscardBookmarks,
         bookmarksRecoveryAction: this.bookmarkRecovery.bookmarksRecoveryAction,
         bookmarkWriteEnabled: this.bookmarkRecovery.bookmarkWriteEnabled,
         offline: EMPTY_READING_DIRECTORY_RECOVERY.offline, canContinueOffline: false,

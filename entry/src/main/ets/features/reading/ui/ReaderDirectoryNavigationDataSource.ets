@@ -370,6 +370,10 @@ export struct ReaderDirectoryTreeTitle {
   @Prop active: boolean = false;
   @Prop showActiveBadge: boolean = false;
   @Prop dimmed: boolean = false;
+  @Prop displayLevel: number = 1;
+  @Prop isGroup: boolean = false;
+  @Prop isBranchParent: boolean = false;
+  @Prop collapsedChildCount: number = 0;
   @Prop @Watch('clearPress') inputEnabled: boolean = true;
   @Prop @Watch('clearPress') viewId: string = '';
   activate: () => void = (): void => {};
@@ -384,18 +388,59 @@ export struct ReaderDirectoryTreeTitle {
   }
   aboutToDisappear(): void { this.clearPress(); }
 
+  private titleFontFamily(): string | Resource {
+    if (this.active) return READER_FONT_NOTO_SANS_SC_UI_BOLD;
+    if (this.isGroup || this.isBranchParent) return READER_FONT_NOTO_SANS_SC_UI_MEDIUM;
+    return TYPE_READER_DIRECTORY_TITLE.fontFamily;
+  }
+
+  private titleFontWeight(): number | FontWeight {
+    if (this.active) return FontWeight.Bold;
+    if (this.isGroup || this.isBranchParent) return FontWeight.Medium;
+    return TYPE_READER_DIRECTORY_TITLE.fontWeight;
+  }
+
+  private titleFontSize(): number {
+    if (this.expandedLayout || !this.compactSheet) {
+      return this.displayLevel >= 3 && !this.isGroup ? 13 : 14;
+    }
+    return TYPE_READER_DIRECTORY_TITLE.fontSizeFp;
+  }
+
+  private titleFontColor(): string {
+    if (this.dimmed) return readerAppColor('TOK_READ_MUTED', this.scheme);
+    if (this.active) return readerAppColor('TOK_READ_PRIMARY', this.scheme);
+    if (this.displayLevel >= 3 && !this.isGroup && !this.isBranchParent) {
+      return readerAppColor('TOK_READ_MUTED', this.scheme);
+    }
+    return readerAppColor('TOK_READ_INK', this.scheme);
+  }
+
   build() {
     Row({ space: 6 }) {
+      if (this.displayLevel >= 4 && !this.isGroup) {
+        Row()
+          .width(4).height(4).borderRadius(2).flexShrink(0)
+          .backgroundColor(readerAppColor(this.active ? 'TOK_READ_PRIMARY' : 'TOK_LINE_STRONG', this.scheme))
+          .accessibilityLevel('no');
+      }
       Text(this.title)
         .layoutWeight(this.showActiveBadge ? 0 : 1)
         .flexShrink(this.showActiveBadge ? 1 : 0)
         .constraintSize({ minWidth: 0 })
-        .fontFamily(this.active ? READER_FONT_NOTO_SANS_SC_UI_BOLD : TYPE_READER_DIRECTORY_TITLE.fontFamily)
-        .fontSize(this.expandedLayout || !this.compactSheet ? 14 : TYPE_READER_DIRECTORY_TITLE.fontSizeFp)
+        .fontFamily(this.titleFontFamily())
+        .fontSize(this.titleFontSize())
         .lineHeight(this.expandedLayout || !this.compactSheet ? '20fp' : undefined)
-        .fontWeight(this.active ? FontWeight.Bold : TYPE_READER_DIRECTORY_TITLE.fontWeight)
-        .fontColor(readerAppColor(this.dimmed ? 'TOK_READ_MUTED' : this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+        .fontWeight(this.titleFontWeight())
+        .fontColor(this.titleFontColor())
         .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis });
+      if (this.collapsedChildCount > 0) {
+        Text(`${this.collapsedChildCount}章`)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+          .fontSize(11).lineHeight('14fp').halfLeading(true).fontFeature('"tnum" 1')
+          .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+          .flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
       if (this.showActiveBadge) {
         Text('在读')
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)

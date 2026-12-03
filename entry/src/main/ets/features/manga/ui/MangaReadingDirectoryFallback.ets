@@ -31,6 +31,7 @@ export struct MangaReadingDirectoryFallback {
   @Prop rowHeight: number = 58;
   @Prop @Watch('onLayoutInputsChanged') mangaCatalogDisplay: boolean = false;
   @Prop @Watch('onLayoutInputsChanged') mangaCatalogNarrow: boolean | undefined = undefined;
+  @Prop @Watch('onLayoutInputsChanged') initialViewportWidth: number = 0;
   @Prop currentOpenInset: number = 50;
   onSelectChapter: (index: number) => void = (_index: number): void => {};
   onOpenFullDirectory: () => void = (): void => {};
@@ -119,10 +120,15 @@ export struct MangaReadingDirectoryFallback {
     return this.presentation.get(entry.index);
   }
 
+  private effectiveViewportWidth(): number {
+    return this.viewportWidth > 0 ? this.viewportWidth : this.initialViewportWidth;
+  }
+
   private prepareLayout(): void {
+    const width = this.effectiveViewportWidth();
     this.layoutRows = mangaDirectoryEntryRows(this.projectedEntries, this.presentation,
-      this.mangaCatalogNarrow !== undefined ? this.mangaCatalogNarrow : (this.viewportWidth > 0 && this.viewportWidth <= visual.narrowWidth),
-      this.fontScale(), this.viewportWidth, (entry: LocalReadingTocEntry): number => {
+      this.mangaCatalogNarrow !== undefined ? this.mangaCatalogNarrow : (width > 0 && width <= visual.narrowWidth),
+      this.fontScale(), width, (entry: LocalReadingTocEntry): number => {
         const glyph = this.chapterDownloadEnabled && entry.navigable !== false && entry.downloadState !== 'unknown';
         return (glyph ? visual.downloadGridWidth : 0) + mangaDirectoryDownloadStatusWidth(entry.downloadState, glyph, this.fontScale());
       }, this.query);
@@ -306,7 +312,7 @@ export struct MangaReadingDirectoryFallback {
   build() {
     ReaderDirectoryList({
       entries: this.layoutEntryRows(), rowHeight: 44, naturalRowHeight: true,
-      listPaddingX: 0, listPaddingY: 0, listPaddingBottom: this.mangaCatalogDisplay ? 18 : 66, scroller: this.activeScroller(),
+      listPaddingX: 0, listPaddingY: 0, listPaddingBottom: this.mangaCatalogDisplay ? 18 : 66 + visual.quickScrollBottom, scroller: this.activeScroller(),
       onFirstLayout: (): void => this.onFirstLayout(),
       onViewportChanged: (width: number, _height: number): void => this.onViewportChanged(width),
       onUserScrollIntent: (): void => this.onUserScrollIntent(),

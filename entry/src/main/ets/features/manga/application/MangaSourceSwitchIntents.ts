@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -244,15 +245,29 @@ export class MangaSourceSwitchIntents {
       if ((error as BusinessError).code !== 13900002) throw new MangaSwitchRecoveryError('漫画换源记录暂不可读，已停止新操作');
     }
     this.assertCurrent();
-    let disk: MangaSwitchIntent[];
-    try { disk = raw === '' ? [] : JSON.parse(raw) as MangaSwitchIntent[]; }
-    catch (_) { throw new MangaSwitchRecoveryError('漫画换源记录格式无效，已保留'); }
-    if (!Array.isArray(disk) || disk.some(record => !this.valid(record)))
-      throw new MangaSwitchRecoveryError('漫画换源记录身份无效，已保留');
+    let disk: MangaSwitchIntent[] = [];
+    if (raw !== '') {
+      let invalidReason: string | undefined;
+      try {
+        const parsed = JSON.parse(raw) as MangaSwitchIntent[];
+        if (!Array.isArray(parsed) || parsed.some(record => !this.valid(record))) {
+          invalidReason = 'invalid_schema';
+        } else {
+          const seenIds = new Set(parsed.map(record => record.operationId));
+          if (seenIds.size !== parsed.length || parsed.filter(record => record.sequence !== undefined).length > 1) {
+            invalidReason = 'invalid_identity';
+          } else {
+            disk = parsed;
+          }
+        }
+      } catch (_) {
+        invalidReason = 'malformed_json';
+      }
+      if (invalidReason !== undefined) {
+        await this.quarantineCorrupt(path, invalidReason);
+      }
+    }
     const persistedOperationIds = new Set(disk.map(record => record.operationId));
-    if (persistedOperationIds.size !== disk.length ||
-      disk.filter(record => record.sequence !== undefined).length > 1)
-      throw new MangaSwitchRecoveryError('漫画换源记录身份无效，已保留');
     const records = disk.slice();
     for (const warm of MangaSourceSwitchIntents.warm.get(path) ?? []) {
       const stored = records.find(record => record.operationId === warm.operationId);
@@ -261,6 +276,17 @@ export class MangaSourceSwitchIntents {
         throw new MangaSwitchRecoveryError('漫画换源待核对标识冲突，已保留');
     }
     return { records, persistedOperationIds };
+  }
+
+  private async quarantineCorrupt(path: string, reason: string): Promise<void> {
+    hilog.warn(0x5244, 'Reader', 'Quarantining invalid manga source switch intents: %{public}s', reason);
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try {
+        await replaceReaderAtomicSnapshot(path, readerHostFilesDirectory(this.runtime.getUIAbilityContext().filesDir), '[]');
+      } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
   }
 
   private valid(record: MangaSwitchIntent): boolean {

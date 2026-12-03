@@ -238,7 +238,8 @@ export class ReaderDirectoryOperations {
       emitOperation: (operation: ReaderDirectoryOperation): void => this.ports.publishBookmarks({ action: operation.action,
         book: operation.book, generation: operation.generation, requestedCount: operation.requestedCount,
         confirmedCount: operation.confirmedCount, completion: operation.completion,
-        canContinueOriginal: operation.canContinueOriginal, recoveryAction: operation.recoveryAction, projection: operation.projection }),
+        canContinueOriginal: operation.canContinueOriginal, canDiscardOriginal: operation.canDiscardOriginal,
+        recoveryAction: operation.recoveryAction, projection: operation.projection }),
       emitWriteAdmission: (enabled: boolean): void => this.publishBookmarkAdmission(enabled),
       failed: (error: Error): void => this.ports.diagnostic('bookmarkOperation', error), onSettled };
   }
@@ -325,7 +326,14 @@ export class ReaderDirectoryOperations {
       const binding = this.bookmarkBinding(owner, book);
       const original = host.originalBookmarkRecovery();
       if (original !== undefined && original.generation === generation) {
-        if (continueOriginal) return;
+        if (continueOriginal) {
+          void host.discardOriginalBookmark(generation, original.identity, binding).then((discarded): void => {
+            const current = this.ports.scene();
+            if (!binding.current() || !current.foreground || identity !== this.presentationId(current)) return;
+            this.ports.feedback(discarded ? '已清除阻塞的旧书签记录' : '未能清除旧书签记录，请重试');
+          });
+          return;
+        }
         void host.reconcileOriginalBookmark(generation, original.identity, binding).then((result): void => {
           const current = this.ports.scene();
           if (!binding.current() || !current.foreground || identity !== this.presentationId(current) || result === 'rejected') return;
@@ -351,7 +359,9 @@ export class ReaderDirectoryOperations {
             '部分书签结果已确认，其余操作未继续' : '书签操作已确认');
         } else this.ports.feedback('书签操作未提交');
       };
-      const attempt = continueOriginal ? host.continueOriginal(generation, binding) : host.reconcile(generation, binding);
+      const attempt = continueOriginal
+        ? (host.snapshot()?.canDiscardOriginal === true ? host.discardBlockedBookmark(generation, binding) : host.continueOriginal(generation, binding))
+        : host.reconcile(generation, binding);
       void attempt.then((admitted: boolean): void => { if (admitted) reportResult(); }, reportResult);
     }
   }

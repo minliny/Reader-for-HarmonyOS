@@ -325,7 +325,8 @@ export struct MangaDirectoryEntryRow {
             Text(this.contextTitle(entry)).fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.metaLineHeight}fp`)
               .fontColor(this.color('muted')).width('100%');
           }
-        }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
+        }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start)
+          .padding(this.facts(entry)?.group === true ? 0 : { top: 8, bottom: 8 });
         this.download(entry, false);
         if (this.branchControlsEnabled && this.facts(entry)?.group === true && this.facts(entry)?.hasChildren === true) {
           this.branchToggle(entry);
@@ -336,12 +337,12 @@ export struct MangaDirectoryEntryRow {
           Text('状态待确认').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale())).halfLeading(true).fontSize(MANGA_DIRECTORY_VISUAL.stateFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.stateLineHeight}fp`)
             .fontColor(this.color('muted')).flexShrink(0);
         }
-      }.width('100%')
+      }.width('100%').alignItems(VerticalAlign.Center)
         .padding({ left: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX :
             this.query.trim().length > 0 || this.showContext || (this.liveEntry(entry)?.level ?? 1) <= 1 ? 16 : MANGA_DIRECTORY_VISUAL.childPaddingLeft,
           right: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingX : 16,
-          top: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 8,
-          bottom: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 8 });
+          top: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 0,
+          bottom: this.facts(entry)?.group === true ? MANGA_DIRECTORY_VISUAL.groupPaddingY : 0 });
       if (this.facts(entry)?.group !== true && this.current(entry)) {
         Row()
           .width(3)

@@ -16,6 +16,7 @@ export interface ReaderDirectoryOperation {
   confirmedCount: number;
   completion: 'notDispatched' | 'partial' | 'complete' | 'unknown';
   canContinueOriginal?: boolean;
+  canDiscardOriginal?: boolean;
   recoveryAction?: 'reconcile' | 'continue';
   projection: PersistedReceiptProjection<LocalReadingTocEntry[]>;
 }
@@ -84,6 +85,7 @@ export class ReaderDirectoryHost {
   private bookmarkProjectionStale: boolean = false;
   private pendingBookmarkIntent: boolean | undefined;
   private pendingBookmarkBook: ReadingOperationContext | undefined;
+  private currentBook: ReadingBookDetail | undefined;
 
   constructor(dependencies: ReaderDirectoryDependencies) { this.dependencies = dependencies; }
 
@@ -131,6 +133,62 @@ export class ReaderDirectoryHost {
     }
   }
 
+  async discardOriginalBookmark(generation: number, identity: string,
+    binding: ReaderDirectoryBinding): Promise<boolean> {
+    const state = this.originalBookmarkState, expected = this.originalBookmarkIntent;
+    if (this.active || !this.admitted(binding) || state === undefined || expected === undefined ||
+      state.generation !== generation || state.identity !== identity || state.busy) return false;
+    this.active = true;
+    this.originalBookmarkState = { ...state, busy: true };
+    this.publishWriteAdmission(binding);
+    try {
+      const discarded = await this.dependencies.gateway.discardBlockedBookmarkOperation(expected);
+      if (discarded) {
+        this.originalBookmarkIntent = undefined;
+        this.originalBookmarkState = undefined;
+        this.bookmarkProjectionStale = true;
+        await this.read(binding, (): boolean => this.admitted(binding), false).catch((): void => {});
+      }
+      return discarded;
+    } catch (_error) {
+      return false;
+    } finally {
+      await this.refreshWriteAdmission(binding);
+      if (this.originalBookmarkState?.identity === identity) this.originalBookmarkState = { ...this.originalBookmarkState, busy: false };
+      this.active = false;
+      this.publishWriteAdmission(binding);
+      this.drainPendingRead();
+    }
+  }
+
+  async discardBlockedBookmark(generation: number, binding: ReaderDirectoryBinding): Promise<boolean> {
+    if (this.active || !this.admitted(binding) || this.operation?.generation !== generation ||
+      this.operation.recoveryAction !== undefined || !this.sameBook(this.operation.book, binding.book) ||
+      this.operation.canDiscardOriginal !== true) return false;
+    const attempt = ++this.recoveryAttempt;
+    this.setRecoveryAction(generation, 'continue', binding);
+    this.active = true;
+    this.publishWriteAdmission(binding);
+    try {
+      const pending = await this.dependencies.gateway.pendingBookmarkOperation();
+      const discarded = pending !== undefined && await this.dependencies.gateway.discardBlockedBookmarkOperation(pending);
+      if (discarded) {
+        this.operation = undefined;
+        this.bookmarkProjectionStale = true;
+        await this.read(binding, (): boolean => this.admitted(binding), false).catch((): void => {});
+      }
+      return discarded;
+    } catch (_error) {
+      return false;
+    } finally {
+      await this.refreshWriteAdmission(binding);
+      if (attempt === this.recoveryAttempt) this.setRecoveryAction(generation, undefined, binding);
+      this.active = false;
+      this.publishWriteAdmission(binding);
+      this.drainPendingRead();
+    }
+  }
+
   private pendingBookmarkContext(pending: ReadingOperationIntent): ReadingOperationContext {
     const context = { ...pending.context };
     if (pending.method === 'bookmark.create' && typeof pending.params['bookName'] === 'string' &&
@@ -171,8 +229,15 @@ export class ReaderDirectoryHost {
    * never grant a new write. Reading this projection performs no IO. */
   bookmarkWriteEnabled(): boolean {
     try {
+      const pendingBlocksCurrentBook = this.pendingBookmarkIntent !== false && (
+        this.pendingBookmarkIntent === undefined ||
+        this.pendingBookmarkBook === undefined ||
+        this.currentBook === undefined ||
+        (this.pendingBookmarkBook.sourceId === this.currentBook.sourceId &&
+          this.pendingBookmarkBook.bookId === this.currentBook.bookId)
+      );
       return this.dependencies.ownsRuntime() && this.dependencies.gateway.bookmarkAuthorityAvailable?.() === true &&
-        this.pendingBookmarkIntent === false && !this.active &&
+        !pendingBlocksCurrentBook && !this.active &&
         !this.bookmarkProjectionStale && this.operation?.projection.receipt.confirmation !== 'unknown';
     } catch (_error) { return false; }
   }
@@ -228,6 +293,7 @@ export class ReaderDirectoryHost {
    * that an old unknown bookmark.create/delete transaction was confirmed. */
   async load(binding: ReaderDirectoryBinding): Promise<void> {
     if (!this.admitted(binding)) return;
+    this.currentBook = { ...binding.book };
     if (this.active) {
       this.publishWriteAdmission(binding);
       if (this.operation !== undefined && this.sameBook(this.operation.book, binding.book))
@@ -297,6 +363,7 @@ export class ReaderDirectoryHost {
   }
   private async recoverPending(binding: ReaderDirectoryBinding, continueOriginal: boolean): Promise<void> {
     if (this.active || !this.admitted(binding)) return;
+    this.currentBook = { ...binding.book };
     this.active = true; const previous = this.operation !== undefined && this.sameBook(this.operation.book, binding.book) ? this.operation : undefined;
     this.publishWriteAdmission(binding);
     let reconciled = false;
@@ -343,6 +410,7 @@ export class ReaderDirectoryHost {
         this.operation = { action: pending.context.ownerAction === 'createChapterStart' ? 'createChapterStart' : pending.method === 'bookmark.delete' ? 'delete' : 'createPosition',
           book: { ...binding.book }, generation, requestedCount, confirmedCount, completion: confirmed ? (confirmedCount === requestedCount ? 'complete' : 'partial') : 'unknown',
           canContinueOriginal: pending.context.title !== undefined && pending.context.author !== undefined && !confirmed && issue.blocked !== true,
+          canDiscardOriginal: !confirmed,
           recoveryAction: previous?.recoveryAction,
           projection: projectPersistedReceipt({ confirmation: confirmed ? 'confirmed' : 'unknown', readback: 'failed', generation, canRetry: true,
             message: issue.message, blockedReason: issue.blocked ? issue.message : undefined, refreshError: issue.message, value: binding.currentEntries(), stale: true }) };

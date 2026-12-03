@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -253,18 +254,34 @@ export class BookshelfManagementIntentStore {
     catch (error) { if ((error as BusinessError).code === 13900002) raw = ''; else throw new Error('原分组记录不可读，已停止新写入'); }
     let disk: BookshelfManagementIntent | undefined;
     if (raw !== '') {
-      disk = JSON.parse(raw) as BookshelfManagementIntent;
-      if (disk?.version !== 1 || !Number.isSafeInteger(disk.sequence) || disk.sequence < 1 ||
-        typeof disk.operationId !== 'string' || !new RegExp('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/' + disk.sequence + '$').test(disk.operationId) ||
-        !METHODS.includes(disk.mutation?.method)) throw new Error('原分组记录身份/命令无效，已保留');
-      this.object(disk.mutation.params);
-      if (!this.fingerprint(disk.recordFingerprint) || await sha256Hex(this.raw(disk, false)) !== disk.recordFingerprint)
-        throw new Error('原分组记录完整内容校验失败，已保留');
-      if (disk.terminal !== undefined) await this.receipt(disk.terminal, disk);
+      try {
+        disk = JSON.parse(raw) as BookshelfManagementIntent;
+        if (disk?.version !== 1 || !Number.isSafeInteger(disk.sequence) || disk.sequence < 1 ||
+          typeof disk.operationId !== 'string' || !new RegExp('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/' + disk.sequence + '$').test(disk.operationId) ||
+          !METHODS.includes(disk.mutation?.method)) throw new Error('原分组记录身份/命令无效，已保留');
+        this.object(disk.mutation.params);
+        if (!this.fingerprint(disk.recordFingerprint) || await sha256Hex(this.raw(disk, false)) !== disk.recordFingerprint)
+          throw new Error('原分组记录完整内容校验失败，已保留');
+        if (disk.terminal !== undefined) await this.receipt(disk.terminal, disk);
+      } catch (error) {
+        await this.quarantineCorrupt(error instanceof Error ? error.message : 'invalid');
+        disk = undefined;
+      }
     }
     const warm = BookshelfManagementIntentStore.warm;
     if (warm !== undefined && disk !== undefined && !this.same(warm, disk)) throw new Error('原分组暖状态与持久记录冲突，禁止覆盖');
     const result = warm ?? disk; BookshelfManagementIntentStore.warm = result; return result;
+  }
+
+  private async quarantineCorrupt(reason: string): Promise<void> {
+    hilog.warn(0x5244, 'Reader', 'Quarantining invalid bookshelf management intent: %{public}s', reason);
+    const path = this.path();
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
+    BookshelfManagementIntentStore.warm = undefined;
   }
   private async write(intent: BookshelfManagementIntent): Promise<void> {
     this.assertCurrent(); intent.recordFingerprint = await sha256Hex(this.raw(intent, false)); this.assertCurrent();

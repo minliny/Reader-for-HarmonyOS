@@ -325,31 +325,61 @@ export class MangaChapterPreparationCoordinator {
       if (state.cacheRequested) receipt = await this.gateway.prepareMaterialization(state.chapter, 'cache', current);
       state.chapter = await this.gateway.fullChapter(state.chapter, state.totalPages, current);
       const scope = this.scope(state.chapter);
-      for (const page of state.chapter.manifest.pages) {
-        if (!current()) return;
-        if (receipt !== undefined && (Date.now() - receiptPreparedAt >= 240000 || Date.now() < receiptPreparedAt)) {
-          receipt = await this.renewMaterialization(receipt, state.chapter, current);
-          receiptPreparedAt = Date.now();
+      const pages = state.chapter.manifest.pages;
+      const explicit = Array.from(state.downloads).some(consumer => consumer.current());
+      const renewMutex = { active: Promise.resolve() };
+      const ensureReceiptFresh = async (): Promise<void> => {
+        if (receipt === undefined || (Date.now() - receiptPreparedAt < 240000 && Date.now() >= receiptPreparedAt)) {
+          return;
         }
-        if (state.readyRefs.has(page.resourceRef)) continue;
-        const request = state.chapter.resources.find(resource => resource.resourceRef === page.resourceRef)?.request;
-        const explicit = Array.from(state.downloads).some(consumer => consumer.current());
-        const allowNetwork = explicit || (request !== undefined && state.allowNetwork);
+        const prev = renewMutex.active;
+        let release = (): void => {};
+        renewMutex.active = new Promise<void>(resolve => { release = resolve; });
+        await prev;
         try {
-          await this.resources.prefetchPage(scope, { ...(request ?? { url: page.resourceRef }), resourceRef: page.resourceRef }, current,
-            allowNetwork, state.key === this.currentKey ? 'chapter' : explicit ? 'download' : 'background');
-          this.assertCurrent(current);
-          state.readyRefs.add(page.resourceRef);
-        } catch (error) {
-          if (!current()) return;
-          // Explicit-only work preserves the queue's existing fail/settle
-          // boundary. A reader's independent cache consumer can fill others.
-          if (!state.cacheRequested) throw error;
-          const failure = error instanceof Error ? error : new Error('MANGA_CHAPTER_PREPARATION_FAILED');
-          if ((failure as MangaPreparationError).code === 'storage_full' || failure.message === 'MANGA_CACHE_STORAGE_FULL' || failure.message.includes('NO_SPACE')) throw failure;
-          if (firstFailure === undefined) firstFailure = failure;
+          if (receipt !== undefined && (Date.now() - receiptPreparedAt >= 240000 || Date.now() < receiptPreparedAt)) {
+            receipt = await this.renewMaterialization(receipt, state.chapter, current);
+            receiptPreparedAt = Date.now();
+          }
+        } finally {
+          release();
         }
-      }
+      };
+      let nextPageIndex = 0;
+      let fatalFailure: Error | undefined;
+      const workerCount = Math.min(3, Math.max(1, pages.length));
+      const runWorker = async (): Promise<void> => {
+        while (nextPageIndex < pages.length && fatalFailure === undefined) {
+          if (!current()) return;
+          await ensureReceiptFresh();
+          const index = nextPageIndex;
+          nextPageIndex += 1;
+          if (index >= pages.length || !current() || fatalFailure !== undefined) return;
+          const page = pages[index];
+          if (state.readyRefs.has(page.resourceRef)) continue;
+          const request = state.chapter.resources.find(resource => resource.resourceRef === page.resourceRef)?.request;
+          const allowNetwork = explicit || (request !== undefined && state.allowNetwork);
+          try {
+            await this.resources.prefetchPage(scope, { ...(request ?? { url: page.resourceRef }), resourceRef: page.resourceRef }, current,
+              allowNetwork, state.key === this.currentKey ? 'chapter' : explicit ? 'download' : 'background');
+            this.assertCurrent(current);
+            state.readyRefs.add(page.resourceRef);
+          } catch (error) {
+            if (!current()) return;
+            const failure = error instanceof Error ? error : new Error('MANGA_CHAPTER_PREPARATION_FAILED');
+            if (!state.cacheRequested || (failure as MangaPreparationError).code === 'storage_full' ||
+              failure.message === 'MANGA_CACHE_STORAGE_FULL' || failure.message.includes('NO_SPACE')) {
+              if (fatalFailure === undefined) fatalFailure = failure;
+              return;
+            }
+            if (firstFailure === undefined) firstFailure = failure;
+          }
+        }
+      };
+      const workers: Promise<void>[] = [];
+      for (let i = 0; i < workerCount; i += 1) workers.push(runWorker());
+      await Promise.all(workers);
+      if (fatalFailure !== undefined) throw fatalFailure;
       if (state.readyRefs.size !== state.totalPages) throw firstFailure ?? new Error('MANGA_CHAPTER_PREPARATION_INCOMPLETE');
       await this.certifyHost(state, current);
       if (receipt !== undefined) {

@@ -344,13 +344,24 @@ export class ReaderRuntimeImageResources {
     await this.ports.downloadStorage()?.waitForActiveMutation();
     this.assertReadingImageCurrent(cacheCurrent);
     if (ownedIdentity.resourceRef !== undefined) {
+      let preFetchedBytes: Uint8Array | undefined;
+      let cachedHit = false;
+      try {
+        cachedHit = (await this.storage.loadResource(ownedIdentity, cacheCurrent)) !== undefined;
+      } catch (_) {
+        // Handle cache repair / reprocess cleanly inside the serialized work lane.
+      }
+      if (!cachedHit && allowNetwork) {
+        preFetchedBytes = await this.prepareReadingImageBytes(ownedIdentity, cacheCurrent, expectedSourceVersion);
+        this.assertReadingImageCurrent(cacheCurrent);
+      }
       // Capture the cache generation before waiting: a queued request cannot
       // become current again after a book clear or owner teardown.
       if (this.probe.readingSamplingEnabled()) return this.runMangaImageWork(cacheCurrent,
         (): Promise<void> => this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, true,
-          (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority)), priority);
+          (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetchedBytes)), priority);
       return this.runMangaImageWork(cacheCurrent, (): Promise<void> =>
-        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority), priority);
+        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetchedBytes), priority);
     }
     if (this.probe.readingSamplingEnabled()) return this.probe.observeReadingImageWork(
       ownedIdentity.sourceId, ownedIdentity.bookId, false,
@@ -359,8 +370,10 @@ export class ReaderRuntimeImageResources {
   }
 
   private async prefetchReadingImageOwned(identity: ReadingImageCacheIdentity, cacheCurrent: () => boolean,
-    expectedSourceVersion?: string, allowNetwork: boolean = true, priority: MangaImagePriority = 'download'): Promise<void> {
-    const onPrepared = (this.mangaDisplaySessions?.size ?? 0) === 0 ? undefined :
+    expectedSourceVersion?: string, allowNetwork: boolean = true, priority: MangaImagePriority = 'download',
+    preFetchedBytes?: Uint8Array): Promise<void> {
+    const skipDisplayTiling = priority === 'download' && (this.mangaDisplaySessions?.size ?? 0) === 0;
+    const onPrepared = skipDisplayTiling ? undefined :
       (payload: ReadingBodyImagePayload, position: number): void => {
         if (cacheCurrent()) this.publishMangaPreparedImage(identity, expectedSourceVersion, position, false, payload);
       };
@@ -376,8 +389,11 @@ export class ReaderRuntimeImageResources {
     }
     if (cachedBytes !== undefined) {
       try {
-        if (identity.resourceRef === undefined) await ReadingBodyImageHost.instance.validateBytes(cachedBytes, cacheCurrent);
-        else await ReadingBodyImageHost.instance.prepareMangaDisplay(cachedBytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
+        if (identity.resourceRef === undefined || skipDisplayTiling) {
+          await ReadingBodyImageHost.instance.validateBytes(cachedBytes, cacheCurrent);
+        } else {
+          await ReadingBodyImageHost.instance.prepareMangaDisplay(cachedBytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
+        }
         return;
       } catch (error) {
         // Corruption repair belongs to the explicit digest check above. A
@@ -387,9 +403,12 @@ export class ReaderRuntimeImageResources {
       }
     }
     if (!allowNetwork) throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
-    const bytes = await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
-    if (identity.resourceRef === undefined) await ReadingBodyImageHost.instance.validateBytes(bytes, cacheCurrent);
-    else await ReadingBodyImageHost.instance.prepareMangaDisplay(bytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
+    const bytes = preFetchedBytes ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
+    if (identity.resourceRef === undefined || skipDisplayTiling) {
+      await ReadingBodyImageHost.instance.validateBytes(bytes, cacheCurrent);
+    } else {
+      await ReadingBodyImageHost.instance.prepareMangaDisplay(bytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
+    }
     this.assertReadingImageCurrent(cacheCurrent);
     await this.storage.storeResource(identity, bytes, cacheCurrent);
   }

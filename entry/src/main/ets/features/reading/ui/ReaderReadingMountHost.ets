@@ -58,6 +58,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { LocalBookImportGateway } from '../../bookshelf/application/LocalBookImportGateway';
 import { ReaderStartupTrace } from '../../../app/ReaderStartupTrace';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -839,6 +840,12 @@ export class ReaderReadingMountHost implements ReaderReadingMountHostPort<Readin
       },
       clearChapterWindow: (): void => this.chapterWindow.clear(),
       loadToc: (current: () => boolean): Promise<LocalReadingToc> => this.loadInitialToc(current),
+      rematerializeLocalBook: async (current: () => boolean): Promise<boolean> => {
+        const route = this.routes.current();
+        if (route.sourceId !== LOCAL_READING_SOURCE_ID || !current()) return false;
+        return new LocalBookImportGateway(ReaderRuntimeOwner.current())
+          .rematerializeRetainedLocalBook(route.bookId, route.remoteBookSeed?.title);
+      },
       admitFullToc: (entries: LocalReadingTocEntry[]): void => {
         this.catalog.publishToc(entries);
         this.catalog.directoryChanged(entries);

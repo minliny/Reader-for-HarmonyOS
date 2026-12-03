@@ -35,17 +35,17 @@ export struct ReaderDirectoryQuickActions {
       Row({ space: 6 }) {
         Image(this.scheme === 'night' ? $r('app.media.manga_sheet_locate_theme_night') : $r('app.media.manga_sheet_locate'))
           .width(14).height(14).flexShrink(0);
-        Column() {
-          Text(`在读：${this.title}`).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true)
-            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
-          if (this.positionLabel.length > 0) {
-            Text(this.positionLabel).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(10).lineHeight('12fp').halfLeading(true).fontFeature('"tnum" 1')
-              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-          }
-        }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
+        Text(`在读：${this.title}`).layoutWeight(1).constraintSize({ minWidth: 0 })
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true)
+          .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+        if (this.positionLabel.length > 0) {
+          Text(this.positionLabel).flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(11).lineHeight('14fp').halfLeading(true).fontFeature('"tnum" 1')
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }
       }.width('100%').height(this.actionHeight()).padding({ left: 12, right: 12 })
+        .alignItems(VerticalAlign.Center)
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }.layoutWeight(1).constraintSize({ minWidth: 44 }).height(this.actionHeight()).padding(0)
       .responseRegion(this.pillTouchRegion())
@@ -59,19 +59,16 @@ export struct ReaderDirectoryQuickActions {
   @Builder
   private edge(top: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 4 }) {
+      Stack({ alignContent: Alignment.Center }) {
         Image(top ?
           (this.scheme === 'night' ? $r('app.media.reader_directory_top_theme_night') : $r('app.media.reader_directory_top')) :
           (this.scheme === 'night' ? $r('app.media.reader_directory_bottom_theme_night') : $r('app.media.reader_directory_bottom')))
-          .width(13).height(13).flexShrink(0);
-        Text(top ? '顶部' : '底部').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-          .fontSize(12).fontWeight(FontWeight.Medium).lineHeight('16fp').halfLeading(true).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(readerAppColor('TOK_INK', this.scheme));
-      }.constraintSize({ minWidth: 44 }).height(this.actionHeight()).padding({ left: 12, right: 12 })
+          .width(14).height(14);
+      }.width(this.actionHeight()).height(this.actionHeight())
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-    }.height(this.actionHeight()).constraintSize({ minWidth: 44 }).flexShrink(0).padding(0)
-      .responseRegion(this.pillTouchRegion())
+    }.width(this.actionHeight()).height(this.actionHeight()).constraintSize({ minWidth: 40, minHeight: 40 }).flexShrink(0).padding(0)
+      .borderRadius(this.actionHeight() / 2)
+      .responseRegion(readerActionTouchRegion(Math.max(44, this.actionHeight()), Math.max(44, this.actionHeight())))
       .opacity(this.edgeEnabled ? 1 : .55)
       .attributeModifier(new ReaderActionAccessibility(top ? '回到目录顶部' : '前往目录底部',
         this.edgeEnabled, false, true, new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme),

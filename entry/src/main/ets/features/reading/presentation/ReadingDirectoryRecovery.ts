@@ -13,6 +13,7 @@ export interface ReadingDirectoryRecovery {
   bookmarks: ReaderRecoveryView;
   offline: ReaderRecoveryView;
   canContinueBookmarks: boolean;
+  canDiscardBookmarks?: boolean;
   canContinueOffline: boolean;
   bookmarkWriteEnabled: boolean;
   /** Read-only guidance about a foreign original operation. Never grants retry. */
@@ -106,6 +107,8 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     bookmarksBusy: dir?.recoveryAction !== undefined || dir?.projection.receipt.readback === 'reading',
     offlineBusy: cached?.recoveryAction !== undefined || cached?.projection.receipt.readback === 'reading',
     bookmarksRecoveryAction: dir?.recoveryAction, offlineRecoveryAction: cached?.recoveryAction,
-    canContinueBookmarks: dir?.canContinueOriginal === true, canContinueOffline: cached?.canContinueOriginal === true,
+    canContinueBookmarks: dir?.canContinueOriginal === true,
+    canDiscardBookmarks: dir?.canDiscardOriginal === true || originalBookmarks !== undefined,
+    canContinueOffline: cached?.canContinueOriginal === true,
     offlineBlocked: offline?.action === 'clear' && offline.projection.receipt.confirmation === 'unknown' && offline.blockingClear?.active !== false };
 }

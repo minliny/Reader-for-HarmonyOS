@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -108,7 +109,8 @@ export struct LocalRecoveryPanel {
         this.rollbackPending = pending === 'rollback';
         this.pendingNeedsPassphrase = needsPassphrase;
       }
-    } catch (_) {
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Local recovery status read failed: %{public}s', error instanceof Error ? error.name : 'unknown');
       if (this.current(revision, navigation)) this.statusUnavailable = true;
     } finally {
       if (this.current(revision, navigation)) this.checking = false;

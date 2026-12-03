@@ -93,11 +93,26 @@ export struct ReaderDirectoryRecoverySurface {
     if (this.isOriginalBookmark(identity)) return false;
     return this.isCurrent(identity) && (this.isBookmarks(identity) ? this.recovery.canContinueBookmarks : this.recovery.canContinueOffline);
   }
+  private canDiscard(identity: string): boolean {
+    if (!this.isCurrent(identity)) return false;
+    if (this.isOriginalBookmark(identity)) return true;
+    return this.isBookmarks(identity) && this.recovery.canDiscardBookmarks === true && !this.canContinue(identity);
+  }
+  private secondaryActionLabelFor(identity: string): string {
+    if (this.canContinue(identity) || (this.busy(identity) && this.recoveryAction(identity) === 'continue' && !this.canDiscard(identity))) {
+      return '继续原操作';
+    }
+    if (this.canDiscard(identity)) {
+      return '清除旧记录';
+    }
+    return '';
+  }
   private reconcile(identity: string, continuing: boolean): void {
-    if (!this.isCurrent(identity) || this.busy(identity) || (continuing ? !this.canContinue(identity) : !this.view(identity).canRetry)) return;
+    const allowed = continuing ? (this.canContinue(identity) || this.canDiscard(identity)) : this.view(identity).canRetry;
+    if (!this.isCurrent(identity) || this.busy(identity) || !allowed) return;
     const generation = this.capturedGeneration(identity), presentation = this.capturedPresentation(identity);
     if (this.isOriginalBookmark(identity)) {
-      this.onReconcileBookmarks(generation, presentation);
+      if (continuing) this.onContinueBookmarks(generation, presentation); else this.onReconcileBookmarks(generation, presentation);
     } else if (this.isBookmarks(identity)) {
       if (continuing) this.onContinueBookmarks(generation, presentation); else this.onReconcileBookmarks(generation, presentation);
     } else {
@@ -127,7 +142,7 @@ export struct ReaderDirectoryRecoverySurface {
         secondaryBusy: this.busy(identity) && this.recoveryAction(identity) === 'continue',
         actionLabel: this.isOriginalBookmark(identity) ? '核对原记录' : this.isBookmarks(identity) ? '重新载入核对书签' : '核对离线结果',
         onReconcile: (): void => this.reconcile(identity, false),
-        secondaryActionLabel: this.canContinue(identity) || (this.busy(identity) && this.recoveryAction(identity) === 'continue') ? '继续原操作' : '',
+        secondaryActionLabel: this.secondaryActionLabelFor(identity),
         onSecondaryAction: (): void => this.reconcile(identity, true) });
     }, (identity: string): string => identity);
   }

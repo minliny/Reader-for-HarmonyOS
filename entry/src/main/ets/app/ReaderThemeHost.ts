@@ -1,6 +1,7 @@
 import { ReaderRuntimeOwner } from './ReaderRuntimeOwner';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle } from './ReaderWindowCoordinator';
 import { ReaderAppearanceStore, ReaderAppearanceCommit, ReaderAppearanceSaveUnconfirmedError } from '../features/reading/application/ReaderAppearanceStore';
+import { ReaderSettingsGateway } from '../features/reading/application/ReaderSettingsGateway';
 import {
   appearanceThemeSelection, applyAppearanceThemeSelection, changeAppearanceThemeSelection,
   createDefaultReaderAppearanceSnapshot,
@@ -49,6 +50,7 @@ export class ReaderThemeHost {
     ReaderThemeHost.unsubscribe = store.subscribe((current: ReaderAppearanceSnapshot, revision: number): void => {
       if (generation === ReaderThemeHost.generation) ReaderThemeHost.publish(current, revision);
     });
+    void new ReaderSettingsGateway(owner).load().catch((): void => {});
     await reconciled?.saved;
   }
 

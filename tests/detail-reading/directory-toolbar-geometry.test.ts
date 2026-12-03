@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIZE,
+import { DIRECTORY_CATALOG_SORT_PILL_WIDTH, DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_SORT_PILL_WIDTH,
+  DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
   readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget,
   resolveReaderDirectoryNavigationRowMetrics } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
@@ -12,18 +13,21 @@ test('catalog and reader directory spend 36vp per icon with adjacent 44vp respon
   assert.equal(DIRECTORY_TOOL_SIZE + 2 * DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_TARGET);
   assert.equal(DIRECTORY_TOOL_GAP, 2 * DIRECTORY_TOOL_OUTSET);
   assert.deepEqual(readerDirectoryToolbarBudget(320, true, 36, 78, 0, true),
-    { stacked: false, height: 44, fieldMinimumWidth: 146, actionsWidth: 80 });
+    { stacked: false, height: 44, fieldMinimumWidth: 146,
+      actionsWidth: DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP + DIRECTORY_CATALOG_SORT_PILL_WIDTH });
+  assert.deepEqual(readerDirectoryToolbarBudget(320, true, 36, 78, 0, true, false),
+    { stacked: false, height: 44, fieldMinimumWidth: 146, actionsWidth: DIRECTORY_CATALOG_SORT_PILL_WIDTH });
   assert.deepEqual(readerDirectoryToolbarBudget(320, true, 36, 78),
     { stacked: false, height: 44, fieldMinimumWidth: 142, actionsWidth: 124 });
   assert.equal(readerDirectoryToolbarBudget(320, false, 36, 78).actionsWidth, 0);
 });
 
-test('compact directory sheet uses 30vp input and 28vp outlined tools with 38vp tab/row/footer rhythm', () => {
+test('compact directory sheet uses 30vp input and explicit sort pill with 38vp tab/row/footer rhythm', () => {
   assert.equal(DIRECTORY_SHEET_FIELD_HEIGHT, 30);
   assert.equal(DIRECTORY_SHEET_TOOL_SIZE, 28);
   assert.equal(DIRECTORY_SHEET_TOOL_GAP, 4);
   assert.deepEqual(readerDirectorySheetToolbarBudget(336, true, 30, 69),
-    { stacked: false, height: 36, fieldMinimumWidth: 128, actionsWidth: 92 });
+    { stacked: false, height: 36, fieldMinimumWidth: 128, actionsWidth: DIRECTORY_SHEET_SORT_PILL_WIDTH });
   assert.equal(readerDirectorySheetToolbarBudget(336, false, 30, 69).actionsWidth, 0);
 
   const fullCompact = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 38, 38, undefined, 37);
@@ -37,9 +41,9 @@ test('compact directory sheet uses 30vp input and 28vp outlined tools with 38vp 
   assert.equal(fullCompact.toolbarComplete, true);
 });
 
-test('318vp at 2× stacks compact directory sheet tools while preserving a full IME line and Quick–Full interpolation', () => {
+test('288vp at 2× stacks compact directory sheet sort pill while preserving a full IME line and Quick–Full interpolation', () => {
   const fieldHeight = readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT, 16, 2);
-  const toolbar = readerDirectorySheetToolbarBudget(318, true, fieldHeight, 138);
+  const toolbar = readerDirectorySheetToolbarBudget(288, true, fieldHeight, 138);
   const height = toolbar.height + 1;
   assert.equal(fieldHeight, 34);
   assert.equal(toolbar.fieldMinimumWidth, 197);
@@ -149,4 +153,47 @@ test('full directory pages align top bar, toolbar visible top inset, bottom fade
   );
   assert.equal(controlContentSource.includes('locateCurrentChapter('), true);
   assert.equal(controlContentSource.includes("Text('在读：' + this.displaySnapshot().currentTitle)"), true);
+});
+
+test('manga directory keeps download metadata and row height consistent between fallback and tree list', () => {
+  const surfaceSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets', import.meta.url),
+    'utf8',
+  );
+  const drawerSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaDirectoryDrawer.ets', import.meta.url),
+    'utf8',
+  );
+  const fallbackRowSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaDirectoryEntryRow.ets', import.meta.url),
+    'utf8',
+  );
+  const treeRowSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryMangaViews.ets', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(surfaceSource, /chapterEntries:\s*this\.chapterEntries,\s*directoryPublication:\s*this\.directoryPublication,\s*directoryEntriesRevision:\s*this\.directoryEntriesRevision,/);
+  assert.match(drawerSource, /directoryPublication:\s*host\.directoryPublication,\s*directoryEntriesRevision:\s*host\.directoryEntriesRevision\(\),/);
+  assert.match(fallbackRowSource, /\.padding\(this\.facts\(entry\)\?\.group === true \? 0 : \{ top: 8, bottom: 8 \}\)/);
+  assert.match(fallbackRowSource, /top:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0,\s*bottom:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0/);
+  assert.match(treeRowSource, /\.alignItems\(HorizontalAlign\.Start\)\s*\.padding\(\{ top: 8, bottom: 8 \}\)/);
+  assert.match(treeRowSource, /top:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0,\s*bottom:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0/);
+
+  const fallbackSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingDirectoryFallback.ets', import.meta.url),
+    'utf8',
+  );
+  const controlContentSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(surfaceSource, /this\.mangaFontsReady = mangaSheetFontsReady\(\);/);
+  assert.match(fallbackSource, /@Prop @Watch\('onLayoutInputsChanged'\) initialViewportWidth: number = 0;/);
+  assert.match(fallbackSource, /private effectiveViewportWidth\(\): number \{/);
+  assert.match(fallbackSource, /listPaddingBottom:\s*this\.mangaCatalogDisplay \? 18 : 66 \+ visual\.quickScrollBottom/);
+  assert.match(drawerSource, /initialViewportWidth:\s*host\.directoryInitialWidth\(catalog\),/);
+  assert.match(treeRowSource, /Stack\(\{ alignContent: Alignment\.TopEnd \}\)/);
+  assert.match(treeRowSource, /\.padding\(\{ left: this\.visual\.gridPaddingX, right: this\.visual\.gridPaddingX \}\)/);
+  assert.match(controlContentSource, /directoryPublication:\s*this\.directoryPublication \?\? this\.fallbackDirectory,/);
 });

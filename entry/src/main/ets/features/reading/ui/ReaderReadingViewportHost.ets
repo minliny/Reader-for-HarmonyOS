@@ -62,8 +62,10 @@ export class ReaderReadingViewportHost {
   admitInitialWindowGeometry(): void {
     const metrics = ReaderWindowCoordinator.metrics();
     if (!metrics.ready || metrics.windowRect.width <= 0 || metrics.windowRect.height <= 0) return;
-    this.effects.publishChrome({ viewportWidth: this.view.paneWidth() > 0 ? this.view.paneWidth() : metrics.windowRect.width });
-    this.effects.publishChrome({ viewportHeight: this.view.paneHeight() > 0 ? this.view.paneHeight() : metrics.windowRect.height });
+    this.effects.publishChrome({
+      viewportWidth: this.view.paneWidth() > 0 ? this.view.paneWidth() : metrics.windowRect.width,
+      viewportHeight: this.view.paneHeight() > 0 ? this.view.paneHeight() : metrics.windowRect.height,
+    });
   }
 
   admitReaderViewportSize(width: number, height: number, lifecycleToken: number): void {
@@ -78,8 +80,7 @@ export class ReaderReadingViewportHost {
       Math.abs(height - this.view.chrome().viewportHeight) < 0.01) return;
     this.effects.runtime().invalidate(true);
     const previousLayoutSignature = this.hasMeasuredViewport() ? this.view.paginationSignature() : undefined;
-    this.effects.publishChrome({ viewportWidth: width });
-    this.effects.publishChrome({ viewportHeight: height });
+    this.effects.publishChrome({ viewportWidth: width, viewportHeight: height });
     this.effects.auxiliary().reconcileCapsuleLayout();
     if (this.effects.runtime().usesBookTurnSimulation()) {
       this.effects.runtime().presentation.session.configure(width, height);

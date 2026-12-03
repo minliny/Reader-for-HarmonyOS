@@ -84,6 +84,7 @@ export struct MangaReadingSurface {
   onBack: () => void = (): void => {};
   onDirectory: () => void = (): void => {};
   @Prop bookTitle: string = '';
+  @Prop sourceName: string = '';
   @Prop inBookshelf: boolean = true;
   @Prop reduceMotion: boolean = false;
   @Prop directoryRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
@@ -213,6 +214,7 @@ export struct MangaReadingSurface {
       get sourceId(): string { return surface.sourceId; },
       get bookId(): string { return surface.bookId; },
       get bookTitle(): string { return surface.bookTitle; },
+      get sourceName(): string { return surface.sourceName; },
       get controller(): MangaSessionController | undefined { return surface.controller; },
       get runtime(): ReadingGatewayRuntime | undefined { return surface.runtime; },
       get remoteSession(): RemoteReadingSession | undefined { return surface.remoteSession; },

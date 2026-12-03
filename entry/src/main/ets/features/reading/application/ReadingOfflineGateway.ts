@@ -60,6 +60,8 @@ type CacheChapterMaterializationLease = {
   manga?: MangaChapterResult;
   chapterIndex: number;
   token: string;
+  hasImages?: boolean;
+  materializationCompleted?: boolean;
 };
 
 export type ReadingOfflineBookProgress = {
@@ -334,8 +336,8 @@ export class ReadingOfflineGateway {
   /** Runtime download owner checks only the just-materialized chapter. This
    * avoids re-reading every image manifest after every chapter in a long book. */
   async prefetchSelectedChapter(session: RemoteReadingSession, chapterIndex: number,
-    isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
-    return this.prefetchRangeResult(session, chapterIndex, chapterIndex + 1, isCurrent, undefined, true);
+    isCurrent?: OfflineRequestGuard, skipProjection: boolean = false): Promise<ReadingOfflineBookProgress> {
+    return this.prefetchRangeResult(session, chapterIndex, chapterIndex + 1, isCurrent, undefined, true, undefined, undefined, skipProjection);
   }
 
   /** Explicit replacement only; the old selected download remains owned until
@@ -484,8 +486,6 @@ export class ReadingOfflineGateway {
     });
     await gateway.loadChapter(session, chapterIndex, current);
     this.assertCurrent(current);
-    const availability = await this.loadTextPrefetchAvailability(session, current);
-    if (!availability.cached.has(chapterIndex)) throw new Error('READING_PREFETCH_BODY_UNAVAILABLE');
     return { index: chapterIndex, title: entry.title, navigable: true, downloadState: 'cached' };
   }
 
@@ -505,6 +505,7 @@ export class ReadingOfflineGateway {
     projectWindowOnly: boolean = false,
     evidence?: ReaderWriteEvidence,
     chapterCurrent?: OfflineChapterGuard,
+    skipProjection: boolean = false,
   ): Promise<ReadingOfflineBookProgress> {
     const current = this.contentGuard(session, isCurrent);
     this.assertCurrent(current);
@@ -629,6 +630,30 @@ export class ReadingOfflineGateway {
       });
     if (materializationError !== undefined) throw materializationError;
     this.assertCurrent(isCurrent);
+    if (skipProjection) {
+      const windowEntries: LocalReadingTocEntry[] = [];
+      let completedChapters = 0;
+      for (const tocEntry of projectionSession.entries) {
+        if (tocEntry.navigable === false || tocEntry.url.trim().length === 0) {
+          windowEntries.push({ index: tocEntry.index, title: tocEntry.title,
+            displayTitle: tocEntry.displayTitle, isVip: tocEntry.isVip, isPay: tocEntry.isPay, contextTitle: tocEntry.contextTitle,
+            ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'unknown', navigable: false });
+          continue;
+        }
+        completedChapters += 1;
+        windowEntries.push({ index: tocEntry.index, title: tocEntry.title,
+          displayTitle: tocEntry.displayTitle, isVip: tocEntry.isVip, isPay: tocEntry.isPay, contextTitle: tocEntry.contextTitle,
+          ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'completed', navigable: true });
+      }
+      return {
+        processedChapters: completedChapters,
+        completedChapters,
+        cachedChapters: completedChapters,
+        failedChapters: 0,
+        totalChapters: completedChapters,
+        entries: windowEntries,
+      };
+    }
     return this.loadProjectionResult(projectionSession, isCurrent, proofs);
   }
 
@@ -693,6 +718,13 @@ export class ReadingOfflineGateway {
     proofs?: Map<string, OfflineChapterProof>,
   ): Promise<void> {
     const current = this.contentGuard(session, isCurrent);
+    if (session.contentKind !== 'manga' && materialization.hasImages === false) {
+      if (materialization.materializationCompleted !== true) {
+        await this.reportMaterialization(session, materialization, 'completed');
+        this.assertCurrent(current);
+      }
+      return;
+    }
     let identity: ReadingGatewayImageChapterIdentity | undefined = undefined;
     try {
       this.assertCurrent(current);
@@ -940,7 +972,9 @@ export class ReadingOfflineGateway {
           session.identity.sourceId, session.identity.bookId, chapterIndex);
         if (manga.manifest.chapter.chapterId !== session.entries.find(entry => entry.index === chapterIndex)?.url) throw new Error('MANGA_OFFLINE_CATALOG_CHANGED');
       } else if (raw['manga'] !== undefined) throw new Error('MANGA_OFFLINE_KIND_MISMATCH');
-      materializations.push({ chapterIndex, token, manga });
+      const hasImages = typeof raw['hasImages'] === 'boolean' ? raw['hasImages'] : undefined;
+      const materializationCompleted = typeof raw['materializationCompleted'] === 'boolean' ? raw['materializationCompleted'] : undefined;
+      materializations.push({ chapterIndex, token, manga, hasImages, materializationCompleted });
     }
     return materializations;
   }

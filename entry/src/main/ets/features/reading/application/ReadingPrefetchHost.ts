@@ -14,6 +14,7 @@ const CATALOG_REFRESH_NEAR_END = 3;
 const CATALOG_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const CATALOG_REFRESH_RETRY_INTERVAL_MS = 30 * 1000;
 const DEEP_PREFETCH_CACHE_OBSERVATION_MS = 30_000;
+const DEEP_PREFETCH_HEADROOM_CACHE_MS = 60_000;
 
 export interface ReadingPrefetchLease {
   /** Captured page navigation/session/lifecycle admission, never a fresh ID. */
@@ -87,6 +88,7 @@ export class ReadingPrefetchHost {
   private deepNextStepAt: number = 0;
   private stopDeepNetwork: (() => void) | undefined;
   private stopForegroundWork: (() => void) | undefined;
+  private deepHeadroomCache: { at: number; allowed: boolean } | undefined;
 
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtime = runtime; }
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingPrefetchHost {
@@ -100,6 +102,7 @@ export class ReadingPrefetchHost {
   retire(): void {
     this.lifecycle += 1; this.requestedKey = ''; this.pending = undefined; this.completed = undefined;
     this.readableToc = undefined; this.indexes = []; this.positions.clear();
+    this.deepHeadroomCache = undefined;
     this.pruneSettledTimes(Date.now());
     this.retireDeepReading();
     // Active native work remains with the existing Gateway until its actual
@@ -246,7 +249,15 @@ export class ReadingPrefetchHost {
         work.settled = true;
         return;
       }
-      const admitted = await this.runtime.canDeepReadingPrefetchWrite(current).catch((): boolean => false);
+      const headroomNow = Date.now();
+      let admitted: boolean;
+      if (this.deepHeadroomCache !== undefined && headroomNow >= this.deepHeadroomCache.at &&
+        headroomNow - this.deepHeadroomCache.at < DEEP_PREFETCH_HEADROOM_CACHE_MS) {
+        admitted = this.deepHeadroomCache.allowed;
+      } else {
+        admitted = await this.runtime.canDeepReadingPrefetchWrite(current).catch((): boolean => false);
+        if (current()) this.deepHeadroomCache = { at: Date.now(), allowed: admitted };
+      }
       if (!admitted) {
         this.deepNextStepAt = Date.now() + CATALOG_REFRESH_RETRY_INTERVAL_MS;
         return;
@@ -399,8 +410,14 @@ export class ReadingPrefetchHost {
     current: () => boolean, lease: ReadingPrefetchLease): void {
     if (!current() || !sameRemoteSessionEvidence(lease.displayedSession(), session)) return;
     const directory = lease.directory(); let next: LocalReadingTocEntry[] | undefined;
+    let indexMap: Map<number, number> | undefined;
+    if (entries.length > 1 && directory.length > 16) {
+      indexMap = new Map<number, number>();
+      for (let i = 0; i < directory.length; i += 1) indexMap.set(directory[i].index, i);
+    }
     for (const entry of entries) {
-      const position = directory.findIndex((item): boolean => item.index === entry.index);
+      const position = indexMap !== undefined ? (indexMap.get(entry.index) ?? -1) :
+        directory.findIndex((item): boolean => item.index === entry.index);
       if (position < 0 || directory[position].downloadState === entry.downloadState) continue;
       if (next === undefined) next = directory.slice();
       const prior = directory[position], updated: LocalReadingTocEntry = { ...prior, downloadState: entry.downloadState };

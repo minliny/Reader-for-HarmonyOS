@@ -7,7 +7,8 @@ import type { RemoteReadingSession, RemoteReadingTocEntry } from './RemoteReadin
 import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import { RemoteReadingGatewayError } from './RemoteReadingContract.ts';
-import { RemoteReadingSourceError } from './RemoteContentAdmission.ts';
+import { isLocalBookUnmaterializedError, RemoteReadingSourceError } from './RemoteContentAdmission.ts';
+import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
 
 export type InitialReadingSnapshot = ReadingEntrySnapshot | PreparedReadingEntry;
 
@@ -49,6 +50,7 @@ export interface ReadingInitialChapterHost {
   waitForContentIdle(): Promise<void>;
   clearChapterWindow(): void;
   loadToc(isCurrent: () => boolean): Promise<LocalReadingToc>;
+  rematerializeLocalBook?: (isCurrent: () => boolean) => Promise<boolean>;
   admitFullToc(entries: LocalReadingTocEntry[]): void;
   admitSnapshotToc(snapshot: InitialReadingSnapshot): boolean;
   configureChapterWindow(): void;
@@ -94,12 +96,20 @@ export async function restartPreparedReadingEntry(
 }
 
 async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<void[]>,
-  host: ReadingInitialChapterHost, contentRetryCount: number = 0): Promise<void> {
+  host: ReadingInitialChapterHost, contentRetryCount: number = 0, rematerializeRetried: boolean = false): Promise<void> {
   // Preserve the original rejection for openChapter and observe it while Core reads.
   void layoutReady.catch((): void => {});
   const selectionToken = host.selectionToken();
   const isCurrent = (): boolean => host.isSelectionActive(lifecycleToken, selectionToken);
   const contentCurrent = host.activeGateway().captureEntryContentValidity?.() ?? ((): boolean => true);
+  let attemptedRematerialize = rematerializeRetried;
+  const attemptRematerialize = async (): Promise<boolean> => {
+    if (attemptedRematerialize || host.rematerializeLocalBook === undefined) return false;
+    attemptedRematerialize = true;
+    return await host.rematerializeLocalBook(isCurrent) === true;
+  };
+  const unmaterializedFailure = (): RemoteReadingSourceError => new RemoteReadingSourceError(
+    'LOCAL_BOOK_UNMATERIALIZED', localBookRematerializeFailureMessage(host.bookId()));
   try {
     const previous = host.preparedEntry();
     if (previous !== undefined && !previous.isCurrent()) {
@@ -116,8 +126,33 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       prepared = undefined;
       host.discardPreparedEntry();
     }
+    const loadTocWithRecovery = async (): Promise<LocalReadingToc> => {
+      try {
+        const toc = await host.loadToc(isCurrent);
+        if (host.isLocal() && toc.entries.length === 0 && await attemptRematerialize()) {
+          if (!isCurrent()) return toc;
+          const retried = await host.loadToc(isCurrent);
+          if (retried.entries.length === 0) {
+            throw unmaterializedFailure();
+          }
+          return retried;
+        }
+        return toc;
+      } catch (error) {
+        if (!host.isLocal() || !isLocalBookUnmaterializedError(error)) throw error;
+        if (await attemptRematerialize() && isCurrent()) {
+          try {
+            const retried = await host.loadToc(isCurrent);
+            if (retried.entries.length > 0) return retried;
+          } catch (retryError) {
+            if (!isLocalBookUnmaterializedError(retryError)) throw retryError;
+          }
+        }
+        throw unmaterializedFailure();
+      }
+    };
     const initialLoad = await Promise.all([
-      prepared === undefined ? host.loadToc(isCurrent) : Promise.resolve(prepared.toc),
+      prepared === undefined ? loadTocWithRecovery() : Promise.resolve(prepared.toc),
       (prepared === undefined ? host.activeGateway().loadProgress(host.bookId(), isCurrent) : Promise.resolve(prepared.progress))
         .then((progress: LocalReadingProgressState): LocalReadingProgressState => {
           if (isCurrent()) host.trace('initial-progress', lifecycleToken);
@@ -157,6 +192,18 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       positionContext: context, layoutReady, unreadCandidates: unreadCandidates.slice(1) });
   } catch (error) {
     if (!isCurrent()) return;
+    if (host.isLocal() && isLocalBookUnmaterializedError(error)) {
+      if (await attemptRematerialize() && isCurrent()) {
+        host.discardPreparedEntry();
+        host.clearChapterWindow();
+        await loadInitialChapter(lifecycleToken, layoutReady, host, contentRetryCount, true);
+        return;
+      }
+      const failure = error instanceof RemoteReadingSourceError && error.kind === 'LOCAL_BOOK_UNMATERIALIZED' ?
+        error : unmaterializedFailure();
+      host.fail(failure, lifecycleToken);
+      return;
+    }
     if (!contentCurrent() && contentRetryCount < 2 &&
       !(error instanceof RemoteReadingGatewayError && (error.code === 'storageFailure' || error.code === 'identityMismatch'))) {
       if (host.selection().bookmark?.directoryTargetProof !== undefined) {
@@ -171,7 +218,7 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       if (!isCurrent()) return;
       host.discardPreparedEntry();
       host.clearChapterWindow();
-      await loadInitialChapter(lifecycleToken, layoutReady, host, contentRetryCount + 1);
+      await loadInitialChapter(lifecycleToken, layoutReady, host, contentRetryCount + 1, attemptedRematerialize);
       return;
     }
     host.fail(error as Error, lifecycleToken);

@@ -35,6 +35,7 @@ const portModules = new Map<string, string>([
   ['@ohos.file.fs', 'export default {};'],
   ['@ohos.security.cryptoFramework', 'export default {};'],
   ['@ohos.net.http', 'export default {};'],
+  ['@kit.RemoteCommunicationKit', 'export const rcp = {};'],
   ['@ohos.net.connection', 'export default {};'],
   ['@ohos.url', 'export default {};'],
   ['@ohos.security.asset', 'export default {};'],

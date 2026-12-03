@@ -97,6 +97,9 @@ export class ReaderReadingMeasurementNative {
   private readonly surface: ReaderReadingMeasurementSurface;
   private readonly resources: ReaderNativeParagraphResources;
   private readonly run: ReaderMeasurementRun;
+  private cachedBaseStyleKey: string = '';
+  private cachedBaseStyle: ReaderNativeTextStyle | undefined = undefined;
+  private cachedDefaultIndentVp: number = 0;
 
   constructor(surface: ReaderReadingMeasurementSurface, resources: ReaderNativeParagraphResources, run: ReaderMeasurementRun) {
     this.surface = surface;
@@ -261,20 +264,44 @@ export class ReaderReadingMeasurementNative {
   }
 
   private bodyStyle(paragraphStart?: boolean, paragraphText?: string): ReaderNativeTextStyle {
-    const style: ReaderNativeTextStyle = {
-      widthVp: this.surface.layout().bodyWidth(), fontFamily: readerAppearanceSnapshotFontFamily(this.surface.appearance()),
-      fontSize: this.surface.appearance().fontSize, fontWeight: FontWeight.Regular,
-      lineHeight: readerAppearanceLineHeight(this.surface.appearance()), letterSpacing: this.surface.appearance().letterSpacing,
-      color: readerAppearanceThemeStyle(this.surface.appearance().activeTheme).ink,
-      alignment: readerAppearanceUsesJustify(this.surface.appearance().alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
-      breakAll: false, bookBody: true, punctuationOverflow: this.punctuationOverflow,
-    };
-    if (paragraphStart !== undefined) {
-      style.indentVp = paragraphStart ? this.surface.context().px2vp(this.surface.context().fp2px(
-        readerAppearanceParagraphOpticalIndent(this.surface.appearance().fontSize,
-          this.surface.appearance().indent, paragraphText))) : 0;
+    const appearance = this.surface.appearance();
+    const widthVp = this.surface.layout().bodyWidth();
+    const cacheKey = `${widthVp}|${appearance.font}|${appearance.customFont?.familyName ?? ''}|` +
+      `${appearance.customFont?.fingerprint ?? ''}|${appearance.fontSize}|${appearance.lineHeightMultiplier}|` +
+      `${appearance.letterSpacing}|${appearance.activeTheme}|${appearance.alignment}|${appearance.indent}`;
+    let base = this.cachedBaseStyle;
+    if (base === undefined || this.cachedBaseStyleKey !== cacheKey) {
+      base = {
+        widthVp, fontFamily: readerAppearanceSnapshotFontFamily(appearance),
+        fontSize: appearance.fontSize, fontWeight: FontWeight.Regular,
+        lineHeight: readerAppearanceLineHeight(appearance), letterSpacing: appearance.letterSpacing,
+        color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
+        alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
+        breakAll: false, bookBody: true, punctuationOverflow: this.punctuationOverflow,
+      };
+      this.cachedBaseStyleKey = cacheKey;
+      this.cachedBaseStyle = base;
+      this.cachedDefaultIndentVp = this.surface.context().px2vp(this.surface.context().fp2px(
+        readerAppearanceParagraphOpticalIndent(appearance.fontSize, appearance.indent)));
     }
-    return style;
+    if (paragraphStart === undefined) {
+      return {
+        widthVp: base.widthVp, fontFamily: base.fontFamily, fontSize: base.fontSize, fontWeight: base.fontWeight,
+        lineHeight: base.lineHeight, letterSpacing: base.letterSpacing, color: base.color,
+        alignment: base.alignment, breakAll: base.breakAll, bookBody: base.bookBody,
+        punctuationOverflow: base.punctuationOverflow,
+      };
+    }
+    const indentVp = !paragraphStart ? 0 :
+      paragraphText === undefined ? this.cachedDefaultIndentVp :
+      this.surface.context().px2vp(this.surface.context().fp2px(
+        readerAppearanceParagraphOpticalIndent(appearance.fontSize, appearance.indent, paragraphText)));
+    return {
+      widthVp: base.widthVp, fontFamily: base.fontFamily, fontSize: base.fontSize, fontWeight: base.fontWeight,
+      lineHeight: base.lineHeight, letterSpacing: base.letterSpacing, color: base.color,
+      alignment: base.alignment, breakAll: base.breakAll, bookBody: base.bookBody,
+      punctuationOverflow: base.punctuationOverflow, indentVp,
+    };
   }
 
   packForward(paragraph: MeasurementParagraph, paragraphIndex: number,
@@ -283,7 +310,7 @@ export class ReaderReadingMeasurementNative {
     if (!this.run.paragraphHasLayout(paragraphIndex, (): number => paragraph.controller.getLayoutManager().getLineCount())) {
       return 'waiting';
     }
-    const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager());
+    const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager(), this.paragraphText(paragraph));
     const lines = this.measuredLines(paragraph, extents, host.bodyCapacity, host.enumeratePredecessor);
     let nativeRecipe: ReaderNativeParagraphRecipe | undefined;
     let transferred: boolean = false;

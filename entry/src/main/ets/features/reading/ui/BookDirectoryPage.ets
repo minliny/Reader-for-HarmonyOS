@@ -138,6 +138,7 @@ export struct BookDirectoryPage {
   private mangaFontGeneration: number = 0;
   @State private navigationInteracted: boolean = false;
   @State private navigationActive: boolean = false;
+  @State private mangaListScrolled: boolean = false;
   @State private locateCurrentRevision: number = 0;
   @State private mangaCollapsedGroups: number[] = [];
   @State private mangaPresentation: Map<number, MangaDirectoryRowPresentation> = new Map<number, MangaDirectoryRowPresentation>();
@@ -181,6 +182,7 @@ export struct BookDirectoryPage {
     this.scrollGeneration += 1;
     this.admittedIdentity = '';
     this.listReady = false;
+    this.mangaListScrolled = false;
     this.pendingScrollEdge = undefined;
     this.pendingLocateChapter = -1;
   }
@@ -273,6 +275,10 @@ export struct BookDirectoryPage {
           onUserScrollIntent: (): void => {
             if (this.navigationActive && this.directoryInputIsCurrent(identity)) this.onListUserScroll();
           },
+          onScrollOffset: (offset: number): void => {
+            const scrolled = Number.isFinite(offset) && offset > 4;
+            if (scrolled !== this.mangaListScrolled) this.mangaListScrolled = scrolled;
+          },
           onClearSearch: (): void => {
             if (this.navigationActive && this.directoryInputIsCurrent(identity)) { this.searchDraft = ''; this.applySearch(''); }
           },
@@ -327,6 +333,7 @@ export struct BookDirectoryPage {
           availableWidthVp: this.geometry.content.frame.width,
           actionEnabled: !this.selectionBusy,
           ascending: this.ascending, mangaFontScale: this.mangaFontScale(),
+          showCacheTool: this.mangaDownloadEnabled,
           onTextChange: (value: string): void => {
             if (this.directoryInputIsCurrent(identity)) { this.searchDraft = value; this.applySearch(value); }
           },
@@ -347,6 +354,9 @@ export struct BookDirectoryPage {
       .alignItems(HorizontalAlign.Start)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appThemeScheme))
       .border({ width: { bottom: 1 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } })
+      .shadow(!inline && this.mangaListScrolled ?
+        { radius: 8, color: this.appThemeScheme === 'night' ? '#40000000' : '#141D1B18', offsetX: 0, offsetY: 3 } :
+        { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {})
       .position(inline ? undefined : { x: 0,

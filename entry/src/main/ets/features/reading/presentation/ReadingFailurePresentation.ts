@@ -18,6 +18,8 @@ export function readingFailureHint(code: string, kind?: RemoteReadingFailureKind
     case 'SOURCE_HTTP_FAILED':
     case 'NETWORK_ENVIRONMENT': return '当前网络无法获取正文，请检查网络连接后重试。';
     case 'SOURCE_PARSE_FAILED': return '书源暂时无法解析本章，请重试或切换书源。';
+    case 'SOURCE_UNAVAILABLE': return '当前书源已停用或删除，且本机没有可读缓存，请切换书源或恢复书源后重试。';
+    case 'LOCAL_BOOK_UNMATERIALIZED': return '本地书籍内容尚未就绪或原文件缺失，请重新导入原书后重试。';
     case 'POSITION_CONTEXT_STALE': return '章节内容已变化，原位置暂时无法对应，请重新打开本章。';
     case 'SOURCE_SWITCH_PENDING': return READING_CATALOG_SOURCE_SWITCH_PENDING;
     case 'STORAGE_FAILED': return '本地内容暂时无法读写，请检查存储空间后重试。';

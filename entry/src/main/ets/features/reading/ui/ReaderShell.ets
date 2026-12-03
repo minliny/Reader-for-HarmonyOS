@@ -450,7 +450,7 @@ export struct ReaderShell {
           ReaderRuntimeOwner.current().mangaOfflineProbeFor?.(this.sourceId, this.bookId) === true ||
           (this.remoteSession?.acquisitionMode === 'offline' && this.remoteSession?.requiresContextRefresh !== true),
         settingsGateway: this.mangaSettingsGateway,
-        bookTitle: this.bookTitle, inBookshelf: this.inBookshelf,
+        bookTitle: this.bookTitle, sourceName: this.sourceName, inBookshelf: this.inBookshelf,
         downloadEnabled: this.mangaDownloadEnabled,
         directoryRecovery: this.directoryRecovery,
         onReconcileOffline: (generation: number, presentation: string): void => {

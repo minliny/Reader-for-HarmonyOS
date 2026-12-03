@@ -249,12 +249,12 @@ export class ReadingEntryPreparation {
     if (!current()) return;
     const suppliedSeeds = this.persistedSeeds ?? await loadSeeds(current);
     if (suppliedSeeds === undefined || !current()) return;
-    const seeds = suppliedSeeds.filter((seed: ReadingEntrySeed): boolean => this.textSeed(seed));
+    const seeds = suppliedSeeds.filter((seed: ReadingEntrySeed): boolean => this.textSeed(seed)).slice(0, 12);
     if (this.persistedSeeds === undefined) this.persistedSeeds = seeds.map((seed: ReadingEntrySeed): ReadingEntrySeed =>
       ({ sourceId: seed.sourceId, bookId: seed.bookId, contentKind: seed.contentKind }));
     const prioritized = new Set(prioritySeeds.map((seed: ReadingEntrySeed): string => this.key(seed.sourceId, seed.bookId)));
     // Every book's current target still precedes every optional neighbour.
-    for (const neighborOffset of [0, 1, -1, 2, -2, 3, -3]) {
+    for (const neighborOffset of [0, 1, -1]) {
       const targets = neighborOffset === 0 ? seeds.filter((seed: ReadingEntrySeed): boolean =>
         !prioritized.has(this.key(seed.sourceId, seed.bookId))) : seeds;
       await prepareTargets(targets, neighborOffset);

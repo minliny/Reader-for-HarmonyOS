@@ -55,7 +55,7 @@ import type {
   MangaDirectorySheetControls,
   MangaViewportChromeInput,
 } from './MangaReaderUiContracts';
-import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
 export type {
   MangaChromeChapterNavigation,
   MangaChromeDirectory,
@@ -88,6 +88,7 @@ export interface MangaChromeBook {
   readonly sourceId: string;
   readonly bookId: string;
   readonly bookTitle: string;
+  readonly sourceName: string;
   readonly controller: MangaSessionController | undefined;
   readonly remoteSession: RemoteReadingSession | undefined;
   readonly remoteBookSeed: RemoteReadingBookSeed | undefined;
@@ -716,6 +717,16 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
     }
     return this.mangaTopBarMeasuredHeight;
   }
+  isLocalBook(): boolean {
+    return this.scene.book.sourceId === 'local';
+  }
+  topBarSourceLabel(): string {
+    const label = this.scene.book.sourceName.trim();
+    if (this.isLocalBook()) {
+      return label.length > 0 && label !== this.scene.book.sourceId ? label : '本地书籍';
+    }
+    return label.length > 0 && label !== this.scene.book.sourceId ? label : '在线书源';
+  }
   controlFontScale(): number {
     this.scene.window.windowMetricsRevision;
     const scale = ReaderWindowCoordinator.metrics().systemFontScale;
@@ -893,7 +904,8 @@ interface MangaTopControlsInput {
 function MangaTopControls($$: MangaTopControlsInput) {
     Column({ space: 8 }) {
       ReaderReadingTopBar({ variant: 'manga', barHeight: $$.host.mangaTopBarHeight(), scheme: $$.host.floatingChromeScheme('chromeBar'),
-        bookTitle: $$.host.scene.book.bookTitle || $$.host.scene.book.remoteSession?.book.title || $$.host.scene.book.remoteBookSeed?.title || '漫画阅读', subtitle: $$.host.scene.chapter.title,
+        bookTitle: $$.host.scene.book.bookTitle || $$.host.scene.book.remoteSession?.book.title || $$.host.scene.book.remoteBookSeed?.title || '漫画阅读',
+        subtitle: $$.host.scene.chapter.title.trim(), subtitleSource: $$.host.topBarSourceLabel(),
         leading: $$.host.scene.slots.topBarBack, trailing: $$.host.scene.slots.topBarActions,
       });
       if ($$.host.scene.chapter.loginRequiredForControls) {
@@ -968,11 +980,20 @@ interface MangaTopBarBackContentInput {
 
 @Builder
 export function MangaTopBarBackContent($$: MangaTopBarBackContentInput) {
-    Row() {
-      MangaIconAction($$.host, (): Resource => $$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.book_detail_back_theme_night') :
-        $r('app.media.book_detail_back'), '返回', (): void => { void $$.host.scene.actions.handleBack(); }, '');
-      Blank().width(44);
-    }.width(88);
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.book_detail_back_theme_night') :
+        $r('app.media.book_detail_back'))
+        .width(24)
+        .height(24).accessibilityLevel('no');
+    }
+    .width(36)
+    .height(44)
+    .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+    .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
+    .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 999, 999,
+      $$.host.readerPanelInputEnabled()))
+    .accessibilityText('返回')
+    .onClick((): void => { if ($$.host.readerPanelInputEnabled()) void $$.host.scene.actions.handleBack(); });
   }
 
 interface MangaTopBarActionsContentInput {
@@ -981,29 +1002,48 @@ interface MangaTopBarActionsContentInput {
 
 @Builder
 export function MangaTopBarActionsContent($$: MangaTopBarActionsContentInput) {
-    Row() {
+    Row({ space: 2 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Column({ space: 2 }) {
-          Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.reader_directory_switch_theme_night') :
-            $r('app.media.reader_directory_switch')).width(13).height(13);
-          Text('换源').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(400).fontSize(10).lineHeight('15fp').halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar'))).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }.alignItems(HorizontalAlign.Center).accessibilityLevel('no-hide-descendants');
-      }.width(44).height(Math.max(44, 20 + 15 * $$.host.controlFontScale())).padding(0)
-        .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 10, 10, $$.host.readerPanelInputEnabled()))
+        Row({ space: 3 }) {
+          Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') :
+            $r('app.media.rc_switch_horizontal'))
+            .width(14).height(14).flexShrink(0).accessibilityLevel('no');
+          Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
+            .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
+            .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
+            .lineHeight(`${TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp}fp`)
+            .halfLeading(true).fontColor($$.host.inkColor($$.host.floatingChromeScheme('chromeBar')))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        }.justifyContent(FlexAlign.Center).opacity($$.host.isLocalBook() ? 0.45 : 1).accessibilityLevel('no-hide-descendants');
+      }.constraintSize({ minWidth: 48 }).height(Math.max(44, $$.host.mangaTopBarHeight() - 10))
+        .padding({ left: 4, right: 4, top: 0, bottom: 0 })
+        .backgroundColor(Color.Transparent).borderRadius(0)
+        .responseRegion({ x: 0, y: 0, width: '100%', height: '100%' })
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 999, 999,
+          $$.host.readerPanelInputEnabled() && !$$.host.isLocalBook()))
         .id(sourceSwitchTriggerFocusId($$.host.scene.book.sourceId, $$.host.scene.book.bookId, 'manga-source'))
         .accessibilityText('换源')
-        .onClick((): void => { if ($$.host.readerPanelInputEnabled()) void $$.host.scene.actions.openSourceSwitch(); });
-      MangaIconAction($$.host, (): Resource => $$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.reader_directory_more_theme_night') :
-        $r('app.media.reader_directory_more'), '更多', (): void => {
-          void $$.host.openPanel('more', $$.host.panelTriggerFocusId('more'));
-        }, $$.host.panelTriggerFocusId('more'));
-    }.width(88).justifyContent(FlexAlign.End);
-  }
-
-@Builder
-function MangaIconAction(host: MangaReaderChrome, icon: () => Resource, label: string, action: () => void, focusId: string) {
-    ReaderIconButton({ icon: icon(), specId: 'manga-reader-action',
-      scheme: host.floatingChromeScheme('chromeBar'), accessibilityLabel: label, focusId: focusId, onTap: action });
+        .onClick((): void => {
+          if ($$.host.readerPanelInputEnabled() && !$$.host.isLocalBook()) void $$.host.scene.actions.openSourceSwitch();
+        });
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Image($$.host.floatingChromeScheme('chromeBar') === 'night' ? $r('app.media.rc_dots_theme_night') :
+          $r('app.media.rc_dots'))
+          .width(20)
+          .height(20).accessibilityLevel('no');
+      }
+      .width(36)
+      .height(44)
+      .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
+      .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.host.floatingChromeScheme('chromeBar'), 999, 999,
+        $$.host.readerPanelInputEnabled()))
+      .id($$.host.panelTriggerFocusId('more'))
+      .accessibilityText('更多')
+      .onClick((): void => {
+        if ($$.host.readerPanelInputEnabled()) void $$.host.openPanel('more', $$.host.panelTriggerFocusId('more'));
+      });
+    }.alignItems(VerticalAlign.Center).flexShrink(0);
   }
 
 interface MangaPageBadgeInput {

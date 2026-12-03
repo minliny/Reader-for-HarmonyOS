@@ -2,7 +2,7 @@ import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonO
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { DownloadStorageSummary } from '../presentation/SharedDownloadProjection';
-import type { ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingTextStorageChapter,
+import type { ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageSummary, ReadingTextStorageChapter,
   ReadingImageCleanupFile, SharedDownloadStoragePolicy } from '../../../platform/reading-resources/ReadingImageDiskCache';
 import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferences';
 import type { SettingsTextCleanupJournal, SharedDownloadCleanupResult } from './SharedDownloadStorageTypes';
@@ -23,10 +23,16 @@ export interface SharedDownloadLegacyProtectionPersistence {
   loadSettingsTextCleanup?(): Promise<SettingsTextCleanupJournal | undefined>;
   saveSettingsTextCleanup?(journal: SettingsTextCleanupJournal | undefined): Promise<void>;
 }
-interface StorageCleanupOptions { textOnly?: boolean; evidence?: ReaderWriteEvidence; current?: () => boolean; }
+interface StorageCleanupOptions {
+  textOnly?: boolean;
+  evidence?: ReaderWriteEvidence;
+  current?: () => boolean;
+  preCapturedInventory?: ReadingImageStorageSnapshot;
+}
 export interface SharedDownloadStoragePolicyResult extends SharedDownloadStoragePolicy { maintenanceMessage?: string; }
 
 const TEXT_PREFETCH_HEADROOM_BYTES = 32 * 1024 * 1024;
+const AUTO_MAINTENANCE_MIN_INTERVAL_MS = 10 * 60 * 1000;
 
 /** Reader ownership adapter joining existing Core transactions with existing
  * Host image grants. No second cache, LRU, queue, or guessed physical receipt. */
@@ -44,6 +50,7 @@ export class SharedDownloadStorageGateway {
   private indexedHasUnattributedImages: boolean = true;
   private indexedInventory: ReadingImageStorageSnapshot | undefined;
   private settingsCoreAcknowledgement: SettingsTextCleanupJournal | undefined;
+  private lastAutoMaintenanceAt: number = 0;
 
   constructor(runtime: SharedDownloadStorageRuntime, disk: ReadingImageDiskCache,
     persistence?: SharedDownloadLegacyProtectionPersistence) {
@@ -341,33 +348,60 @@ export class SharedDownloadStorageGateway {
     return result;
   }
   maintainAutomaticStorage(): Promise<void> {
-    return this.serialized(async (): Promise<void> => { await this.maintain('expiry'); await this.maintain('capacity'); });
+    return this.serialized(async (): Promise<void> => {
+      const now = Date.now();
+      if (this.lastAutoMaintenanceAt > 0 && now - this.lastAutoMaintenanceAt < AUTO_MAINTENANCE_MIN_INTERVAL_MS) {
+        return;
+      }
+      const preCaptured = await this.disk.captureReadingStorageInventory();
+      const expiryResult = await this.maintain('expiry', { preCapturedInventory: preCaptured });
+      const reuseInventory = expiryResult.deletedFiles === 0 && expiryResult.removedContentBytes === 0 &&
+        this.disk.isReadingStorageInventoryCurrent(preCaptured) ? preCaptured : undefined;
+      await this.maintain('capacity', reuseInventory === undefined ? {} : { preCapturedInventory: reuseInventory });
+      this.lastAutoMaintenanceAt = Date.now();
+    });
   }
 
   private async maintain(reason: 'clear' | 'expiry' | 'capacity', options: StorageCleanupOptions = {}): Promise<SharedDownloadCleanupResult> {
     await this.restoreLegacyProtection();
-    const before = await this.disk.captureReadingStorageInventory();
-    let removedContentBytes = 0, cleanupError: string | undefined;
+    const before = options.preCapturedInventory ?? await this.disk.captureReadingStorageInventory();
+    let removedContentBytes = 0, cleanupError: string | undefined, hadRemovedChapters = false;
     try {
       if (!options.textOnly) {
         if (reason === 'clear') await this.disk.clearMangaRebuildableCache();
         else await this.disk.maintainMangaStorage(reason);
       }
       const policy = await this.readPolicy();
-      for (;;) {
+      for (let pass = 0; ; pass += 1) {
         const owned = this.runtime.captureDownloadStorageValidity?.() ?? ((): boolean => true);
         const current = (): boolean => owned() && options.current?.() !== false;
-        const snapshot = await this.disk.captureReadingStorageInventory();
-        const bindings = await this.bindings(snapshot);
-        const retained = new Set(bindings.retainedChapters.map(chapter => this.key(chapter)));
+        let snapshot = pass === 0 && options.textOnly === true ? before :
+          await this.disk.captureReadingStorageInventory();
+        if (reason === 'capacity' && !this.disk.isReadingStorageInventoryCurrent(snapshot)) {
+          snapshot = await this.disk.captureReadingStorageInventory();
+        }
+        let bindings = await this.bindings(snapshot);
+        let retained = new Set(bindings.retainedChapters.map(chapter => this.key(chapter)));
         let capacityBytes = policy.capacityBytes;
         if (reason === 'capacity') {
-          const summary = (await this.runtime.request('cache.storage.summary', this.params(bindings, snapshot), { timeoutMs: 30000 })).data;
-          this.validateCore(summary);
-          const protectedKeys = new Set([...bindings.protectedChapters, ...this.chapters(summary['protectedChapters'])].map(chapter => this.key(chapter)));
-          const images = await this.disk.readingStorageSummary(snapshot, chapter => ({
-            retained: chapter.sourceId === 'local' || retained.has(this.key(chapter)), inUse: protectedKeys.has(this.key(chapter)) }));
-          if (!images.classificationKnown || images.cleanableBytes === undefined)
+          let images: ReadingImageStorageSummary | undefined = undefined;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            if (attempt > 0) {
+              await this.disk.maintainMangaStorage('capacity');
+              if (!current()) break;
+              snapshot = await this.disk.captureReadingStorageInventory();
+              bindings = await this.bindings(snapshot);
+              retained = new Set(bindings.retainedChapters.map(chapter => this.key(chapter)));
+            }
+            const summary = (await this.runtime.request('cache.storage.summary', this.params(bindings, snapshot), { timeoutMs: 30000 })).data;
+            this.validateCore(summary);
+            const protectedKeys = new Set([...bindings.protectedChapters, ...this.chapters(summary['protectedChapters'])].map(chapter => this.key(chapter)));
+            images = await this.disk.readingStorageSummary(snapshot, chapter => ({
+              retained: chapter.sourceId === 'local' || retained.has(this.key(chapter)), inUse: protectedKeys.has(this.key(chapter)) }));
+            if (images.classificationKnown && images.cleanableBytes !== undefined) break;
+          }
+          if (!current()) break;
+          if (images === undefined || !images.classificationKnown || images.cleanableBytes === undefined)
             throw new Error('DOWNLOAD_STORAGE_OWNERSHIP_UNAVAILABLE');
           const textImages = snapshot.hostImageChapters.filter(chapter => chapter.sourceId !== 'local' && !retained.has(this.key(chapter)))
             .reduce((sum, chapter) => sum + chapter.contentBytes, 0);
@@ -384,6 +418,7 @@ export class SharedDownloadStorageGateway {
         options.evidence?.confirmed();
         removedContentBytes = this.sum(removedContentBytes, actualContentBytes);
         const removed = this.chapters(data['removedChapters']);
+        if (removed.length > 0) hadRemovedChapters = true;
         for (const chapter of removed) await this.disk.clearChapter(chapter.sourceId, chapter.bookId, chapter.chapterIndex);
         if (typeof data['cleanupError'] === 'string') throw new Error(data['cleanupError'] as string);
         if (!current() || data['hasMore'] !== true) break;
@@ -392,6 +427,9 @@ export class SharedDownloadStorageGateway {
       }
     } catch (error) { cleanupError = (error as Error).message || 'DOWNLOAD_STORAGE_CLEANUP_FAILED'; }
     if (reason !== 'clear' && cleanupError !== undefined) throw new Error(cleanupError);
+    if (reason !== 'clear' && cleanupError === undefined && removedContentBytes === 0 && !hadRemovedChapters) {
+      return { removedContentBytes: 0, deletedFiles: 0, deletedBytes: 0 };
+    }
     return this.cleanupReceipt(options.textOnly ? before.files.filter(file => file.textOwner !== undefined) : before.files,
       removedContentBytes, cleanupError);
   }
