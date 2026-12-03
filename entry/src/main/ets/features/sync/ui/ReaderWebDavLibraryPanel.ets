@@ -39,6 +39,7 @@ export struct ReaderWebDavLibraryPanel {
   onRestoreStateChanged: () => void = (): void => {};
   @StorageLink('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private url: string = '';
   @State private user: string = '';
   @State private password: string = '';
@@ -618,9 +619,19 @@ export struct ReaderWebDavLibraryPanel {
                 .border({ width: { top: index === 0 ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) });
             }, (row: SyncLibraryArchiveRow): string => row.fileName);
           }.width('100%');
-        }.width('100%').constraintSize({ maxHeight: 360 }).scrollBar(BarState.Auto);
+        }.width('100%').constraintSize({ maxHeight: this.sheetListMaxHeight() }).scrollBar(BarState.Auto);
       }
     }.width('100%').padding({ top: TOK_SPACE_SM });
+  }
+
+  private sheetMaxHeight(): number {
+    this.metricsRevision;
+    const h = readerWindowMetrics().windowRect.height;
+    return Math.round((h > 0 ? h : 780) * 0.8);
+  }
+
+  private sheetListMaxHeight(): number {
+    return Math.max(140, Math.min(360, this.sheetMaxHeight() - 128));
   }
 
   @Builder
@@ -698,7 +709,7 @@ export struct ReaderWebDavLibraryPanel {
                 .onClick((): void => { void this.chooseAutoBackupFrequency(option); });
             }, (option: WebDavAutoBackupFrequency): string => option);
         }.width('100%');
-      }.width('100%').constraintSize({ maxHeight: 360 }).scrollBar(BarState.Auto);
+      }.width('100%').constraintSize({ maxHeight: this.sheetListMaxHeight() }).scrollBar(BarState.Auto);
     }.width('100%').padding({ top: TOK_SPACE_SM });
   }
 
@@ -809,6 +820,7 @@ export struct ReaderWebDavLibraryPanel {
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
         scrollable: false,
+        maxSurfaceHeight: this.sheetMaxHeight(),
         nativeId: 'reader-webdav-archive-sheet',
         drainPendingClose: true,
         content: (): void => { this.archiveSheetContent(); },
@@ -821,6 +833,7 @@ export struct ReaderWebDavLibraryPanel {
         scheme: this.scheme,
         reduceMotion: this.reduceMotion,
         scrollable: false,
+        maxSurfaceHeight: this.sheetMaxHeight(),
         nativeId: 'reader-webdav-auto-backup-sheet',
         drainPendingClose: true,
         content: (): void => { this.autoBackupSheetContent(); },

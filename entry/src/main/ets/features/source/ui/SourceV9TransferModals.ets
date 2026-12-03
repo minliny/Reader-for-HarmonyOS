@@ -187,7 +187,7 @@ export struct SourceV9SubscriptionReviewModal {
     }
     .id('reader-source-v9-subscription-review-list')
     .width('100%')
-    .constraintSize({ maxHeight: 320 })
+    .constraintSize({ maxHeight: Math.max(160, Math.min(320, this.bodyHeight > 0 ? this.bodyHeight - 24 : 320)) })
     .scrollBar(BarState.Auto)
     .cachedCount(6)
     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })

@@ -755,24 +755,11 @@ export struct SourceManagementPage {
   @Builder
   private pageFooter() {
     Column() {
-      if (!this.batchMode) {
-        Stack({ alignContent: Alignment.Bottom }) {
-          Column()
-            .width('100%')
-            .height(16)
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no')
-            .linearGradient({
-              direction: GradientDirection.Bottom,
-              colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', this.appThemeScheme), 1]],
-            });
-        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-      }
       SourceManagementBatchFooter({ owner: this.list }, this.temporaryBackIdentity);
     }
       .id('reader-source-footer')
       .width('100%')
-      .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
+      .padding(this.batchMode ? 0 : { left: this.contentFrame().left, right: this.contentFrame().right })
       .backgroundColor(this.batchMode ? Color.Transparent : readerAppColor('TOK_PAPER', this.appThemeScheme))
       .border(this.batchMode ? undefined : { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
       .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')

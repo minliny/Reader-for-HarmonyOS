@@ -24,8 +24,12 @@ export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, i
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no')
           .linearGradient({
-            direction: GradientDirection.Bottom,
-            colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', $$.owner.host.presentation.appThemeScheme()), 1]],
+            direction: GradientDirection.Top,
+            colors: [
+              [readerAppColor('app.detail.footerFadeSolid', $$.owner.host.presentation.appThemeScheme()), 0],
+              [readerAppColor('app.detail.footerFadeSoft', $$.owner.host.presentation.appThemeScheme()), 0.65],
+              [readerAppColor('app.detail.footerFadeTransparent', $$.owner.host.presentation.appThemeScheme()), 1],
+            ],
           });
       }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
       Stack({ alignContent: Alignment.Center }) {
