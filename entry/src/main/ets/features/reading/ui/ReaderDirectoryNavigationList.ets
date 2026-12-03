@@ -1242,8 +1242,8 @@ export struct ReaderDirectoryNavigationList {
           displayLevel: this.displayLevel(node),
           isGroup: node.kind === 'group',
           isBranchParent: this.displayLevel(node) === 2 && node.hasChildren,
-          collapsedChildCount: node.hasChildren && !node.expanded && node.readableDescendantCount > 0 ?
-            node.readableDescendantCount : 0,
+          collapsedChildCount: node.hasChildren && !node.expanded && (node.readableDescendantCount ?? 0) > 0 ?
+            (node.readableDescendantCount ?? 0) : 0,
           viewId: viewId,
           activate: (): void => {
             if (this.view.viewId !== viewId) return;
