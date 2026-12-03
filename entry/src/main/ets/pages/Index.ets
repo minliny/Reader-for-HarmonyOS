@@ -161,6 +161,10 @@ struct Index {
     if (this.route === 'detail' && snapshot.route !== 'detail') {
       this.shelfGroupPresentation.retire();
       this.journeys.retireDetailBack();
+    } else if (this.shelfGroupPresentation.identity.length > 0 &&
+      snapshot.route !== 'bookshelf' && snapshot.route !== 'bookshelfMultiSelect' &&
+      snapshot.route !== 'detail' && snapshot.route !== 'reading') {
+      this.shelfGroupPresentation.retire();
     }
     const routeChanged = snapshot.route !== this.route;
     const routeMotion = this.navigationOwner.routeMotion();

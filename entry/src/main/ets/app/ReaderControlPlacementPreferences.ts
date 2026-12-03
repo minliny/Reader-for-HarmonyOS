@@ -47,6 +47,15 @@ export class ReaderControlPlacementPreferences {
     });
   }
 
+  static detach(context?: common.UIAbilityContext): void {
+    const active = ReaderControlPlacementPreferences.active;
+    if (active === undefined) return;
+    if (context === undefined || active.context === context) {
+      active.store = undefined;
+      ReaderControlPlacementPreferences.active = undefined;
+    }
+  }
+
   static select(alignment: ReaderControlAlignment, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {
     const owner = ReaderControlPlacementPreferences.active;
     return this.enqueue(async (): Promise<ReaderControlPlacementSaveResult> => {

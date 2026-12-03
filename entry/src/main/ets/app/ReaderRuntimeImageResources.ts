@@ -344,24 +344,27 @@ export class ReaderRuntimeImageResources {
     await this.ports.downloadStorage()?.waitForActiveMutation();
     this.assertReadingImageCurrent(cacheCurrent);
     if (ownedIdentity.resourceRef !== undefined) {
-      let preFetchedBytes: Uint8Array | undefined;
-      let cachedHit = false;
+      let preFetched: { bytes?: Uint8Array; fromCache: boolean } | undefined;
       try {
-        cachedHit = (await this.storage.loadResource(ownedIdentity, cacheCurrent)) !== undefined;
+        const cached = await this.storage.loadResource(ownedIdentity, cacheCurrent);
+        if (cached !== undefined) preFetched = { bytes: cached, fromCache: true };
       } catch (_) {
         // Handle cache repair / reprocess cleanly inside the serialized work lane.
       }
-      if (!cachedHit && allowNetwork) {
-        preFetchedBytes = await this.prepareReadingImageBytes(ownedIdentity, cacheCurrent, expectedSourceVersion);
+      if (preFetched === undefined && allowNetwork) {
+        preFetched = {
+          bytes: await this.prepareReadingImageBytes(ownedIdentity, cacheCurrent, expectedSourceVersion),
+          fromCache: false,
+        };
         this.assertReadingImageCurrent(cacheCurrent);
       }
       // Capture the cache generation before waiting: a queued request cannot
       // become current again after a book clear or owner teardown.
       if (this.probe.readingSamplingEnabled()) return this.runMangaImageWork(cacheCurrent,
         (): Promise<void> => this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, true,
-          (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetchedBytes)), priority);
+          (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched)), priority);
       return this.runMangaImageWork(cacheCurrent, (): Promise<void> =>
-        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetchedBytes), priority);
+        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched), priority);
     }
     if (this.probe.readingSamplingEnabled()) return this.probe.observeReadingImageWork(
       ownedIdentity.sourceId, ownedIdentity.bookId, false,
@@ -371,21 +374,26 @@ export class ReaderRuntimeImageResources {
 
   private async prefetchReadingImageOwned(identity: ReadingImageCacheIdentity, cacheCurrent: () => boolean,
     expectedSourceVersion?: string, allowNetwork: boolean = true, priority: MangaImagePriority = 'download',
-    preFetchedBytes?: Uint8Array): Promise<void> {
+    preFetched?: { bytes?: Uint8Array; fromCache: boolean }): Promise<void> {
     const skipDisplayTiling = priority === 'download' && (this.mangaDisplaySessions?.size ?? 0) === 0;
     const onPrepared = skipDisplayTiling ? undefined :
       (payload: ReadingBodyImagePayload, position: number): void => {
         if (cacheCurrent()) this.publishMangaPreparedImage(identity, expectedSourceVersion, position, false, payload);
       };
     let cachedBytes: Uint8Array | undefined;
-    try { cachedBytes = await this.storage.loadResource(identity, cacheCurrent); }
-    catch (error) {
-      // A previous Host's transformed payload is retained for recovery. Only
-      // online preparation may replace its usability, in a new profile path.
-      if (!allowNetwork || !(error instanceof Error)) throw error;
-      if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') {
-        await this.storage.removeResource(identity, cacheCurrent);
-      } else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
+    if (preFetched?.fromCache === true && preFetched.bytes !== undefined) {
+      cachedBytes = preFetched.bytes;
+      preFetched.bytes = undefined;
+    } else {
+      try { cachedBytes = await this.storage.loadResource(identity, cacheCurrent); }
+      catch (error) {
+        // A previous Host's transformed payload is retained for recovery. Only
+        // online preparation may replace its usability, in a new profile path.
+        if (!allowNetwork || !(error instanceof Error)) throw error;
+        if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') {
+          await this.storage.removeResource(identity, cacheCurrent);
+        } else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
+      }
     }
     if (cachedBytes !== undefined) {
       try {
@@ -403,7 +411,9 @@ export class ReaderRuntimeImageResources {
       }
     }
     if (!allowNetwork) throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
-    const bytes = preFetchedBytes ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
+    const networkBytes = preFetched?.fromCache === false ? preFetched.bytes : undefined;
+    if (preFetched !== undefined) preFetched.bytes = undefined;
+    const bytes = networkBytes ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
     if (identity.resourceRef === undefined || skipDisplayTiling) {
       await ReadingBodyImageHost.instance.validateBytes(bytes, cacheCurrent);
     } else {

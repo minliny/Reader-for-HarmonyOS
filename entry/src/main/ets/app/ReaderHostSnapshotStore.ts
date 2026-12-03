@@ -39,18 +39,22 @@ export class ReaderHostSnapshotStore {
   async markLegacySnapshotMigrated(): Promise<void> {
     await ensureReaderHostDirectory(this.directory);
     const marker = new fileIo.AtomicFile(this.snapshotMigrationMarkerPath());
+    let finishing = false;
     try {
       const stream = marker.startWrite();
       await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
         stream.on('error', (): void => reject(new Error('Reader Core migration marker write failed')));
         stream.end('sqlite-v1', 'utf-8', resolve);
       });
+      finishing = true;
       marker.finishWrite();
     } catch (error) {
-      try {
-        marker.failWrite();
-      } catch (_) {
-        // There may be no temporary file when startWrite itself failed.
+      if (!finishing) {
+        try {
+          marker.failWrite();
+        } catch (_) {
+          // There may be no temporary file when startWrite itself failed.
+        }
       }
       throw error;
     }

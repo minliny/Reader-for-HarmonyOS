@@ -18,7 +18,11 @@ export class ReaderSmartGesturePreferences {
     const generation = ++this.generation;
     AppStorage.setOrCreate(STATE_KEY, DEFAULT_READER_SMART_GESTURES);
     const store = this.tail.then((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)));
+      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      .catch((error: Error): never => {
+        if (this.store === store) this.store = undefined;
+        throw error;
+      });
     this.store = store;
     const read = store.then(async (owner): Promise<void> => {
       const encoded = await owner.get(PREFERENCE_KEY, '');

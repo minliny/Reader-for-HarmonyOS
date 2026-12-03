@@ -303,18 +303,22 @@ export class BundledSourceLedger {
       installed: this.entries,
     };
     const writer = new fileIo.AtomicFile(path);
+    let finishing = false;
     try {
       const stream = writer.startWrite();
       await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
         stream.on('error', (): void => reject(new Error('bundled source ledger write failed')));
         stream.end(JSON.stringify(stored), 'utf-8', resolve);
       });
+      finishing = true;
       writer.finishWrite();
     } catch (error) {
-      try {
-        writer.failWrite();
-      } catch (_) {
-        // There may be no temporary file when startWrite itself failed.
+      if (!finishing) {
+        try {
+          writer.failWrite();
+        } catch (_) {
+          // There may be no temporary file when startWrite itself failed.
+        }
       }
       throw error;
     }

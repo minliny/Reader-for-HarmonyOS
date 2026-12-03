@@ -173,15 +173,17 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   private recoverReadingProgressInBackground(): void {
-    void recoverReadingProgress(this).catch((error: Error): void => {
+    const task = recoverReadingProgress(this).catch((error: Error): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery: %{private}s', error.message);
     });
+    this.backgroundStartupTasks.push(task);
   }
 
   supportsCoreCapability(capability: string): boolean { return this.coreCapabilities.has(capability); }
 
   /** Deferred migration is not a failed current SQLite store or a completed import. */
   legacySnapshotMigrationRecovery(): ReaderLegacySnapshotRecovery { return this.legacySnapshotRecovery; }
+  private backgroundStartupTasks: Promise<void>[] = [];
   private bookCoordinator: BookAcquisitionCoordinator | undefined = undefined;
   private entryPreparations: ReadingEntryPreparation | undefined = undefined;
   private preparationNetwork: ReaderPreparationNetworkHost | undefined;
@@ -262,9 +264,16 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       ReaderRuntimeOwner.instance = new ReaderRuntimeOwner(context, predecessorClose, disableOptionalEntryMemory,
         mangaOfflineScope, mangaReadingScope, mangaSelectionMode, publicFixture);
       if (disableOptionalEntryMemory) ReaderRuntimeOwner.instance.releaseOptionalReadingEntryMemory();
-    } else current.mangaProbes.network?.release('ability-reinstalled');
+    } else {
+      current.host.attachAbilityContext(context);
+      current.mangaProbes.network?.release('ability-reinstalled');
+    }
     ReaderRuntimeOwner.instance.abilityLeases += 1;
     return ReaderRuntimeOwner.instance;
+  }
+
+  hasOtherLiveAbilities(): boolean {
+    return this.abilityLeases > 1;
   }
 
   /** Identity-only admission for late callbacks. Teardown means false; callers
@@ -599,7 +608,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       }
     }
     MangaRetainedTileCache.trimUnprotectedAll();
-    notifyReaderMemoryTrim();
+    try { notifyReaderMemoryTrim(); } catch (_) { /* Trim observer failures must not abort background storage flushes. */ }
     this.images.trimVerifiedImageFacts();
   }
 
@@ -974,7 +983,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       // current local Core request. Wait for that request before closing Core.
       const drained = await Promise.allSettled([this.sourceSupplyTask, this.importFinalizeTask, this.images.waitForIdle(),
         MangaChapterPreparationCoordinator.forRuntime(this).close(), this.downloads.closeCoordinator(),
-        this.downloads.waitForDownloadStorageIdle()]);
+        this.downloads.waitForDownloadStorageIdle(), ...this.backgroundStartupTasks]);
+      this.backgroundStartupTasks = [];
       for (const result of drained) if (result.status === 'rejected')
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Runtime teardown drain failed: ${errorMessageOf(result.reason)}`);
       // A foreground/background flush that began before `closing` must finish
@@ -1033,6 +1043,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       isCurrentStarting: (): boolean => this.state === 'starting' && ReaderRuntimeOwner.isCurrent(this),
       resetToNewOnOpenFailure: (): void => { if (this.state === 'starting') this.state = 'new'; },
     });
+    if (this.state !== 'starting' || !ReaderRuntimeOwner.isCurrent(this)) {
+      try { started.runtime.close(); } catch (_) { /* Teardown already closed or superseded this runtime. */ }
+      throw new Error('Reader Core runtime was closed before startup completed');
+    }
     this.coreCapabilities.clear();
     for (const capability of started.capabilities) {
       this.coreCapabilities.add(capability);
@@ -1040,13 +1054,15 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
     this.state = 'ready';
-    void this.getReadingRecordGateway().recover();
+    this.backgroundStartupTasks.push(this.getReadingRecordGateway().recover().catch((error: Error): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
+    }));
     this.recoverReadingProgressInBackground();
     ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
     // Legacy completed queue rows carry ambiguous old intent. Persist their
     // protection before restoring new accepted ranges or automatic cleanup.
     // This background work never gates the initial usable page.
-    void this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
+    const downloadRestoreTask = this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
       .then((): void => {
         if (this.state !== 'ready') return;
         if (this.automaticStorageMaintenanceTimer >= 0) {
@@ -1065,6 +1081,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       .catch((error: Error): void => {
         if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
       });
+    this.backgroundStartupTasks.push(downloadRestoreTask);
     this.scheduleImportFinalizeCleanup(started.runtime);
     // A 1,951-record collection must not hold the first frame or turn a
     // single malformed/dead source into an application startup failure.

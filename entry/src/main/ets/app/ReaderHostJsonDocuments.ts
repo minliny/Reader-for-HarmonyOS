@@ -36,6 +36,7 @@ export async function writeReaderAtomicUtf8File(
   incompleteErrorMessage: string,
 ): Promise<void> {
   const file = new fileIo.AtomicFile(path);
+  let finishing = false;
   try {
     const stream = file.startWrite();
     await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
@@ -64,12 +65,15 @@ export async function writeReaderAtomicUtf8File(
         rejectOnce(error as Error);
       }
     });
+    finishing = true;
     file.finishWrite();
   } catch (error) {
-    try {
-      file.failWrite();
-    } catch (_) {
-      // There may be no temporary file when startWrite itself failed.
+    if (!finishing) {
+      try {
+        file.failWrite();
+      } catch (_) {
+        // There may be no temporary file when startWrite itself failed.
+      }
     }
     throw error;
   }

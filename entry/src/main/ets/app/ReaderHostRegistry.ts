@@ -52,7 +52,7 @@ export type {
  * This class also owns `http.execute` and the narrow local file-picker bridge.
  */
 export class ReaderHostRegistry {
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private responseAssetBridge: ReaderCoreAssetBridge | undefined;
   private readonly mangaOfflineProbe: MangaOfflineNetworkProbe | undefined;
   private readonly fixtureDirectory: string | undefined;
@@ -90,6 +90,10 @@ export class ReaderHostRegistry {
       this.publicSearchHttpFixture,
       publicSearchHttpIsCurrent,
     );
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.context = context;
   }
 
   getContext(): common.UIAbilityContext {
