@@ -44,5 +44,6 @@ test('multi-select grouping mounts its dialog and intercepts Back before leaving
   assert.match(overlay, /route === 'bookshelfMultiSelect'/);
   assert.match(stack, /bookshelfFeedback/);
   assert.match(navigation, /this\.current\.route === 'bookshelf' \|\| this\.current\.route === 'bookshelfMultiSelect'/);
-  assert.match(bindings, /this\.route === 'bookshelfMultiSelect' && this\.shelfGroupPresentation\.back\(\)/);
+  assert.match(navigation, /if \(ports\.bookshelfGroup\(\)\) return true;/);
+  assert.match(bindings, /bookshelfGroup:\s*\(\):\s*boolean\s*=>\s*this\.shelfGroupPresentation\.back\(\)/);
 });
