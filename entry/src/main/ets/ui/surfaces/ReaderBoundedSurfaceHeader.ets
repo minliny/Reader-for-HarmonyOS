@@ -84,7 +84,8 @@ export struct ReaderBoundedSurfaceHeader {
         this.accessory();
       }.width('100%').height(this.naturalHeaderHeightVp > 0 ? Math.max(28, this.naturalHeaderHeightVp) : 28);
     } else if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' ||
-      this.specId === 'search-task-status' || this.specId === 'download-sheet' || this.specId === 'settings-select') {
+      this.specId === 'search-task-status' || this.specId === 'download-sheet' ||
+      this.specId === 'settings-select' || this.specId === 'source-v9-check') {
       this.sheetHeader();
     } else if (this.specId === 'source-switch-window') {
       Column({ space: 0 }) {
@@ -172,7 +173,7 @@ export struct ReaderBoundedSurfaceHeader {
   private sheetSpec(): SheetSurfaceSpec {
     const id = this.specId;
     return resolveSheetSpec(id === 'search-result-filter' || id === 'search-task-status' ||
-      id === 'download-sheet' || id === 'settings-select' ? id : 'bookshelf-book-action');
+      id === 'download-sheet' || id === 'settings-select' || id === 'source-v9-check' ? id : 'bookshelf-book-action');
   }
 
   @Builder private sheetHeader() {

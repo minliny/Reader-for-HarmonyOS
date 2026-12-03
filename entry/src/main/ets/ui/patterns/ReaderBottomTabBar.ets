@@ -3,7 +3,7 @@ import { motionAnimateParam } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
-import { TOK_BORDER_W, TOK_RADIUS_PILL, TOK_SPACE_XS } from '../foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_RADIUS_PILL } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
@@ -44,7 +44,8 @@ export struct ReaderBottomTabBar {
   @State private raisedShape: ReaderRaisedShape | undefined = undefined;
   private mounted: boolean = false;
   private appearanceEpoch: number = 0;
-  private readonly itemGap: number = 6;
+  private readonly itemGap: number = 4;
+  private readonly barPadding: number = 5;
 
   aboutToAppear(): void {
     this.appearanceEpoch += 1;
@@ -70,12 +71,12 @@ export struct ReaderBottomTabBar {
               }, (tab: ReaderBottomTabItem): string => `main-tab-${tab.key}`);
             }.width('100%').alignItems(VerticalAlign.Center);
           }.width('100%')
-            .borderRadius(Math.max(0, this.materialRadius() - TOK_SPACE_XS - TOK_BORDER_W))
+            .borderRadius(Math.max(0, this.materialRadius() - this.barPadding - TOK_BORDER_W))
             .clip(this.requiresChildClip()).hitTestBehavior(HitTestMode.Default);
         }
         .width(this.surfaceWidth)
         .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
-        .padding(TOK_SPACE_XS + (this.material().native ? TOK_BORDER_W : 0))
+        .padding(this.barPadding + (this.material().native ? TOK_BORDER_W : 0))
         .borderRadius(this.materialRadius())
         .backgroundColor(this.material().frosted ? Color.Transparent :
           readerAppColor('app.navigation.floatingSurface', this.scheme))
@@ -119,7 +120,7 @@ export struct ReaderBottomTabBar {
 
   private pillWidth(): number {
     const count = this.items.length;
-    const inset = TOK_SPACE_XS + TOK_BORDER_W;
+    const inset = this.barPadding + TOK_BORDER_W;
     const width = this.currentRaisedShape()?.width ?? this.surfaceWidth;
     return count > 0 ? Math.max(0, (width - 2 * inset - (count - 1) * this.itemGap) / count) : 0;
   }
@@ -171,8 +172,8 @@ export struct ReaderBottomTabBar {
     Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Column({ space: 2 }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image(this.currentTab(tab).icon).width(21).height(21).accessibilityLevel('no');
-        }.width(30).height(30);
+          Image(this.currentTab(tab).icon).width(20).height(20).accessibilityLevel('no');
+        }.width(24).height(24);
         Text(this.currentTab(tab).label)
           .width('100%')
           .fontFamily(TYPE_MAIN_TAB_LABEL.fontFamily)
@@ -236,7 +237,7 @@ export struct ReaderBottomTabBar {
   private childGeometryNeedsClip(width: number, height: number, radius: number): boolean {
     const count = this.items.length;
     const itemHeight = readerMainTabItemHeight(this.fontScale, false);
-    const inset = TOK_SPACE_XS + TOK_BORDER_W;
+    const inset = this.barPadding + TOK_BORDER_W;
     const minimumWidth = count * Math.max(44, itemHeight) + Math.max(0, count - 1) * this.itemGap +
       2 * inset;
     const minimumHeight = itemHeight + 2 * inset;

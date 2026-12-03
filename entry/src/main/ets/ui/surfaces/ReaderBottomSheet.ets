@@ -16,6 +16,7 @@ import { readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMa
   type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
 import { applyReaderSheetMaterial, defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
   readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
+import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
 
 /** The cover owns native modal isolation and system Back. The scrim and
  * independently timed sheet are drawn over the live page inside that cover. */
@@ -36,6 +37,8 @@ export struct ReaderBottomSheet {
   @Prop hasHeader: boolean = false;
   @Prop hasFooter: boolean = false;
   @Prop maxSurfaceHeight: number = 0;
+  @Prop fillSurfaceHeight: boolean = false;
+  @Prop hostTransientToast: boolean = false;
   contentScroller: Scroller = new Scroller();
   @BuilderParam header: () => void = this.emptyContent;
   @BuilderParam content: () => void = this.emptyContent;
@@ -221,7 +224,7 @@ export struct ReaderBottomSheet {
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
-      height: SheetSize.FIT_CONTENT,
+      height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceHeight : SheetSize.FIT_CONTENT,
       preferType: SheetType.BOTTOM,
       dragBar: true,
       showClose: false,
@@ -265,7 +268,7 @@ export struct ReaderBottomSheet {
   }
 
   @Builder
-  private nativeSheetContent() {
+  private nativeSheetBody() {
     Column() {
       if (this.hasHeader) {
         Column() { this.header(); }.width('100%')
@@ -279,6 +282,8 @@ export struct ReaderBottomSheet {
       if (this.scrollable) {
         Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .constraintSize({ maxHeight: this.scrollableMaxHeight() });
+      } else if (this.fillSurfaceHeight) {
+        Column() { this.content(); }.width('100%').layoutWeight(1);
       } else {
         this.content();
       }
@@ -293,8 +298,21 @@ export struct ReaderBottomSheet {
       }
     }
     .width('100%')
+    .height(this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceHeight : undefined)
     .padding({ bottom: this.frameBottomPadding() })
     .id(this.transitionNativeId());
+  }
+
+  @Builder
+  private nativeSheetContent() {
+    if (this.hostTransientToast) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        this.nativeSheetBody();
+        ReaderTransientToast({ priority: 20, bounded: true, bottomOffset: this.toastBottomOffset() });
+      }.width('100%');
+    } else {
+      this.nativeSheetBody();
+    }
   }
 
   @Builder private emptyContent() {}
@@ -334,6 +352,9 @@ export struct ReaderBottomSheet {
             .position({ x: this.frameViewport().left, y: this.frameViewport().top })
             .hitTestBehavior(HitTestMode.Transparent);
         }
+        if (this.hostTransientToast) {
+          ReaderTransientToast({ priority: 20, bottomOffset: this.toastBottomOffset() });
+        }
       }
     }.id(this.layoutOverlay?.id()).width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
       .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext()))
@@ -360,6 +381,8 @@ export struct ReaderBottomSheet {
         if (this.scrollable) {
           Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
             .constraintSize({ maxHeight: this.scrollableMaxHeight() });
+        } else if (this.fillSurfaceHeight) {
+          Column() { this.content(); }.width('100%').layoutWeight(1);
         } else {
           this.content();
         }
@@ -373,6 +396,7 @@ export struct ReaderBottomSheet {
             });
         }
       }.width('100%')
+        .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? this.maxSurfaceCapHeight() : undefined)
         .padding({ bottom: this.frameBottomPadding() })
         .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
@@ -454,6 +478,10 @@ export struct ReaderBottomSheet {
   private maxSurfaceCapHeight(): number {
     const viewportHeight = this.frameViewport().height;
     return this.maxSurfaceHeight > 0 ? Math.min(viewportHeight, this.maxSurfaceHeight) : viewportHeight;
+  }
+
+  private toastBottomOffset(): number {
+    return (this.hasFooter ? this.measuredFooterHeight : 0) + this.frameBottomPadding() + 12;
   }
 
   private scrollableMaxHeight(): number {

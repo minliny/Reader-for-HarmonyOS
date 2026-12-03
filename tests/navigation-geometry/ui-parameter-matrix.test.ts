@@ -12,7 +12,22 @@ import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
 import { readerSessionCapsuleColor } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsulePaint.ts';
 import { READER_TTS_WAVEFORM_BAR_COUNT, ReaderTtsWaveformMotion }
   from '../../entry/src/main/ets/features/reading/ui/ReaderTtsWaveformModel.ts';
-import { createReaderTransientToastState, READER_FEEDBACK_BRIEF_MS, READER_FEEDBACK_DEDUPE_MS, READER_FEEDBACK_EXTENDED_MS }
+import {
+  createReaderTransientToastState,
+  invokeReaderTransientAction,
+  READER_FEEDBACK_ACTION_LONG_MS,
+  READER_FEEDBACK_ACTION_MS,
+  READER_FEEDBACK_BRIEF_MS,
+  READER_FEEDBACK_DEDUPE_MS,
+  READER_FEEDBACK_EXTENDED_MS,
+  READER_TRANSIENT_HOST_STORAGE_KEY,
+  READER_TRANSIENT_TOAST_STORAGE_KEY,
+  ReaderTransientFeedback,
+  registerReaderTransientHost,
+  retireReaderTransientToast,
+  unregisterReaderTransientHost,
+  type ReaderTransientToastState,
+}
   from '../../entry/src/main/ets/ui/feedback/ReaderTransientFeedback.ts';
 import { readerAvailableWindowHeight, readerDynamicSurfaceWidth, readerReadableFontScale, readerScaledBarHeight,
   readerScaledControlHeight, readerSurfaceMaxHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
@@ -60,9 +75,9 @@ test('ordinary footer coordinates and scroll tail agree on the first frame and a
     assert.equal(geometry.footer.top, 598);
     assert.equal(geometry.content.endInset, 136);
     const measuredTabs = readerFloatingTabOccupiedHeight(metrics);
-    assert.equal(measuredTabs, 100);
-    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics), 116);
-    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics, measuredTabs), 116);
+    assert.equal(measuredTabs, 90);
+    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics), 106);
+    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics, measuredTabs), 106);
   }
 });
 
@@ -320,6 +335,80 @@ test('the TTS waveform settles under reduced motion and after its stop tail', ()
 test('transient feedback uses the brief duration by default and keeps its dedupe window', () => {
   assert.equal(READER_FEEDBACK_BRIEF_MS, 2000);
   assert.equal(READER_FEEDBACK_EXTENDED_MS, 2200);
+  assert.equal(READER_FEEDBACK_ACTION_MS, 5000);
+  assert.equal(READER_FEEDBACK_ACTION_LONG_MS, 6000);
   assert.equal(READER_FEEDBACK_DEDUPE_MS, 2000);
   assert.equal(createReaderTransientToastState().duration, READER_FEEDBACK_BRIEF_MS);
+});
+
+test('transient feedback action registration fires once for active host/generation and retires stale callbacks', () => {
+  const store = new Map<string, unknown>();
+  const globalObj = globalThis as Record<string, unknown>;
+  const prevAppStorage = globalObj['AppStorage'];
+  globalObj['AppStorage'] = {
+    get: (key: string) => store.get(key),
+    setOrCreate: (key: string, value: unknown) => { store.set(key, value); },
+  };
+  let hostId = -1;
+  try {
+    store.set('readerAppForeground', true);
+    hostId = registerReaderTransientHost(20);
+    const feedback = new ReaderTransientFeedback();
+    let undoCalls = 0;
+    const shown = feedback.show(
+      () => ({}),
+      {
+        message: '已禁用 3 个书源',
+        tone: 'success',
+        mark: '✓',
+        key: 'disable-3',
+        action: {
+          label: '撤销',
+          onAction: () => {
+            undoCalls += 1;
+            feedback.show(() => ({}), { message: '已恢复启用 3 个书源', tone: 'success', key: 'undo-3' }, () => true);
+          },
+        },
+      },
+      () => true,
+    );
+    assert.equal(shown, true);
+    const first = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as ReaderTransientToastState;
+    assert.equal(first.visible, true);
+    assert.equal(first.duration, READER_FEEDBACK_ACTION_MS);
+    assert.equal(first.actionLabel, '撤销');
+    assert.equal(first.mark, '✓');
+
+    // Wrong host or stale generation is rejected without firing.
+    assert.equal(invokeReaderTransientAction(first.generation + 1, hostId), false);
+    assert.equal(invokeReaderTransientAction(first.generation, hostId + 99), false);
+    assert.equal(undoCalls, 0);
+
+    // Valid click fires once, retires first generation, and allows follow-up toast to stay visible.
+    assert.equal(invokeReaderTransientAction(first.generation, hostId), true);
+    assert.equal(undoCalls, 1);
+    assert.equal(invokeReaderTransientAction(first.generation, hostId), false);
+    const followUp = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as ReaderTransientToastState;
+    assert.equal(followUp.visible, true);
+    assert.equal(followUp.message, '已恢复启用 3 个书源');
+    assert.equal(followUp.actionLabel, '');
+    assert.ok(followUp.generation > first.generation);
+
+    // Retiring/resetting clears action registration so stale callback cannot fire later.
+    let staleCalls = 0;
+    feedback.show(
+      () => ({}),
+      { message: 'test retire', key: 'test-retire', action: { label: '重试', onAction: () => { staleCalls += 1; } } },
+      () => true,
+    );
+    const retiredTarget = store.get(READER_TRANSIENT_TOAST_STORAGE_KEY) as ReaderTransientToastState;
+    retireReaderTransientToast(retiredTarget.generation);
+    assert.equal(invokeReaderTransientAction(retiredTarget.generation, hostId), false);
+    assert.equal(staleCalls, 0);
+    assert.equal(store.get(READER_TRANSIENT_HOST_STORAGE_KEY), hostId);
+  } finally {
+    if (hostId > 0) unregisterReaderTransientHost(hostId);
+    if (prevAppStorage === undefined) delete globalObj['AppStorage'];
+    else globalObj['AppStorage'] = prevAppStorage;
+  }
 });
