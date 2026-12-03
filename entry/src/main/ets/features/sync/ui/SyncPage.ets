@@ -74,6 +74,7 @@ export struct SyncPage {
   @State private webdavUserEdited: boolean = false;
   @State private webdavPathEdited: boolean = false;
   @State private viewportWidth: number = 0;
+  @State private paneOriginX: number = -1;
   @State private localRecoveryBusy: boolean = false;
   @State private libraryBackupBusy: boolean = false;
   @State private libraryRestoreRevision: number = 0;
@@ -104,6 +105,10 @@ export struct SyncPage {
     })
       .onAreaChange((_oldValue: Area, newValue: Area): void => {
         const width = this.numericAreaLength(newValue.width);
+        const originX = this.numericAreaLength(newValue.globalPosition.x);
+        if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) >= 0.01) {
+          this.paneOriginX = originX;
+        }
         if (width > 0 && Math.abs(width - this.viewportWidth) >= 0.01) {
           this.viewportWidth = width;
         }
@@ -148,6 +153,8 @@ export struct SyncPage {
     PageBackBar({
       floating: true, centered: true, elevation: 'floating',
       showBack: !this.embeddedWide,
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide && this.viewportWidth > 0 ? this.viewportWidth : -1,
       title: '备份与同步',
       onBack: (): void => this.onBack(),
     });
@@ -592,7 +599,7 @@ export struct SyncPage {
     return readerStandardPageContentFrame('sync', metrics, containerWidth);
   }
 
-  private numericAreaLength(value: Length): number {
+  private numericAreaLength(value: Length | undefined): number {
     if (typeof value === 'number') {
       return Number.isFinite(value) ? value : 0;
     }

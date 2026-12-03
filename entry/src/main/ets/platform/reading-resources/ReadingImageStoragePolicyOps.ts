@@ -199,9 +199,9 @@ export async function reserveExternalWriteOps(
       if (ctx.hasMangaEvicting(mangaChapterKey(chapter))) throw new Error('MANGA_CACHE_EVICTING');
       ordinaryReservation = kind === 'derived' ||
         (await ctx.mangaAuthority()?.classify(chapter) ?? 'unknown') !== 'download';
+      const headroom = priority === 'background' ? MANGA_FOREGROUND_RESERVE_BYTES : 0;
       let snapshot = await ctx.readMangaBudget();
       let buckets = snapshot.buckets;
-      const headroom = priority === 'background' ? MANGA_FOREGROUND_RESERVE_BYTES : 0;
       let capacity = snapshot.capacity;
       let freeBytes = capacity.freeBytes;
       const bucketBytes = (): number => kind === 'derived' ? buckets.derivedBytes : buckets.originalBytes;
@@ -212,20 +212,29 @@ export async function reserveExternalWriteOps(
         buckets.ordinaryBytes + s.mangaOrdinaryReservedBytes + bytes + headroom > capacity.cacheBudgetBytes
       );
       const lowSpace = (): boolean => freeBytes < capacity.systemReserveBytes + s.mangaReservedBytes + bytes + headroom;
-      if (overBudget() || lowSpace()) {
-        await ctx.evictMangaCandidates('capacity', undefined, async (): Promise<boolean> => {
+      for (let retry = 0; retry < 3; retry++) {
+        if (retry > 0) {
           snapshot = await ctx.readMangaBudget();
           buckets = snapshot.buckets;
           capacity = snapshot.capacity;
           freeBytes = capacity.freeBytes;
-          return !overBudget() && !lowSpace();
-        });
-        snapshot = await ctx.readMangaBudget();
-        buckets = snapshot.buckets;
-        capacity = snapshot.capacity;
-        freeBytes = capacity.freeBytes;
+        }
+        if (overBudget() || lowSpace()) {
+          await ctx.evictMangaCandidates('capacity', undefined, async (): Promise<boolean> => {
+            snapshot = await ctx.readMangaBudget();
+            buckets = snapshot.buckets;
+            capacity = snapshot.capacity;
+            freeBytes = capacity.freeBytes;
+            return !overBudget() && !lowSpace();
+          });
+          snapshot = await ctx.readMangaBudget();
+          buckets = snapshot.buckets;
+          capacity = snapshot.capacity;
+          freeBytes = capacity.freeBytes;
+        }
+        if (snapshot.revision === s.mangaInventoryRevision) break;
+        if (retry === 2) throw new Error('MANGA_CACHE_INVENTORY_CHANGED');
       }
-      if (snapshot.revision !== s.mangaInventoryRevision) throw new Error('MANGA_CACHE_INVENTORY_CHANGED');
       if (overBudget() || lowSpace()) throw new ReadingOfflineMaterializationError('storage_full', 'MANGA_CACHE_STORAGE_FULL');
       if (s.closed || ctx.hasMangaEvicting(mangaChapterKey(chapter))) throw new Error('MANGA_CACHE_EVICTING');
       s.mangaReservedBytes += bytes;

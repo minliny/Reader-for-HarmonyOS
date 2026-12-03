@@ -62,6 +62,7 @@ export class SyncOrchestrator {
   private operationInFlight: boolean = false;
   private operationChain: Promise<void> = Promise.resolve();
   private lastSnapshot: SyncSnapshot | undefined;
+  private transientStatusMessage: string = '';
   private readFacts: OperationFacts<boolean> = projectOperationFacts<boolean>({ phase: 'idle' });
   private requestFacts: OperationFacts<boolean> | undefined;
   private latestOperation: SyncOperationProjection | undefined;
@@ -343,6 +344,7 @@ export class SyncOrchestrator {
       const successMessage = operation?.completed === true && operation.projection.receipt.confirmation === 'confirmed' ?
         operation.action === 'saveConfig' ? '配置已写入系统安全存储' : operation.action === 'backup' ? '配置备份已上传并读回校验' : '本机配置恢复已完成，重新进入页面后读取新状态' :
         current.statusMessage.length > 0 ? current.statusMessage : snapshot.statusMessage;
+      this.transientStatusMessage = '';
       this.lastSnapshot = this.patchedSnapshot(snapshot, { history: current.history, statusMessage: successMessage, restoreConflict: current.restoreConflict, clearRestoreConflict: current.restoreConflict === undefined });
       this.publishRead(session, 'succeeded');
       if (this.latestOperation !== undefined) this.publishReceiptWithConfirmation(session, this.latestOperation, 'succeeded');
@@ -390,7 +392,14 @@ export class SyncOrchestrator {
         refreshError: readback === 'failed' ? errorOrStatus : undefined,
         message: partial !== undefined || remotePartial !== undefined ? projectCommitReadback(confirmation, readback).message + '：' + (partial ?? remotePartial) : undefined, canRetry: (readback === 'failed' || !observation.retentionSkipped) && readback !== 'reading' && (confirmation !== 'undispatched'),
         generation: ++syncProjectionGeneration }) };
-    if (errorOrStatus !== undefined) this.lastSnapshot = this.patchedSnapshot(this.source(), { statusMessage: errorOrStatus });
+    if (errorOrStatus !== undefined) {
+      if (this.lastSnapshot !== undefined) {
+        this.transientStatusMessage = '';
+        this.lastSnapshot = this.patchedSnapshot(this.lastSnapshot, { statusMessage: errorOrStatus });
+      } else {
+        this.transientStatusMessage = errorOrStatus;
+      }
+    }
     this.deliver(session);
   }
 
@@ -414,7 +423,8 @@ export class SyncOrchestrator {
     if (!this.currentSession(this.session) || this.operationInFlight ||
       (this.lastSnapshot === undefined && !(allowWithoutSnapshot && this.readFacts.fact === 'failed'))) return false;
     const operation = this.latestOperation;
-    if (operation !== undefined && ((!operation.completed && operation.action === 'saveConfig') || operation.projection.receipt.confirmation === 'unknown' ||
+    if (operation !== undefined && ((!operation.completed && operation.action === 'saveConfig' &&
+      operation.projection.receipt.confirmation !== 'undispatched') || operation.projection.receipt.confirmation === 'unknown' ||
       (operation.coreApplied && !operation.completed) || (operation.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed'))) return false;
     this.operationInFlight = true;
     return true;
@@ -424,14 +434,25 @@ export class SyncOrchestrator {
   private source(): SyncSnapshot { return this.lastSnapshot ?? this.read(); }
   private currentOwner(): boolean { return ReaderRuntimeOwner.isCurrent(this.owner); }
   private currentSession(session: number): boolean { return this.currentOwner() && this.isCurrent() && session === this.session; }
-  private status(session: number, message: string): void { this.lastSnapshot = this.patchedSnapshot(this.source(), { statusMessage: message }); this.deliver(session); }
+  private status(session: number, message: string): void {
+    if (this.lastSnapshot !== undefined) {
+      this.transientStatusMessage = '';
+      this.lastSnapshot = this.patchedSnapshot(this.lastSnapshot, { statusMessage: message });
+    } else {
+      this.transientStatusMessage = message;
+    }
+    this.deliver(session);
+  }
   private deliver(session: number): void {
     if (!this.currentSession(session)) return;
-    const source = this.source();
+    const baseSource = this.source();
+    const source = this.lastSnapshot === undefined && this.transientStatusMessage.length > 0 ?
+      this.patchedSnapshot(baseSource, { statusMessage: this.transientStatusMessage }) : baseSource;
     const operation = this.latestOperation;
     const noPendingOperationLock = !this.operationInFlight &&
       operation?.projection.receipt.confirmation !== 'unknown' &&
-      !(operation?.action === 'saveConfig' && !operation.completed) &&
+      !(operation?.action === 'saveConfig' && !operation.completed &&
+        operation.projection.receipt.confirmation !== 'undispatched') &&
       !(operation?.coreApplied === true && !operation.completed) &&
       !(operation?.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed');
     const facts: SyncPresentationFacts = { read: this.readFacts, operation, request: this.requestFacts, busy: this.operationInFlight,

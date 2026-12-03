@@ -6,6 +6,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
 import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
 import type { WebDavAutoBackupFrequency } from './WebDavAutoBackupPolicy';
@@ -90,7 +91,7 @@ export class SyncGateway {
   private readonly libraryCoordinator: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
-  private static restoreRecoveries: Map<ReaderRuntimeOwner, Promise<boolean>> = new Map();
+  private static restoreRecoveries: WeakMap<ReaderRuntimeOwner, Promise<boolean>> = new WeakMap();
 
   constructor(
     runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
@@ -278,7 +279,8 @@ export class SyncGateway {
       webdavPass: '',
       backupPass: '',
       webdavPath: config.directory,
-      statusMessage: '已加载安全配置',
+      statusMessage: config.backupPassword.length === 0 ?
+        '已加载安全配置（缺少独立备份加密密码，保存时请补充）' : '已加载安全配置',
       configSaveOperationId: state.saveOperationId,
       configSaveIntent, configSaveHeadMatchesOriginal, canContinueConfigSave, configSavePayloadAvailable,
       backupReceipt, restoreRecoveryOperationId,
@@ -435,7 +437,7 @@ export class SyncGateway {
       this.assertAdmission(admitted);
       const started = await this.startTransaction('backup', config, true, admitted, transactionId);
       assertWebDavTransactionIdentity(transactionId, started.transactionId, '创建 WebDAV 备份');
-      const completed = await this.driveTransaction(started, actual, admitted);
+      const completed = await this.driveTransaction(started, actual, admitted, config);
       if (completed.status !== 'completed' || completed.phase !== 'backupCompleted') {
         throw new Error('WebDAV 备份未完成');
       }
@@ -505,7 +507,7 @@ export class SyncGateway {
         !target.pathname.startsWith(configured.pathname.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
       const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], '备份核对请求头');
       const authorization = buildWebDavAuthorization(current.config); if (authorization !== undefined) headers['Authorization'] = authorization;
-      const response = await HttpExecuteHost.instance.execute({ ...request, headers, httpsOnly: true, sameOriginRedirectsOnly: true });
+      const response = await this.executeWebDavJson(current.config, request, headers, admitted);
       this.assertAdmission(admitted);
       if (response['status'] === 401 || response['status'] === 403) throw new Error(WEBDAV_AUTH_FAILED);
       const checked = await this.runtimeOwner.request('sync.webdav.backup.receipt.query', { transactionId: journal.operationId, response });
@@ -551,7 +553,7 @@ export class SyncGateway {
       this.assertAdmission(admitted);
       const started = await this.startTransaction('restore', config, true, admitted);
       transactionId = started.transactionId;
-      const outcome = await this.driveTransaction(started, observation, admitted);
+      const outcome = await this.driveTransaction(started, observation, admitted, config);
       if (outcome.status === 'conflict') {
         const conflict = decodeWebDavConflict(outcome);
         this.pendingRestoreTransactionId = outcome.transactionId;
@@ -593,7 +595,8 @@ export class SyncGateway {
       const resolved = decodeWebDavTransaction(event.data, this.hostConfiguration);
       assertWebDavTransactionIdentity(transactionId, resolved.transactionId,
         'sync.webdav.transaction.resolve');
-      const outcome = await this.driveTransaction(resolved, observation, admitted);
+      const outcome = await this.driveTransaction(resolved, observation, admitted,
+        this.pendingRestoreConfig?.config ?? undefined);
       if (outcome.status !== 'completed') {
         throw new Error('WebDAV 恢复未能结束');
       }
@@ -669,7 +672,32 @@ export class SyncGateway {
     return decodeWebDavTransaction(event.data, this.hostConfiguration);
   }
 
-  private async driveTransaction(initial: CoreWebDavTransaction, observation?: SyncWriteObservation, admitted?: () => boolean): Promise<CoreWebDavTransaction> {
+  private async executeWebDavJson(
+    config: StoredWebDavConfig,
+    request: JsonObject,
+    headers: JsonObject,
+    admitted?: () => boolean,
+  ): Promise<JsonObject> {
+    const resp = await HttpExecuteHost.instance.executeWebDav(
+      config.url,
+      { ...request, headers },
+      16 * 1024 * 1024,
+      admitted === undefined ? undefined : (): boolean => !admitted(),
+      config.allowInsecureTls === true,
+    );
+    return buildResponse(
+      { status: resp.status, headers: resp.headers, rawHeaders: resp.headers, bytes: resp.bytes },
+      resp.finalUrl,
+      [],
+      [],
+      null,
+      undefined,
+    );
+  }
+
+  private async driveTransaction(initial: CoreWebDavTransaction, observation?: SyncWriteObservation,
+    admitted?: () => boolean, config?: StoredWebDavConfig): Promise<CoreWebDavTransaction> {
+    let activeConfig = config;
     let current = initial;
     for (let step = 0; step < MAX_TRANSACTION_STEPS; step += 1) {
       this.assertAdmission(admitted);
@@ -716,11 +744,12 @@ export class SyncGateway {
           }
           const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], 'WebDAV 请求头');
           if (uploads) headers['If-None-Match'] = '*';
-          const response = await HttpExecuteHost.instance.execute({
-            ...request, headers,
-            httpsOnly: true,
-            sameOriginRedirectsOnly: true,
-          });
+          if (activeConfig === undefined) {
+            const state = await this.credentials.loadSerializedState();
+            this.assertAdmission(admitted);
+            activeConfig = validateStoredWebDavConfig(state.config);
+          }
+          const response = await this.executeWebDavJson(activeConfig, request, headers, admitted);
           this.assertAdmission(admitted);
           if (response['status'] === 401 || response['status'] === 403) throw new Error(WEBDAV_AUTH_FAILED);
           if (publication !== undefined) {

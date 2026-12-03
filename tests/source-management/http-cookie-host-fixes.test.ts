@@ -37,7 +37,18 @@ const hooks = registerHooks({
 
 const { buildResponse } = await import('../../entry/src/main/ets/platform/network/HttpExecuteCodec.ts');
 const { CookieSessionStore } = await import('../../entry/src/main/ets/platform/network/CookieSessionStore.ts');
+const { SourceHttpTransportError, isProxyTransportFailureCode } = await import('../../entry/src/main/ets/platform/network/HttpExecuteModels.ts');
 hooks.deregister();
+
+test('SourceHttpTransportError classifies RCP transient and proxy failure codes consistently', () => {
+  for (const code of [1007900005, 1007900006, 1007900007, 1007900028, 1007900052, 1007900055, 1007900056, 1007900097, 1007900999]) {
+    assert.equal(new SourceHttpTransportError('rcp err', code).retryable, true, `RCP ${code} retryable`);
+  }
+  for (const code of [2300005, 2300007, 2300097, 1007900005, 1007900007, 1007900097]) {
+    assert.equal(isProxyTransportFailureCode(code), true, `proxy ${code}`);
+  }
+  assert.equal(isProxyTransportFailureCode(2300028), false);
+});
 
 test('HttpExecuteCodec binarySink accepts non-2xx HTML/XML error payloads while rejecting 200 text/html', () => {
   const errBytes = new Uint8Array(Buffer.from('<Error>Denied</Error>', 'utf8'));

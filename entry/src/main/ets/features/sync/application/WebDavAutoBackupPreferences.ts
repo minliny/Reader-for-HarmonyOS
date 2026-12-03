@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
+import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import {
   normalizeWebDavAutoBackupFrequency,
   type WebDavAutoBackupFrequency,
@@ -7,6 +8,12 @@ import {
 } from './WebDavAutoBackupPolicy';
 
 const STORE_NAME = 'reader_webdav_auto_backup_v1';
+
+async function openAutoBackupPreferences(context: common.Context): Promise<preferences.Preferences> {
+  const filesDir = (context as { filesDir?: string }).filesDir;
+  const scopedName = typeof filesDir === 'string' && filesDir.length > 0 ? readerHostPreferencesName(filesDir, STORE_NAME) : STORE_NAME;
+  return preferences.getPreferences(context, scopedName);
+}
 const KEY_FREQUENCY = 'frequency';
 const KEY_INCLUDE_ORIGINALS = 'include_originals';
 const KEY_LAST_ATTEMPT_AT = 'last_attempt_at';
@@ -18,7 +25,7 @@ function finiteTimestamp(value: unknown): number {
 }
 
 export async function readWebDavAutoBackupState(context: common.Context): Promise<WebDavAutoBackupState> {
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   const frequency = normalizeWebDavAutoBackupFrequency(await store.get(KEY_FREQUENCY, 'off'));
   const lastAttemptAt = finiteTimestamp(await store.get(KEY_LAST_ATTEMPT_AT, 0));
   const lastSuccessAt = finiteTimestamp(await store.get(KEY_LAST_SUCCESS_AT, 0));
@@ -32,7 +39,7 @@ export async function setWebDavAutoBackupFrequency(
   frequency: WebDavAutoBackupFrequency,
 ): Promise<void> {
   const normalized = normalizeWebDavAutoBackupFrequency(frequency);
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   await store.put(KEY_FREQUENCY, normalized);
   await store.flush();
   if (normalizeWebDavAutoBackupFrequency(await store.get(KEY_FREQUENCY, 'off')) !== normalized) {
@@ -41,13 +48,13 @@ export async function setWebDavAutoBackupFrequency(
 }
 
 export async function readWebDavIncludeOriginals(context: common.Context): Promise<boolean> {
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   return (await store.get(KEY_INCLUDE_ORIGINALS, false)) === true;
 }
 
 export async function setWebDavIncludeOriginals(context: common.Context, enabled: boolean): Promise<void> {
   const normalized = enabled === true;
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   await store.put(KEY_INCLUDE_ORIGINALS, normalized);
   await store.flush();
   if ((await store.get(KEY_INCLUDE_ORIGINALS, false)) !== normalized) {
@@ -56,7 +63,7 @@ export async function setWebDavIncludeOriginals(context: common.Context, enabled
 }
 
 export async function recordWebDavAutoBackupAttempt(context: common.Context, atMs: number): Promise<void> {
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   await store.put(KEY_LAST_ATTEMPT_AT, Math.max(0, Math.floor(atMs)));
   await store.flush();
 }
@@ -66,7 +73,7 @@ export async function recordWebDavAutoBackupSuccess(
   atMs: number,
   packageSha256: string,
 ): Promise<void> {
-  const store = await preferences.getPreferences(context, STORE_NAME);
+  const store = await openAutoBackupPreferences(context);
   const ts = Math.max(0, Math.floor(atMs));
   await store.put(KEY_LAST_ATTEMPT_AT, ts);
   await store.put(KEY_LAST_SUCCESS_AT, ts);

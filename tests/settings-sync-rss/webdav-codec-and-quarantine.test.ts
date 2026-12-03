@@ -117,6 +117,14 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
     }),
     WEBDAV_INVALID_BACKUP,
   );
+  assert.equal(
+    syncFailureMessage(new Error('请设置独立的备份加密密码')),
+    '请设置独立的备份加密密码',
+  );
+  assert.equal(
+    syncFailureMessage(new Error('安全配置中没有备份加密密码')),
+    '安全配置中没有备份加密密码',
+  );
 });
 
 test('WebDavCredentialStore quarantines corrupt restore/backup journals while keeping valid pending journals', async () => {
