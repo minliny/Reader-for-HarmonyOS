@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { acquireBuildLease, acquireBuildWorkspace } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
 import { latestSignedRun } from '../lib/hap-mainline-provenance.mjs';
+import { assertPrivateDirectoryPermissions, restrictPrivateDirectoryPermissions } from '../lib/private-file.cjs';
 import { REPO_ROOT, fail, sha256Bytes } from './workspace-fingerprint.mjs';
 
 export const DEFAULT_ARTIFACT_ROOT = resolve(REPO_ROOT, '.reader-artifacts/hap');
@@ -168,17 +169,36 @@ export function acquireHapBuildWorkspace(abi, incremental) {
       remove: path => rmSync(path, { recursive: true, force: true }) });
   }
   const lease = acquireBuildLease();
-  const local = resolve(REPO_ROOT, '.reader-local');
-  const caches = resolve(local, 'hap-incremental');
+  // On Windows, Hvigor enforces MAX_PATH <= 259 on generated oh_modules/cache paths;
+  // root the incremental cache under the per-user temp directory like non-incremental builds.
+  const local = process.platform === 'win32'
+    ? resolve(tmpdir(), 'r-inc')
+    : resolve(REPO_ROOT, '.reader-local');
+  const caches = process.platform === 'win32'
+    ? resolve(local, sha256Bytes(REPO_ROOT).slice(0, 6))
+    : resolve(local, 'hap-incremental');
   const path = resolve(caches, abi);
   const lock = resolve(path, '.build-lock');
   try {
     for (const directory of [local, caches, path]) {
-      if (!lstatSync(directory, { throwIfNoEntry: false })) mkdirSync(directory, { mode: 0o700 });
+      if (!lstatSync(directory, { throwIfNoEntry: false })) {
+        mkdirSync(directory, { mode: 0o700 });
+        if (directory !== local && process.platform === 'win32') restrictPrivateDirectoryPermissions(directory);
+      }
       const stat = lstatSync(directory);
-      if (!stat.isDirectory() || (directory !== local && ((stat.mode & 0o077) !== 0 ||
-          (process.getuid && stat.uid !== process.getuid())))) {
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
         fail('incremental HAP cache requires private, owner-controlled directories');
+      }
+      if (directory !== local) {
+        if (process.platform === 'win32') {
+          try {
+            assertPrivateDirectoryPermissions(directory);
+          } catch {
+            fail('incremental HAP cache requires private, owner-controlled directories');
+          }
+        } else if ((stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+          fail('incremental HAP cache requires private, owner-controlled directories');
+        }
       }
     }
     const owner = { pid: process.pid, startedAt: new Date().toISOString(), protocol: 'hap-incremental-lock-v1' };

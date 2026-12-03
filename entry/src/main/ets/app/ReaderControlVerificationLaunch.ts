@@ -1,4 +1,5 @@
 import type { MangaOfflineProbeScope, MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
+import type { ReaderStartupStorageFailureReason } from './ReaderStartupStorageFailure';
 
 /**
  * Production EntryAbility has one default cold-start page. Diagnostic pages
@@ -73,4 +74,16 @@ export function readerMangaProbeSelectionMode(debug: boolean, buildModeName: str
   const reading = readingSelect === true;
   if (offline === reading || conflictingFlags.some((value: Object | undefined): boolean => value === true)) return undefined;
   return offline ? 'offline' : 'reading';
+}
+
+/** Explicit debug-only Want parameter for visually verifying ReaderStartupRecovery
+ * without opening or altering user storage. Ignored by release builds. */
+export function readerStartupStorageFailurePreview(debug: boolean, buildModeName: string,
+  parameterValue: Object | undefined): ReaderStartupStorageFailureReason | undefined {
+  if (debug !== true || buildModeName !== 'debug' || typeof parameterValue !== 'string') return undefined;
+  if (parameterValue === 'storage-schema-too-new') return 'storage-schema-too-new';
+  if (parameterValue === 'storage-identity-mismatch') return 'storage-identity-mismatch';
+  if (parameterValue === 'storage-migration-backup-failed') return 'storage-migration-backup-failed';
+  if (parameterValue === 'storage-open-failed') return 'storage-open-failed';
+  return undefined;
 }

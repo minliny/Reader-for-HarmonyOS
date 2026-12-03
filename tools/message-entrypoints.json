@@ -229,10 +229,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets#BookshelfPage.filteredEmptyCard::shared.page-state",
-      "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets",
-      "owner": "BookshelfPage",
-      "member": "filteredEmptyCard",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfPageFilterViews.ets#BookshelfFilteredEmptyCard.build::shared.page-state",
+      "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfPageFilterViews.ets",
+      "owner": "BookshelfFilteredEmptyCard",
+      "member": "build",
       "family": "shared.page-state",
       "category": "筛选后的书架内容区空态",
       "effectiveHost": "当前书架页有生效的筛选条件，且当前筛选投影的书籍数为零。卡片与动作沿用当前 navigationGeneration。",
@@ -251,10 +251,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets#BookshelfPage.modeFeedback::shared.transient",
-      "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfPage.ets",
-      "owner": "BookshelfPage",
-      "member": "modeFeedback",
+      "id": "entry/src/main/ets/features/bookshelf/ui/BookshelfViewModeOps.ets#<module>.emitViewModeFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/bookshelf/ui/BookshelfViewModeOps.ets",
+      "owner": "<module>",
+      "member": "emitViewModeFeedback",
       "family": "shared.transient",
       "category": "普通完成/失败短反馈",
       "effectiveHost": "当前 mounted 的书架页；viewModeSnapshot 原保存/核对身份和 navigationGeneration 决定模式消息。",
@@ -559,8 +559,8 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadSheets.ets#<module>.DownloadRangeSheet::shared.page-state",
-      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadSheets.ets",
+      "id": "entry/src/main/ets/features/downloads/ui/SharedDownloadEditingSheets.ets#<module>.DownloadRangeSheet::shared.page-state",
+      "file": "entry/src/main/ets/features/downloads/ui/SharedDownloadEditingSheets.ets",
       "owner": "<module>",
       "member": "DownloadRangeSheet",
       "family": "shared.page-state",
@@ -658,10 +658,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets#FullDirectoryPanel.bookmarkBody::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets",
-      "owner": "FullDirectoryPanel",
-      "member": "bookmarkBody",
+      "id": "entry/src/main/ets/features/reading/ui/FullDirectoryPanelChrome.ets#FullDirectoryBookmarkBody.build::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/FullDirectoryPanelChrome.ets",
+      "owner": "FullDirectoryBookmarkBody",
+      "member": "build",
       "family": "shared.page-state",
       "category": "Current local loading, empty or unavailable-content facts",
       "effectiveHost": "当前独立完整目录短窗书签 List 内的读取、加载、无书签、筛选无匹配和失败页态。筛选无匹配只清除当前书签查询。",
@@ -669,10 +669,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets#FullDirectoryPanel.standaloneCatalogState::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets",
-      "owner": "FullDirectoryPanel",
-      "member": "standaloneCatalogState",
+      "id": "entry/src/main/ets/features/reading/ui/FullDirectoryPanelChrome.ets#FullDirectoryCatalogEmptyState.build::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/FullDirectoryPanelChrome.ets",
+      "owner": "FullDirectoryCatalogEmptyState",
+      "member": "build",
       "family": "shared.page-state",
       "category": "Current local loading, empty or unavailable-content facts",
       "effectiveHost": "The current detail or reading full-directory short-window List state item uses the original catalog loading/empty/failure facts and existing retry owner. Default empty wording follows allowUnanchoredBrowse while specific catalogMessage and filter-empty facts retain priority.",
@@ -680,10 +680,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets#LocalBookDetail.catalog::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/LocalBookDetail.ets",
-      "owner": "LocalBookDetail",
-      "member": "catalog",
+      "id": "entry/src/main/ets/features/reading/ui/LocalBookDetailSections.ets#LocalBookDetailCatalogSection.build::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/LocalBookDetailSections.ets",
+      "owner": "LocalBookDetailCatalogSection",
+      "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
       "effectiveHost": "当前已挂载且 detailBookAvailable 的书籍详情，沿用 sourceId/bookId、目录投影与字体准备代次。",
@@ -1054,10 +1054,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationList.ets#ReaderDirectoryNavigationList.mangaEmptyState::shared.page-state",
-      "file": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationList.ets",
-      "owner": "ReaderDirectoryNavigationList",
-      "member": "mangaEmptyState",
+      "id": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets#ReaderDirectoryMangaEmptyState.build::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationDataSource.ets",
+      "owner": "ReaderDirectoryMangaEmptyState",
+      "member": "build",
       "family": "shared.page-state",
       "category": "漫画目录空态或章节搜索无匹配",
       "effectiveHost": "当前漫画目录 Grid 的 viewId；实际列表无可见节点时区分查询无匹配与暂无章节。",
@@ -1384,10 +1384,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/search/ui/SearchPage.ets#SearchPage.emptyContent::shared.page-state",
-      "file": "entry/src/main/ets/features/search/ui/SearchPage.ets",
-      "owner": "SearchPage",
-      "member": "emptyContent",
+      "id": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets#SearchEmptyStateView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets",
+      "owner": "SearchEmptyStateView",
+      "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
       "effectiveHost": "当前 SearchHost 呈现 identity/navigationGeneration、history/source/search publication 的真实 loading/empty/failure 事实。 P2未确认来源不投影成确认空结果；零结果unknown使用原PageState说明分类原因，停止后的未确认事实仍保留。",
@@ -1395,10 +1395,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/search/ui/SearchPage.ets#SearchPage.errorContent::shared.page-state",
-      "file": "entry/src/main/ets/features/search/ui/SearchPage.ets",
-      "owner": "SearchPage",
-      "member": "errorContent",
+      "id": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets#SearchErrorStateView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets",
+      "owner": "SearchErrorStateView",
+      "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
       "effectiveHost": "当前 SearchHost 呈现 identity/navigationGeneration、history/source/search publication 的真实 loading/empty/failure 事实。 P2未确认来源不投影成确认空结果；零结果unknown使用原PageState说明分类原因，停止后的未确认事实仍保留。",
@@ -1417,10 +1417,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/search/ui/SearchPage.ets#SearchPage.sourceLoadErrorContent::shared.page-state",
-      "file": "entry/src/main/ets/features/search/ui/SearchPage.ets",
-      "owner": "SearchPage",
-      "member": "sourceLoadErrorContent",
+      "id": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets#SearchSourceLoadErrorView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets",
+      "owner": "SearchSourceLoadErrorView",
+      "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
       "effectiveHost": "当前 SearchHost 呈现 identity/navigationGeneration、history/source/search publication 的真实 loading/empty/failure 事实。",
@@ -1428,10 +1428,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/search/ui/SearchPage.ets#SearchPage.sourceRequiredContent::shared.page-state",
-      "file": "entry/src/main/ets/features/search/ui/SearchPage.ets",
-      "owner": "SearchPage",
-      "member": "sourceRequiredContent",
+      "id": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets#SearchSourceRequiredView.build::shared.page-state",
+      "file": "entry/src/main/ets/features/search/ui/SearchPageStateViews.ets",
+      "owner": "SearchSourceRequiredView",
+      "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
       "effectiveHost": "当前 SearchHost 呈现 identity/navigationGeneration、history/source/search publication 的真实 loading/empty/failure 事实。",
@@ -1506,9 +1506,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.editorDialogSurface::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
-      "owner": "RulesManagementPage",
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementEditorSheet.ets#RulesManagementEditorSheet.editorDialogSurface::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementEditorSheet.ets",
+      "owner": "RulesManagementEditorSheet",
       "member": "editorDialogSurface",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限外框",
@@ -1550,9 +1550,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets#RulesManagementPage.subscriptionPreviewDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/settings/ui/RulesManagementPage.ets",
-      "owner": "RulesManagementPage",
+      "id": "entry/src/main/ets/features/settings/ui/RulesManagementSubscriptionPreviewSheet.ets#RulesManagementSubscriptionPreviewSheet.subscriptionPreviewDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/settings/ui/RulesManagementSubscriptionPreviewSheet.ets",
+      "owner": "RulesManagementSubscriptionPreviewSheet",
       "member": "subscriptionPreviewDialog",
       "family": "shared.dialog-surface",
       "category": "自绘确认/输入的公共有限外框",
@@ -1572,21 +1572,21 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.controlPlacementRecovery::shared.recovery-notice",
-      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsPage",
-      "member": "controlPlacementRecovery",
-      "family": "shared.recovery-notice",
-      "category": "宽屏阅读控制栏位置保存待确认",
-      "effectiveHost": "通用设置有界恢复组；当前前景、页面打开身份、导航代次、原本机 Preferences 写入代次同时有效。",
-      "retireRule": "临时弹层、导航切换、页面退场或后继代次拒绝旧动作。原操作继续由 ReaderControlPlacementPreferences 持有；仅原值写入完成且 flush 确认才清除提示并发布有效值。",
+      "id": "entry/src/main/ets/features/settings/ui/SettingsAboutAndDeveloperPages.ets#SettingsAboutPage.showAboutFeedback::shared.transient",
+      "file": "entry/src/main/ets/features/settings/ui/SettingsAboutAndDeveloperPages.ets",
+      "owner": "SettingsAboutPage",
+      "member": "showAboutFeedback",
+      "family": "shared.transient",
+      "category": "开发者入口解锁普通短反馈",
+      "effectiveHost": "SettingsAboutPage 通过 ReaderTransientFeedback 呈现开发者模式解锁计数与确认短反馈，绑定当前页面生命周期。",
+      "retireRule": "页面退出清理反馈句柄，旧展示不影响设置或存储事实。",
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.operationFeedback::shared.recovery-action",
-      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsPage",
-      "member": "operationFeedback",
+      "id": "entry/src/main/ets/features/settings/ui/SettingsGeneralSection.ets#SettingsOperationFeedback.build::shared.recovery-action",
+      "file": "entry/src/main/ets/features/settings/ui/SettingsGeneralSection.ets",
+      "owner": "SettingsOperationFeedback",
+      "member": "build",
       "family": "shared.recovery-action",
       "category": "设置无未决写入时的只读刷新动作",
       "effectiveHost": "当前Settings mounted/themeOwner与read recovery identity；!hasPendingSettings且canRetry，仅kind=read的完整identity可显示。",
@@ -1594,10 +1594,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.pendingFeedbackItems::shared.recovery-notice",
-      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsPage",
-      "member": "pendingFeedbackItems",
+      "id": "entry/src/main/ets/features/settings/ui/SettingsGeneralSection.ets#SettingsPendingFeedbackGroup.items::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/settings/ui/SettingsGeneralSection.ets",
+      "owner": "SettingsPendingFeedbackGroup",
+      "member": "items",
       "family": "shared.recovery-notice",
       "category": "原操作待核对/待继续或明确结果的消息表面",
       "effectiveHost": "当前已挂载且允许输入、无 reset/select 前景的设置页；主题使用原 themeOwner、temporaryBackIdentity，缓存与设置沿用原操作 generation/fact。pendingFeedback 只提供自然内容，由 SettingsShell 转交 ReaderStandardPage 无参 boundedOverlayContent 消费实测几何。 同Runtime共享AppearanceStore的未确认保存也在既有有界group投影；当前temporaryBackIdentity/navigationGeneration/section及原revision绑定动作，真实retry提供busy。",
@@ -1628,10 +1628,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/settings/ui/SettingsPage.ets#SettingsPage.resetDialogSurface::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/settings/ui/SettingsPage.ets",
-      "owner": "SettingsPage",
-      "member": "resetDialogSurface",
+      "id": "entry/src/main/ets/features/settings/ui/SettingsAboutAndDeveloperPages.ets#SettingsResetDialogLayer.dialogSurface::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/settings/ui/SettingsAboutAndDeveloperPages.ets",
+      "owner": "SettingsResetDialogLayer",
+      "member": "dialogSurface",
       "family": "shared.dialog-surface",
       "category": "恢复设置前的确认",
       "effectiveHost": "当前通用设置页以独立确认代次和当前页面身份持有确认。",
@@ -2170,10 +2170,10 @@
       "status": "retained-disabled"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.chooseCachedChapterRefresh::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "chooseCachedChapterRefresh",
+      "id": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets#<module>.chooseAppCachedChapterRefresh::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets",
+      "owner": "<module>",
+      "member": "chooseAppCachedChapterRefresh",
       "family": "shared.transient",
       "category": "普通完成/失败短反馈",
       "effectiveHost": "当前根页面及原缓存刷新操作。失败短反馈检查当前恢复槽的前景资格。",
@@ -2181,10 +2181,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.directoryJourneyPorts::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "directoryJourneyPorts",
+      "id": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets#<module>.buildDirectoryJourneyPorts::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildDirectoryJourneyPorts",
       "family": "shared.transient",
       "category": "普通短反馈",
       "effectiveHost": "Index.directoryJourneyPorts 当前调用宿主；消费原展示/业务owner提供的事实及动作，范围由调用方身份和generation决定。",
@@ -2192,10 +2192,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.libraryJourneyPorts::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "libraryJourneyPorts",
+      "id": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets#<module>.buildLibraryJourneyPorts::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildLibraryJourneyPorts",
       "family": "shared.transient",
       "category": "普通短反馈",
       "effectiveHost": "AppRouteJourneyBindings.libraryJourneyPorts 当前调用宿主；消费原展示/业务owner提供的事实及动作，范围由调用方身份和generation决定。",
@@ -2203,10 +2203,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.mangaSourceSwitchPorts::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "mangaSourceSwitchPorts",
+      "id": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets#<module>.buildMangaSourceSwitchPorts::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildMangaSourceSwitchPorts",
       "family": "shared.transient",
       "category": "漫画换源确认后读回失败或核对结果短反馈",
       "effectiveHost": "MangaSourceSwitchPresentation 的 savedRecovery 接线，当前原书、Host、导航、Runtime 和前景必须有效。",
@@ -2214,10 +2214,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.openCurrentDetailGroup::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "openCurrentDetailGroup",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.openAppCurrentDetailGroup::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "openAppCurrentDetailGroup",
       "family": "shared.transient",
       "category": "详情分组操作明确失败或确认后刷新失败的短反馈",
       "effectiveHost": "当前详情的 Runtime、导航及挂载代次、详情展示身份和同一本在架书籍均有效，应用处于前景，且分组展示仍准入。",
@@ -2225,10 +2225,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.openCurrentReaderGroup::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "openCurrentReaderGroup",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.openAppCurrentReaderGroup::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "openAppCurrentReaderGroup",
       "family": "shared.transient",
       "category": "阅读页分组操作明确失败或确认后刷新失败的短反馈",
       "effectiveHost": "当前阅读页的 Runtime、导航及挂载代次、阅读展示身份和同一本在架书籍均有效，应用处于前景，且分组展示仍准入。",
@@ -2247,10 +2247,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.readingExitActionPorts::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "readingExitActionPorts",
+      "id": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets#<module>.buildReadingExitActionPorts::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildReadingExitActionPorts",
       "family": "shared.transient",
       "category": "普通短反馈",
       "effectiveHost": "AppRouteJourneyBindings.readingExitActionPorts 当前调用宿主；消费原展示/业务owner提供的事实及动作，范围由调用方身份和generation决定。",
@@ -2258,10 +2258,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.createShelfCatalog::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "createShelfCatalog",
+      "id": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets#<module>.buildShelfCatalogPorts::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildShelfCatalogPorts",
       "family": "shared.transient",
       "category": "普通短反馈",
       "effectiveHost": "AppRouteJourneyBindings.createShelfCatalog 当前调用宿主；消费原展示/业务owner提供的事实及动作，范围由调用方身份和generation决定。",
@@ -2269,10 +2269,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.createShelfMutations::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "createShelfMutations",
+      "id": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets#<module>.buildShelfMutationScope::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteLibraryPortBuilders.ets",
+      "owner": "<module>",
+      "member": "buildShelfMutationScope",
       "family": "shared.transient",
       "category": "书架移除普通结果和清理、多选读取与确认前核对反馈",
       "effectiveHost": "BookshelfMutationPresentation 的当前 Runtime 与书架、详情或多选呈现。移除结果按回执代次去重，多选核对绑定本次打开。",
@@ -2280,10 +2280,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showIndexAlert::native.alert",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "showIndexAlert",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppIndexAlert::native.alert",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppIndexAlert",
       "family": "native.alert",
       "category": "经 ReaderNativeAlertOwner 的原生确认/选择桥",
       "effectiveHost": "Index 当前 mountedRuntimeOwner、shelfReceiptRetired、route/navigationGeneration 与原操作 current；入口共享活动路由及受 L0 禁用的保留路由。",
@@ -2292,10 +2292,10 @@
       "bridge": "owned-alert-native-callback"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showIndexAlert::shared.alert-owner",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "showIndexAlert",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppIndexAlert::shared.alert-owner",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppIndexAlert",
       "family": "shared.alert-owner",
       "category": "原生确认/选择的原宿主 owner 入口",
       "effectiveHost": "Index 当前 mountedRuntimeOwner、shelfReceiptRetired、route/navigationGeneration 与原操作 current；入口共享活动路由及受 L0 禁用的保留路由。",
@@ -2303,10 +2303,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showOfflineDownloadFeedback::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "showOfflineDownloadFeedback",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppOfflineDownloadFeedback::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppOfflineDownloadFeedback",
       "family": "shared.transient",
       "category": "普通完成/失败短反馈",
       "effectiveHost": "Index 当前 mountedRuntimeOwner、shelfReceiptRetired、route/navigationGeneration 与原操作 current；入口共享活动路由及受 L0 禁用的保留路由。 ReaderDirectoryOperations.reconcileBookmarks/reconcileOffline now also forward returned-attempt feedback through this adapter. Only an actually accepted Host attempt and its current returned snapshot supply unresolved, unavailable, confirmed or partial facts. Captured book/session Binding, presentation/generation and current foreground reject late feedback and newer active recovery actions suppress superseded results. Early rejection emits no completed feedback. Confirmed/readback failure retains the existing Surface notifier, and an unknown original receipt keeps its recovery surface and durable intent.",
@@ -2314,10 +2314,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showReadingFailure::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "showReadingFailure",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppReadingFailure::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppReadingFailure",
       "family": "shared.transient",
       "category": "普通完成/失败短反馈",
       "effectiveHost": "Current reading-entry and bookshelf action owner forwards ordinary failure facts to this existing transient adapter, including legacy shelf type still unknown or exact shelf information read failure. ReaderReadingEntryActions checks its captured shelf/navigation lease before delivery.",
@@ -2331,8 +2331,8 @@
       "member": "build",
       "family": "shared.page-state",
       "category": "页面或局部内容的加载/空态/无内容失败",
-      "effectiveHost": "Index 载入前的独立启动恢复页，消费当前 WindowStage 的 ReaderStartupContentOwner 发布状态。",
-      "retireRule": "宿主退场取消订阅。按钮绑定当前启动 owner 和恢复发布代次，旧按钮不能重启新一次启动。",
+      "effectiveHost": "Index 载入前的独立启动恢复页，消费当前 WindowStage 的 ReaderStartupContentOwner 发布状态及 ReaderStartupStorageFailure 存储准入分类（保留原数据提示、不可重试的版本滞后/签名不匹配说明或可重试的备份/开库失败动作）。",
+      "retireRule": "宿主退场取消订阅。主/次按钮绑定当前启动 owner、loading/canRetry 准入与 actionGeneration 发布代次，旧按钮与不可重试故障不得重新触发启动；重试只调用受控 retryAdmission。",
       "status": "registered-source-entry"
     },
     {
@@ -2413,10 +2413,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.checkPanel::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "checkPanel",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets#SourceV9CheckPanelCard.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets",
+      "owner": "SourceV9CheckPanelCard",
+      "member": "build",
       "family": "shared.page-state",
       "category": "当前 Core 缺少临时检测能力",
       "effectiveHost": "导入预检或订阅预览的检测区基于 Core 能力显示可跳过原因。",
@@ -2424,10 +2424,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.checkProgress::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "checkProgress",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets#SourceV9CheckProgressSection.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets",
+      "owner": "SourceV9CheckProgressSection",
+      "member": "build",
       "family": "shared.page-state",
       "category": "已发出的检测未取得原报告",
       "effectiveHost": "导入预检或订阅预览对应检测任务展示部分未取得原回执。",
@@ -2435,9 +2435,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.deleteBody::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9SubscriptionDialogModal.deleteBody::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9SubscriptionDialogModal",
       "member": "deleteBody",
       "family": "shared.page-state",
       "category": "删除确认内的明确失败",
@@ -2446,9 +2446,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.formBody::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9SubscriptionDialogModal.formBody::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9SubscriptionDialogModal",
       "member": "formBody",
       "family": "shared.page-state",
       "category": "订阅表单校验或明确失败",
@@ -2479,10 +2479,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.pendingRecovery::shared.recovery-notice",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "pendingRecovery",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9TransferPendingRecovery.build::shared.recovery-notice",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9TransferPendingRecovery",
+      "member": "build",
       "family": "shared.recovery-notice",
       "category": "导入或订阅原操作待核对与继续",
       "effectiveHost": "当前 Transfer 页顶部有界覆盖层展示原操作代次，模态占用时暂停呈现。",
@@ -2490,10 +2490,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.reportDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "reportDialog",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9ReportDialogModal.build::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9ReportDialogModal",
+      "member": "build",
       "family": "shared.dialog-surface",
       "category": "已有原始检测报告详情",
       "effectiveHost": "导入预检或订阅预览由用户打开的单个 Core 报告。",
@@ -2501,9 +2501,9 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.reviewBody::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9SubscriptionReviewModal.reviewBody::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9SubscriptionReviewModal",
       "member": "reviewBody",
       "family": "shared.page-state",
       "category": "订阅预览中的读取或能力状态",
@@ -2512,10 +2512,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.subscriptionDialog::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "subscriptionDialog",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9SubscriptionDialogModal.build::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9SubscriptionDialogModal",
+      "member": "build",
       "family": "shared.dialog-surface",
       "category": "新建、编辑和删除订阅确认",
       "effectiveHost": "当前可用开页保留被编辑的订阅及原写入拥有者。",
@@ -2523,10 +2523,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.subscriptionReview::shared.dialog-surface",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "subscriptionReview",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets#SourceV9SubscriptionReviewModal.build::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferModals.ets",
+      "owner": "SourceV9SubscriptionReviewModal",
+      "member": "build",
       "family": "shared.dialog-surface",
       "category": "订阅差异与应用确认",
       "effectiveHost": "当前预览的 Core 计划和待核对候选，应用数量来自可发布选择。",
@@ -2534,10 +2534,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets#SourceV9TransferPage.subscriptionsPage::shared.page-state",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "subscriptionsPage",
+      "id": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets#SourceV9SubscriptionsBody.build::shared.page-state",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets",
+      "owner": "SourceV9SubscriptionsBody",
+      "member": "build",
       "family": "shared.page-state",
       "category": "订阅列表读取、空态及无内容读取失败",
       "effectiveHost": "当前开页的 Core 订阅读取结果决定空、加载与重读。",
@@ -2567,10 +2567,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets#AppRouteJourneyBindings.showBookshelfFeedback::shared.transient",
-      "file": "entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets",
-      "owner": "AppRouteJourneyBindings",
-      "member": "showBookshelfFeedback",
+      "id": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets#<module>.showAppBookshelfFeedback::shared.transient",
+      "file": "entry/src/main/ets/app/composition/AppRouteOverlayDialogs.ets",
+      "owner": "<module>",
+      "member": "showAppBookshelfFeedback",
       "family": "shared.transient",
       "category": "书架批量分组确认、失败或读回待核对的短反馈",
       "effectiveHost": "当前书架多选或书架路由的 ReaderTransientFeedback 宿主，绑定原 runtime、route、selection 和 operation 准入。",
@@ -2713,9 +2713,9 @@
     },
     {
       "id": "DEDICATED-SOURCE-V9-PARTIAL-APPLY",
-      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets",
-      "owner": "SourceV9TransferPage",
-      "member": "partialSubscriptionApply",
+      "file": "entry/src/main/ets/features/source/ui/SourceV9TransferPanels.ets",
+      "owner": "SourceV9PartialSubscriptionApplyCard",
+      "member": "build",
       "category": "订阅部分应用后的只读逐项回执",
       "effectiveHost": "当前书源订阅页展示 SourceV9TransferOwner 按 Core 原回执确认的已应用与待核对条目，仅用于核对，不拥有重试或再次应用权限。",
       "retireRule": "新的订阅预览或订阅页退场清理旧投影；未确认写入继续由 ReaderRecoveryNotice 承载。",

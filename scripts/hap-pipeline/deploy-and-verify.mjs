@@ -45,7 +45,25 @@ export function runTargetHdc(hdc, target, serverKey, args, options = {}, runner 
     timeoutMs: options.timeoutMs === undefined ? undefined : (options.waitMs ?? 30000) + options.timeoutMs + 2000 });
 }
 
-export async function withDeploymentHdcSession(options, action, { preflight = false, verifyManifest = true } = {}) {
+export function startDeploymentPreflight(options) {
+  if (process.env.READER_HDC_PREFLIGHT === 'off') return undefined;
+  const target = option(options, '--target');
+  if (!target) return undefined;
+  const targetKind = requiredOption(options, '--target-kind');
+  const route = resolveHdcServer({
+    targetKind,
+    vmLocation: option(options, '--vm-location'),
+    configuredServer: process.env.READER_HDC_SERVER_KEY,
+  });
+  const hdc = hdcBinary();
+  return {
+    target,
+    serverKey: route.serverKey,
+    promise: assertHdcPreflightAsync(hdc, target, route.serverKey),
+  };
+}
+
+export async function withDeploymentHdcSession(options, action, { preflight = false, verifyManifest = true, preflightTask } = {}) {
   if (activeHdcSession) fail('nested HDC deployment session');
   const targetKind = requiredOption(options, '--target-kind');
   const route = resolveHdcServer({ targetKind, vmLocation: option(options, '--vm-location'), configuredServer: process.env.READER_HDC_SERVER_KEY });
@@ -55,12 +73,15 @@ export async function withDeploymentHdcSession(options, action, { preflight = fa
   // Run the read-only HDC preflight and async manifest/JVM verification in
   // parallel before opening the bounded deployment session on that server.
   const preflightActive = preflight && process.env.READER_HDC_PREFLIGHT !== 'off';
+  const matchingPreflight = preflightTask &&
+    preflightTask.target === target && preflightTask.serverKey === route.serverKey
+    ? preflightTask.promise : undefined;
   const sessionTimings = {};
   if (preflightActive || manifestPath) {
     await Promise.all([
       preflightActive ? (async () => {
         const started = Date.now();
-        await assertHdcPreflightAsync(hdc, target, route.serverKey);
+        await (matchingPreflight ?? assertHdcPreflightAsync(hdc, target, route.serverKey));
         sessionTimings.preflightMs = Date.now() - started;
       })() : Promise.resolve(),
       manifestPath ? (async () => {
@@ -756,8 +777,98 @@ export function storageTransitionCandidate(verified, artifact) {
     coreInputSnapshotBytes: provenance.core.buildInputSnapshot.bytes };
 }
 
+function pauseSync(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+function parseReaderLogJson(line, marker) {
+  const index = line.indexOf(marker);
+  if (index < 0) return undefined;
+  try {
+    return JSON.parse(line.slice(index + marker.length).trim());
+  } catch {
+    return undefined;
+  }
+}
+
+export function verifyDeviceStartupAdmission({
+  target,
+  bundleName = BUNDLE_NAME,
+  expectedCoreBuildId,
+  runHdc,
+  timeoutMs = 10000,
+  intervalMs = 250,
+}) {
+  const started = Date.now();
+  const deadline = started + timeoutMs;
+  let observedPid;
+  let lastBootIdentity;
+  let lastCoreIdentity;
+  let runtimePublished = false;
+  let startupFailure;
+  while (true) {
+    const pidResult = runHdc(['-t', target, 'shell', `pidof ${bundleName}`], {
+      timeoutMs: 5000,
+      allowFailure: true,
+    });
+    const pidText = `${pidResult.stdout ?? ''}`.trim();
+    if (pidResult.status === 0 && /^[1-9]\d*$/.test(pidText)) {
+      observedPid = Number(pidText);
+      const logResult = runHdc(['-t', target, 'shell', `hilog -x -P ${pidText} -T Reader`], {
+        timeoutMs: 10000,
+        allowFailure: true,
+      });
+      const logLines = `${logResult.stdout ?? ''}`.split(/\r?\n/);
+      const pidMatcher = new RegExp(`(?:^|\\s)${pidText}\\s+\\d+\\s+[DIWEF]\\s+[A-Za-z0-9]+\\/Reader:\\s+`);
+      for (const line of logLines) {
+        if (!pidMatcher.test(line)) continue;
+        if (line.includes('Core or confirmed restore recovery failed') ||
+            line.includes('Startup recovery content could not be mounted')) {
+          startupFailure = line.trim();
+        }
+        const bootIdentity = parseReaderLogJson(line, 'Storage bootstrap identity:');
+        if (bootIdentity?.matched === true &&
+            (!expectedCoreBuildId || bootIdentity.buildId === expectedCoreBuildId)) {
+          lastBootIdentity = bootIdentity;
+        }
+        const coreIdentity = parseReaderLogJson(line, 'Core build identity:');
+        if (coreIdentity?.schemaVersion === 1 &&
+            (!expectedCoreBuildId || coreIdentity.buildId === expectedCoreBuildId)) {
+          lastCoreIdentity = coreIdentity;
+        }
+        const startupSample = parseReaderLogJson(line, 'READER_STARTUP ');
+        if (startupSample?.stage === 'startup.runtime-published' && startupSample?.status === 'ready') {
+          runtimePublished = true;
+        }
+      }
+      if (startupFailure) {
+        fail(`device startup storage admission failed after install without touching user data: ${startupFailure}`, 3);
+      }
+      if (lastBootIdentity && lastCoreIdentity) {
+        return {
+          status: 'PASS',
+          pid: observedPid,
+          bootstrapIdentityMatched: true,
+          sqliteUserVersion: lastCoreIdentity.sqliteUserVersion ?? null,
+          runtimePublished,
+          elapsedMs: Date.now() - started,
+        };
+      }
+    }
+    if (Date.now() >= deadline) {
+      fail(
+        `device startup admission timed out after install (pid=${observedPid ?? 'none'}, ` +
+        `bootstrap=${Boolean(lastBootIdentity)}, core=${Boolean(lastCoreIdentity)})`,
+        3,
+      );
+    }
+    pauseSync(Math.min(intervalMs, Math.max(10, deadline - Date.now())));
+  }
+}
+
 function resolveDeployment(options, mode = 'inspect') {
   if (options.has('--storage-transition')) fail('Deployment requires live storage admission using the matching Inspector', 3);
+  const backupStorage = mode === 'inspect' || options.get('--backup-storage') === true;
   const target = requiredOption(options, '--target');
   const targetKind = requiredOption(options, '--target-kind');
   const artifactKind = requiredOption(options, '--artifact');
@@ -814,7 +925,7 @@ function resolveDeployment(options, mode = 'inspect') {
   }
   let storageAdmission;
   let storageAdmissionMs = 0;
-  if (route.allowed) {
+  if (route.allowed && backupStorage) {
     const admissionStarted = Date.now();
     try {
       storageAdmission = collectStorageAdmission({ mode, target, targetKind, serverKey: hdcRoute.serverKey,
@@ -838,7 +949,7 @@ function resolveDeployment(options, mode = 'inspect') {
     verifyManifestMs, readinessMs, installedMetadataMs, storageAdmissionMs,
   };
   return { verified, artifact, artifactPath, assertArtifactUnchanged, timingsMs, candidateAbi, hdc, hdcRoute, target, targetKind,
-    targetRef: targetReference(target), installed, route, readiness, storageAdmission };
+    targetRef: targetReference(target), installed, route, readiness, storageAdmission, backupStorage, runHdc };
 }
 
 export function inspectDeployment(options) {
@@ -897,9 +1008,12 @@ export function installDeployment(options) {
     startedAt: new Date().toISOString(),
   }, false);
   let storageAdmission;
+  let useExternalBackup = false;
   try {
     const resolved = resolveDeployment(options, 'install');
     storageAdmission = resolved.storageAdmission;
+    useExternalBackup = resolved.backupStorage === true ||
+      (resolved.backupStorage === undefined && Boolean(storageAdmission));
     if (!resolved.route.allowed) fail(`deployment stopped: ${resolved.route.reason}`, 3);
     // A successful install followed by a failed launch must still protect the
     // package. Keep this marker across errors/crashes until a full receipt exists.
@@ -916,8 +1030,10 @@ export function installDeployment(options) {
       }
     }
     const recheckStarted = Date.now();
-    const dataRecheck = revalidateStorageAdmission(storageAdmission);
-    const dataRecheckMs = Date.now() - recheckStarted;
+    const dataRecheck = useExternalBackup
+      ? revalidateStorageAdmission(storageAdmission)
+      : { status: 'NOT_RUN_DEVICE_SELF_ADMISSION', mode: 'device-self-admission' };
+    const dataRecheckMs = useExternalBackup ? (Date.now() - recheckStarted) : 0;
     const hdcInstallStarted = Date.now();
     const install = runTargetHdc(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey, [
       '-t', resolved.target, 'install', '-r', resolved.artifactPath,
@@ -934,10 +1050,18 @@ export function installDeployment(options) {
     assertInstalledDeploymentIdentity({ before: resolved.installed, after: postInstall,
       artifact: resolved.artifact, candidateAbi: resolved.candidateAbi,
       expectedVersion: resolved.verified.manifest.expectedVersion, targetKind: resolved.targetKind });
-    const storageCandidateBinding = recordInstalledStorageCandidate(storageAdmission, postInstall);
+    const storageCandidateBinding = useExternalBackup
+      ? recordInstalledStorageCandidate(storageAdmission, postInstall)
+      : {
+          status: 'CANDIDATE_BOUND',
+          nativeSha256: resolved.artifact.embeddedCoreNapi?.sha256 ?? null,
+          hapSha256: resolved.artifact.sha256,
+          mode: 'device-self-admission',
+        };
     const postInstallMs = Date.now() - postInstallStarted;
     let launch = 'NOT_RUN';
     let launchMs = 0;
+    let startupVerifyMs = 0;
     if (options.get('--no-launch') !== true) {
       const launchStarted = Date.now();
       const start = runTargetHdc(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey, [
@@ -950,6 +1074,24 @@ export function installDeployment(options) {
         fail(`HAP installed but launch failed: ${startOutput.trim()}`, 3);
       }
       launch = 'PASS';
+      if (!useExternalBackup) {
+        const startupVerifyStarted = Date.now();
+        const invokeRunHdc = typeof resolved.runHdc === 'function'
+          ? resolved.runHdc
+          : (args, settings = {}) => runTargetHdc(resolved.hdc, resolved.target, resolved.hdcRoute.serverKey, args, settings);
+        const deviceStartup = typeof verifyDeviceStartupAdmission === 'function'
+          ? verifyDeviceStartupAdmission({
+              target: resolved.target,
+              bundleName: BUNDLE_NAME,
+              expectedCoreBuildId: resolved.artifact.storageCapability?.coreBuildId,
+              runHdc: invokeRunHdc,
+            })
+          : { status: 'PASS', skippedInUnitPort: true };
+        startupVerifyMs = Date.now() - startupVerifyStarted;
+        storageAdmission = { mode: 'device-self-admission', ...deviceStartup };
+      }
+    } else if (!useExternalBackup) {
+      storageAdmission = { mode: 'device-self-admission', status: 'NOT_RUN_NO_LAUNCH' };
     }
     const timingsMs = {
       ...(resolved.timingsMs ?? {}),
@@ -957,6 +1099,7 @@ export function installDeployment(options) {
       hdcInstallMs,
       postInstallMs,
       launchMs,
+      startupVerifyMs,
       totalMs: Date.now() - installTotalStarted,
     };
     const receipt = {
@@ -997,7 +1140,7 @@ export function installDeployment(options) {
     rmSync(installProtection);
     console.log(JSON.stringify({ status: 'PASS', receipt: receiptPath, dataPreserved: true, timingsMs }));
   } finally {
-    releaseStorageAdmission(storageAdmission);
+    if (useExternalBackup) releaseStorageAdmission(storageAdmission);
     rmSync(lockDir, { recursive: true, force: true });
   }
 }

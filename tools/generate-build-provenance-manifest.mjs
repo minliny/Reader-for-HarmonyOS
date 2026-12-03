@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { withHapZip } from '../scripts/lib/hap-zip-reader.mjs';
 import { verifyStorageBuildContract } from '../../Reader-Core/scripts/storage-build-contract.mjs';
 import { verifyStorageBootstrapIdentity, STORAGE_BOOTSTRAP_RESOURCE } from '../scripts/lib/storage-delivery-contract.mjs';
@@ -179,7 +180,7 @@ function treeRecord(root) {
   const hash = createHash('sha256');
   const entries = files.map((path) => {
     const bytes = readRegular(path);
-    const relativePath = relative(root, path);
+    const relativePath = relative(root, path).replaceAll('\\', '/');
     hash.update(relativePath);
     hash.update(Buffer.from([0]));
     hash.update(bytes);
@@ -243,11 +244,41 @@ function regularFileIdentity(path) {
 const STRIP_CACHE_VERSION = 1;
 const STRIP_CACHE_MAX_BYTES = 4096;
 
+const require = createRequire(import.meta.url);
+const {
+  assertPrivateDirectoryPermissions,
+  assertPrivateFilePermissions,
+  restrictPrivateDirectoryPermissions,
+  restrictPrivateFilePermissions,
+} = require('../scripts/lib/private-file.cjs');
+
 function privateStripCache(harmonyRepo) {
-  if (!process.getuid) return undefined; // Without POSIX owner/mode checks, perform a fresh strip.
-  const owner = process.getuid();
   const local = resolve(realpathSync(harmonyRepo), '.reader-local');
   const incremental = resolve(local, 'hap-incremental');
+  if (process.platform === 'win32') {
+    try {
+      for (const directory of [local, incremental]) {
+        let created = false;
+        try {
+          mkdirSync(directory, { mode: 0o700 });
+          created = true;
+        } catch (error) {
+          if (error.code !== 'EEXIST') return undefined;
+        }
+        const current = lstatSync(directory);
+        if (!current.isDirectory() || current.isSymbolicLink()) return undefined;
+        if (directory === incremental) {
+          if (created) restrictPrivateDirectoryPermissions(directory);
+          assertPrivateDirectoryPermissions(directory);
+        }
+      }
+      return resolve(incremental, 'strip-cache.json');
+    } catch {
+      return undefined;
+    }
+  }
+  if (!process.getuid) return undefined;
+  const owner = process.getuid();
   try {
     for (const [directory, forbiddenMode] of [[local, 0o022], [incremental, 0o077]]) {
       try {
@@ -266,19 +297,28 @@ function privateStripCache(harmonyRepo) {
   }
 }
 
-function isPrivateStripCacheFile(stat) {
-  return stat?.isFile() && stat.uid === process.getuid() && stat.nlink === 1 &&
-    (stat.mode & 0o077) === 0 && stat.size <= STRIP_CACHE_MAX_BYTES;
+function isPrivateStripCacheFile(stat, path) {
+  if (!stat?.isFile() || stat.isSymbolicLink() || stat.size > STRIP_CACHE_MAX_BYTES) return false;
+  if (process.platform === 'win32') {
+    assertPrivateFilePermissions(path);
+    return true;
+  }
+  return stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o077) === 0;
 }
 
 function readStripCache(path, key) {
   let fd;
   try {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!isPrivateStripCacheFile(stat)) return undefined;
+    if (!isPrivateStripCacheFile(stat, path)) return undefined;
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = fstatSync(fd);
-    if (!isPrivateStripCacheFile(opened) || opened.dev !== stat.dev || opened.ino !== stat.ino) return undefined;
+    if (opened.size > STRIP_CACHE_MAX_BYTES || !opened.isFile() ||
+        (process.platform !== 'win32' && !isPrivateStripCacheFile(opened, path)) ||
+        (process.platform === 'win32' && (opened.dev !== stat.dev || opened.ino !== stat.ino)) ||
+        opened.dev !== stat.dev || opened.ino !== stat.ino) {
+      return undefined;
+    }
     const bytes = Buffer.alloc(opened.size + 1);
     const length = readSync(fd, bytes, 0, bytes.length, 0);
     if (length !== opened.size) return undefined;
@@ -299,11 +339,12 @@ function publishStripCache(path, key, output) {
   let temporary;
   try {
     const existing = lstatSync(path, { throwIfNoEntry: false });
-    if (existing && !isPrivateStripCacheFile(existing)) return;
+    if (existing && !isPrivateStripCacheFile(existing, path)) return;
     temporary = mkdtempSync(join(dirname(path), '.strip-cache-'));
     const record = join(temporary, 'strip-cache.json');
     writeFileSync(record, JSON.stringify({ schemaVersion: STRIP_CACHE_VERSION, key, output }) + '\n',
       { flag: 'wx', mode: 0o600 });
+    if (process.platform === 'win32') restrictPrivateFilePermissions(record);
     renameSync(record, path);
   } catch {
     // An unavailable optimization must not replace a fresh proof failure or success.
@@ -338,7 +379,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 
 export function generateBuildProvenance(argv, {
   inspectedHap, buildClass, cacheStrippedNative = false,
-  precomputedGit, precomputedCoreSnapshotVerified = false,
+  precomputedGit, precomputedCoreSnapshot, precomputedCoreSnapshotVerified = false,
   command = [process.execPath, scriptPath, ...argv],
 } = {}) {
   const args = parseArgs(argv);
@@ -409,31 +450,53 @@ export function generateBuildProvenance(argv, {
   }
   const coreInputArtifact = fileRecord(coreInputPath);
   const coreInputSnapshot = JSON.parse(readRegular(coreInputPath, 'utf8'));
-  if (!(precomputedCoreSnapshotVerified && buildClass === 'iteration' && allowDirty)) {
+  const hasVerifiedCoreSnapshot = buildClass === 'iteration' && allowDirty &&
+    (precomputedCoreSnapshotVerified || Boolean(precomputedCoreSnapshot));
+  if (precomputedCoreSnapshotVerified && buildClass === 'iteration' && allowDirty) {
+    // Verified by the enclosing build run.
+  } else if (precomputedCoreSnapshot && buildClass === 'iteration' && allowDirty) {
+    if (coreInputSnapshot.schemaVersion !== 1 ||
+        precomputedCoreSnapshot.fingerprint !== coreInputSnapshot.fingerprint ||
+        JSON.stringify(precomputedCoreSnapshot.files) !== JSON.stringify(coreInputSnapshot.files) ||
+        (coreInputSnapshot.gitIdentity !== undefined &&
+          (coreInputSnapshot.gitIdentity?.gitCommit !== precomputedCoreSnapshot.gitIdentity?.gitCommit ||
+           coreInputSnapshot.gitIdentity?.gitDirty !== precomputedCoreSnapshot.gitIdentity?.gitDirty))) {
+      throw new Error('Core build inputs changed; rebuild the Native/SDK package');
+    }
+  } else {
     verifyCoreBuildSnapshot(coreRepo, coreInputSnapshot);
   }
-  const hostTrackedInputs = execFileSync('git', ['-C', harmonyRepo, 'ls-files', '--cached', '-z'], {
-    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-  }).split('\0').filter(path => path && !path.startsWith('.reader-artifacts/') && !path.startsWith('.reader-local/'));
-  const outputBase = basename(outputCanonical);
-  const dirRealpathCache = new Map();
-  const cachedCanonicalPath = candidate => {
-    const parent = dirname(candidate);
-    let realParent = dirRealpathCache.get(parent);
-    if (realParent === undefined) {
-      realParent = lstatSync(parent, { throwIfNoEntry: false }) ? realpathSync(parent) : canonicalPath(parent);
-      dirRealpathCache.set(parent, realParent);
+  const safeArtifactRoot = canonicalPath(join(harmonyRepo, '.reader-artifacts'));
+  const safeTempRoot = canonicalPath(tmpdir());
+  const skipTrackedCollisionScan = hasVerifiedCoreSnapshot &&
+    (containsPath(safeArtifactRoot, outputCanonical) || containsPath(safeTempRoot, outputCanonical));
+  if (!skipTrackedCollisionScan) {
+    const hostTrackedInputs = execFileSync('git', ['-C', harmonyRepo, 'ls-files', '--cached', '-z'], {
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    }).split('\0').filter(path => path && !path.startsWith('.reader-artifacts/') && !path.startsWith('.reader-local/'));
+    const outputBase = basename(outputCanonical);
+    const dirRealpathCache = new Map();
+    const cachedCanonicalPath = candidate => {
+      const parent = dirname(candidate);
+      let realParent = dirRealpathCache.get(parent);
+      if (realParent === undefined) {
+        realParent = lstatSync(parent, { throwIfNoEntry: false }) ? realpathSync(parent) : canonicalPath(parent);
+        dirRealpathCache.set(parent, realParent);
+      }
+      const stat = lstatSync(candidate, { throwIfNoEntry: false });
+      if (stat && !stat.isSymbolicLink()) return resolve(realParent, basename(candidate));
+      return canonicalPath(candidate);
+    };
+    const mayCollideWithOutput = candidate =>
+      basename(candidate) === outputBase || Boolean(lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink());
+    const coreSourceInputs = coreInputSnapshot.files.map(file => resolve(coreRepo, file.path));
+    const coreCollides = hasVerifiedCoreSnapshot
+      ? coreSourceInputs.some(path => mayCollideWithOutput(path) && cachedCanonicalPath(path) === outputCanonical)
+      : coreSourceInputs.some(path => basename(path) === outputBase && cachedCanonicalPath(path) === outputCanonical);
+    const hostSourceInputs = hostTrackedInputs.map(path => resolve(harmonyRepo, path));
+    if (coreCollides || hostSourceInputs.some(path => mayCollideWithOutput(path) && cachedCanonicalPath(path) === outputCanonical)) {
+      throw new Error('provenance output must not replace a Core/Host source input');
     }
-    const stat = lstatSync(candidate, { throwIfNoEntry: false });
-    if (stat && !stat.isSymbolicLink()) return resolve(realParent, basename(candidate));
-    return canonicalPath(candidate);
-  };
-  const mayCollideWithOutput = candidate =>
-    basename(candidate) === outputBase || Boolean(lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink());
-  const sourceInputs = [...coreInputSnapshot.files.map(file => resolve(coreRepo, file.path)),
-    ...hostTrackedInputs.map(path => resolve(harmonyRepo, path))];
-  if (sourceInputs.some(path => mayCollideWithOutput(path) && cachedCanonicalPath(path) === outputCanonical)) {
-    throw new Error('provenance output must not replace a Core/Host source input');
   }
   if (buildEvidence.values['core_input_snapshot_sha256'] !== coreInputArtifact.sha256) {
     throw new Error('Core build evidence does not bind the actual source input snapshot');

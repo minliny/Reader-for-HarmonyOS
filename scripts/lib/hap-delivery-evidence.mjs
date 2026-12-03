@@ -167,15 +167,21 @@ function vmInstance(bytes, sample, { vmLog, targetEndpoint }) {
   // only with this host instance's exact snapshot-boot event and a sibling
   // qemu bridge record bound to the already selected loopback TCP target.
   const snapshotMarkers = [];
+  const checkSnapshotMarkers = [];
   for (let i = start + 1; i < marker; i++) {
     if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \d+ \[Info\] \[QemuManager\.cpp\(OnBootCompleted:\d+\)\]Wake up screen after snapshot boot\.$/.test(lines[i])) snapshotMarkers.push(i);
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \d+ \[Info\] \[CheckRuntimeEnv\.cpp\(RunCheck:\d+\)\]start check snapshot\.$/.test(lines[i])) checkSnapshotMarkers.push(i);
   }
-  if (snapshotMarkers.length) {
-    if (snapshotMarkers.length !== 1) throw new Error('VM snapshot boot marker is ambiguous');
+  const hasWakeSnapshot = snapshotMarkers.length > 0;
+  const hasCheckSnapshot = !hasWakeSnapshot && sample.bootStart < startTime - 1000 && checkSnapshotMarkers.length === 1;
+  if (hasWakeSnapshot || hasCheckSnapshot) {
+    if (hasWakeSnapshot && snapshotMarkers.length !== 1) throw new Error('VM snapshot boot marker is ambiguous');
     const endpoint = /^(?:127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})$/.exec(targetEndpoint ?? '');
     if (!endpoint || Number(endpoint[1]) > 65535) throw new Error('VM snapshot resume requires the explicit selected loopback TCP target endpoint');
-    const wakeLine = lines[snapshotMarkers[0]], wakeTime = timestamp(wakeLine.slice(0, 23), false);
-    if (markerTime < startTime || markerTime > sample.hostEnd + 1000 || wakeTime < startTime || wakeTime > markerTime ||
+    const resumeIndex = hasWakeSnapshot ? snapshotMarkers[0] : checkSnapshotMarkers[0];
+    const resumeLine = lines[resumeIndex], resumeTime = timestamp(resumeLine.slice(0, 23), false);
+    const portTimeLimit = hasWakeSnapshot ? resumeTime : markerTime;
+    if (markerTime < startTime || markerTime > sample.hostEnd + 1000 || resumeTime < startTime || resumeTime > markerTime ||
       sample.bootStart + sample.milestones.at(-1) / 1000 > startTime + 1000) throw new Error('VM snapshot startup/boot marker does not match the restored guest boot');
     const file = join(dirname(vmLog), 'qemu.log');
     let stat, qemuBytes;
@@ -191,9 +197,9 @@ function vmInstance(bytes, sample, { vmLog, targetEndpoint }) {
       if (time > markerTime) throw new Error('VM snapshot companion log contains a later snapshot instance');
       ports.push({ line, time, port: Number(port[2]) });
     }
-    if (ports.length !== 1 || ports[0].port !== Number(endpoint[1]) || ports[0].time > wakeTime) throw new Error('VM snapshot companion port is missing, ambiguous or does not match the selected target');
+    if (ports.length !== 1 || ports[0].port !== Number(endpoint[1]) || ports[0].time > portTimeLimit) throw new Error('VM snapshot companion port is missing, ambiguous or does not match the selected target');
     if (SYSTEM_INSTABILITY.test(lines.slice(marker).join('\n'))) throw new Error('VM system instability detected; stop app operations and preserve system evidence');
-    return { identity: digest(JSON.stringify([lines[start], wakeLine, lines[marker], ports[0].line, sample.milestones])),
+    return { identity: digest(JSON.stringify([lines[start], resumeLine, lines[marker], ports[0].line, sample.milestones])),
       startTime, markerTime, startupMode: 'snapshot-resume', snapshotLog: { file, stat, bytes: qemuBytes, port: ports[0].port } };
   }
   // Host instance initialization precedes the guest kernel; boot completion
@@ -315,7 +321,7 @@ export function assertSameTargetBoot(initial, current) {
 // The caller binds the current confirmed VM's emulator log explicitly.
 // When `prior` is supplied from an earlier two-sample readiness pass in the
 // same session, capture a single continuation witness and skip the extra 2s wait.
-export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEndpoint, prior, now = Date.now, monotonicNow = () => performance.now(), wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000) }) {
+export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEndpoint, prior, now = Date.now, monotonicNow = () => performance.now(), wait }) {
   if (!['vm', 'physical'].includes(targetKind)) throw new Error('Invalid target kind');
   const continuation = prior !== undefined;
   const runBatch = typeof queryBatch === 'function' ? queryBatch : commands => commands.map(command => query(command));
@@ -338,6 +344,7 @@ export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEn
   const physicalSample = physicalFallback ? physicalBootSample(query, now, monotonicNow) : undefined;
   let physicalSecond, guestSecond;
   const guestOnly = targetKind === 'vm' && !vmLog;
+  let steadyLocalVm = false;
   let logRecord, firstBytes, firstStat, fallback, firstSample, instance;
   if (targetKind === 'vm') {
     const uptimeResult = initial
@@ -347,6 +354,7 @@ export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEn
     const validUptime = /^\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?)?$/.test(uptimeResult.text) && Number.isFinite(uptime) && uptime >= 0;
     if (!validUptime && !uptimeResult.denied) throw new Error('VM uptime is unavailable');
     fallback = bootId.denied || uptimeResult.denied;
+    steadyLocalVm = !guestOnly && !fallback && validUptime && uptime >= 60;
     if (fallback) firstSample = vmBootSample(query, now, monotonicNow);
     if (guestOnly) logRecord = { status: 'NOT_PROVIDED' };
     else {
@@ -372,7 +380,8 @@ export function targetReadiness({ targetKind, query, queryBatch, vmLog, targetEn
   let observationMs;
   if (!continuation) {
     const observationStart = monotonicNow(), wallStart = now();
-    wait();
+    if (typeof wait === 'function') wait();
+    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, steadyLocalVm ? 250 : 2000);
     observationMs = monotonicNow() - observationStart;
     if (physicalFallback && (observationMs < 2000 || observationMs > 10_000 || Math.abs(now() - wallStart - observationMs) > 1000)) throw new Error('Physical readiness observation interval or clock is invalid');
     if (physicalFallback) {

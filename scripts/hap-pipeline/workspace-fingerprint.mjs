@@ -61,7 +61,7 @@ export const HAP_PIPELINE_INPUTS = [
 // assigned version fields are deliberately outside the app content domain.
 export const APP_CONTENT_INPUTS = [...BUILD_INPUTS, ...HAP_PIPELINE_INPUTS,
   'scripts/lib/app-build-identity.mjs', 'scripts/lib/app-build-context.mjs', 'scripts/lib/harmony-toolchain.mjs'];
-const HARMONY_GATE_INPUTS = [
+export const HARMONY_GATE_INPUTS = [
   'scripts/test-host.mjs',
   'scripts/reader-ts-module-loader.mjs',
   'scripts/vm-journeys.mjs',
@@ -151,14 +151,17 @@ export function assertResolvedCorePackage(sandboxRepo, expectedVendor) {
 }
 
 export function snapshotSubset(snapshot, inputs, prefix = '') {
-  const files = snapshot.files.filter(file => inputs.some(input => file.path === input || file.path.startsWith(`${input}${sep}`)))
-    .map(file => prefix ? { ...file, path: file.path.slice(prefix.length + 1) } : file);
+  const normalizedInputs = inputs.map(input => input.replaceAll('\\', '/'));
+  const files = snapshot.files.filter(file => {
+    const filePath = file.path.replaceAll('\\', '/');
+    return normalizedInputs.some(input => filePath === input || filePath.startsWith(`${input}/`));
+  }).map(file => prefix ? { ...file, path: file.path.slice(prefix.length + 1) } : file);
   return snapshottedFiles(files, prefix ? ['.'] : inputs);
 }
 
 export function appContentRecords(source, controller) {
   return new Map([source, controller].flatMap(snapshot =>
-    snapshot.files.map(record => [record.path.split(sep).join('/'), record])));
+    snapshot.files.map(record => [record.path.replaceAll('\\', '/'), record])));
 }
 
 export function assertSnapshotUnchanged(before, after, label) {
