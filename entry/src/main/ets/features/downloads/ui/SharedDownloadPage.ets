@@ -468,24 +468,29 @@ export struct SharedDownloadPage {
   @Builder
   private fixedDock() {
     if (this.fixedFooterDockVisible()) {
-      Column() {
-        Stack({ alignContent: Alignment.Bottom }) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Stack({ alignContent: Alignment.TopStart }) {
           Column()
-            .width('100%')
-            .height(16)
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityLevel('no')
+            .width(this.pageViewportWidth())
+            .height(this.resolvedDockHeight() + this.bottomInset() + 24)
+            .position({ x: -this.dockLeftInset(), y: -24 })
             .linearGradient({
-              direction: GradientDirection.Bottom,
-              colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', this.appThemeScheme), 1]],
-            });
-        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+              direction: GradientDirection.Top,
+              colors: [
+                [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
+                [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), 0.65],
+                [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
+              ],
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+        }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
         if (this.managing || this.bookList.detail() !== undefined) {
           SharedDownloadSelectionDock({ owner: this.bookList });
         } else {
           SharedDownloadStorageDock({ owner: this.bookList });
         }
-      }.width('100%')
+      }.width('100%').clip(false)
         .accessibilityLevel(this.sheets.modalBlocking() ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior(this.sheets.modalBlocking() ? HitTestMode.None : HitTestMode.Default)
         .responseRegion(readerLayoutCarrierResponseRegion());

@@ -712,7 +712,16 @@ export struct SourceV9TransferPage {
                   detailExpanded: this.detailExpanded,
                   pressActive: this.inputCurrent(),
                   importDetailRows: this.importDetailRows,
-                  onToggleExpanded: (): void => { if (this.inputCurrent()) this.detailExpanded = !this.detailExpanded; },
+                  onToggleExpanded: (): void => {
+                    if (!this.inputCurrent()) return;
+                    try {
+                      this.getUIContext().animateTo(readerMotionAnimateParam('app.control.press', this.reduceMotion), (): void => {
+                        this.detailExpanded = !this.detailExpanded;
+                      });
+                    } catch (_) {
+                      this.detailExpanded = !this.detailExpanded;
+                    }
+                  },
                   onOpenPreflightReport: (detail: SourceV9TransferItemResult): void => this.openPreflightReport(detail),
                 });
               }

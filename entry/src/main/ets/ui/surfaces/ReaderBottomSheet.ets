@@ -224,9 +224,9 @@ export struct ReaderBottomSheet {
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
-      height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceHeight : SheetSize.FIT_CONTENT,
+      height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceCapHeight() : SheetSize.FIT_CONTENT,
       preferType: SheetType.BOTTOM,
-      dragBar: true,
+      dragBar: false,
       showClose: false,
       blurStyle: !material.native && material.frosted ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
       backgroundColor: material.native ? Color.Transparent : readerAppColor(this.spec().hostBackgroundRole, this.scheme),
@@ -298,7 +298,8 @@ export struct ReaderBottomSheet {
       }
     }
     .width('100%')
-    .height(this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceHeight : undefined)
+    .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined)
+    .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
     .padding({ bottom: this.frameBottomPadding() })
     .id(this.transitionNativeId());
   }
@@ -309,7 +310,7 @@ export struct ReaderBottomSheet {
       Stack({ alignContent: Alignment.Bottom }) {
         this.nativeSheetBody();
         ReaderTransientToast({ priority: 20, bounded: true, bottomOffset: this.toastBottomOffset() });
-      }.width('100%');
+      }.width('100%').height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined);
     } else {
       this.nativeSheetBody();
     }

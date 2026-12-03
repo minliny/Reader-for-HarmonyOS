@@ -171,14 +171,16 @@ export function readerNativeSurfaceOutline(scheme: string, radius: OutlineRadius
 export class ReaderImmersiveMaterialModifier implements AttributeModifier<CommonAttribute> {
   private readonly material: ReaderSurfaceMaterialDecision | undefined;
   private readonly outline: OutlineOptions | undefined;
+  private readonly applyShadow: boolean;
 
-  constructor(material: ReaderSurfaceMaterialDecision | undefined, outline?: OutlineOptions) {
+  constructor(material: ReaderSurfaceMaterialDecision | undefined, outline?: OutlineOptions, applyShadow: boolean = true) {
     this.material = material;
     this.outline = outline;
+    this.applyShadow = applyShadow;
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    const applied = applyReaderImmersiveMaterial(instance, this.material);
+    const applied = applyReaderImmersiveMaterial(instance, this.material, this.applyShadow);
     if (this.outline !== undefined) instance.outline(applied ? this.outline : undefined);
   }
 }

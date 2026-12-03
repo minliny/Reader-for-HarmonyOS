@@ -9,6 +9,7 @@ import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import {
   defaultNavigationPreferences,
@@ -274,6 +275,7 @@ export struct SourceV9ImportRowView {
 
 @Component
 export struct SourceV9ImportResultPanel {
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop scheme: string = 'day';
   @Prop fontScale: number = 1;
   @Prop reduceMotion: boolean = false;
@@ -285,6 +287,12 @@ export struct SourceV9ImportResultPanel {
       `${detail.index}:${detail.outcome}:${detail.preflightReport?.traceId ?? ''}`);
   onToggleExpanded: () => void = (): void => {};
   onOpenPreflightReport: (detail: SourceV9TransferItemResult) => void = (_detail: SourceV9TransferItemResult): void => {};
+
+  private detailListMaxHeight(): number {
+    this.metricsRevision;
+    const h = readerWindowMetrics().windowRect.height;
+    return Math.max(180, Math.min(320, Math.round((h > 0 ? h : 780) * 0.42)));
+  }
 
   @Builder
   private label(value: string, size: number, role: ReaderAppColorRole = 'TOK_INK', strong: boolean = false) {
@@ -379,11 +387,11 @@ export struct SourceV9ImportResultPanel {
             }, (detail: SourceV9TransferItemResult): string => `${detail.index}:${detail.outcome}`);
           }
           .width('100%')
-          .constraintSize({ maxHeight: 320 })
+          .constraintSize({ maxHeight: this.detailListMaxHeight() })
           .scrollBar(BarState.Auto)
           .cachedCount(6)
           .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-          .transition(TransitionEffect.OPACITY.animation(
+          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ y: 0.96, centerY: 0 })).animation(
             readerMotionAnimateParam('app.control.press', this.reduceMotion)));
         }
       }
@@ -494,6 +502,8 @@ export struct SourceV9ImportFooterBar {
     .shadow(READER_NO_SHADOW)
     .attributeModifier(new ReaderImmersiveMaterialModifier(
       readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme),
+      undefined,
+      false,
     ));
   }
 }

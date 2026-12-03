@@ -86,7 +86,7 @@ export struct NoCoverCover {
             colors: [
               [readerAppColor('app.cover.spineShadow', this.appThemeScheme), 0],
               [readerAppColor('app.cover.spineHighlight', this.appThemeScheme), 0.34],
-              [Color.Transparent, 1],
+              [this.spineHighlightTransparent(), 1],
             ],
           })
           .position({ x: 0, y: 0 });
@@ -228,6 +228,11 @@ export struct NoCoverCover {
     .clip(true)
     .hitTestBehavior(HitTestMode.None)
     .accessibilityLevel('no-hide-descendants');
+  }
+
+  private spineHighlightTransparent(): string {
+    const color = readerAppColor('app.cover.spineHighlight', this.appThemeScheme);
+    return color.startsWith('#') && color.length === 9 ? `#00${color.slice(3)}` : '#00FFFFFF';
   }
 
   private watermarkFontFamily(layout: NoCoverLayoutMetrics): string {

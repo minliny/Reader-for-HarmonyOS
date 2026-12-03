@@ -6,6 +6,7 @@ import {
 import {
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR,
 } from '../../../ui/foundation/ReaderFontFamilies';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
@@ -101,6 +102,7 @@ export struct SourceV9CheckDialog {
   @State private kwDraft: string = '';
   @State private kwMenuOpen: boolean = false;
   @State private cfgOpen: boolean = true;
+  @State private cfgMeasuredHeight: number = 0;
   @State private filter: SourceV9CheckFilter = 'all';
   @State private expandedId: string = '';
   @State private recheckingId: string = '';
@@ -208,13 +210,25 @@ export struct SourceV9CheckDialog {
     return { mode: this.mode, levels: sourceV9Levels(this.depth), keyword: this.mode === 'search' ? this.keyword : '' };
   }
 
+  private setConfigOpen(open: boolean): void {
+    if (!open) this.kwMenuOpen = false;
+    if (this.cfgOpen === open) return;
+    try {
+      this.getUIContext().animateTo(readerMotionAnimateParam('app.control.press', this.reduceMotion), (): void => {
+        this.cfgOpen = open;
+      });
+    } catch (_) {
+      this.cfgOpen = open;
+    }
+  }
+
   private async startBatch(targetRows: SourceV9CheckRow[], resetAll: boolean): Promise<void> {
     if (this.isBusy() || !this.mounted || !this.inputEnabled || targetRows.length === 0) return;
     const generation = ++this.generation;
     const options = this.checkOptions();
     const current = (): boolean => this.mounted && this.generation === generation;
     this.transientFeedback.reset();
-    this.running = true; this.stopped = false; this.kwMenuOpen = false; this.cfgOpen = false; this.runError = '';
+    this.running = true; this.stopped = false; this.kwMenuOpen = false; this.runError = ''; this.setConfigOpen(false);
     if (resetAll) {
       this.expandedId = ''; this.completed = 0; this.batchTotal = targetRows.length;
       this.setCheckRows(targetRows.map((row: SourceV9CheckRow): SourceV9CheckRow => ({ source: row.source })));
@@ -263,7 +277,7 @@ export struct SourceV9CheckDialog {
     const options = this.checkOptions();
     const current = (): boolean => this.mounted && this.generation === generation;
     this.transientFeedback.reset();
-    this.running = true; this.stopped = false; this.kwMenuOpen = false; this.cfgOpen = false;
+    this.running = true; this.stopped = false; this.kwMenuOpen = false; this.setConfigOpen(false);
     this.completed = 0; this.batchTotal = 1; this.runError = ''; this.stage = ''; this.activeIds = [single.sourceId];
     this.setCheckRows([{ source: single }]);
     try {
@@ -459,7 +473,7 @@ export struct SourceV9CheckDialog {
       visible: this.sheetVisible, specId: 'source-v9-check', surfaceWidth: this.sheetWidth(),
       scheme: this.scheme, reduceMotion: this.reduceMotion, nativeId: 'reader-source-v9-check-sheet',
       drainPendingClose: true, scrollable: false, hasHeader: true, hasFooter: true,
-      fillSurfaceHeight: !this.isSingleMode(), maxSurfaceHeight: this.sheetMaxHeight(), hostTransientToast: true,
+      fillSurfaceHeight: true, maxSurfaceHeight: this.sheetMaxHeight(), hostTransientToast: true,
       header: (): void => { this.sheetHeader(); },
       content: (): void => { this.sheetContent(); },
       footer: (): void => { this.sheetFooter(); },
@@ -492,8 +506,7 @@ export struct SourceV9CheckDialog {
           .responseRegion(readerUnionTouchRegion('100%', 44))
           .onClick((): void => {
             if (!this.inputEnabled) return;
-            this.cfgOpen = !this.cfgOpen;
-            if (!this.cfgOpen) this.kwMenuOpen = false;
+            this.setConfigOpen(!this.cfgOpen);
           });
       }.width('100%').padding({ left: 20, right: 12, bottom: 6 }).margin({ top: -4 }).alignItems(VerticalAlign.Center);
     }.width('100%');
@@ -512,9 +525,34 @@ export struct SourceV9CheckDialog {
     Stack({ alignContent: Alignment.TopStart }) {
       Column({ space: 0 }) {
         Column({ space: 0 }) {
-          if (this.cfgOpen) { this.configForm(); }
+          Scroll() {
+            Column() {
+              this.configForm();
+            }
+            .width('100%')
+            .padding({ top: 8 })
+            .opacity(this.cfgOpen ? 1 : 0)
+            .onAreaChange((_old: Area, next: Area): void => {
+              const h = Number(next.height);
+              if (this.mounted && Number.isFinite(h) && h > 0 && Math.abs(h - this.cfgMeasuredHeight) > 0.1) {
+                this.cfgMeasuredHeight = h;
+              }
+            });
+          }
+            .width('100%')
+            .height(this.cfgOpen ? (this.cfgMeasuredHeight > 0 ? this.cfgMeasuredHeight : undefined) : 0)
+            .align(Alignment.Top)
+            .scrollable(ScrollDirection.Vertical)
+            .enableScrollInteraction(false)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.None)
+            .clip(true)
+            .enabled(this.cfgOpen)
+            .focusable(false)
+            .accessibilityLevel(this.cfgOpen ? 'auto' : 'no-hide-descendants')
+            .hitTestBehavior(this.cfgOpen ? HitTestMode.Default : HitTestMode.None);
           if (!this.isSingleMode() && !this.isIdle()) { this.filterRow(); }
-        }.width('100%').padding({ left: 20, right: 20, top: this.cfgOpen ? 8 : 0 });
+        }.width('100%').padding({ left: 20, right: 20 });
 
         Progress({ value: Math.round(this.progressRatio() * 100), total: 100, type: ProgressType.Linear })
           .width('100%').height(2).style({ strokeWidth: 2 })
@@ -522,7 +560,7 @@ export struct SourceV9CheckDialog {
           .backgroundColor(readerAppColor('TOK_LINE', this.scheme));
 
         if (this.isSingleMode()) { this.singleBody(); } else { this.batchBody(); }
-      }.width('100%').height(this.isSingleMode() ? undefined : '100%')
+      }.width('100%').height('100%')
         .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None);
 
       if (this.kwMenuOpen) {
@@ -549,7 +587,7 @@ export struct SourceV9CheckDialog {
           onDismiss: (): void => { this.kwMenuOpen = false; },
         });
       }
-    }.width('100%').height(this.isSingleMode() ? undefined : '100%')
+    }.width('100%').height('100%')
       .onAreaChange((_old: Area, next: Area): void => {
         const gx = Number(next.globalPosition.x), gy = Number(next.globalPosition.y);
         const w = Number(next.width), h = Number(next.height);
@@ -665,7 +703,7 @@ export struct SourceV9CheckDialog {
       this.filterChip('all', `全部 ${this.rows.length}`);
       this.filterChip('fail', `未通过 ${this.failedRows().length}`);
       this.filterChip('pass', `通过 ${Math.max(0, this.doneRows().length - this.failedRows().length)}`);
-    }.width('100%').margin({ bottom: 12 });
+    }.width('100%').margin({ top: this.cfgOpen ? 0 : 8, bottom: 12 });
   }
 
   @Builder
@@ -863,7 +901,7 @@ export struct SourceV9CheckDialog {
           this.singleStepsCard(this.singleRow()!);
         }
       }.width('100%').padding({ left: 20, right: 20, top: 12, bottom: 12 });
-    }.width('100%').constraintSize({ maxHeight: Math.max(160, this.sheetMaxHeight() - 220) }).scrollBar(BarState.Off);
+    }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off);
   }
 
   @Builder
