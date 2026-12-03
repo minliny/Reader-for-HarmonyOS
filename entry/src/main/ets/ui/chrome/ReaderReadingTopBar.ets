@@ -6,7 +6,7 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerFloatingHudShadow, readerFrostedSurfaceElevation, readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
@@ -82,7 +82,6 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
 @Component
 export struct ReaderReadingTopBar {
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
-  @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -94,7 +93,6 @@ export struct ReaderReadingTopBar {
   @Prop subtitleSource: string = '';
   @Prop scheme: string = 'day';
   @Prop inputEnabled: boolean = true;
-  @Prop blurEnabled: boolean = false;
   @BuilderParam leading: () => void = this.empty;
   @BuilderParam trailing: () => void = this.empty;
   @State private subtitleWidthVp: number = 0;
@@ -157,12 +155,15 @@ export struct ReaderReadingTopBar {
   }
 
   private materialDecision(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.appScheme, this.systemScheme);
+    return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.scheme, this.systemScheme);
   }
 
-  private floatingHudShadow(): ShadowOptions { return readerFloatingHudShadow(this.scheme); }
-
   build() {
+    this.topBarSurface();
+  }
+
+  @Builder
+  private topBarSurface() {
     Stack({ alignContent: Alignment.Center }) {
       Stack({ alignContent: Alignment.Center }) {
         Row({ space: isReadingControlTopBarVariant(this.variant) ? 4 : 0 }) {
@@ -202,7 +203,7 @@ export struct ReaderReadingTopBar {
       }.width('100%').height('100%')
         .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
           Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
-        .backgroundEffect(this.materialDecision().frosted ? readerHeaderVeilMaterial(true, this.scheme) : undefined)
+        .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
         .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
           { width: 1, color: readerHeaderVeilBorder(this.scheme) })
         .borderRadius(this.resolvedHeight() / 2)
@@ -211,8 +212,7 @@ export struct ReaderReadingTopBar {
     }.width(this.barWidth).height(this.resolvedHeight())
       .borderRadius(this.resolvedHeight() / 2)
       .shadow(this.materialDecision().native ? READER_NO_SHADOW :
-        this.materialDecision().frosted ? readerFrostedSurfaceElevation('raised', this.scheme) :
-        readerSurfaceElevation('raised', this.scheme))
+        readerFloatingHudShadow(this.scheme, 'top', this.materialDecision().frosted))
       .clip(false)
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

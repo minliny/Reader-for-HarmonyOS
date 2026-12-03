@@ -81,7 +81,6 @@ export class ReaderPageGeometryInput {
    * the text/notice/interaction safety line. Zero preserves normal avoidance. */
   contentUnderlap: number = 0;
   contentEndInset: number = 0;
-  contentNativeEndInset: number = 0;
   contentMaxWidth: number = Number.MAX_SAFE_INTEGER;
   contentHorizontalPadding: number = 0;
   /** Negative means "not authored"; the symmetric padding still applies. */
@@ -99,6 +98,25 @@ export class ReaderPageGeometryInput {
   constructor(metrics: ReaderWindowMetricsSnapshot = createDefaultReaderWindowMetrics()) {
     this.metrics = metrics;
   }
+}
+
+export type ReaderFooterMode = 'floating' | 'floatingActionBar' | 'solid';
+
+export function isReaderSolidFooterMode(mode: ReaderFooterMode | undefined): boolean {
+  return mode === 'solid';
+}
+
+/** Single-source footer geometry contract: 'floating' and 'floatingActionBar'
+ * extend scroll beneath the dock with endInset tail clearance; 'solid' docks
+ * an opaque footer via nativeEndInset with contentEndInset forced to 0. */
+export function applyReaderPageChromeFooter(input: ReaderPageGeometryInput, mode: ReaderFooterMode,
+  footerHeight: number, trailingGap: number = 0): void {
+  const height = Number.isFinite(footerHeight) && footerHeight > 0 ? footerHeight : 0;
+  const gap = Number.isFinite(trailingGap) && trailingGap > 0 ? trailingGap : 0;
+  const bottom = Number.isFinite(input.footerBottom) && input.footerBottom > 0 ? input.footerBottom : 0;
+  input.footerSurface = isReaderSolidFooterMode(mode) ? 'solid' : 'transparent';
+  input.footerHeight = height;
+  input.contentEndInset = isReaderSolidFooterMode(mode) ? 0 : height + bottom + gap;
 }
 
 /** Standard floating page chrome starts below the route's already safe top. */
@@ -192,12 +210,10 @@ export function resolveReaderPageGeometry(input: ReaderPageGeometryInput): Reade
     geometry.content.startInset = underlap > 0
       ? Math.max(0, geometry.header.bottom - underlap) : geometry.header.clearance;
     geometry.content.endInset = finiteNonNegative(input.contentEndInset);
-    geometry.content.nativeEndInset = finiteNonNegative(input.contentNativeEndInset);
+    geometry.content.nativeEndInset = 0;
     if (input.footerSurface === 'solid') {
-      geometry.content.endInset = Math.max(geometry.content.endInset,
-        geometry.footer.height + geometry.footer.bottom);
-      geometry.content.nativeEndInset = Math.max(geometry.content.nativeEndInset,
-        geometry.footer.height + geometry.footer.bottom);
+      geometry.content.nativeEndInset = geometry.footer.height + geometry.footer.bottom;
+      geometry.content.endInset = 0;
     }
   }
   return geometry;

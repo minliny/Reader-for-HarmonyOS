@@ -1,4 +1,4 @@
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle } from '../../common/HarmonyCapabilityPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
@@ -15,13 +15,11 @@ import { TYPE_APP_HOME_TITLE, TYPE_PAGE_TITLE } from '../foundation/ReaderTypogr
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies.ts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerFrostedBarMaterial, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import { readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,
-  ReaderImmersiveMaterialModifier,
-  readerSurfaceMaterialDecision,
 } from '../surfaces/ReaderSurfaceMaterial';
 
 // AppTopBar —— 首页顶部标题栏统一组件 (Figma HomeTopBar): 58 高、左右 20 + 顶部 6
@@ -32,7 +30,6 @@ import {
 @Component
 export struct AppTopBar {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
 
@@ -113,27 +110,19 @@ export struct AppTopBar {
     .padding({ left: this.effectiveFloating() ? 9 : this.leftInset(), right: this.effectiveFloating() ? 9 : this.rightInset(), top: this.effectiveFloating() ? 0 : 6 })
     .alignItems(VerticalAlign.Center)
     .backgroundColor(this.nativeChrome() ? Color.Transparent :
-      (this.effectiveFloating() && this.surfaceMaterial()?.native !== true && this.surfaceMaterial()?.frosted !== true) ?
+      this.effectiveFloating() ?
         readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) :
         (!this.floating && this.surface === 'solid') ?
           readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent)
-    .backgroundEffect(this.surfaceMaterial()?.frosted === true ?
-      readerFrostedBarMaterial(this.appThemeScheme) : undefined)
-    .border({ width: this.nativeChrome() || this.surfaceMaterial()?.native ? 0 : this.effectiveFloating() ? 1 : { bottom: this.divider ? 1 : 0 },
-      color: this.nativeChrome() || this.surfaceMaterial()?.native ? Color.Transparent : this.effectiveFloating() ?
+    .border({ width: this.nativeChrome() ? 0 : this.effectiveFloating() ? 1 : { bottom: this.divider ? 1 : 0 },
+      color: this.nativeChrome() ? Color.Transparent : this.effectiveFloating() ?
         readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
     .borderRadius(this.effectiveFloating() ? this.barHeight() / 2 : 0)
     .clip(false)
-    .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.surfaceMaterial()?.native ? undefined :
+    .shadow(this.nativeChrome() ? READER_NO_SHADOW :
       readerSurfaceElevation(this.effectiveFloating() ? 'raised' : 'fixed', this.appThemeScheme))
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.surfaceMaterial()))
     .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(this.effectiveFloating() || (!this.nativeChrome() && this.surface === 'solid')))
     .onTouch((): void => {});
-  }
-
-  private surfaceMaterial(): ReaderSurfaceMaterialDecision | undefined {
-    return this.effectiveFloating() ?
-      readerSurfaceMaterialDecision('chromeBar', this.navigationAppearance, this.appThemeScheme, this.systemScheme) : undefined;
   }
 
   private leftInset(): number {

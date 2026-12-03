@@ -1,5 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -429,7 +429,16 @@ export struct SourceV9ImportFooterBar {
   onReset: () => void = (): void => {};
   onBack: () => void = (): void => {};
 
+  private footerMaterial(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme);
+  }
+
   build() {
+    this.footerBar();
+  }
+
+  @Builder
+  private footerBar() {
     Row({ space: 8 }) {
       if (this.importStep === 1) {
         Button(this.busy ? '读取中…' : '下一步：解析书源', { type: ButtonType.Capsule, stateEffect: false })
@@ -493,18 +502,12 @@ export struct SourceV9ImportFooterBar {
     }
     .width('100%')
     .padding({ left: this.frameLeft, right: this.frameRight, top: TRANSFER_FOOTER_TOP })
-    .backgroundColor(readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme).native ||
-      readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme).frosted ?
+    .backgroundColor(this.footerMaterial().native || this.footerMaterial().frosted ?
       Color.Transparent : readerAppColor('TOK_PAPER', this.scheme))
-    .backgroundEffect(readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme).frosted ?
-      readerFrostedBarMaterial(this.scheme) : undefined)
+    .backgroundEffect(this.footerMaterial().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
     .border({ width: { top: 1 }, color: readerAppColor('TOK_LINE', this.scheme) })
     .shadow(READER_NO_SHADOW)
-    .attributeModifier(new ReaderImmersiveMaterialModifier(
-      readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme),
-      undefined,
-      false,
-    ));
+    .attributeModifier(new ReaderImmersiveMaterialModifier(this.footerMaterial(), undefined, false));
   }
 }
 

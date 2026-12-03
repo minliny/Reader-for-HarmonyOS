@@ -4,7 +4,10 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerFrostedBarMaterial, readerNativeScrolledHeaderDivider, readerNativeScrolledHeaderMaterial,
   readerNativeScrolledHeaderSolid } from '../surfaces/ReaderSurfaceSpecs';
 import { readerFrameStyle, type ReaderFrameAlignment, type ReaderSafeAreaPolicy, type ReaderFrameStyle } from './ReaderFrameStyle';
-import { applyReaderStandardFloatingHeader, type ReaderPageGeometryInput } from './ReaderPageGeometry';
+import { applyReaderPageChromeFooter, applyReaderStandardFloatingHeader, isReaderSolidFooterMode,
+  type ReaderFooterMode, type ReaderPageGeometryInput } from './ReaderPageGeometry';
+
+export { applyReaderPageChromeFooter, isReaderSolidFooterMode, type ReaderFooterMode };
 
 export interface ReaderPageChromeStyleOptions {
   readonly appThemeScheme: string;
@@ -18,7 +21,7 @@ export interface ReaderPageChromeStyleOptions {
   readonly headerBackground?: string;
   readonly headerTransparent?: boolean;
   readonly footerBackground?: string;
-  readonly footerSolid?: boolean;
+  readonly footerMode?: ReaderFooterMode;
   readonly alignment?: ReaderFrameAlignment;
   readonly safeAreaOverride?: ReaderSafeAreaPolicy;
 }
@@ -46,8 +49,9 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
   const nativeChrome = isReaderPageNativeChromeActive(options.floatingHeader, options.navigationPreferences);
   const edgeToEdge = options.edgeToEdgeNativeTop ?? (nativeChrome && !embeddedWide);
   const safeArea: ReaderSafeAreaPolicy = options.safeAreaOverride ?? (edgeToEdge ? 'systemVertical' : 'none');
-  const topSafeInset = edgeToEdge ? Math.max(0, options.topSafeInset ?? 0) : 0;
   const footerBackground = options.footerBackground ?? options.backgroundColor;
+  const footerSolid = isReaderSolidFooterMode(options.footerMode);
+  const topSafeInset = edgeToEdge ? Math.max(0, options.topSafeInset ?? 0) : 0;
   const alignment: ReaderFrameAlignment = options.alignment ?? 'topStart';
 
   if (nativeChrome) {
@@ -60,7 +64,7 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
         headerBackground: options.backgroundColor,
         headerTopSafeInset: topSafeInset,
         footerBackground,
-        footerSolid: options.footerSolid,
+        footerSolid,
       });
     }
     const blur = isReaderRealtimeBlurEnabled(options.navigationPreferences);
@@ -78,7 +82,7 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
       headerBottomDividerColor: readerNativeScrolledHeaderDivider(options.appThemeScheme),
       headerTopSafeInset: topSafeInset,
       footerBackground,
-      footerSolid: options.footerSolid,
+      footerSolid,
     });
   }
 
@@ -90,7 +94,7 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
     headerBackground: options.headerBackground ?? readerAppColor('TOK_SURFACE_SOLID', options.appThemeScheme),
     headerTopSafeInset: 0,
     footerBackground,
-    footerSolid: options.footerSolid,
+    footerSolid,
   });
 }
 

@@ -119,8 +119,11 @@ export struct SourceV9CheckDialog {
   @State private contentOriginY: number = 0;
   @State private contentWidth: number = 0;
   @State private contentHeight: number = 0;
-  @State private kwAnchorX: number = 0;
-  @State private kwAnchorY: number = 0;
+  @State private kwTriggerGlobalX: number = 0;
+  @State private kwTriggerGlobalY: number = 0;
+  @State private kwTriggerWidth: number = 0;
+  @State private kwTriggerHeight: number = 0;
+  @State private kwTriggerMeasured: boolean = false;
 
   private generation: number = 0;
   private mounted: boolean = false;
@@ -155,7 +158,7 @@ export struct SourceV9CheckDialog {
 
   private rebuildDataSource(): void {
     const entries = buildSourceCheckEntries(
-      this.rows, this.filter, this.expandedId, this.recheckingId, this.activeIds, this.isBusy());
+      this.rows, this.filter, this.expandedId, this.recheckingId, this.activeIds, this.isBusy(), this.depth, this.mode);
     this.visibleCount = entries.length;
     this.rowsDataSource.replace(entries);
   }
@@ -230,6 +233,7 @@ export struct SourceV9CheckDialog {
     this.transientFeedback.reset();
     this.running = true; this.stopped = false; this.kwMenuOpen = false; this.runError = ''; this.setConfigOpen(false);
     if (resetAll) {
+      this.filter = 'all';
       this.expandedId = ''; this.completed = 0; this.batchTotal = targetRows.length;
       this.setCheckRows(targetRows.map((row: SourceV9CheckRow): SourceV9CheckRow => ({ source: row.source })));
     } else {
@@ -327,6 +331,7 @@ export struct SourceV9CheckDialog {
     const generation = ++this.generation;
     const options = this.checkOptions();
     const current = (): boolean => this.mounted && this.generation === generation;
+    this.transientFeedback.reset();
     this.recheckingId = id;
     if (this.expandedId === id) this.expandedId = '';
     this.rebuildDataSource();
@@ -350,6 +355,7 @@ export struct SourceV9CheckDialog {
       .filter((row: SourceV9CheckRow): boolean => row.source.enabled)
       .map((row: SourceV9CheckRow): string => row.source.sourceId);
     if (pendingIds.length === 0) return;
+    const generation = this.generation;
     const single = this.isSingleMode();
     this.transientFeedback.show(
       (): Object => this.getUIContext(),
@@ -357,7 +363,14 @@ export struct SourceV9CheckDialog {
         message: single ? '此书源未通过检测' : `${pendingIds.length} 个书源未通过检测`,
         mark: '!', key: `source-check:failed:${single ? pendingIds[0] : pendingIds.length}`, dedupeMs: 0,
         duration: READER_FEEDBACK_ACTION_LONG_MS,
-        action: { label: single ? '禁用' : '禁用失败书源', onAction: (): void => { this.disableFailedSources(pendingIds); } },
+        action: {
+          label: single ? '禁用' : '禁用失败书源',
+          onAction: (): void => {
+            if (this.mounted && this.generation === generation && !this.isBusy()) {
+              this.disableFailedSources(pendingIds);
+            }
+          },
+        },
       },
       (): boolean => this.mounted && this.sheetVisible,
     );
@@ -465,7 +478,21 @@ export struct SourceV9CheckDialog {
   }
 
   private displaySteps(): SourceV9CheckChoice[] {
-    return sourceCheckDisplaySteps(this.depth, this.mode, this.report(this.singleSource()));
+    return sourceCheckDisplaySteps(this.depth, this.mode, this.singleReportFor(this.singleRow()));
+  }
+
+  private kwMenuX(): number {
+    if (this.kwTriggerMeasured && this.contentWidth > 0) {
+      return this.kwTriggerGlobalX - this.contentOriginX + this.kwTriggerWidth;
+    }
+    return Math.max(20, this.contentWidth - 220);
+  }
+
+  private kwMenuY(): number {
+    if (this.kwTriggerMeasured && this.contentHeight > 0) {
+      return this.kwTriggerGlobalY - this.contentOriginY + this.kwTriggerHeight + 4;
+    }
+    return 120;
   }
 
   build() {
@@ -572,8 +599,8 @@ export struct SourceV9CheckDialog {
           options: SOURCE_V9_CHECK_KEYWORD_OPTIONS,
           selectedIndex: SOURCE_V9_CHECK_KEYWORD_OPTIONS.indexOf(this.keyword.trim().length > 0 ? this.keyword : '默认'),
           hosting: 'overlay',
-          x: this.kwAnchorX > 0 ? this.kwAnchorX : Math.max(20, this.contentWidth - 220),
-          y: this.kwAnchorY > 0 ? this.kwAnchorY : 120,
+          x: this.kwMenuX(),
+          y: this.kwMenuY(),
           variant: 'default', reduceMotion: this.reduceMotion, selectionId: 'source-v9-check-keyword',
           controlWidth: 200, alignRight: true, hostLeftVp: 0, hostTopVp: 0,
           hostRightVp: this.contentWidth > 0 ? this.contentWidth : this.sheetWidth(),
@@ -612,6 +639,7 @@ export struct SourceV9CheckDialog {
                 if (!this.inputEnabled || this.isBusy()) return;
                 this.mode = id as SourceV9Mode;
                 if (this.mode === 'explore') this.kwMenuOpen = false;
+                this.rebuildDataSource();
               },
             });
           }.width(this.configSegmentWidth());
@@ -628,6 +656,7 @@ export struct SourceV9CheckDialog {
               onSelect: (id: string): void => {
                 if (!this.inputEnabled || this.isBusy()) return;
                 this.depth = id as SourceV9Depth;
+                this.rebuildDataSource();
               },
             });
           }.width(this.configSegmentWidth());
@@ -665,8 +694,13 @@ export struct SourceV9CheckDialog {
       .onAreaChange((_old: Area, next: Area): void => {
         const gx = Number(next.globalPosition.x), gy = Number(next.globalPosition.y);
         const w = Number(next.width), h = Number(next.height);
-        if (Number.isFinite(gx) && Number.isFinite(w)) this.kwAnchorX = gx - this.contentOriginX + w;
-        if (Number.isFinite(gy) && Number.isFinite(h)) this.kwAnchorY = gy - this.contentOriginY + h + 4;
+        if (Number.isFinite(gx) && Number.isFinite(gy) && Number.isFinite(w) && Number.isFinite(h)) {
+          this.kwTriggerGlobalX = gx;
+          this.kwTriggerGlobalY = gy;
+          this.kwTriggerWidth = w;
+          this.kwTriggerHeight = h;
+          this.kwTriggerMeasured = true;
+        }
       })
       .onClick((): void => { this.openKeywordMenu(); });
   }
@@ -904,30 +938,60 @@ export struct SourceV9CheckDialog {
     }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off);
   }
 
+  private singleReportFor(row: SourceV9CheckRow | undefined): SourceCheckReport | undefined {
+    if (row === undefined) return undefined;
+    if (row.outcome?.report !== undefined) return row.outcome.report;
+    return this.running || this.stopped || this.completed > 0 || isSourceCheckRowDone(row)
+      ? undefined : sourceV9LatestReport(row.source);
+  }
+
+  private singleRowBadgeStatus(row: SourceV9CheckRow): ReaderStatusBadgeStatus {
+    if (this.running) return 'enabled';
+    if (this.stopped && !isSourceCheckRowDone(row)) return 'paused';
+    if (isSourceCheckRowDone(row)) return isSourceCheckRowPassed(row) ? 'success' : 'error';
+    const report = this.singleReportFor(row);
+    if (report !== undefined) {
+      const steps = this.displaySteps();
+      if (steps.some((item: SourceV9CheckChoice): boolean => this.singleStepFor(row, item.value)?.status === 'fail')) return 'error';
+      if (steps.length > 0 && steps.every((item: SourceV9CheckChoice): boolean => this.singleStepFor(row, item.value)?.status === 'pass')) {
+        return 'success';
+      }
+      if (report.steps.some((step: SourceCheckReportStep): boolean => step.status === 'fail')) return 'error';
+    }
+    return 'pending';
+  }
+
+  private singleRowBadgeText(row: SourceV9CheckRow): string {
+    if (this.running) return '检测中';
+    if (this.stopped && !isSourceCheckRowDone(row)) return '已停止';
+    const status = this.singleRowBadgeStatus(row);
+    return status === 'success' ? '通过' : status === 'error' ? '未通过' : '待检';
+  }
+
   @Builder
   private singleSourceHeaderCard(row: SourceV9CheckRow) {
     Row({ space: 8 }) {
       SourceV9TypeSeal({ category: row.source.category });
       Column({ space: 2 }) {
         Row({ space: 6 }) {
-          Text(row.source.name).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14)
+          Text(row.source.name).layoutWeight(1).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(readerAppColor('TOK_INK', this.scheme));
           if (!row.source.enabled) { StatusBadge({ status: 'paused', text: '已禁用', label: '已禁用' }); }
-        }
+        }.width('100%').alignItems(VerticalAlign.Center);
         Text(sourceV9DisplayUrl(row.source.baseUrl) || row.source.baseUrl)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(11).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
       StatusBadge({
-        status: this.running ? 'enabled' : isSourceCheckRowDone(row) ? (isSourceCheckRowPassed(row) ? 'success' : 'error') : 'pending',
-        text: this.running ? '检测中' : isSourceCheckRowDone(row) ? (isSourceCheckRowPassed(row) ? '通过' : '未通过') : '待检',
-        label: this.running ? '检测中' : isSourceCheckRowDone(row) ? (isSourceCheckRowPassed(row) ? '通过' : '未通过') : '待检',
+        status: this.singleRowBadgeStatus(row),
+        text: this.singleRowBadgeText(row),
+        label: this.singleRowBadgeText(row),
       });
     }.width('100%').padding({ bottom: 12 }).alignItems(VerticalAlign.Center);
   }
 
   private singleStepFor(row: SourceV9CheckRow, level: string): SourceCheckReportStep | undefined {
-    return (row.outcome?.report ?? sourceV9LatestReport(row.source))?.steps
+    return this.singleReportFor(row)?.steps
       .find((step: SourceCheckReportStep): boolean => step.level === level);
   }
 
@@ -942,7 +1006,10 @@ export struct SourceV9CheckDialog {
     Column({ space: 0 }) {
       ForEach(this.displaySteps(), (item: SourceV9CheckChoice, index: number): void => {
         this.singleTimelineRow(row, item, index);
-      }, (item: SourceV9CheckChoice): string => JSON.stringify([item.value, item.title, this.stage, this.running, row.outcome?.traceId ?? '']));
+      }, (item: SourceV9CheckChoice, index: number): string => JSON.stringify([
+        index, item.value, item.title, this.stage, this.running, this.stopped,
+        row.outcome?.traceId ?? '', row.outcome?.report?.traceId ?? '', row.error ?? '',
+      ]));
     }.width('100%').backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
       .border({ width: 1, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(14);
   }

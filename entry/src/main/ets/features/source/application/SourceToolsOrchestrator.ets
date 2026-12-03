@@ -158,15 +158,18 @@ export function sourceEditorReadbackPending(readback: CommitReadbackSummary | un
  * export serialization, source checking, or persistence.
  */
 export class SourceToolsOrchestrator {
-  private static cached: SourceToolsOrchestrator | undefined;
+  private static readonly cachedOwners: WeakMap<ReaderRuntimeOwner, SourceToolsOrchestrator> = new WeakMap();
   private presentationIdentity: string = '';
 
   /** Feature-local exact Runtime cache; accepted tasks keep their original tail. */
   static forRuntime(owner: ReaderRuntimeOwner): SourceToolsOrchestrator | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
-    if (SourceToolsOrchestrator.cached === undefined || !SourceToolsOrchestrator.cached.owns(owner))
-      SourceToolsOrchestrator.cached = new SourceToolsOrchestrator((): void => {}, (): boolean => false, owner);
-    return SourceToolsOrchestrator.cached;
+    let instance = SourceToolsOrchestrator.cachedOwners.get(owner);
+    if (instance === undefined) {
+      instance = new SourceToolsOrchestrator((): void => {}, (): boolean => false, owner);
+      SourceToolsOrchestrator.cachedOwners.set(owner, instance);
+    }
+    return instance;
   }
 
   attachPresentation(identity: string, emit: (snapshot: SourceToolsSnapshot) => void,

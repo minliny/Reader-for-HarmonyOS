@@ -96,7 +96,8 @@ export struct ReaderSystemNavigationBar {
         .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE :
-          (isReaderRealtimeBlurEnabled(this.navigationAppearance) ? BlurStyle.COMPONENT_THIN : BlurStyle.NONE))
+          (isReaderRealtimeBlurEnabled(this.navigationAppearance) ? BlurStyle.COMPONENT_THIN : BlurStyle.NONE),
+          { policy: BlurStyleActivePolicy.ALWAYS_ACTIVE })
         .backgroundEffect(undefined).backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).shadow(undefined)
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))

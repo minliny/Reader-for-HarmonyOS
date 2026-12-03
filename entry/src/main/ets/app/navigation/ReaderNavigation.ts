@@ -582,12 +582,12 @@ export class ReaderNavigation {
 
   dispatchBack(ports: ReaderBackPorts): boolean {
     if (ports.nativeSurface?.() === true) return true;
-    const modal = ports.mangaSelection ?? ports.bookRemoval ?? ports.jsonImport ?? ports.sourceSwitch;
+    const modal = ports.bookRemoval ?? ports.mangaSelection ?? ports.jsonImport ?? ports.sourceSwitch;
     if (modal !== undefined) { modal(); return true; }
     if (this.current.route === 'bookshelf' || this.current.route === 'bookshelfMultiSelect') {
       if (ports.bookshelfImport !== undefined) { ports.bookshelfImport(); return true; }
-      if (ports.bookshelfGroup()) return true;
     }
+    if (ports.bookshelfGroup()) return true;
     if (this.consumeTemporaryBack((owner: ReaderRuntimeOwner): boolean => owner === ports.temporaryOwner(),
       ports.onTemporaryFailure)) return true;
     if (this.current.route === 'bookshelf') {

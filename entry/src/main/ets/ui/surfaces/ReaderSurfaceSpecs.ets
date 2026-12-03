@@ -185,20 +185,10 @@ const RAISED_SURFACE_SPEC = new ReaderRaisedSurfaceSpec();
 export function readerRaisedSurfaceSpec(): ReaderRaisedSurfaceSpec { return RAISED_SURFACE_SPEC; }
 
 export class ReaderHeaderVeilSpec {
-  readonly idleBlurRadius: number = 10;
-  readonly scrolledBlurRadius: number = 14;
-  readonly surfaceRole: ReaderAppColorRole = 'app.header.veilSurface';
-  readonly scrolledSurfaceRole: ReaderAppColorRole = 'app.header.veilSurfaceScrolled';
   readonly borderRole: ReaderAppColorRole = 'app.header.veilBorder';
 }
 const HEADER_VEIL_SPEC = new ReaderHeaderVeilSpec();
 
-/** Clearing veil requires backgroundEffect(undefined) AND a solid background;
- * native radius=0 does not paint the opaque effect color (P0 native evidence). */
-export function readerHeaderVeilMaterial(scrolled: boolean, scheme: string): BackgroundEffectOptions {
-  return { radius: scrolled ? HEADER_VEIL_SPEC.scrolledBlurRadius : HEADER_VEIL_SPEC.idleBlurRadius,
-    color: readerAppColor(scrolled ? HEADER_VEIL_SPEC.scrolledSurfaceRole : HEADER_VEIL_SPEC.surfaceRole, scheme) };
-}
 export function readerHeaderVeilBorder(scheme: string): string {
   return readerAppColor(HEADER_VEIL_SPEC.borderRole, scheme);
 }
@@ -408,7 +398,16 @@ export function resolveDrawerSpec(id: DrawerSpecId): DrawerSurfaceSpec { return 
  * consumer while a per-variant change stays scoped. Visual values are owned
  * here, not re-derived by callers.
  */
-export type DialogSpecId = 'source-v9-check' | 'book-removal' | 'json-import' | 'shelf-group' | 'local-import' | 'download-confirmation';
+export type DialogSpecId =
+  'source-group-editor' |
+  'source-batch-confirm' |
+  'source-subscription-transfer' |
+  'rules-subscription-preview' |
+  'book-removal' |
+  'json-import' |
+  'shelf-group' |
+  'local-import' |
+  'download-confirmation';
 
 export type DialogHeaderFontFamily = 'ReaderNotoSansSCUIBold';
 
@@ -518,9 +517,8 @@ export class DialogSurfaceSpec {
 const DIALOG_RADIUS = 22;
 const DIALOG_ACTION_RADIUS = 999;
 
-// Confirmation and form owners retain focus, keyboard bounds and admission.
-const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
-  'source-v9-check': new DialogSurfaceSpec({
+function createSourceDialogSpec(): DialogSurfaceSpec {
+  return new DialogSurfaceSpec({
     maxWidth: 392, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
     padding: 19, borderRadius: DIALOG_RADIUS,
     backgroundRole: 'TOK_SURFACE_ELEVATED', hasShadow: true, hasBorder: true,
@@ -529,7 +527,15 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
     actionExtendsTouchRegion: false,
     actionPrimarySurfaceRole: 'app.sourceUi.primary', actionPrimaryLabelRole: 'app.sourceUi.onPrimary',
-  }),
+  });
+}
+
+// Confirmation and form owners retain focus, keyboard bounds and admission.
+const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
+  'source-group-editor': createSourceDialogSpec(),
+  'source-batch-confirm': createSourceDialogSpec(),
+  'source-subscription-transfer': createSourceDialogSpec(),
+  'rules-subscription-preview': createSourceDialogSpec(),
   'download-confirmation': new DialogSurfaceSpec({
     maxWidth: 306, edgeGap: 24, widthPercent: 0, frameMode: 'cap', usesKeyboardSafeArea: false,
     padding: 19, borderRadius: DIALOG_RADIUS,

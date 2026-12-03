@@ -102,6 +102,21 @@ export function resolveReaderRouteChromePolicy(input: ReaderRouteChromePolicyInp
     };
   }
 
+  // Explicitly account for overlay/non-edge-to-edge routes ('bookshelfMultiSelect'
+  // uses edgeToEdgeNativeTop: false; 'search' is a standalone full-screen overlay)
+  // and classic floating-pill routes so every ReaderRoute member has an intentional policy.
+  if (input.route === 'bookshelfMultiSelect' || input.route === 'search') {
+    return {
+      ownsEdgeTop: false,
+      indexTopSafeInset: input.embeddedWide ? 0 : safeTop,
+      nestedStackExtendsEdges: !input.embeddedWide,
+      headerMode: 'floatingPill',
+      headerTopSafeInset: 0,
+      overlaySafeTop: safeTop,
+      messageSafeTop: 0,
+    };
+  }
+
   return {
     ownsEdgeTop: false,
     indexTopSafeInset: input.embeddedWide ? 0 : safeTop,

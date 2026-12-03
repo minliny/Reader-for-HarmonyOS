@@ -2,7 +2,7 @@ import { ReaderFixedHeaderHost } from './ReaderFixedHeaderHost';
 import { ReaderFooterSurface, readerPageAreaLength } from './ReaderPageShell';
 import { ReaderFooterFrameModifier, ReaderPageFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { ReaderPageGeometry } from './ReaderPageGeometry';
-import { ReaderFrameStyle } from './ReaderFrameStyle';
+import { ReaderFooterFrameStyle, ReaderFrameStyle } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_FOOTER } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
@@ -35,6 +35,15 @@ export struct ReaderPageScaffold {
 
   private footerSurfaceValue(): ReaderFooterSurface {
     return this.geometry.footer.surface;
+  }
+  private isSolidFooter(): boolean {
+    return this.footerSurfaceValue() === 'solid';
+  }
+  private resolvedFooterFrameStyle(): ReaderFooterFrameStyle {
+    const solid = this.isSolidFooter();
+    if (solid === this.frameStyle.footer.solid) return this.frameStyle.footer;
+    return new ReaderFooterFrameStyle(solid,
+      this.frameStyle.footer.solid ? this.frameStyle.footer.backgroundColor : this.frameStyle.backgroundColor);
   }
   private layoutDebugHeaderKey(): string {
     const header = this.frameStyle.header;
@@ -73,7 +82,7 @@ export struct ReaderPageScaffold {
         .width('100%').height(this.geometry.content.nativeEndInset > 0 ?
           `calc(100% - ${this.geometry.content.nativeEndInset}vp)` : '100%')
         .clip(this.geometry.content.nativeEndInset > 0).zIndex(0)
-        .customProperty('readerLayoutDebugContentUnderHeader', this.layoutDebugHeaderKey())
+        .customProperty('readerLayoutDebugContentUnderHeader', READER_LAYOUT_DEBUG_BUILD ? this.layoutDebugHeaderKey() : undefined)
         .hitTestBehavior(this.transparentContent ? HitTestMode.Transparent : HitTestMode.Default);
       if (this.headerVisible) {
         Column() {
@@ -102,10 +111,10 @@ export struct ReaderPageScaffold {
           .onAreaChange(this.footerAreaChangeHandler(this.footerMeasurementKey));
       }.width('100%').layoutGravity(LocalizedAlignment.BOTTOM).zIndex(20)
         .hitTestBehavior(HitTestMode.Default)
-        .responseRegion(readerLayoutCarrierResponseRegion(this.footerSurfaceValue() === 'solid'))
-        .padding({ bottom: this.footerSurfaceValue() === 'solid' ? this.geometry.footer.bottom : 0 })
-        .margin({ bottom: this.footerSurfaceValue() === 'solid' ? 0 : this.geometry.footer.bottom })
-        .attributeModifier(new ReaderFooterFrameModifier(this.frameStyle.footer));
+        .responseRegion(readerLayoutCarrierResponseRegion(this.isSolidFooter()))
+        .padding({ bottom: this.isSolidFooter() ? this.geometry.footer.bottom : 0 })
+        .margin({ bottom: this.isSolidFooter() ? 0 : this.geometry.footer.bottom })
+        .attributeModifier(new ReaderFooterFrameModifier(this.resolvedFooterFrameStyle()));
       Stack({ alignContent: Alignment.TopStart }) { this.overlayContent(); }
         .width('100%').height('100%').zIndex(30).hitTestBehavior(HitTestMode.Transparent);
     }.width('100%').height('100%')

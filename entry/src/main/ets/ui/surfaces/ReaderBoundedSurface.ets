@@ -113,7 +113,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
       return;
     }
     if (this.id === 'bookshelf-book-action' || this.id === 'search-result-filter' ||
-      this.id === 'search-task-status' || this.id === 'source-v9-check') {
+      this.id === 'search-task-status') {
       // ReaderBottomSheet owns the frame and merged bottom padding (max(spec.contentBottom, bottomSafeInset)).
       instance.width('100%');
       return;
@@ -195,7 +195,8 @@ export struct ReaderBoundedSurface {
   }
 
   build() {
-    if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' || this.specId === 'search-task-status') {
+    if (this.specId === 'bookshelf-book-action' || this.specId === 'search-result-filter' ||
+      this.specId === 'search-task-status') {
       Column({ space: 0 }) { this.header(); this.body(); this.actions(); }.alignItems(HorizontalAlign.Start)
         .attributeModifier(this.frameModifier()).id(this.transitionNativeId()).onAppear((): void => this.observeMount());
     } else if (this.specId === 'local-import-progress') {

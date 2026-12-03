@@ -50,6 +50,7 @@ export struct ReaderBottomSheet {
 
   @State private coverVisible: boolean = false;
   @State private nativeSheetVisible: boolean = false;
+  @State private nativeSheetHostMounted: boolean = false;
   @State private frameVisible: boolean = false;
   @State private measuredHeaderHeight: number = 0;
   @State private measuredFooterHeight: number = 0;
@@ -63,8 +64,15 @@ export struct ReaderBottomSheet {
   private frameGeneration: number = 0;
   private visibilityGeneration: number = 0;
   private opened: boolean = false;
+  private closedReported: boolean = false;
   private readonly layoutModalId: number = newReaderLayoutModalId();
   private closeTimeout: number | undefined = undefined;
+
+  private emitClosedOnce(): void {
+    if (this.closedReported) return;
+    this.closedReported = true;
+    this.onClosed();
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -72,16 +80,22 @@ export struct ReaderBottomSheet {
   }
 
   aboutToDisappear(): void {
+    const pendingClose = !this.visible && (this.closeTimeout !== undefined ||
+      this.activePresentationMode !== 'none' || this.coverVisible || this.nativeSheetVisible);
     this.mounted = false;
     this.coverAppearance += 1;
     this.sheetAppearance += 1;
     this.frameGeneration += 1;
     this.nativeSheetVisible = false;
+    this.nativeSheetHostMounted = false;
     this.activePresentationMode = 'none';
     this.clearCloseTimeout();
     this.releaseChromeClaim();
     if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
       publishReaderLayoutModal(this.layoutModalId, false, false, 0);
+    }
+    if (pendingClose) {
+      this.emitClosedOnce();
     }
   }
 
@@ -99,8 +113,9 @@ export struct ReaderBottomSheet {
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
   private claimChrome(): void {
+    const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : this.frameMaterial().native;
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
-      readerAppColor(this.spec().hostMaskRole, this.scheme), false, this.frameMaterial().native, true, false);
+      readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);
     const nextLease = acquireAppOverlayChrome(this.chromeClaimToken(),
       readerUiScrimmedStatusChrome(this.scheme, scrimColor), {
         owner: 'bottom-sheet',
@@ -123,8 +138,10 @@ export struct ReaderBottomSheet {
     const visibility = ++this.visibilityGeneration;
     this.clearCloseTimeout();
     if (this.visible) {
+      this.closedReported = false;
       if (this.activePresentationMode === 'sheet' || (this.activePresentationMode === 'none' && this.usesNativeSheet())) {
         this.activePresentationMode = 'sheet';
+        this.nativeSheetHostMounted = true;
         this.nativeSheetVisible = true;
       } else {
         this.activePresentationMode = 'cover';
@@ -134,6 +151,16 @@ export struct ReaderBottomSheet {
     } else {
       if (this.activePresentationMode === 'sheet' || this.nativeSheetVisible) {
         this.nativeSheetVisible = false;
+        this.closeTimeout = setTimeout((): void => {
+          if (!this.mounted || this.visibilityGeneration !== visibility || this.visible) return;
+          this.clearCloseTimeout();
+          this.releaseChromeClaim();
+          this.opened = false;
+          this.nativeSheetHostMounted = false;
+          if (this.activePresentationMode === 'sheet') this.activePresentationMode = 'none';
+          this.reportLayoutModal();
+          this.emitClosedOnce();
+        }, this.closeDurationMs() + 240);
       } else {
         this.frameVisible = false;
         if (this.coverReady && !this.frameAttached) this.coverVisible = false;
@@ -142,6 +169,8 @@ export struct ReaderBottomSheet {
           this.closeTimeout = setTimeout((): void => {
             if (this.visibilityGeneration === visibility) this.finishMotion(false, frame);
           }, this.closeDurationMs() + 120);
+        } else if (this.drainPendingClose && this.activePresentationMode === 'none') {
+          this.emitClosedOnce();
         }
       }
     }
@@ -208,7 +237,7 @@ export struct ReaderBottomSheet {
         if (this.activePresentationMode === 'cover') this.activePresentationMode = 'none';
         this.reportLayoutModal();
         if (!this.mounted) return;
-        if (!this.visible) this.onClosed();
+        if (!this.visible) this.emitClosedOnce();
         else {
           // Reopen after native retirement if visibility changed during dismissal.
           void Promise.resolve().then((): void => {
@@ -229,7 +258,8 @@ export struct ReaderBottomSheet {
       dragBar: false,
       showClose: false,
       blurStyle: !material.native && material.frosted ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE,
-      backgroundColor: material.native ? Color.Transparent : readerAppColor(this.spec().hostBackgroundRole, this.scheme),
+      backgroundColor: material.native || material.frosted ? Color.Transparent :
+        readerAppColor(this.spec().hostBackgroundRole, this.scheme),
       maskColor: scrimColor,
       onWillAppear: (): void => {
         if (!this.mounted) return;
@@ -255,7 +285,8 @@ export struct ReaderBottomSheet {
         this.reportLayoutModal();
         if (!this.mounted) return;
         if (!this.visible) {
-          this.onClosed();
+          this.nativeSheetHostMounted = false;
+          this.emitClosedOnce();
         } else {
           void Promise.resolve().then((): void => {
             if (this.mounted && this.visible && appearance === this.sheetAppearance) this.onVisibilityChanged();
@@ -284,6 +315,8 @@ export struct ReaderBottomSheet {
           .constraintSize({ maxHeight: this.scrollableMaxHeight() });
       } else if (this.fillSurfaceHeight) {
         Column() { this.content(); }.width('100%').layoutWeight(1);
+      } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
+        Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
       } else {
         this.content();
       }
@@ -319,14 +352,20 @@ export struct ReaderBottomSheet {
   @Builder private emptyContent() {}
 
   build() {
-    Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-      .onAppear((): void => {
-        if (this.mounted && this.drainPendingClose && !this.visible && !this.coverVisible && !this.nativeSheetVisible) {
-          this.onClosed();
-        }
-      })
-      .bindSheet(this.nativeSheetVisible, this.nativeSheetContent, this.nativeSheetOptions())
-      .bindContentCover(this.coverVisible, this.sheetCoverContent, this.coverOptions());
+    Stack() {
+      Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        .onAppear((): void => {
+          if (this.mounted && this.drainPendingClose && !this.visible && !this.coverVisible &&
+            !this.nativeSheetVisible && this.activePresentationMode === 'none') {
+            this.emitClosedOnce();
+          }
+        })
+        .bindContentCover(this.coverVisible, this.sheetCoverContent, this.coverOptions());
+      if (this.nativeSheetHostMounted) {
+        Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+          .bindSheet(this.nativeSheetVisible, this.nativeSheetContent, this.nativeSheetOptions());
+      }
+    }.width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
   }
 
   @Builder
@@ -348,13 +387,15 @@ export struct ReaderBottomSheet {
           Stack({ alignContent: Alignment.Bottom }) {
             ForEach([this.frameGeneration], (generation: number): void => { this.frame(generation); },
               (generation: number): string => generation.toString());
+            if (this.hostTransientToast) {
+              ReaderTransientToast({ priority: 20, bounded: true, bottomOffset: this.toastBottomOffset() });
+            }
           }
             .width(this.frameViewport().width).height(this.frameViewport().height)
             .position({ x: this.frameViewport().left, y: this.frameViewport().top })
             .hitTestBehavior(HitTestMode.Transparent);
-        }
-        if (this.hostTransientToast) {
-          ReaderTransientToast({ priority: 20, bottomOffset: this.toastBottomOffset() });
+        } else if (this.hostTransientToast) {
+          ReaderTransientToast({ priority: 20, bounded: true, bottomOffset: this.toastBottomOffset() });
         }
       }
     }.id(this.layoutOverlay?.id()).width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
@@ -384,6 +425,8 @@ export struct ReaderBottomSheet {
             .constraintSize({ maxHeight: this.scrollableMaxHeight() });
         } else if (this.fillSurfaceHeight) {
           Column() { this.content(); }.width('100%').layoutWeight(1);
+        } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
+          Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
         } else {
           this.content();
         }

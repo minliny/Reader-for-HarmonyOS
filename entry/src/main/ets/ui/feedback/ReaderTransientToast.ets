@@ -1,4 +1,5 @@
 import { readerKeyboardHostBottom } from '../layout/ReaderKeyboardGeometry';
+import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../foundation/ReaderWindowMetrics';
 import { MESSAGE_ACTION, MESSAGE_BODY, MESSAGE_TITLE } from '../foundation/ReaderMessageStyle';
@@ -48,6 +49,7 @@ export struct ReaderTransientToast {
   @State private editingHostHeight: number = -1;
   @State private editingHostY: number = 0;
   private handledGeneration: number = -1;
+  private exitingGeneration: number = -1;
   private textLayoutGeneration: number = -1;
   private dismissTimer: number = -1;
 
@@ -58,6 +60,10 @@ export struct ReaderTransientToast {
 
   aboutToDisappear(): void {
     this.clearDismissTimer();
+    if (this.exitingGeneration >= 0 && this.exitingGeneration === this.handledGeneration) {
+      retireReaderTransientToast(this.exitingGeneration);
+      this.exitingGeneration = -1;
+    }
     unregisterReaderTransientHost(this.hostId);
     this.hostId = -1;
   }
@@ -69,7 +75,10 @@ export struct ReaderTransientToast {
   foregroundChanged(): void {
     if (!this.foreground) {
       this.clearDismissTimer();
-      if (this.activeHost === this.hostId) this.dismiss(this.handledGeneration);
+      if (this.activeHost === this.hostId) {
+        retireReaderTransientToast(this.handledGeneration);
+      }
+      this.exitingGeneration = -1;
       this.displayed = false;
       this.toastOpacity = 0;
       return;
@@ -127,13 +136,13 @@ export struct ReaderTransientToast {
             Button(this.toast.actionLabel ?? '', { type: ButtonType.Capsule, stateEffect: false })
               .constraintSize({ minHeight: 30 })
               .padding({ left: 12, right: 12 })
-              .margin({ left: 6, right: -4 })
+              .margin({ left: 6, right: 0 })
               .fontFamily(MESSAGE_ACTION.fontFamily)
               .fontWeight(FontWeight.Bold)
               .fontSize(13)
               .fontColor(readerAppColor(this.toastInkRole(), this.appThemeScheme))
               .backgroundColor(readerAppColor('TOK_MESSAGE_TAG', this.appThemeScheme))
-              .responseRegion({ x: -4, y: -7, width: '100%', height: 44 })
+              .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
               .onClick((): void => this.triggerAction());
           }
         }
@@ -166,7 +175,8 @@ export struct ReaderTransientToast {
     })
     .zIndex(1000)
     .visibility(this.displayed ? Visibility.Visible : Visibility.Hidden)
-    .hitTestBehavior(this.hasAction() ? HitTestMode.Transparent : HitTestMode.None);
+    .hitTestBehavior(this.hasAction() ? HitTestMode.Default : HitTestMode.None)
+    .responseRegion(readerLayoutCarrierResponseRegion());
   }
 
   private hasAction(): boolean {
@@ -256,12 +266,12 @@ export struct ReaderTransientToast {
   }
 
   private toastBottomInset(): number {
-    if (this.bottomOffset > 0) return this.bottomOffset;
-    if (this.bounded) return 16;
-    if (this.metricsRevision < 0) return 52;
+    if (this.bounded) return this.bottomOffset > 0 ? this.bottomOffset : 16;
+    if (this.metricsRevision < 0) return this.bottomOffset > 0 ? this.bottomOffset : 52;
     const metrics = readerWindowMetrics();
     const height = this.editingHostHeight >= 0 ? this.editingHostHeight : metrics.windowRect.height;
-    return Math.max(52, height - readerKeyboardHostBottom(metrics, this.editingHostY, height) + 16);
+    const keyboardLift = height - readerKeyboardHostBottom(metrics, this.editingHostY, height) + 16;
+    return this.bottomOffset > 0 ? Math.max(this.bottomOffset, keyboardLift) : Math.max(52, keyboardLift);
   }
 
   private syncToast(): void {
@@ -298,19 +308,23 @@ export struct ReaderTransientToast {
     const current = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
     if (this.activeHost !== this.hostId || current === undefined || current.generation !== generation) return;
     this.clearDismissTimer();
-    retireReaderTransientToast(generation);
+    this.exitingGeneration = generation;
     const reduceMotion = readerReduceMotionFromStorage();
     try {
       this.getUIContext().animateTo({
         duration: reduceMotion ? READER_REDUCED_FADE_MS : 140,
         curve: Curve.EaseOut,
         onFinish: (): void => {
+          retireReaderTransientToast(generation);
+          if (this.exitingGeneration === generation) this.exitingGeneration = -1;
           if (this.handledGeneration === generation) this.displayed = false;
         },
       }, (): void => {
         this.toastOpacity = 0;
       });
     } catch (_) {
+      retireReaderTransientToast(generation);
+      if (this.exitingGeneration === generation) this.exitingGeneration = -1;
       this.displayed = false;
       this.toastOpacity = 0;
     }

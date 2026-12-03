@@ -219,7 +219,7 @@ export struct SourceV9SubscriptionReviewModal {
 
   build() {
     ReaderDialogSurface({
-      specId: 'source-v9-check',
+      specId: 'source-subscription-transfer',
       primarySurfaceColor: readerAppColor('app.sourceUi.primary', this.scheme),
       title: '订阅更新预览',
       showCloseButton: true,
@@ -360,7 +360,7 @@ export struct SourceV9SubscriptionDialogModal {
 
   build() {
     ReaderDialogSurface({
-      specId: 'source-v9-check',
+      specId: 'source-subscription-transfer',
       primarySurfaceColor: readerAppColor('app.sourceUi.primary', this.scheme),
       containerWidthVp: this.containerWidthVp,
       title: this.isDelete ? '删除订阅' : this.isEditing ? '编辑订阅' : '新建订阅',
@@ -426,7 +426,7 @@ export struct SourceV9ReportDialogModal {
 
   build() {
     ReaderDialogSurface({
-      specId: 'source-v9-check',
+      specId: 'source-subscription-transfer',
       primarySurfaceColor: readerAppColor('app.sourceUi.primary', this.scheme),
       title: '检测详情',
       showCloseButton: true,

@@ -4,7 +4,8 @@ import text from '@ohos.graphics.text';
 // registerFont call is only a submission, so it cannot authorize text layout.
 // Keep the checked load receipt for each immutable bundled/content-hashed face.
 const fontLoads: Map<string, Promise<void>> = new Map();
-const readyFontFamilies: Set<string> = new Set();
+const loadedFontFamilies: Set<string> = new Set();
+const fallbackReadyFontFamilies: Set<string> = new Set();
 let collection: text.FontCollection | undefined;
 let verifiedFontPackUriResolver: ((family: string) => string | undefined) | undefined;
 
@@ -20,15 +21,22 @@ export function resolveVerifiedFontPackUri(family: string): string | undefined {
   return verifiedFontPackUriResolver?.(family);
 }
 
-/** Synchronous observation of the checked native receipt, never a load. */
+/** Synchronous observation of a checked native load or verified fallback receipt. */
 export function readerFontLoadReady(family: string): boolean {
-  return readyFontFamilies.has(family);
+  return loadedFontFamilies.has(family) || fallbackReadyFontFamilies.has(family);
+}
+
+/** Synchronous observation of an actual checked native font load (excluding fallback). */
+export function readerFontLoaded(family: string): boolean {
+  return loadedFontFamilies.has(family);
 }
 
 /** Mark an optional external font family ready to fall back to the system font
  * when the independent sandbox font pack has not been installed yet. */
 export function markReaderFontFallbackReady(family: string): void {
-  readyFontFamilies.add(family);
+  if (!loadedFontFamilies.has(family)) {
+    fallbackReadyFontFamilies.add(family);
+  }
 }
 
 export function loadReaderFontChecked(
@@ -45,9 +53,10 @@ export function loadReaderFontChecked(
     return Promise.reject(error);
   }
   const receipt = operation.then((): void => {
-    readyFontFamilies.add(family);
+    loadedFontFamilies.add(family);
+    fallbackReadyFontFamilies.delete(family);
   }).catch((error: Error): void => {
-    readyFontFamilies.delete(family);
+    loadedFontFamilies.delete(family);
     fontLoads.delete(family);
     throw error;
   });
