@@ -252,3 +252,34 @@ test('isDomainResolutionFailure distinguishes dns from route/transport network e
   assert.equal(isNetworkEnvironmentFailure(routeWrapped), true);
   assert.equal(isDomainResolutionFailure(routeWrapped), false);
 });
+
+test('matching systemSynthetic admissions share one DNS cohort without solo serialization', async () => {
+  const host = 'synth.example.test';
+  const events: string[] = [];
+  const target: HttpDnsAdmission = {
+    route: 'systemSynthetic',
+    addresses: ['198.18.0.12'],
+    directAdmissionScope: '["http://proxy:7890",100,false]',
+  };
+  const firstSent = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const queue = new HttpDnsHopQueue<HttpDnsAdmission, string>({
+    recover: async () => { events.push('recover'); },
+    install: async () => { events.push('pin'); },
+    release: async () => { events.push('unpin'); },
+  });
+  const first = queue.enqueue(host, {
+    assertCurrent() {},
+    async admit() { events.push('admit1'); return target; },
+    async send() { events.push('send1'); firstSent.resolve(); await release.promise; return 's1'; },
+  });
+  const second = queue.enqueue(host, {
+    assertCurrent() {},
+    async admit() { events.push('admit2'); return { ...target }; },
+    async send() { events.push('send2'); await release.promise; return 's2'; },
+  });
+  await firstSent.promise;
+  release.resolve();
+  assert.deepEqual(await Promise.all([first, second]), ['s1', 's2']);
+  assert.deepEqual(events, ['recover', 'admit1', 'admit2', 'pin', 'send1', 'send2', 'unpin']);
+});

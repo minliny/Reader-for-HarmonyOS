@@ -31,7 +31,7 @@ import {
   listFileIfPresent,
   mangaChapterKey,
   mangaDerivedDeletionFilesForChapter,
-  readDiskManifestIdentity,
+  readDiskManifestIdentityAnyVersion,
   readMangaMetadataBytes,
   sha256Text,
   statIfPresent,
@@ -108,9 +108,12 @@ async function collectMangaFilesOps(
   inheritedOwners: MangaStorageChapter[],
   result: MangaInventoryFile[],
 ): Promise<void> {
+  const names = await listFileIfPresent(directory);
+  if (names.length === 0) return;
+  const nameSet = new Set<string>(names);
   let owners = inheritedOwners;
   const identityPath = `${directory}/manga-identity.json`;
-  if (await fileIo.access(identityPath)) {
+  if (nameSet.has('manga-identity.json')) {
     try {
       const raw = await readMangaMetadataBytes(identityPath, MANGA_IDENTITY_METADATA_BYTES, (): boolean => !ctx.state.closed);
       const value = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(raw)) as MangaStorageChapter;
@@ -119,12 +122,13 @@ async function collectMangaFilesOps(
         `${await sha256Text(value.chapterId)}/${await sha256Text(value.contentVersion)}`;
       owners = expected === directory ? [value] : [];
     } catch (_) { owners = []; }
-  } else if (owners.length === 0) {
-    const manifest = await readDiskManifestIdentity(directory, CACHE_FORMAT_VERSION, (): boolean => !ctx.state.closed, undefined, true) ??
-      await readDiskManifestIdentity(directory, LEGACY_CACHE_FORMAT_VERSION, (): boolean => !ctx.state.closed, undefined, true);
+  } else if (owners.length === 0 && nameSet.has('manifest.json')) {
+    const manifest = await readDiskManifestIdentityAnyVersion(
+      directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], (): boolean => !ctx.state.closed, undefined, true, true,
+    );
     if (manifest !== undefined && manifest.manga !== true) return;
   }
-  for (const name of await listFileIfPresent(directory)) {
+  for (const name of names) {
     const path = `${directory}/${name}`;
     const stat = await statIfPresent(path);
     if (stat === undefined) continue;
@@ -282,6 +286,7 @@ export async function evictMangaCandidatesOps(
     });
     if (batched) await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
   }
+  await reclaimUnownedAndMissingMangaFilesOps(ctx, current, scope);
   if (hasCapacity !== undefined && await hasCapacity()) return;
   const candidates = await authority.candidates(reason, scope, expiry);
   const classSnapshot = new Map(candidates.map((candidate, index) => [mangaChapterKey(candidate), index]));
@@ -510,4 +515,82 @@ export async function removeMangaGrantOps(
     if (removed) ctx.deleteMangaEvicting(key);
   }
   return removed;
+}
+
+async function reclaimUnownedAndMissingMangaFilesOps(
+  ctx: ReadingImageMangaEvictionContext,
+  current: () => boolean,
+  scope?: MangaStorageScope,
+): Promise<void> {
+  if (!current()) return;
+  try {
+    await ctx.mangaExternal()?.clearOrphans?.(current);
+  } catch (_) {
+    // External orphan reclamation is best-effort; proceed with local inventory checks.
+  }
+  if (!current()) return;
+  const authority = ctx.mangaAuthority();
+  if (authority === undefined) return;
+  const files = await mangaInventoryOps(ctx);
+  if (!current()) return;
+  const owners = new Map<string, MangaStorageChapter>();
+  for (const file of files) {
+    if (file.external || file.owners.length === 0) continue;
+    for (const owner of file.owners) {
+      owners.set(mangaChapterKey(owner), owner);
+    }
+  }
+  const uniqueOwners = Array.from(owners.values());
+  const classes = new Map<string, string>();
+  if (uniqueOwners.length > 0) {
+    if (authority.classifyBatch !== undefined) {
+      const resolved = await fetchAuthorityClassBatch(authority, uniqueOwners);
+      if (resolved.length !== uniqueOwners.length) return;
+      for (let i = 0; i < uniqueOwners.length; i++) {
+        classes.set(mangaChapterKey(uniqueOwners[i]), resolved[i]);
+      }
+    } else {
+      for (const owner of uniqueOwners) {
+        if (!current()) return;
+        classes.set(mangaChapterKey(owner), await authority.classify(owner));
+      }
+    }
+  }
+  const reclaimable: MangaInventoryFile[] = [];
+  for (const file of files) {
+    if (!current()) return;
+    if (file.external || file.live || ctx.hasInFlightWrite(file.path)) continue;
+    if (file.path.endsWith('/storage-policy.json') || file.path.includes('/.clear/')) continue;
+    if (file.owners.length === 0) {
+      if (scope === undefined && file.path.includes('/.manga/')) reclaimable.push(file);
+      continue;
+    }
+    if (scope !== undefined && !file.owners.some(o => o.sourceId === scope.sourceId && o.bookId === scope.bookId)) {
+      continue;
+    }
+    const allMissingAndIdle = file.owners.every(o => {
+      const key = mangaChapterKey(o);
+      return classes.get(key) === 'missing' &&
+        !ctx.hasMangaBusy(key) &&
+        !ctx.hasBookMutationTail(bookMutationKey(o.sourceId, o.bookId));
+    });
+    if (allMissingAndIdle) reclaimable.push(file);
+  }
+  if (reclaimable.length === 0 || !current()) return;
+  for (const file of reclaimable) {
+    if (!current()) return;
+    if (!file.path.endsWith('/manga-identity.json')) {
+      ctx.removeVerifiedDigest(file.path);
+      await ctx.unlinkIfPresent(file.path);
+      mangaBudgetFileRemovedOps(ctx, file.path);
+    }
+  }
+  for (const file of reclaimable) {
+    if (!current()) return;
+    if (file.path.endsWith('/manga-identity.json')) {
+      await ctx.unlinkIfPresent(file.path);
+      mangaBudgetFileRemovedOps(ctx, file.path);
+    }
+  }
+  invalidateMangaBudgetInventoryOps(ctx);
 }

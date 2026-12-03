@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -145,18 +146,34 @@ export class SourceSwitchIntentStore {
     }
     if (raw === '') return undefined;
     let value: SourceSwitchIntent;
-    try { value = JSON.parse(raw) as SourceSwitchIntent; } catch (_) { throw new SourceSwitchIntentRecoveryError('blocked', '换源待核对记录格式无效，已保留'); }
-    if (value?.version !== 1 || typeof value.operationId !== 'string' || value.operationId.length === 0 ||
-      value.operationId.length > 128 || !Number.isSafeInteger(value.sequence) || value.sequence <= 0 ||
-      (value.phase !== 'pending' && value.phase !== 'confirmed') || value.params?.operationId !== value.operationId ||
-      value.params?.sequence !== value.sequence || typeof value.params.from?.sourceId !== 'string' ||
-      typeof value.params.from?.bookId !== 'string' || typeof value.params.target?.sourceId !== 'string' ||
-      typeof value.params.target?.bookId !== 'string' || !Array.isArray(value.params.newToc) || value.params.newToc.length === 0 ||
-      (value.phase === 'confirmed' && (value.receipt?.operationId !== value.operationId || value.receipt?.sequence !== value.sequence ||
-        (value.receipt.phase !== 'pending' && value.receipt.phase !== 'finalized' && value.receipt.phase !== 'rolledBack')))) {
-      throw new SourceSwitchIntentRecoveryError('blocked', '换源待核对记录身份或内容无效，已保留');
+    try {
+      value = JSON.parse(raw) as SourceSwitchIntent;
+      if (value?.version !== 1 || typeof value.operationId !== 'string' || value.operationId.length === 0 ||
+        value.operationId.length > 128 || !Number.isSafeInteger(value.sequence) || value.sequence <= 0 ||
+        (value.phase !== 'pending' && value.phase !== 'confirmed') || value.params?.operationId !== value.operationId ||
+        value.params?.sequence !== value.sequence || typeof value.params.from?.sourceId !== 'string' ||
+        typeof value.params.from?.bookId !== 'string' || typeof value.params.target?.sourceId !== 'string' ||
+        typeof value.params.target?.bookId !== 'string' || !Array.isArray(value.params.newToc) || value.params.newToc.length === 0 ||
+        (value.phase === 'confirmed' && (value.receipt?.operationId !== value.operationId || value.receipt?.sequence !== value.sequence ||
+          (value.receipt.phase !== 'pending' && value.receipt.phase !== 'finalized' && value.receipt.phase !== 'rolledBack')))) {
+        throw new Error('schema_invalid');
+      }
+      return value;
+    } catch (error) {
+      await this.quarantineCorrupt(error instanceof Error ? error.message : 'malformed_json');
+      return undefined;
     }
-    return value;
+  }
+
+  private async quarantineCorrupt(reason: string): Promise<void> {
+    hilog.warn(0x5244, 'Reader', 'Quarantining invalid source switch intent: %{public}s', reason);
+    const path = this.path();
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
+    SourceSwitchIntentStore.warmIntent = undefined;
   }
   private async write(intent: SourceSwitchIntent): Promise<void> {
     this.assertCurrent(); const raw = JSON.stringify(intent);

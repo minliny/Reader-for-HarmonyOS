@@ -119,6 +119,8 @@ export struct SourceManagementPage {
     },
     presentation: {
       appThemeScheme: (): string => this.appThemeScheme,
+      systemScheme: (): string => this.systemScheme,
+      appearancePreferences: (): ReaderNavigationPreferences => this.appearancePreferences,
       expandedLayout: (): boolean => this.expandedLayout,
       embeddedWide: (): boolean => this.embeddedWide,
       reduceMotion: (): boolean => this.reduceMotion,
@@ -751,7 +753,22 @@ export struct SourceManagementPage {
 
   @Builder
   private pageFooter() {
-    Column() { SourceManagementBatchFooter({ owner: this.list }, this.temporaryBackIdentity); }
+    Column() {
+      if (!this.batchMode) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width('100%')
+            .height(16)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+            .linearGradient({
+              direction: GradientDirection.Bottom,
+              colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', this.appThemeScheme), 1]],
+            });
+        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+      }
+      SourceManagementBatchFooter({ owner: this.list }, this.temporaryBackIdentity);
+    }
       .id('reader-source-footer')
       .width('100%')
       .padding({ left: this.contentFrame().left, right: this.contentFrame().right })

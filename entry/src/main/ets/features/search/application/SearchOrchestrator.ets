@@ -36,11 +36,18 @@ const DOMAIN = 0x5244;
  * Bounded so a slow or stuck source cannot stack latency across every enabled
  * source; outcomes are still assembled in source registration order.
  */
-const MAX_SEARCH_CONCURRENCY = 4;
-const SEARCH_PARTIAL_PUBLISH_INTERVAL_MS = 100;
-const SEARCH_PARTIAL_PUBLISH_MAX_MS = 200;
-/** A failed live request is cooled down for new queries; explicit retry bypasses it. */
-const SOURCE_FAILURE_COOLDOWN_MS = 60 * 1000;
+const MAX_SEARCH_CONCURRENCY = 8;
+const SEARCH_PARTIAL_PUBLISH_INTERVAL_MS = 250;
+const SEARCH_PARTIAL_PUBLISH_MAX_MS = 400;
+const SEARCH_SHARED_REFRESH_DEBOUNCE_MS = 150;
+const HOST_TRANSPORT_FAILURE_TRIP_COUNT = 2;
+/** A failed live request is cooled down exponentially across retries; explicit retry bypasses it. */
+const SOURCE_FAILURE_COOLDOWN_MS = [60 * 1000, 180 * 1000, 600 * 1000];
+
+interface SourceCooldownEntry {
+  until: number;
+  streak: number;
+}
 
 /** One isolated source failure; healthy sources continue in the same search. */
 interface WorkerFailure {
@@ -82,6 +89,7 @@ class SearchQueryRun {
   skippedSourceCount: number = 0;
   skippedSources: SearchSourceSkip[] = [];
   totalSourceCount: number = 0;
+  hostTransportFailures: Map<string, number> = new Map();
   /** True while an explicit retry is refreshing retained search results. */
   retrying: boolean = false;
 
@@ -263,7 +271,9 @@ export class SearchOrchestrator {
   private resultRevision: number = 0;
   private rawIdentityKeys: Set<string> = new Set();
   private run: SearchQueryRun | undefined = undefined;
-  private failedSourceCooldown: Map<string, number> = new Map();
+  private failedSourceCooldown: Map<string, SourceCooldownEntry> = new Map();
+  private refreshDebounceTimer: number = -1;
+  private pendingPresentRefreshIdentities: Map<string, RemoteReadingIdentity> = new Map();
 
   constructor(
     emitPresentation: (presentation: SearchPresentation) => void,
@@ -283,6 +293,7 @@ export class SearchOrchestrator {
     this.close();
     this.sessionOpen = true;
     this.unsubscribeBooks = this.owner.bookAcquisitions?.().subscribe((change: BookAcquisitionChange): void => {
+      if (change !== undefined && change.searchEcho === true) return;
       if (change !== undefined && !change.reset && change.identities.length === 0) return;
       void this.refreshSharedBooks(change ?? { reset: true, identities: [] });
     });
@@ -609,6 +620,7 @@ export class SearchOrchestrator {
   /** Logical exit releases the query, including workers waiting for foreground. */
   close(): void {
     this.cancelRunTimer();
+    this.cancelPresentRefreshDebounce();
     this.run = undefined;
     this.resultIndex.clear(); this.rawIdentityKeys.clear(); this.rawResultsInput = undefined;
     this.resultGeneration += 1;
@@ -1000,8 +1012,26 @@ export class SearchOrchestrator {
         const pending = admitted.filter((source: SearchSource): boolean =>
           !run.completed.has(source.sourceId) || run.failures.has(source.sourceId) || run.progress(source).state === 'unknown' ||
           (run.resumePages && run.progress(source).state === 'ready'));
+        if (pending.length > 1) {
+          const rankHealth = (source: SearchSource): number => {
+            const state = searchSourceHealthState(source, now);
+            if (state === 'passed') return 0;
+            if (state === 'unknown') return 1;
+            if (state === 'stale') return 2;
+            return 3;
+          };
+          pending.sort((left: SearchSource, right: SearchSource): number => rankHealth(left) - rankHealth(right));
+        }
         run.resumePages = false;
         await runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
+            const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
+            if (!forceSourceRetry && sourceHost.length > 0 &&
+              (run.hostTransportFailures.get(sourceHost) ?? 0) >= HOST_TRANSPORT_FAILURE_TRIP_COUNT) {
+              run.skippedSourceCount += 1;
+              run.skippedSources.push({ sourceId: source.sourceId, baseUrl: source.baseUrl, reason: 'cooldown' });
+              this.scheduleRunPublish(run, work, session);
+              return;
+            }
             const requestedPage = run.progress(source).page;
             const attempt = observe === undefined ? undefined :
               this.onlineAttempt(run, source, work, session, requestedPage, previousFailures);
@@ -1022,7 +1052,17 @@ export class SearchOrchestrator {
             run.completedVersions.set(source.sourceId, source.sourceVersion);
             if (outcome.ok === false) {
               run.failures.set(source.sourceId, { source, error: outcome.error, diagnostic: outcome.diagnostic });
-              this.failedSourceCooldown.set(this.sourceCooldownKey(source), Date.now() + SOURCE_FAILURE_COOLDOWN_MS);
+              if (outcome.diagnostic !== undefined && sourceHost.length > 0) {
+                run.hostTransportFailures.set(sourceHost, (run.hostTransportFailures.get(sourceHost) ?? 0) + 1);
+              }
+              const cooldownKey = this.sourceCooldownKey(source);
+              const previousCooldown = this.failedSourceCooldown.get(cooldownKey);
+              const nextStreak = previousCooldown === undefined ? 0 :
+                Math.min(previousCooldown.streak + 1, SOURCE_FAILURE_COOLDOWN_MS.length - 1);
+              this.failedSourceCooldown.set(cooldownKey, {
+                until: Date.now() + SOURCE_FAILURE_COOLDOWN_MS[nextStreak],
+                streak: nextStreak,
+              });
               hilog.warn(DOMAIN, 'Reader', 'Search source %{private}s failed: %{private}s transport=%{public}s',
                 this.sourceIdentityForLog(source), this.sanitizedLogText(outcome.error),
                 outcome.diagnostic === undefined ? 'none' : JSON.stringify(outcome.diagnostic));
@@ -1177,13 +1217,9 @@ export class SearchOrchestrator {
 
   private sourceInCooldown(source: SearchSource, now: number): boolean {
     const key = this.sourceCooldownKey(source);
-    const until = this.failedSourceCooldown.get(key);
-    if (until === undefined) return false;
-    if (until <= now) {
-      this.failedSourceCooldown.delete(key);
-      return false;
-    }
-    return true;
+    const entry = this.failedSourceCooldown.get(key);
+    if (entry === undefined) return false;
+    return entry.until > now;
   }
 
   /**
@@ -1379,10 +1415,18 @@ export class SearchOrchestrator {
         if (retainShared) {
           // Retain only cache-discovered variants. A replaced/removed raw source
           // bucket is authoritative and must not be resurrected by an old frame.
-          const enabled = this.run === undefined ? undefined : new Set(this.run.sources.map((source: SearchSource): string => source.sourceId));
+          let enabled: Set<string> | undefined = undefined;
           this.resultIndex.forEach((book: SearchBook, key: string): void => {
-            if (!next.has(key) && !this.rawIdentityKeys.has(key) &&
-              (book.sourceId === 'local' || enabled === undefined || enabled.has(book.sourceId))) next.set(key, book);
+            if (!next.has(key) && !this.rawIdentityKeys.has(key)) {
+              if (book.sourceId === 'local' || this.run === undefined) {
+                next.set(key, book);
+              } else {
+                if (enabled === undefined) {
+                  enabled = new Set(this.run.sources.map((source: SearchSource): string => source.sourceId));
+                }
+                if (enabled.has(book.sourceId)) next.set(key, book);
+              }
+            }
           });
         }
         const upserted: SearchBook[] = []; const removedKeys: string[] = [];
@@ -1407,10 +1451,47 @@ export class SearchOrchestrator {
     }
     this.presentation = presentation;
     this.emitPresentation(presentation);
-    if (retainShared && newBooks.length > 0 && this.unsubscribeBooks !== undefined) {
-      void this.refreshSharedBooks({ reset: false, identities: newBooks.map((book: SearchBook): RemoteReadingIdentity =>
-        ({ sourceId: book.sourceId, bookId: book.bookId })) });
+    if (retainShared && this.unsubscribeBooks !== undefined) {
+      if (newBooks.length > 0) {
+        for (const book of newBooks) {
+          this.pendingPresentRefreshIdentities.set(`${book.sourceId}\u0000${book.bookId}`,
+            { sourceId: book.sourceId, bookId: book.bookId });
+        }
+      }
+      if (this.pendingPresentRefreshIdentities.size > 0) {
+        if (presentation.kind === 'results' && presentation.searching) {
+          if (this.refreshDebounceTimer < 0) {
+            this.refreshDebounceTimer = setTimeout((): void => {
+              this.refreshDebounceTimer = -1;
+              this.flushPendingPresentRefresh();
+            }, SEARCH_SHARED_REFRESH_DEBOUNCE_MS);
+          }
+        } else {
+          this.flushPendingPresentRefresh();
+        }
+      }
     }
+  }
+
+  private cancelPresentRefreshDebounce(): void {
+    if (this.refreshDebounceTimer >= 0) {
+      clearTimeout(this.refreshDebounceTimer);
+      this.refreshDebounceTimer = -1;
+    }
+    this.pendingPresentRefreshIdentities.clear();
+  }
+
+  private flushPendingPresentRefresh(): void {
+    if (this.refreshDebounceTimer >= 0) {
+      clearTimeout(this.refreshDebounceTimer);
+      this.refreshDebounceTimer = -1;
+    }
+    if (!this.sessionOpen || this.unsubscribeBooks === undefined || this.pendingPresentRefreshIdentities.size === 0) {
+      return;
+    }
+    const identities = Array.from(this.pendingPresentRefreshIdentities.values());
+    this.pendingPresentRefreshIdentities.clear();
+    void this.refreshSharedBooks({ reset: false, identities });
   }
 
   private presentSources(sources: SearchSource[]): void {

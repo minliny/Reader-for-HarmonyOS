@@ -237,7 +237,7 @@ function loadSourceOrchestratorModule(opts: { probeEnabled?: boolean } = {}) {
         ): boolean;
         open(forceReload?: boolean, explicitLoading?: boolean): void;
         loadGroups(force?: boolean): Promise<{ revision: number; groups: Array<{ groupId: string; name: string }> }>;
-        toggleSources(ids: string[], enabled: boolean, onApplied?: () => void): void;
+        toggleSources(ids: string[], enabled: boolean, onApplied?: () => void, suppressSuccessStatus?: boolean): void;
         deleteSources(ids: string[], onApplied?: () => void): void;
       } | undefined;
     };
@@ -434,4 +434,121 @@ test('SourceOrchestrator.prewarm deduplicates, caches groups by revision, and fi
   orchestrator.deleteSources(['https://s1.test/'], () => { deleteApplied += 1; });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(deleteApplied, 1);
+});
+
+test('disabling/re-enabling sources preserves login cookies & loginState while deletion still clears cookies', async () => {
+  const SourceOrchestrator = loadSourceOrchestratorModule({ probeEnabled: false });
+  const clearedCookieIds: string[] = [];
+  const statuses: Array<{ kind: string; message: string }> = [];
+  let sourceEnabled = true;
+
+  const runtime: FakeRuntime = {
+    supportsCoreCapability: (cap: string) => cap === 'source.list.summary.v1',
+    sourceManagementCatalogRevision: () => 1,
+    observeSourceManagementChanges: () => () => {},
+    clearSourceCookieSession: async (id: string) => { clearedCookieIds.push(id); },
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'source.list') {
+        return {
+          data: {
+            sources: [
+              {
+                sourceId: 'https://login-a.test/',
+                name: 'Login A',
+                baseUrl: 'https://login-a.test/',
+                enabled: sourceEnabled,
+                enabledExplore: false,
+                loginUrl: 'https://login-a.test/login',
+              },
+              {
+                sourceId: 'https://login-b.test/',
+                name: 'Login B',
+                baseUrl: 'https://login-b.test/',
+                enabled: sourceEnabled,
+                enabledExplore: false,
+                loginUrl: 'https://login-b.test/login',
+              },
+            ],
+            total: 2,
+          },
+        };
+      }
+      if (method === 'source.group.catalog') {
+        return { data: { version: 1, revision: 1, groups: [], memberships: [] } };
+      }
+      if (method === 'source.update') {
+        sourceEnabled = params['enabled'] === true;
+        return {
+          data: {
+            source: {
+              sourceId: params['sourceId'],
+              name: 'Login Source',
+              baseUrl: params['sourceId'],
+              enabled: sourceEnabled,
+              enabledExplore: false,
+            },
+          },
+        };
+      }
+      if (method === 'source.delete') {
+        return { data: { deleted: 1 } };
+      }
+      return { data: {} };
+    },
+  };
+
+  const orchestrator = SourceOrchestrator.forRuntime(runtime)!;
+  orchestrator.attachPresentation(
+    'page-toggle-login',
+    () => {},
+    () => true,
+    (kind, message) => { statuses.push({ kind, message }); },
+    () => {},
+  );
+  orchestrator.open();
+  await new Promise((r) => setTimeout(r, 15));
+
+  let disableApplied = 0;
+  orchestrator.toggleSources(['https://login-a.test/', 'https://login-b.test/'], false, () => { disableApplied += 1; }, true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(disableApplied, 1);
+  assert.deepEqual(clearedCookieIds, [], 'Disabling sources must NOT clear login cookies');
+  assert.equal(
+    statuses.some((s) => s.kind === 'success' && s.message.includes('已停用')),
+    false,
+    'suppressSuccessStatus=true suppresses bulk toggle status toast',
+  );
+
+  // projectSourceV9Check preserves verified loginState when disabled.
+  const disabledProjected = projectSourceV9Check(
+    {
+      sourceId: 'https://login-a.test/',
+      name: 'Login A',
+      baseUrl: 'https://login-a.test/',
+      enabled: false,
+      enabledExplore: false,
+      category: 'novel',
+      loginUrl: 'https://login-a.test/login',
+    },
+    [],
+    undefined,
+    0,
+    false,
+    true,
+  );
+  assert.equal(disabledProjected.loginState, 'verified');
+
+  // Re-enabling preserves cookies as well.
+  let undoApplied = 0;
+  orchestrator.toggleSources(['https://login-a.test/', 'https://login-b.test/'], true, () => { undoApplied += 1; }, true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(undoApplied, 1);
+  assert.deepEqual(clearedCookieIds, []);
+
+  // Deletion must still clean up cookies.
+  let deleteApplied = 0;
+  orchestrator.deleteSources(['https://login-a.test/'], () => { deleteApplied += 1; });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(deleteApplied, 1);
+  assert.deepEqual(clearedCookieIds, ['https://login-a.test/']);
 });

@@ -65,6 +65,7 @@ export interface MangaExternalStorage {
   /** Rebuildable download display files use no original-content eviction grant.
    * Await the current authority guard before every unlink, then recheck live I/O. */
   removeDerived?(chapter: MangaStorageChapter, files: MangaExternalFile[], current: () => Promise<boolean>): Promise<boolean>;
+  clearOrphans?(current?: () => boolean): Promise<number>;
 }
 export interface MangaWriteReservation { release(): void; }
 export type MangaInventoryFile = MangaExternalFile & { size: number; physicalKey: string; mtime: string; external: boolean; };

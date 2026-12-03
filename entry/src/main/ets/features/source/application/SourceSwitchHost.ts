@@ -670,6 +670,9 @@ export class SourceSwitchHost {
     if (progress.kind === 'restored' && Number.isSafeInteger(index) && index !== undefined && index >= 0) {
       return { chapterIndex: index, chapterTitle: '' };
     }
+    if (context.toc.length === 0) {
+      return { chapterIndex: 0, chapterTitle: '' };
+    }
     throw new Error('当前目录不可用，且没有可核对的阅读位置，请先恢复目录');
   }
 
@@ -1050,6 +1053,10 @@ export class SourceSwitchHost {
         return message;
     }
     switch (remoteReadingFailureKindOf(error)) {
+      case 'NETWORK_ENVIRONMENT': return '当前网络不可用，请检查网络连接后重试。';
+      case 'SOURCE_UNAVAILABLE': return '目标书源已停用或删除，请选择其他书源。';
+      case 'POSITION_CONTEXT_STALE': return '阅读位置校验已变更，已保留原进度，请重试。';
+      case 'STORAGE_FAILED': return '本地数据读写异常，请重试或重启应用后再试。';
       case 'SOURCE_AUTH_REQUIRED': return '书源需要登录或验证，请完成验证后重试。';
       case 'SOURCE_PAYWALL': return '此章节需要书源授权，请检查购买或登录状态。';
       case 'SOURCE_HTTP_FAILED': return '当前网络无法获取书籍，请检查网络连接后重试。';

@@ -690,7 +690,12 @@ export class ReadingImageDiskCache {
     try {
       await this.enqueueBookMutation(bookMutationKey(identity.sourceId, identity.bookId), async (): Promise<void> => {
       const directory = await this.chapterDirectory(identity); await ensureDirectory(directory);
-      if (chapter !== undefined) await this.writeAtomicBytes(`${directory}/manga-identity.json`, this.mangaIdentityBytes(chapter), valid, chapter);
+      if (chapter !== undefined) {
+        const identityPath = `${directory}/manga-identity.json`;
+        if (!(await fileIo.access(identityPath))) {
+          await this.writeAtomicBytes(identityPath, this.mangaIdentityBytes(chapter), valid, chapter);
+        }
+      }
       await this.assertWriteCapacity(directory, bytes.byteLength, chapter !== undefined); await this.writeAtomicBytes(path, bytes, valid, chapter);
       await this.writeAtomicBytes(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), valid, chapter);
       });
@@ -724,7 +729,12 @@ export class ReadingImageDiskCache {
       await ensureDirectory(directory);
       if (chapter === undefined && requestedIdentity.mangaDecodeRevision === undefined)
         await this.recordTextResourceOwnership(requestedIdentity, isCurrent);
-      if (identityBytes !== undefined) await this.writeAtomicBytes(`${directory}/manga-identity.json`, identityBytes, isCurrent, chapter);
+      if (identityBytes !== undefined) {
+        const identityPath = `${directory}/manga-identity.json`;
+        if (!(await fileIo.access(identityPath))) {
+          await this.writeAtomicBytes(identityPath, identityBytes, isCurrent, chapter);
+        }
+      }
       await this.assertWriteCapacity(directory, payload.byteLength, chapter !== undefined);
       const path = await this.resourcePath(requestedIdentity);
       await this.writeAtomicBytes(path, payload, isCurrent, chapter);

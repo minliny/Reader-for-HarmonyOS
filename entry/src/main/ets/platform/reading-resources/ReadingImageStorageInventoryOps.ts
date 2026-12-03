@@ -25,7 +25,7 @@ import {
   legacyBookHash,
   listFileIfPresent,
   mangaChapterKey,
-  readTextManifestIdentity,
+  readTextManifestIdentityAnyVersion,
   statIfPresent,
 } from './ReadingImageDiskFsOps';
 
@@ -69,21 +69,40 @@ async function collectTextStorageFilesOps(
   directory: string,
   result: ReadingInventoryFile[],
 ): Promise<void> {
+  const names = await listFileIfPresent(directory);
+  if (names.length === 0) return;
+  const entrySet = new Set<string>(names);
   let owner: ReadingTextStorageChapter | undefined;
   const knownFiles = new Set<string>();
-  for (const format of [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION]) {
-    for (const name of format === CACHE_FORMAT_VERSION ? ['manifest.json', 'text-identity.json'] : ['manifest.json']) {
-      const manifest = await readTextManifestIdentity(directory, format, (): boolean => !ctx.isClosed(), name, true);
-      if (manifest === undefined || !isTextOwnershipManifest(manifest)) continue;
-      const expected = format === CACHE_FORMAT_VERSION ? await ctx.ordinalChapterDirectory(manifest) :
-        await ctx.legacyChapterDirectory(manifest);
-      if (directory !== expected || (name === 'text-identity.json' && manifest.cacheOwner !== TEXT_CACHE_OWNER)) continue;
-      owner = { sourceId: manifest.sourceId, bookId: manifest.bookId, chapterIndex: manifest.chapterIndex };
-      knownFiles.add(name);
-      for (const hash of manifest.resourceHashes) knownFiles.add(`${hash}.bin`);
+  const isCurrent = (): boolean => !ctx.isClosed();
+  if (entrySet.has('manifest.json')) {
+    const manifest = await readTextManifestIdentityAnyVersion(
+      directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isCurrent, 'manifest.json', true, true,
+    );
+    if (manifest !== undefined && isTextOwnershipManifest(manifest)) {
+      const expected = manifest.formatVersion === CACHE_FORMAT_VERSION ?
+        await ctx.ordinalChapterDirectory(manifest) : await ctx.legacyChapterDirectory(manifest);
+      if (directory === expected) {
+        owner = { sourceId: manifest.sourceId, bookId: manifest.bookId, chapterIndex: manifest.chapterIndex };
+        knownFiles.add('manifest.json');
+        for (const hash of manifest.resourceHashes) knownFiles.add(`${hash}.bin`);
+      }
     }
   }
-  for (const name of await listFileIfPresent(directory)) {
+  if (entrySet.has('text-identity.json')) {
+    const manifest = await readTextManifestIdentityAnyVersion(
+      directory, [CACHE_FORMAT_VERSION], isCurrent, 'text-identity.json', true, true,
+    );
+    if (manifest !== undefined && isTextOwnershipManifest(manifest) && manifest.cacheOwner === TEXT_CACHE_OWNER) {
+      const expected = await ctx.ordinalChapterDirectory(manifest);
+      if (directory === expected) {
+        owner = { sourceId: manifest.sourceId, bookId: manifest.bookId, chapterIndex: manifest.chapterIndex };
+        knownFiles.add('text-identity.json');
+        for (const hash of manifest.resourceHashes) knownFiles.add(`${hash}.bin`);
+      }
+    }
+  }
+  for (const name of names) {
     const path = `${directory}/${name}`;
     const stat = await statIfPresent(path);
     if (stat === undefined) continue;

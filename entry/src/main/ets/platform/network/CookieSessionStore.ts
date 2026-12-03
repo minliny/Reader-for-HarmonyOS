@@ -108,7 +108,10 @@ export class CookieSessionStore {
   private static assetScope: ReaderPublicFixtureId | null | undefined;
 
   private readonly cookies: StoredCookie[] = [];
+  private readonly cookiesBySession: Map<string, StoredCookie[]> = new Map();
+  private totalCookieBytes: number = 0;
   private loadPromise: Promise<void> | null = null;
+  private persistDebounceTimer: number = -1;
   private readonly writes = new CookiePersistenceQueue(
     (): Promise<void> => this.persist(),
     (): void => hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store persistence failed'),
@@ -141,9 +144,8 @@ export class CookieSessionStore {
     const parsed = this.parseHttpUrl(requestUrl);
     const now = Date.now();
     if (this.removeExpired(now)) void this.schedulePersist();
-    const matched = this.cookies.filter((cookie: StoredCookie): boolean => {
-      return cookie.sessionId === normalizedSessionId &&
-        this.cookieMatchesUrl(cookie, parsed, now);
+    const matched = (this.cookiesBySession.get(normalizedSessionId) ?? []).filter((cookie: StoredCookie): boolean => {
+      return this.cookieMatchesUrl(cookie, parsed, now);
     });
     matched.sort((left: StoredCookie, right: StoredCookie): number => {
       const pathDifference = right.path.length - left.path.length;
@@ -205,8 +207,8 @@ export class CookieSessionStore {
       parsedUrl = this.parseHttpUrl(requestUrl);
     }
     const normalizedDomain = domain === null ? null : this.normalizeDomain(domain);
-    const matched = this.cookies.filter((cookie: StoredCookie): boolean => {
-      if (cookie.sessionId !== sessionId || cookie.httpOnly ||
+    const matched = (this.cookiesBySession.get(sessionId) ?? []).filter((cookie: StoredCookie): boolean => {
+      if (cookie.httpOnly ||
         cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
         return false;
       }
@@ -292,11 +294,17 @@ export class CookieSessionStore {
     // Invalidate already admitted HTTP/WebView work before the first await.
     this.sessionGenerations.set(normalized, this.sessionGeneration(normalized) + 1);
     await this.ensureLoaded();
-    for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
-      if (this.cookies[index].sessionId !== normalized) {
-        continue;
+    const bucket = this.cookiesBySession.get(normalized);
+    if (bucket !== undefined && bucket.length > 0) {
+      for (const removed of bucket) {
+        this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(removed));
       }
-      this.cookies.splice(index, 1);
+      this.cookiesBySession.delete(normalized);
+      for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
+        if (this.cookies[index].sessionId === normalized) {
+          this.cookies.splice(index, 1);
+        }
+      }
     }
     // Clearing credentials has durable semantics even after an earlier load/write failure.
     await this.schedulePersist(true);
@@ -309,10 +317,7 @@ export class CookieSessionStore {
     const now = Date.now();
     await this.removeExpiredAndPersist(now);
     const seeds: ArkWebCookieSeed[] = [];
-    for (const cookie of this.cookies) {
-      if (cookie.sessionId !== normalizedSessionId) {
-        continue;
-      }
+    for (const cookie of (this.cookiesBySession.get(normalizedSessionId) ?? [])) {
       if (allowedDomains !== undefined && !allowedDomains.some((domain: string): boolean =>
         normalizeCookieHost(domain) === cookie.domain)) {
         continue;
@@ -370,7 +375,7 @@ export class CookieSessionStore {
         continue;
       }
       persistentChanged = persistentChanged || cookie.expiresAtMs !== null;
-      this.cookies.splice(index, 1);
+      this.removeCookieAt(index);
     }
     for (const record of observed) {
       try {
@@ -474,7 +479,20 @@ export class CookieSessionStore {
   }
 
   private schedulePersist(required: boolean = false): Promise<void> {
-    return this.writes.schedule(required);
+    if (required) {
+      if (this.persistDebounceTimer >= 0) {
+        clearTimeout(this.persistDebounceTimer);
+        this.persistDebounceTimer = -1;
+      }
+      return this.writes.schedule(true);
+    }
+    if (this.persistDebounceTimer < 0) {
+      this.persistDebounceTimer = setTimeout((): void => {
+        this.persistDebounceTimer = -1;
+        void this.writes.schedule(false);
+      }, 1500);
+    }
+    return Promise.resolve();
   }
 
   private async persist(): Promise<void> {
@@ -792,48 +810,87 @@ export class CookieSessionStore {
     };
   }
 
+  private removeCookieFromSessionBucket(removed: StoredCookie): void {
+    const bucket = this.cookiesBySession.get(removed.sessionId);
+    if (bucket === undefined) return;
+    const bucketIndex = bucket.indexOf(removed);
+    if (bucketIndex >= 0) {
+      bucket.splice(bucketIndex, 1);
+      if (bucket.length === 0) this.cookiesBySession.delete(removed.sessionId);
+    }
+  }
+
+  private removeCookieAt(index: number): void {
+    const removed = this.cookies[index];
+    this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(removed));
+    this.cookies.splice(index, 1);
+    this.removeCookieFromSessionBucket(removed);
+  }
+
   /** Returns true when persisted state changed. */
   private upsert(cookie: StoredCookie): boolean {
     this.assertCookieShape(cookie);
-    const index = this.cookies.findIndex((candidate: StoredCookie): boolean => {
-      return candidate.sessionId === cookie.sessionId && candidate.name === cookie.name &&
-        candidate.domain === cookie.domain && candidate.path === cookie.path;
+    const bucket = this.cookiesBySession.get(cookie.sessionId);
+    const existing = bucket?.find((candidate: StoredCookie): boolean => {
+      return candidate.name === cookie.name && candidate.domain === cookie.domain &&
+        candidate.path === cookie.path;
     });
-    const previousPersistent = index >= 0 && this.cookies[index].expiresAtMs !== null;
+    const previousPersistent = existing !== undefined && existing.expiresAtMs !== null;
     if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= Date.now()) {
-      if (index >= 0) {
-        this.cookies.splice(index, 1);
+      if (existing !== undefined) {
+        const globalIndex = this.cookies.indexOf(existing);
+        if (globalIndex >= 0) {
+          this.removeCookieAt(globalIndex);
+        } else {
+          this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(existing));
+          this.removeCookieFromSessionBucket(existing);
+        }
       }
       return previousPersistent;
     }
-    this.assertCookieBudget(cookie, index);
-    if (index >= 0) {
-      cookie.createdAt = this.cookies[index].createdAt;
-      this.cookies[index] = cookie;
+    const existingBytes = existing === undefined ? 0 : this.cookieBytes(existing);
+    const incomingBytes = this.cookieBytes(cookie);
+    this.assertCookieBudget(cookie, existing, existingBytes, incomingBytes);
+    if (existing !== undefined) {
+      cookie.createdAt = existing.createdAt;
+      const globalIndex = this.cookies.indexOf(existing);
+      if (globalIndex >= 0) {
+        this.cookies[globalIndex] = cookie;
+      }
+      if (bucket !== undefined) {
+        const bucketIndex = bucket.indexOf(existing);
+        if (bucketIndex >= 0) bucket[bucketIndex] = cookie;
+      }
+      this.totalCookieBytes = Math.max(0, this.totalCookieBytes - existingBytes) + incomingBytes;
     } else {
       this.cookies.push(cookie);
+      if (bucket !== undefined) {
+        bucket.push(cookie);
+      } else {
+        this.cookiesBySession.set(cookie.sessionId, [cookie]);
+      }
+      this.totalCookieBytes += incomingBytes;
     }
     return previousPersistent || cookie.expiresAtMs !== null;
   }
 
-  private assertCookieBudget(cookie: StoredCookie, replacingIndex: number): void {
-    const incomingBytes = this.cookieBytes(cookie);
-    let totalCount = 0;
-    let totalBytes = 0;
+  private assertCookieBudget(
+    cookie: StoredCookie,
+    replacing: StoredCookie | undefined,
+    existingBytes: number,
+    incomingBytes: number,
+  ): void {
+    const bucket = this.cookiesBySession.get(cookie.sessionId) ?? [];
     let sessionCount = 0;
     let sessionBytes = 0;
-    for (let index = 0; index < this.cookies.length; index += 1) {
-      if (index === replacingIndex) continue;
-      const current = this.cookies[index];
-      const bytes = this.cookieBytes(current);
-      totalCount += 1;
-      totalBytes += bytes;
-      if (current.sessionId === cookie.sessionId) {
-        sessionCount += 1;
-        sessionBytes += bytes;
-      }
+    for (const current of bucket) {
+      if (current === replacing) continue;
+      sessionCount += 1;
+      sessionBytes += this.cookieBytes(current);
     }
-    const adding = replacingIndex < 0 ? 1 : 0;
+    const adding = replacing === undefined ? 1 : 0;
+    const totalCount = this.cookies.length - (replacing === undefined ? 0 : 1);
+    const totalBytes = Math.max(0, this.totalCookieBytes - existingBytes);
     if (sessionCount + adding > MAX_SESSION_COOKIES ||
       sessionBytes + incomingBytes > MAX_SESSION_COOKIE_BYTES ||
       totalCount + adding > MAX_TOTAL_COOKIES ||
@@ -891,7 +948,7 @@ export class CookieSessionStore {
         continue;
       }
       persistentChanged = true;
-      this.cookies.splice(index, 1);
+      this.removeCookieAt(index);
     }
     return persistentChanged;
   }

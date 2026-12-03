@@ -360,12 +360,8 @@ export class SourceToolsOrchestrator {
       await this.performManagementWrite(session, async (): Promise<string> => {
         for (const sourceId of selection) {
           await this.gateway.updateSource(sourceId, { enabled });
-          const original=this.gateway.originalMutationSnapshot();
+          const original = this.gateway.originalMutationSnapshot();
           if (original?.blocked) throw new Error(original.message);
-          if (!enabled && !this.gateway.handlesSourceCleanup()) {
-            try { await this.owner.clearSourceCookieSession(sourceId); }
-            catch (error) { hilog.error(DOMAIN, 'Reader', 'Source cookie cleanup failed: %{private}s', (error as Error).message); }
-          }
         }
         return `已${enabled ? '启用' : '停用'} ${selection.length} 个书源`;
       }, selection.length);

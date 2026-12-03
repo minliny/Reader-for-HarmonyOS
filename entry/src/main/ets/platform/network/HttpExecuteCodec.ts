@@ -632,6 +632,24 @@ export function assertNoCrLf(value: string, field: string): void {
  * falls back to a replacement decode using the first candidate so a valid
  * HTML response with an isolated malformed byte remains usable.
  */
+const TEXT_DECODER_CACHE_LIMIT = 32;
+const textDecoderCache = new Map<string, util.TextDecoder>();
+
+function cachedTextDecoder(label: string, fatal: boolean): util.TextDecoder {
+  const key = `${label.toLowerCase()}:${fatal ? '1' : '0'}`;
+  const cached = textDecoderCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const decoder = util.TextDecoder.create(label, { fatal });
+  if (textDecoderCache.size >= TEXT_DECODER_CACHE_LIMIT) {
+    const oldest = textDecoderCache.keys().next().value;
+    if (oldest !== undefined) textDecoderCache.delete(oldest);
+  }
+  textDecoderCache.set(key, decoder);
+  return decoder;
+}
+
 export function decodeTextStrictly(
   bytes: Uint8Array,
   primaryCharset: string,
@@ -650,7 +668,7 @@ export function decodeTextStrictly(
   const failures: string[] = [];
   for (const candidate of candidates) {
     try {
-      return util.TextDecoder.create(candidate, { fatal: true }).decodeToString(bytes);
+      return cachedTextDecoder(candidate, true).decodeToString(bytes);
     } catch (error) {
       const message = errorMessageOf(error);
       failures.push(`${candidate}: ${message}`);
@@ -658,10 +676,10 @@ export function decodeTextStrictly(
   }
   const fallback = candidates[0] ?? 'utf-8';
   try {
-    return util.TextDecoder.create(fallback, { fatal: false }).decodeToString(bytes);
+    return cachedTextDecoder(fallback, false).decodeToString(bytes);
   } catch (_) {
     try {
-      return util.TextDecoder.create('utf-8', { fatal: false }).decodeToString(bytes);
+      return cachedTextDecoder('utf-8', false).decodeToString(bytes);
     } catch (_) {
       throw new Error(
         `http.execute: cannot decode response (tried ${candidates.join(', ')}): ${failures.join('; ')}`,

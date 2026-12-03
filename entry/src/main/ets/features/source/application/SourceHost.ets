@@ -98,8 +98,9 @@ export class SourceHost {
     const host = this.admitted(identity);
     return host === undefined ? Promise.reject(new Error('书源页面已关闭')) : host.mutateGroup(params);
   }
-  toggleSources(ids: string[], enabled: boolean, identity: string, onApplied?: () => void): void {
-    this.admitted(identity)?.toggleSources(ids, enabled, onApplied);
+  toggleSources(ids: string[], enabled: boolean, identity: string, onApplied?: () => void,
+    suppressSuccessStatus: boolean = false): void {
+    this.admitted(identity)?.toggleSources(ids, enabled, onApplied, suppressSuccessStatus);
   }
   deleteSources(ids: string[], identity: string, onApplied?: () => void): void {
     this.admitted(identity)?.deleteSources(ids, onApplied);

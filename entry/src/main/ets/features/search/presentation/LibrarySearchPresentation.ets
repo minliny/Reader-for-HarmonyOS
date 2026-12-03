@@ -9,6 +9,7 @@ import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layo
 import type { RemoteReadingEntryInput } from '../../../app/services/ReadingEntryHost';
 import { readingEntryInputForShelfSnapshot } from '../../../app/services/ReadingEntryDto';
 import { readingFailureHint } from '../../../app/services/ReadingFailurePresentation';
+import { remoteReadingFailureKindOf } from '../../reading/application/RemoteContentAdmission';
 import type { RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
@@ -426,7 +427,10 @@ export class LibrarySearchPresentation {
           ports.failure('本地书籍已移除', '这本书已不在书架中，请重新搜索。');
         } else openDetail((): boolean => ports.local(stored));
       }).catch((error: Error): void => {
-        if (current()) ports.failure('打开本地书籍失败', readingFailureHint(diagnosticCodeOf(errorMessageOf(error))));
+        if (current()) {
+          ports.failure('打开本地书籍失败',
+            readingFailureHint(diagnosticCodeOf(errorMessageOf(error)), remoteReadingFailureKindOf(error)));
+        }
       });
       return;
     }

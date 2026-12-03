@@ -37,7 +37,7 @@ export type SearchResultDelta = {
 /** Search-source health is evidence, never a default. Unknown sources remain eligible. */
 export const SEARCH_SOURCE_HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
 /** Bound one broken source's foreground search without changing local search. */
-export const SEARCH_SOURCE_REQUEST_TIMEOUT_MS = 15 * 1000;
+export const SEARCH_SOURCE_REQUEST_TIMEOUT_MS = 10 * 1000;
 
 export function searchSourceHealthState(source: SearchSource, now: number = Date.now()): SearchSourceHealth['state'] {
   const health = source.health;
@@ -258,18 +258,28 @@ export class SearchGateway {
         }
       }
       if (books.length === 0 && discardedCount > 0) return { ok: false, error: discardedReasons[0] };
-      const durationMs = dispatchedAt === undefined ? undefined : measuredAt - dispatchedAt;
-      if (identity.sourceRuleVersion.length > 0 && durationMs !== undefined && Number.isSafeInteger(durationMs) &&
-        durationMs >= 0 && durationMs <= 0xffffffff && Number.isSafeInteger(measuredAt) && measuredAt > 0) {
+      const coreTiming = readBookSearchTiming(
+        identity.sourceRuleVersion.length > 0 && data['searchTiming'] !== undefined ?
+          { sourceVersion: identity.sourceRuleVersion, searchTiming: data['searchTiming'] } : undefined,
+        identity.sourceRuleVersion);
+      const fallbackDurationMs = dispatchedAt === undefined ? undefined : measuredAt - dispatchedAt;
+      const effectiveDurationMs = coreTiming?.latencyMs ?? fallbackDurationMs;
+      const effectiveMeasuredAt = coreTiming?.latencyMeasuredAt ?? measuredAt;
+      if (identity.sourceRuleVersion.length > 0 && effectiveDurationMs !== undefined &&
+        Number.isSafeInteger(effectiveDurationMs) && effectiveDurationMs >= 0 && effectiveDurationMs <= 0xffffffff &&
+        Number.isSafeInteger(effectiveMeasuredAt) && effectiveMeasuredAt > 0) {
         const timedBooks: SearchBook[] = [];
         for (const book of books) {
           const previous = readBookSearchTiming(book.acquisition, identity.sourceRuleVersion);
-          if (previous !== undefined && previous.latencyMeasuredAt > measuredAt) continue;
+          if (previous !== undefined && previous.latencyMeasuredAt > effectiveMeasuredAt) continue;
           book.acquisition = { ...book.acquisition, schemaVersion: 2, sourceVersion: identity.sourceRuleVersion,
-            searchTiming: { kind: 'search', sourceVersion: identity.sourceRuleVersion, durationMs, measuredAt } };
+            searchTiming: { kind: 'search', sourceVersion: identity.sourceRuleVersion,
+              durationMs: effectiveDurationMs, measuredAt: effectiveMeasuredAt } };
           timedBooks.push(book);
         }
-        if (timedBooks.length > 0) this.enqueueSearchTimings(timedBooks, isCurrent);
+        // Core already persists searchTiming atomically in `book.search`; avoid firing
+        // redundant per-book `search-book.put` writes and coordinator refresh storms.
+        if (coreTiming === undefined && timedBooks.length > 0) this.enqueueSearchTimings(timedBooks, isCurrent);
       }
       if (isCurrent?.() !== false) this.runtimeOwner.observeSourceSearchPage?.('search', page, rawBooks.length, books.length);
       if (discardedCount > 0) return { ok: true, results: books, pageReceipt, discardedCount, discardedReasons };
@@ -544,6 +554,10 @@ export class SearchGateway {
       sourceListParams['includeCheckReports'] = true;
       if (reportVersion === 2) sourceListParams['checkReportVersion'] = 2;
     }
+    if (typeof this.runtimeOwner.supportsCoreCapability === 'function' &&
+      this.runtimeOwner.supportsCoreCapability('source.list.summary.v1')) {
+      sourceListParams['includeBookSource'] = false;
+    }
     const result = await this.runtimeOwner.request('source.list', sourceListParams);
     const rawSources = result.data['sources'];
     if (!Array.isArray(rawSources)) {
@@ -562,7 +576,7 @@ export class SearchGateway {
       const enabled = requiredBoolean(source, 'enabled');
       const baseUrl = optionalString(source, 'baseUrl');
       const sourceVersion = optionalString(source, 'sourceVersion');
-      let bookSourceType: unknown = undefined;
+      let bookSourceType: unknown = source['bookSourceType'];
       const decoded: SearchSource = {
         sourceId, name, enabled, sourceVersion,
         category: 'novel',
@@ -570,13 +584,21 @@ export class SearchGateway {
       if (baseUrl !== undefined) {
         decoded.baseUrl = baseUrl;
       }
+      const topGroup = optionalString(source, 'bookSourceGroup');
+      if (topGroup !== undefined && topGroup.trim().length > 0) {
+        decoded.group = topGroup.trim();
+      }
       const rawBookSource = source['bookSource'];
       if (rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource)) {
         const rawBookSourceObject = rawBookSource as JsonObject;
-        bookSourceType = rawBookSourceObject['bookSourceType'];
-        const group = optionalString(rawBookSourceObject, 'bookSourceGroup');
-        if (group !== undefined && group.trim().length > 0) {
-          decoded.group = group.trim();
+        if (bookSourceType === undefined) {
+          bookSourceType = rawBookSourceObject['bookSourceType'];
+        }
+        if (decoded.group === undefined) {
+          const group = optionalString(rawBookSourceObject, 'bookSourceGroup');
+          if (group !== undefined && group.trim().length > 0) {
+            decoded.group = group.trim();
+          }
         }
       }
       decoded.category = classifyReaderSource({ bookSourceType, name, group: decoded.group,
@@ -604,8 +626,12 @@ export class SearchGateway {
     // A metadata read can finish before its background timing write. Retain
     // only a newer sample of this exact identity and current source version;
     // cached catalog/readability facts remain authoritative for other fields.
+    const sourceVersionById = new Map<string, string>();
+    for (const source of sources) {
+      if (source.sourceVersion !== undefined) sourceVersionById.set(source.sourceId, source.sourceVersion);
+    }
     for (const book of patch.upserted) {
-      const sourceVersion = sources.find((source: SearchSource): boolean => source.sourceId === book.sourceId)?.sourceVersion;
+      const sourceVersion = sourceVersionById.get(book.sourceId);
       if (sourceVersion === undefined || book.sourceRuleVersion !== sourceVersion) continue;
       const previous = patch.captured.get(`${book.sourceId}\u0000${book.bookId}`);
       const live = readBookSearchTiming(previous?.acquisition, book.sourceRuleVersion);
