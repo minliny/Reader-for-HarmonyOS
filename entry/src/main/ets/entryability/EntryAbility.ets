@@ -24,6 +24,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { errorMessageOf, localReadFailureSummary } from '../app/ErrorMessage';
 import { ReaderStartupContentOwner } from '../app/ReaderStartupContentOwner';
+import { classifyStartupStorageFailure } from '../app/ReaderStartupStorageFailure';
 import { installMangaAtomicPayloadReader } from '../platform/reading-resources/MangaAtomicPayloadReader';
 import { ReaderSystemFileOpenHost } from '../app/composition/system-open/ReaderSystemFileOpenHost';
 import { ReaderAppShortcutHost } from '../app/composition/ReaderAppShortcutHost';
@@ -31,7 +32,7 @@ import { ReaderContinuationState } from '../app/ReaderContinuationState';
 import { ReaderKnockShareHost } from '../platform/share/ReaderKnockShareHost';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
-import { readerControlVerificationColdStartPage, readerDisableOptionalEntryMemory, readerRebuildableCacheClearEnabled, readerMangaOfflineProbeScope, readerMangaReadingProbeScope, readerMangaProbeSelectionMode } from '../app/ReaderControlVerificationLaunch';
+import { readerControlVerificationColdStartPage, readerDisableOptionalEntryMemory, readerRebuildableCacheClearEnabled, readerMangaOfflineProbeScope, readerMangaReadingProbeScope, readerMangaProbeSelectionMode, readerStartupStorageFailurePreview } from '../app/ReaderControlVerificationLaunch';
 import { ReaderEventLoopProbe, ReaderEventLoopSample, readerEventLoopProbeEnabled } from '../app/ReaderEventLoopProbe';
 import { probeReaderAtomicSnapshot, type ReaderAtomicSnapshotSample } from '../app/ReaderAtomicSnapshotProbe';
 import { probeReaderAssetInventory, type ReaderAssetInventorySample } from '../app/ReaderAssetInventoryProbe';
@@ -75,6 +76,7 @@ export default class EntryAbility extends UIAbility {
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
   private themeReady: Promise<void> = Promise.resolve();
   private recoveryReady: Promise<void> = Promise.resolve();
+  private retryCoreRecovery: (() => Promise<void>) | undefined = undefined;
   private bookshelfModeReady: Promise<void> = Promise.resolve();
   private shelfFontsReady: Promise<void> = Promise.resolve();
   private eventLoopProbe: ReaderEventLoopProbe | undefined = undefined;
@@ -215,27 +217,87 @@ export default class EntryAbility extends UIAbility {
       .catch((error: Error): void => {
         hilog.error(DOMAIN, 'Reader', 'Theme restoration failed: %{private}s', error.message);
       });
-    const coreReady = trace.measure('startup.core', (): Promise<void> => owner.start());
     const sync = new SyncGateway(owner);
-    const systemMigrationReady = Promise.all([coreReady, this.themeReady]).then(async (): Promise<void> => {
-      const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
-      if (!current()) return;
-      try {
-        await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
-        if (!current()) return;
-        await trace.measure('startup.configuration-recovery', (): Promise<boolean> => LocalConfigurationReset.recover(owner));
-      } catch (error) {
-        if (this.publicFixture === undefined && current()) {
-          const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
-          if (pending && current()) AppStorage.setOrCreate('readerSystemMigrationState', 'interrupted');
-        }
-        const failure = error instanceof Error ? error : new Error(errorMessageOf(error));
-        throw failure;
+    const fixture = this.publicFixture;
+    const requiresFixtureSeed = fixture !== undefined && isReaderNamedPublicFixture(fixture.id);
+    const storageFailurePreview = this.publicFixture === undefined
+      ? readerStartupStorageFailurePreview(DEBUG, BUILD_MODE_NAME, parameters?.readerStartupStorageFailurePreview)
+      : undefined;
+    const runStartupAttempt = (): Promise<void> => {
+      if (storageFailurePreview !== undefined) {
+        return Promise.reject(syntheticStartupStoragePreviewError(storageFailurePreview));
       }
-      if (this.publicFixture !== undefined || !current()) return;
-      const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current);
-      if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
-    });
+      const attemptCoreReady = trace.measure('startup.core', (): Promise<void> => owner.start());
+      const systemMigrationReady = Promise.all([attemptCoreReady, this.themeReady]).then(async (): Promise<void> => {
+        const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
+        if (!current()) return;
+        try {
+          await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
+          if (!current()) return;
+          await trace.measure('startup.configuration-recovery', (): Promise<boolean> => LocalConfigurationReset.recover(owner));
+        } catch (error) {
+          if (this.publicFixture === undefined && current()) {
+            const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
+            if (pending && current()) AppStorage.setOrCreate('readerSystemMigrationState', 'interrupted');
+          }
+          const failure = error instanceof Error ? error : new Error(errorMessageOf(error));
+          throw failure;
+        }
+        if (this.publicFixture !== undefined || !current()) return;
+        const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current);
+        if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
+      });
+      let dataReady = systemMigrationReady;
+      if (fixture?.id === 'empty-sources' && want.parameters?.readerPublicFixtureBook === 'long-directory') {
+        dataReady = systemMigrationReady.then(async (): Promise<void> => {
+          if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
+          await prepareReaderPublicLongBook(owner, fixture);
+          hilog.info(DOMAIN, 'Reader', 'Public UI fixture long-directory book verified');
+        });
+      } else if (fixture !== undefined && requiresFixtureSeed) {
+        dataReady = systemMigrationReady.then(async (): Promise<void> => {
+          if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
+          if (fixture.id === 'vm-journeys') {
+            await prepareReaderVmJourneyFixture(owner, fixture);
+            hilog.info(DOMAIN, 'ReaderVmJourney', 'Public UI fixture VM journeys verified');
+            return;
+          }
+          if (fixture.id === 'search-detail-scroll-corpus') {
+            await prepareReaderPublicScrolledBooks(owner, fixture);
+            hilog.info(DOMAIN, 'Reader', 'Public UI fixture empty Source and eight scroll books verified');
+            return;
+          }
+          if (fixture.id === 'single-reserved') await prepareReaderPublicSingleSource(owner, fixture);
+          else await prepareReaderPublicSourceRecipe(owner, fixture);
+          await prepareReaderPublicLongBook(owner, fixture);
+          if (readerPublicSearchHttpFixtureMode(fixture.id) !== undefined) owner.confirmPublicSearchHttpFixture(fixture);
+          hilog.info(DOMAIN, 'Reader', 'Public UI fixture source and long-directory book verified: %{public}s', fixture.id);
+        });
+      }
+      return Promise.all([this.themeReady, this.bookshelfModeReady, coverFailureCacheReady, dataReady])
+        .then(async (): Promise<void> => {
+          if (this.runtimeOwner === owner) {
+            // Reader-only fonts can prepare after confirmed recovery without
+            // withholding the bookshelf. The reader still checks the native
+            // receipt before it admits text layout.
+            void trace.measure('startup.selected-font-final',
+              (): Promise<void> => this.prepareSelectedReadingFont(owner))
+              .catch((error: Error): void => {
+                hilog.error(DOMAIN, 'Reader', 'Selected reading font preparation failed: %{private}s', error.message);
+              });
+            await trace.measure('startup.reading-settings', async (): Promise<void> => {
+              await new ReaderSettingsGateway(owner).loadAfterConfigurationRecovery(
+                (): boolean => this.runtimeOwner === owner);
+            });
+          }
+        }).catch((error: Error): void => {
+          // Fatal pre-open storage admission/schema errors must reject into ReaderStartupRecovery
+          // so user data stays untouched; post-open recovery failures still allow UI retry.
+          hilog.error(DOMAIN, 'Reader', 'Core or confirmed restore recovery failed summary=%{public}s detail=%{private}s',
+            localReadFailureSummary(error), errorMessageOf(error));
+          if (requiresFixtureSeed || classifyStartupStorageFailure(error) !== undefined) throw error;
+        });
+    };
     void ReaderControlPlacementPreferences.install(this.context,
       (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)).catch((): void => {});
     ReaderThemeHost.setRecoveryBarrier(async (): Promise<void> => {
@@ -244,58 +306,9 @@ export default class EntryAbility extends UIAbility {
       await sync.recoverInterruptedRestore();
       await LocalConfigurationReset.recover(owner);
     });
-    const fixture = this.publicFixture;
-    const requiresFixtureSeed = fixture !== undefined && isReaderNamedPublicFixture(fixture.id);
-    let dataReady = systemMigrationReady;
-    if (fixture?.id === 'empty-sources' && want.parameters?.readerPublicFixtureBook === 'long-directory') {
-      dataReady = systemMigrationReady.then(async (): Promise<void> => {
-        if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-        await prepareReaderPublicLongBook(owner, fixture);
-        hilog.info(DOMAIN, 'Reader', 'Public UI fixture long-directory book verified');
-      });
-    } else if (fixture !== undefined && requiresFixtureSeed) {
-      dataReady = systemMigrationReady.then(async (): Promise<void> => {
-        if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-        if (fixture.id === 'vm-journeys') {
-          await prepareReaderVmJourneyFixture(owner, fixture);
-          hilog.info(DOMAIN, 'ReaderVmJourney', 'Public UI fixture VM journeys verified');
-          return;
-        }
-        if (fixture.id === 'search-detail-scroll-corpus') {
-          await prepareReaderPublicScrolledBooks(owner, fixture);
-          hilog.info(DOMAIN, 'Reader', 'Public UI fixture empty Source and eight scroll books verified');
-          return;
-        }
-        if (fixture.id === 'single-reserved') await prepareReaderPublicSingleSource(owner, fixture);
-        else await prepareReaderPublicSourceRecipe(owner, fixture);
-        await prepareReaderPublicLongBook(owner, fixture);
-        if (readerPublicSearchHttpFixtureMode(fixture.id) !== undefined) owner.confirmPublicSearchHttpFixture(fixture);
-        hilog.info(DOMAIN, 'Reader', 'Public UI fixture source and long-directory book verified: %{public}s', fixture.id);
-      });
-    }
-    this.recoveryReady = Promise.all([this.themeReady, this.bookshelfModeReady, coverFailureCacheReady, dataReady])
-      .then(async (): Promise<void> => {
-        if (this.runtimeOwner === owner) {
-          // Reader-only fonts can prepare after confirmed recovery without
-          // withholding the bookshelf. The reader still checks the native
-          // receipt before it admits text layout.
-          void trace.measure('startup.selected-font-final',
-            (): Promise<void> => this.prepareSelectedReadingFont(owner))
-            .catch((error: Error): void => {
-              hilog.error(DOMAIN, 'Reader', 'Selected reading font preparation failed: %{private}s', error.message);
-            });
-          await trace.measure('startup.reading-settings', async (): Promise<void> => {
-            await new ReaderSettingsGateway(owner).loadAfterConfigurationRecovery(
-              (): boolean => this.runtimeOwner === owner);
-          });
-        }
-      }).catch((error: Error): void => {
-        // The persistent receipt/journal remains pending; opening the UI permits retry.
-        hilog.error(DOMAIN, 'Reader', 'Core or confirmed restore recovery failed summary=%{public}s detail=%{private}s',
-          localReadFailureSummary(error), errorMessageOf(error));
-        if (requiresFixtureSeed) throw error;
-      });
-    if (requiresFixtureSeed) void this.recoveryReady.catch((): void => {});
+    this.retryCoreRecovery = runStartupAttempt;
+    this.recoveryReady = runStartupAttempt();
+    void this.recoveryReady.catch((): void => {});
     // Method-level probes may execute onCreate without private helpers; the
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
@@ -545,6 +558,12 @@ export default class EntryAbility extends UIAbility {
       loadRecovery: (done: (code: number) => void): void => {
         windowStage.loadContent('pages/ReaderStartupRecovery', (error): void => done(error.code));
       },
+      retryAdmission: this.retryCoreRecovery ? (): Promise<void> => {
+        const nextRecovery = this.retryCoreRecovery !== undefined ? this.retryCoreRecovery() : Promise.resolve();
+        this.recoveryReady = nextRecovery;
+        void nextRecovery.catch((): void => {});
+        return Promise.all([windowReady, nextRecovery, this.shelfFontsReady]).then((): void => {});
+      } : undefined,
       ready: (): void => { if (generation === this.windowStageGeneration) {
         this.eventLoopProbe?.start();
         this.capacityProbe?.start();
@@ -697,4 +716,12 @@ export default class EntryAbility extends UIAbility {
       done?.(error.code);
     });
   }
+}
+
+function syntheticStartupStoragePreviewError(reason: 'storage-schema-too-new' | 'storage-identity-mismatch' |
+  'storage-migration-backup-failed' | 'storage-open-failed'): Error {
+  if (reason === 'storage-schema-too-new') return new Error('storage schema too new: actual=99 supported=47');
+  if (reason === 'storage-identity-mismatch') return new Error('STORAGE_BOOTSTRAP_IDENTITY_MISMATCH');
+  if (reason === 'storage-migration-backup-failed') return new Error('migration backup time budget exhausted');
+  return new Error('failed to open Core SQLite database');
 }

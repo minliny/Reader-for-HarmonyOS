@@ -1,4 +1,5 @@
 import { ReaderStartupContentOwner, ReaderStartupContentState } from '../app/ReaderStartupContentOwner';
+import { startupStorageFailurePresentation } from '../app/ReaderStartupStorageFailure';
 import { ReaderPageState } from '../ui/feedback/ReaderPageState';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
@@ -12,7 +13,7 @@ struct ReaderStartupRecovery {
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
-  @State private state: ReaderStartupContentState = { phase: 'recovery-loading', reason: 'admission-pending', canRetry: false };
+  @State private state: ReaderStartupContentState = { phase: 'recovery-loading', reason: 'admission-pending', loading: true, canRetry: false };
   @State private publication: number = 0;
   private owner: ReaderStartupContentOwner | undefined = undefined;
   private unsubscribe: (() => void) | undefined = undefined;
@@ -43,8 +44,9 @@ struct ReaderStartupRecovery {
       Column() {
         ForEach([this.publication], (publication: number): void => {
           ReaderPageState({ title: this.title(), message: this.message(),
-            loading: !this.state.canRetry, actionLabel: this.state.canRetry ? '重试' : '',
-            onAction: this.recoveryAction(publication, false), secondaryActionLabel: this.state.canRetry ? '退出应用' : '',
+            loading: this.state.loading, actionLabel: !this.state.loading && this.state.canRetry ? '重试' : '',
+            actionGeneration: publication,
+            onAction: this.recoveryAction(publication, false), secondaryActionLabel: !this.state.loading ? '退出应用' : '',
             onSecondaryAction: this.recoveryAction(publication, true) });
         }, (publication: number): string => publication.toString());
       }.width('100%').constraintSize({ minHeight: this.availableHeight() })
@@ -58,7 +60,8 @@ struct ReaderStartupRecovery {
   private recoveryAction(publication: number, exit: boolean): () => void {
     const owner = this.owner;
     return (): void => {
-      if (!this.appForeground || !this.state.canRetry || publication !== this.publication || owner === undefined || owner !== this.owner ||
+      if (!this.appForeground || this.state.loading || (!exit && !this.state.canRetry) ||
+        publication !== this.publication || owner === undefined || owner !== this.owner ||
         owner !== ReaderStartupContentOwner.current()) return;
       if (exit) void owner.exit();
       else owner.retry();
@@ -82,8 +85,14 @@ struct ReaderStartupRecovery {
     return Math.max(0, metrics.windowRect.height - metrics.systemInsets.top - metrics.systemInsets.bottom);
   }
 
-  private title(): string { return this.state.reason === 'admission-pending' ? '启动尚未完成' : '应用启动失败'; }
+  private title(): string {
+    const storageFailure = startupStorageFailurePresentation(this.state.reason);
+    if (storageFailure !== undefined) return storageFailure.title;
+    return this.state.reason === 'admission-pending' ? '启动尚未完成' : '应用启动失败';
+  }
   private message(): string {
+    const storageFailure = startupStorageFailurePresentation(this.state.reason);
+    if (storageFailure !== undefined) return storageFailure.message;
     if (this.state.reason === 'admission-pending') return '初始化或数据恢复仍在等待。可以稍后重试，或退出应用。';
     if (this.state.reason === 'exit-failed') return '退出未完成，请重试或使用系统返回操作。';
     return '无法完成应用初始化。请重试；现有数据会保留。';
