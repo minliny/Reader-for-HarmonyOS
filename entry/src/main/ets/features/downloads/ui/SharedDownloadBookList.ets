@@ -109,7 +109,6 @@ export interface SharedDownloadChrome {
   readonly manageSelectAllAction: (generation: number) => (() => void);
   readonly managementGeneration: () => number;
   readonly renderManageAction: () => void;
-  readonly renderSelectAllAction: () => void;
 }
 
 export type SharedDownloadFilterField = 'query' | 'type' | 'state' | 'sourceId' | 'sort' | 'direction';
@@ -1304,7 +1303,7 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
       leadingActionLabel: '取消',
       onLeadingAction: (): void => $$.owner.view.chrome.back(),
       onHeightChange: (): void => {},
-      trailing: (): void => { $$.owner.view.chrome.renderSelectAllAction(); },
+      trailing: (): void => { $$.owner.view.chrome.renderManageAction(); },
     });
   } else {
     PageBackBar({
@@ -1328,37 +1327,34 @@ export function SharedDownloadHeader($$: SharedDownloadBookListOwnerSlot) {
 }
 
 @Builder
-export function SharedDownloadHeaderSelectAll($$: SharedDownloadBookListOwnerSlot) {
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Text($$.owner.view.chrome.allSelected() ? '取消全选' : '全选')
-      .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
-      .lineHeight('18fp').halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .minFontScale(0.85).maxFontScale(1.4).textAlign(TextAlign.Center)
-      .fontColor(sharedDownloadPrimaryInk($$.owner.view.frame.scheme()))
-      .accessibilityLevel('no');
-  }.id(sharedDownloadFocusKey('select-all'))
-    .constraintSize({ minWidth: 44, minHeight: 44 }).padding({ left: 6, right: 6 })
-    .backgroundColor(Color.Transparent)
-    .enabled($$.owner.detail() !== undefined || $$.owner.visibleBooks().length > 0)
-    .opacity($$.owner.detail() !== undefined || $$.owner.visibleBooks().length > 0 ? 1 : DOWNLOAD_VISUAL.disabledOpacity)
-    .accessibilityText($$.owner.view.chrome.allSelected() ? '取消全选' : '全选')
-    .onClick($$.owner.view.chrome.manageSelectAllAction($$.owner.view.chrome.managementGeneration()));
-}
-
-@Builder
 export function SharedDownloadManageHeaderAction($$: SharedDownloadBookListOwnerSlot) {
-  if ($$.owner.detail()?.sourceId !== 'local') {
+  if ($$.owner.view.frame.mount.managing()) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text($$.owner.view.chrome.allSelected() ? '取消全选' : '全选')
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13)
+        .lineHeight('18fp').halfLeading(true).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .minFontScale(0.85).maxFontScale(1.4).textAlign(TextAlign.Center)
+        .fontColor(sharedDownloadPrimaryInk($$.owner.view.frame.scheme()))
+        .accessibilityLevel('no');
+    }.id(sharedDownloadFocusKey('select-all'))
+      .constraintSize({ minWidth: 44, minHeight: 44 }).padding({ left: 6, right: 6 })
+      .backgroundColor(Color.Transparent)
+      .enabled($$.owner.detail() !== undefined || $$.owner.visibleBooks().length > 0)
+      .opacity($$.owner.detail() !== undefined || $$.owner.visibleBooks().length > 0 ? 1 : DOWNLOAD_VISUAL.disabledOpacity)
+      .accessibilityText($$.owner.view.chrome.allSelected() ? '取消全选' : '全选')
+      .onClick($$.owner.view.chrome.manageSelectAllAction($$.owner.view.chrome.managementGeneration()));
+  } else if ($$.owner.detail()?.sourceId !== 'local') {
     Button({ type: ButtonType.Normal }) {
-      Text($$.owner.view.frame.mount.managing() ? '完成' : '管理').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+      Text('管理').fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
         .fontWeight(500).fontSize(13)
         .lineHeight('18fp').halfLeading(true).fontColor(sharedDownloadPrimaryInk($$.owner.view.frame.scheme()))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }.id(sharedDownloadFocusKey('manage')).width($$.owner.manageHeaderActionWidth())
       .constraintSize({ minHeight: DOWNLOAD_HEADER_ACTION_HEIGHT }).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
       .responseRegion(readerActionTouchRegion($$.owner.manageHeaderActionWidth(), DOWNLOAD_HEADER_ACTION_HEIGHT))
-      .enabled($$.owner.view.frame.mount.managing() || $$.owner.view.chrome.canEnterManaging())
-      .opacity($$.owner.view.frame.mount.managing() || $$.owner.view.chrome.canEnterManaging() ? 1 : DOWNLOAD_VISUAL.disabledOpacity).onClick((): void => {
-        if ($$.owner.view.frame.uiInputIsCurrent()) $$.owner.view.setManaging(!$$.owner.view.frame.mount.managing());
+      .enabled($$.owner.view.chrome.canEnterManaging())
+      .opacity($$.owner.view.chrome.canEnterManaging() ? 1 : DOWNLOAD_VISUAL.disabledOpacity).onClick((): void => {
+        if ($$.owner.view.frame.uiInputIsCurrent()) $$.owner.view.setManaging(true);
       });
   }
 }

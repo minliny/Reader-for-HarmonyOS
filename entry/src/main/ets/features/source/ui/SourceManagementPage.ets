@@ -35,7 +35,8 @@ import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { SourceManagementFiltersOwner, SourceManagementFilterPaint, SourceManagementGroupSheet, SourceManagementMoreMenu, SourceManagementGroupSearch, SourceManagementGroupFooter, type SourceManagementFiltersHost } from './SourceManagementFiltersAndGroupSheet';
-import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, SourceManagementBatchFooter, SourceManagementBatchHeaderAction, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
+import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
+import { SourceManagementBatchFooter, SourceManagementBatchHeaderAction } from './SourceManagementBatchFooter';
 import { SourceManagementRecoveryOwner, SourceManagementRecoveryPaint, SourceManagementRecoveryBanner, type SourceManagementRecoveryHost } from './SourceManagementRecoveryBanner';
 
 let sourceTemporaryGeneration: number = 0;
