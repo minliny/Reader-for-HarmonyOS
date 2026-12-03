@@ -124,16 +124,16 @@ export struct MainTabBar {
         .textAlign(TextAlign.Center)
         .fontColor(this.current === tab.key ? readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_MUTED', this.appThemeScheme));
     }
-    .width(vertical ? 66 : undefined)
+    .width(vertical ? 60 : undefined)
     .layoutWeight(vertical ? 0 : 1)
     .constraintSize({ minHeight: readerMainTabItemHeight(this.navigationFontScale(), vertical) })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.current === tab.key ? readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme) : Color.Transparent)
-    .borderRadius(this.current === tab.key ? Math.min(66,
+    .borderRadius(this.current === tab.key ? Math.min(60,
       readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2 : 0)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
-      Math.min(66, readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2))
+      Math.min(60, readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2))
     .id(`reader-main-tab-${tab.key}`)
     .accessibilityText(`${tab.label}${this.current === tab.key ? '，已选中' : ''}`)
     .accessibilityRole(AccessibilityRoleType.BUTTON)

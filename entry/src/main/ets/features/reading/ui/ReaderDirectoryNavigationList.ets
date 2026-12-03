@@ -900,11 +900,16 @@ export struct ReaderDirectoryNavigationList {
     return resolveMangaFirstGridRun(this.ensureMangaPlacement(item));
   }
 
-  private publishMangaScrollOffset(): void {
-    if (!this.mangaDisplay || this.scroller === undefined) return;
+  private publishScrollOffset(): void {
+    if (this.scroller === undefined) return;
     try {
       const offset = this.scroller.currentOffset().yOffset;
-      if (Number.isFinite(offset)) this.onScrollOffset(offset + (this.nativeHeaderCount() === 1 ? 0 : this.mangaContentStartOffset()));
+      if (!Number.isFinite(offset)) return;
+      if (this.mangaDisplay) {
+        this.onScrollOffset(offset + (this.nativeHeaderCount() === 1 ? 0 : this.mangaContentStartOffset()));
+      } else {
+        this.onScrollOffset(offset);
+      }
     } catch (_error) { /* An unattached native scroller has no geometry yet. */ }
   }
 
@@ -1185,64 +1190,98 @@ export struct ReaderDirectoryNavigationList {
     return { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } };
   }
 
+  private indentGuideIndices(level: number): number[] {
+    const stops = Math.min(3, Math.max(0, level - 1));
+    const indices: number[] = [];
+    for (let i = 0; i < stops; i += 1) indices.push(i);
+    return indices;
+  }
+
+  private textRowBackground(node: ReaderDirectoryNavigationNode, active: boolean): string | Color {
+    if (active) {
+      return this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
+        readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme);
+    }
+    if (node.kind === 'group') {
+      return this.isFrostedInner() ? readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
+        readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme);
+    }
+    return this.expandedLayout ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent;
+  }
+
   @Builder
   private textChapterRow(node: ReaderDirectoryNavigationNode, active: boolean, viewId: string) {
-    Row() {
-      if (active) {
+    Stack({ alignContent: Alignment.Start }) {
+      ForEach(this.indentGuideIndices(this.displayLevel(node)), (guideIndex: number): void => {
         Row()
-          .width(3)
-          .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : Math.max(24, this.rowHeight - 16))
-          .borderRadius(this.compactSheet ? 1.5 : { topRight: 2, bottomRight: 2 })
-          .margin({ left: this.compactSheet ? 4 : 0 })
-          .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
-      }
-      ReaderDirectoryTreeTitle({
-        title: node.title, label: this.textRowAccessibility(node),
-        focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
-        compactSheet: this.compactSheet, expandedLayout: this.expandedLayout,
-        leftPadding: (active ? 6 : 9) + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
-        scheme: this.appThemeScheme, active: active, showActiveBadge: active && !this.compactSheet,
-        inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
-        viewId: viewId,
-        activate: (): void => {
-          if (this.view.viewId !== viewId) return;
-          const current = this.dataSource.loadedItemById(node.nodeId)?.node;
-          if (current === undefined) return;
-          if (current.kind === 'group') this.toggleNode(current);
-          else this.selectTarget(current);
-        },
-      });
-      if (node.hasChildren) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(16).height(16).rotate({ angle: node.expanded ? 90 : 0 })
-            .fillColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).accessibilityLevel('no');
-        }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-          .accessibilityText(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`)
-          .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
-          .attributeModifier(new ReaderActionAccessibility(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`,
-            true, false, true,
-            new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.interactionEnabled,
-              this.chapterPressKey === `text-fold:${node.nodeId}`, false), 'nativeButton'))
-          .onTouch((event: TouchEvent): void => {
-            this.observeChapterPress(event, `text-fold:${node.nodeId}`, this.interactionEnabled);
-          })
-          .onClick((): void => {
+          .width(1)
+          .height(this.rowHeight)
+          .position({ x: 10 + guideIndex * 12, y: 0 })
+          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme))
+          .opacity(0.65)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }, (guideIndex: number): string => `${node.nodeId}:guide:${guideIndex}`);
+
+      Row() {
+        if (active) {
+          Row()
+            .width(3)
+            .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : Math.max(24, this.rowHeight - 16))
+            .borderRadius(this.compactSheet ? 1.5 : { topRight: 2, bottomRight: 2 })
+            .margin({ left: this.compactSheet ? 4 : 0 })
+            .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
+        }
+        ReaderDirectoryTreeTitle({
+          title: node.title, label: this.textRowAccessibility(node),
+          focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
+          compactSheet: this.compactSheet, expandedLayout: this.expandedLayout,
+          leftPadding: (active ? 6 : 9) + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
+          scheme: this.appThemeScheme, active: active, showActiveBadge: active && !this.compactSheet,
+          inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
+          displayLevel: this.displayLevel(node),
+          isGroup: node.kind === 'group',
+          isBranchParent: this.displayLevel(node) === 2 && node.hasChildren,
+          collapsedChildCount: node.hasChildren && !node.expanded && (node.readableDescendantCount ?? 0) > 0 ?
+            (node.readableDescendantCount ?? 0) : 0,
+          viewId: viewId,
+          activate: (): void => {
             if (this.view.viewId !== viewId) return;
             const current = this.dataSource.loadedItemById(node.nodeId)?.node;
-            if (current !== undefined) this.toggleNode(current);
-          });
-      }
-      if (node.kind === 'target' && node.chapterIndex !== undefined) {
-        this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
-      }
-    }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 0)
-      .alignItems(VerticalAlign.Center)
-      .border(this.textRowBorder(active))
-      .backgroundColor(active ?
-        (this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
-          readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)) :
-        this.expandedLayout ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent);
+            if (current === undefined) return;
+            if (current.kind === 'group') this.toggleNode(current);
+            else this.selectTarget(current);
+          },
+        });
+        if (node.hasChildren) {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
+              .width(16).height(16).rotate({ angle: node.expanded ? 90 : 0 })
+              .fillColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).accessibilityLevel('no');
+          }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+            .accessibilityText(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`)
+            .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
+            .attributeModifier(new ReaderActionAccessibility(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`,
+              true, false, true,
+              new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.interactionEnabled,
+                this.chapterPressKey === `text-fold:${node.nodeId}`, false), 'nativeButton'))
+            .onTouch((event: TouchEvent): void => {
+              this.observeChapterPress(event, `text-fold:${node.nodeId}`, this.interactionEnabled);
+            })
+            .onClick((): void => {
+              if (this.view.viewId !== viewId) return;
+              const current = this.dataSource.loadedItemById(node.nodeId)?.node;
+              if (current !== undefined) this.toggleNode(current);
+            });
+        }
+        if (node.kind === 'target' && node.chapterIndex !== undefined) {
+          this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
+        }
+      }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 0)
+        .alignItems(VerticalAlign.Center)
+        .border(this.textRowBorder(active))
+        .backgroundColor(this.textRowBackground(node, active));
+    }.width('100%').height(this.rowHeight);
   }
 
   private downloadLabel(entry: LocalReadingTocEntry): string {
@@ -1331,8 +1370,8 @@ export struct ReaderDirectoryNavigationList {
           this.observeViewport(start, _end);
           if (!this.initialPositionPending) this.captureViewportAnchor();
         })
-        .onDidScroll((): void => this.publishMangaScrollOffset())
-        .onScrollStop((): void => { this.publishMangaScrollOffset(); this.settleMangaScroll(); })
+        .onDidScroll((): void => this.publishScrollOffset())
+        .onScrollStop((): void => { this.publishScrollOffset(); this.settleMangaScroll(); })
         .onAreaChange((_oldArea: Area, newArea: Area): void => {
           const width = Number(newArea.width);
           const height = Number(newArea.height);
@@ -1394,8 +1433,8 @@ export struct ReaderDirectoryNavigationList {
       this.observeViewport(start, _end);
       if (!this.initialPositionPending) this.captureViewportAnchor();
     })
-    .onDidScroll((): void => this.publishMangaScrollOffset())
-    .onScrollStop((): void => { if (this.prefixEverMounted && !this.mounted) return; this.publishMangaScrollOffset(); this.captureViewportAnchor(); this.onScrollSettled(); })
+    .onDidScroll((): void => this.publishScrollOffset())
+    .onScrollStop((): void => { if (this.prefixEverMounted && !this.mounted) return; this.publishScrollOffset(); this.captureViewportAnchor(); this.onScrollSettled(); })
     .onAreaChange((_oldArea: Area, newArea: Area): void => {
       if (this.prefixEverMounted && !this.mounted) return;
       if (Number(newArea.height) > 0 && (!this.layoutReady || this.nativeHeaderCount() === 1)) {

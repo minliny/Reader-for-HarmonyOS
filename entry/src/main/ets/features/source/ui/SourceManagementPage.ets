@@ -35,7 +35,8 @@ import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { SourceManagementFiltersOwner, SourceManagementFilterPaint, SourceManagementGroupSheet, SourceManagementMoreMenu, SourceManagementGroupSearch, SourceManagementGroupFooter, type SourceManagementFiltersHost } from './SourceManagementFiltersAndGroupSheet';
-import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, SourceManagementBatchFooter, SourceManagementBatchHeaderAction, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
+import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
+import { SourceManagementBatchFooter, SourceManagementBatchHeaderAction } from './SourceManagementBatchFooter';
 import { SourceManagementRecoveryOwner, SourceManagementRecoveryPaint, SourceManagementRecoveryBanner, type SourceManagementRecoveryHost } from './SourceManagementRecoveryBanner';
 
 let sourceTemporaryGeneration: number = 0;
@@ -119,6 +120,8 @@ export struct SourceManagementPage {
     },
     presentation: {
       appThemeScheme: (): string => this.appThemeScheme,
+      systemScheme: (): string => this.systemScheme,
+      appearancePreferences: (): ReaderNavigationPreferences => this.appearancePreferences,
       expandedLayout: (): boolean => this.expandedLayout,
       embeddedWide: (): boolean => this.embeddedWide,
       reduceMotion: (): boolean => this.reduceMotion,
@@ -751,7 +754,22 @@ export struct SourceManagementPage {
 
   @Builder
   private pageFooter() {
-    Column() { SourceManagementBatchFooter({ owner: this.list }, this.temporaryBackIdentity); }
+    Column() {
+      if (!this.batchMode) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width('100%')
+            .height(16)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+            .linearGradient({
+              direction: GradientDirection.Bottom,
+              colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', this.appThemeScheme), 1]],
+            });
+        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+      }
+      SourceManagementBatchFooter({ owner: this.list }, this.temporaryBackIdentity);
+    }
       .id('reader-source-footer')
       .width('100%')
       .padding({ left: this.contentFrame().left, right: this.contentFrame().right })

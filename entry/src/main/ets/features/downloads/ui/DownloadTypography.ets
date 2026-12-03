@@ -21,7 +21,7 @@ export const TYPE_DOWNLOAD_QUICK_SELECT = new ReaderTextStyle(
   DOWNLOAD_VISUAL.chapterQuickFontSize, 15, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_TAG = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, DOWNLOAD_VISUAL.fontMediumWeight,
-  DOWNLOAD_VISUAL.tagFontSize, 14, undefined, 'system', 'appBaseline');
+  11, 15, undefined, 'system', 'appBaseline');
 export const TYPE_DOWNLOAD_BOOK_TITLE = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, DOWNLOAD_VISUAL.fontBoldWeight,
   15, 20, undefined, 'system', 'appBaseline');

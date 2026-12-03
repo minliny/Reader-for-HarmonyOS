@@ -1,3 +1,4 @@
+import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
@@ -35,14 +36,33 @@ export struct ReaderBottomNavigation {
   aboutToDisappear(): void { this.mounted = false; }
 
   build() {
-    ReaderNavigationAppearanceHost({
-      inputEnabled: this.inputIsEnabled(),
-      bottomInset: this.bottomInset(), translateX: this.bottomBarTranslateX(),
-      layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'primary-dock', id: 'bottom-navigation' } as LayoutInvariantTag : undefined,
-      unifiedContent: (): void => { this.unifiedTabBar(); },
-      nativeContent: (appearance: ReaderNavigationAppearance): void => { this.nativeTabBar(appearance); },
-    });
+    Stack({ alignContent: Alignment.Bottom }) {
+      // Keep the bottom canvas fade out of host footer measurement.
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column()
+          .width('100%')
+          .height(readerFloatingTabBarHeight(this.navigationFontScale()) + this.bottomInset() + 24)
+          .linearGradient({
+            direction: GradientDirection.Top,
+            colors: [
+              [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
+              [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), 0.65],
+              [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
+            ],
+          })
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+
+      ReaderNavigationAppearanceHost({
+        inputEnabled: this.inputIsEnabled(),
+        bottomInset: this.bottomInset(), translateX: this.bottomBarTranslateX(),
+        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'primary-dock', id: 'bottom-navigation' } as LayoutInvariantTag : undefined,
+        unifiedContent: (): void => { this.unifiedTabBar(); },
+        nativeContent: (appearance: ReaderNavigationAppearance): void => { this.nativeTabBar(appearance); },
+      });
+    }.width('100%').clip(false).hitTestBehavior(HitTestMode.Transparent);
   }
 
   @Builder

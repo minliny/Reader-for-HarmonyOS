@@ -60,9 +60,9 @@ test('ordinary footer coordinates and scroll tail agree on the first frame and a
     assert.equal(geometry.footer.top, 598);
     assert.equal(geometry.content.endInset, 136);
     const measuredTabs = readerFloatingTabOccupiedHeight(metrics);
-    assert.equal(measuredTabs, 100);
-    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics), 116);
-    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics, measuredTabs), 116);
+    assert.equal(measuredTabs, 90);
+    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics), 106);
+    assert.equal(readerStandardPageContentEndInset('settingsHome', metrics, measuredTabs), 106);
   }
 });
 

@@ -355,6 +355,7 @@ export struct FullDirectorySearchControls {
   @Prop searchPlaceholder: string = '';
   @Prop ascending: boolean = true;
   @Prop showChapterTools: boolean = true;
+  @Prop showCacheTool: boolean = true;
   @Prop availableWidthVp: number = 338;
   @Prop inputMinimumWidthVp: number = 100;
   @Prop naturalFieldHeightVp: number = 36;
@@ -378,6 +379,7 @@ export struct FullDirectorySearchControls {
         placeholder: this.searchPlaceholder,
         ascending: this.ascending,
         showChapterTools: this.showChapterTools,
+        showCacheTool: this.showCacheTool,
         availableWidthVp: this.availableWidthVp,
         inputMinimumWidthVp: this.inputMinimumWidthVp,
         naturalFieldHeightVp: this.naturalFieldHeightVp,

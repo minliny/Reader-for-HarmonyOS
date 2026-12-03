@@ -220,22 +220,11 @@ export struct ReaderDirectoryChapterRow {
         });
       if (this.entry.navigable !== false && this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown') {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          if (this.variant === 'standalone' && this.entry.downloadState === 'completed') {
-            Row({ space: 3 }) {
-              Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check'))
-                .width(13).height(13).accessibilityLevel('no');
-              Text('已缓存').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(FontWeight.Regular)
-                .fontSize(11).lineHeight('14fp').halfLeading(true)
-                .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            }.padding({ left: 6, right: 2 });
-          } else {
-            Image(this.entry.downloadState === 'completed' ? (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
-              (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
-              .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
-          }
+          Image(this.entry.downloadState === 'completed' ? (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check')) :
+            (this.appThemeScheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download')))
+            .width(this.compactSheet ? 14 : 15).height(this.compactSheet ? 14 : 15).accessibilityLevel('no');
         }.constraintSize({ minWidth: this.compactSheet ? 34 : 44 })
-          .width(this.compactSheet ? 34 : (this.variant === 'standalone' && this.entry.downloadState === 'completed' ? undefined : 44))
+          .width(this.compactSheet ? 34 : 44)
           .height(this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight))
           .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, this.compactSheet ? this.rowHeight : Math.max(44, this.rowHeight)))
           .padding(0).attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 6, 6,

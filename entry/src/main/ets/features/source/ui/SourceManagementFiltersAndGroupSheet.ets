@@ -133,6 +133,7 @@ export class SourceManagementFilterPaint {
   @Track searchInputRevision: number = 0;
   @Track statusValue: string = '全部';
   @Track categoryValue: string = 'all';
+  @Track categoryFilterOpen: boolean = false;
   @Track groupValue: string = '全部分组';
   @Track moreAnchor: ReaderRectVp | undefined = undefined;
   @Track groupClosing: boolean = false;
@@ -610,12 +611,31 @@ export class SourceManagementFiltersOwner {
     return query.length === 0 ? options : options.filter((option: string): boolean => option.toLowerCase().includes(query));
   }
 
+  categoryFilterActive(): boolean {
+    return this.paint().categoryValue !== 'all';
+  }
+
+  categoryFilterVisible(): boolean {
+    return this.paint().categoryFilterOpen;
+  }
+
+  categoryToggleHighlighted(): boolean {
+    return this.paint().categoryFilterOpen || this.categoryFilterActive();
+  }
+
+  toggleCategoryFilter(): void {
+    if (!this.host.opening.managementInputIsCurrent() || this.host.presentation.groupOpen()) return;
+    this.host.focus.cancelToolsReturnFocus('selection');
+    this.paint().categoryFilterOpen = !this.paint().categoryFilterOpen;
+  }
+
   clearFilters(): void {
     if (!this.host.opening.managementInputIsCurrent() || this.host.presentation.groupOpen()) return;
     this.cancelSearchDebounce();
     this.paint().searchQuery = '';
     this.paint().statusValue = '全部';
     this.paint().categoryValue = 'all';
+    this.paint().categoryFilterOpen = false;
     this.paint().groupValue = '全部分组';
     this.results.changed('clear');
   }
@@ -656,7 +676,7 @@ export class SourceManagementFiltersOwner {
       measured = Number.NaN;
     }
     const label = Number.isFinite(measured) && measured > 0 ? Math.ceil(measured) : fallback;
-    return Math.min(Math.max(96, label + 42), Math.max(0, Math.min(Math.round(132 * this.host.native.fontScale()), available * 0.42)));
+    return Math.min(Math.max(96, label + 42), Math.max(0, Math.min(Math.round(132 * this.host.native.fontScale()), available * 0.36)));
   }
 
   filterProjection(): SourceV9Projection {
@@ -805,6 +825,32 @@ export function SourceManagementSearchField($$: SourceManagementFiltersOwnerSlot
     .layoutWeight(1)
     .constraintSize({ minHeight: $$.owner.results.filterHeight() });
 
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image($r('app.media.download_visual_filter')).width(18).height(18)
+          .attributeModifier(readerSvgTint(readerAppColor($$.owner.categoryToggleHighlighted() ?
+            'app.sourceUi.primary' : 'app.sourceUi.muted', $$.owner.host.presentation.appThemeScheme())))
+          .accessibilityLevel('no');
+        if ($$.owner.categoryFilterActive()) {
+          Column()
+            .width(6).height(6).borderRadius(3)
+            .position({ x: 25, y: 8 })
+            .backgroundColor(readerAppColor('app.sourceUi.primary', $$.owner.host.presentation.appThemeScheme()))
+            .accessibilityLevel('no');
+        }
+      }.width('100%').height('100%');
+    }.id('reader-source-category-toggle')
+      .width(40).height(40).padding(0).borderRadius(20)
+      .border({ width: TOK_BORDER_W, color: readerAppColor($$.owner.categoryToggleHighlighted() ?
+        'TOK_PRIMARY_BORDER' : 'app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor($$.owner.categoryToggleHighlighted() ?
+        'app.sourceUi.selected' : 'TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()),
+        $$.owner.host.presentation.appThemeScheme(), 20))
+      .responseRegion(readerUnionTouchRegion(40, 44))
+      .accessibilityText('筛选书源类型')
+      .accessibilitySelected($$.owner.categoryFilterVisible())
+      .onClick((): void => $$.owner.toggleCategoryFilter());
+
     SourceFilterGroupFilter({ owner: $$.owner });
   }
   .id('reader-source-search')
@@ -821,6 +867,7 @@ export function SourceManagementFilters($$: SourceManagementFiltersOwnerSlot) {
 
 @Builder
 export function SourceManagementCategoryFilter($$: SourceManagementFiltersOwnerSlot) {
+  if ($$.owner.categoryFilterVisible()) {
   Row({ space: 2 }) {
     ForEach(['all', 'novel', 'comic'], (category: string): void => {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -852,6 +899,7 @@ export function SourceManagementCategoryFilter($$: SourceManagementFiltersOwnerS
     .padding(2).borderRadius(TOK_RADIUS_MD + 2).margin({ top: TOK_SPACE_SM })
     .border({ width: TOK_BORDER_W, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
     .backgroundColor(readerAppColor('app.sourceUi.field', $$.owner.host.presentation.appThemeScheme()));
+  }
 }
 
 @Builder
