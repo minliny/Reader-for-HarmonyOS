@@ -4,7 +4,6 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
 import { readerFloatingHudShadow, readerFrostedSurfaceElevation, readerHeaderVeilBorder, readerHeaderVeilMaterial, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
@@ -14,11 +13,14 @@ import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLay
 
 export type ReaderReadingTopBarVariant = 'reading' | 'directory' | 'manga';
 
+function isReadingControlTopBarVariant(variant: ReaderReadingTopBarVariant): boolean {
+  return variant === 'reading' || variant === 'manga';
+}
+
 export function readerReadingTopBarFontsReady(variant: ReaderReadingTopBarVariant): boolean {
-  if (variant === 'manga') return readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_BOLD) &&
-    readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR);
-  const primary = variant === 'reading' ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_DIRECTORY_BOOK_TITLE;
-  const secondary = variant === 'reading' ? TYPE_READER_CONTROL_CHAPTER_SOURCE : TYPE_READER_DIRECTORY_CHAPTER;
+  const reading = isReadingControlTopBarVariant(variant);
+  const primary = reading ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_DIRECTORY_BOOK_TITLE;
+  const secondary = reading ? TYPE_READER_CONTROL_CHAPTER_SOURCE : TYPE_READER_DIRECTORY_CHAPTER;
   return readerFontFamilyReady(primary.fontFamily) && readerFontFamilyReady(secondary.fontFamily);
 }
 
@@ -34,14 +36,12 @@ export function readerReadingTopBarHeight(context: UIContext, variant: ReaderRea
     } catch (_) { /* Text measurement may be unavailable; falls back to the scaled estimate. */ }
     return (line ?? size * 1.5) * readerReadableFontScale(readerWindowMetrics().systemFontScale);
   };
-  if (variant === 'manga') return Math.max(minimumHeight, 44,
-    height(17, READER_FONT_NOTO_SANS_SC_UI_BOLD, 700) +
-      height(11, READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400) + 9);
-  const primary = variant === 'reading' ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_DIRECTORY_BOOK_TITLE;
-  const secondary = variant === 'reading' ? TYPE_READER_CONTROL_CHAPTER_SOURCE : TYPE_READER_DIRECTORY_CHAPTER;
+  const reading = isReadingControlTopBarVariant(variant);
+  const primary = reading ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_DIRECTORY_BOOK_TITLE;
+  const secondary = reading ? TYPE_READER_CONTROL_CHAPTER_SOURCE : TYPE_READER_DIRECTORY_CHAPTER;
   const title = height(primary.fontSizeFp, primary.fontFamily, primary.fontWeight, primary.lineHeightFp) +
     height(secondary.fontSizeFp, secondary.fontFamily, secondary.fontWeight, secondary.lineHeightFp) +
-    (variant === 'reading' ? 5 : 6);
+    (reading ? 5 : 6);
   return Math.max(minimumHeight, title + 9, 44 + 8);
 }
 
@@ -63,14 +63,8 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
 
   applyNormalAttribute(instance: TextAttribute): void {
     instance.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .ellipsisMode(this.variant !== 'reading' && !this.primary && readerHarmonyApi24() ? EllipsisMode.CENTER : EllipsisMode.END);
-    if (this.variant === 'manga') {
-      instance.fontFamily(this.primary ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-        .fontWeight(this.primary ? FontWeight.Bold : FontWeight.Regular);
-      instance.fontSize(this.primary ? 17 : 11).fontColor(readerAppColor(this.primary ? 'TOK_INK' : 'TOK_MUTED', this.scheme));
-      return;
-    }
-    const reading = this.variant === 'reading';
+      .ellipsisMode(this.variant === 'directory' && !this.primary && readerHarmonyApi24() ? EllipsisMode.CENTER : EllipsisMode.END);
+    const reading = isReadingControlTopBarVariant(this.variant);
     const style = reading ? (this.primary ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_CONTROL_CHAPTER_SOURCE) :
       (this.primary ? TYPE_READER_DIRECTORY_BOOK_TITLE : TYPE_READER_DIRECTORY_CHAPTER);
     if (reading) {
@@ -145,11 +139,11 @@ export struct ReaderReadingTopBar {
   }
 
   private resolvedSubtitle(): ReaderReadingTopBarSubtitleLayout {
-    if (this.variant !== 'reading' || this.subtitleSource.trim().length === 0) {
+    if (!isReadingControlTopBarVariant(this.variant) || this.subtitleSource.trim().length === 0) {
       return { primary: this.subtitle, sourceTail: '', showSource: false };
     }
     const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.windowMetricsRevision}`;
-    const ready = readerReadingTopBarFontsReady('reading');
+    const ready = readerReadingTopBarFontsReady(this.variant);
     if (!ready || this.subtitleLayoutKey !== key) {
       this.subtitleLayout = resolveReaderReadingTopBarSubtitle(
         this.subtitle,
@@ -171,9 +165,9 @@ export struct ReaderReadingTopBar {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Stack({ alignContent: Alignment.Center }) {
-        Row({ space: this.variant === 'reading' ? 4 : 0 }) {
+        Row({ space: isReadingControlTopBarVariant(this.variant) ? 4 : 0 }) {
           this.leading();
-          Column({ space: this.variant === 'manga' ? 1 : this.variant === 'reading' ? 5 : 6 }) {
+          Column({ space: isReadingControlTopBarVariant(this.variant) ? 5 : 6 }) {
             Text(this.bookTitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, true, this.scheme, this.titleFontScale()));
             if (this.resolvedSubtitle().showSource) {
               Row() {
@@ -192,9 +186,9 @@ export struct ReaderReadingTopBar {
           }.layoutWeight(1)
             .constraintSize({ minWidth: 0 })
             .margin({ left: this.variant === 'directory' ? 8 : 0 })
-            .alignItems(this.variant === 'reading' ? HorizontalAlign.Start : HorizontalAlign.Center)
+            .alignItems(isReadingControlTopBarVariant(this.variant) ? HorizontalAlign.Start : HorizontalAlign.Center)
             .onAreaChange((_previous: Area, current: Area): void => {
-              if (this.variant !== 'reading') return;
+              if (!isReadingControlTopBarVariant(this.variant)) return;
               const width = Number(current.width);
               if (Number.isFinite(width) && width > 0 && Math.abs(width - this.subtitleWidthVp) > 0.5) {
                 this.subtitleWidthVp = width;
@@ -202,7 +196,7 @@ export struct ReaderReadingTopBar {
             });
           this.trailing();
         }.width('100%').height('100%')
-          .padding(this.variant === 'reading' ? { left: 8, right: 8 } : 0)
+          .padding(isReadingControlTopBarVariant(this.variant) ? { left: 8, right: 8 } : 0)
           .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
           .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
       }.width('100%').height('100%')

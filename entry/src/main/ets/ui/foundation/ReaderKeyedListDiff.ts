@@ -46,6 +46,49 @@ export function diffKeyedList(
   if (oldKeys.length === 0 && newKeys.length === 0) return [];
   if (oldKeys.length === 0 || newKeys.length === 0) return [{ type: 'reload' }];
 
+  if (newKeys.length >= oldKeys.length) {
+    let prefixMatches = true;
+    for (let i = 0; i < oldKeys.length; i++) {
+      if (oldKeys[i] !== newKeys[i]) {
+        prefixMatches = false;
+        break;
+      }
+    }
+    if (prefixMatches) {
+      const seen = new Set<string>(oldKeys);
+      if (seen.size === oldKeys.length) {
+        let allUnique = true;
+        for (let i = oldKeys.length; i < newKeys.length; i++) {
+          const key = newKeys[i];
+          if (seen.has(key)) {
+            allUnique = false;
+            break;
+          }
+          seen.add(key);
+        }
+        if (allUnique) {
+          const fastOps: KeyedListDiffOp[] = [];
+          if (newKeys.length > oldKeys.length) {
+            fastOps.push({
+              type: 'add',
+              index: oldKeys.length,
+              count: newKeys.length - oldKeys.length,
+              keys: newKeys.slice(oldKeys.length),
+            });
+          }
+          if (changedKeys !== undefined && changedKeys.size > 0) {
+            for (let i = 0; i < oldKeys.length; i++) {
+              if (changedKeys.has(oldKeys[i])) {
+                fastOps.push({ type: 'change', index: i });
+              }
+            }
+          }
+          return fastOps;
+        }
+      }
+    }
+  }
+
   const oldIndexByKey = new Map<string, number>();
   for (let i = 0; i < oldKeys.length; i++) {
     if (oldIndexByKey.has(oldKeys[i])) return [{ type: 'reload' }];

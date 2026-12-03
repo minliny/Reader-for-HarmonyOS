@@ -5,6 +5,8 @@ import type {
 } from './ReadingFlowContracts';
 import type {
   RemoteReadingCommand,
+  RemoteReadingErrorCode,
+  RemoteReadingFailureCategory,
 } from './RemoteReadingContract';
 import { RemoteReadingGatewayError } from './RemoteReadingContract';
 import { errorMessageOf } from '../../../app/ErrorMessage';
@@ -22,6 +24,8 @@ export type RemoteReadingFailureKind =
   | 'SOURCE_CONTENT_EMPTY'
   | 'SOURCE_PAYWALL'
   | 'SOURCE_AUTH_REQUIRED'
+  | 'SOURCE_UNAVAILABLE'
+  | 'LOCAL_BOOK_UNMATERIALIZED'
   | 'PAGINATION_FAILED'
   | 'LAYOUT_FAILED'
   | 'RENDER_FAILED'
@@ -37,6 +41,7 @@ const SOURCE_FAILURE_KINDS: RemoteReadingFailureKind[] = [
   'SOURCE_CONTENT_EMPTY',
   'SOURCE_PAYWALL',
   'SOURCE_AUTH_REQUIRED',
+  'SOURCE_UNAVAILABLE',
 ];
 
 /** Only source defects may offer the user-confirmed source switch. */
@@ -49,14 +54,35 @@ export function isRemoteSourceFailureKind(kind: RemoteReadingFailureKind): boole
  * RemoteReadingGatewayError so classifyRemoteReadingCommandFailure passes it
  * through untouched instead of re-labeling it as commandFailed.
  */
+function sourceErrorMapping(kind: RemoteReadingFailureKind): [RemoteReadingErrorCode, RemoteReadingFailureCategory] {
+  switch (kind) {
+    case 'SOURCE_CONTENT_EMPTY': return ['invalidResponse', 'SOURCE_CONTENT_EMPTY'];
+    case 'SOURCE_TOC_EMPTY': return ['emptyToc', 'SOURCE_TOC_EMPTY'];
+    case 'SOURCE_PARSE_FAILED': return ['invalidResponse', 'SOURCE_RULE_FAILED'];
+    case 'LOCAL_BOOK_UNMATERIALIZED': return ['invalidInput', 'LOCAL_BOOK_UNMATERIALIZED'];
+    case 'SOURCE_UNAVAILABLE': return ['commandFailed', 'SOURCE_UNAVAILABLE'];
+    case 'SOURCE_AUTH_REQUIRED': return ['commandFailed', 'SOURCE_AUTH_REQUIRED'];
+    case 'SOURCE_PAYWALL': return ['commandFailed', 'SOURCE_PAYWALL'];
+    case 'STORAGE_FAILED': return ['storageFailure', 'STORAGE_FAILURE'];
+    case 'POSITION_CONTEXT_STALE': return ['positionContextStale', 'POSITION_CONTEXT_STALE'];
+    case 'SOURCE_SWITCH_PENDING': return ['sourceSwitchPending', 'SOURCE_SWITCH_PENDING'];
+    case 'NETWORK_ENVIRONMENT': return ['networkEnvironment', 'NETWORK_ENVIRONMENT'];
+    case 'PAGINATION_FAILED':
+    case 'LAYOUT_FAILED':
+    case 'RENDER_FAILED':
+      return ['invalidResponse', 'SOURCE_RESPONSE_FORMAT'];
+    case 'SOURCE_HTTP_FAILED':
+    default:
+      return ['commandFailed', 'SOURCE_HTTP_FAILED'];
+  }
+}
+
 export class RemoteReadingSourceError extends RemoteReadingGatewayError {
   readonly kind: RemoteReadingFailureKind;
 
   constructor(kind: RemoteReadingFailureKind, message: string, command?: RemoteReadingCommand) {
-    super('commandFailed', message, command, undefined, undefined, undefined,
-      kind === 'SOURCE_CONTENT_EMPTY' ? 'SOURCE_CONTENT_EMPTY' :
-      kind === 'SOURCE_TOC_EMPTY' ? 'SOURCE_TOC_EMPTY' :
-      kind === 'SOURCE_PARSE_FAILED' ? 'SOURCE_RULE_FAILED' : undefined);
+    const mapped = sourceErrorMapping(kind);
+    super(mapped[0], message, command, undefined, undefined, undefined, mapped[1]);
     this.name = 'RemoteReadingSourceError';
     this.kind = kind;
   }
@@ -198,6 +224,55 @@ export function classifyChapterBody(content: string, hasImages: boolean = false)
   return { kind: 'readable' };
 }
 
+/** Shared matcher for Core/Host local-book unmaterialized errors across detail and reader entry. */
+export function isLocalBookUnmaterializedError(error: unknown): boolean {
+  const message = errorMessageOf(error);
+  const lower = message.toLowerCase();
+  return lower.includes('local book is not materialized') ||
+    lower.includes('local_book_not_materialized') ||
+    lower.includes('local_book_unmaterialized') ||
+    lower.includes('catalogmissing') ||
+    message.includes('待取得原书');
+}
+
+/** Shared matcher for Core/Host disabled or deleted source errors. */
+export function isSourceUnavailableError(error: unknown): boolean {
+  const raw = error !== null && typeof error === 'object' ? error as {
+    category?: unknown; details?: { category?: unknown }; error?: { details?: { category?: unknown } };
+    event?: { error?: { details?: { category?: unknown } } };
+  } : undefined;
+  const category = raw?.category ?? raw?.details?.category ?? raw?.error?.details?.category ??
+    raw?.event?.error?.details?.category;
+  if (category === 'SOURCE_DISABLED' || category === 'SOURCE_UNAVAILABLE') {
+    return true;
+  }
+  const message = errorMessageOf(error);
+  const lower = message.toLowerCase();
+  return lower.includes('source_unavailable') ||
+    lower.includes('source_not_found') ||
+    lower.includes('source_disabled') ||
+    lower.includes('sourcedisabled') ||
+    lower.includes('unknown sourceid') ||
+    lower.includes('disabled source') ||
+    lower.includes('frozen source missing') ||
+    lower.includes('preparation source missing') ||
+    lower.includes('preparation source disabled') ||
+    message.includes('书源已停用或删除');
+}
+
+/** Shared matcher for Core local-book position migration conflict on re-import. */
+export function isLocalBookPositionMigrationRequiredError(error: unknown): boolean {
+  const raw = error !== null && typeof error === 'object' ? error as {
+    details?: { requiresPositionMigration?: unknown }; error?: { details?: { requiresPositionMigration?: unknown } };
+    event?: { error?: { details?: { requiresPositionMigration?: unknown } } };
+  } : undefined;
+  const details = raw?.event?.error?.details ?? raw?.error?.details ?? raw?.details;
+  if (details?.['requiresPositionMigration'] === true) {
+    return true;
+  }
+  return errorMessageOf(error).toLowerCase().includes('local_book_position_migration_required');
+}
+
 /**
  * Map any error from the remote reading chain onto the stable taxonomy.
  * Unknown or client-side errors map to RENDER_FAILED (non-source), so they can
@@ -209,6 +284,13 @@ export function remoteReadingFailureKindOf(error: unknown): RemoteReadingFailure
   }
   if (error instanceof RemoteReadingGatewayError) {
     if (error.category === 'NETWORK_ENVIRONMENT') { return 'NETWORK_ENVIRONMENT'; }
+    if (error.category === 'LOCAL_BOOK_UNMATERIALIZED' || isLocalBookUnmaterializedError(error)) {
+      return 'LOCAL_BOOK_UNMATERIALIZED';
+    }
+    if (error.category === 'SOURCE_DISABLED' || error.category === 'SOURCE_UNAVAILABLE' ||
+      isSourceUnavailableError(error)) {
+      return 'SOURCE_UNAVAILABLE';
+    }
     switch (error.code) {
       case 'positionContextStale':
         return 'POSITION_CONTEXT_STALE';
@@ -217,6 +299,9 @@ export function remoteReadingFailureKindOf(error: unknown): RemoteReadingFailure
       case 'emptyToc':
         return 'SOURCE_TOC_EMPTY';
       case 'invalidResponse':
+        if (error.category === 'SOURCE_CONTENT_EMPTY') { return 'SOURCE_CONTENT_EMPTY'; }
+        if (error.category === 'SOURCE_TOC_EMPTY') { return 'SOURCE_TOC_EMPTY'; }
+        return 'SOURCE_PARSE_FAILED';
       case 'missingTocUrl':
       case 'nonTextChapter':
       case 'chapterNotFound':
@@ -231,6 +316,8 @@ export function remoteReadingFailureKindOf(error: unknown): RemoteReadingFailure
           case 'SOURCE_RULE_FAILED': case 'SOURCE_RESPONSE_FORMAT': return 'SOURCE_PARSE_FAILED';
           case 'SOURCE_CONTENT_EMPTY': return 'SOURCE_CONTENT_EMPTY';
           case 'SOURCE_TOC_EMPTY': return 'SOURCE_TOC_EMPTY';
+          case 'SOURCE_AUTH_REQUIRED': return 'SOURCE_AUTH_REQUIRED';
+          case 'SOURCE_PAYWALL': return 'SOURCE_PAYWALL';
           default: return 'SOURCE_HTTP_FAILED';
         }
       case 'identityMismatch':
@@ -241,6 +328,12 @@ export function remoteReadingFailureKindOf(error: unknown): RemoteReadingFailure
       default:
         return 'RENDER_FAILED';
     }
+  }
+  if (isSourceUnavailableError(error)) {
+    return 'SOURCE_UNAVAILABLE';
+  }
+  if (isLocalBookUnmaterializedError(error)) {
+    return 'LOCAL_BOOK_UNMATERIALIZED';
   }
   return 'RENDER_FAILED';
 }

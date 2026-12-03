@@ -451,8 +451,10 @@ export struct LocalBookDetail {
       currentChapterIndex: this.currentChapterIndex,
       directoryFocusId: this.directoryFocusKey(),
       pressedAction: this.detailPressedAction,
+      retryLabel: !this.catalogLoading() && !this.readingActionAvailable() ? '重试加载' : '',
       canActOnPreview: (entry: LocalReadingTocEntry): boolean => this.canActOnChapterPreview(entry),
       onOpenDirectory: (): void => { if (this.acceptsDetailInput() && !this.removing) this.onOpenDirectory(); },
+      onRetryCatalog: (): void => { if (this.acceptsDetailInput() && !this.removing) this.onRetryCatalog(); },
       onSelectChapter: (index: number): void => { this.onSelectChapter(index); },
       onObservePress: (action: string, event: TouchEvent, enabled: boolean): void => {
         this.observeDetailPress(action, event, enabled);

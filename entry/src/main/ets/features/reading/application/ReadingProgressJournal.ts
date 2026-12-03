@@ -62,31 +62,38 @@ export class ReadingProgressJournal {
     if (this.records !== undefined) return;
     const raw = await this.storage.read();
     if (raw === '') { this.records = []; return; }
-    const value = JSON.parse(raw) as { version: number; records: ReadingProgressCheckpoint[] };
-    if (value.version !== 1 || !Array.isArray(value.records)) throw new Error('READING_PROGRESS_JOURNAL_INVALID');
-    const keys = new Set<string>();
-    for (const record of value.records) {
-      const key = JSON.stringify([record.sourceId, record.bookId]);
-      if (typeof record.sourceId !== 'string' || record.sourceId.length === 0 ||
-        typeof record.bookId !== 'string' || record.bookId.length === 0 || keys.has(key) ||
-        !Number.isSafeInteger(record.sequence) || record.sequence < 1 || (!record.active && !record.tail))
-        throw new Error('READING_PROGRESS_JOURNAL_INVALID');
-      keys.add(key);
-      for (const intent of [record.active, record.tail]) {
-        if (intent === undefined) continue;
-        const anchor = intent.anchor;
-        if (!Number.isSafeInteger(intent.sequence) || intent.sequence < 1 || intent.sequence > record.sequence ||
-          typeof intent.writeDispatched !== 'boolean' || !anchor ||
-          !Number.isSafeInteger(anchor.chapterIndex) || anchor.chapterIndex < 0 ||
-          !Number.isSafeInteger(anchor.chapterOffset) || anchor.chapterOffset < 0 ||
-          !Number.isFinite(anchor.chapterProgress) || anchor.chapterProgress < 0 || anchor.chapterProgress > 1 ||
-          !intent.layout || !Number.isFinite(intent.layout.viewportWidth) || intent.layout.viewportWidth <= 0 ||
-          !Number.isFinite(intent.layout.viewportHeight) || intent.layout.viewportHeight <= 0 ||
-          (intent.baseline !== undefined && !intent.baseline.progressRevision) ||
-          (intent.writeDispatched && intent.baseline === undefined) ||
-          (intent.transactionId !== undefined && (typeof intent.transactionId !== 'string' || !intent.transactionId)))
+    let value: { version: number; records: ReadingProgressCheckpoint[] };
+    try {
+      value = JSON.parse(raw) as { version: number; records: ReadingProgressCheckpoint[] };
+      if (value.version !== 1 || !Array.isArray(value.records)) throw new Error('READING_PROGRESS_JOURNAL_INVALID');
+      const keys = new Set<string>();
+      for (const record of value.records) {
+        const key = JSON.stringify([record.sourceId, record.bookId]);
+        if (typeof record.sourceId !== 'string' || record.sourceId.length === 0 ||
+          typeof record.bookId !== 'string' || record.bookId.length === 0 || keys.has(key) ||
+          !Number.isSafeInteger(record.sequence) || record.sequence < 1 || (!record.active && !record.tail))
           throw new Error('READING_PROGRESS_JOURNAL_INVALID');
+        keys.add(key);
+        for (const intent of [record.active, record.tail]) {
+          if (intent === undefined) continue;
+          const anchor = intent.anchor;
+          if (!Number.isSafeInteger(intent.sequence) || intent.sequence < 1 || intent.sequence > record.sequence ||
+            typeof intent.writeDispatched !== 'boolean' || !anchor ||
+            !Number.isSafeInteger(anchor.chapterIndex) || anchor.chapterIndex < 0 ||
+            !Number.isSafeInteger(anchor.chapterOffset) || anchor.chapterOffset < 0 ||
+            !Number.isFinite(anchor.chapterProgress) || anchor.chapterProgress < 0 || anchor.chapterProgress > 1 ||
+            !intent.layout || !Number.isFinite(intent.layout.viewportWidth) || intent.layout.viewportWidth <= 0 ||
+            !Number.isFinite(intent.layout.viewportHeight) || intent.layout.viewportHeight <= 0 ||
+            (intent.baseline !== undefined && !intent.baseline.progressRevision) ||
+            (intent.writeDispatched && intent.baseline === undefined) ||
+            (intent.transactionId !== undefined && (typeof intent.transactionId !== 'string' || !intent.transactionId)))
+            throw new Error('READING_PROGRESS_JOURNAL_INVALID');
+        }
       }
+    } catch (_) {
+      this.records = [];
+      await this.storage.write('').catch((): void => {});
+      return;
     }
     this.records = value.records;
   }

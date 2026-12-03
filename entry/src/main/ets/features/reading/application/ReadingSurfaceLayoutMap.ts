@@ -36,7 +36,9 @@ export type ReadingSurfaceLine = {
  */
 
 export class ReadingSurfaceLayoutMap {
-  private readonly scalarBoundaries: number[] = [0];
+  private scalarBoundaries: number[] | undefined = undefined;
+
+  private bmpScalarCount: number = 0;
 
   private content: string;
 
@@ -44,10 +46,30 @@ export class ReadingSurfaceLayoutMap {
 
   constructor(content: string, range?: ReadingDocumentRange) {
     this.content = content;
-    let utf16Offset = 0;
-    for (const scalar of content) {
-      utf16Offset += scalar.length;
-      this.scalarBoundaries.push(utf16Offset);
+    let firstSurrogate = -1;
+    const len = content.length;
+    for (let i = 0; i < len; i += 1) {
+      const code = content.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdfff) {
+        firstSurrogate = i;
+        break;
+      }
+    }
+    if (firstSurrogate < 0) {
+      this.scalarBoundaries = undefined;
+      this.bmpScalarCount = len;
+    } else {
+      const boundaries: number[] = new Array<number>(firstSurrogate + 1);
+      for (let i = 0; i <= firstSurrogate; i += 1) {
+        boundaries[i] = i;
+      }
+      let utf16Offset = firstSurrogate;
+      for (const scalar of content.substring(firstSurrogate)) {
+        utf16Offset += scalar.length;
+        boundaries.push(utf16Offset);
+      }
+      this.scalarBoundaries = boundaries;
+      this.bmpScalarCount = 0;
     }
     this.range = { startScalar: 0, endScalar: 0, totalScalars: 0 };
     this.finishRange(range);
@@ -59,11 +81,16 @@ export class ReadingSurfaceLayoutMap {
     isCurrent: () => boolean): Promise<ReadingSurfaceLayoutMap> {
     const map = new ReadingSurfaceLayoutMap('');
     map.content = content;
-    let utf16Offset = 0, batch = 0;
+    const len = content.length;
+    let firstSurrogate = -1;
+    let batch = 0;
     if (!isCurrent()) throw new Error('reading layout map preparation cancelled');
-    for (const scalar of content) {
-      utf16Offset += scalar.length;
-      map.scalarBoundaries.push(utf16Offset);
+    for (let i = 0; i < len; i += 1) {
+      const code = content.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdfff) {
+        firstSurrogate = i;
+        break;
+      }
       if (++batch === 8192) {
         batch = 0;
         await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
@@ -71,12 +98,35 @@ export class ReadingSurfaceLayoutMap {
       }
     }
     if (!isCurrent()) throw new Error('reading layout map preparation cancelled');
+    if (firstSurrogate < 0) {
+      map.scalarBoundaries = undefined;
+      map.bmpScalarCount = len;
+    } else {
+      const boundaries: number[] = new Array<number>(firstSurrogate + 1);
+      for (let i = 0; i <= firstSurrogate; i += 1) {
+        boundaries[i] = i;
+      }
+      let utf16Offset = firstSurrogate;
+      batch = 0;
+      for (const scalar of content.substring(firstSurrogate)) {
+        utf16Offset += scalar.length;
+        boundaries.push(utf16Offset);
+        if (++batch === 8192) {
+          batch = 0;
+          await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
+          if (!isCurrent()) throw new Error('reading layout map preparation cancelled');
+        }
+      }
+      if (!isCurrent()) throw new Error('reading layout map preparation cancelled');
+      map.scalarBoundaries = boundaries;
+      map.bmpScalarCount = 0;
+    }
     map.finishRange(range);
     return map;
   }
 
   private finishRange(range?: ReadingDocumentRange): void {
-    const count = this.scalarBoundaries.length - 1;
+    const count = this.scalarBoundaries === undefined ? this.bmpScalarCount : this.scalarBoundaries.length - 1;
     this.range = range === undefined ? { startScalar: 0, endScalar: count, totalScalars: count } : { ...range };
     if (![this.range.startScalar, this.range.endScalar, this.range.totalScalars].every(
       (value: number): boolean => Number.isSafeInteger(value) && value >= 0) ||
@@ -99,11 +149,15 @@ export class ReadingSurfaceLayoutMap {
 
   utf16ForScalar(scalarOffset: number): number {
     this.requireScalarOffset(scalarOffset);
-    return this.scalarBoundaries[scalarOffset - this.residentStart()];
+    const relative = scalarOffset - this.residentStart();
+    return this.scalarBoundaries === undefined ? relative : this.scalarBoundaries[relative];
   }
 
   scalarForUtf16(utf16Offset: number): number {
     this.requireUtf16Offset(utf16Offset);
+    if (this.scalarBoundaries === undefined) {
+      return this.residentStart() + utf16Offset;
+    }
     let low = 0;
     let high = this.scalarBoundaries.length - 1;
     while (low <= high) {
@@ -127,10 +181,25 @@ export class ReadingSurfaceLayoutMap {
     if (endScalar < startScalar) {
       throw new Error('ReadingSurface scalar range is reversed');
     }
-    return this.content.substring(
-      this.scalarBoundaries[startScalar - this.residentStart()],
-      this.scalarBoundaries[endScalar - this.residentStart()],
-    );
+    const relStart = startScalar - this.residentStart();
+    const relEnd = endScalar - this.residentStart();
+    if (this.scalarBoundaries === undefined) {
+      return this.content.substring(relStart, relEnd);
+    }
+    return this.content.substring(this.scalarBoundaries[relStart], this.scalarBoundaries[relEnd]);
+  }
+
+  matchesSliceByScalar(startScalar: number, endScalar: number, expected: string): boolean {
+    this.requireScalarOffset(startScalar);
+    this.requireScalarOffset(endScalar);
+    if (endScalar < startScalar) {
+      throw new Error('ReadingSurface scalar range is reversed');
+    }
+    const relStart = startScalar - this.residentStart();
+    const relEnd = endScalar - this.residentStart();
+    const utf16Start = this.scalarBoundaries === undefined ? relStart : this.scalarBoundaries[relStart];
+    const utf16End = this.scalarBoundaries === undefined ? relEnd : this.scalarBoundaries[relEnd];
+    return utf16End - utf16Start === expected.length && this.content.startsWith(expected, utf16Start);
   }
 
   /** Derive a paragraph window from validated boundaries without scanning
@@ -139,11 +208,20 @@ export class ReadingSurfaceLayoutMap {
     const content = this.sliceByScalar(startScalar, endScalar);
     const map = new ReadingSurfaceLayoutMap('');
     map.content = content;
-    const start = startScalar - this.residentStart();
-    const end = endScalar - this.residentStart();
-    const origin = this.scalarBoundaries[start];
-    for (let index = start + 1; index <= end; index += 1) {
-      map.scalarBoundaries.push(this.scalarBoundaries[index] - origin);
+    if (this.scalarBoundaries === undefined) {
+      map.scalarBoundaries = undefined;
+      map.bmpScalarCount = content.length;
+    } else {
+      const start = startScalar - this.residentStart();
+      const end = endScalar - this.residentStart();
+      const origin = this.scalarBoundaries[start];
+      const boundaries: number[] = new Array<number>(end - start + 1);
+      boundaries[0] = 0;
+      for (let index = start + 1; index <= end; index += 1) {
+        boundaries[index - start] = this.scalarBoundaries[index] - origin;
+      }
+      map.scalarBoundaries = boundaries;
+      map.bmpScalarCount = 0;
     }
     map.finishRange({ startScalar, endScalar, totalScalars: this.scalarCount() });
     return map;

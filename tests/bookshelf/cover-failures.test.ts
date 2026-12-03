@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   BOOK_COVER_FAILURE_TTL_MS,
+  bookCoverDisplayUrl,
   parseBookCoverFailureCache,
   pruneBookCoverFailureEntries,
   recordBookCoverFailureEntry,
@@ -106,4 +107,19 @@ test('ReaderFonts preloads NoCover serif font for shelf startup and BookshelfRow
     'utf8',
   );
   assert.equal(dataSource.includes('DataOperationType.RELOAD'), false);
+});
+
+test('bookCoverDisplayUrl accepts case-insensitive schemes and jpg/gif data URIs, and SourceSwitchWindow filters coverUrl with font fallback', () => {
+  assert.equal(bookCoverDisplayUrl('HTTPS://cdn.example/cover.png'), 'HTTPS://cdn.example/cover.png');
+  assert.equal(bookCoverDisplayUrl('File:///data/covers/a.webp'), 'File:///data/covers/a.webp');
+  assert.equal(bookCoverDisplayUrl('data:image/jpg;base64,AAAA'), 'data:image/jpg;base64,AAAA');
+  assert.equal(bookCoverDisplayUrl('data:image/GIF;base64,BBBB'), 'data:image/GIF;base64,BBBB');
+  assert.equal(bookCoverDisplayUrl('javascript:alert(1)'), undefined);
+
+  const sourceSwitchWindow = readFileSync(
+    new URL('../../entry/src/main/ets/features/source/ui/SourceSwitchWindow.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(sourceSwitchWindow, /bookCoverDisplayUrl\(this\.coverUrl\)/);
+  assert.match(sourceSwitchWindow, /prepareSourceSwitchNovelFonts\(\)[\s\S]*this\.novelFontsReady = true/);
 });

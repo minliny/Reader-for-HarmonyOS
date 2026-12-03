@@ -42,16 +42,27 @@ export class ReaderParagraphLayoutOwner<TRange extends ReaderParagraphLayoutRang
   }
 
   rangeIndexForOffset(ranges: TRange[], offset: number): number {
-    for (let index = 0; index < ranges.length; index += 1) {
-      if (offset < ranges[index].endScalar) return index;
+    if (ranges.length === 0) return 0;
+    let low = 0;
+    let high = ranges.length - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (offset < ranges[mid].endScalar) high = mid;
+      else low = mid + 1;
     }
-    return Math.max(0, ranges.length - 1);
+    return low;
   }
 
   previousRangeIndex(ranges: TRange[], endScalar: number): number {
-    let index = ranges.length - 1;
-    while (index >= 0 && ranges[index].startScalar >= endScalar) index -= 1;
-    return index;
+    if (ranges.length === 0 || ranges[0].startScalar >= endScalar) return -1;
+    let low = 0;
+    let high = ranges.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (ranges[mid].startScalar < endScalar) low = mid;
+      else high = mid - 1;
+    }
+    return low;
   }
 
   preparePrevious(content: string, ranges: TRange[], index: number, releaseMeasurement: () => void,

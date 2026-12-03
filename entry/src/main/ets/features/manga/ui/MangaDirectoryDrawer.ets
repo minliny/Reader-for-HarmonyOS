@@ -12,6 +12,7 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { ReaderDirectoryNavigationSurface } from '../../../app/composition/ReaderDirectoryNavigationSurfaceBridge';
+import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { mangaUsesPersistentDirectory, mangaDirectoryColumnWidth } from './MangaLayoutPolicy';
@@ -108,6 +109,10 @@ export class MangaDirectoryDrawer implements MangaChromeDirectory, MangaViewport
   get state(): MangaDirectoryRenderState { return this.readState(); }
 
   readonly directoryListScroller: Scroller = new Scroller();
+  readonly directoryPublication: ReaderDirectoryDataPublication = new ReaderDirectoryDataPublication();
+  directoryEntriesRevision(): number {
+    return this.directoryPublication.publish(this.directoryEntries());
+  }
   async openDirectory(focusSearch: boolean = false): Promise<void> {
     const session = this.scene.book.remoteSession;
     if (session?.contentKind === 'manga' && session.identity.sourceId === this.scene.book.sourceId && session.identity.bookId === this.scene.book.bookId)
@@ -517,7 +522,10 @@ function MangaDirectoryBody(host: MangaDirectoryDrawer, catalog: boolean, direct
       mangaScheme: catalog ? host.scene.sheet().chromeScheme() : host.scene.sheet().sheetScheme(), rowHeight: 58, listPaddingX: 0, listPaddingY: 0,
       listPaddingBottom: catalog ? 18 : 66,
       scroller: catalog ? undefined : host.directoryListScroller,
-      chapterEntries: host.directoryEntries(), mangaRowMinHeight: 58,
+      chapterEntries: host.directoryEntries(),
+      directoryPublication: host.directoryPublication,
+      directoryEntriesRevision: host.directoryEntriesRevision(),
+      mangaRowMinHeight: 58,
       mangaCurrentOpenInset: host.directoryCurrentOpenInset(catalog),
       mangaCatalogDisplay: catalog, mangaCatalogNarrow: catalog ? host.scene.window.stageWidth <= 700 :
         host.scene.sheet().widePanel() ? Number(host.scene.sheet().panelWidth()) <= 340 : (host.scene.window.stageWidth > 0 ? host.scene.window.stageWidth : host.scene.position().viewportWidth) <= visual.narrowWidth,
@@ -551,7 +559,7 @@ export function MangaDirectoryFallback(host: MangaDirectoryDrawer, catalog: bool
       currentChapterIndex: host.directoryCurrentIndex(),
       locateCurrentRevision: host.state.directoryRevision,
       mangaScheme: catalog ? host.scene.sheet().chromeScheme() : host.scene.sheet().sheetScheme(),
-      rowHeight: 58, mangaCatalogDisplay: catalog, mangaCatalogNarrow: catalog ? host.scene.window.stageWidth <= 700 :
+      rowHeight: 58, initialViewportWidth: host.directoryInitialWidth(catalog), mangaCatalogDisplay: catalog, mangaCatalogNarrow: catalog ? host.scene.window.stageWidth <= 700 :
         host.scene.sheet().widePanel() ? Number(host.scene.sheet().panelWidth()) <= 340 : (host.scene.window.stageWidth > 0 ? host.scene.window.stageWidth : host.scene.position().viewportWidth) <= visual.narrowWidth,
       currentOpenInset: host.directoryCurrentOpenInset(catalog),
       scroller: catalog ? undefined : host.directoryListScroller,

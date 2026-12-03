@@ -24,12 +24,14 @@ import {
 
 let sandboxFontsDir: string | undefined;
 let userImportedFontsDir: string | undefined;
+const sandboxFontUriCache = new Map<string, string | null>();
 
 export function configureReaderFontsRoot(filesDir: string): void {
   if (!filesDir) return;
   const trimmed = filesDir.endsWith('/') ? filesDir.slice(0, -1) : filesDir;
   sandboxFontsDir = `${trimmed}/fonts`;
   userImportedFontsDir = `${trimmed}/user-fonts`;
+  sandboxFontUriCache.clear();
 }
 
 function bundledFontSource(family: string): Resource | undefined {
@@ -56,15 +58,26 @@ function externalFontFileName(family: string): string | undefined {
 }
 
 function resolveSandboxFontUri(fileName: string): string | undefined {
+  const canCache = sandboxFontsDir !== undefined || userImportedFontsDir !== undefined;
+  if (canCache && sandboxFontUriCache.has(fileName)) {
+    return sandboxFontUriCache.get(fileName) ?? undefined;
+  }
   const candidates: string[] = [];
   if (sandboxFontsDir !== undefined) candidates.push(`${sandboxFontsDir}/${fileName}`);
   if (userImportedFontsDir !== undefined) candidates.push(`${userImportedFontsDir}/${fileName}`);
+  let resolved: string | undefined;
   for (const path of candidates) {
     try {
-      if (fileIo.accessSync(path)) return `file://${path}`;
+      if (fileIo.accessSync(path)) {
+        resolved = `file://${path}`;
+        break;
+      }
     } catch { /* Probe next directory or fall back to system HarmonyOS Sans. */ }
   }
-  return undefined;
+  if (canCache) {
+    sandboxFontUriCache.set(fileName, resolved ?? null);
+  }
+  return resolved;
 }
 
 export { registerVerifiedFontPackUriResolver };
@@ -73,6 +86,7 @@ export { registerVerifiedFontPackUriResolver };
  * families need no file load; bundled faces load from rawfile and optional CJK
  * faces load from sandbox files/fonts/ with graceful fallback to HarmonyOS Sans. */
 export function prepareReaderFontFamily(family: string): Promise<void> {
+  if (readerFontFamilyReady(family)) return Promise.resolve();
   const bundled = bundledFontSource(family);
   if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
   const externalFile = externalFontFileName(family);
@@ -103,6 +117,10 @@ const READER_SHELF_FONT_FAMILIES: string[] = [READER_FONT_NOTO_SANS_SC,
   ...READER_UI_FONT_FAMILIES, READER_FONT_NOTO_SANS_SC_UI_600, READER_FONT_NOTO_SERIF_SC_BOLD];
 const READER_SOURCE_SWITCH_FONT_FAMILIES: string[] = [...READER_UI_FONT_FAMILIES];
 
+export function mangaSheetFontsReady(): boolean {
+  return READER_UI_FONT_FAMILIES.every((family: string): boolean => readerFontFamilyReady(family));
+}
+
 export function prepareMangaSheetFonts(progress?: (family: string, phase: string) => void): Promise<boolean> {
   return Promise.all(READER_UI_FONT_FAMILIES.map((family: string): Promise<void> => {
     if (progress === undefined) return prepareReaderFontFamily(family);
@@ -113,8 +131,7 @@ export function prepareMangaSheetFonts(progress?: (family: string, phase: string
       progress(family, 'reject');
       throw error;
     });
-  })).then((): boolean =>
-    READER_UI_FONT_FAMILIES.every((family: string): boolean => readerFontFamilyReady(family)));
+  })).then((): boolean => mangaSheetFontsReady());
 }
 
 /** The shared download demo uses checked static UI 400/500/700 faces. Its

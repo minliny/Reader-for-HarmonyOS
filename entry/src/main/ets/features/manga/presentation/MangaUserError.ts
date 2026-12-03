@@ -9,7 +9,19 @@ export function mangaUserError(code: string): string {
     normalized.endsWith(': Internal error')) {
     return '图片服务暂时不可用，请稍后重试。';
   }
+  const lower = normalized.toLowerCase();
+  if (lower.includes('source_unavailable') || lower.includes('source_not_found') ||
+    lower.includes('source_disabled') || lower.includes('sourcedisabled') ||
+    lower.includes('unknown sourceid') || lower.includes('disabled source') ||
+    lower.includes('frozen source missing') || lower.includes('preparation source missing') ||
+    lower.includes('preparation source disabled') || normalized.includes('书源已停用或删除')) {
+    return '当前书源已停用或删除，且本机没有可读缓存，请切换书源或恢复书源后重试。';
+  }
   switch (code) {
+    case 'SOURCE_UNAVAILABLE':
+    case 'SOURCE_NOT_FOUND':
+    case 'cachedSessionUnavailable':
+      return '当前书源已停用或删除，且本机没有可读缓存，请切换书源或恢复书源后重试。';
     case 'READING_IMAGE_AUTH_REQUIRED': return '书源需要登录或验证。请完成登录后重试图片。';
     case 'READING_IMAGE_ACCESS_DENIED': return '书源拒绝了图片请求。可尝试登录验证，或切换书源。';
     case 'READING_IMAGE_SIGNATURE_EXPIRED': return '图片链接已过期。自动刷新未完成，请重新获取本章图片。';
@@ -34,7 +46,6 @@ export function mangaUserError(code: string): string {
     case 'MANGA_SESSION_CONTENT_CHANGED': return '章节内容或书源已更新，请重新打开本章。';
     case 'REMOTE_READING_IMAGE_NOT_DOWNLOADED': return '这张图片尚未下载。请联网后重新获取本章图片。';
     case 'MANGA_POSITION_RECOVERY_REQUIRED': return '章节内容已更新，请先确认阅读位置，再继续保存进度。';
-    case 'MANGA_SESSION_CONTENT_CHANGED': return '章节内容已更新，请重新打开本章。';
     case 'MANGA_REFRESH_REQUIRES_NETWORK': return '重新获取图片需要联网，请连接网络后重试。';
     case 'MANGA_ADMISSION_SOURCE_CHANGED':
     case 'MANGA_SWITCH_SOURCE_CHANGED': return '书源规则已更新，请重新打开详情并获取章节。';

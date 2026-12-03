@@ -438,6 +438,11 @@ export class LocalReadingFlowGateway {
       (data: JsonObject, intent: ReadingOperationIntent): JsonObject => this.qualifyBookmarkRecovery(data, intent), current, expected);
   }
 
+  async discardBlockedBookmarkOperation(expected: ReadingOperationIntent): Promise<boolean> {
+    if (this.bookmarkIntents === undefined) return false;
+    return this.bookmarkIntents.discardBlocked(expected);
+  }
+
   private qualifyBookmarkRecovery(data: JsonObject, intent: ReadingOperationIntent): JsonObject {
     if (intent.method === 'bookmark.delete') this.decodeDeletedBookmark(data, intent.params['time'] as number);
     else {

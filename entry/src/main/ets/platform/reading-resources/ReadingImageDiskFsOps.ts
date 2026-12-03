@@ -275,11 +275,24 @@ export async function readTextManifestIdentity(
   fileName: string = 'manifest.json',
   retryIoErrors: boolean = false,
 ): Promise<ReadingImageChapterManifest | undefined> {
+  return readTextManifestIdentityAnyVersion(directory, [formatVersion], isCurrent, fileName, retryIoErrors);
+}
+
+export async function readTextManifestIdentityAnyVersion(
+  directory: string,
+  formatVersions: readonly number[],
+  isCurrent: () => boolean,
+  fileName: string = 'manifest.json',
+  retryIoErrors: boolean = false,
+  skipAccessCheck: boolean = false,
+): Promise<ReadingImageChapterManifest | undefined> {
   const path = `${directory}/${fileName}`;
-  try {
-    if (!(await fileIo.access(path))) return undefined;
-  } catch (error) {
-    throw error as Error;
+  if (!skipAccessCheck) {
+    try {
+      if (!(await fileIo.access(path))) return undefined;
+    } catch (error) {
+      throw error as Error;
+    }
   }
   let bytes: Uint8Array | undefined;
   try {
@@ -292,7 +305,7 @@ export async function readTextManifestIdentity(
   try {
     const raw = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     const value = JSON.parse(raw) as ReadingImageChapterManifest;
-    if (value.formatVersion !== formatVersion || typeof value.sourceId !== 'string' ||
+    if (!formatVersions.includes(value.formatVersion) || typeof value.sourceId !== 'string' ||
       typeof value.bookId !== 'string' || !Number.isSafeInteger(value.chapterIndex) || value.chapterIndex < 0 ||
       typeof value.contentVersion !== 'string' || value.contentVersion.trim().length === 0) return undefined;
     return value;
@@ -308,11 +321,24 @@ export async function readDiskManifestIdentity(
   profile?: string,
   manga: boolean = false,
 ): Promise<ReadingImageChapterManifest | undefined> {
+  return readDiskManifestIdentityAnyVersion(directory, [formatVersion], isCurrent, profile, manga);
+}
+
+export async function readDiskManifestIdentityAnyVersion(
+  directory: string,
+  formatVersions: readonly number[],
+  isCurrent: () => boolean,
+  profile?: string,
+  manga: boolean = false,
+  skipAccessCheck: boolean = false,
+): Promise<ReadingImageChapterManifest | undefined> {
   const path = manifestPathForDirectory(directory, profile);
-  try {
-    if (!(await fileIo.access(path))) return undefined;
-  } catch (error) {
-    throw error as Error;
+  if (!skipAccessCheck) {
+    try {
+      if (!(await fileIo.access(path))) return undefined;
+    } catch (error) {
+      throw error as Error;
+    }
   }
   try {
     const bytes = manga || directory.includes('/.manga/') || profile !== undefined ?
@@ -321,7 +347,7 @@ export async function readDiskManifestIdentity(
     if (bytes === undefined) return undefined;
     const raw = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     const value = JSON.parse(raw) as ReadingImageChapterManifest;
-    if (value.mangaCacheProfile !== profile || value.formatVersion !== formatVersion || typeof value.sourceId !== 'string' ||
+    if (value.mangaCacheProfile !== profile || !formatVersions.includes(value.formatVersion) || typeof value.sourceId !== 'string' ||
       typeof value.bookId !== 'string' || !Number.isSafeInteger(value.chapterIndex) || value.chapterIndex < 0 ||
       typeof value.contentVersion !== 'string' || value.contentVersion.trim().length === 0) return undefined;
     return value;
@@ -340,8 +366,9 @@ export async function containsMangaManifest(directory: string, isCurrent: () => 
       if (stat.isDirectory()) {
         if (await containsMangaManifest(path, isCurrent)) return true;
       } else if (name === 'manifest.json') {
-        const value = await readTextManifestIdentity(directory, CACHE_FORMAT_VERSION, isCurrent, name, true) ??
-          await readTextManifestIdentity(directory, LEGACY_CACHE_FORMAT_VERSION, isCurrent, name, true);
+        const value = await readTextManifestIdentityAnyVersion(
+          directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isCurrent, name, true, true,
+        );
         if (value?.manga === true || value?.chapterId !== undefined || value?.mangaCacheProfile !== undefined) return true;
       }
     }

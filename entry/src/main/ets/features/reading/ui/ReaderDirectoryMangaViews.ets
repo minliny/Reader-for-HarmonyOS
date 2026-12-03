@@ -41,6 +41,7 @@ export interface ReaderMangaRowVisualProps {
   readonly gridBorder: number;
   readonly gridRadius: number;
   readonly gridGap: number;
+  readonly gridPaddingX: number;
   readonly gridMarkSize: number;
   readonly gridMarkInset: number;
   readonly contextPaddingTop: number;
@@ -81,7 +82,7 @@ export struct ReaderDirectoryMangaNumberCell {
     groupFontSize: 14, groupLineHeight: 20, stateFontSize: 12, stateLineHeight: 16,
     namedPaddingX: 14, namedPaddingY: 10, groupPaddingX: 14, groupPaddingY: 10,
     groupMinHeight: 44, namedMinHeight: 44, groupGap: 8, namedGap: 8, contentGap: 4,
-    groupCountGap: 6, groupIconSize: 16, gridBorder: 1, gridRadius: 6, gridGap: 8,
+    groupCountGap: 6, groupIconSize: 16, gridBorder: 1, gridRadius: 6, gridGap: 8, gridPaddingX: 5,
     gridMarkSize: 12, gridMarkInset: 4, contextPaddingTop: 8, contextPaddingBottom: 8,
     downloadGridWidth: 28, disabledOpacity: 0.45,
   };
@@ -91,7 +92,7 @@ export struct ReaderDirectoryMangaNumberCell {
 
   build() {
     Row() {
-      Stack({ alignContent: Alignment.Center }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
         Row({ space: 0 }) {
           Row({ space: 0 }) {
             Text(this.numberText)
@@ -124,7 +125,8 @@ export struct ReaderDirectoryMangaNumberCell {
                 .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`)
                 .fontColor(this.visual.mutedColor).margin({ left: this.visual.contentGap });
             }
-          }.layoutWeight(1).constraintSize({ minWidth: 0 }).height(this.cellHeight - this.visual.gridBorder * 2).justifyContent(FlexAlign.Center);
+          }.layoutWeight(1).constraintSize({ minWidth: 0 }).height(this.cellHeight - this.visual.gridBorder * 2)
+            .justifyContent(FlexAlign.Center).padding({ left: this.visual.gridPaddingX, right: this.visual.gridPaddingX });
           if (this.showDownload) {
             Stack() {
               Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -144,12 +146,11 @@ export struct ReaderDirectoryMangaNumberCell {
         }.width('100%').constraintSize({ minWidth: 0 }).justifyContent(FlexAlign.Center);
         if (this.isCurrent) {
           Image(this.visual.nightTheme ? $r('app.media.manga_sheet_locate_theme_night') : $r('app.media.manga_sheet_locate'))
-            .width(this.visual.gridMarkSize).height(this.visual.gridMarkSize).align(Alignment.TopEnd)
+            .width(this.visual.gridMarkSize).height(this.visual.gridMarkSize)
             .margin({ top: this.visual.gridMarkInset, right: this.visual.gridMarkInset })
             .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
         }
       }.width(this.cellWidth).height(this.cellHeight)
-        .padding({ left: this.visual.namedPaddingX, right: this.visual.namedPaddingX })
         .border({ width: this.visual.gridBorder, color: this.visual.lineColor }).borderRadius(this.visual.gridRadius)
         .backgroundColor(readerPressSurface(this.isCurrent ? this.visual.activeColor : this.visual.softColor,
           this.visual.pressScheme, this.pressed, this.reduceMotion))
@@ -207,7 +208,7 @@ export struct ReaderDirectoryMangaRowView {
     groupFontSize: 14, groupLineHeight: 20, stateFontSize: 12, stateLineHeight: 16,
     namedPaddingX: 14, namedPaddingY: 10, groupPaddingX: 14, groupPaddingY: 10,
     groupMinHeight: 44, namedMinHeight: 44, groupGap: 8, namedGap: 8, contentGap: 4,
-    groupCountGap: 6, groupIconSize: 16, gridBorder: 1, gridRadius: 6, gridGap: 8,
+    groupCountGap: 6, groupIconSize: 16, gridBorder: 1, gridRadius: 6, gridGap: 8, gridPaddingX: 5,
     gridMarkSize: 12, gridMarkInset: 4, contextPaddingTop: 8, contextPaddingBottom: 8,
     downloadGridWidth: 28, disabledOpacity: 0.45,
   };
@@ -290,7 +291,8 @@ export struct ReaderDirectoryMangaRowView {
                   .minFontScale(Math.min(1, this.visual.fontScale)).maxFontScale(Math.max(1, this.visual.fontScale)).halfLeading(true)
                   .fontSize(this.visual.metaFontSize).lineHeight(`${this.visual.metaLineHeight}fp`).fontColor(this.visual.mutedColor);
               }
-            }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
+            }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start)
+              .padding({ top: 8, bottom: 8 });
           }
           if (this.showDownload) {
             Stack() {
@@ -341,12 +343,12 @@ export struct ReaderDirectoryMangaRowView {
               .fontSize(this.visual.stateFontSize).lineHeight(`${this.visual.stateLineHeight}fp`).fontColor(this.visual.mutedColor);
           }
         }
-      }.width('100%')
+      }.width('100%').alignItems(VerticalAlign.Center)
         .padding({ left: this.nodeKind === 'group' ? this.rowPaddingLeft :
             (this.rowPaddingLeft === this.visual.namedPaddingX ? 16 : this.rowPaddingLeft),
           right: this.nodeKind === 'group' ? this.visual.groupPaddingX : 16,
-          top: this.nodeKind === 'group' ? this.visual.groupPaddingY : 8,
-          bottom: this.nodeKind === 'group' ? this.visual.groupPaddingY : 8 });
+          top: this.nodeKind === 'group' ? this.visual.groupPaddingY : 0,
+          bottom: this.nodeKind === 'group' ? this.visual.groupPaddingY : 0 });
       if (this.nodeKind === 'target' && this.isCurrent) {
         Row()
           .width(3)

@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -87,9 +88,17 @@ export class LocalConfigurationReset {
     const context = owner.getUIAbilityContext();
     const filesDir = context.filesDir;
     const store = await preferences.getPreferences(context, readerHostPreferencesName(filesDir, RESET_PREFERENCES));
-    const pending = await store.get(RESET_INTENT_KEY, '');
-    if (pending !== '' && pending !== RESET_INTENT) throw new Error('CONFIGURATION_RESET_INTENT_INVALID');
+    let pending = await store.get(RESET_INTENT_KEY, '');
     const unconfirmed = LocalConfigurationReset.unconfirmedIntents.has(filesDir);
+    if (pending !== '' && pending !== RESET_INTENT) {
+      hilog.warn(0x5244, 'Reader', 'Clearing unrecognized configuration reset intent');
+      if (!requested && !unconfirmed) {
+        await store.put(RESET_INTENT_KEY, '');
+        await store.flush();
+        return false;
+      }
+      pending = '';
+    }
     if (pending === '' && !requested && !unconfirmed) return false;
     const evidence = LocalConfigurationReset.evidence.get(owner) ?? new ReaderWriteEvidence();
     LocalConfigurationReset.evidence.set(owner, evidence);

@@ -82,7 +82,10 @@ import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMe
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
 import type { ReadingSessionSource } from '../application/ReadingSessionContracts';
-import { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import {
+  LocalBookImportController,
+  ReadingSessionController as ReadingSessionFlowGateway,
+} from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
@@ -839,6 +842,12 @@ export class ReaderReadingMountHost implements ReaderReadingMountHostPort<Readin
       },
       clearChapterWindow: (): void => this.chapterWindow.clear(),
       loadToc: (current: () => boolean): Promise<LocalReadingToc> => this.loadInitialToc(current),
+      rematerializeLocalBook: async (current: () => boolean): Promise<boolean> => {
+        const route = this.routes.current();
+        if (route.sourceId !== LOCAL_READING_SOURCE_ID || !current()) return false;
+        return new LocalBookImportController(ReaderRuntimeOwner.current())
+          .rematerializeRetainedLocalBook(route.bookId, route.remoteBookSeed?.title);
+      },
       admitFullToc: (entries: LocalReadingTocEntry[]): void => {
         this.catalog.publishToc(entries);
         this.catalog.directoryChanged(entries);

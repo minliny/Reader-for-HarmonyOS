@@ -2,6 +2,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type OperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import { formatDownloadStorageBytes } from '../../../app/services/SharedDownloadProjection';
+import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import type { ReadingOperationPendingError } from '../../../app/services/ReadingOperationIntents';
 import { SettingsCacheGateway, type SettingsCacheClearReport } from './SettingsCacheGateway';
 
@@ -73,6 +74,7 @@ export class SettingsCacheCleanupOwner {
       const recovered = await this.gateway.reconcile((): boolean => this.admitted(current), undefined, continueOriginal);
       if (recovered === undefined) { this.publish({ ...previous, busy: false }); return this.snapshot; }
       const report = this.gateway.decode(recovered.data);
+      BookCoverFailureCache.clear();
       this.publish({ busy: false, confirmation: 'confirmed', canContinueOriginal: false,
         operation: projectOperationFacts({ phase: 'succeeded', value: report, generation, message: this.resultMessage(report) }) });
     } catch (error) {
@@ -92,6 +94,7 @@ export class SettingsCacheCleanupOwner {
     try { report = await this.gateway.clear(evidence, (): boolean => this.admitted(current)); }
     catch (error) { issue = error as SettingsCacheIssue; }
     const confirmation = issue?.unconfirmed === true ? 'unknown' : issue?.confirmed === true ? 'confirmed' : evidence.confirmation();
+    if (confirmation === 'confirmed' && issue === undefined) BookCoverFailureCache.clear();
     const pending = issue?.intent !== undefined;
     const message = confirmation === 'confirmed' ? (issue === undefined && report !== undefined ? this.resultMessage(report) : `清理已确认，收尾尚未确认：${issue?.message ?? '结果待核对'}`) :
       confirmation === 'unknown' || pending ? `清理结果尚未确认，原操作已保留，请核对${issue ? `：${issue.message}` : ''}` :

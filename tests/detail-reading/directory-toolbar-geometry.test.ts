@@ -154,3 +154,46 @@ test('full directory pages align top bar, toolbar visible top inset, bottom fade
   assert.equal(controlContentSource.includes('locateCurrentChapter('), true);
   assert.equal(controlContentSource.includes("Text('在读：' + this.displaySnapshot().currentTitle)"), true);
 });
+
+test('manga directory keeps download metadata and row height consistent between fallback and tree list', () => {
+  const surfaceSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets', import.meta.url),
+    'utf8',
+  );
+  const drawerSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaDirectoryDrawer.ets', import.meta.url),
+    'utf8',
+  );
+  const fallbackRowSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaDirectoryEntryRow.ets', import.meta.url),
+    'utf8',
+  );
+  const treeRowSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryMangaViews.ets', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(surfaceSource, /chapterEntries:\s*this\.chapterEntries,\s*directoryPublication:\s*this\.directoryPublication,\s*directoryEntriesRevision:\s*this\.directoryEntriesRevision,/);
+  assert.match(drawerSource, /directoryPublication:\s*host\.directoryPublication,\s*directoryEntriesRevision:\s*host\.directoryEntriesRevision\(\),/);
+  assert.equal(fallbackRowSource.includes('this.facts(entry)?.group === true ? 0 : { top: 8, bottom: 8 }'), true);
+  assert.match(fallbackRowSource, /top:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0,\s*bottom:\s*this\.facts\(entry\)\?\.group === true \? MANGA_DIRECTORY_VISUAL\.groupPaddingY : 0/);
+  assert.equal(treeRowSource.includes('{ top: 8, bottom: 8 }'), true);
+  assert.match(treeRowSource, /top:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0,\s*bottom:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0/);
+
+  const fallbackSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingDirectoryFallback.ets', import.meta.url),
+    'utf8',
+  );
+  const controlContentSource = fs.readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(surfaceSource, /this\.mangaFontsReady = mangaSheetFontsReady\(\);/);
+  assert.match(fallbackSource, /@Prop @Watch\('onLayoutInputsChanged'\) initialViewportWidth: number = 0;/);
+  assert.match(fallbackSource, /private effectiveViewportWidth\(\): number \{/);
+  assert.match(fallbackSource, /listPaddingBottom:\s*this\.mangaCatalogDisplay \? 18 : 66 \+ visual\.quickScrollBottom/);
+  assert.match(drawerSource, /initialViewportWidth:\s*host\.directoryInitialWidth\(catalog\),/);
+  assert.match(treeRowSource, /Stack\(\{ alignContent: Alignment\.TopEnd \}\)/);
+  assert.equal(treeRowSource.includes('{ left: this.visual.gridPaddingX, right: this.visual.gridPaddingX }'), true);
+  assert.match(controlContentSource, /directoryPublication:\s*this\.directoryPublication \?\? this\.fallbackDirectory,/);
+});

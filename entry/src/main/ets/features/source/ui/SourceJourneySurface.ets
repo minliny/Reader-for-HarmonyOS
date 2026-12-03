@@ -572,12 +572,17 @@ export struct SourceJourneySurface {
       }
       if (this.checkSourceIds.length > 0) {
         SourceV9CheckDialog({
-          sources: this.checkRows(), title: this.checkTitle, batch: this.checkBatch,
+          sources: this.checkRows(), title: this.checkBatch ? this.checkTitle : '书源检测', batch: this.checkBatch,
           inputEnabled: this.inputEnabled, modalHost: this.paneRect,
           onCheck: (id: string, options: SourceV9CheckOptions, current: () => boolean,
             onStage: (stage: string) => void): Promise<SourceCheckOutcome | undefined> =>
             this.presentation.management(this.identity)?.runSourceCheck(id, options,
               (): boolean => this.mounted && current(), onStage, this.identity) ?? Promise.resolve(undefined),
+          onToggleSources: (ids: string[], enabled: boolean, onApplied?: () => void): void => {
+            if (this.mounted && this.presentation.isManagementCurrent(this.identity)) {
+              this.presentation.management(this.identity)?.toggleSources(ids, enabled, this.identity, onApplied, true);
+            }
+          },
           onClose: (): void => { this.checkSourceIds = []; },
           onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => { this.checkBack = handler; },
         });

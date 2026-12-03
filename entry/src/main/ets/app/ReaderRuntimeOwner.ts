@@ -123,6 +123,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   /** Background source seeding never gates page availability. */
   private sourceSupplyTask: Promise<void> = Promise.resolve();
   private importFinalizeTask: Promise<void> = Promise.resolve();
+  private automaticStorageMaintenanceTimer: number = -1;
   private state: RuntimeState = 'new';
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
@@ -926,6 +927,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.deepReadingPrefetchObservers?.clear();
     if (this.preparationWakeTimer >= 0) clearTimeout(this.preparationWakeTimer);
     this.preparationWakeTimer = -1;
+    if (this.automaticStorageMaintenanceTimer >= 0) clearTimeout(this.automaticStorageMaintenanceTimer);
+    this.automaticStorageMaintenanceTimer = -1;
     this.entryPreparations?.close();
     this.bookCoordinator?.close();
     this.sourceManagementObservers.clear();
@@ -1044,7 +1047,21 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     // protection before restoring new accepted ranges or automatic cleanup.
     // This background work never gates the initial usable page.
     void this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
-      .then((): Promise<void> => this.state === 'ready' ? this.getDownloadStorageGateway().maintainAutomaticStorage() : Promise.resolve())
+      .then((): void => {
+        if (this.state !== 'ready') return;
+        if (this.automaticStorageMaintenanceTimer >= 0) {
+          clearTimeout(this.automaticStorageMaintenanceTimer);
+        }
+        this.automaticStorageMaintenanceTimer = setTimeout((): void => {
+          this.automaticStorageMaintenanceTimer = -1;
+          if (this.state === 'ready') {
+            void this.getDownloadStorageGateway().maintainAutomaticStorage()
+              .catch((error: Error): void => {
+                if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
+              });
+          }
+        }, 15_000);
+      })
       .catch((error: Error): void => {
         if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
       });

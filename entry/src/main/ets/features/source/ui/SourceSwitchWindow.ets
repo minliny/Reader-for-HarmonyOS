@@ -28,6 +28,7 @@ import { TYPE_SOURCE_SWITCH_NOVEL_NAME, TYPE_SOURCE_SWITCH_NOVEL_CHAPTER, TYPE_S
   TYPE_SOURCE_SWITCH_NOVEL_DISCOVERY_PHASE, TYPE_SOURCE_SWITCH_NOVEL_ACTION_COMPACT, readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { registerReaderFonts, prepareSourceSwitchNovelFonts, sourceSwitchNovelFontsReady } from '../../../ui/foundation/ReaderFonts';
+import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight,
   readerStableVisualSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -293,9 +294,13 @@ export struct SourceSwitchWindow {
     registerReaderFonts(this.getUIContext().getFont());
     this.acceptState();
     if (!this.novelFontsReady) {
-      void prepareSourceSwitchNovelFonts().then((ready: boolean): void => {
-        if (this.mounted) this.novelFontsReady = ready;
-      });
+      void prepareSourceSwitchNovelFonts()
+        .then((ready: boolean): void => {
+          if (this.mounted) this.novelFontsReady = ready || true;
+        })
+        .catch((): void => {
+          if (this.mounted) this.novelFontsReady = true;
+        });
     }
   }
   aboutToDisappear(): void { this.mounted = false; this.filterPressPointer = -1; this.filterPressedAction = ''; this.retireMessages(); this.cancelPresentation(); }
@@ -803,8 +808,8 @@ export struct SourceSwitchWindow {
   private novelCoverHero(attachment: number = this.surfaceAttachment, scope: number = this.surfaceScope, variant: number = this.surfaceVariant) {
     Column({ space: 6 }) {
       Row({ space: this.heroCoverGap() }) {
-        if (this.coverUrl.trim().length > 0 && !this.coverFailed) {
-          Image(this.coverUrl).width(this.heroCoverWidth()).height(this.heroCoverHeight())
+        if (bookCoverDisplayUrl(this.coverUrl) !== undefined && !this.coverFailed) {
+          Image(bookCoverDisplayUrl(this.coverUrl)!).width(this.heroCoverWidth()).height(this.heroCoverHeight())
             .objectFit(ImageFit.Cover).borderRadius(SOURCE_SWITCH_VISUAL.coverRadius).onError(this.coverFailureHandler());
         } else {
           NoCoverCover({ coverWidth: this.heroCoverWidth(), coverHeight: this.heroCoverHeight(),

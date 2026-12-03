@@ -12,17 +12,24 @@ import { readerNativeTextSliceAudit } from '../../../ui/layout/ReaderNativeTextS
 
 export interface ReaderNativeGlyphRect { left: number; top: number; right: number; bottom: number; }
 
+const POTENTIAL_FALLBACK_GLYPH_PATTERN = /[\uD800-\uDFFF\u2600-\u27BF\uFE0F\u200D]/;
+
+export function hasPotentialFallbackGlyphRun(text: string): boolean {
+  return POTENTIAL_FALLBACK_GLYPH_PATTERN.test(text);
+}
+
 /** Native ink extents for page admission before transferring node ownership. */
 export function readerNativeParagraphHeight(manager: LayoutManager, firstLine: number, lastLine: number): number {
   return readerNativeParagraphLineExtents(manager).height(firstLine, lastLine);
 }
 
 /** Keep native glyph overhang in each measured line, including fallback runs. */
-export function readerNativeParagraphLineExtents(manager: LayoutManager): ReaderNativeLineExtents {
+export function readerNativeParagraphLineExtents(manager: LayoutManager, text?: string): ReaderNativeLineExtents {
+  const pureBmp = text !== undefined && !hasPotentialFallbackGlyphRun(text);
   return new ReaderNativeLineExtents((index: number): ReaderNativeLineBounds => {
     const line = manager.getLineMetrics(index);
     let top = line.topHeight, bottom = line.topHeight + line.height;
-    if (line.endIndex > line.startIndex) {
+    if (!pureBmp && line.endIndex > line.startIndex) {
       for (const box of manager.getRectsForRange({ start: line.startIndex, end: line.endIndex },
         graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT)) {
         top = Math.min(top, box.rect.top); bottom = Math.max(bottom, box.rect.bottom);
@@ -117,24 +124,31 @@ export class ReaderNativeTextWindow {
     // final baseline separation. topHeight alone would shift or clip the text.
     this.topPx = first.baseline - (originalFirst.baseline - originalFirst.topHeight);
     let bottom = last.baseline + originalLast.topHeight + originalLast.height - originalLast.baseline;
-    // Fallback glyph runs (notably Emoji) can extend beyond the line's
-    // primary-font baseline box. The same layout manager owns those bounds;
-    // retaining old descent alone is insufficient after line-spacing changes.
-    const boxes = manager.getRectsForRange({ start: first.startIndex, end: last.endIndex },
-      graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
     const auditSlice = READER_LAYOUT_DEBUG_BUILD && (firstLine !== 0 || lastLine !== this.baseLineCount - 1);
     let inkLeft = Infinity, inkTop = Infinity, inkRight = -Infinity, inkBottom = -Infinity;
-    for (const box of boxes) {
-      if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
-        throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
-      this.topPx = Math.min(this.topPx, box.rect.top);
-      bottom = Math.max(bottom, box.rect.bottom);
-      if (auditSlice && Number.isFinite(box.rect.left) && Number.isFinite(box.rect.right) &&
-        box.rect.right > box.rect.left && box.rect.bottom > box.rect.top) {
-        inkLeft = Math.min(inkLeft, box.rect.left);
-        inkTop = Math.min(inkTop, box.rect.top);
-        inkRight = Math.max(inkRight, box.rect.right);
-        inkBottom = Math.max(inkBottom, box.rect.bottom);
+    const skipRects = !READER_LAYOUT_DEBUG_BUILD && this.originalText !== undefined &&
+      !hasPotentialFallbackGlyphRun(this.originalText);
+    if (skipRects) {
+      this.topPx = Math.min(this.topPx, originalFirst.topHeight);
+      bottom = Math.max(bottom, last.topHeight + last.height);
+    } else {
+      // Fallback glyph runs (notably Emoji) can extend beyond the line's
+      // primary-font baseline box. The same layout manager owns those bounds;
+      // retaining old descent alone is insufficient after line-spacing changes.
+      const boxes = manager.getRectsForRange({ start: first.startIndex, end: last.endIndex },
+        graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
+      for (const box of boxes) {
+        if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
+          throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
+        this.topPx = Math.min(this.topPx, box.rect.top);
+        bottom = Math.max(bottom, box.rect.bottom);
+        if (auditSlice && Number.isFinite(box.rect.left) && Number.isFinite(box.rect.right) &&
+          box.rect.right > box.rect.left && box.rect.bottom > box.rect.top) {
+          inkLeft = Math.min(inkLeft, box.rect.left);
+          inkTop = Math.min(inkTop, box.rect.top);
+          inkRight = Math.max(inkRight, box.rect.right);
+          inkBottom = Math.max(inkBottom, box.rect.bottom);
+        }
       }
     }
     this.heightPx = bottom - this.topPx;

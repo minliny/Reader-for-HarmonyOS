@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import type { BusinessError } from '@kit.BasicServicesKit';
@@ -27,7 +28,11 @@ export class ReaderTtsCredentialStore {
         throw new Error('在线语音密钥格式无效');
       }
       return decoded;
-    } catch (_) { throw new Error('在线语音密钥无法读取，请重新填写'); }
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null ? (error as Record<string, unknown>)['code'] : undefined;
+      hilog.warn(0x5244, 'Reader', 'Online TTS credential read failed code=%{public}s', String(code ?? 'unknown'));
+      throw new Error('在线语音密钥无法读取，请重新填写');
+    }
   }
   async create(id: number, value: string): Promise<string> {
     if (!Number.isSafeInteger(id) || id < 0 || typeof value !== 'string' || value.length === 0 ||

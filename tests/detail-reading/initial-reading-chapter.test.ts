@@ -9,6 +9,13 @@ import type { LocalReadingProgressState, LocalReadingToc } from '../../entry/src
 import type { ReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
 import type { ReadingInitialEntryGateway } from '../../entry/src/main/ets/features/reading/application/ReadingSessionFlowGateway.ts';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/features/reading/application/RemoteReadingContract.ts';
+import { remoteReadingFailureKindOf } from '../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts';
+import {
+  LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
+  recordLocalBookRematerializeFailureMessage,
+  clearLocalBookRematerializeFailureMessage,
+} from '../../entry/src/main/ets/common/LocalBookImportContracts.ts';
+import { readingFailureHint } from '../../entry/src/main/ets/features/reading/presentation/ReadingFailurePresentation.ts';
 import { createRequestedRemoteReadingPositionContext } from '../../entry/src/main/ets/features/reading/application/RemoteReadingPositionMigration.ts';
 import { ReaderBookmarkAnchorRequest } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkAnchorRequest.ts';
 
@@ -260,4 +267,89 @@ test('an unscoped remote bookmark fails before reading a targeted snapshot', asy
     fail: error => { actual = error.message; },
   }));
   assert.equal(actual, 'READING_POSITION_SCOPE_UNAVAILABLE');
+});
+
+test('local reading auto-rematerializes on local_book_not_materialized and classifies missing source as LOCAL_BOOK_UNMATERIALIZED', async () => {
+  let loadCount = 0;
+  let rematerializeCount = 0;
+  let openedChapter: number | undefined;
+  await loadInitialReading(12, host({
+    loadToc: async () => {
+      loadCount += 1;
+      if (loadCount === 1) throw new Error('local book is not materialized; call local_book.import first');
+      return toc;
+    },
+    rematerializeLocalBook: async () => {
+      rematerializeCount += 1;
+      return true;
+    },
+    openInitialChapter: async (request) => { openedChapter = request.chapterIndex; },
+  }));
+  assert.equal(rematerializeCount, 1);
+  assert.equal(loadCount, 2);
+  assert.equal(openedChapter, 5);
+
+  let chapterRematerialized = 0;
+  let openAttempts = 0;
+  await loadInitialReading(12, host({
+    rematerializeLocalBook: async () => {
+      chapterRematerialized += 1;
+      return true;
+    },
+    openInitialChapter: async (request) => {
+      openAttempts += 1;
+      if (openAttempts === 1) throw new Error('local book is not materialized; call local_book.import first');
+      openedChapter = request.chapterIndex;
+    },
+  }));
+  assert.equal(chapterRematerialized, 1);
+  assert.equal(openAttempts, 2);
+
+  let failedError: Error | undefined;
+  await loadInitialReading(12, host({
+    loadToc: async () => { throw new Error('local book is not materialized; call local_book.import first'); },
+    rematerializeLocalBook: async () => false,
+    fail: (error) => { failedError = error; },
+  }));
+  assert.equal(remoteReadingFailureKindOf(failedError), 'LOCAL_BOOK_UNMATERIALIZED');
+  assert.match(readingFailureHint('LOCAL_BOOK_UNMATERIALIZED', 'LOCAL_BOOK_UNMATERIALIZED'), /重新导入原书/);
+  assert.match(readingFailureHint('SOURCE_UNAVAILABLE', 'SOURCE_UNAVAILABLE'), /切换书源/);
+});
+
+test('local reading rematerializes at most once per open across content retries and surfaces migration copy', async () => {
+  let selectionActive = true;
+  let contentGeneration = 1;
+  let rematerializeCount = 0;
+  let openAttempts = 0;
+  let failedError: Error | undefined;
+  await loadInitialReading(12, host({
+    isSelectionActive: (lifecycle, selection) => lifecycle === 12 && selection === 4 && selectionActive,
+    contentGeneration: () => contentGeneration,
+    rematerializeLocalBook: async () => {
+      rematerializeCount += 1;
+      return false;
+    },
+    openInitialChapter: async () => {
+      openAttempts += 1;
+      contentGeneration += 1;
+      throw new Error('local book is not materialized; call local_book.import first');
+    },
+    fail: (error) => { failedError = error; selectionActive = false; },
+  }));
+  assert.equal(rematerializeCount, 1);
+  assert.ok(openAttempts >= 1);
+  assert.equal(remoteReadingFailureKindOf(failedError), 'LOCAL_BOOK_UNMATERIALIZED');
+
+  recordLocalBookRematerializeFailureMessage('book', LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
+  let migrationError: Error | undefined;
+  try {
+    await loadInitialReading(12, host({
+      loadToc: async () => { throw new Error('local_book_not_materialized'); },
+      rematerializeLocalBook: async () => false,
+      fail: (error) => { migrationError = error; },
+    }));
+  } finally {
+    clearLocalBookRematerializeFailureMessage('book');
+  }
+  assert.equal(migrationError?.message, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
 });

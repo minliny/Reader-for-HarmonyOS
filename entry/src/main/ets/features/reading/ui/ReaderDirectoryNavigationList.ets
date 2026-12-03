@@ -1052,7 +1052,7 @@ export struct ReaderDirectoryNavigationList {
       namedPaddingX: v.namedPaddingX, namedPaddingY: v.namedPaddingY, groupPaddingX: v.groupPaddingX, groupPaddingY: v.groupPaddingY,
       groupMinHeight: v.groupMinHeight, namedMinHeight: v.namedMinHeight, groupGap: v.groupGap, namedGap: v.namedGap,
       contentGap: v.contentGap, groupCountGap: v.groupCountGap, groupIconSize: v.groupIconSize, gridBorder: v.gridBorder,
-      gridRadius: v.gridRadius, gridGap: v.gridGap, gridMarkSize: v.gridMarkSize, gridMarkInset: v.gridMarkInset,
+      gridRadius: v.gridRadius, gridGap: v.gridGap, gridPaddingX: v.gridPaddingX, gridMarkSize: v.gridMarkSize, gridMarkInset: v.gridMarkInset,
       contextPaddingTop: v.contextPaddingTop, contextPaddingBottom: v.contextPaddingBottom,
       downloadGridWidth: v.downloadGridWidth, disabledOpacity: v.disabledOpacity,
     };

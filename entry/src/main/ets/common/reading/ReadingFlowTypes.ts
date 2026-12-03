@@ -188,6 +188,7 @@ export interface BookAcquisitionChange {
   reset: boolean;
   identities: RemoteReadingIdentity[];
   shelfChanged?: boolean;
+  searchEcho?: boolean;
 }
 
 export interface BookPreparationOpenOptions extends RemoteReadingOpenOptions {

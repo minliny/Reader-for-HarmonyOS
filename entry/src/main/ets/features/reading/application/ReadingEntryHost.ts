@@ -9,8 +9,9 @@ import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
 import { SourceGateway } from '../../../app/services/SourceService';
 import { LocalReadingFlowGateway, LOCAL_SOURCE_ID, type LocalReadingTocEntry } from './LocalReadingFlowGateway';
+import { LocalBookImportGateway } from '../../../app/services/LocalBookImportService';
 import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteReadingBookSeed, type RemoteReadingSession } from './RemoteReadingFlowGateway';
-import { remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
+import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
 import { sameRemoteSessionEvidence, copyRemoteReadingSession, preparedRemoteChapterMatches,
   preparedRemoteChapterPositionMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { captureRemotePositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
@@ -103,6 +104,7 @@ export class ReadingEntryHost {
   private lastLocalSelection: ShelfBook | undefined;
   private displayCoverUrl: string | undefined;
   private sourceActionUnregister: (() => void) | undefined;
+  private directoryProjectionStarted: boolean = false;
 
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtime = runtime;
@@ -132,6 +134,7 @@ export class ReadingEntryHost {
     this.lastRemoteInput = undefined;
     this.lastLocalSelection = undefined;
     this.displayCoverUrl = undefined;
+    this.directoryProjectionStarted = false;
   }
 
   private handleSourceAction(action: string, sourceId: string | undefined): boolean {
@@ -154,23 +157,66 @@ export class ReadingEntryHost {
       undefined, undefined, [], undefined, !resumeImmediately);
     if (resumeImmediately) return;
     const current = this.current(scope, lease);
-    try {
+    let attemptedRematerialize = false;
+    const attemptRematerialize = async (): Promise<boolean> => {
+      if (attemptedRematerialize) return false;
+      attemptedRematerialize = true;
+      return new LocalBookImportGateway(this.runtime).rematerializeRetainedLocalBook(selection.bookId, selection.title);
+    };
+    const loadLocal = async (allowRematerialize: boolean): Promise<void> => {
       const shelf = await new ReaderCoreGateway(this.runtime).loadShelfBook(LOCAL_SOURCE_ID, selection.bookId, current)
         .catch((): undefined => undefined);
       if (!current()) return;
       if (shelf?.localOriginalMissing === true) {
+        if (allowRematerialize && await attemptRematerialize()) {
+          if (!current()) return;
+          await loadLocal(false);
+          return;
+        }
         this.state = { ...this.state, loadingMessage: '待取得原书', catalogLoading: false, verdict: 'contentUnavailable' };
         this.publish(scope, lease);
         return;
       }
       const toc = await new LocalReadingFlowGateway(this.runtime).loadToc(selection.bookId);
       if (!current()) return;
+      if (toc.entries.length === 0 && allowRematerialize && await attemptRematerialize()) {
+        if (!current()) return;
+        await loadLocal(false);
+        return;
+      }
       this.state = { ...this.state, toc: toc.entries, loadingMessage: '', catalogLoading: false, verdict: 'readable' };
       this.publish(scope, lease);
       await this.projectDirectory(scope);
+    };
+    try {
+      await loadLocal(true);
     } catch (error) {
       if (!current()) return;
-      this.state = { ...this.state, toc: [], loadingMessage: errorMessageOf(error), catalogLoading: false, verdict: 'contentUnavailable' };
+      const msg = errorMessageOf(error);
+      if (isLocalBookUnmaterializedError(error)) {
+        try {
+          if (await attemptRematerialize()) {
+            if (!current()) return;
+            await loadLocal(false);
+            return;
+          }
+        } catch (retryError) {
+          if (!current()) return;
+          this.diagnostic(lease, 'local-detail', retryError);
+        }
+        if (!current()) return;
+        this.state = {
+          ...this.state,
+          toc: [],
+          loadingMessage: LocalBookImportGateway.rematerializeFailureMessage(selection.bookId),
+          catalogLoading: false,
+          verdict: 'contentUnavailable',
+        };
+        this.publish(scope, lease);
+        this.diagnostic(lease, 'local-detail', error);
+        return;
+      }
+      this.state = { ...this.state, toc: [], loadingMessage: msg, catalogLoading: false, verdict: 'contentUnavailable' };
       this.publish(scope, lease);
       this.diagnostic(lease, 'local-detail', error);
     }
@@ -201,7 +247,11 @@ export class ReadingEntryHost {
       // The Host owns the intent for every resume entry, including committed
       // source and download paths. An offline probe must never authorize work.
       if (input.shelfSnapshot !== undefined && this.runtime.mangaOfflineProbeFor?.(seed.sourceId, seed.bookId) !== true) {
-        this.runtime.noteReadingPreparationIntent(seed.sourceId, seed.bookId);
+        setTimeout((): void => {
+          if (this.runtimeCurrent() && current()) {
+            this.runtime.noteReadingPreparationIntent(seed.sourceId, seed.bookId);
+          }
+        }, 0);
       }
       if (this.sameBook(input.validatedSession, seed) &&
         (input.validatedSession?.contentKind ?? 'text') === (seed.contentKind ?? 'text') &&
@@ -407,8 +457,8 @@ export class ReadingEntryHost {
    * borrow a replacement reader/session. No native work before invocation. */
   deferredDirectoryProjection(): (() => void) | undefined {
     const lease = this.lease, scope = this.state.scopeId, generation = this.state.sessionGeneration;
-    if (lease === undefined || !this.current(scope, lease)()) return undefined;
-    return (): void => { if (this.current(scope, lease)() && generation === this.state.sessionGeneration) void this.projectDirectory(scope); };
+    if (lease === undefined || this.directoryProjectionStarted || !this.current(scope, lease)()) return undefined;
+    return (): void => { if (this.current(scope, lease)() && generation === this.state.sessionGeneration && !this.directoryProjectionStarted) void this.projectDirectory(scope); };
   }
 
   async probe(scope: number, preferredChapterIndex?: number, positionContext?: RemoteReadingPositionContext): Promise<number | undefined> {
@@ -494,6 +544,7 @@ export class ReadingEntryHost {
   async projectDirectory(scope: number): Promise<void> {
     const lease = this.lease, book = this.state.book, session = this.state.session;
     if (lease === undefined || book === undefined) return;
+    this.directoryProjectionStarted = true;
     const generation = this.state.sessionGeneration, offline = lease.offlineGeneration();
     const current = (): boolean => this.current(scope, lease)() && generation === this.state.sessionGeneration &&
       offline === lease.offlineGeneration() && (session === undefined || sameRemoteSessionEvidence(this.state.session, session));
@@ -645,12 +696,14 @@ export class ReadingEntryHost {
     this.runtime.readingEntryPreparations().setVisibleBooks(entries); this.runtime.readingEntryPreparations().setPaused(false);
     this.preparePersisted(context, shared);
     void this.runtime.getAppearanceStore().load().catch((): void => {});
+    void this.runtime.getReadingProgressJournal().all().catch((): void => {});
   }
 
   private begin(lease: ReadingEntryLease, book: ReadingBookDetail, inBookshelf: boolean, loadingMessage: string,
     seed?: RemoteReadingBookSeed, session?: RemoteReadingSession, toc: LocalReadingTocEntry[] = [], displayCoverUrl?: string,
     catalogLoading: boolean = true): number {
     if (!this.runtimeCurrent() || !lease.isCurrent()) throw new Error('READING_ENTRY_OWNER_RETIRED');
+    this.runtime.readingEntryPreparations().setPaused(true);
     const previous = this.state.book;
     const sameDisplayIdentity = this.lease !== undefined && previous !== undefined && previous.sourceId === book.sourceId &&
       previous.bookId === book.bookId && (previous.contentKind ?? 'text') === (book.contentKind ?? 'text');
@@ -658,6 +711,7 @@ export class ReadingEntryHost {
     this.displayCoverUrl = undefined;
     const displayedBook = this.displayDetail(book, false, bookCoverDisplayUrl(displayCoverUrl) ?? bookCoverDisplayUrl(book.coverUrl) ?? inheritedCover);
     const scope = this.state.scopeId + 1; this.lease = lease; this.probeGeneration += 1; this.projectionPending = undefined;
+    this.directoryProjectionStarted = false;
     this.membershipGeneration = lease.membership().generation;
     this.mangaDisplayRefreshTask = undefined; this.mangaDisplayRefreshSession = undefined; this.mangaDisplayRefreshedSession = undefined;
     this.state = { scopeId: scope, sessionGeneration: this.state.sessionGeneration, book: displayedBook, seed, toc, inBookshelf,

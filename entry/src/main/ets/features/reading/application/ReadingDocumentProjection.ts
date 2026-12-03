@@ -48,14 +48,21 @@ export function materializePreparedReadingDocument(data: JsonObject, scalarStart
     const end = requireNonNegativeInteger(block['endScalar'], 'reading block endScalar');
     if (start !== expectedStart || end <= start || end - scalarStart > 65536)
       throw new Error('invalid prepared reading block range');
-    const image = validateBlockProjection(block, map.sliceByScalar(start, end), start, end);
-    if (image !== undefined) {
-      const pending = pendingReadingImage(image, undefined);
-      if (data['sourceId'] !== 'local' || !hasImmutableLocalReadingImageSource(pending.source))
-        throw new Error('READING_PREPARED_IMAGE_GEOMETRY_UNAVAILABLE');
-      // Unknown geometry does not invalidate other complete text paragraphs
-      // in this window. The page assembler waits only if it reaches this image.
-      images.push(pending);
+    if (block['type'] === 'text') {
+      const expectedText = block['text'];
+      if (typeof expectedText !== 'string' || !map.matchesSliceByScalar(start, end, expectedText)) {
+        throw new Error('chapter reading blocks do not match canonical chapter content');
+      }
+    } else {
+      const image = validateBlockProjection(block, map.sliceByScalar(start, end), start, end);
+      if (image !== undefined) {
+        const pending = pendingReadingImage(image, undefined);
+        if (data['sourceId'] !== 'local' || !hasImmutableLocalReadingImageSource(pending.source))
+          throw new Error('READING_PREPARED_IMAGE_GEOMETRY_UNAVAILABLE');
+        // Unknown geometry does not invalidate other complete text paragraphs
+        // in this window. The page assembler waits only if it reaches this image.
+        images.push(pending);
+      }
     }
     expectedStart = end;
   }

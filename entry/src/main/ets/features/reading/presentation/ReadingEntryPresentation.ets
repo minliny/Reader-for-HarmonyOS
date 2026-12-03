@@ -22,6 +22,7 @@ import { ReaderBookmarkAnchorRequest } from './ReaderBookmarkAnchorRequest';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readingFailureHint } from './ReadingFailurePresentation';
+import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
@@ -769,7 +770,7 @@ export class ReadingEntryPresentation {
       this.clearRecoveryConsent();
       void work.catch((failure: Error): void => {
         if (!current()) return;
-        ports.feedback(readingFailureHint(diagnosticCodeOf(errorMessageOf(failure))), current);
+        ports.feedback(readingFailureHint(diagnosticCodeOf(errorMessageOf(failure)), remoteReadingFailureKindOf(failure)), current);
         // The one-shot action retires before dispatch. A failed attempt
         // exposes the same exact decision again.
         void this.chooseCachedChapterRefresh(error, current, ports);

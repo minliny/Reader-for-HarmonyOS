@@ -962,12 +962,30 @@ export class LocalRecoveryGateway {
     return code === 13900002 || code === 'ENOENT';
   }
 
+  private async quarantineCorruptJournal(path: string, reason: string): Promise<undefined> {
+    hilog.warn(LOG_DOMAIN, 'Reader', 'Quarantining invalid local recovery journal: %{public}s', reason);
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try { await fileIo.unlink(path); } catch (error) { if (!this.isMissingFile(error)) { /* Best-effort cleanup */ } }
+    }
+    return undefined;
+  }
+
   private async readJournal(): Promise<Journal | undefined> {
     if (!(await this.pending())) return undefined;
     const path = this.journalPath();
-    if ((await fileIo.stat(path)).size > 2048) throw new Error('Recovery journal exceeds its limit');
-    const journal = JSON.parse(await fileIo.readText(path)) as Journal;
-    if (journal.schemaVersion !== 1 || !/^quarantined-v1-[a-f0-9-]{36}$/.test(journal.operationId) ||
+    const stat = await fileIo.stat(path);
+    if (stat.size > 2048) return this.quarantineCorruptJournal(path, 'oversize');
+    const raw = await fileIo.readText(path);
+    let journal: Journal;
+    try {
+      journal = JSON.parse(raw) as Journal;
+    } catch (_) {
+      return this.quarantineCorruptJournal(path, 'malformed_json');
+    }
+    if (journal?.schemaVersion !== 1 || typeof journal.operationId !== 'string' ||
+      !/^quarantined-v1-[a-f0-9-]{36}$/.test(journal.operationId) ||
       (journal.origin !== undefined && (journal.origin !== 'system' ||
         journal.operationId !== systemRecoveryOperationId(journal.bundleSha256))) ||
       (journal.rollbackRequested !== undefined && journal.rollbackRequested !== true) ||
@@ -976,7 +994,7 @@ export class LocalRecoveryGateway {
       !HASH.test(journal.rollbackSha256) || (journal.rollbackKind !== 'portable' &&
         (journal.rollbackKind !== 'physical' || typeof journal.rollbackId !== 'string' ||
           !/^[a-f0-9]{32}$/.test(journal.rollbackId)))) {
-      throw new Error('Recovery journal identity is invalid');
+      return this.quarantineCorruptJournal(path, 'invalid_schema');
     }
     return journal;
   }

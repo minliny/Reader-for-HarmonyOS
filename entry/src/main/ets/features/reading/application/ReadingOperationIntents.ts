@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -105,11 +106,40 @@ class ReadingDomainIntent {
         await this.clear(intent);
         return { kind: 'notDispatched', intent };
       }
-      const receipt = await this.queryKnownIntent(intent);
+      let receipt: ReadingQualifiedReceipt | undefined;
+      try {
+        receipt = await this.queryKnownIntent(intent);
+      } catch (error) {
+        if (intent.phase === 'confirmed' && error instanceof ReadingOperationPendingError &&
+          error.message === '已确认操作的记录缺失，请核对后重试') {
+          hilog.warn(0x5244, 'Reader', 'Clearing confirmed orphan reading intent with missing Core receipt: domain=%{public}s', this.domain);
+          await this.clear(intent);
+          return { kind: 'notDispatched', intent };
+        }
+        throw error as Error;
+      }
       if (receipt === undefined) throw new ReadingOperationPendingError('原操作结果尚未确认；可核对，或明确继续同一原操作', intent);
       qualify(receipt.data, intent);
       await this.finishQualified(intent, receipt.binding, receipt.phase, receipt.data);
       return { kind: 'confirmed', recovered: { intent, data: receipt.data } };
+    });
+  }
+
+  /** Explicit user escape to discard a known blocked/orphan intent that can
+   * no longer be reconciled or continued. Never runs silently during writes. */
+  async discardBlocked(expected: ReadingOperationIntent): Promise<boolean> {
+    return this.serial(async (): Promise<boolean> => {
+      this.assertCurrent();
+      const intent = await this.load();
+      if (intent === undefined) return false;
+      if (!this.same(intent, expected)) {
+        throw new ReadingOperationPendingError('原操作身份已变化，不能清除', intent, true);
+      }
+      await this.replace('');
+      this.assertCurrent();
+      this.lane.warm = undefined;
+      hilog.warn(0x5244, 'Reader', 'Discarded blocked reading intent on explicit user request: domain=%{public}s', this.domain);
+      return true;
     });
   }
   /** Explicit user continuation only, never a retry from refresh/status. The
@@ -244,25 +274,49 @@ class ReadingDomainIntent {
     catch (error) { if ((error as BusinessError).code === 13900002) raw = ''; else throw new ReadingOperationPendingError('原操作记录暂不可读，已停止新操作'); }
     this.assertCurrent(); let disk: ReadingOperationIntent | undefined;
     if (raw !== '') {
-      try { disk = JSON.parse(raw) as ReadingOperationIntent; } catch (_) { throw new ReadingOperationPendingError('原操作记录格式无效，已保留', undefined, true); }
-      if (disk?.version !== 1 || (this.domain === 'bookmark' ? disk.method !== 'bookmark.create' && disk.method !== 'bookmark.delete' : disk.method !== 'cache.clear') ||
-        !this.validNewId(disk.params?.['operationId'], disk.params?.['sequence']) ||
-        !this.validContext(disk.context) ||
-        (disk.context.requestedCount !== undefined && (!Number.isSafeInteger(disk.context.requestedCount) || disk.context.requestedCount < 1)) ||
-        (disk.context.confirmedBefore !== undefined && (!Number.isSafeInteger(disk.context.confirmedBefore) || disk.context.confirmedBefore < 0 || disk.context.requestedCount === undefined || disk.context.confirmedBefore >= disk.context.requestedCount)) ||
-        (disk.phase !== 'pending' && disk.phase !== 'confirmed' && disk.phase !== 'notDispatched'))
-        throw new ReadingOperationPendingError('原操作记录身份/内容无效，已保留', disk, true);
-      if (disk.phase === 'confirmed') {
-        const binding = this.binding(disk.binding);
-        if (binding.operationId !== disk.params['operationId'] || binding.sequence !== disk.params['sequence'])
-          throw new ReadingOperationPendingError('确认记录与原操作身份不符', disk, true);
-        this.object(disk.result);
-      } else if (disk.binding !== undefined || disk.result !== undefined)
-        throw new ReadingOperationPendingError('待确认记录包含无效结果', disk, true);
+      let invalidReason: string | undefined;
+      try {
+        disk = JSON.parse(raw) as ReadingOperationIntent;
+        if (disk?.version !== 1 || (this.domain === 'bookmark' ? disk.method !== 'bookmark.create' && disk.method !== 'bookmark.delete' : disk.method !== 'cache.clear') ||
+          !this.validNewId(disk.params?.['operationId'], disk.params?.['sequence']) ||
+          !this.validContext(disk.context) ||
+          (disk.context.requestedCount !== undefined && (!Number.isSafeInteger(disk.context.requestedCount) || disk.context.requestedCount < 1)) ||
+          (disk.context.confirmedBefore !== undefined && (!Number.isSafeInteger(disk.context.confirmedBefore) || disk.context.confirmedBefore < 0 || disk.context.requestedCount === undefined || disk.context.confirmedBefore >= disk.context.requestedCount)) ||
+          (disk.phase !== 'pending' && disk.phase !== 'confirmed' && disk.phase !== 'notDispatched')) {
+          invalidReason = 'invalid_schema';
+        } else if (disk.phase === 'confirmed') {
+          const binding = this.binding(disk.binding);
+          if (binding.operationId !== disk.params['operationId'] || binding.sequence !== disk.params['sequence']) {
+            invalidReason = 'confirmed_identity_mismatch';
+          } else {
+            this.object(disk.result);
+          }
+        } else if (disk.binding !== undefined || disk.result !== undefined) {
+          invalidReason = 'unexpected_result_on_pending';
+        }
+      } catch (_) {
+        invalidReason = invalidReason ?? 'malformed_json_or_result';
+      }
+      if (invalidReason !== undefined) {
+        await this.quarantineCorrupt(invalidReason);
+        return undefined;
+      }
     }
     const warm = this.lane.warm;
     if (warm !== undefined && disk !== undefined && !this.same(warm, disk)) throw new ReadingOperationPendingError('原操作暖态与持久标识冲突，已停止覆盖', warm, true);
     this.lane.warm = warm ?? disk; return this.lane.warm;
+  }
+
+  private async quarantineCorrupt(reason: string): Promise<void> {
+    hilog.warn(0x5244, 'Reader', 'Quarantining invalid reading operation intent domain=%{public}s reason=%{public}s',
+      this.domain, reason);
+    const path = this.path();
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
+    this.lane.warm = undefined;
   }
   private async write(intent: ReadingOperationIntent): Promise<void> {
     this.assertCurrent(); await this.replace(JSON.stringify(intent)); this.assertCurrent();

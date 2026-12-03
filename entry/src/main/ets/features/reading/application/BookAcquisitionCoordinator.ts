@@ -93,6 +93,7 @@ export class BookAcquisitionCoordinator {
   private changedIdentities: Map<string, RemoteReadingIdentity> = new Map();
   private changedReset: boolean = false;
   private changedShelf: boolean = false;
+  private changedHasNonSearch: boolean = false;
   private notifyTimer: number = -1;
   private attemptClock: number = 0;
   private failures: RemoteReadingFailureRecord[] = [];
@@ -328,7 +329,10 @@ export class BookAcquisitionCoordinator {
           }
         }
       }
-      if (method === 'book.search' || method === 'book.detail' || method === 'book.toc' ||
+      if (method === 'book.search') {
+        this.observeChangedBooks(method, params, result.data);
+        this.changed(false, true);
+      } else if (method === 'book.detail' || method === 'book.toc' ||
         method === 'search-book.put' || method === 'search-book.delete' || method === 'change.bookSource') {
         this.observeChangedBooks(method, params, result.data);
         this.changed();
@@ -1079,7 +1083,10 @@ export class BookAcquisitionCoordinator {
       return;
     }
     if (this.sourceLoad === undefined) {
-      this.sourceLoad = this.request('source.list', {}).then((): void => {}).finally((): void => { this.sourceLoad = undefined; });
+      const listParams: JsonObject = this.supportsCapability('source.list.summary.v1')
+        ? { includeBookSource: false }
+        : {};
+      this.sourceLoad = this.request('source.list', listParams).then((): void => {}).finally((): void => { this.sourceLoad = undefined; });
     }
     await this.sourceLoad;
   }
@@ -1094,10 +1101,11 @@ export class BookAcquisitionCoordinator {
       if (source === undefined || typeof source['sourceId'] !== 'string') continue;
       const id = source['sourceId'] as string;
       const raw = objectValue(source['bookSource']);
-      categories.set(id, classifyReaderSource({ bookSourceType: raw?.['bookSourceType'], sourceId: id,
+      categories.set(id, classifyReaderSource({ bookSourceType: source['bookSourceType'] ?? raw?.['bookSourceType'], sourceId: id,
         name: typeof source['name'] === 'string' ? source['name'] as string :
           typeof raw?.['bookSourceName'] === 'string' ? raw['bookSourceName'] as string : undefined,
-        group: typeof raw?.['bookSourceGroup'] === 'string' ? raw['bookSourceGroup'] as string : undefined,
+        group: typeof source['bookSourceGroup'] === 'string' ? source['bookSourceGroup'] as string :
+          typeof raw?.['bookSourceGroup'] === 'string' ? raw['bookSourceGroup'] as string : undefined,
         baseUrl: typeof source['baseUrl'] === 'string' ? source['baseUrl'] as string :
           typeof raw?.['bookSourceUrl'] === 'string' ? raw['bookSourceUrl'] as string : undefined }));
       if (source['enabled'] !== true || typeof source['sourceVersion'] !== 'string') { versions.delete(id); continue; }
@@ -1157,15 +1165,20 @@ export class BookAcquisitionCoordinator {
     }, 16);
   }
 
-  private changed(reset: boolean = false): void {
+  private changed(reset: boolean = false, fromSearch: boolean = false): void {
     this.changedReset = this.changedReset || reset;
+    if (!fromSearch) this.changedHasNonSearch = true;
     if (this.closed || this.notifyTimer >= 0) return;
     this.notifyTimer = setTimeout((): void => {
       this.notifyTimer = -1;
       const change: BookAcquisitionChange = { reset: this.changedReset, identities: Array.from(this.changedIdentities.values()) };
       if (this.changedShelf) change.shelfChanged = true;
+      if (!this.changedHasNonSearch && !this.changedReset && !this.changedShelf && change.identities.length > 0) {
+        change.searchEcho = true;
+      }
       this.changedReset = false;
       this.changedShelf = false;
+      this.changedHasNonSearch = false;
       this.changedIdentities.clear();
       for (const listener of this.listeners) {
         try { listener(change); } catch (_error) { /* One disposed projection cannot block others. */ }

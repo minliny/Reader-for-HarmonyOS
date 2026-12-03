@@ -68,7 +68,6 @@ export class MangaSourceSwitchGateway {
     this.assertTarget(target, current);
     const sessions = new MangaSessionGateway(this.runtime);
     const previous = await sessions.progress(fromSourceId, fromBookId, current);
-    if (previous.location === null) throw new Error('请先打开漫画，保存阅读位置后再换源');
     // Core supplies the readable catalog. Only one exact title is reliable;
     // unlike a novel probe, a manga switch must never fall back to an index.
     const title = currentChapterTitle.trim();
@@ -89,7 +88,6 @@ export class MangaSourceSwitchGateway {
     const selected = this.readable(target).filter(row => row.index === targetChapterIndex);
     if (selected.length !== 1) throw new Error('MANGA_SWITCH_SELECTED_CHAPTER_INVALID');
     const previous = await new MangaSessionGateway(this.runtime).progress(fromSourceId, fromBookId, current);
-    if (previous.location === null) throw new Error('请先打开漫画，保存阅读位置后再换源');
     if (expectedFrom !== undefined && (previous.token.epoch !== expectedFrom.epoch || previous.token.revision !== expectedFrom.revision)) throw new Error('MANGA_SWITCH_PROGRESS_CHANGED');
     return this.prepareEntry(fromSourceId, fromBookId, target, selected[0], previous, current, directoryTargetProof);
   }

@@ -29,7 +29,7 @@ export interface BookCoverFailureEntry {
  * parse source request formats; a missing/unsupported input stays absent. */
 export function bookCoverDisplayUrl(value: string | undefined): string | undefined {
   const url = value?.trim();
-  return url !== undefined && /^(https?:\/\/[^\s/]+(?:\/\S*)?|data:image\/(png|jpeg|bmp|webp);base64,\S+|file:\/\/\S+)$/.test(url) ? url : undefined;
+  return url !== undefined && /^(https?:\/\/[^\s/]+(?:\/\S*)?|data:image\/(png|jpe?g|gif|bmp|webp);base64,\S+|file:\/\/\S+)$/i.test(url) ? url : undefined;
 }
 
 export function bookContentKindLabel(sourceId: string, contentKind: string | undefined): string {

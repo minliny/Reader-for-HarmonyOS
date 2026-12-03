@@ -7,6 +7,7 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 30000;
 /** Source checks (L2-L5 diagnostics) fail fast on dead hosts instead of holding a batch slot. */
 export const SOURCE_CHECK_HTTP_DEADLINE_MS = 15000;
 export const SOURCE_CHECK_CONNECT_TIMEOUT_MS = 8000;
+export const SEARCH_CONNECT_TIMEOUT_MS = 5000;
 export const DEFAULT_READ_TIMEOUT_MS = 60000;
 export const MAX_RETRY_BACKOFF_MILLIS = 3000;
 export const DNS_MUTATION_TIMEOUT_MS = 3000;
@@ -71,6 +72,7 @@ export type DeadlineState = {
   cancelled: boolean;
   failureReason?: string;
   activeRequest: http.HttpRequest | null;
+  activeRcpCancel?: (() => void) | null;
   timer: number | undefined;
   expired: Promise<JsonObject>;
   rejectExpired: (reason?: Error) => void;

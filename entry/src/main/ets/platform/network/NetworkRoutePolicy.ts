@@ -7,6 +7,7 @@ const DNS_LOOKUP_CONCURRENCY = 6;
 const DNS_CACHE_TTL_MS = 30_000;
 const DNS_CACHE_MAX_ENTRIES = 256;
 const DNS_RETRY_DELAY_MS = 250;
+const NETWORK_METADATA_CACHE_TTL_MS = 1_200;
 
 const networkDnsLookupCoordinator = new HttpDnsLookupCoordinator({
   maxConcurrent: DNS_LOOKUP_CONCURRENCY,
@@ -15,8 +16,55 @@ const networkDnsLookupCoordinator = new HttpDnsLookupCoordinator({
   retryDelayMs: DNS_RETRY_DELAY_MS,
 });
 
+type CachedMetadataEntry<T> = { value: T; expiresAt: number };
+
+let cachedSelectedNetworkEntry: CachedMetadataEntry<SelectedNetwork> | undefined;
+let cachedDefaultHttpProxyEntry: CachedMetadataEntry<connection.HttpProxy> | undefined;
+let cachedPacFileUrlEntry: CachedMetadataEntry<string> | undefined;
+const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<connection.ConnectionProperties>>();
+let netMetadataObserverInstalled = false;
+
+function invalidateNetworkMetadataCache(): void {
+  cachedSelectedNetworkEntry = undefined;
+  cachedDefaultHttpProxyEntry = undefined;
+  cachedPacFileUrlEntry = undefined;
+  cachedConnectionPropertiesByNetId.clear();
+  networkDnsLookupCoordinator.clearCache();
+}
+
+function cachedPacFileUrl(): string {
+  const now = Date.now();
+  if (cachedPacFileUrlEntry !== undefined && cachedPacFileUrlEntry.expiresAt > now) {
+    return cachedPacFileUrlEntry.value;
+  }
+  const pacFileUrl = connection.getPacFileUrl();
+  if (typeof pacFileUrl !== 'string') throw new TypeError('Invalid PAC file URL result type');
+  cachedPacFileUrlEntry = {
+    value: pacFileUrl,
+    expiresAt: now + NETWORK_METADATA_CACHE_TTL_MS,
+  };
+  return pacFileUrl;
+}
+
+function ensureNetConnectionObserver(): void {
+  if (netMetadataObserverInstalled) return;
+  netMetadataObserverInstalled = true;
+  try {
+    const netConnection = connection.createNetConnection();
+    netConnection.register((): void => {});
+    netConnection.on('netAvailable', invalidateNetworkMetadataCache);
+    netConnection.on('netCapabilitiesChange', invalidateNetworkMetadataCache);
+    netConnection.on('netConnectionPropertiesChange', invalidateNetworkMetadataCache);
+    netConnection.on('netLost', invalidateNetworkMetadataCache);
+    netConnection.on('netUnavailable', invalidateNetworkMetadataCache);
+  } catch (_) {
+    // Mock/test environments may not provide active NetConnection observers; TTL remains bounded.
+  }
+}
+
 export function resetNetworkDnsResolutionCacheForTests(): void {
   networkDnsLookupCoordinator.clearCache();
+  invalidateNetworkMetadataCache();
 }
 
 export type NetworkTarget = {
@@ -110,19 +158,69 @@ function ownsSyntheticAddress(route: connection.RouteInfo, address: string): boo
 
 type SelectedNetwork = { handle: connection.NetHandle; appBound: boolean };
 
-async function selectedNetwork(): Promise<SelectedNetwork> {
+async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNetwork> {
+  ensureNetConnectionObserver();
+  const now = Date.now();
+  if (!bypassCache && cachedSelectedNetworkEntry !== undefined && cachedSelectedNetworkEntry.expiresAt > now) {
+    return cachedSelectedNetworkEntry.value;
+  }
   // Never bind the process to a different network or replace the user's DNS.
   const bound = await connection.getAppNet();
-  if (bound !== null && bound !== undefined && bound.netId > 0) return { handle: bound, appBound: true };
-  const network = await connection.getDefaultNet();
-  if (network === null || network === undefined || network.netId <= 0) {
-    throw new NetworkEnvironmentError('route', '当前没有可用的系统网络，请检查代理或网络连接后重试');
+  let selected: SelectedNetwork;
+  if (bound !== null && bound !== undefined && bound.netId > 0) {
+    selected = { handle: bound, appBound: true };
+  } else {
+    const network = await connection.getDefaultNet();
+    if (network === null || network === undefined || network.netId <= 0) {
+      throw new NetworkEnvironmentError('route', '当前没有可用的系统网络，请检查代理或网络连接后重试');
+    }
+    selected = { handle: network, appBound: false };
   }
-  return { handle: network, appBound: false };
+  cachedSelectedNetworkEntry = { value: selected, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
+  return selected;
+}
+
+async function cachedDefaultHttpProxy(): Promise<connection.HttpProxy> {
+  ensureNetConnectionObserver();
+  const now = Date.now();
+  if (cachedDefaultHttpProxyEntry !== undefined && cachedDefaultHttpProxyEntry.expiresAt > now) {
+    return cachedDefaultHttpProxyEntry.value;
+  }
+  const proxy = await connection.getDefaultHttpProxy();
+  if (proxy === null || typeof proxy !== 'object' || typeof proxy.host !== 'string' ||
+    typeof proxy.port !== 'number' || !Number.isInteger(proxy.port) || proxy.port < 0 || proxy.port > 65535 ||
+    !Array.isArray(proxy.exclusionList) || proxy.exclusionList.some((item: string): boolean => typeof item !== 'string')) {
+    throw new TypeError('Invalid system proxy result type');
+  }
+  const normalized: connection.HttpProxy = {
+    host: proxy.host,
+    port: proxy.port,
+    exclusionList: [...proxy.exclusionList],
+  };
+  cachedDefaultHttpProxyEntry = { value: normalized, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
+  return normalized;
+}
+
+async function cachedConnectionProperties(network: connection.NetHandle): Promise<connection.ConnectionProperties> {
+  ensureNetConnectionObserver();
+  const now = Date.now();
+  const cached = cachedConnectionPropertiesByNetId.get(network.netId);
+  if (cached !== undefined && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const properties = await connection.getConnectionProperties(network);
+  if (cachedConnectionPropertiesByNetId.size >= 16) {
+    cachedConnectionPropertiesByNetId.clear();
+  }
+  cachedConnectionPropertiesByNetId.set(network.netId, {
+    value: properties,
+    expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS,
+  });
+  return properties;
 }
 
 async function hasSyntheticSystemRoute(network: connection.NetHandle, addresses: string[]): Promise<boolean> {
-  const properties = await connection.getConnectionProperties(network);
+  const properties = await cachedConnectionProperties(network);
   return addresses.every((address: string): boolean => {
     const excluded = properties.routes.some((route: connection.RouteInfo): boolean =>
       route.interface === properties.interfaceName && route.isExcludedRoute === true &&
@@ -152,12 +250,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
   if (!webDavOrigin) {
     let operation = 'getDefaultHttpProxy';
     try {
-      const proxy = await connection.getDefaultHttpProxy();
-      if (proxy === null || typeof proxy !== 'object' || typeof proxy.host !== 'string' ||
-        typeof proxy.port !== 'number' || !Number.isInteger(proxy.port) || proxy.port < 0 || proxy.port > 65535 ||
-        !Array.isArray(proxy.exclusionList) || proxy.exclusionList.some((item: string): boolean => typeof item !== 'string')) {
-        throw new TypeError('Invalid system proxy result type');
-      }
+      const proxy = await cachedDefaultHttpProxy();
       // API 20+ getPacFileUrl reports the script used to enable system PAC and
       // returns '' when none is configured (Phone PAC support starts at API 23).
       // Legacy getPacUrl may throw 2100003 for an absent script; its setter only
@@ -165,8 +258,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
       // Keep this read fresh: caching it without a configuration revision could
       // route a PAC DIRECT request through a proxy, bypassing DNS admission.
       operation = 'getPacFileUrl';
-      const pacFileUrl = connection.getPacFileUrl();
-      if (typeof pacFileUrl !== 'string') throw new TypeError('Invalid PAC file URL result type');
+      const pacFileUrl = cachedPacFileUrl();
       const pacConfigured = pacFileUrl.length > 0;
       operation = 'proxy.configuration';
       const hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
@@ -199,10 +291,12 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     if (error instanceof NetworkEnvironmentError) throw error;
     throw new NetworkEnvironmentError('route', '无法确定当前系统网络，请检查代理或网络连接后重试');
   }
+  let dnsFetched = false;
   let addresses: string[];
   const dnsKey = `${network.handle.netId}:${network.appBound ? 1 : 0}:${host.toLowerCase()}`;
   try {
     addresses = await networkDnsLookupCoordinator.resolve(dnsKey, async (): Promise<string[]> => {
+      dnsFetched = true;
       // Only an existing app binding selects an explicit DNS network. The global
       // API preserves the OS's UID/VPN DNS policy when the app has no binding.
       const resolved = network.appBound ? await network.handle.getAddressesByName(host) : await connection.getAddressesByName(host);
@@ -235,16 +329,17 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     if (!ownsRoute) throw new NetworkEnvironmentError('route', '代理合成地址缺少可用的系统网络路由，请检查代理连接后重试');
   }
   // Do not admit DNS from a network that was replaced while it was resolving.
-  try {
-    const current = await selectedNetwork();
-    if (current.handle.netId !== network.handle.netId || current.appBound !== network.appBound) {
-      throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试');
+  if (dnsFetched) {
+    try {
+      const current = await selectedNetwork(true);
+      if (current.handle.netId !== network.handle.netId || current.appBound !== network.appBound) {
+        throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试');
+      }
+    } catch (error) {
+      if (error instanceof NetworkEnvironmentError) throw error;
+      throw new NetworkEnvironmentError('route', '系统网络状态已变化，请稍后重试');
     }
-  } catch (error) {
-    if (error instanceof NetworkEnvironmentError) throw error;
-    throw new NetworkEnvironmentError('route', '系统网络状态已变化，请稍后重试');
   }
   return { host, addresses, route: synthetic.length > 0 ? 'systemSynthetic' : 'direct', bypassSystemProxy,
-    directAdmissionScope: synthetic.length > 0 ? undefined :
-      JSON.stringify([webDavOrigin, network.handle.netId, network.appBound, proxyScope]) };
+    directAdmissionScope: JSON.stringify([webDavOrigin, network.handle.netId, network.appBound, proxyScope]) };
 }

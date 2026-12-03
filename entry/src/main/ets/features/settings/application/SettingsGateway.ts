@@ -102,15 +102,20 @@ export class SettingsGateway {
     evidence?: ReaderWriteEvidence, isAdmitted?: () => boolean): Promise<SettingsSnapshot> {
     return this.withSettingsAccess(async (): Promise<SettingsSnapshot> => {
       const store = await this.ensureStore();
-      const previous = this.current() ?? await this.readSnapshot(store);
-      const snapshot: SettingsSnapshot = changedKey === undefined ? requested : {
-        autoCheckUpdate: changedKey === 'autoCheckUpdate' ? requested.autoCheckUpdate : previous.autoCheckUpdate,
-        tapBottomScrollTop: changedKey === 'tapBottomScrollTop' ? requested.tapBottomScrollTop : previous.tapBottomScrollTop,
-        reduceMotion: changedKey === 'reduceMotion' ? requested.reduceMotion : previous.reduceMotion,
-        crashLog: changedKey === 'crashLog' ? requested.crashLog : previous.crashLog,
-        developerMode: changedKey === 'developerMode' ? requested.developerMode : previous.developerMode,
-        wideNavigationRail: changedKey === 'wideNavigationRail' ? requested.wideNavigationRail : previous.wideNavigationRail,
-      };
+      let snapshot: SettingsSnapshot;
+      if (changedKey === undefined) {
+        snapshot = requested;
+      } else {
+        const previous = this.current() ?? await this.readSnapshot(store);
+        snapshot = {
+          autoCheckUpdate: changedKey === 'autoCheckUpdate' ? requested.autoCheckUpdate : previous.autoCheckUpdate,
+          tapBottomScrollTop: changedKey === 'tapBottomScrollTop' ? requested.tapBottomScrollTop : previous.tapBottomScrollTop,
+          reduceMotion: changedKey === 'reduceMotion' ? requested.reduceMotion : previous.reduceMotion,
+          crashLog: changedKey === 'crashLog' ? requested.crashLog : previous.crashLog,
+          developerMode: changedKey === 'developerMode' ? requested.developerMode : previous.developerMode,
+          wideNavigationRail: changedKey === 'wideNavigationRail' ? requested.wideNavigationRail : previous.wideNavigationRail,
+        };
+      }
       // Actual first platform put is the dispatch boundary. Once dispatched,
       // retirement suppresses publication, not the already accepted flush.
       this.assertAdmitted(isAdmitted);

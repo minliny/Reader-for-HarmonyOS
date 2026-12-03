@@ -244,6 +244,6 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.equal(/\.opacity\(this\.inputCurrent\(\)\s*\?/.test(transferPage), false);
 
   const checkDialog = readRel('features/source/ui/SourceV9CheckDialog.ets');
-  assert.match(checkDialog, /closeEnabled:\s*true/);
-  assert.equal(/closeEnabled:\s*this\.isInputCurrent/.test(checkDialog), false);
+  assert.match(checkDialog, /actionEnabled:\s*true/);
+  assert.equal(/actionEnabled:\s*this\.isInputCurrent/.test(checkDialog), false);
 });

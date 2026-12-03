@@ -11,8 +11,14 @@ import type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTile
 export type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTileTypes';
 
 interface MangaProgressCursor { state: MangaProgressState; }
+interface MangaProgressPending {
+  execute: () => Promise<void>;
+  promise: Promise<void>;
+  waiters: Array<{ resolve: () => void; reject: (reason: Error) => void }>;
+}
 interface MangaProgressLane {
   settled?: Promise<void>;
+  pending?: MangaProgressPending;
   requiresReadback: boolean;
 }
 interface MangaNextChapter { index: number; url: string; }
@@ -829,8 +835,7 @@ export class MangaSessionController {
     }
     const key = JSON.stringify([identity.sourceId, identity.bookId]);
     const lane: MangaProgressLane = lanes.get(key) ?? { requiresReadback: false };
-    const predecessor = lane.settled ?? Promise.resolve();
-    const task = predecessor.then(async (): Promise<void> => {
+    const executeSave = async (): Promise<void> => {
       if (!current()) throw new Error('MANGA_SESSION_CANCELLED');
       // A rejected or missing receipt may follow a committed update. Recover
       // the authoritative token under the same lane before proposing any write.
@@ -845,15 +850,57 @@ export class MangaSessionController {
       if (this.progressCursor === cursor) {
         this.progressData = cursor.state; this.mappedLocation = undefined; this.entryAtChapterFirst = false;
       }
-    });
-    const ownedLanes = lanes;
-    const release = (): void => {
-      if (lane.settled !== settled) return;
-      lane.settled = undefined;
-      if (!lane.requiresReadback) ownedLanes.delete(key);
     };
-    const settled = task.then(release, release);
-    lane.settled = settled;
+    const ownedLanes = lanes;
+    if (lane.settled !== undefined) {
+      let entry = lane.pending;
+      if (entry === undefined) {
+        const waiters: Array<{ resolve: () => void; reject: (reason: Error) => void }> = [];
+        const promise = new Promise<void>((resolve, reject): void => { waiters.push({ resolve, reject }); });
+        entry = { execute: executeSave, promise, waiters };
+        lane.pending = entry;
+      } else {
+        entry.execute = executeSave;
+        return new Promise<void>((resolve, reject): void => { entry!.waiters.push({ resolve, reject }); });
+      }
+      return entry.promise;
+    }
+    const runLoop = async (): Promise<void> => {
+      let next: (() => Promise<void>) | undefined = executeSave;
+      let pendingEntry: MangaProgressPending | undefined = undefined;
+      try {
+        while (next !== undefined) {
+          const activePending = pendingEntry;
+          try {
+            await next();
+            if (activePending !== undefined) {
+              for (const w of activePending.waiters) w.resolve();
+            }
+          } catch (error) {
+            const err = error instanceof Error ? error : new Error(String(error));
+            if (activePending !== undefined) {
+              for (const w of activePending.waiters) w.reject(err);
+            } else {
+              throw err;
+            }
+          }
+          pendingEntry = lane.pending;
+          lane.pending = undefined;
+          next = pendingEntry?.execute;
+        }
+      } finally {
+        const trailing = lane.pending;
+        if (trailing !== undefined) {
+          lane.pending = undefined;
+          const cancelled = new Error('MANGA_SESSION_CANCELLED');
+          for (const w of trailing.waiters) w.reject(cancelled);
+        }
+        lane.settled = undefined;
+        if (!lane.requiresReadback) ownedLanes.delete(key);
+      }
+    };
+    const task = runLoop();
+    lane.settled = task.then((): void => undefined, (): void => undefined);
     lanes.set(key, lane);
     await task;
   }

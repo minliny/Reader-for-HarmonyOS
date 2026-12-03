@@ -207,11 +207,11 @@ export class SyncOrchestrator {
       this.lastSnapshot = this.patchedSnapshot(this.source(), { clearRestoreConflict: true });
       observation.completed = true;
       return '配置已写入系统安全存储';
-    });
+    }, true);
   }
 
   testConnection(url: string, user: string, pass: string, directory: string): void {
-    if (!this.beginOperation()) return;
+    if (!this.beginOperation(true)) return;
     const session = this.session;
     this.requestFacts = projectOperationFacts<boolean>({ phase: 'loading', generation: ++syncProjectionGeneration, message: '正在测试 WebDAV 连接…' });
     this.deliver(session);
@@ -273,8 +273,9 @@ export class SyncOrchestrator {
     return outcome.applied ? '本机配置恢复已完成，重新进入页面后读取新状态' : '本机配置与最新备份一致，无需重复写入';
   }
 
-  private enqueue(action: SyncOperationAction, run: (observation: SyncWriteObservation, admitted: () => boolean) => Promise<string>): void {
-    if (!this.beginOperation()) return;
+  private enqueue(action: SyncOperationAction, run: (observation: SyncWriteObservation, admitted: () => boolean) => Promise<string>,
+    allowWithoutSnapshot: boolean = false): void {
+    if (!this.beginOperation(allowWithoutSnapshot)) return;
     const session = this.session;
     const observation = new SyncWriteObservation();
     this.requestFacts = undefined;
@@ -409,8 +410,9 @@ export class SyncOrchestrator {
     this.deliver(session);
   }
 
-  private beginOperation(): boolean {
-    if (!this.currentSession(this.session) || this.operationInFlight || this.lastSnapshot === undefined) return false;
+  private beginOperation(allowWithoutSnapshot: boolean = false): boolean {
+    if (!this.currentSession(this.session) || this.operationInFlight ||
+      (this.lastSnapshot === undefined && !(allowWithoutSnapshot && this.readFacts.fact === 'failed'))) return false;
     const operation = this.latestOperation;
     if (operation !== undefined && ((!operation.completed && operation.action === 'saveConfig') || operation.projection.receipt.confirmation === 'unknown' ||
       (operation.coreApplied && !operation.completed) || (operation.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed'))) return false;
@@ -427,10 +429,14 @@ export class SyncOrchestrator {
     if (!this.currentSession(session)) return;
     const source = this.source();
     const operation = this.latestOperation;
+    const noPendingOperationLock = !this.operationInFlight &&
+      operation?.projection.receipt.confirmation !== 'unknown' &&
+      !(operation?.action === 'saveConfig' && !operation.completed) &&
+      !(operation?.coreApplied === true && !operation.completed) &&
+      !(operation?.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed');
     const facts: SyncPresentationFacts = { read: this.readFacts, operation, request: this.requestFacts, busy: this.operationInFlight,
-      canMutate: !this.operationInFlight && this.lastSnapshot !== undefined &&
-        operation?.projection.receipt.confirmation !== 'unknown' && !(operation?.action === 'saveConfig' && !operation.completed) && !(operation?.coreApplied === true && !operation.completed) &&
-        !(operation?.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed') };
+      canMutate: noPendingOperationLock && this.lastSnapshot !== undefined,
+      canConfigure: noPendingOperationLock && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
     this.emit(this.patchedSnapshot(source, { redactSecrets: true, facts }));
   }
   private patchedSnapshot(source: SyncSnapshot, patch: SyncSnapshotPatch): SyncSnapshot {

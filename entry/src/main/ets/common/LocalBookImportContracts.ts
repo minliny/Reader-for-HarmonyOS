@@ -1,3 +1,5 @@
+export const BOOKSHELF_DROP_FILE_LIMIT = 50;
+
 export type LocalImportFailureCode = 'positionMigration' | 'incomplete' | 'tooLarge' | 'noSpace' |
   'invalidBook' | 'unsupportedFormat' | 'readFailed' | 'recoveryPending' | 'unknown';
 export interface LocalImportFailure { code: LocalImportFailureCode; message: string; }
@@ -41,3 +43,24 @@ export type LocalImportBatch = {
   failed: number;
   items: LocalImportItem[];
 };
+
+export const LOCAL_REMATERIALIZE_FALLBACK_MESSAGE =
+  '本地书籍内容尚未就绪或原文件缺失，请重新导入原书后重试。';
+export const LOCAL_REMATERIALIZE_MIGRATION_MESSAGE =
+  '本地书籍目录或进度校验未通过，已保留原有阅读进度与书签，请检查目录规则或重新导入原书。';
+
+const rematerializeFailureMessages: Map<string, string> = new Map<string, string>();
+
+export function clearLocalBookRematerializeFailureMessage(bookId: string): void {
+  const normalized = bookId.trim();
+  if (normalized.length > 0) rematerializeFailureMessages.delete(normalized);
+}
+
+export function recordLocalBookRematerializeFailureMessage(bookId: string, message: string): void {
+  const normalized = bookId.trim();
+  if (normalized.length > 0) rematerializeFailureMessages.set(normalized, message);
+}
+
+export function localBookRematerializeFailureMessage(bookId: string): string {
+  return rematerializeFailureMessages.get(bookId.trim()) ?? LOCAL_REMATERIALIZE_FALLBACK_MESSAGE;
+}

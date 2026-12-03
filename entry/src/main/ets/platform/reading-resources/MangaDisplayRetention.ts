@@ -265,11 +265,19 @@ export class MangaDisplayRetention {
    * maintenance request cannot invalidate an on-screen image.
    */
   async clearRebuildable(current: () => boolean = (): boolean => true): Promise<number> {
+    return this.clearSelected((file: MangaDisplayInventoryFile): boolean => file.owners.length > 0, current);
+  }
+
+  async clearOrphans(current: () => boolean = (): boolean => true): Promise<number> {
+    return this.clearSelected((file: MangaDisplayInventoryFile): boolean => file.owners.length === 0, current);
+  }
+
+  private async clearSelected(predicate: (file: MangaDisplayInventoryFile) => boolean,
+    current: () => boolean): Promise<number> {
     const files = await this.inventory();
     // A cold/partial sidecar has no proven chapter owner. Keep it for the
-    // normal inventory/recovery path rather than inferring that an unknown
-    // file is disposable merely from its filename.
-    const selected = files.filter(file => file.owners.length > 0 && !this.fileBusy(file.path));
+    // normal inventory/recovery path unless explicit orphan reclamation runs.
+    const selected = files.filter(file => predicate(file) && !this.fileBusy(file.path));
     for (const file of selected) this.removals.add(file.path);
     let removed = 0;
     try {

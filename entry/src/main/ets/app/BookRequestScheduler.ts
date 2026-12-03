@@ -179,8 +179,8 @@ export class BookRequestScheduler {
       if (!job.consumers.some((consumer: Consumer): boolean =>
         consumer.cancelled?.() !== true && consumer.canContinue?.() !== false &&
           consumer.canDispatch?.() !== false)) { index += 1; continue; }
-      // Six total requests; reserve one slot for reading, cap preparation at two.
-      if (this.active >= 6 || (job.priority !== 'foreground' && this.active >= 5) ||
+      // Ten total requests; reserve two slots for foreground reading, cap background at two.
+      if (this.active >= 10 || (job.priority !== 'foreground' && this.active >= 8) ||
         (job.priority === 'background' && this.backgroundActive >= 2)) { index += 1; continue; }
       this.queue.splice(index, 1);
       this.active += 1;

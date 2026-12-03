@@ -91,7 +91,6 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'features/settings/ui/RulesManagementPage.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/source/ui/SourceV9TransferPage.ets',
-    'features/source/ui/SourceV9CheckDialog.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/bookshelf/ui/BookshelfPage.ets',
     'features/bookshelf/ui/BookshelfShell.ets',
@@ -473,6 +472,9 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
 
   const settingsOverlay = readEts('features/settings/ui/SettingsSelectOverlay.ets');
   assert.match(settingsOverlay, /ReaderBottomSheet\s*\(/, 'SettingsSelectOverlay must delegate phone modal sheet to ReaderBottomSheet');
+
+  const checkDialog = readEts('features/source/ui/SourceV9CheckDialog.ets');
+  assert.match(checkDialog, /ReaderBottomSheet\s*\(/, 'SourceV9CheckDialog must delegate modal sheet to ReaderBottomSheet');
 
   for (const [rel, retiredHex] of [
     ['features/settings/ui/SettingsSelectOverlay.ets', ['#FF222824', '#FFF7F4EE', '#24FFFFFF', '#1A1E2421']],

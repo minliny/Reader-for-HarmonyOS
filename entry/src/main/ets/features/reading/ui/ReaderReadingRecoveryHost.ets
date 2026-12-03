@@ -222,11 +222,14 @@ export class ReaderReadingRecoveryHost {
     if (!this.lifetime.active(this.lifetime.scope().lifecycleToken) || !this.surface.controlInputEnabled() ||
       identity !== this.bookmarkIdentity()) return;
     if (original !== undefined) {
-      if (!continuing && !original.busy) this.directory.reconcileBookmarks(original.generation, recovery.presentationId);
+      if (!original.busy) {
+        if (continuing) this.directory.continueBookmarks(original.generation, recovery.presentationId);
+        else this.directory.reconcileBookmarks(original.generation, recovery.presentationId);
+      }
       return;
     }
     if (!recovery.bookmarks.visible || recovery.bookmarksBusy === true ||
-      (continuing ? !recovery.canContinueBookmarks : !recovery.bookmarks.canRetry)) return;
+      (continuing ? (!recovery.canContinueBookmarks && recovery.canDiscardBookmarks !== true) : !recovery.bookmarks.canRetry)) return;
     if (continuing) this.directory.continueBookmarks(recovery.bookmarks.generation, recovery.presentationId);
     else this.directory.reconcileBookmarks(recovery.bookmarks.generation, recovery.presentationId);
   }

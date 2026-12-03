@@ -315,7 +315,6 @@ export async function runSourceToggle(
   observation: SourceToggleObservationIdentity | undefined,
   current: () => boolean,
 ): Promise<ConfirmedSourceToggle | undefined> {
-  const clearLoginReport = !enabled && ctx.hasLoginUrl(id);
   const evidence = new ReaderWriteEvidence();
   ctx.observeWrites(evidence);
   try {
@@ -329,32 +328,9 @@ export async function runSourceToggle(
     ctx.observeWrites(undefined);
   }
   ctx.publishReceipt(session, 'toggle', id, evidence.confirmation(), 'reading');
-  if (clearLoginReport) ctx.resetLoginProjection(id);
-  if (!enabled) ctx.deleteDeniedLoginReport(id);
   changed.add(id);
   if (publishImmediately && ctx.isCurrentSession(session)) ctx.presentToggledSources(changed, enabled);
-  if (!enabled && !ctx.handlesSourceCleanup()) {
-    try {
-      // Security policy: disabling a source removes both session and
-      // persistent cookies. Re-enabling starts a fresh login/session.
-      await ctx.clearSourceCookieSession(id);
-    } catch (error) {
-      ctx.logger.error(
-        `Source disabled but cookie-session cleanup failed: sourceId=${id} err=${(error as Error).message}`,
-      );
-    }
-  }
-  let reportCleanupWarning = '';
-  if (clearLoginReport && ctx.isRuntimeCurrent()) {
-    try {
-      const cleared = await ctx.clearSourceCheckReports([id], (): boolean => ctx.isRuntimeCurrent());
-      if (!cleared.supported) reportCleanupWarning = '书源已停用，旧检测报告暂无法清除';
-    } catch (error) {
-      reportCleanupWarning = '书源已停用，未能确认旧检测报告已清除';
-      ctx.logger.warn(`Disabled source report cleanup failed: ${errorMessageOf(error)}`);
-    }
-  }
-  return { id, confirmation: evidence.confirmation(), cleanupWarning: reportCleanupWarning };
+  return { id, confirmation: evidence.confirmation(), cleanupWarning: '' };
 }
 
 export interface SourceBatchToggleFlowContext extends SourceToggleFlowContext {
@@ -387,6 +363,7 @@ export async function runSourceBatchToggles(
   session: number,
   observation: SourceToggleObservationIdentity | undefined,
   onApplied?: () => void,
+  suppressSuccessStatus: boolean = false,
 ): Promise<void> {
   const changed = new Set<string>();
   let last: ConfirmedSourceToggle | undefined;
@@ -435,7 +412,7 @@ export async function runSourceBatchToggles(
     ctx.publishToggleSettled(session, confirmed.id, confirmed.confirmation, 'succeeded', observation, undefined, sources);
     if (cleanupWarning.length > 0) ctx.publishStatus('warning', cleanupWarning);
     else if (incomplete) ctx.publishStatus('warning', '部分书源未完成启停');
-    else if (tickets.length > 1) ctx.publishStatus('success', `已${enabled ? '启用' : '停用'} ${changed.size} 个书源`);
+    else if (tickets.length > 1 && !suppressSuccessStatus) ctx.publishStatus('success', `已${enabled ? '启用' : '停用'} ${changed.size} 个书源`);
     if (changed.size > 0 && !incomplete) onApplied?.();
     if (ctx.shouldScheduleExternalRefresh()) {
       ctx.scheduleExternalSilentRefresh();

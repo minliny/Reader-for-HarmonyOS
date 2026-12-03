@@ -227,6 +227,7 @@ export interface SyncLibraryBackupConfiguration {
   autoBackupFrequency: WebDavAutoBackupFrequency;
   includeOriginals: boolean;
   configured: boolean;
+  backupPasswordMissing?: boolean;
   providerIdentity?: string;
   pendingPublication: boolean;
   publicationUnavailable?: boolean;
@@ -288,7 +289,7 @@ export function syncFailureMessage(error: unknown): string {
   if (failure?.code === 'INVALID_PARAMS' &&
     failure.message === 'WebDAV directory contains no Reader storage backup') return WEBDAV_EMPTY;
   if (failure?.code === 'INVALID_PARAMS' && typeof failure.message === 'string' &&
-    /^(WebDAV (backup |authenticated config |decrypted |restore body |config payload )|invalid WebDAV backup)/.test(failure.message)) {
+    /^(WebDAV (backup |config backup |authenticated config |decrypted |restore body |config payload )|invalid WebDAV backup)/.test(failure.message)) {
     return WEBDAV_INVALID_BACKUP;
   }
   return WEBDAV_FAILURE;

@@ -93,13 +93,35 @@ export class SearchBookProjection {
       acquisition: facts, variables, admittedOrder: previous?.admittedOrder };
     return result;
   }
+  private shallowObjectEqual(left: unknown, right: unknown): boolean {
+    if (left === right) return true;
+    if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object' ||
+      Array.isArray(left) || Array.isArray(right)) return false;
+    const leftObj = left as JsonObject;
+    const rightObj = right as JsonObject;
+    const leftKeys = Object.keys(leftObj);
+    const rightKeys = Object.keys(rightObj);
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (const key of leftKeys) {
+      if (!Object.prototype.hasOwnProperty.call(rightObj, key)) return false;
+      const lv = leftObj[key];
+      const rv = rightObj[key];
+      if (lv === rv) continue;
+      if (lv !== null && rv !== null && typeof lv === 'object' && typeof rv === 'object') {
+        if (JSON.stringify(lv) !== JSON.stringify(rv)) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
   private same(left: SearchBook, right: SearchBook): boolean {
     return left.title === right.title && left.author === right.author &&
-      JSON.stringify(left.authorIdentity) === JSON.stringify(right.authorIdentity) && left.coverUrl === right.coverUrl &&
+      this.shallowObjectEqual(left.authorIdentity, right.authorIdentity) && left.coverUrl === right.coverUrl &&
       left.intro === right.intro && left.kind === right.kind && left.latestChapterTitle === right.latestChapterTitle &&
       left.groupKey === right.groupKey && left.sourceName === right.sourceName && left.category === right.category &&
       left.sourceRuleVersion === right.sourceRuleVersion && left.bookSourceUrl === right.bookSourceUrl &&
-      JSON.stringify(left.acquisition) === JSON.stringify(right.acquisition);
+      this.shallowObjectEqual(left.acquisition, right.acquisition);
   }
 
   async refresh(books: Map<string, SearchBook>, change: BookAcquisitionChange, sources: SearchSource[],

@@ -148,3 +148,33 @@ test('ReaderReadingTopBar renders subtitle reactively inline and always captures
   assert.match(source, /if\s*\(\s*this\.resolvedSubtitle\(\)\.showSource\s*\)/);
   assert.equal(source.includes('this.subtitleSource.trim().length === 0) return;'), false);
 });
+
+test('manga top bar aligns left and matches novel top bar source subtitle and trailing controls', () => {
+  const topBarSource = readFileSync(
+    new URL('../../entry/src/main/ets/ui/chrome/ReaderReadingTopBar.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    topBarSource,
+    /function isReadingControlTopBarVariant\(variant: ReaderReadingTopBarVariant\): boolean\s*\{\s*return variant === 'reading' \|\| variant === 'manga';\s*\}/,
+  );
+  assert.equal(
+    topBarSource.includes('isReadingControlTopBarVariant(this.variant) ? HorizontalAlign.Start : HorizontalAlign.Center'),
+    true,
+  );
+  assert.equal(
+    topBarSource.includes('isReadingControlTopBarVariant(this.variant) ? { left: 8, right: 8 } : 0'),
+    true,
+  );
+  assert.match(topBarSource, /if\s*\(\s*!isReadingControlTopBarVariant\(this\.variant\)\s*\)\s*return;/);
+
+  const mangaChromeSource = readFileSync(
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReaderChrome.ets', import.meta.url),
+    'utf8',
+  );
+  assert.equal(mangaChromeSource.includes('Blank().width(44)'), false);
+  assert.match(mangaChromeSource, /subtitleSource:\s*\$\$\.host\.topBarSourceLabel\(\)/);
+  assert.match(mangaChromeSource, /app\.media\.rc_switch_horizontal/);
+  assert.match(mangaChromeSource, /TYPE_READER_CONTROL_SOURCE_ACTION/);
+  assert.match(mangaChromeSource, /app\.media\.rc_dots/);
+});

@@ -17,8 +17,14 @@ const hooks = registerHooks({
   },
 });
 
-const { classifyRemoteReadingCommandFailure, RemoteReadingGatewayError } =
+const {
+  classifyRemoteReadingCommandFailure,
+  isRemoteReadingCacheFallbackEligible,
+  RemoteReadingGatewayError,
+} =
   await import('../../entry/src/main/ets/common/reading/RemoteReadingContract.ts');
+const { RemoteReadingSourceError } =
+  await import('../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts');
 const { readReadingEntrySnapshot } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
 const { loadInitialReading } =
@@ -185,4 +191,47 @@ test('BookAcquisitionCoordinator preserves manga contentKind across cached sessi
   } finally {
     coordinator.close();
   }
+});
+
+test('RemoteReadingContract classifies SOURCE_DISABLED/EMPTY categories and skips cache fallback for non-HTTP RemoteReadingSourceError', () => {
+  const disabled = classifyRemoteReadingCommandFailure('chapter.content', {
+    message: 'source disabled',
+    details: { category: 'SOURCE_DISABLED' },
+  });
+  assert.equal(disabled.code, 'commandFailed');
+  assert.equal(disabled.category, 'SOURCE_DISABLED');
+
+  const contentEmpty = classifyRemoteReadingCommandFailure('chapter.content', {
+    message: 'empty content',
+    details: { category: 'SOURCE_CONTENT_EMPTY' },
+  });
+  assert.equal(contentEmpty.code, 'invalidResponse');
+  assert.equal(contentEmpty.category, 'SOURCE_CONTENT_EMPTY');
+
+  const tocEmpty = classifyRemoteReadingCommandFailure('book.toc', {
+    message: 'empty toc',
+    details: { category: 'SOURCE_TOC_EMPTY' },
+  });
+  assert.equal(tocEmpty.code, 'emptyToc');
+  assert.equal(tocEmpty.category, 'SOURCE_TOC_EMPTY');
+
+  for (const kind of [
+    'SOURCE_UNAVAILABLE',
+    'SOURCE_AUTH_REQUIRED',
+    'SOURCE_PAYWALL',
+    'SOURCE_TOC_EMPTY',
+    'SOURCE_CONTENT_EMPTY',
+    'SOURCE_PARSE_FAILED',
+    'LOCAL_BOOK_UNMATERIALIZED',
+  ] as const) {
+    assert.equal(
+      isRemoteReadingCacheFallbackEligible(new RemoteReadingSourceError(kind, `err ${kind}`, 'chapter.content')),
+      false,
+      `expected cache fallback disabled for ${kind}`,
+    );
+  }
+  assert.equal(
+    isRemoteReadingCacheFallbackEligible(new RemoteReadingSourceError('SOURCE_HTTP_FAILED', 'http 503', 'chapter.content')),
+    true,
+  );
 });

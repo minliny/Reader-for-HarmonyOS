@@ -132,6 +132,8 @@ export struct BookshelfPage {
   private projectionQueued: boolean = false;
   private filterPublicationQueued: boolean = false;
   private projectionGeneration: number = 0;
+  private visibleBookMap: Map<string, ShelfBook> = new Map();
+  private visibleBookMapDirty: boolean = true;
   @State private viewModeSnapshot: BookshelfViewModeSnapshot = { canonical: undefined };
   private readonly viewModeHost: BookshelfViewModeHost = BookshelfViewModeHost.instance;
   private viewModeRevision: number = 0;
@@ -549,7 +551,10 @@ export struct BookshelfPage {
       (opacity: number): void => { this.filterContentOpacity = opacity; });
   }
 
-  private onProjectionPropsChanged(): void { if (this.mounted) this.queueShelfProjection(); }
+  private onProjectionPropsChanged(): void {
+    this.visibleBookMapDirty = true;
+    if (this.mounted) this.queueShelfProjection();
+  }
   private hasActiveFilters(): boolean { return hasActiveBookshelfFilters(this.contentFilter, this.sourceFilter); }
 
   private filterDisplayState(): BookshelfFilterDisplayState {
@@ -579,6 +584,7 @@ export struct BookshelfPage {
   }
 
   private onShelfFiltersChanged(): void {
+    this.visibleBookMapDirty = true;
     const display = this.filterDisplayState();
     if (this.actionBook !== undefined && (display.pendingServerFilter || this.currentVisibleBook(this.actionBook) === undefined))
       this.dismissBookActionSheet(this.actionSheetId, this.actionBook);
@@ -836,6 +842,7 @@ export struct BookshelfPage {
   }
 
   private onBooksChanged(): void {
+    this.visibleBookMapDirty = true;
     if (this.books.length === 0 && this.continueReading === undefined && this.failedCoverUrls.length > 0) {
       this.coverFailureGeneration++;
       this.failedCoverUrls = [];
@@ -846,9 +853,27 @@ export struct BookshelfPage {
     this.queueShelfProjection();
   }
 
+  private visibleBookMapKey(book: ShelfBook): string {
+    return `${book.sourceId}\0${book.bookId}\0${book.addedAt}`;
+  }
+
+  private syncVisibleBookMap(visible: ShelfBook[]): void {
+    this.visibleBookMap.clear();
+    for (let i = 0; i < visible.length; i += 1) {
+      const candidate = visible[i];
+      this.visibleBookMap.set(this.visibleBookMapKey(candidate), candidate);
+    }
+    this.visibleBookMapDirty = false;
+  }
+
   private rebuildShelfProjection(): void {
-    if (this.filterDisplayState().pendingServerFilter) return;
+    if (this.filterDisplayState().pendingServerFilter) {
+      this.visibleBookMap.clear();
+      this.visibleBookMapDirty = true;
+      return;
+    }
     const result = buildShelfProjectionRows(this.books, this.sourceFilter, this.contentFilter, this.viewportEnv());
+    this.syncVisibleBookMap(result.visible);
     this.visibleBookCount = result.visible.length;
     const restore = resolveBookshelfRestoreNeeded(this.rowDataSource.booksAt(0)[0],
       result.rows.length > 0 ? result.rows[0][0] : undefined, result.wide, this.projectedWideLayout,
@@ -863,9 +888,11 @@ export struct BookshelfPage {
 
   private currentVisibleBook(book: ShelfBook): ShelfBook | undefined {
     if (this.filterDisplayState().pendingServerFilter) return undefined;
-    return buildShelfProjectionRows(this.books, this.sourceFilter, this.contentFilter, this.viewportEnv()).visible
-      .find((candidate: ShelfBook): boolean =>
-        candidate.sourceId === book.sourceId && candidate.bookId === book.bookId && candidate.addedAt === book.addedAt);
+    if (this.visibleBookMapDirty) {
+      const result = buildShelfProjectionRows(this.books, this.sourceFilter, this.contentFilter, this.viewportEnv());
+      this.syncVisibleBookMap(result.visible);
+    }
+    return this.visibleBookMap.get(this.visibleBookMapKey(book));
   }
 
   private publishVisibleReadingBooks(): void {

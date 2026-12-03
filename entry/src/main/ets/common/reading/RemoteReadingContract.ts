@@ -18,7 +18,9 @@ export type RemoteReadingErrorCode =
 export type RemoteReadingFailureCategory = 'CACHE_MISSING' | 'CACHE_DERIVED_CORRUPT' |
   'STORAGE_FAILURE' | 'CANCELLED' | 'IDENTITY_MISMATCH' | 'SOURCE_VERSION_CHANGED' | 'SOURCE_SWITCH_PENDING' |
   'SOURCE_HTTP_FAILED' | 'SOURCE_RESPONSE_FORMAT' | 'SOURCE_RULE_FAILED' |
-  'SOURCE_TOC_EMPTY' | 'SOURCE_CONTENT_EMPTY' | 'POSITION_CONTEXT_STALE' | 'NETWORK_ENVIRONMENT';
+  'SOURCE_TOC_EMPTY' | 'SOURCE_CONTENT_EMPTY' | 'SOURCE_DISABLED' | 'SOURCE_UNAVAILABLE' |
+  'SOURCE_AUTH_REQUIRED' | 'SOURCE_PAYWALL' | 'LOCAL_BOOK_UNMATERIALIZED' |
+  'POSITION_CONTEXT_STALE' | 'NETWORK_ENVIRONMENT';
 
 export type RemoteReadingHostCapabilityId =
   'httpExecute' | 'responseCharsetDecoding' | 'platformCookieJar' |
@@ -370,6 +372,15 @@ export function classifyRemoteReadingCommandFailure(
     }
     return new RemoteReadingGatewayError('storageFailure', message, command, undefined, diagnostic, error);
   }
+  if (category === 'SOURCE_DISABLED') {
+    return new RemoteReadingGatewayError('commandFailed', message, command, undefined, diagnostic, error, 'SOURCE_DISABLED');
+  }
+  if (category === 'SOURCE_CONTENT_EMPTY') {
+    return new RemoteReadingGatewayError('invalidResponse', message, command, undefined, diagnostic, error, 'SOURCE_CONTENT_EMPTY');
+  }
+  if (category === 'SOURCE_TOC_EMPTY') {
+    return new RemoteReadingGatewayError('emptyToc', message, command, undefined, diagnostic, error, 'SOURCE_TOC_EMPTY');
+  }
   if (category === 'SOURCE_HTTP_FAILED') {
     const cause = details?.['cause'];
     const transport = cause !== null && typeof cause === 'object' && !Array.isArray(cause) ? cause as JsonObject : details;
@@ -404,8 +415,14 @@ export function classifyRemoteReadingCommandFailure(
  * of being disguised by an older cached projection.
  */
 export function isRemoteReadingCacheFallbackEligible(error: unknown): boolean {
-  return error instanceof RemoteReadingGatewayError &&
-    (error.code === 'commandFailed' || error.code === 'unsupportedHostCapability' || error.code === 'networkEnvironment');
+  if (!(error instanceof RemoteReadingGatewayError)) return false;
+  if (error.category === 'LOCAL_BOOK_UNMATERIALIZED' || error.category === 'SOURCE_UNAVAILABLE' ||
+    error.category === 'SOURCE_AUTH_REQUIRED' || error.category === 'SOURCE_PAYWALL' ||
+    error.category === 'STORAGE_FAILURE' || error.category === 'POSITION_CONTEXT_STALE' ||
+    error.category === 'SOURCE_SWITCH_PENDING' || error.category === 'SOURCE_RESPONSE_FORMAT') {
+    return false;
+  }
+  return error.code === 'commandFailed' || error.code === 'unsupportedHostCapability' || error.code === 'networkEnvironment';
 }
 
 function upsertRemoteReadingVariable(

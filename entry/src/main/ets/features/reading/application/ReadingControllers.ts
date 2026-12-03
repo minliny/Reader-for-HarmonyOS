@@ -1,4 +1,5 @@
 export { ReaderAppearanceGateway as ReaderAppearanceController } from './ReaderAppearanceGateway';
+export { LocalBookImportGateway as LocalBookImportController } from '../../../app/services/LocalBookImportService';
 export { ReaderChineseConversionGateway as ReaderChineseConversionController } from './ReaderChineseConversionGateway';
 export { ReaderControlReplaceGateway as ReaderControlReplaceController } from './ReaderControlReplaceGateway';
 export { ReaderDirectoryRulesGateway as ReaderDirectoryRulesController } from './ReaderDirectoryRulesGateway';

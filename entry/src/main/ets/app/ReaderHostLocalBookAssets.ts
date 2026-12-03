@@ -652,10 +652,15 @@ export class ReaderHostLocalBookAssets {
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw) as unknown;
-    } catch (_) {
-      throw new Error('pending local import finalize queue is not valid JSON');
+      return this.decodePendingLocalImportFinalizeDocument(parsed);
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'ReaderHostAssets',
+        'quarantining corrupt pending local import finalize queue: %{private}s', errorMessageOf(error));
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`).catch(async (): Promise<void> => {
+        await fileIo.unlink(path).catch((): void => {});
+      });
+      return [];
     }
-    return this.decodePendingLocalImportFinalizeDocument(parsed);
   }
 
   private decodePendingLocalImportFinalizeDocument(value: unknown): PendingLocalImportFinalize[] {

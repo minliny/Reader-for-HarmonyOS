@@ -184,16 +184,16 @@ export class ReaderControlPanelRuntimeHost {
     this.onRuntimeEnabledChanged();
     this.host.minimum.registerFonts();
     this.geo = new ReaderControlGeometry(this.layoutGeometry.isExpanded());
-    this.host.minimum.warmFonts();
     const lifecycle = this.runtimeLifecycle;
     if (!this.host.paint().controlActorsRetained && this.host.facts().geometry.verification?.observing() !== true) {
       this.prewarmTimer = setTimeout((): void => {
         this.prewarmTimer = -1;
         if (this.runtimeMounted && lifecycle === this.runtimeLifecycle && !this.host.paint().controlActorsRetained &&
           this.host.facts().geometry.verification?.observing() !== true) {
+          this.host.minimum.warmFonts();
           this.host.paint().controlActorsRetained = true;
         }
-      }, 280);
+      }, 1200);
     }
   }
 

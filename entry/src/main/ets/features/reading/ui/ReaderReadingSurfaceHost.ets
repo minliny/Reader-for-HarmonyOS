@@ -974,7 +974,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           onAppearanceNoticeAction: (generation: number): void => $$.actors.preferences.retryAppearanceSaveRecovery(generation),
           onTtsConfigurationNoticeAction: (generation: number): void => $$.actors.speech.openTtsConfigurationRecovery(generation),
           onReplaceNoticeAction: (generation: number): void => $$.actors.controls.openReplaceRecovery(generation),
-        }).zIndex(12);
+        }).zIndex(12)
+          .hitTestBehavior($$.actors.recovery.inputCurrent() ? HitTestMode.Transparent : HitTestMode.None);
       }
     }
     .width('100%')

@@ -333,8 +333,10 @@ export struct LocalBookDetailCatalogSection {
   @Prop currentChapterIndex: number = -1;
   @Prop directoryFocusId: string = '';
   @Prop pressedAction: string = '';
+  @Prop retryLabel: string = '';
   canActOnPreview: (entry: LocalReadingTocEntry) => boolean = (_entry: LocalReadingTocEntry): boolean => false;
   onOpenDirectory: () => void = (): void => {};
+  onRetryCatalog: () => void = (): void => {};
   onSelectChapter: (index: number) => void = (_index: number): void => {};
   onObservePress: (action: string, event: TouchEvent, enabled: boolean) => void =
     (_action: string, _event: TouchEvent, _enabled: boolean): void => {};
@@ -396,8 +398,12 @@ export struct LocalBookDetailCatalogSection {
     Column({ space: 8 }) {
       this.standardCatalogHeading();
       if (this.previewChapters.length === 0) {
-        ReaderPageState({ title: this.emptyMessage, loading: this.catalogBusy })
-          .padding({ top: 24, bottom: 24 });
+        ReaderPageState({
+          title: this.emptyMessage,
+          loading: this.catalogBusy,
+          actionLabel: !this.catalogBusy ? this.retryLabel : '',
+          onAction: (): void => { this.onRetryCatalog(); },
+        }).padding({ top: 24, bottom: 24 });
       } else if (this.wide) {
         Column({ space: 8 }) {
           ForEach([0, 2, 4], (start: number): void => {

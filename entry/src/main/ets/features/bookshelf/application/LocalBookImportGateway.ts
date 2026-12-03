@@ -3,19 +3,25 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../app/ErrorMessage';
 import {
+  BOOKSHELF_DROP_FILE_LIMIT,
+  clearLocalBookRematerializeFailureMessage,
+  LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
+  localBookRematerializeFailureMessage,
   LocalBookSelectionFailure,
   localImportFailure,
+  recordLocalBookRematerializeFailureMessage,
   type LocalImportBatch,
   type LocalImportFailure,
   type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
-import { BOOKSHELF_DROP_FILE_LIMIT } from './BookshelfFileDrop';
 import type {
   LocalBookAssetCommit,
   LocalBookInput,
   LocalBookPreparation,
 } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { LocalReadingFlowGateway } from '../../../app/services/LocalReadingService';
+import { isLocalBookPositionMigrationRequiredError } from '../../../app/services/RemoteContentAdmission';
 
 export type { LocalImportBatch, LocalImportItem };
 
@@ -27,6 +33,7 @@ const DOMAIN = 0x5244;
  * file paths, rollback tokens, or Core result envelopes.
  */
 export class LocalBookImportGateway {
+  private static readonly rematerializeInFlight: Map<string, Promise<boolean>> = new Map<string, Promise<boolean>>();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -89,11 +96,23 @@ export class LocalBookImportGateway {
     let persistenceStarted = false;
     let shelfAddStarted = false;
     try {
-      if (preserveExisting && await this.bookshelf.loadShelfBook('local', selection.input.bookId) !== undefined) {
-        // A second copy of the same bytes can replenish a missing original.
-        // Leave existing catalog metadata, progress, bookmarks and notes alone.
-        await this.runtimeOwner.commitLocalBookInput(selection.input);
-        return { fileName: selection.input.fileName, state: 'success', disposition: 'existing' };
+      if (preserveExisting) {
+        const existing = await this.bookshelf.loadShelfBook('local', selection.input.bookId);
+        if (existing !== undefined && existing.localOriginalMissing !== true) {
+          let tocReadable = false;
+          try {
+            const toc = await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(selection.input.bookId);
+            tocReadable = toc.entries.length > 0;
+          } catch (_) {
+            tocReadable = false;
+          }
+          if (tocReadable) {
+            // A second copy of the same bytes can replenish a missing original.
+            // Leave existing catalog metadata, progress, bookmarks and notes alone.
+            await this.runtimeOwner.commitLocalBookInput(selection.input);
+            return { fileName: selection.input.fileName, state: 'success', disposition: 'existing' };
+          }
+        }
       }
       const parsed = await this.runtimeOwner.request('import.parse', {
         kind: 'localBook',
@@ -305,5 +324,73 @@ export class LocalBookImportGateway {
   private nextTransactionId(bookId: string): string {
     this.transactionSequence += 1;
     return `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`;
+  }
+
+  /** Accurate user-facing failure copy from the last rematerialization attempt for `bookId`. */
+  static rematerializeFailureMessage(bookId: string): string {
+    return localBookRematerializeFailureMessage(bookId);
+  }
+
+  /** Re-materialize a retained local `.source` copy when restore fence or partial DB state left the book unadopted. */
+  rematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
+    const normalized = bookId.trim();
+    if (normalized.length === 0) return Promise.resolve(false);
+    const active = LocalBookImportGateway.rematerializeInFlight.get(normalized);
+    if (active !== undefined) return active;
+    const task = this.runRematerializeRetainedLocalBook(normalized, fileNameHint)
+      .finally((): void => {
+        if (LocalBookImportGateway.rematerializeInFlight.get(normalized) === task) {
+          LocalBookImportGateway.rematerializeInFlight.delete(normalized);
+        }
+      });
+    LocalBookImportGateway.rematerializeInFlight.set(normalized, task);
+    return task;
+  }
+
+  private async runRematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
+    clearLocalBookRematerializeFailureMessage(bookId);
+    const filePath = await this.runtimeOwner.retainedLocalBookSourcePath?.(bookId, (): boolean => true);
+    if (filePath === undefined || filePath.trim().length === 0) return false;
+    let rawHint = fileNameHint?.trim() ?? '';
+    if (rawHint.length === 0) {
+      const shelf = await this.bookshelf.loadShelfBook('local', bookId).catch((): undefined => undefined);
+      rawHint = shelf?.title?.trim() ?? '';
+    }
+    const sanitizedHint = rawHint.replace(/[/\\:\u0000-\u001f\u007f]+/g, ' ').trim();
+    const baseName = sanitizedHint.length > 0 ? sanitizedHint : (bookId.replace(/^local:/, '') || 'local-book');
+    const hasExt = /\.(txt|epub|mobi|azw|azw3|fb2|umd|cbz|cbr|pdf)$/i.test(baseName);
+    const defaultExt = filePath.toLowerCase().endsWith('.epub') ? '.epub' : '.txt';
+    const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
+    let rollbackToken: JsonObject | undefined = undefined;
+    try {
+      const parsed = await this.runtimeOwner.request('import.parse', {
+        kind: 'localBook',
+        input: { bookId, filePath, fileName },
+      });
+      const preview = this.requiredObject(parsed.data, 'preview');
+      const summary = this.requiredObject(preview, 'summary');
+      const integrity = this.requiredObject(summary, 'integrity');
+      if (integrity['schemaVersion'] !== 1 ||
+        (integrity['readability'] !== 'complete' && integrity['readability'] !== 'recoverable')) {
+        return false;
+      }
+      const persisted = await this.runtimeOwner.request('import.persist', {
+        transactionId: this.nextTransactionId(bookId),
+        parsed: parsed.data,
+      });
+      rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
+      await this.finalizeCommittedImport(rollbackToken);
+      hilog.info(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook succeeded');
+      return true;
+    } catch (error) {
+      if (isLocalBookPositionMigrationRequiredError(error)) {
+        recordLocalBookRematerializeFailureMessage(bookId, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE);
+      }
+      hilog.warn(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook failed: %{private}s', errorMessageOf(error));
+      if (rollbackToken !== undefined) {
+        await this.runtimeOwner.request('import.rollback', { rollbackToken }).catch((): void => {});
+      }
+      return false;
+    }
   }
 }

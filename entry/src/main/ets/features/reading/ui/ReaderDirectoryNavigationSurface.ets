@@ -7,7 +7,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import { ReaderDirectoryTrace } from './ReaderDirectoryTrace';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
-import { prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
+import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey,
@@ -142,7 +142,8 @@ export struct ReaderDirectoryNavigationSurface {
     this.mounted = true;
     this.inputOwnerKey = this.currentInputOwnerKey();
     if (this.mangaDisplay) {
-      void this.prepareMangaFonts();
+      this.mangaFontsReady = mangaSheetFontsReady();
+      if (!this.mangaFontsReady) void this.prepareMangaFonts();
     }
     this.scrollIntentUnsubscribe = readerDirectoryObserveScrollIntent(readerDirectoryScopeKey(this.sourceId, this.bookId),
       (): void => this.onProgrammaticScrollIntent());
@@ -468,18 +469,23 @@ export struct ReaderDirectoryNavigationSurface {
     // The permanent tablet catalog can mount without a phone-sheet opening.
     // Admit neither its tree nor its fallback text before the same receipts.
     // Novel callers preserve their existing direct navigation task.
-    const opening = this.mangaDisplay ? this.prepareMangaFonts().then((ready: boolean): Promise<ReaderDirectoryNavigationReady | undefined> | undefined => {
-      if (!this.mounted || generation !== this.generation || this.bookId !== bookId || this.sourceId !== sourceId) return undefined;
-      if (!ready) throw new Error('manga directory fonts are unavailable');
-      if (!this.interactionEnabled) {
-        this.generation += 1;
-        this.openingGeneration = -1;
-        this.pendingRefresh = true;
-        this.pendingQueryRefresh = false;
-        return undefined;
-      }
-      return prepare();
-    }) : prepare();
+    const opening = this.mangaDisplay && !this.mangaFontsReady ?
+      Promise.all([this.prepareMangaFonts(), prepare()]).then(
+        (results: [boolean, ReaderDirectoryNavigationReady | undefined]): ReaderDirectoryNavigationReady | undefined => {
+          const ready = results[0];
+          const prepared = results[1];
+          if (!this.mounted || generation !== this.generation || this.bookId !== bookId || this.sourceId !== sourceId) return undefined;
+          if (!ready) throw new Error('manga directory fonts are unavailable');
+          if (!this.interactionEnabled) {
+            this.generation += 1;
+            this.openingGeneration = -1;
+            this.pendingRefresh = true;
+            this.pendingQueryRefresh = false;
+            return undefined;
+          }
+          return prepared;
+        },
+      ) : prepare();
     void opening
       .then(async (ready: ReaderDirectoryNavigationReady | undefined): Promise<void> => {
         trace.step('response', ready === undefined ? 'unavailable' : 'ready');
@@ -749,6 +755,7 @@ export struct ReaderDirectoryNavigationSurface {
               listPaddingTop: this.listPaddingTop, listPaddingBottom: this.listPaddingBottom,
               scrollLayout: this.scrollLayout,
               edgeEffectMode: this.edgeEffectMode, interactionEnabled: this.interactionEnabled && !this.awaitingRulesRefresh,
+              chapterEntries: this.chapterEntries,
               directoryPublication: this.directoryPublication, directoryEntriesRevision: this.directoryEntriesRevision,
               chapterDownloadEnabled: this.chapterDownloadEnabled,
               chapterDownloadActionsEnabled: this.chapterDownloadActionsEnabled,

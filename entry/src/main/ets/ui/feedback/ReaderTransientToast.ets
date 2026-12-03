@@ -16,6 +16,7 @@ import {
   registerReaderTransientHost,
   unregisterReaderTransientHost,
   retireReaderTransientToast,
+  invokeReaderTransientAction,
   readerTransientTextObserver,
   createReaderTransientToastState,
   type ReaderTransientTextObserver,
@@ -35,6 +36,7 @@ export struct ReaderTransientToast {
   @Watch('toastChanged') private toast: ReaderTransientToastState = createReaderTransientToastState();
   @Prop priority: number = 0;
   @Prop bounded: boolean = false;
+  @Prop bottomOffset: number = 0;
   @StorageProp(READER_TRANSIENT_HOST_STORAGE_KEY) @Watch('toastChanged') private activeHost: number = 0;
   private hostId: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -80,7 +82,7 @@ export struct ReaderTransientToast {
       if (this.displayed) {
         Row() {
           Stack({ alignContent: Alignment.Center }) {
-            Text(this.toast.tone === 'success' ? '✓' : this.toast.tone === 'error' ? '!' : 'i')
+            Text(this.markGlyph())
               .fontFamily(MESSAGE_TITLE.fontFamily)
               .fontWeight(MESSAGE_TITLE.fontWeight)
               // This status mark is the glyph inside a fixed22vp icon.
@@ -120,6 +122,20 @@ export struct ReaderTransientToast {
           .layoutWeight(1)
           .margin({ left: 10 })
           .alignItems(HorizontalAlign.Start);
+
+          if ((this.toast.actionLabel?.trim().length ?? 0) > 0) {
+            Button(this.toast.actionLabel ?? '', { type: ButtonType.Capsule, stateEffect: false })
+              .constraintSize({ minHeight: 30 })
+              .padding({ left: 12, right: 12 })
+              .margin({ left: 6, right: -4 })
+              .fontFamily(MESSAGE_ACTION.fontFamily)
+              .fontWeight(FontWeight.Bold)
+              .fontSize(13)
+              .fontColor(readerAppColor(this.toastInkRole(), this.appThemeScheme))
+              .backgroundColor(readerAppColor('TOK_MESSAGE_TAG', this.appThemeScheme))
+              .responseRegion({ x: -4, y: -7, width: '100%', height: 44 })
+              .onClick((): void => this.triggerAction());
+          }
         }
         .width('100%')
         .id(this.toastVerificationId(false))
@@ -131,7 +147,8 @@ export struct ReaderTransientToast {
           { width: 1, color: readerAppColor('TOK_MESSAGE_FEEDBACK_BORDER', this.appThemeScheme) })
         .shadow(readerSurfaceElevation('dialog', this.appThemeScheme))
         .opacity(this.toastOpacity)
-        .translate({ y: this.toastOffsetY });
+        .translate({ y: this.toastOffsetY })
+        .hitTestBehavior(this.hasAction() ? HitTestMode.Default : HitTestMode.None);
       }
     }
     .width('100%')
@@ -149,7 +166,29 @@ export struct ReaderTransientToast {
     })
     .zIndex(1000)
     .visibility(this.displayed ? Visibility.Visible : Visibility.Hidden)
-    .hitTestBehavior(HitTestMode.None);
+    .hitTestBehavior(this.hasAction() ? HitTestMode.Transparent : HitTestMode.None);
+  }
+
+  private hasAction(): boolean {
+    return this.displayed && (this.toast.actionLabel?.trim().length ?? 0) > 0;
+  }
+
+  private markGlyph(): string {
+    const custom = this.toast.mark?.trim() ?? '';
+    if (custom.length > 0) return custom;
+    return this.toast.tone === 'success' ? '✓' : this.toast.tone === 'error' ? '!' : 'i';
+  }
+
+  private triggerAction(): void {
+    const generation = this.handledGeneration;
+    if (!this.displayed || generation < 0 || this.toast.generation !== generation) return;
+    this.clearDismissTimer();
+    invokeReaderTransientAction(generation, this.hostId);
+    const next = AppStorage.get<ReaderTransientToastState>(READER_TRANSIENT_TOAST_STORAGE_KEY);
+    if (!(next?.visible === true && next.generation !== generation)) {
+      this.displayed = false;
+      this.toastOpacity = 0;
+    }
   }
 
   private toastBackgroundRole(): 'TOK_DANGER' | 'TOK_MESSAGE_FEEDBACK' {
@@ -217,6 +256,7 @@ export struct ReaderTransientToast {
   }
 
   private toastBottomInset(): number {
+    if (this.bottomOffset > 0) return this.bottomOffset;
     if (this.bounded) return 16;
     if (this.metricsRevision < 0) return 52;
     const metrics = readerWindowMetrics();

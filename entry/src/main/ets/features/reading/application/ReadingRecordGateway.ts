@@ -201,7 +201,32 @@ export class ReadingRecordGateway {
         this.lastConfirmedReadAt = Math.max(this.lastConfirmedReadAt, intent.readAt);
         this.admitInbox();
       });
+      await this.clearConfirmedJournal(intent.acceptanceId);
     }
+  }
+
+  private async clearConfirmedJournal(acceptanceId: string): Promise<void> {
+    const prior = ReadingRecordGateway.writeTail;
+    let release: () => void = (): void => {};
+    ReadingRecordGateway.writeTail = new Promise<void>((resolve): void => { release = resolve; });
+    await prior;
+    try {
+      this.assertCurrent();
+      const store = await this.ensureStore();
+      const journal = await this.readJournal(store);
+      if (journal?.phase === 'confirmed' && journal.acceptanceId === acceptanceId) {
+        await this.serializedStore(async (): Promise<void> => {
+          this.assertCurrent();
+          await store.put(READING_RECORD_JOURNAL_KEY, '');
+          await store.flush();
+        });
+      }
+    } catch (error) {
+      try {
+        hilog.warn(0x5244, 'Reader', 'Reading duration confirmed journal cleanup deferred: %{public}s',
+          this.diagnosticError('journal.clear', error).diagnostic);
+      } catch (_logError) { /* Best-effort cleanup stays non-fatal. */ }
+    } finally { release(); }
   }
 
   private stagePending(): Promise<void> { return this.mutateOutbox((): void => this.admitInbox()); }
@@ -416,7 +441,18 @@ export class ReadingRecordGateway {
       if (journal.phase === 'confirmed') {
         // This phase was written only after an actual Core ACK/exact receipt.
         // It is retained until this flush ACK, before admitting the next delta.
-        if (head === undefined || head.sequence < journal.sequence) throw new ReadingRecordRecoveryError('blocked', '阅读时长水位已被重置，无法安全继续。');
+        if (head === undefined || head.sequence < journal.sequence) {
+          try {
+            hilog.warn(0x5244, 'Reader', 'Reading duration confirmed journal ahead of restored Core watermark; clearing stale journal');
+          } catch (_logError) { /* hilog failure must not block recovery */ }
+          await this.serializedStore(async (): Promise<void> => {
+            this.assertCurrent();
+            await store.put(READING_RECORD_JOURNAL_KEY, '');
+            await store.flush();
+          });
+          if (journal.receipt !== undefined) return journal.receipt.record;
+          throw new ReadingRecordRecoveryError('blocked', '已确认时长缺少精确回执，已停止覆盖。');
+        }
         if (head.sequence === journal.sequence) { this.checkReceipt(head, journal); return head.record; }
         // An already-confirmed historical delta needs no new native write. Its
         // current caller cannot claim the latest receipt is that old operation.
@@ -484,27 +520,48 @@ export class ReadingRecordGateway {
       throw new ReadingRecordRecoveryError('blocked', '阅读时长回执与待核对记录不一致，已拒绝再次累计。');
   }
 
+  private async clearInvalidJournal(store: preferences.Preferences, reason: string): Promise<undefined> {
+    try {
+      hilog.warn(0x5244, 'Reader', 'Clearing invalid reading duration journal: %{public}s', reason);
+    } catch (_logError) { /* hilog failure must not block recovery */ }
+    await this.serializedStore(async (): Promise<void> => {
+      this.assertCurrent();
+      await store.put(READING_RECORD_JOURNAL_KEY, '');
+      await store.flush();
+    });
+    return undefined;
+  }
+
   private async readJournal(store: preferences.Preferences): Promise<ReadingRecordJournal | undefined> {
     const raw = await store.get(READING_RECORD_JOURNAL_KEY, '');
-    if (typeof raw !== 'string')
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长待核对记录格式不合法，已保留并停止覆盖。');
+    if (typeof raw !== 'string') {
+      return this.clearInvalidJournal(store, 'non_string');
+    }
     if (raw.length === 0) return undefined;
-    if (raw.length > 262144) throw new ReadingRecordRecoveryError('blocked', '阅读时长记录超过有限容量，已停止覆盖。');
+    if (raw.length > 262144) {
+      return this.clearInvalidJournal(store, 'oversize');
+    }
     let parsed: unknown;
     try { parsed = JSON.parse(raw) as unknown; } catch (_parseError) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长待核对记录格式不合法，已保留并停止覆盖。');
+      return this.clearInvalidJournal(store, 'json_parse');
     }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长待核对记录格式不合法，已保留并停止覆盖。');
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return this.clearInvalidJournal(store, 'non_object');
+    }
     const value = parsed as ReadingRecordJournal;
     if ((value.phase !== 'pending' && value.phase !== 'confirmed') || typeof value.acceptanceId !== 'string' || value.acceptanceId.length === 0 || value.acceptanceId.length > 256 ||
       typeof value.deviceId !== 'string' || value.deviceId.length === 0 || value.deviceId.length > 128 || typeof value.bookName !== 'string' || value.bookName.trim().length === 0 || this.utf8Bytes(value.bookName) > 4096 ||
       !Number.isSafeInteger(value.sequence) || value.sequence <= 0 || value.operationId !== `${value.deviceId}/${value.sequence}` ||
-      !Number.isSafeInteger(value.elapsedMillis) || value.elapsedMillis <= 0 || !Number.isSafeInteger(value.readAt) || value.readAt < 0)
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长待核对记录格式不合法，已保留并停止覆盖。');
+      !Number.isSafeInteger(value.elapsedMillis) || value.elapsedMillis <= 0 || !Number.isSafeInteger(value.readAt) || value.readAt < 0) {
+      return this.clearInvalidJournal(store, 'schema_invalid');
+    }
     if (value.phase === 'confirmed') {
-      value.receipt = this.decodeReceipt(value.receipt);
-      this.checkReceipt(value.receipt, value);
+      try {
+        value.receipt = this.decodeReceipt(value.receipt);
+        this.checkReceipt(value.receipt, value);
+      } catch (_receiptError) {
+        return this.clearInvalidJournal(store, 'receipt_invalid');
+      }
     }
     return value;
   }

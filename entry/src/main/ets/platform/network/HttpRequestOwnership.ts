@@ -100,7 +100,8 @@ const MAX_DNS_COHORT_HOPS = 8;
 const DNS_CLEAN_PROOF_WINDOW_MS = 100;
 
 function sameDirectPin(left: HttpDnsAdmission, right: HttpDnsAdmission): boolean {
-  return left.route === 'direct' && right.route === 'direct' && left.directAdmissionScope !== undefined &&
+  return (left.route === 'direct' || left.route === 'systemSynthetic') &&
+    left.route === right.route && left.directAdmissionScope !== undefined &&
     left.directAdmissionScope === right.directAdmissionScope && left.addresses.length === right.addresses.length &&
     left.addresses.every((address: string, index: number): boolean => address === right.addresses[index]);
 }
@@ -126,7 +127,7 @@ export class HttpDnsHopQueue<Target extends HttpDnsAdmission, Result> {
       const cohort: HttpDnsCohortMember<Target, Result>[] = [];
       owned.collecting = cohort;
       members = cohort;
-      setTimeout((): void => this.seal(host, owned, cohort), 0);
+      Promise.resolve().then((): void => this.seal(host, owned, cohort));
     }
     const cohort = members;
     return new Promise<Result>((resolve, reject): void => {
@@ -266,6 +267,7 @@ export class HttpDnsHopQueue<Target extends HttpDnsAdmission, Result> {
 export interface HttpDnsLookupCoordinatorOptions {
   readonly maxConcurrent?: number;
   readonly cacheTtlMs?: number;
+  readonly negativeCacheTtlMs?: number;
   readonly maxCacheEntries?: number;
   readonly retryDelayMs?: number;
   readonly now?: () => number;
@@ -276,24 +278,32 @@ interface HttpDnsCacheEntry {
   readonly expiresAt: number;
 }
 
+interface HttpDnsNegativeCacheEntry {
+  readonly error: unknown;
+  readonly expiresAt: number;
+}
+
 /**
  * Serializes and bounds concurrent DNS lookups per network/host key with
- * single-flight coalescing, short-TTL positive caching, and one transient retry.
+ * single-flight coalescing, short-TTL positive/negative caching, and one transient retry.
  */
 export class HttpDnsLookupCoordinator {
   private readonly maxConcurrent: number;
   private readonly cacheTtlMs: number;
+  private readonly negativeCacheTtlMs: number;
   private readonly maxCacheEntries: number;
   private readonly retryDelayMs: number;
   private readonly now: () => number;
   private readonly inFlight = new Map<string, Promise<string[]>>();
   private readonly cache = new Map<string, HttpDnsCacheEntry>();
+  private readonly negativeCache = new Map<string, HttpDnsNegativeCacheEntry>();
   private readonly waiters: (() => void)[] = [];
   private activeCount: number = 0;
 
   constructor(options: HttpDnsLookupCoordinatorOptions = {}) {
     this.maxConcurrent = Math.max(1, options.maxConcurrent ?? 6);
     this.cacheTtlMs = Math.max(0, options.cacheTtlMs ?? 30_000);
+    this.negativeCacheTtlMs = Math.max(0, options.negativeCacheTtlMs ?? 30_000);
     this.maxCacheEntries = Math.max(1, options.maxCacheEntries ?? 256);
     this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 250);
     this.now = options.now ?? ((): number => Date.now());
@@ -301,11 +311,15 @@ export class HttpDnsLookupCoordinator {
 
   clearCache(): void {
     this.cache.clear();
+    this.negativeCache.clear();
   }
 
   resolve(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
     const cached = this.readPositiveCache(key);
     if (cached !== undefined) return Promise.resolve(cached);
+
+    const cachedFailure = this.readNegativeCache(key);
+    if (cachedFailure !== undefined) return Promise.reject(cachedFailure);
 
     const existing = this.inFlight.get(key);
     if (existing !== undefined) {
@@ -333,6 +347,7 @@ export class HttpDnsLookupCoordinator {
   }
 
   private writePositiveCache(key: string, addresses: string[]): void {
+    this.negativeCache.delete(key);
     if (this.cacheTtlMs <= 0 || addresses.length === 0) return;
     if (this.cache.has(key)) {
       this.cache.delete(key);
@@ -346,6 +361,31 @@ export class HttpDnsLookupCoordinator {
     });
   }
 
+  private readNegativeCache(key: string): unknown {
+    if (this.negativeCacheTtlMs <= 0) return undefined;
+    const entry = this.negativeCache.get(key);
+    if (entry === undefined) return undefined;
+    if (this.now() >= entry.expiresAt) {
+      this.negativeCache.delete(key);
+      return undefined;
+    }
+    return entry.error;
+  }
+
+  private writeNegativeCache(key: string, error: unknown): void {
+    if (this.negativeCacheTtlMs <= 0) return;
+    if (this.negativeCache.has(key)) {
+      this.negativeCache.delete(key);
+    } else if (this.negativeCache.size >= this.maxCacheEntries) {
+      const oldestKey = this.negativeCache.keys().next().value;
+      if (oldestKey !== undefined) this.negativeCache.delete(oldestKey);
+    }
+    this.negativeCache.set(key, {
+      error,
+      expiresAt: this.now() + this.negativeCacheTtlMs,
+    });
+  }
+
   private async executeWithRetry(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
     try {
       const addresses = await this.runBounded(lookup);
@@ -355,9 +395,14 @@ export class HttpDnsLookupCoordinator {
       if (this.retryDelayMs > 0) {
         await new Promise<void>((resolve): void => { setTimeout(resolve, this.retryDelayMs); });
       }
-      const addresses = await this.runBounded(lookup);
-      this.writePositiveCache(key, addresses);
-      return addresses;
+      try {
+        const addresses = await this.runBounded(lookup);
+        this.writePositiveCache(key, addresses);
+        return addresses;
+      } catch (error) {
+        this.writeNegativeCache(key, error);
+        throw error;
+      }
     }
   }
 

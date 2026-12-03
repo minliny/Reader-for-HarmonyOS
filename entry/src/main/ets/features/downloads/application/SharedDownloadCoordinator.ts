@@ -102,6 +102,7 @@ export class SharedDownloadCoordinator {
   private restoring: boolean = false;
   private error: string = '';
   private closed: boolean = false;
+  private publishTimer: number = -1;
 
   constructor(runtime: ReadingGatewayRuntime, ownsRuntime: () => boolean, persistence?: SharedDownloadIntentPersistence) {
     this.runtime = runtime; this.ownsRuntime = ownsRuntime;
@@ -367,6 +368,7 @@ export class SharedDownloadCoordinator {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.cancelScheduledPublish();
     for (const execution of this.executions.values()) execution.valid = false;
     await Promise.all(Array.from(this.executions.values()).map(execution => execution.settled));
     await Promise.all(Array.from(this.operations.values()));
@@ -462,36 +464,61 @@ export class SharedDownloadCoordinator {
       const emptyProjection: LocalReadingTocEntry[] = [];
       let projection: LocalReadingTocEntry[] = emptyProjection;
       let projectedByIndex = new Map<number, LocalReadingTocEntry>();
-      for (;;) {
-        if (!execution.current()) return;
+      let completedSinceRefresh = 0;
+      let refreshingTail: Promise<void> = Promise.resolve();
+      const nextRunnableIndex = (): number | undefined => {
+        if (!execution.current()) return undefined;
         // Accepted ranges can grow during an awaited chapter. Rebuild only
         // this execution's cursor/set when the current intent arrays change.
         if (requested !== intent.requestedIndexes) { requested = intent.requestedIndexes; next = 0; }
         if (pausedIndexes !== intent.pausedIndexes) { pausedIndexes = intent.pausedIndexes; paused = new Set(pausedIndexes); }
-        let index: number | undefined;
-        while (next < requested.length) {
-          const candidate = requested[next++];
-          if (!paused.has(candidate) && !processed.has(candidate)) { index = candidate; break; }
-        }
-        if (index === undefined) break;
-        processed.add(index);
         const currentProjection = this.projections.get(intent.key) ?? emptyProjection;
         if (projection !== currentProjection) {
           projection = currentProjection; projectedByIndex = new Map<number, LocalReadingTocEntry>();
           for (const entry of projection) if (!projectedByIndex.has(entry.index)) projectedByIndex.set(entry.index, entry);
         }
-        const existing = projectedByIndex.get(index);
-        const complete = intent.session.contentKind === 'manga' ? existing?.downloadState === 'completed' :
-          existing?.downloadState === 'completed' || existing?.downloadState === 'cached';
-        if (complete) continue;
-        // One existing Core lease transaction at a time gives pause/delete a
-        // bounded drain and publishes true materialization after each chapter.
-        const progress = await execution.gateway.prefetchSelectedChapter(intent.session, index, execution.current);
-        if (!execution.current()) return;
-        this.mergeProjection(intent.key, progress.entries);
-        if (progress.failedChapters > 0) throw new Error(progress.firstFailure?.reason ?? '下载失败');
-        intent.updatedAt = Date.now(); this.publish();
-      }
+        while (next < requested.length) {
+          const candidate = requested[next++];
+          if (paused.has(candidate) || processed.has(candidate)) continue;
+          processed.add(candidate);
+          const existing = projectedByIndex.get(candidate);
+          const complete = intent.session.contentKind === 'manga' ? existing?.downloadState === 'completed' :
+            existing?.downloadState === 'completed' || existing?.downloadState === 'cached';
+          if (!complete) return candidate;
+        }
+        return undefined;
+      };
+      const concurrency = intent.session.contentKind === 'text' ? 4 : 1;
+      let firstError: Error | undefined;
+      const runChapterWorker = async (): Promise<void> => {
+        while (firstError === undefined) {
+          const index = nextRunnableIndex();
+          if (index === undefined) return;
+          try {
+            const progress = await execution.gateway.prefetchSelectedChapter(
+              intent.session, index, execution.current, intent.session.contentKind === 'text');
+            if (!execution.current() || firstError !== undefined) return;
+            this.mergeProjection(intent.key, progress.entries);
+            if (progress.failedChapters > 0) throw new Error(progress.firstFailure?.reason ?? '下载失败');
+            intent.updatedAt = Date.now();
+            this.schedulePublish();
+            completedSinceRefresh += 1;
+            if (intent.session.contentKind === 'text' && completedSinceRefresh % 16 === 0) {
+              refreshingTail = refreshingTail
+                .then((): Promise<void> => execution.current() ? this.refresh(intent, execution.current, execution.gateway) : Promise.resolve())
+                .catch((): void => { /* Final refresh reconciles durable projection state. */ });
+            }
+          } catch (error) {
+            if (firstError === undefined) firstError = error as Error;
+            return;
+          }
+        }
+      };
+      const workers: Promise<void>[] = [];
+      for (let i = 0; i < concurrency; i += 1) workers.push(runChapterWorker());
+      await Promise.all(workers);
+      await refreshingTail;
+      if (firstError !== undefined) throw firstError;
       if (!execution.current()) return;
       await this.refresh(intent, execution.current, execution.gateway);
       const entries = this.projections.get(intent.key) ?? [];
@@ -886,7 +913,21 @@ export class SharedDownloadCoordinator {
     return readingOfflineFailureHint(error) || '下载失败，请重试';
   }
   private assertCurrent(): void { if (!this.current()) throw new Error('下载运行环境已关闭'); }
+  private cancelScheduledPublish(): void {
+    if (this.publishTimer >= 0) {
+      clearTimeout(this.publishTimer);
+      this.publishTimer = -1;
+    }
+  }
+  private schedulePublish(): void {
+    if (this.closed || this.listeners.size === 0 || this.publishTimer >= 0) return;
+    this.publishTimer = setTimeout((): void => {
+      this.publishTimer = -1;
+      this.publish();
+    }, 150);
+  }
   private publish(): void {
+    this.cancelScheduledPublish();
     if (this.closed || this.listeners.size === 0) return;
     const snapshot = this.snapshot();
     for (const listener of this.listeners) {
