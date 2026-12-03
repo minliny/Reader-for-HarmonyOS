@@ -187,6 +187,75 @@ function formatRange(range) {
   return `[${range[0]}, ${range[1]}]vp`;
 }
 
+function auditGenericStructuralInvariants(nodes, checks, violations) {
+  const controlHosts = nodes.filter(
+    n => (n.id === 'reader-control-content-host' || n.id === 'reader-control-direct-sheet-content-host') &&
+      n.vp && n.vp.width > 1 && n.vp.height > 1,
+  );
+  if (controlHosts.length > 0) {
+    const emptyHosts = controlHosts.filter(n => n.children.length === 0);
+    const passed = emptyHosts.length === 0;
+    checks.push({
+      id: 'structural.emptyControlHost',
+      label: '可见控制宿主容器内容非空',
+      expected: 'children.length > 0',
+      actual: passed ? `non-empty (${controlHosts.length})` : `empty (${emptyHosts.map(h => h.id).join(', ')})`,
+      passed,
+      severity: 'BLOCK',
+    });
+    if (!passed) {
+      violations.push({
+        ruleId: 'structural.emptyControlHost',
+        label: '可见控制宿主容器内容非空',
+        severity: 'BLOCK',
+        expected: 'children.length > 0',
+        actual: emptyHosts.map(h => h.id).join(', '),
+      });
+    }
+  }
+
+  const modalContainers = nodes.filter(
+    n => /(?:^reader-control-motion-dock$|-sheet(?::|$)|-overlay(?::|$)|-dialog(?::|$)|-panel(?::|$))/.test(n.id) &&
+      n.vp && n.vp.width > 1 && n.vp.height > 1,
+  );
+  if (modalContainers.length > 0) {
+    const controlFails = [];
+    for (const container of modalContainers) {
+      const controls = findDescendants(container, n =>
+        (n.type === 'Button' || n.type === 'TextInput') &&
+        n.vp && n.vp.width > 0 && n.vp.height > 0 &&
+        !n.ancestors.some(a => a !== container && (a.type === 'Scroll' || a.type === 'List') && a.ancestors.includes(container)));
+      for (const control of controls) {
+        const v = control.vp;
+        const crushed = control.type === 'TextInput' ? (v.height < 28 || v.width < 40) : (v.height < 20 || v.width < 20);
+        const clipped = v.x1 < container.vp.x1 - 2 || v.x2 > container.vp.x2 + 2 ||
+          v.y1 < container.vp.y1 - 2 || v.y2 > container.vp.y2 + 2;
+        if (crushed || clipped) {
+          controlFails.push(`${control.type}${control.id ? `#${control.id}` : ''}(${round1(v.width)}x${round1(v.height)})`);
+        }
+      }
+    }
+    const passed = controlFails.length === 0;
+    checks.push({
+      id: 'structural.modalControlGeometry',
+      label: '浮层/控制栏内交互控件未被裁剪或压扁',
+      expected: 'in-bounds & uncrushed',
+      actual: passed ? `ok (${modalContainers.length})` : controlFails.slice(0, 3).join('; '),
+      passed,
+      severity: 'BLOCK',
+    });
+    if (!passed) {
+      violations.push({
+        ruleId: 'structural.modalControlGeometry',
+        label: '浮层/控制栏内交互控件未被裁剪或压扁',
+        severity: 'BLOCK',
+        expected: 'in-bounds & uncrushed',
+        actual: controlFails.slice(0, 3).join('; '),
+      });
+    }
+  }
+}
+
 export function auditDumpLayout(tree, options = {}) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, options.density, contract);
@@ -197,21 +266,25 @@ export function auditDumpLayout(tree, options = {}) {
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
   const rules = contract.dumpLayoutBudgets[screen];
 
+  const checks = [];
+  const violations = [];
+  auditGenericStructuralInvariants(nodes, checks, violations);
+
   if (!rules) {
+    const hasBlock = violations.some(v => v.severity === 'BLOCK');
+    const hasWarn = violations.some(v => v.severity === 'WARN');
     return {
       source: options.source ?? 'unknown',
       screen,
+      coverage: 'structural-only',
       density,
       windowWidthVp: round1(windowWidthVp),
       windowHeightVp: round1(windowHeightVp),
-      status: 'UNSUPPORTED',
-      checks: [],
-      violations: [],
+      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : 'UNSUPPORTED',
+      checks,
+      violations,
     };
   }
-
-  const checks = [];
-  const violations = [];
 
   for (const rule of rules) {
     const severity = rule.severity ?? 'BLOCK';
@@ -356,6 +429,7 @@ export function auditDumpLayout(tree, options = {}) {
   return {
     source: options.source ?? 'unknown',
     screen,
+    coverage: 'budgeted',
     density,
     windowWidthVp: round1(windowWidthVp),
     windowHeightVp: round1(windowHeightVp),

@@ -247,3 +247,96 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.match(checkDialog, /actionEnabled:\s*true/);
   assert.equal(/actionEnabled:\s*this\.isInputCurrent/.test(checkDialog), false);
 });
+
+test('no ArkUI component modifier chain attaches both bindSheet and bindContentCover on the same host node', () => {
+  const chainedModifierAfter = (source: string, openParenIdx: number): string[] => {
+    const names: string[] = [];
+    let cursor = openParenIdx + 1 + extractBalancedParenBody(source, openParenIdx).length + 1;
+    while (cursor < source.length) {
+      while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+      if (source[cursor] !== '.') break;
+      cursor += 1;
+      while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+      const identMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(cursor));
+      if (!identMatch) break;
+      const name = identMatch[0];
+      cursor += name.length;
+      while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+      if (source[cursor] !== '(') break;
+      names.push(name);
+      const argBody = extractBalancedParenBody(source, cursor);
+      cursor += argBody.length + 2;
+    }
+    return names;
+  };
+
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    const modalPattern = /\.(bindSheet|bindContentCover)\s*\(/g;
+    for (let match = modalPattern.exec(content); match !== null; match = modalPattern.exec(content)) {
+      const first = match[1];
+      const paired = first === 'bindSheet' ? 'bindContentCover' : 'bindSheet';
+      const openIdx = content.indexOf('(', match.index);
+      const following = chainedModifierAfter(content, openIdx);
+      if (following.includes(paired)) {
+        const line = lineNumberAt(content, match.index);
+        assert.fail(
+          `${rel}:${line} chains .${first}(...) and .${paired}(...) on the same host node; split them onto separate sibling hosts`,
+        );
+      }
+    }
+  }
+});
+
+test('IDataSource implementations must not mix onDatasetChange with legacy DataChangeListener methods', () => {
+  const legacyListenerCall = /\.(onDataReloaded|onDataAdd|onDataChange|onDataDelete|onDataMove)\s*\(/;
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    if (!/\bimplements\s+IDataSource\b/.test(content)) continue;
+    const usesBatchDataset = /\.(onDatasetChange)\s*\(|\bnotifyKeyedListDiff\s*\(/.test(content);
+    if (usesBatchDataset && legacyListenerCall.test(content)) {
+      const legacyMatch = legacyListenerCall.exec(content);
+      const line = legacyMatch ? lineNumberAt(content, legacyMatch.index) : 1;
+      assert.fail(
+        `${rel}:${line} mixes onDatasetChange/notifyKeyedListDiff with ${legacyMatch?.[1] ?? 'legacy listener API'} on an IDataSource`,
+      );
+    }
+  }
+});
+
+test('production UI code must not reintroduce opaque bottom fade veil overlays or retired fade tokens', () => {
+  const bannedTokens = [
+    'app.detail.footerFadeSolid',
+    'app.detail.footerFadeSoft',
+    'app.detail.footerFadeTransparent',
+    'app.directory.edgeFade',
+    'app.directory.edgeFadeTransparent',
+  ];
+  // ReaderAppColors.ts is generated from cross-platform Reader-UI/theme/registry.json.
+  const generatedColorsRel = 'ui/foundation/ReaderAppColors.ts';
+  const opaqueLinearGradientPattern = /\.linearGradient\s*\(\s*\{[\s\S]{0,400}?\b(?:TOK_PAPER|TOK_SURFACE_SOLID|app\.surface\.dock)\b/;
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets') && !file.endsWith('.ts')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    if (rel === generatedColorsRel) continue;
+    const content = fs.readFileSync(file, 'utf8');
+    for (const token of bannedTokens) {
+      const idx = content.indexOf(token);
+      if (idx >= 0) {
+        const line = lineNumberAt(content, idx);
+        assert.fail(`${rel}:${line} uses retired fade token '${token}'`);
+      }
+    }
+    if (file.endsWith('.ets')) {
+      const gradMatch = opaqueLinearGradientPattern.exec(content);
+      if (gradMatch !== null) {
+        const line = lineNumberAt(content, gradMatch.index);
+        assert.fail(`${rel}:${line} uses opaque TOK_PAPER/TOK_SURFACE_SOLID/app.surface.dock in .linearGradient()`);
+      }
+    }
+  }
+});
