@@ -218,7 +218,11 @@ async function tryInitialEntrySnapshot(lifecycleToken: number, selectionToken: n
     if (gateway.pendingPresentedProgress?.() !== undefined || confirmed.chapterIndex !== pendingPosition.chapterIndex ||
       confirmed.chapterOffset !== pendingPosition.chapterOffset || confirmed.bodyVersion !== pendingPosition.bodyVersion ||
       confirmed.processingVersion !== pendingPosition.processingVersion) return false;
-    snapshot = await gateway.loadEntrySnapshot(undefined, isCurrent, undefined, host.paragraphBoundaryMode());
+    snapshot = await gateway.loadEntrySnapshot(undefined, isCurrent, undefined, host.paragraphBoundaryMode())
+      .catch((error: Error) => {
+        if (error instanceof RemoteReadingGatewayError && error.code === 'cacheDerivedCorrupt') return undefined;
+        throw error;
+      });
     if (!isCurrent()) return true;
     if (snapshot?.resumeOnly !== true || snapshot.progress.kind !== 'restored' ||
       snapshot.chapter.chapterIndex !== confirmed.chapterIndex) return false;

@@ -1185,15 +1185,26 @@ export class MangaReadingViewportHost implements MangaDirectoryPosition, MangaCh
       this.first < 0 || this.last < this.first || this.last >= this.data.totalCount() || this.last - this.first > 7) return pixels;
     // cachedCount(0) leaves the prefetch neighbour unmounted. Native rectangles
     // belong only to the measured visible range, never requestedLast().
+    let scrollX: number = 0;
+    try {
+      scrollX = this.horizontalScroller.currentOffset().xOffset;
+    } catch (_) {
+      return [];
+    }
     for (let index = this.first; index <= this.last; index++) {
       const row = this.data.getData(index), image = this.scene.book.controller?.tile(row.ordinal, row.tileIndex)?.image;
       if (image === undefined) continue;
-      const rect = this.scroller.getItemRect(index);
+      let rect: RectResult;
+      try {
+        rect = this.scroller.getItemRect(index);
+      } catch (_) {
+        return [];
+      }
       if (!Number.isFinite(rect.x) || !Number.isFinite(rect.y) || !Number.isFinite(rect.width) ||
         !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) return [];
       if (rect.y >= this.state.viewportHeight || rect.y + rect.height <= 0) continue;
       pixels.push({ key: row.key, uri: image.fileUri,
-        x: rect.x + this.rowDisplayLeft(row) - this.horizontalScroller.currentOffset().xOffset,
+        x: rect.x + this.rowDisplayLeft(row) - scrollX,
         y: rect.y + this.rowDisplayTop(row), width: this.rowDisplayWidth(row),
         height: this.rowDisplayWidth(row) * row.height / row.width });
     }

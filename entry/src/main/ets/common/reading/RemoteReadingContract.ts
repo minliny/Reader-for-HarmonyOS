@@ -362,7 +362,7 @@ export function classifyRemoteReadingCommandFailure(
     return new RemoteReadingGatewayError('chapterNotDownloaded', message, command, undefined, diagnostic, error);
   }
   if (category === 'CACHE_DERIVED_CORRUPT') return new RemoteReadingGatewayError('cacheDerivedCorrupt', message, command, undefined, diagnostic, error);
-  if (category === 'STORAGE_FAILURE' || command === 'cache.book.status') {
+  if (category === 'STORAGE_FAILURE') {
     const publicationFailure = details?.['chapterPublicationFailure'];
     if (command === 'chapter.content' && (publicationFailure === 'SOURCE_SWITCH_POSITION_PROTECTION' ||
       publicationFailure === 'SQLITE_WRITE_FAILURE' || publicationFailure === 'OTHER_STORAGE_FAILURE')) {

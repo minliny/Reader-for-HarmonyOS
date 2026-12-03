@@ -7,7 +7,7 @@ import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionServi
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf, isDomainResolutionFailure } from '../../../app/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from './RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
@@ -193,7 +193,7 @@ export class BookAcquisitionCoordinator {
       (ready.session.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
       ready.session.entries === session.entries && ready.session.catalogVersion === session.catalogVersion &&
       ready.session.contextVersion === session.contextVersion &&
-      !this.jobs.has(key) && !this.refreshes.has(key);
+      !this.jobs.has(key);
   }
 
   private invalidateSourceRegistry(): void {
@@ -480,6 +480,7 @@ export class BookAcquisitionCoordinator {
       bookId.trim().length === 0 || typeof title !== 'string' || title.trim().length === 0 || typeof author !== 'string')
       throw new Error('READING_PREPARATION_INVALID_BOOK');
     return { sourceId, bookId, title, author, detailUrl: bookId,
+      contentKind: book['contentKind'] === 'text' || book['contentKind'] === 'manga' || book['contentKind'] === 'audio' ? book['contentKind'] : undefined,
       coverUrl: typeof book['coverUrl'] === 'string' ? book['coverUrl'] as string : undefined,
       intro: typeof book['intro'] === 'string' ? book['intro'] as string : undefined,
       kind: typeof book['kind'] === 'string' ? book['kind'] as string : undefined,
@@ -597,7 +598,7 @@ export class BookAcquisitionCoordinator {
   }
 
   private canTryAnotherCandidate(error: RemoteReadingGatewayError): boolean {
-    if (error.category === 'NETWORK_ENVIRONMENT') return false;
+    if (error.category === 'NETWORK_ENVIRONMENT') return isDomainResolutionFailure(error);
     // Contract/storage/cancellation failures are never masked by another source.
     if (['cancelled', 'identityMismatch', 'sourceVersionChanged', 'storageFailure', 'positionContextStale'].includes(error.code)) return false;
     if (error.capability !== undefined || error.code === 'unsupportedHostCapability') return true;
@@ -846,7 +847,8 @@ export class BookAcquisitionCoordinator {
    * the process coordinator prevents page layers from peeking at cache state.
    */
   async acquireBookWithBackgroundRefresh(seed: RemoteReadingBookSeed,
-    options: RemoteReadingOpenOptions = {}, priority: BookRequestPriority = 'foreground'):
+    options: RemoteReadingOpenOptions = {}, priority: BookRequestPriority = 'foreground',
+    canDispatchBackground?: () => boolean):
     Promise<BookAcquisitionAdmission> {
     if (!this.registryReady) await this.ensureSources(seed.sourceId);
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
@@ -855,7 +857,7 @@ export class BookAcquisitionCoordinator {
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
     if (session.refreshRecommended !== true || options.forceRefresh || this.closed || version === undefined) return { session };
     const backgroundRefresh = this.acquireBook(seed,
-      { forceRefresh: true, isCurrent: options.isCurrent, canDispatch: options.canDispatch }, 'background');
+      { forceRefresh: true, isCurrent: options.isCurrent, canDispatch: canDispatchBackground ?? options.canDispatch }, 'background');
     // The process owns failure recording even if its page/viewport subscriber
     // has gone away. Keep the original promise rejectable for active callers.
     void backgroundRefresh.catch((_error: Error): void => {});
@@ -940,7 +942,8 @@ export class BookAcquisitionCoordinator {
     const facts = objectValue(row?.['acquisition']);
     const current = version !== undefined && facts?.['sourceVersion'] === version;
     const actual: RemoteReadingBookSeed = { sourceId: seed.sourceId, bookId: seed.bookId,
-      detailUrl: seed.detailUrl, title: current && typeof row?.['name'] === 'string' ? row['name'] as string : seed.title,
+      detailUrl: seed.detailUrl, contentKind: seed.contentKind,
+      title: current && typeof row?.['name'] === 'string' ? row['name'] as string : seed.title,
       author: current && typeof row?.['author'] === 'string' ? row['author'] as string : seed.author,
       coverUrl: current && typeof row?.['coverUrl'] === 'string' ? row['coverUrl'] as string : seed.coverUrl,
       intro: current && typeof row?.['intro'] === 'string' ? row['intro'] as string : seed.intro,
@@ -979,8 +982,7 @@ export class BookAcquisitionCoordinator {
     if (!forceRefresh) {
       try {
         const contextIsCurrent = current && storedVariablesValid && typeof facts?.['catalogAt'] === 'number';
-        const cached = contextIsCurrent ? await gateway.openCachedCatalogSession(actual, isCurrent, true) :
-          await gateway.openCachedSession(actual, isCurrent);
+        const cached = await gateway.openCachedCatalogSession(actual, isCurrent, contextIsCurrent, seed.contentKind === 'manga');
         if (this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'cache.book.status');
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'cache.book.status');
         if (!isCurrent()) throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试', 'cache.book.status');
@@ -992,7 +994,9 @@ export class BookAcquisitionCoordinator {
       } catch (error) {
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         const classified = classifyRemoteReadingCommandFailure('cache.book.status', error);
-        this.recordFailure(classified, attemptId, failureContext(classified.code === 'cachedSessionUnavailable' ? 'miss' : classified.code === 'cacheDerivedCorrupt' ? 'derivedCorrupt' : 'blocked'));
+        if (classified.code !== 'cachedSessionUnavailable') {
+          this.recordFailure(classified, attemptId, failureContext(classified.code === 'cacheDerivedCorrupt' ? 'derivedCorrupt' : 'blocked'));
+        }
         if (!isRemoteReadingCacheRecoveryEligible(classified)) throw classified;
         cacheFailure = classified;
       }

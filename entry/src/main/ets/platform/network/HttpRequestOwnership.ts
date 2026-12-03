@@ -223,11 +223,24 @@ export class HttpDnsHopQueue<Target extends HttpDnsAdmission, Result> {
     });
     if (live.length === 0) return;
     const needsPin = target.route !== 'systemProxy';
+    if (!needsPin) {
+      for (const member of live) {
+        void (async (): Promise<void> => {
+          try {
+            member.hop.assertCurrent();
+            member.resolve(await member.hop.send(target));
+          } catch (error) {
+            member.reject(error);
+          }
+        })();
+      }
+      return;
+    }
     try {
-      if (needsPin) await this.port.install(host, target);
+      await this.port.install(host, target);
     } catch (error) {
       for (const member of live) member.reject(error);
-      if (needsPin) await this.port.release(host);
+      await this.port.release(host);
       return;
     }
     let references = live.length;
@@ -242,10 +255,123 @@ export class HttpDnsHopQueue<Target extends HttpDnsAdmission, Result> {
       }
       references -= 1;
       try {
-        if (needsPin && references === 0) await this.port.release(host);
+        if (references === 0) await this.port.release(host);
       } finally {
         settle();
       }
     }));
+  }
+}
+
+export interface HttpDnsLookupCoordinatorOptions {
+  readonly maxConcurrent?: number;
+  readonly cacheTtlMs?: number;
+  readonly maxCacheEntries?: number;
+  readonly retryDelayMs?: number;
+  readonly now?: () => number;
+}
+
+interface HttpDnsCacheEntry {
+  readonly addresses: string[];
+  readonly expiresAt: number;
+}
+
+/**
+ * Serializes and bounds concurrent DNS lookups per network/host key with
+ * single-flight coalescing, short-TTL positive caching, and one transient retry.
+ */
+export class HttpDnsLookupCoordinator {
+  private readonly maxConcurrent: number;
+  private readonly cacheTtlMs: number;
+  private readonly maxCacheEntries: number;
+  private readonly retryDelayMs: number;
+  private readonly now: () => number;
+  private readonly inFlight = new Map<string, Promise<string[]>>();
+  private readonly cache = new Map<string, HttpDnsCacheEntry>();
+  private readonly waiters: (() => void)[] = [];
+  private activeCount: number = 0;
+
+  constructor(options: HttpDnsLookupCoordinatorOptions = {}) {
+    this.maxConcurrent = Math.max(1, options.maxConcurrent ?? 6);
+    this.cacheTtlMs = Math.max(0, options.cacheTtlMs ?? 30_000);
+    this.maxCacheEntries = Math.max(1, options.maxCacheEntries ?? 256);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 250);
+    this.now = options.now ?? ((): number => Date.now());
+  }
+
+  clearCache(): void {
+    this.cache.clear();
+  }
+
+  resolve(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
+    const cached = this.readPositiveCache(key);
+    if (cached !== undefined) return Promise.resolve(cached);
+
+    const existing = this.inFlight.get(key);
+    if (existing !== undefined) {
+      return existing.then((addresses: string[]): string[] => [...addresses]);
+    }
+
+    const execution = this.executeWithRetry(key, lookup).finally((): void => {
+      if (this.inFlight.get(key) === execution) {
+        this.inFlight.delete(key);
+      }
+    });
+    this.inFlight.set(key, execution);
+    return execution.then((addresses: string[]): string[] => [...addresses]);
+  }
+
+  private readPositiveCache(key: string): string[] | undefined {
+    if (this.cacheTtlMs <= 0) return undefined;
+    const entry = this.cache.get(key);
+    if (entry === undefined) return undefined;
+    if (this.now() >= entry.expiresAt) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    return [...entry.addresses];
+  }
+
+  private writePositiveCache(key: string, addresses: string[]): void {
+    if (this.cacheTtlMs <= 0 || addresses.length === 0) return;
+    if (this.cache.has(key)) {
+      this.cache.delete(key);
+    } else if (this.cache.size >= this.maxCacheEntries) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined) this.cache.delete(oldestKey);
+    }
+    this.cache.set(key, {
+      addresses: [...addresses],
+      expiresAt: this.now() + this.cacheTtlMs,
+    });
+  }
+
+  private async executeWithRetry(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
+    try {
+      const addresses = await this.runBounded(lookup);
+      this.writePositiveCache(key, addresses);
+      return addresses;
+    } catch (_) {
+      if (this.retryDelayMs > 0) {
+        await new Promise<void>((resolve): void => { setTimeout(resolve, this.retryDelayMs); });
+      }
+      const addresses = await this.runBounded(lookup);
+      this.writePositiveCache(key, addresses);
+      return addresses;
+    }
+  }
+
+  private async runBounded(lookup: () => Promise<string[]>): Promise<string[]> {
+    if (this.activeCount >= this.maxConcurrent) {
+      await new Promise<void>((resolve): void => { this.waiters.push(resolve); });
+    }
+    this.activeCount += 1;
+    try {
+      return await lookup();
+    } finally {
+      this.activeCount -= 1;
+      const next = this.waiters.shift();
+      if (next !== undefined) next();
+    }
   }
 }

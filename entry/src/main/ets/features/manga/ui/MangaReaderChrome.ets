@@ -259,7 +259,7 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
     if (!this.scene.window.controlsVisible) this.scene.reader().clearPageSliderPreview();
   }
   controlsPresentedForWindow(): boolean {
-    return !this.scene.chapter.chapterEnd && (this.scene.window.controlsVisible || (!this.scene.chapter.opened && this.scene.chapter.error.length > 0) || this.scene.chapter.openingRetry ||
+    return !this.scene.chapter.chapterEnd && (this.scene.window.controlsVisible || !this.scene.chapter.opened || this.scene.chapter.openingRetry ||
       this.scene.chapter.loginRequiredForControls || this.scene.window.panel.length > 0);
   }
   phonePanelBackgroundEnabled(): boolean {
@@ -723,7 +723,7 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
   }
   dockPageRowHeight(): number { return 44 + 3 + Math.max(16, 15 * this.controlFontScale()); }
   dockActionHeight(): number { return Math.max(58, 22 + 4 + 16.5 * this.controlFontScale() + 12); }
-  dockHeight(): number { return this.dockPageRowHeight() + 4 + this.dockActionHeight() + 1 + 26; }
+  dockHeight(): number { return this.dockPageRowHeight() + 4 + this.dockActionHeight() + 1 + 24; }
   dockWidth(insets: ReaderInsetsVp): number {
     return Math.min(560, Math.max(1, this.scene.reader().viewportWidth - 60 - insets.left - insets.right));
   }

@@ -74,6 +74,8 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
   static async open(intent: ReadingSessionOpenIntent, runtime: ReadingGatewayRuntime): Promise<ReadingSessionFlowGateway | undefined> {
     if (!intent.isCurrent()) return undefined;
     let source: ReadingSessionSource;
+    let backgroundGate: { settled: boolean } | undefined;
+    let backgroundRefresh: Promise<RemoteReadingSession> | undefined;
     if (intent.sourceId === 'local') {
       if (intent.remoteSession !== undefined) throw new Error('local reading session must not carry remote acquisition state');
       source = { kind: 'local' };
@@ -86,15 +88,28 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
         if (runtime.supportsCoreCapability?.('reading.entry.snapshot.v1') !== true) {
           const acquisition = runtime.bookAcquisitions?.();
           if (acquisition === undefined) throw new Error('READING_SESSION_ACQUISITION_UNAVAILABLE');
-          const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, { isCurrent: intent.isCurrent });
+          const gate = { settled: false };
+          backgroundGate = gate;
+          const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, {
+            isCurrent: intent.isCurrent,
+          }, 'foreground', (): boolean => gate.settled);
           if (!intent.isCurrent()) return undefined;
           session = admission.session;
+          backgroundRefresh = admission.backgroundRefresh;
         }
       }
       if (session !== undefined && (session.identity.sourceId !== intent.sourceId || session.identity.bookId !== intent.bookId))
         throw new Error('READING_SESSION_IDENTITY_MISMATCH');
       source = { kind: 'remote', session, seed: intent.remoteBookSeed, onSessionReady: intent.onRemoteSessionReady };
       if (session !== undefined) intent.onRemoteSessionReady(session);
+      if (backgroundRefresh !== undefined) {
+        void backgroundRefresh.then((refreshed: RemoteReadingSession): void => {
+          if (!intent.isCurrent() || source.kind !== 'remote' || source.session === refreshed) return;
+          if (refreshed.identity.sourceId !== intent.sourceId || refreshed.identity.bookId !== intent.bookId) return;
+          source.session = refreshed;
+          source.onSessionReady?.(refreshed);
+        }, (): void => {});
+      }
       if (!intent.isCurrent()) return undefined;
     }
     const deferTransaction = source.kind === 'remote' && intent.hasPreparedEntry !== true &&
@@ -104,6 +119,10 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
       await intent.resolveSourceSwitchTransactionId(intent.sourceId, intent.bookId));
     if (!intent.isCurrent()) return undefined;
     const gateway = new ReadingSessionFlowGateway(intent.sourceId, intent.bookId, source, runtime, transactionId);
+    if (backgroundGate !== undefined) {
+      const gate = backgroundGate;
+      gateway.onInitialChapterSettled = (): void => { gate.settled = true; };
+    }
     if (deferTransaction) gateway.pendingSourceSwitchResolver = async (): Promise<string | undefined> => {
       if (!intent.isCurrent()) throw new Error('reading source-switch admission cancelled');
       const resolved = await intent.resolveSourceSwitchTransactionId(intent.sourceId, intent.bookId);
@@ -125,6 +144,8 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
   private pendingSourceSwitchResolver: (() => Promise<string | undefined>) | undefined;
   private sourceSwitchResolution: Promise<string | undefined> | undefined;
   private preparedChapterConsumed: boolean = false;
+  private initialChapterSettled: boolean = false;
+  private onInitialChapterSettled: (() => void) | undefined = undefined;
   private progressOwner: ReadingSessionProgressOwner;
   private retainedEntrySnapshot: ReadingEntrySnapshot | undefined;
   private resumeOnlyEntryScope: RemoteReadingPositionScope | undefined;
@@ -410,7 +431,9 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     // The process coordinator already shares acquisition and owns independent
     // consumers. Do not add a promise owned by the first caller here: a cancelled
     // background neighbour must not cancel a foreground caller joining later.
-    const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, { isCurrent }, priority);
+    const admission = await acquisition.acquireBookWithBackgroundRefresh(seed, {
+      isCurrent,
+    }, priority, (): boolean => this.initialChapterSettled);
     if (isCurrent?.() === false) throw new Error('reading acquisition cancelled');
     // A newer published catalog may have arrived while this older acquisition
     // was awaiting I/O. Never downgrade it with the late result.
@@ -420,6 +443,14 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     if (source.session !== session) {
       source.session = session;
       source.onSessionReady?.(session);
+    }
+    if (admission.backgroundRefresh !== undefined) {
+      void admission.backgroundRefresh.then((refreshed: RemoteReadingSession): void => {
+        if (isCurrent?.() === false || source.session === refreshed) return;
+        if (refreshed.identity.sourceId !== this.sourceId || refreshed.identity.bookId !== this.bookId) return;
+        source.session = refreshed;
+        source.onSessionReady?.(refreshed);
+      }, (): void => {});
     }
     return session;
   }
@@ -607,19 +638,27 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
     const context = captureRemotePositionContext(positionContext);
     const documents = readingSessionDocuments(this.runtimeOwner);
-    // Match an explicit directory proof against the admitted body revision.
-    // Core still validates that proof on the first durable position commit.
-    if (!forceRefresh && !this.hasPendingSourceSwitch() && this.retainedEntrySnapshot === undefined) {
-      const retained = documents.read(this.sourceId, bookId, chapterIndex, context);
-      if (retained !== undefined && retained.sourceCorrectionRequired !== true) { documents.admit(retained, true); return retained; }
+    try {
+      // Match an explicit directory proof against the admitted body revision.
+      // Core still validates that proof on the first durable position commit.
+      if (!forceRefresh && !this.hasPendingSourceSwitch() && this.retainedEntrySnapshot === undefined) {
+        const retained = documents.read(this.sourceId, bookId, chapterIndex, context);
+        if (retained !== undefined && retained.sourceCorrectionRequired !== true) { documents.admit(retained, true); return retained; }
+      }
+      const loaded = await this.loadChapterFresh(bookId, chapterIndex, isCurrent, forceRefresh, context, knownDownloadState);
+      if (isCurrent?.() === false) throw new Error('reading chapter request was cancelled');
+      const proof = context?.directoryTargetProof;
+      const chapter: ReadingSessionChapter = proof === undefined ? loaded :
+        { ...loaded, catalogRevision: proof.catalogRevision };
+      if (!this.hasPendingSourceSwitch()) documents.admit(chapter, true);
+      return proof === undefined ? chapter : { ...chapter, directoryTargetProof: proof };
+    } finally {
+      if (!this.initialChapterSettled) {
+        this.initialChapterSettled = true;
+        this.onInitialChapterSettled?.();
+        this.runtimeOwner.bookAcquisitions?.()?.visibilityChanged?.();
+      }
     }
-    const loaded = await this.loadChapterFresh(bookId, chapterIndex, isCurrent, forceRefresh, context, knownDownloadState);
-    if (isCurrent?.() === false) throw new Error('reading chapter request was cancelled');
-    const proof = context?.directoryTargetProof;
-    const chapter: ReadingSessionChapter = proof === undefined ? loaded :
-      { ...loaded, catalogRevision: proof.catalogRevision };
-    if (!this.hasPendingSourceSwitch()) documents.admit(chapter, true);
-    return proof === undefined ? chapter : { ...chapter, directoryTargetProof: proof };
   }
 
   private async loadChapterFresh(

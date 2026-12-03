@@ -55,7 +55,7 @@ export function buildResponse(
   let responseCharset = 'utf-8';
   let decoded = '';
   if (binarySink !== undefined) {
-    if (!binaryBody && binarySink.exactBytes !== true && response.bytes.length > 0) {
+    if (response.status >= 200 && response.status < 300 && !binaryBody && binarySink.exactBytes !== true && response.bytes.length > 0) {
       throw new Error('http.execute: binary consumer requires a binary content type');
     }
     binarySink.response = { status: response.status, headers: response.headers, bytes: response.bytes, finalUrl };
@@ -133,7 +133,7 @@ export function requestPayload(
     if (body.bytes.length > MAX_REQUEST_BODY_BYTES) {
       throw new Error(`http.execute: multipart body exceeds ${MAX_REQUEST_BODY_BYTES} byte limit`);
     }
-    headers['Content-Type'] = body.contentType;
+    setHeader(headers, 'Content-Type', body.contentType);
     return body.bytes.buffer;
   }
   if (body.kind === 'form') {
@@ -795,12 +795,12 @@ export function splitCombinedSetCookie(value: string): string[] {
 }
 
 export function isBinaryContentType(contentType: string): boolean {
-  const normalized = contentType.trim().toLowerCase();
-  if (normalized.startsWith('image/') || normalized.startsWith('audio/') ||
-    normalized.startsWith('video/') || normalized.startsWith('font/')) {
+  const mediaType = contentType.trim().toLowerCase().split(';', 1)[0].trim();
+  if (mediaType.startsWith('image/') || mediaType.startsWith('audio/') ||
+    mediaType.startsWith('video/') || mediaType.startsWith('font/')) {
     return true;
   }
-  return normalized === 'application/octet-stream' || normalized === 'application/pdf' ||
-    normalized === 'application/zip' || normalized === 'application/gzip';
+  return mediaType === 'application/octet-stream' || mediaType === 'application/pdf' ||
+    mediaType === 'application/zip' || mediaType === 'application/gzip';
 }
 

@@ -1,6 +1,8 @@
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
-import { TYPE_READER_READING_FAILURE_DETAIL, TYPE_READER_READING_FAILURE_TITLE } from '../../../ui/foundation/ReaderTypography';
+import { readerLineHeightFp, TYPE_READER_READING_FAILURE_DETAIL, TYPE_READER_READING_FAILURE_TITLE } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import { readerAppearanceChromeTone, readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
@@ -16,6 +18,12 @@ export struct ReaderChapterLoadingState {
   @Prop topInset: number = 0;
   @Prop leftInset: number = 0;
   onBack: () => void = (): void => {};
+  onToggleControl: (() => void) | undefined = undefined;
+  onSwitchSource: (() => void) | undefined = undefined;
+
+  private scheme(): string {
+    return readerThemeDefinition(this.theme).scheme;
+  }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -36,8 +44,39 @@ export struct ReaderChapterLoadingState {
           .fontFamily(TYPE_READER_READING_FAILURE_DETAIL.fontFamily)
           .fontSize(TYPE_READER_READING_FAILURE_DETAIL.fontSizeFp)
           .fontColor(readerAppearanceThemeStyle(this.theme).ink);
+        if (this.onToggleControl !== undefined) {
+          Text('轻触空白处可唤起控制栏')
+            .fontFamily(TYPE_READER_READING_FAILURE_DETAIL.fontFamily)
+            .fontSize(12)
+            .lineHeight(readerLineHeightFp(16, 12))
+            .fontColor(readerAppearanceThemeStyle(this.theme).ink)
+            .opacity(0.62);
+        }
+        if (this.onSwitchSource !== undefined) {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Text('切换书源')
+              .fontFamily(TYPE_READER_READING_FAILURE_DETAIL.fontFamily)
+              .fontSize(14)
+              .lineHeight(readerLineHeightFp(18, 14))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme()));
+          }
+          .height(38)
+          .padding({ left: 18, right: 18 })
+          .border({ width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme()) })
+          .attributeModifier(new ReaderPressFeedback(
+            readerAppColor('TOK_PRIMARY_SOFT', this.scheme()),
+            this.scheme(),
+            19,
+            19,
+            this.active,
+          ))
+          .accessibilityText('切换书源')
+          .onClick((): void => { this.onSwitchSource?.(); });
+        }
       }.width('100%').height('100%').padding(24)
-        .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center);
+        .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+        .onClick((): void => { this.onToggleControl?.(); });
       ReaderIconButton({
         specId: 'navigation-back',
         scheme: readerAppearanceChromeTone(this.theme) === 'light' ? 'night' : 'day',

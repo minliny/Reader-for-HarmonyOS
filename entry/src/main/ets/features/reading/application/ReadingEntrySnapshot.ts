@@ -6,6 +6,7 @@ import type { ReadingSessionChapter } from './ReadingChapterWindow';
 import type { LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import { materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentProjection';
 import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import { classifyRemoteReadingCommandFailure } from './RemoteReadingContract';
 
 export type ReadingEntryNavigationItem = LocalReadingTocEntry & { position: number; readablePosition?: number };
 export type ReadingEntryNavigation = {
@@ -38,7 +39,14 @@ export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, s
   if (chapterIndex !== undefined) params['chapterIndex'] = chapterIndex;
   const context = captureRemotePositionContext(positionContext);
   appendReadingSelectionContext(params, context);
-  const result = await runtime.request('reading.entry.snapshot', params, { shouldCancel: (): boolean => !current() });
+  const result = await runtime.request('reading.entry.snapshot', params, { shouldCancel: (): boolean => !current() })
+    .catch((error: unknown): never => {
+      const classified = classifyRemoteReadingCommandFailure('chapter.content', error);
+      if (classified.code === 'cacheDerivedCorrupt' || classified.code === 'storageFailure') {
+        throw classified;
+      }
+      throw error;
+    });
   if (!current()) throw new Error('reading entry snapshot was cancelled');
   const data = result.data;
   if (data['kind'] !== 'ready') return decodeEntrySnapshot(data, sourceId, bookId, chapterIndex, context,

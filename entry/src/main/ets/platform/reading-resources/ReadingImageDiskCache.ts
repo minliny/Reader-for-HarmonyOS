@@ -728,7 +728,12 @@ export class ReadingImageDiskCache {
       await this.assertWriteCapacity(directory, payload.byteLength, chapter !== undefined);
       const path = await this.resourcePath(requestedIdentity);
       await this.writeAtomicBytes(path, payload, isCurrent, chapter);
-      if (chapter !== undefined) await this.writeAtomicBytes(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(payload)), isCurrent, chapter);
+      if (chapter !== undefined) {
+        const digest = await sha256Bytes(payload);
+        await this.writeAtomicBytes(`${path}.sha256`, new util.TextEncoder().encodeInto(digest), isCurrent, chapter);
+        const fingerprint = await readResourceFingerprint(path);
+        if (fingerprint !== undefined) this.verifiedDigests.put(path, { fingerprint, digest });
+      }
     }); } finally { unpin(); reservation?.release(); }
   }
 
@@ -790,9 +795,18 @@ export class ReadingImageDiskCache {
           throw new Error('offline reading image manifest cannot reference missing bytes');
         }
         if (manga) {
-          const bytes = await readRawResourceBytes(`${directory}/${hash}.bin`, isCurrent);
-          if (bytes === undefined) throw new Error('offline manga bytes disappeared');
-          resourceDigests[hash] = await sha256Bytes(bytes);
+          const binPath = `${directory}/${hash}.bin`;
+          const fingerprint = await readResourceFingerprint(binPath);
+          const proof = this.verifiedDigests.get(binPath);
+          if (fingerprint !== undefined && proof?.fingerprint === fingerprint) {
+            resourceDigests[hash] = proof.digest;
+          } else {
+            const bytes = await readRawResourceBytes(binPath, isCurrent);
+            if (bytes === undefined) throw new Error('offline manga bytes disappeared');
+            const digest = await sha256Bytes(bytes);
+            if (fingerprint !== undefined) this.verifiedDigests.put(binPath, { fingerprint, digest });
+            resourceDigests[hash] = digest;
+          }
         }
         if (resourceHashes.indexOf(hash) < 0) resourceHashes.push(hash);
       }
