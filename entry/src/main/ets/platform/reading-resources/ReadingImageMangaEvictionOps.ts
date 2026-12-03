@@ -569,7 +569,7 @@ async function reclaimUnownedAndMissingMangaFilesOps(
   if (!current()) return;
   const authority = ctx.mangaAuthority();
   if (authority === undefined) return;
-  const files = await mangaInventoryOps(ctx);
+  const files = await mangaInventoryForBudgetOps(ctx);
   if (!current()) return;
   const owners = new Map<string, MangaStorageChapter>();
   for (const file of files) {
