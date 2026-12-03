@@ -12,7 +12,7 @@ import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, readerStandardPageSpec, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { type SourceManagementScrollState } from '../presentation/SourceManagementScrollState';
 import { type SourceV9Counts, type SourceV9ListAction, type SourceV9View } from '../presentation/SourceManagementV9';
@@ -701,8 +701,12 @@ export struct SourceManagementPage {
       scrolled: this.headerScrolled,
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: pageBackground,
-      footerSolid: !this.batchMode,
+      footerMode: this.footerMode(),
     });
+  }
+
+  private footerMode(): ReaderFooterMode {
+    return this.batchMode ? 'floatingActionBar' : 'solid';
   }
 
   build() {
@@ -922,12 +926,11 @@ export struct SourceManagementPage {
       measuredHeaderHeight: input.headerHeight,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
-    input.footerHeight = this.measurements.readForGeneration('source:footer', this.footerMeasurementKey, this.list.footerFallbackHeight());
+    const footerHeight = this.measurements.readForGeneration('source:footer', this.footerMeasurementKey, this.list.footerFallbackHeight());
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;
     input.contentHorizontalPadding = 16;
     input.contentHorizontalSafeArea = 'interactive';
-    input.footerSurface = this.batchMode ? 'transparent' : 'solid';
-    input.contentEndInset = input.footerHeight;
+    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 0);
     this.geometry = resolveReaderPageGeometry(input);
     this.observeVerificationGeometry();
   }

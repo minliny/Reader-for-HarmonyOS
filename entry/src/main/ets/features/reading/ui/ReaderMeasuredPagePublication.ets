@@ -165,6 +165,7 @@ export class ReaderMeasuredPagePublication {
   readonly measurementCoordinator: ReadingMeasurementCoordinator = new ReadingMeasurementCoordinator(this.measurementRun);
   materializedChapterSelectionToken: number = -1;
   adjacentMeasurementContext: ReaderMaterializedChapterContext | undefined = undefined;
+  private adjacentMeasurementRunning: boolean = false;
   readonly nativeMeasurement: ReaderReadingMeasurementNative;
   private readonly view: ReaderMeasureView;
   private readonly effects: ReaderMeasureEffects;
@@ -311,7 +312,9 @@ export class ReaderMeasuredPagePublication {
     this.measurementCompleting = false;
     this.physicalPagination.index.finishMeasurement();
     this.finishAdjacentMeasurementContext();
-    this.effects.publishPhase('ready');
+    if (this.page === undefined || this.view.phase() === 'measuring') {
+      this.effects.publishPhase('ready');
+    }
     if (pending.pageTurnGeneration === this.reverse.preparation().generation) {
       this.reverse.settlement().pageTurn.setNeighbour('previous', prepared);
       this.reverse.publishTurnRevision();
@@ -329,7 +332,9 @@ export class ReaderMeasuredPagePublication {
     this.measurementCompleting = false;
     this.physicalPagination.index.finishMeasurement();
     this.finishAdjacentMeasurementContext();
-    this.effects.publishPhase(this.page === undefined ? 'loading' : 'ready');
+    if (this.page === undefined || this.view.phase() === 'measuring') {
+      this.effects.publishPhase(this.page === undefined ? 'loading' : 'ready');
+    }
     this.reverse.releaseImages();
     this.reverse.input().drain();
     this.reverse.preparation().resumeAfterTextureFrame();
@@ -390,11 +395,21 @@ export class ReaderMeasuredPagePublication {
     this.reverse.retainWindow();
   }
 
+  isAdjacentMeasurementRunning(): boolean {
+    return this.adjacentMeasurementContext !== undefined && this.adjacentMeasurementRunning;
+  }
+
+  clearAdjacentMeasurementContext(): void {
+    this.adjacentMeasurementContext = undefined;
+    this.adjacentMeasurementRunning = false;
+  }
+
   finishAdjacentMeasurementContext(): void {
     const lane = this.adjacentMeasurementContext;
     if (lane !== undefined && lane.chapter.chapterIndex === this.chapter?.chapterIndex && lane.paginationDraft !== undefined &&
       lane.paginationDraft.matches(this.view.currentPaginationKey())) this.physicalPagination.draft = lane.paginationDraft;
     this.adjacentMeasurementContext = undefined;
+    this.adjacentMeasurementRunning = false;
   }
 
   startPreviousPagePreparationDiscovery(): boolean {
@@ -429,8 +444,9 @@ export class ReaderMeasuredPagePublication {
     this.setMeasuringOffset(page.startScalar);
     const scalarCount = this.requireChapterLayoutMap().scalarCount();
     this.setMeasuringProgress(scalarCount === 0 ? 0 : this.measuringOffset() / scalarCount);
+    this.adjacentMeasurementRunning = false;
     this.beginMeasurement(this.view.lifecycle());
-    return this.view.phase() === 'measuring';
+    return this.isAdjacentMeasurementRunning();
   }
 
   startPreviousChapterMeasurement(
@@ -498,7 +514,10 @@ export class ReaderMeasuredPagePublication {
       this.measurementRun.cancelDeadline();
       this.effects.invalidateHiddenMeasurementTree();
       this.adjacentMeasurementContext = undefined;
-      this.effects.publishPhase(this.page === undefined ? 'loading' : 'ready');
+      this.adjacentMeasurementRunning = false;
+      if (this.page === undefined || this.view.phase() === 'measuring') {
+        this.effects.publishPhase(this.page === undefined ? 'loading' : 'ready');
+      }
       this.reverse.settlement().pageTurn.reachBoundary('previous');
       this.reverse.preparation().remove('previous');
       this.reverse.publishTurnRevision();
@@ -559,6 +578,7 @@ export class ReaderMeasuredPagePublication {
   }
 
   beginMeasurement(lifecycleToken: number): void {
+    this.adjacentMeasurementRunning = false;
     this.measurementCoordinator.begin({
       isActive: (): boolean => this.view.sessionActive(lifecycleToken),
       hasViewport: (): boolean => this.view.hasMeasuredViewport(),
@@ -582,7 +602,8 @@ export class ReaderMeasuredPagePublication {
           measurePrevious: (): void => this.beginReversePageMeasurement(lifecycleToken, selectionToken),
           expand: (direction: 'before' | 'after'): void => {
             this.physicalPagination.index.beginMeasurement(selectionToken);
-            this.effects.publishPhase('measuring');
+            if (this.adjacentMeasurementContext === undefined) this.effects.publishPhase('measuring');
+            else this.adjacentMeasurementRunning = true;
             this.expandMeasurementParagraphWindow(direction, this.currentMeasurementGeneration(), selectionToken, lifecycleToken);
           },
           measureForward: (start: ReadingMeasurementStart): void => this.beginForwardMeasurement(start, selectionToken, lifecycleToken),
@@ -613,7 +634,8 @@ export class ReaderMeasuredPagePublication {
     this.measurementRun.beginNativeLayout();
     this.measurementCompleting = false;
     this.batchProcessing = false;
-    this.effects.publishPhase('measuring');
+    if (this.adjacentMeasurementContext === undefined) this.effects.publishPhase('measuring');
+    else this.adjacentMeasurementRunning = true;
     if (!this.prepareNextMeasurementBatch()) throw new Error('PAGINATION_NO_MEASUREMENT_BATCH');
     this.effects.invalidateHiddenMeasurementTree();
     this.armMeasurementDeadline(this.currentMeasurementGeneration(), selectionToken, lifecycleToken);
@@ -762,7 +784,8 @@ export class ReaderMeasuredPagePublication {
     this.physicalPagination.index.beginMeasurement(selectionToken);
     this.measurementCompleting = false;
     this.batchProcessing = false;
-    this.effects.publishPhase('measuring');
+    if (this.adjacentMeasurementContext === undefined) this.effects.publishPhase('measuring');
+    else this.adjacentMeasurementRunning = true;
     this.effects.invalidateHiddenMeasurementTree();
     const generation = this.currentMeasurementGeneration();
     this.armMeasurementDeadline(generation, selectionToken, lifecycleToken);
@@ -1172,6 +1195,7 @@ export class ReaderMeasuredPagePublication {
 
   isMeasurementCurrent(generation: number, selectionToken: number, lifecycleToken: number): boolean {
     return this.view.sessionActive(lifecycleToken) && this.physicalPagination.index.isMeasurementCurrent(generation, selectionToken) && this.view.selectionCurrent(selectionToken) &&
-      this.materializedChapterSelectionToken === selectionToken && this.view.phase() === 'measuring';
+      this.materializedChapterSelectionToken === selectionToken &&
+      (this.adjacentMeasurementContext !== undefined ? this.adjacentMeasurementRunning : this.view.phase() === 'measuring');
   }
 }

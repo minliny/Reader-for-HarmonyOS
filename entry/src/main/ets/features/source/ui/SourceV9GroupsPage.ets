@@ -100,7 +100,7 @@ class GroupSourceData implements IDataSource {
   notifySelection(sourceId: string): void {
     const index = this.rows.findIndex((source: BookSource): boolean => source.sourceId === sourceId);
     if (index >= 0) {
-      for (const listener of this.listeners) listener.onDataChange(index);
+      for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
     }
   }
 }
@@ -978,7 +978,7 @@ export struct SourceV9GroupsPage {
 
   @Builder
   private groupDialogCard(width: number, height: number) {
-    ReaderDialogSurface({ specId: 'source-v9-check', containerWidthVp: width,
+    ReaderDialogSurface({ specId: 'source-group-editor', containerWidthVp: width,
       primarySurfaceColor: this.color('app.sourceUi.primary'), title: this.dialogTitle(),
       actions: [new DialogActionView('cancel', '取消', 'default', this.dialogBusinessEditable(), true),
         new DialogActionView('confirm', this.confirmLabel(), this.dialog === 'delete' ? 'danger' : 'primary',

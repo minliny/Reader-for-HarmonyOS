@@ -113,7 +113,7 @@ export class BookshelfProjectionOwner {
       if (!current()) return;
       this.value = { ...this.value, facts };
       if ((facts.fact === 'current' || facts.fact === 'empty') && facts.value !== undefined) {
-        if (this.value.visualAdmitted && facts.value.kind !== 'populated') {
+        if (this.value.visualAdmitted && facts.value.kind !== 'populated' && !retryBlank) {
           this.value = { ...this.value, facts: projectOperationFacts({ phase: 'partial', value: retained,
             generation, canRetry: true, message: '当前读回为空，暂保留原书架，可重新读取以核对' }) };
           this.publish(binding);

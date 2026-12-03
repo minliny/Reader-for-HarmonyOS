@@ -26,6 +26,7 @@ interface ReaderNativeInspectorAttributes extends ReaderNativeMaterialAttributes
   clickable?: boolean | string;
   hitTestBehavior?: number | string;
   backgroundColor?: string;
+  linearGradient?: string | Object;
   accessibilityText?: string;
   content?: string;
   textOverflow?: string;
@@ -82,6 +83,7 @@ const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
 interface ReaderNativeFeatureSpec {
   id: string;
   trigger: string;
+  absentOrHidden?: string[];
   required: string[];
   anyVisible?: string[];
 }
@@ -96,7 +98,9 @@ const NATIVE_FEATURES: ReaderNativeFeatureSpec[] = [
   { id: 'source-group-select', trigger: 'reader-source-group-panel', required: ['reader-source-group-search', 'reader-source-v9-manage-groups'] },
   { id: 'reading-appearance', trigger: 'reader-control-module-appearance', required: ['reader-control-font-grid'],
     anyVisible: READER_THEME_DEFINITIONS.map((theme: ReaderThemeDefinition): string => `reader-control-theme-${theme.id}`) },
-  { id: 'reader-control-quick-home', trigger: 'reader-control-quick-content-surface',
+  { id: 'reader-control-quick-home', trigger: 'reader-control-motion-dock',
+    absentOrHidden: ['reader-control-quick-content-surface', 'reader-control-full-content-surface',
+      'reader-control-tts-transport-toggle', 'reader-control-auto-page-transport-toggle'],
     required: ['reader-control-island-grabber', 'reader-control-chapter-progress-card'] },
 ];
 
@@ -118,6 +122,24 @@ function mayPaint(value?: string): boolean {
   if (typeof value !== 'string' || value.length === 0) return false;
   const color = value.toUpperCase();
   return color !== 'TRANSPARENT' && color !== 'COLOR.TRANSPARENT' && !/^#00[0-9A-F]{6}$/.test(color);
+}
+
+interface ReaderInspectorLinearGradient {
+  colors?: Array<[string, number] | string>;
+}
+
+function linearGradientMayPaint(gradient?: string | Object): boolean {
+  if (gradient === undefined) return false;
+  try {
+    const raw = typeof gradient === 'string' ? JSON.parse(gradient) as ReaderInspectorLinearGradient :
+      gradient as ReaderInspectorLinearGradient;
+    if (Array.isArray(raw?.colors)) {
+      return raw.colors.some((stop): boolean => mayPaint(Array.isArray(stop) ? stop[0] : stop));
+    }
+  } catch (_) {
+    return typeof gradient === 'string' && gradient.length > 0 && gradient !== 'undefined';
+  }
+  return false;
 }
 
 function nativeInspector(node: FrameNode, nativeId: number): ReaderNativeInspectorAttributes | undefined {
@@ -316,7 +338,8 @@ export class ReaderNativeLayoutAudit {
       closeAction: interactive && (/(?:^|[-:])(close|cancel|collapse)(?:[-:]|$)/.test(id) ||
         attrs?.accessibilityText === '关闭' || attrs?.accessibilityText === '取消' || attrs?.accessibilityText === '收起' ||
         nativeBooleanProperty(node, READER_LAYOUT_CLOSE_CONTROL)),
-      paintedLeaf: leaf && (PAINT_LEAF_TYPES.includes(type) || mayPaint(attrs?.backgroundColor)),
+      paintedLeaf: leaf && (PAINT_LEAF_TYPES.includes(type) || mayPaint(attrs?.backgroundColor) ||
+        linearGradientMayPaint(attrs?.linearGradient)),
       surfaceHint,
       nativePopupBounds: surfaceHint?.nativePopupBubble === true ? nativePopupBubbleBounds(context, node, bounds) : undefined,
       dock: type === 'Column' && nativeBooleanProperty(node, READER_LAYOUT_FOOTER),
@@ -502,6 +525,10 @@ export class ReaderNativeLayoutAudit {
     for (const feature of NATIVE_FEATURES) {
       const trigger = this.byId.get(feature.trigger);
       if (trigger === undefined || trigger.opacity < .1 || !hasArea(trigger.bounds)) continue;
+      if (feature.absentOrHidden !== undefined && feature.absentOrHidden.some((id: string): boolean => {
+        const node = this.byId.get(id);
+        return node !== undefined && node.opacity >= .1 && hasArea(node.bounds);
+      })) continue;
       if (feature.anyVisible !== undefined && !feature.anyVisible.some((id: string): boolean => {
         const node = this.byId.get(id);
         return node !== undefined && node.opacity >= .1 && containedFrame(node.bounds, node.clip);
@@ -512,6 +539,17 @@ export class ReaderNativeLayoutAudit {
       });
       result.push({ id: feature.id, state: failed.length === 0 ? 'pass' : 'fail',
         detail: failed.length === 0 ? 'required native nodes measurable' : `missing or hidden: ${failed.join(', ')}` });
+    }
+    const quickContent = this.byId.get('reader-control-quick-content-surface');
+    const fullContent = this.byId.get('reader-control-full-content-surface');
+    const quickVisible = quickContent !== undefined && quickContent.opacity >= .1 && hasArea(quickContent.bounds);
+    const fullVisible = fullContent !== undefined && fullContent.opacity >= .1 && hasArea(fullContent.bounds);
+    if (quickVisible && fullVisible) {
+      result.push({
+        id: 'reader-control-surface-exclusivity',
+        state: 'fail',
+        detail: 'quick and full control content surfaces are simultaneously visible',
+      });
     }
     return result;
   }

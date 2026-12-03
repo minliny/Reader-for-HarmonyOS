@@ -792,7 +792,8 @@ export struct ReaderFullDirectory {
     if (this.usesExpandedLayout()) return this.geometry.header.bottom + this.headerSpec.menuGap;
     const topBarHeight = this.headerMeasurements.readForGeneration('fullDirectory:topbar', this.measurementKey,
       this.headerBarHeight());
-    return this.geometry.header.top + topBarHeight + this.headerSpec.menuGap;
+    const safeTop = this.geometry.header.top > 0 ? this.geometry.header.top : this.detailTopSafeInset();
+    return safeTop + topBarHeight + this.headerSpec.menuGap;
   }
 
   private panelViewportHeight(): number {

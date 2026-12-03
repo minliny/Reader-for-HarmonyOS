@@ -93,6 +93,10 @@ class ReaderSelectOptionDataSource implements IDataSource {
   }
 }
 
+export function readerSelectPanelRadius(variant: ReaderSelectVariant): number {
+  return variant === 'appearanceLibrary' ? 9 : (variant === 'sourceGroup' ? SOURCE_GROUP_SELECT_RADIUS : 14);
+}
+
 @Component
 export struct ReaderSelectPanel {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -407,6 +411,11 @@ export struct ReaderSelectPanel {
 
   @Builder
   private panelBody() {
+    this.panelSurface();
+  }
+
+  @Builder
+  private panelSurface() {
     Column({ space: 0 }) {
       Column({ space: 0 }) {
         if (this.menuHeaderHeight > 0) {
@@ -443,9 +452,7 @@ export struct ReaderSelectPanel {
     .opacity(this.panelOpacity)
     .scale({ x: 1, y: this.panelScaleY, centerY: 0 })
     .shadow(this.panelMaterial().native ? READER_NO_SHADOW :
-      this.panelMaterial().frosted ?
-        (this.variant === 'sourceGroup' || this.variant === 'appearanceLibrary' ?
-          readerFrostedSurfaceElevation('popover', this.appThemeScheme) : READER_NO_SHADOW) :
+      this.panelMaterial().frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
         this.panelShadow())
     .clip(false)
     .onAppear((): void => {
@@ -455,7 +462,7 @@ export struct ReaderSelectPanel {
   }
 
   private panelRadius(): number {
-    return this.variant === 'appearanceLibrary' ? 9 : (this.variant === 'sourceGroup' ? SOURCE_GROUP_SELECT_RADIUS : 14);
+    return readerSelectPanelRadius(this.variant);
   }
 
   private panelShadow(): ShadowOptions {
@@ -622,8 +629,11 @@ export struct ReaderSelectPanel {
     if (this.variant !== 'default' && this.variant !== 'sourceGroup') return Math.min(naturalWidth, viewport.width);
     // The panel border consumes one vp on each side of the 44vp option lane.
     const minimum = searchableSourceGroup ? Math.max(184, this.controlWidth) : (44 + TOK_BORDER_W * 2);
-    const contentWidth = this.variant === 'sourceGroup' && viewport.width >= minimum ?
+    let contentWidth = this.variant === 'sourceGroup' && viewport.width >= minimum ?
       Math.max(minimum, naturalWidth) : naturalWidth;
+    if (this.variant === 'default' && this.menuFooterHeight > 0 && this.controlWidth > 0) {
+      contentWidth = Math.max(contentWidth, this.controlWidth);
+    }
     const base = this.hostRightVp >= 0 ? this.hostRightVp - this.hostLeftVp : readerWindowMetrics().windowRect.width;
     return readerSelectMenuWidth(contentWidth, base, viewport.width, this.menuKind);
   }

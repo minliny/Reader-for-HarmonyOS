@@ -2214,6 +2214,17 @@
       "status": "retained-disabled"
     },
     {
+      "id": "entry/src/main/ets/features/sync/ui/SyncSurface.ets#SyncSurface.preparingContent::shared.page-state",
+      "file": "entry/src/main/ets/features/sync/ui/SyncSurface.ets",
+      "owner": "SyncSurface",
+      "member": "preparingContent",
+      "family": "shared.page-state",
+      "category": "保留同步宿主读取安全配置过渡态",
+      "effectiveHost": "L0 sync关闭（ReaderProductScope）。仅保留同步外框在安全配置尚未就绪时通过 ReaderPageState 展示 loading 占位，不包含写入或重试动作。",
+      "retireRule": "当前入口不可达，不能计为已开放可见场景；同步配置就绪后由 SyncPage 接管并销毁该占位。退出界面不触发或取消任何同步业务。",
+      "status": "retained-disabled"
+    },
+    {
       "id": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets#<module>.chooseAppCachedChapterRefresh::shared.transient",
       "file": "entry/src/main/ets/app/composition/AppRouteReadingPortBuilders.ets",
       "owner": "<module>",

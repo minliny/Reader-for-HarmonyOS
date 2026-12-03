@@ -366,9 +366,17 @@ export class BookAcquisitionCoordinator {
   }
 
   private async settleCancelledPreparations(): Promise<void> {
+    const pending = Array.from(this.preparationRequests);
+    if (pending.length === 0) {
+      this.preparationRetirementError = undefined;
+      return;
+    }
     if (this.preparationRetirementError !== undefined) throw this.preparationRetirementError;
-    try { await this.scheduler.settleCancelledRequests(Array.from(this.preparationRequests)); }
-    catch (_) {
+    try {
+      await this.scheduler.settleCancelledRequests(pending);
+      for (const req of pending) this.preparationRequests.delete(req);
+      this.preparationRetirementError = undefined;
+    } catch (_) {
       this.preparationRetirementError = new Error('后台书籍请求尚未确认终止，已保留数据，请重新打开应用后重试');
       throw this.preparationRetirementError;
     }
@@ -897,6 +905,8 @@ export class BookAcquisitionCoordinator {
   close(): void {
     this.closed = true;
     this.preparationGeneration += 1;
+    this.preparationRequests.clear();
+    this.preparationRetirementError = undefined;
     this.readingPreparations.close();
     this.scope += 1;
     this.pending.clear();

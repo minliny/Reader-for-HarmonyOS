@@ -6,7 +6,7 @@ import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 
 import { RULES_MUTATION_METHODS } from './RulesMutationContract';
@@ -72,9 +72,10 @@ export class RulesMutationIntentStore {
       const intent: RulesMutationIntent = { version: 1, operationId: `${util.generateRandomUUID()}/${sequence}`,
         sequence, label, mutation: { method, params: fixed },
         subscription: subscription === undefined ? undefined : JSON.parse(JSON.stringify(subscription)) as RuleSubscriptionJourney };
+      await this.write(intent);
       RulesMutationIntentStore.warm = intent;
       this.acceptedIntent = intent;
-      await this.write(intent); return intent;
+      return intent;
     });
   }
   /** A qualified previous original receipt and the next fixed tuple are one
@@ -105,8 +106,9 @@ export class RulesMutationIntentStore {
           rejected:settled.rejected+(receipt['outcome']==='rejected' ? 1 : 0) }, facts: [...(journey.plan===undefined ? journey.facts : []), {
           operationId: intent.operationId, sequence: intent.sequence, method: intent.mutation.method,
           outcome: receipt['outcome'] as 'applied' | 'rejected', data: receipt['data'] as JsonObject, receipt }] } };
+      await this.write(next);
       RulesMutationIntentStore.warm = next; this.acceptedIntent = next;
-      await this.write(next); return next;
+      return next;
     });
   }
   async ensureDurable(intent: RulesMutationIntent, admitted: () => boolean): Promise<void> {
@@ -115,7 +117,8 @@ export class RulesMutationIntentStore {
       const disk = await this.read(); this.assertCurrent(); if (!admitted()) throw new Error('规则服务已退役');
       if ((disk !== undefined && !this.same(disk, intent) && !this.previousOf(disk, intent)) ||
         (RulesMutationIntentStore.warm !== undefined && !this.same(RulesMutationIntentStore.warm, intent))) throw new Error('旧规则记录不能覆盖新原操作');
-      RulesMutationIntentStore.warm = intent; await this.write(intent);
+      await this.write(intent);
+      RulesMutationIntentStore.warm = intent;
     });
   }
   /** Caller supplies actual exact Core terminal receipt or original branded
@@ -166,8 +169,9 @@ export class RulesMutationIntentStore {
     try { raw = await fileIo.readText(this.path()); }
     catch (error) { if ((error as BusinessError).code === 13900002) return undefined; throw new Error('规则原记录暂时不可读，已停止新写入'); }
     if (raw === '') return undefined;
+    let intent: RulesMutationIntent;
     try {
-      const intent = JSON.parse(raw) as RulesMutationIntent;
+      intent = JSON.parse(raw) as RulesMutationIntent;
       if (intent?.version !== 1 || !Number.isSafeInteger(intent.sequence) || intent.sequence <= 0 ||
         typeof intent.operationId !== 'string' || intent.operationId.length > 128 ||
         intent.operationId.split('/').pop() !== `${intent.sequence}` || typeof intent.label !== 'string' ||
@@ -180,24 +184,16 @@ export class RulesMutationIntentStore {
       await this.validateIntegrity(intent,false);
       await this.hydratePlan(intent);
       await this.validateSubscription(intent);
-      return intent;
     } catch (error) {
       await this.quarantineCorrupt(error instanceof Error ? error.message : 'invalid');
       return undefined;
     }
+    return intent;
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
     hilog.warn(0x5244, 'Reader', 'Quarantining invalid rules mutation intent: %{public}s', reason);
-    const path = this.path();
-    try {
-      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
-    } catch (_) {
-      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
-    }
-    await fileIo.unlink(this.planPath()).catch((): void => {});
-    RulesMutationIntentStore.warm = undefined;
-    RulesMutationIntentStore.planCache = undefined;
+    await quarantineCorruptSnapshotFile(this.path(), this.directory(), '');
   }
   private async write(intent: RulesMutationIntent): Promise<void> {
     this.assertCurrent();

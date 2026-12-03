@@ -569,17 +569,6 @@ export struct LocalBookDetailActionDock {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // Keep the fade out of the scaffold's footer measurement loop.
-      Stack({ alignContent: Alignment.TopStart }) {
-        Column().width(this.liveWidth).height(this.footerHeight + this.footerBottom + this.dockContentGap)
-          .position({ x: -this.footerInsetLeft, y: -this.dockContentGap })
-          .linearGradient({ direction: GradientDirection.Top, colors: [
-            [readerAppColor('app.detail.footerFadeSolid', this.appThemeScheme), 0],
-            [readerAppColor('app.detail.footerFadeSoft', this.appThemeScheme), .68],
-            [readerAppColor('app.detail.footerFadeTransparent', this.appThemeScheme), 1],
-          ] }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-      }.width(0).height(0).clip(false).hitTestBehavior(HitTestMode.None);
-
       Stack({ alignContent: Alignment.Center }) {
         Stack({ alignContent: Alignment.Center }) {
           Row({ space: this.dockGap }) {

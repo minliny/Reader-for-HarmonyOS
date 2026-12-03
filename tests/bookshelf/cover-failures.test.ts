@@ -59,7 +59,8 @@ test('BookshelfMultiSelectPage and DiscoverPage bound cover failures and isolate
     'utf8',
   );
   assert.match(multiSelectSource, /rememberBookCoverFailure\s*\(/);
-  assert.match(multiSelectSource, /ForEach\s*\(\s*\[this\.coverUrl\(this\.currentBook\(book\)\)\s*\?\?\s*''\]/);
+  assert.match(multiSelectSource, /this\.selectionListCardResolved\(this\.currentBook\(book\)\)/);
+  assert.match(multiSelectSource, /ForEach\s*\(\s*\[this\.coverUrl\(resolved\)\s*\?\?\s*''\]/);
 
   const discoverSource = readFileSync(
     new URL('../../entry/src/main/ets/features/discover/ui/DiscoverPage.ets', import.meta.url),

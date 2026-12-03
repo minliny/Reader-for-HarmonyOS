@@ -68,7 +68,13 @@ export interface MangaExternalStorage {
   clearOrphans?(current?: () => boolean): Promise<number>;
 }
 export interface MangaWriteReservation { release(): void; }
-export type MangaInventoryFile = MangaExternalFile & { size: number; physicalKey: string; mtime: string; external: boolean; };
+export type MangaInventoryFile = MangaExternalFile & {
+  size: number;
+  physicalKey: string;
+  mtime: string;
+  external: boolean;
+  identityCorrupt?: boolean;
+};
 export interface MangaBudgetInventory {
   epoch: number;
   calibratedAt: number;

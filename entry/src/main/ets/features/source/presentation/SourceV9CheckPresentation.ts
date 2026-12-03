@@ -104,12 +104,16 @@ export function buildSourceCheckEntries(
   recheckingId: string,
   activeIds: string[],
   busy: boolean,
+  depth: SourceV9Depth = 'L4',
+  mode: SourceV9Mode = 'search',
 ): SourceV9CheckRowEntry[] {
   const visible: SourceV9CheckRow[] = [];
   for (const row of rows) {
-    const done = isSourceCheckRowDone(row);
+    const id = row.source.sourceId;
+    const active = recheckingId === id || activeIds.includes(id);
+    const done = !active && isSourceCheckRowDone(row);
     const passed = isSourceCheckRowPassed(row);
-    if (filter === 'all' || (done && (filter === 'pass') === passed)) visible.push(row);
+    if (filter === 'all' || active || (done && (filter === 'pass') === passed)) visible.push(row);
   }
   return visible.map((row: SourceV9CheckRow, index: number): SourceV9CheckRowEntry => {
     const id = row.source.sourceId;
@@ -121,7 +125,7 @@ export function buildSourceCheckEntries(
     const key = JSON.stringify([
       id, row.source.enabled, row.source.name, row.source.baseUrl, active, done,
       row.outcome?.available ?? null, row.outcome?.traceId ?? '',
-      row.outcome?.report?.traceId ?? '', row.error ?? '', expanded, busy, isFirst, isLast,
+      row.outcome?.report?.traceId ?? '', row.error ?? '', expanded, busy, depth, mode, isFirst, isLast,
     ]);
     return { row, active, done, expanded, isFirst, isLast, key };
   });

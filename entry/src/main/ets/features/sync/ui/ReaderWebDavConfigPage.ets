@@ -13,6 +13,7 @@ import { TYPE_APP_ROW_LABEL,
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { WebDavSyncClient as SyncGateway } from '../../../app/services/SyncService';
 
@@ -36,6 +37,8 @@ export struct ReaderWebDavConfigPage {
   @State private pendingConfigId: string = '';
   @State private loading: boolean = true;
   @State private active: ConfigAction | undefined = undefined;
+  @State private paneOriginX: number = -1;
+  @State private paneWidthVp: number = -1;
   private mounted: boolean = false;
   private revision: number = 0;
   private readonly gateway: SyncGateway = new SyncGateway();
@@ -148,6 +151,8 @@ export struct ReaderWebDavConfigPage {
       floating: true,
       centered: true,
       elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
       showBack: true,
       title: 'WebDAV 配置',
       onBack: (): void => this.handleBack(),
@@ -260,6 +265,11 @@ export struct ReaderWebDavConfigPage {
       variant: 'settingsGeneral',
       header: (): void => { this.pageHeader(); },
       content: (): void => { this.pageContent(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      const width = readerPageAreaLength(next.width);
+      if (Number.isFinite(originX)) this.paneOriginX = originX;
+      if (Number.isFinite(width) && width > 0) this.paneWidthVp = width;
     });
   }
 }

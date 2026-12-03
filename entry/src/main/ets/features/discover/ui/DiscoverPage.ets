@@ -441,31 +441,36 @@ export struct DiscoverPage {
 
   @Builder
   private resultRow(book: DiscoverBook) {
+    this.resultRowResolved(this.currentBook(book));
+  }
+
+  @Builder
+  private resultRowResolved(resolved: DiscoverBook) {
     Row({ space: TOK_SPACE_SM }) {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.coverUrl(book).length > 0) {
-          Image(this.coverUrl(book))
+        if (this.coverUrl(resolved).length > 0) {
+          Image(this.coverUrl(resolved))
             .width(52)
             .height(74)
             .objectFit(ImageFit.Cover)
             .borderRadius(4)
-            .onError(this.coverErrorHandler(this.coverUrl(book), this.presentation.operation?.generation ?? 0));
+            .onError(this.coverErrorHandler(this.coverUrl(resolved), this.presentation.operation?.generation ?? 0));
         } else {
-          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: this.currentBook(book).name,
-            kindLabel: readerSourceCategoryLabel(this.currentBook(book).category), cornerRadius: 4 });
+          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: resolved.name,
+            kindLabel: readerSourceCategoryLabel(resolved.category), cornerRadius: 4 });
         }
       }
       .width(52)
       .height(74)
       .backgroundColor(readerAppColor(
-        this.coverUrl(book).length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
+        this.coverUrl(resolved).length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
         this.appThemeScheme,
       ))
       .borderRadius(4)
       .clip(true)
 
       Column({ space: TOK_SPACE_ROW_BLOCK }) {
-        Text(this.currentBook(book).name)
+        Text(resolved.name)
           .width('100%')
           .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
           .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
@@ -474,8 +479,8 @@ export struct DiscoverPage {
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (this.currentBook(book).author !== '') {
-          Text(this.currentBook(book).author)
+        if (resolved.author !== '') {
+          Text(resolved.author)
             .width('100%')
             .fontFamily(TYPE_DISCOVER_AUTHOR.fontFamily)
             .fontWeight(TYPE_DISCOVER_AUTHOR.fontWeight)
@@ -485,8 +490,8 @@ export struct DiscoverPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        if (this.currentBook(book).intro !== '') {
-          Text(this.currentBook(book).intro)
+        if (resolved.intro !== '') {
+          Text(resolved.intro)
             .width('100%')
             .fontFamily(TYPE_DISCOVER_INTRO.fontFamily)
             .fontWeight(TYPE_DISCOVER_INTRO.fontWeight)
@@ -508,7 +513,7 @@ export struct DiscoverPage {
     .onClick((): void => {
       if (!this.mounted) return;
       const current = this.presentation.books.find((row: DiscoverBook): boolean =>
-        row.sourceId === book.sourceId && row.bookId === book.bookId);
+        row.sourceId === resolved.sourceId && row.bookId === resolved.bookId);
       if (current !== undefined) this.onOpenBook(current);
     });
   }

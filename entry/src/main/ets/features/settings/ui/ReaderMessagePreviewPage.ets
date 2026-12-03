@@ -185,7 +185,17 @@ export struct ReaderMessagePreviewPage {
   }
 
   @Builder
-  private header() { PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '消息样式预览', onBack: (): void => this.back() }); }
+  private header() {
+    PageBackBar({
+      floating: true,
+      centered: true,
+      elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.hostRect.left : -1,
+      paneWidthVp: this.embeddedWide ? this.hostRect.width : -1,
+      title: '消息样式预览',
+      onBack: (): void => this.back(),
+    });
+  }
 
   @Builder
   private content() {

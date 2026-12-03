@@ -12,6 +12,7 @@ const NETWORK_METADATA_CACHE_TTL_MS = 1_200;
 const networkDnsLookupCoordinator = new HttpDnsLookupCoordinator({
   maxConcurrent: DNS_LOOKUP_CONCURRENCY,
   cacheTtlMs: DNS_CACHE_TTL_MS,
+  negativeCacheTtlMs: 1_500,
   maxCacheEntries: DNS_CACHE_MAX_ENTRIES,
   retryDelayMs: DNS_RETRY_DELAY_MS,
 });
@@ -20,29 +21,20 @@ type CachedMetadataEntry<T> = { value: T; expiresAt: number };
 
 let cachedSelectedNetworkEntry: CachedMetadataEntry<SelectedNetwork> | undefined;
 let cachedDefaultHttpProxyEntry: CachedMetadataEntry<connection.HttpProxy> | undefined;
-let cachedPacFileUrlEntry: CachedMetadataEntry<string> | undefined;
 const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<connection.ConnectionProperties>>();
+let retainedNetConnection: connection.NetConnection | undefined;
 let netMetadataObserverInstalled = false;
 
 function invalidateNetworkMetadataCache(): void {
   cachedSelectedNetworkEntry = undefined;
   cachedDefaultHttpProxyEntry = undefined;
-  cachedPacFileUrlEntry = undefined;
   cachedConnectionPropertiesByNetId.clear();
   networkDnsLookupCoordinator.clearCache();
 }
 
-function cachedPacFileUrl(): string {
-  const now = Date.now();
-  if (cachedPacFileUrlEntry !== undefined && cachedPacFileUrlEntry.expiresAt > now) {
-    return cachedPacFileUrlEntry.value;
-  }
+function readFreshPacFileUrl(): string {
   const pacFileUrl = connection.getPacFileUrl();
   if (typeof pacFileUrl !== 'string') throw new TypeError('Invalid PAC file URL result type');
-  cachedPacFileUrlEntry = {
-    value: pacFileUrl,
-    expiresAt: now + NETWORK_METADATA_CACHE_TTL_MS,
-  };
   return pacFileUrl;
 }
 
@@ -51,6 +43,7 @@ function ensureNetConnectionObserver(): void {
   netMetadataObserverInstalled = true;
   try {
     const netConnection = connection.createNetConnection();
+    retainedNetConnection = netConnection;
     netConnection.register((): void => {});
     netConnection.on('netAvailable', invalidateNetworkMetadataCache);
     netConnection.on('netCapabilitiesChange', invalidateNetworkMetadataCache);
@@ -258,7 +251,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
       // Keep this read fresh: caching it without a configuration revision could
       // route a PAC DIRECT request through a proxy, bypassing DNS admission.
       operation = 'getPacFileUrl';
-      const pacFileUrl = cachedPacFileUrl();
+      const pacFileUrl = readFreshPacFileUrl();
       const pacConfigured = pacFileUrl.length > 0;
       operation = 'proxy.configuration';
       const hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
@@ -308,7 +301,7 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
         throw new NetworkEnvironmentError('dns', '当前网络未返回书源地址，请稍后重试', 'getAddressesByName');
       }
       return normalized;
-    });
+    }, (): void => { dnsFetched = true; });
   } catch (error) {
     if (error instanceof NetworkEnvironmentError) throw error;
     throw NetworkEnvironmentError.fromPlatform('dns', '当前网络无法解析书源域名，请检查代理或网络连接后重试',

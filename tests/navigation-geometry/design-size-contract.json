@@ -141,6 +141,7 @@
         "id": "readerControl.chapterProgressCard",
         "label": "章节进度卡片高度",
         "match": { "id": "reader-control-chapter-progress-card" },
+        "required": true,
         "height": [104, 112],
         "severity": "BLOCK"
       },
@@ -148,6 +149,7 @@
         "id": "readerControl.chapterBookmarkLane",
         "label": "书签操作区高度",
         "match": { "id": "reader-control-chapter-bookmark-lane" },
+        "required": true,
         "height": [32, 36],
         "severity": "BLOCK"
       },

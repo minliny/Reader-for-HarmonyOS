@@ -60,9 +60,9 @@ import {
  * archive listing/removal, and inactive staging cleanup.
  */
 export class SyncLibraryBackupCoordinator {
-  private static readonly libraryOperations: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
-  private static readonly librarySweeps: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
-  private static readonly libraryStaging: Set<ReaderRuntimeOwner> = new Set<ReaderRuntimeOwner>();
+  private static readonly libraryOperations: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
+  private static readonly librarySweeps: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
+  private static readonly libraryStaging: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
 
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly credentials: WebDavCredentialStore;

@@ -90,6 +90,7 @@ class SearchQueryRun {
   skippedSources: SearchSourceSkip[] = [];
   totalSourceCount: number = 0;
   hostTransportFailures: Map<string, number> = new Map();
+  circuitSkippedIds: Set<string> = new Set();
   /** True while an explicit retry is refreshing retained search results. */
   retrying: boolean = false;
 
@@ -436,6 +437,7 @@ export class SearchOrchestrator {
       return;
     }
     this.cancelRunTimer();
+    this.cancelPresentRefreshDebounce();
     this.resultGeneration += 1;
     this.gateway.resetBookProjection();
     this.pendingBookReset = false;
@@ -847,21 +849,22 @@ export class SearchOrchestrator {
       completedSourceCount: run.completed.size,
       failedSourceCount: run.failures.size,
     };
+    const activeSources = run.sources.filter((source: SearchSource): boolean => !run.circuitSkippedIds.has(source.sourceId));
     const hasResults = results.length > 0;
     const failed = run.localFailed || run.sourceListFailed ||
-      (run.sources.length > 0 && run.failures.size === run.sources.length);
+      (activeSources.length > 0 && run.failures.size === activeSources.length);
     let phase: 'loading' | 'refreshing' | 'succeeded' | 'empty' | 'partial' | 'failed' | 'cancelled';
     if (stopped) phase = 'cancelled';
     else if (run.retrying) phase = 'refreshing';
     else if (searching) phase = hasResults ? 'partial' : 'loading';
     else if (!hasResults) phase = failed ? 'failed' :
-      run.sources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown') ? 'partial' : 'empty';
-    else if (failed || run.failures.size > 0 || run.sources.some((source: SearchSource): boolean => run.progress(source).state !== 'end')) phase = 'partial';
+      activeSources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown') ? 'partial' : 'empty';
+    else if (failed || run.failures.size > 0 || activeSources.some((source: SearchSource): boolean => run.progress(source).state !== 'end')) phase = 'partial';
     else phase = 'succeeded';
     // A health/cooldown skip is not a live empty result. Keep explicit retry
     // available so the page can dispatch the skipped sources with fresh work.
     const canRetry = !searching && (stopped || failed || run.failures.size > 0 || run.skippedSourceCount > 0 ||
-      run.sources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown'));
+      activeSources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown'));
     return projectOperationFacts({
       phase,
       value: hasResults ? value : undefined,
@@ -874,11 +877,12 @@ export class SearchOrchestrator {
   private publishRun(run: SearchQueryRun, stopped: boolean = false): void {
     if (this.run !== run || !this.sessionOpen) return;
     const results = run.results();
+    const activeSources = run.sources.filter((source: SearchSource): boolean => !run.circuitSkippedIds.has(source.sourceId));
     const searching = !stopped && (run.localStatus === 'running' || run.onlineStatus === 'running' ||
       (results.length === 0 && run.continuationRunning));
     const localFailureMessage = this.branchFailureMessage(run.localFailureReason);
     const sourceListFailureMessage = this.branchFailureMessage(run.sourceListFailureReason);
-    const incompleteSources: SearchIncompleteSource[] = run.sources
+    const incompleteSources: SearchIncompleteSource[] = activeSources
       .filter((source: SearchSource): boolean => run.progress(source).state === 'unknown')
       .map((source: SearchSource): SearchIncompleteSource => ({ sourceId: source.sourceId,
         sourceVersion: source.sourceVersion, requestedPage: run.progress(source).page,
@@ -886,9 +890,9 @@ export class SearchOrchestrator {
     this.sweepCompletedSourceCount = run.completed.size;
     if (results.length > 0) {
       this.present({ kind: 'results', keyword: run.keyword, results, searching, continuing: run.continuationRunning,
-        hasMoreSources: run.sources.some((source: SearchSource): boolean => run.progress(source).state === 'ready'),
+        hasMoreSources: activeSources.some((source: SearchSource): boolean => run.progress(source).state === 'ready'),
         incompleteSourceCount: incompleteSources.length, incompleteSources,
-        exhaustedSourceCount: run.sources.filter((source: SearchSource): boolean => run.progress(source).state === 'end').length,
+        exhaustedSourceCount: activeSources.filter((source: SearchSource): boolean => run.progress(source).state === 'end').length,
         totalSourceCount: run.totalSourceCount, completedSourceCount: run.completed.size,
         failedSourceCount: run.failures.size, localSearchFailed: run.localFailed,
         skippedSourceCount: run.skippedSourceCount > 0 ? run.skippedSourceCount : undefined,
@@ -897,7 +901,7 @@ export class SearchOrchestrator {
         operation: this.operationFactsForRun(run, results, searching, stopped) });
     } else if (!searching) {
       const failed = run.localFailed || run.sourceListFailed ||
-        (run.sources.length > 0 && run.failures.size === run.sources.length);
+        (activeSources.length > 0 && run.failures.size === activeSources.length);
       this.present({ kind: (failed || incompleteSources.length > 0) && !stopped ? 'error' : 'empty', keyword: run.keyword,
         incompleteSourceCount: incompleteSources.length, incompleteSources,
         searchedSourceCount: run.completed.size, failedSourceCount: run.failures.size,
@@ -992,8 +996,9 @@ export class SearchOrchestrator {
             reason: searchSourceHealthState(source, now) === 'failed' ? 'healthFailed' : 'cooldown',
           }));
         run.sources = admitted;
-        run.sourceListFailed = false;
-        run.sourceListFailureReason = undefined;
+        run.circuitSkippedIds.clear();
+        if (forceSourceRetry) run.hostTransportFailures.clear();
+        run.sourceListFailed = false; run.sourceListFailureReason = undefined;
         const observer = this.continuationObserver;
         const observe = observer?.enabled() === true ? observer.observeAttempt : undefined;
         const previousFailures = observe !== undefined && forceSourceRetry ? new Map<string, WorkerFailure>(run.failures) : undefined;
@@ -1027,6 +1032,7 @@ export class SearchOrchestrator {
             const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
             if (!forceSourceRetry && sourceHost.length > 0 &&
               (run.hostTransportFailures.get(sourceHost) ?? 0) >= HOST_TRANSPORT_FAILURE_TRIP_COUNT) {
+              run.circuitSkippedIds.add(source.sourceId);
               run.skippedSourceCount += 1;
               run.skippedSources.push({ sourceId: source.sourceId, baseUrl: source.baseUrl, reason: 'cooldown' });
               this.scheduleRunPublish(run, work, session);
@@ -1127,7 +1133,7 @@ export class SearchOrchestrator {
     const run = this.run;
     if (run === undefined || run.stopped || this.sweepAlive || run.continuationRunning || !this.isCurrent() ||
       run.localStatus === 'running' || run.onlineStatus !== 'done') return;
-    const pending = run.sources.filter((source: SearchSource): boolean =>
+    const pending = run.sources.filter((source: SearchSource): boolean => !run.circuitSkippedIds.has(source.sourceId) &&
       run.completed.has(source.sourceId) && !run.failures.has(source.sourceId) && run.progress(source).state === 'ready');
     if (pending.length === 0) return;
     const work = this.work, session = this.session;

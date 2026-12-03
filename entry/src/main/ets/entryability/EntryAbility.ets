@@ -694,25 +694,30 @@ export default class EntryAbility extends UIAbility {
     this.capacityProbe?.stop();
     this.startupContent?.close();
     this.startupContent = undefined;
-    ReaderThemeHost.detach();
     this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
-    ReaderNavigationAppearancePreferences.detach();
+    this.windowStageGeneration += 1;
+    this.activeWindowStage = undefined;
     const owner = this.runtimeOwner;
-    if (owner !== undefined && ReaderRuntimeOwner.isCurrent(owner)) {
+    const releaseGlobals = owner !== undefined && ReaderRuntimeOwner.isCurrent(owner) && !owner.hasOtherLiveAbilities();
+    if (releaseGlobals) {
+      ReaderThemeHost.detach();
+      ReaderNavigationAppearancePreferences.detach();
       HarmonySmartGestureHost.detachCurrent();
       ReaderSmartGesturePreferences.detach();
       ReaderTtsPrivacyPreferences.detach();
+      ReaderControlPlacementPreferences.detach(this.context);
+      ReaderWindowCoordinator.destroyWindow();
+      AppStorage.setOrCreate('readerAppForeground', false);
+      ReaderDocumentPickerActivity.setForeground(false);
+      ReaderKnockShareHost.setForeground(false);
+      ReaderSystemFileOpenHost.detach(owner);
+      ReaderKnockShareHost.clear();
+      ReaderAppShortcutHost.clear();
+      ReaderContinuationState.clear();
+    } else {
+      ReaderControlPlacementPreferences.detach(this.context);
+      ReaderSystemFileOpenHost.detach(owner);
     }
-    this.windowStageGeneration += 1;
-    this.activeWindowStage = undefined;
-    ReaderWindowCoordinator.destroyWindow();
-    AppStorage.setOrCreate('readerAppForeground', false);
-    ReaderDocumentPickerActivity.setForeground(false);
-    ReaderKnockShareHost.setForeground(false);
-    ReaderSystemFileOpenHost.detach(owner);
-    ReaderKnockShareHost.clear();
-    ReaderAppShortcutHost.clear();
-    ReaderContinuationState.clear();
     this.runtimeOwner = undefined;
     owner?.release().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);

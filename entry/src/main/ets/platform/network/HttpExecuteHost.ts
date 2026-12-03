@@ -27,6 +27,7 @@ import {
   type HopResponse,
   type HttpAssetSink,
   type HttpBytesResponse,
+  isProxyTransportFailureCode,
   LOG_DOMAIN,
   MAX_REDIRECTS,
   MAX_REQUEST_BODY_BYTES,
@@ -169,7 +170,7 @@ export class HttpExecuteHost {
     isCancelled?: () => boolean, allowInsecureTls: boolean = false, binaryBody?: Uint8Array): Promise<HttpBytesResponse> {
     const request = params['url'];
     if (typeof request !== 'string' || typeof params['method'] !== 'string' ||
-      !['GET', 'PUT', 'DELETE', 'MKCOL', 'PROPFIND'].includes(params['method']) ||
+      !['GET', 'HEAD', 'PUT', 'DELETE', 'MKCOL', 'PROPFIND'].includes(params['method']) ||
       !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_RESPONSE_BYTES) {
       throw new Error('http.execute: invalid WebDAV request');
     }
@@ -728,7 +729,11 @@ export class HttpExecuteHost {
     }
     this.assertWithinDeadline(deadline);
     const isNumericHost = hostname.includes(':') || /^[0-9.]+$/.test(hostname);
-    const rcpSession = !webDavOrigin && method.customVerb === undefined ? HttpExecuteHost.getRcpSession() : null;
+    const rcpEligible = !webDavOrigin && method.customVerb === undefined &&
+      deadline.responseMaxBytes === undefined && deadline.binarySink === undefined &&
+      method.wireMethod !== 'CONNECT' && method.wireMethod !== 'TRACE';
+    const rcpSession = rcpEligible && (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname)) ?
+      HttpExecuteHost.getRcpSession() : null;
     if (rcpSession !== null) {
       const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, false), deadline);
       this.assertWithinDeadline(deadline);
@@ -829,6 +834,10 @@ export class HttpExecuteHost {
         const platformCode = this.platformErrorCode(error);
         this.reportPlatformError(platformCode);
         this.reportTypeError(error, stage);
+        if (target.route !== 'direct' && isProxyTransportFailureCode(platformCode)) {
+          throw NetworkEnvironmentError.fromPlatform('transport', '当前代理连接未能完成请求，请检查代理后重试',
+            'request.dispatch', error);
+        }
         throw new SourceHttpTransportError(errorMessageOf(error), platformCode);
       }
       stage = 'response.headers';
@@ -940,8 +949,7 @@ export class HttpExecuteHost {
         // libcurl-derived platform codes: unresolved proxy, proxy peer connect,
         // and proxy handshake failure. Source TLS/body/timeout failures retain
         // their source-local classification so another candidate can be tried.
-        if (route !== 'direct' &&
-          (platformCode === 2300005 || platformCode === 2300007 || platformCode === 2300097)) {
+        if (route !== 'direct' && isProxyTransportFailureCode(platformCode)) {
           throw NetworkEnvironmentError.fromPlatform('transport', '当前代理连接未能完成请求，请检查代理后重试',
             'request.dispatch', error);
         }

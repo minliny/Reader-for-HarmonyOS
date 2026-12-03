@@ -283,3 +283,18 @@ test('matching systemSynthetic admissions share one DNS cohort without solo seri
   assert.deepEqual(await Promise.all([first, second]), ['s1', 's2']);
   assert.deepEqual(events, ['recover', 'admit1', 'admit2', 'pin', 'send1', 'send2', 'unpin']);
 });
+
+test('HttpDnsLookupCoordinator invokes onAsyncResolution for both leader and coalesced follower', async () => {
+  const coordinator = new HttpDnsLookupCoordinator({ cacheTtlMs: 0, negativeCacheTtlMs: 0, retryDelayMs: 0 });
+  const gate = Promise.withResolvers<string[]>();
+  let leaderCallbacks = 0;
+  let followerCallbacks = 0;
+  const p1 = coordinator.resolve('100:0:coalesce.test', () => gate.promise, () => { leaderCallbacks += 1; });
+  const p2 = coordinator.resolve('100:0:coalesce.test', () => Promise.resolve(['1.2.3.4']), () => { followerCallbacks += 1; });
+  gate.resolve(['93.184.216.34']);
+  const [a, b] = await Promise.all([p1, p2]);
+  assert.deepEqual(a, ['93.184.216.34']);
+  assert.deepEqual(b, ['93.184.216.34']);
+  assert.equal(leaderCallbacks, 1);
+  assert.equal(followerCallbacks, 1);
+});

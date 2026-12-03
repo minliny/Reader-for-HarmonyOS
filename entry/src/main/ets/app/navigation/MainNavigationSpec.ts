@@ -42,6 +42,7 @@ export const MAIN_TAB_RAIL_LEFT_GAP = 17;
 export const MAIN_TAB_RAIL_CONTENT_GAP = 20;
 export const MAIN_TAB_RAIL_CONTENT_RIGHT_GAP = 21;
 export const MAIN_TAB_RAIL_PADDING = 5;
+export const MAIN_TAB_RAIL_BORDER_WIDTH = 1;
 export const MAIN_TAB_RAIL_ITEM_GAP = 4;
 export const MAIN_TAB_BOTTOM_WIDTH_PER_TAB = 92;
 export const MAIN_TAB_BOTTOM_MAX_WIDTH = 360;
@@ -55,7 +56,7 @@ export function mainTabRailItemHeight(fontScale: number = 1): number {
 export function mainTabRailHeight(tabCount: number, fontScale: number = 1): number {
   const count = Math.max(1, Math.floor(tabCount));
   return count * mainTabRailItemHeight(fontScale) + (count - 1) * MAIN_TAB_RAIL_ITEM_GAP +
-    MAIN_TAB_RAIL_PADDING * 2;
+    MAIN_TAB_RAIL_PADDING * 2 + MAIN_TAB_RAIL_BORDER_WIDTH * 2;
 }
 
 export function mainTabBottomWidth(tabCount: number): number {

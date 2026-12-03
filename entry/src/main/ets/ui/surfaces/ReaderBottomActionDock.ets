@@ -1,7 +1,9 @@
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { readerFrostedBarMaterial, readerFrostedSheetBorder, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
+import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
+import { readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier,
+  readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
 
 /**
  * Shared secondary-page bottom action dock.
@@ -15,6 +17,7 @@ export struct ReaderBottomActionDock {
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop scheme: string = '';
+  @Prop mode: ReaderFooterMode = 'floatingActionBar';
   @Prop topRadius: number = 24;
   @Prop paddingTop: number = 12;
   @Prop paddingBottom: number = 0;
@@ -30,13 +33,17 @@ export struct ReaderBottomActionDock {
     return this.scheme.length > 0 ? this.scheme : this.appThemeScheme;
   }
 
+  private effectiveRadius(): number {
+    return this.mode === 'solid' ? 0 : this.topRadius;
+  }
+
+  private usesMaterialBacking(): boolean {
+    return this.useDockMaterial && this.mode !== 'solid';
+  }
+
   private material(): ReaderSurfaceMaterialDecision {
     return readerSurfaceMaterialDecision('floatingDock', this.appearancePreferences,
       this.effectiveScheme(), this.systemScheme);
-  }
-
-  private isFrosted(): boolean {
-    return this.useDockMaterial && this.material().frosted;
   }
 
   build() {
@@ -52,19 +59,29 @@ export struct ReaderBottomActionDock {
         left: this.paddingLeft,
         right: this.paddingRight,
       })
-      .borderRadius(this.topRadius > 0 ? { topLeft: this.topRadius, topRight: this.topRadius } : 0)
-      .backgroundColor(this.isFrosted() ? Color.Transparent :
-        readerAppColor('app.surface.dock', this.effectiveScheme()))
-      .backgroundEffect(this.isFrosted() ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined)
-      .border(this.isFrosted() ?
-        { width: { top: 1 }, color: readerFrostedSheetBorder(this.effectiveScheme()) } :
-        { width: { top: 1 }, color: readerAppColor('app.border.control', this.effectiveScheme()) })
-      .clip(this.topRadius > 0);
+      .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
+      .backgroundColor(this.mode === 'solid'
+        ? readerAppColor('TOK_PAPER', this.effectiveScheme())
+        : (this.usesMaterialBacking() && (this.material().native || this.material().frosted)
+          ? Color.Transparent
+          : readerAppColor('app.surface.dock', this.effectiveScheme())))
+      .backgroundEffect(this.usesMaterialBacking() && this.material().frosted
+        ? (this.mode === 'floatingActionBar'
+          ? readerFrostedPanelMaterial(this.effectiveScheme())
+          : readerFrostedBarMaterial(this.effectiveScheme()))
+        : undefined)
+      .border(this.mode === 'solid'
+        ? { width: { top: 1 }, color: readerAppColor('TOK_LINE', this.effectiveScheme()) }
+        : (this.usesMaterialBacking() && this.material().frosted
+          ? { width: { top: 1 }, color: readerFrostedSheetBorder(this.effectiveScheme()) }
+          : { width: { top: 1 }, color: readerAppColor('app.border.control', this.effectiveScheme()) }))
+      .clip(this.effectiveRadius() > 0)
+      .attributeModifier(this.usesMaterialBacking() ? new ReaderImmersiveMaterialModifier(this.material()) : undefined);
     }
     .width('100%')
-    .borderRadius(this.topRadius > 0 ? { topLeft: this.topRadius, topRight: this.topRadius } : 0)
-    .shadow(this.dockElevated ?
-      (this.isFrosted() ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
+    .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
+    .shadow(this.mode !== 'solid' && this.dockElevated && !(this.usesMaterialBacking() && this.material().native) ?
+      (this.usesMaterialBacking() && this.material().frosted ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
         readerSurfaceElevation('sheet', this.effectiveScheme())) : READER_NO_SHADOW)
     .clip(false)
     .hitTestBehavior(HitTestMode.Default)

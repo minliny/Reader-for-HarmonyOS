@@ -326,7 +326,6 @@ export class MangaChapterPreparationCoordinator {
       state.chapter = await this.gateway.fullChapter(state.chapter, state.totalPages, current);
       const scope = this.scope(state.chapter);
       const pages = state.chapter.manifest.pages;
-      const explicit = Array.from(state.downloads).some(consumer => consumer.current());
       const renewMutex = { active: Promise.resolve() };
       const ensureReceiptFresh = async (): Promise<void> => {
         if (receipt === undefined || (Date.now() - receiptPreparedAt < 240000 && Date.now() >= receiptPreparedAt)) {
@@ -347,19 +346,21 @@ export class MangaChapterPreparationCoordinator {
       };
       let nextPageIndex = 0;
       let fatalFailure: Error | undefined;
-      const workerCount = Math.min(3, Math.max(1, pages.length));
+      const workerCount = Math.min(2, Math.max(1, pages.length));
       const runWorker = async (): Promise<void> => {
         while (nextPageIndex < pages.length && fatalFailure === undefined) {
           if (!current()) return;
-          await ensureReceiptFresh();
           const index = nextPageIndex;
           nextPageIndex += 1;
           if (index >= pages.length || !current() || fatalFailure !== undefined) return;
           const page = pages[index];
           if (state.readyRefs.has(page.resourceRef)) continue;
           const request = state.chapter.resources.find(resource => resource.resourceRef === page.resourceRef)?.request;
+          const explicit = Array.from(state.downloads).some(consumer => consumer.current());
           const allowNetwork = explicit || (request !== undefined && state.allowNetwork);
           try {
+            await ensureReceiptFresh();
+            if (!current() || fatalFailure !== undefined) return;
             await this.resources.prefetchPage(scope, { ...(request ?? { url: page.resourceRef }), resourceRef: page.resourceRef }, current,
               allowNetwork, state.key === this.currentKey ? 'chapter' : explicit ? 'download' : 'background');
             this.assertCurrent(current);

@@ -166,7 +166,7 @@ export class RssSubscriptionEditorOrchestrator {
     const receipt = this.receipts.get(this.activeKey);
     this.publish({ busy: this.pending.has(this.activeKey), canSave: !this.pending.has(this.activeKey) && receipt?.confirmation !== 'unknown' && receipt?.projection.receipt.readback !== 'reading' &&
       receipt?.projection.receipt.fact !== 'confirmedRefreshFailed',
-      operation: receipt?.projection, statusMessage: receipt?.projection.facts.message ?? (mode === 'create' ? '新增 RSS 订阅' : '正在读取订阅…') });
+      operation: receipt?.projection, clearOperation: receipt === undefined, statusMessage: receipt?.projection.facts.message ?? (mode === 'create' ? '新增 RSS 订阅' : '正在读取订阅…') });
     if (mode === 'edit' || receipt !== undefined || this.pending.has(this.activeKey) || this.gateway.supportsOriginalRecovery()) {
       const key = this.activeKey;
       void this.serialize(async (): Promise<void> => { if (this.isCurrentSession(session)) await this.readEditor(key, session); }).catch((error: Error): void => this.fail(session, 'RSS 读取未执行', error));
@@ -238,10 +238,11 @@ export class RssSubscriptionEditorOrchestrator {
         this.pending.delete(key);
         const confirmation = evidence.confirmation();
         this.setReceipt(key, session, confirmation, subscriptionId, revision, 'failed', undefined, (error as Error).message);
-        this.patchDraft(key, { busy: false, canSave: confirmation === 'undispatched' && this.gateway.originalMutationSnapshot()?.blocked!==true,
-          original:this.gateway.originalMutationSnapshot() });
-        if (this.isCurrentSession(session)) this.publish({ busy: false, canSave: confirmation === 'undispatched' && this.gateway.originalMutationSnapshot()?.blocked!==true,
-          original:this.gateway.originalMutationSnapshot(),
+        const original = this.gateway.originalMutationSnapshot();
+        this.patchDraft(key, { busy: false, canSave: confirmation === 'undispatched' && original?.blocked !== true,
+          original, clearOriginal: original === undefined });
+        if (this.isCurrentSession(session)) this.publish({ busy: false, canSave: confirmation === 'undispatched' && original?.blocked !== true,
+          original, clearOriginal: original === undefined,
           statusMessage: this.receipts.get(key)?.projection.facts.message ?? '提交结果待核对' });
         return;
       } finally { this.gateway.observeWrites(undefined); }
@@ -370,8 +371,9 @@ export class RssSubscriptionEditorOrchestrator {
       stale: readback === 'failed', canRetry: confirmation !== 'undispatched' && readback !== 'reading' &&
         (readback === 'failed' || confirmation === 'unknown'), generation: ++editorProjectionGeneration });
     this.receipts.set(key, { confirmation, subscriptionId, revision, projection });
-    this.patchDraft(key, { operation: projection,original:this.gateway.originalMutationSnapshot() });
-    if (this.isCurrentSession(session) && this.activeKey === key) this.publish({ operation: projection,original:this.gateway.originalMutationSnapshot() });
+    const original = this.gateway.originalMutationSnapshot();
+    this.patchDraft(key, { operation: projection, original, clearOriginal: original === undefined });
+    if (this.isCurrentSession(session) && this.activeKey === key) this.publish({ operation: projection, original, clearOriginal: original === undefined });
   }
 
   private fieldsFromSubscription(subscription: RssSubscription): RssSubscriptionEditorPatch {
@@ -426,8 +428,8 @@ export class RssSubscriptionEditorOrchestrator {
       statusMessage: patch.statusMessage ?? current.statusMessage,
       canSave: patch.canSave ?? current.canSave,
       readFacts: patch.readFacts ?? current.readFacts,
-      operation: patch.operation ?? current.operation,
-      original: patch.original ?? current.original,
+      operation: patch.clearOperation ? undefined : (patch.operation ?? current.operation),
+      original: patch.clearOriginal ? undefined : (patch.original ?? current.original),
     };
   }
 
@@ -551,5 +553,7 @@ interface RssSubscriptionEditorPatch {
   canSave?: boolean;
   readFacts?: OperationFacts<RssSubscription>;
   operation?: PersistedReceiptProjection<RssSubscription>;
+  clearOperation?: boolean;
   original?: RssOriginalMutationProjection;
+  clearOriginal?: boolean;
 }

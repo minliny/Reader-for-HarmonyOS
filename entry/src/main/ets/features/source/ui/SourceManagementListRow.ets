@@ -138,7 +138,7 @@ class SourceListDataSource implements IDataSource {
   change(index: number): void {
     if (index < 0 || index >= this.items.length) return;
     for (const listener of this.listeners) {
-      listener.onDataChange(index);
+      listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
     }
   }
 }

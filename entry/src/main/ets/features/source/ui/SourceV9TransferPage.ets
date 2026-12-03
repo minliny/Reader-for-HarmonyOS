@@ -21,7 +21,7 @@ import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingB
 import { type ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderPageGeometry, ReaderPageGeometryInput,
   resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -556,10 +556,14 @@ export struct SourceV9TransferPage {
       input.footerBottom = Math.max(input.footerBottom, this.paneHeight - visibleH);
     }
     const fallbackFooter = transferFooterButtonHeight() + TRANSFER_FOOTER_TOP + 1;
-    input.footerHeight = this.pane === 'import' ?
+    const footerHeight = this.pane === 'import' ?
       (this.measuredFooterHeight > 0 ? this.measuredFooterHeight : fallbackFooter) : 0;
-    input.contentEndInset = input.footerHeight + input.footerBottom;
+    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 0);
     this.geometry = resolveReaderPageGeometry(input);
+  }
+
+  private footerMode(): ReaderFooterMode {
+    return this.pane === 'import' ? 'solid' : 'floating';
   }
 
   private frameStyle(): ReaderFrameStyle {
@@ -573,7 +577,7 @@ export struct SourceV9TransferPage {
       scrolled: this.headerScrolled,
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       footerBackground: background,
-      footerSolid: false,
+      footerMode: this.footerMode(),
     });
   }
 

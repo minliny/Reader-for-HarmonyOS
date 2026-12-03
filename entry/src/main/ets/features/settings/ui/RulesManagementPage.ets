@@ -388,6 +388,8 @@ export struct RulesManagementPage {
       floating: true,
       centered: true,
       elevation: 'floating',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
       title: '规则与订阅',
       showBack: !this.embeddedWide,
       balancedCenteredSlots: !this.embeddedWide,

@@ -2,9 +2,9 @@ import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerEmptyPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { SyncPage } from './SyncPage';
 import { SyncPresentation } from '../presentation/SyncPresentation';
-import { TYPE_APP_ROW_DETAIL } from '../../../ui/foundation/ReaderTypography';
 
 @Component
 export struct SyncSurface {
@@ -53,7 +53,14 @@ export struct SyncSurface {
 
   @Builder
   private preparingContent() {
-    Column() { Text('正在读取安全配置…').fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight); }
+    Column() {
+      ReaderPageState({
+        variant: 'inline',
+        loading: true,
+        title: '正在读取安全配置…',
+        padded: true,
+      });
+    }
     .width('100%').height('100%').justifyContent(FlexAlign.Center);
   }
 }

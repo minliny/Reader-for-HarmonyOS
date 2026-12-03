@@ -2,13 +2,13 @@ import { ReaderPageScaffold } from './ReaderPageScaffold';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { ReaderMeasurementStore } from './ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, applyReaderStandardFloatingHeader, readerPageSafeLeft,
+import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft,
   readerPageSafeRight, resolveReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderStandardPageVariant, readerStandardPageSpec,
   readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageFooterBottom,
   READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 import { ReaderFrameStyle } from './ReaderFrameStyle';
-import { resolveReaderPageChromeFrameStyle } from './ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from './ReaderPageChromeFrame';
 import { ReaderPageScrollHost } from './ReaderPageScrollHost';
 import { ReaderScrollLayout, readerScrollLayout } from './ReaderScrollLayout';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -36,6 +36,7 @@ export struct ReaderStandardPage {
   @Prop @Watch('onLayoutInputsChanged') contentLeadingRail: number = 0;
   @Prop @Watch('onLayoutInputsChanged') contentEndInset: number = -1;
   @Prop @Watch('onLayoutInputsChanged') initialFooterHeight: number = 0;
+  @Prop @Watch('onLayoutInputsChanged') footerMode: ReaderFooterMode = 'floating';
   @Prop auditFooterDock: boolean = true;
   @Prop scrollOwner: 'page' | 'native-list' = 'page';
   @Prop initialScrollY: number = 0;
@@ -144,14 +145,22 @@ export struct ReaderStandardPage {
     input.viewportHeight = this.viewportHeight;
     input.originX = this.embeddedWide ? this.viewportOriginX : undefined;
     input.measurementRevision = ++this.geometryRevision;
-    input.headerHeight = this.headerHeight();
-    if (this.effectiveFloatingHeader()) applyReaderStandardFloatingHeader(input);
+    applyReaderPageChromeHeader(input, {
+      floatingHeader: this.floatingHeader,
+      navigationPreferences: this.navigationPreferences,
+      topSafeInset: this.resolvedHeaderTopSafeInset(),
+      measuredHeaderHeight: this.headerHeight(),
+      fallbackFloatingHeight: APP_FLOATING_HEADER_BAR_HEIGHT,
+      fallbackNativeHeight: APP_HEADER_BAR_HEIGHT,
+    });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
-    input.footerHeight = this.footerHeight();
     input.footerBottom = readerStandardPageFooterBottom(this.variant, metrics);
+    applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
     input.contentLeadingRail = this.contentLeadingRail;
-    input.contentEndInset = this.contentEndInset >= 0 ? this.contentEndInset :
-      readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+    if (this.footerMode !== 'solid') {
+      input.contentEndInset = this.contentEndInset >= 0 ? this.contentEndInset :
+        readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+    }
     input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     this.geometry = resolveReaderPageGeometry(input);
@@ -172,6 +181,7 @@ export struct ReaderStandardPage {
       headerBackground: this.variant === 'settingsHome' ? pageBackground :
         readerAppColor('TOK_SURFACE_SOLID', this.appThemeScheme),
       footerBackground: pageBackground,
+      footerMode: this.footerMode,
     });
   }
 

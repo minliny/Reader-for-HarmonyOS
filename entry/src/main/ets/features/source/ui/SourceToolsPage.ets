@@ -265,6 +265,7 @@ export struct SourceToolsPage {
   @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @State private sourceListWidth: number = 0;
   @State private overlayHostWidth: number = 0;
+  @State private paneOriginX: number = -1;
   @State private recoveryLeadingReserve: number = 0;
   @State private sourceQuery: string = '';
   private sourceQueryRevision: number = 0;
@@ -378,12 +379,16 @@ export struct SourceToolsPage {
     }).onAreaChange((_old: Area, next: Area): void => {
       if (!this.mounted) return;
       this.overlayHostWidth = readerPageAreaLength(next.width);
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      if (Number.isFinite(originX)) this.paneOriginX = originX;
     });
   }
 
   @Builder
   private pageHeader() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '批量管理与书源工具', backFocusId: 'reader-source-tools-back',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide && this.overlayHostWidth > 0 ? this.overlayHostWidth : -1,
       onBack: this.toolsBackAction(this.temporaryBackIdentity) });
   }
 

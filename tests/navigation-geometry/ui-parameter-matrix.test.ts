@@ -37,6 +37,7 @@ import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot,
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { readerIsExpandedWidth, readerWidthClass } from '../../entry/src/main/ets/ui/foundation/ReaderWidthClass.ts';
 import { readerFrameStyle } from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
+import { applyReaderPageChromeFooter, isReaderSolidFooterMode } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerExpandedLayout } from '../../entry/src/main/ets/ui/layout/ReaderLayoutCapability.ts';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerFloatingBarBottomInset, readerFloatingTabOccupiedHeight } from
@@ -410,5 +411,55 @@ test('transient feedback action registration fires once for active host/generati
     if (hostId > 0) unregisterReaderTransientHost(hostId);
     if (prevAppStorage === undefined) delete globalObj['AppStorage'];
     else globalObj['AppStorage'] = prevAppStorage;
+  }
+});
+
+test('solid footerSurface reserves clearance in nativeEndInset without double-deducting content.endInset', () => {
+  const input = new ReaderPageGeometryInput();
+  input.viewportWidth = 390;
+  input.viewportHeight = 844;
+  input.footerHeight = 56;
+  input.footerBottom = 16;
+  input.footerSurface = 'solid';
+  input.contentEndInset = 48;
+  const solid = resolveReaderPageGeometry(input);
+  assert.equal(solid.content.nativeEndInset, 72);
+  assert.equal(solid.content.endInset, 0);
+
+  input.footerSurface = 'transparent';
+  input.contentEndInset = 72;
+  const floating = resolveReaderPageGeometry(input);
+  assert.equal(floating.content.nativeEndInset, 0);
+  assert.equal(floating.content.endInset, 72);
+});
+
+test('three-state ReaderFooterMode enforces single-source solid vs floating/floatingActionBar geometry and frame style', () => {
+  for (const mode of ['floating', 'floatingActionBar', 'solid'] as const) {
+    const input = new ReaderPageGeometryInput();
+    input.viewportWidth = 390;
+    input.viewportHeight = 844;
+    input.footerBottom = 16;
+    applyReaderPageChromeFooter(input, mode, 56, 20);
+    const geometry = resolveReaderPageGeometry(input);
+    const frame = readerFrameStyle({
+      backgroundColor: '#FFFDF8',
+      headerBackground: '#FFFDF8',
+      headerTransparent: true,
+      footerBackground: '#FFFDF8',
+      footerSolid: isReaderSolidFooterMode(mode),
+    });
+    if (isReaderSolidFooterMode(mode)) {
+      assert.equal(input.footerSurface, 'solid');
+      assert.equal(geometry.content.nativeEndInset, 72);
+      assert.equal(geometry.content.endInset, 0);
+      assert.equal(frame.footer.solid, true);
+      assert.equal(frame.footer.clip, true);
+    } else {
+      assert.equal(input.footerSurface, 'transparent');
+      assert.equal(geometry.content.nativeEndInset, 0);
+      assert.equal(geometry.content.endInset, 92);
+      assert.equal(frame.footer.solid, false);
+      assert.equal(frame.footer.clip, false);
+    }
   }
 });

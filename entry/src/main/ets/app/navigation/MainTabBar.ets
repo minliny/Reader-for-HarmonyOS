@@ -2,8 +2,8 @@ import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { readerMainTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedBarMaterial } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
   from '../HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -61,6 +61,11 @@ export struct MainTabBar {
 
   @Builder
   private verticalRail() {
+    this.verticalRailFrame();
+  }
+
+  @Builder
+  private verticalRailFrame() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (!this.material().native && !this.material().frosted) {
         ReaderRaisedSurface({ surfaceWidth: this.railSurfaceWidth, surfaceHeight: this.railSurfaceHeight,
@@ -86,7 +91,9 @@ export struct MainTabBar {
     .clip(true)
     .onAreaChange((_old: Area, area: Area): void => this.recordRaisedSurface(true, area))
     .hitTestBehavior(HitTestMode.Transparent);
-    }.width(MAIN_TAB_RAIL_WIDTH).clip(false).hitTestBehavior(HitTestMode.Transparent);
+    }.width(MAIN_TAB_RAIL_WIDTH).borderRadius(this.railRadius())
+      .shadow(this.material().frosted ? readerFrostedSurfaceElevation('raised', this.appThemeScheme) : READER_NO_SHADOW)
+      .clip(false).hitTestBehavior(HitTestMode.Transparent);
   }
 
   private material(): ReaderSurfaceMaterialDecision {

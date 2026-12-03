@@ -606,7 +606,7 @@ export struct SourceJourneySurface {
 
   @Builder
   private listDialogCard(width: number, generation: number) {
-    ReaderDialogSurface({ specId: 'source-v9-check', containerWidthVp: width,
+    ReaderDialogSurface({ specId: 'source-batch-confirm', containerWidthVp: width,
       title: this.deleteSourceIds.length > 0 ? '删除书源' : '移动书源', actions: this.listDialogActions(),
       onAction: (action: string): void => this.chooseListDialog(generation, action),
       body: (): void => { this.listDialogBody(); },

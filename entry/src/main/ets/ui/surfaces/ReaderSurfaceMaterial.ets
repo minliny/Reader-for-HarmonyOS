@@ -103,6 +103,7 @@ export function readerSurfaceMaterialDecision(
   const policy = resolveReaderSurfacePaintPolicy(role, containerKind, preferences,
     readerHarmonyCapabilities(), appScheme, systemScheme);
   return {
+    role,
     native: policy.strategy === 'native',
     frosted: policy.strategy === 'frostedFallback',
     style: policy.style,
@@ -152,7 +153,8 @@ export function applyReaderImmersiveMaterial(instance: CommonAttribute,
       }
     } catch (_) { /* Keep fallback paint when the SDK cannot construct or clear material. */ }
   }
-  if (READER_LAYOUT_DEBUG_BUILD && (inspectPanel || decision?.style === 'thick' || decision?.style === 'ultraThick')) {
+  if (READER_LAYOUT_DEBUG_BUILD && (inspectPanel || decision?.style === 'thick' || decision?.style === 'ultraThick' ||
+    decision?.role === 'floatingDock' || decision?.role === 'chromeBar' || decision?.role === 'navigationBar')) {
     // This classifies a native actor. The audit reads its actual SDK render
     // properties independently; the marker carries no expected paint values.
     instance.customProperty(READER_LAYOUT_NATIVE_MATERIAL, applied);

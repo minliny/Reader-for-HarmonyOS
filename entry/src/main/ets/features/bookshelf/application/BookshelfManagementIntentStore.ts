@@ -6,7 +6,7 @@ import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 
@@ -78,9 +78,17 @@ export class BookshelfManagementIntentStore {
       const intent: BookshelfManagementIntent = { version: 1,
         operationId: `${util.generateRandomUUID()}/${sequence}`, sequence,
         mutation: { method, params: JSON.parse(JSON.stringify(params)) as JsonObject } };
+      // Failure of local durability admission cannot lead to Core dispatch or poison warm memory.
+      try {
+        await this.write(intent);
+        this.assertCurrent(admitted);
+      } catch (preDispatchError) {
+        if (BookshelfManagementIntentStore.warm?.operationId === intent.operationId) {
+          BookshelfManagementIntentStore.warm = undefined;
+        }
+        throw preDispatchError as Error;
+      }
       BookshelfManagementIntentStore.warm = intent; this.pending(intent);
-      // Failure of local durability admission cannot lead to Core dispatch.
-      await this.write(intent); this.assertCurrent(admitted);
       let dispatched = false;
       try {
         const event = await this.owner.request('bookshelf.management.mutation.apply', this.params(intent), {
@@ -274,14 +282,13 @@ export class BookshelfManagementIntentStore {
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
+    this.assertCurrent();
     hilog.warn(0x5244, 'Reader', 'Quarantining invalid bookshelf management intent: %{public}s', reason);
-    const path = this.path();
-    try {
-      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
-    } catch (_) {
-      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
-    }
-    BookshelfManagementIntentStore.warm = undefined;
+    await quarantineCorruptSnapshotFile(
+      this.path(),
+      readerHostFilesDirectory(this.owner.getUIAbilityContext().filesDir),
+      '',
+    );
   }
   private async write(intent: BookshelfManagementIntent): Promise<void> {
     this.assertCurrent(); intent.recordFingerprint = await sha256Hex(this.raw(intent, false)); this.assertCurrent();

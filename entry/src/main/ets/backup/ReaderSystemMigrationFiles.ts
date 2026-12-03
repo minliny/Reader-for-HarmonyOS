@@ -136,3 +136,13 @@ export async function finishSystemMigration(pending: string, expected: ReaderSys
   }
   try { await fileIo.unlink(systemMigrationPendingPayload(pending, manifest)); } catch (_) { /* Manifest removal already committed completion; leftover payload is reclaimed by later cleanup. */ }
 }
+
+export async function quarantineCorruptSystemMigrationManifest(directory: string): Promise<void> {
+  const manifestPath = `${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`;
+  try {
+    if (!(await fileIo.access(manifestPath))) return;
+    await fileIo.rename(manifestPath, `${manifestPath}.corrupt-${Date.now()}`);
+  } catch (_) {
+    // Best-effort quarantine; ENOENT or locked targets fall back to retryable interrupted startup state.
+  }
+}

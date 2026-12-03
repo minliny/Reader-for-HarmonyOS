@@ -126,22 +126,24 @@ export class ReaderNativeTextWindow {
     let bottom = last.baseline + originalLast.topHeight + originalLast.height - originalLast.baseline;
     const auditSlice = READER_LAYOUT_DEBUG_BUILD && (firstLine !== 0 || lastLine !== this.baseLineCount - 1);
     let inkLeft = Infinity, inkTop = Infinity, inkRight = -Infinity, inkBottom = -Infinity;
-    const skipRects = !READER_LAYOUT_DEBUG_BUILD && this.originalText !== undefined &&
-      !hasPotentialFallbackGlyphRun(this.originalText);
+    const skipRects = this.originalText !== undefined && !hasPotentialFallbackGlyphRun(this.originalText);
     if (skipRects) {
-      this.topPx = Math.min(this.topPx, originalFirst.topHeight);
+      this.topPx = Math.min(this.topPx, first.topHeight);
       bottom = Math.max(bottom, last.topHeight + last.height);
-    } else {
+    }
+    if (!skipRects || auditSlice) {
       // Fallback glyph runs (notably Emoji) can extend beyond the line's
       // primary-font baseline box. The same layout manager owns those bounds;
       // retaining old descent alone is insufficient after line-spacing changes.
       const boxes = manager.getRectsForRange({ start: first.startIndex, end: last.endIndex },
         graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT);
       for (const box of boxes) {
-        if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
-          throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
-        this.topPx = Math.min(this.topPx, box.rect.top);
-        bottom = Math.max(bottom, box.rect.bottom);
+        if (!skipRects) {
+          if (!Number.isFinite(box.rect.top) || !Number.isFinite(box.rect.bottom) || box.rect.bottom < box.rect.top)
+            throw new Error('NATIVE_TEXT_WINDOW_GLYPH_GEOMETRY_INVALID');
+          this.topPx = Math.min(this.topPx, box.rect.top);
+          bottom = Math.max(bottom, box.rect.bottom);
+        }
         if (auditSlice && Number.isFinite(box.rect.left) && Number.isFinite(box.rect.right) &&
           box.rect.right > box.rect.left && box.rect.bottom > box.rect.top) {
           inkLeft = Math.min(inkLeft, box.rect.left);

@@ -18,8 +18,14 @@ export class SharedDownloadIntentPreferences<TSession = unknown> implements Shar
 
   load(): Promise<SharedDownloadIntent<TSession>[]> {
     return this.serialized(async (): Promise<SharedDownloadIntent<TSession>[]> => {
-      const store = await this.ensureStore();
-      const encoded = await store.get('intents_v1', '') as string;
+      let encoded: string;
+      try {
+        encoded = await fileIo.readText(this.intentsPath());
+        if (encoded === '') throw new Error('下载记录无法读取，原记录已保留');
+      } catch (error) {
+        if ((error as BusinessError).code !== 13900002) throw error;
+        encoded = await (await this.ensureStore()).get('intents_v1', '') as string;
+      }
       if (encoded === '') return [];
       const decoded = JSON.parse(encoded) as SharedDownloadIntent<TSession>[];
       if (!Array.isArray(decoded)) throw new Error('下载记录无法读取，原记录已保留');
@@ -28,13 +34,14 @@ export class SharedDownloadIntentPreferences<TSession = unknown> implements Shar
   }
 
   save(intents: SharedDownloadIntent<TSession>[]): Promise<void> {
-    // Freeze before the platform await; an accepted ACK requires flush.
+    // Freeze before the platform await; an accepted ACK requires durable rename + fsync.
     const encoded = JSON.stringify(intents);
-    return this.serialized(async (): Promise<void> => {
-      const store = await this.ensureStore();
-      await store.put('intents_v1', encoded);
-      await store.flush();
-    });
+    return this.serialized((): Promise<void> => replaceReaderAtomicSnapshot(this.intentsPath(),
+      readerHostFilesDirectory(this.context.filesDir), encoded));
+  }
+
+  private intentsPath(): string {
+    return `${readerHostFilesDirectory(this.context.filesDir)}/reader-download-intents-v1.json`;
   }
 
   /** Absence is distinct from a completed empty migration. Old completed

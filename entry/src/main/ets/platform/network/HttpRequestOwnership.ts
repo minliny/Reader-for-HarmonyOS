@@ -314,7 +314,7 @@ export class HttpDnsLookupCoordinator {
     this.negativeCache.clear();
   }
 
-  resolve(key: string, lookup: () => Promise<string[]>): Promise<string[]> {
+  resolve(key: string, lookup: () => Promise<string[]>, onAsyncResolution?: () => void): Promise<string[]> {
     const cached = this.readPositiveCache(key);
     if (cached !== undefined) return Promise.resolve(cached);
 
@@ -323,9 +323,11 @@ export class HttpDnsLookupCoordinator {
 
     const existing = this.inFlight.get(key);
     if (existing !== undefined) {
+      onAsyncResolution?.();
       return existing.then((addresses: string[]): string[] => [...addresses]);
     }
 
+    onAsyncResolution?.();
     const execution = this.executeWithRetry(key, lookup).finally((): void => {
       if (this.inFlight.get(key) === execution) {
         this.inFlight.delete(key);
@@ -407,7 +409,7 @@ export class HttpDnsLookupCoordinator {
   }
 
   private async runBounded(lookup: () => Promise<string[]>): Promise<string[]> {
-    if (this.activeCount >= this.maxConcurrent) {
+    while (this.activeCount >= this.maxConcurrent) {
       await new Promise<void>((resolve): void => { this.waiters.push(resolve); });
     }
     this.activeCount += 1;

@@ -3,7 +3,7 @@ import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicF
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { SourceSwitchGateway, type SourceSwitchCommitParams, type SourceSwitchTransactionProjection } from './SourceSwitchGateway';
 
@@ -76,8 +76,8 @@ export class SourceSwitchIntentStore {
       const fixed = JSON.parse(JSON.stringify(params)) as SourceSwitchCommitParams;
       const intent: SourceSwitchIntent = { version: 1, operationId, sequence,
         params: { ...fixed, operationId, sequence }, phase: 'pending' };
-      SourceSwitchIntentStore.warmIntent = intent;
       await this.write(intent);
+      SourceSwitchIntentStore.warmIntent = intent;
       return intent;
     });
   }
@@ -91,8 +91,8 @@ export class SourceSwitchIntentStore {
       if ((disk !== undefined && !this.sameIntent(disk, intent)) || (warm !== undefined && !this.sameIntent(warm, intent))) {
         throw new SourceSwitchIntentRecoveryError('blocked', '旧换源标识不能覆盖新待核对记录');
       }
-      SourceSwitchIntentStore.warmIntent = intent;
       await this.write(intent);
+      SourceSwitchIntentStore.warmIntent = intent;
     });
   }
 
@@ -106,8 +106,8 @@ export class SourceSwitchIntentStore {
         throw new SourceSwitchIntentRecoveryError('blocked', '换源回执与原标识不一致，已保留并停止覆盖');
       }
       const confirmed: SourceSwitchIntent = { ...intent, phase: 'confirmed', receipt };
-      SourceSwitchIntentStore.warmIntent = confirmed;
       await this.write(confirmed);
+      SourceSwitchIntentStore.warmIntent = confirmed;
     });
   }
 
@@ -166,14 +166,13 @@ export class SourceSwitchIntentStore {
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
+    this.assertCurrent();
     hilog.warn(0x5244, 'Reader', 'Quarantining invalid source switch intent: %{public}s', reason);
-    const path = this.path();
-    try {
-      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
-    } catch (_) {
-      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
-    }
-    SourceSwitchIntentStore.warmIntent = undefined;
+    await quarantineCorruptSnapshotFile(
+      this.path(),
+      readerHostFilesDirectory(this.runtime.getUIAbilityContext().filesDir),
+      '',
+    );
   }
   private async write(intent: SourceSwitchIntent): Promise<void> {
     this.assertCurrent(); const raw = JSON.stringify(intent);

@@ -6,10 +6,10 @@ import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPan
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { applyReaderPopupMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision }
   from '../surfaces/ReaderSurfaceMaterial';
-import { readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderSelect, type ReaderSelectVariant } from './ReaderSelect';
-import { ReaderSelectPanel } from './ReaderSelectPanel';
-import type { ReaderSelectMenuKind } from '../foundation/ReaderSelectGeometry';
+import { ReaderSelectPanel, readerSelectPanelRadius } from './ReaderSelectPanel';
+import { type ReaderSelectMenuKind } from '../foundation/ReaderSelectGeometry';
 
 const POPUP_GAP = 4;
 
@@ -78,13 +78,20 @@ export struct ReaderInlineSelect {
       this.systemScheme, 'nativeHost');
   }
 
+  private popupRadius(): number {
+    return readerSelectPanelRadius(this.variant);
+  }
+
   private popupOptions(identity: string): CustomPopupOptions {
     const decision = this.popupMaterialDecision();
     const options: CustomPopupOptions = {
       builder: (): void => this.selectPanel(identity, decision.native),
       placement: this.popupAbove() ? Placement.Top : Placement.Bottom, targetSpace: POPUP_GAP,
       enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
-      radius: 0, shadow: decision.native ? READER_NO_SHADOW : readerSurfaceElevation('embedded', this.appThemeScheme),
+      radius: this.popupRadius(),
+      shadow: decision.native ? READER_NO_SHADOW :
+        (decision.frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
+          readerSurfaceElevation('popover', this.appThemeScheme)),
       autoCancel: true, focusable: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); },

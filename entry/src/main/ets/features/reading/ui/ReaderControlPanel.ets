@@ -492,6 +492,29 @@ export struct ReaderControlPanel {
     return this.cachedQuickFillFrame;
   }
 
+  @Builder
+  private directSheetShell(material: ReaderSurfaceMaterialDecision) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Stack()
+        .width('100%').height('100%')
+        .backgroundColor(material.frosted ? Color.Transparent : readerAppColor('app.surface.sheetBacking', this.appScheme))
+        .backgroundEffect(material.frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
+        .borderRadius(TOK_RADIUS_XL)
+        .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) })
+        .clip(true)
+        .hitTestBehavior(HitTestMode.None);
+    }
+      .id('reader-control-direct-sheet-shell')
+      .width(this.motion.directSheetLayoutFrame().shell.width).height(this.motion.directSheetLayoutFrame().shell.height)
+      .position({ x: 0, y: this.motion.directSheetLayoutFrame().shell.y })
+      .borderRadius(TOK_RADIUS_XL)
+      .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
+      .shadow(material.native ? READER_NO_SHADOW :
+        readerFloatingHudShadow(this.appScheme, 'bottom', material.frosted))
+      .clip(false)
+      .hitTestBehavior(HitTestMode.None);
+  }
+
   // The production component owns both the clock and every actor builder.
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -696,17 +719,7 @@ export struct ReaderControlPanel {
       }
       if (this.motion.directSheetVisible()) {
         Stack({ alignContent: Alignment.TopStart }) {
-          Stack()
-            .id('reader-control-direct-sheet-shell')
-            .width(this.motion.directSheetLayoutFrame().shell.width).height(this.motion.directSheetLayoutFrame().shell.height)
-            .position({ x: 0, y: this.motion.directSheetLayoutFrame().shell.y })
-            .backgroundColor(readerAppColor('app.surface.sheetBacking', this.appScheme))
-            .borderRadius(TOK_RADIUS_XL)
-            .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) })
-            .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-            .shadow(this.surfaceMaterial('controlPanel').native ?
-              READER_NO_SHADOW : readerFloatingHudShadow(this.appScheme, 'bottom'))
-            .hitTestBehavior(HitTestMode.None);
+          this.directSheetShell(this.surfaceMaterial('controlPanel'));
           Stack()
             .id('reader-control-direct-sheet-full-surface')
             .width(this.motion.directSheetLayoutFrame().contentSurface.width).height(this.motion.directSheetLayoutFrame().contentSurface.height)

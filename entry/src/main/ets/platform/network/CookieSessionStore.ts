@@ -284,7 +284,7 @@ export class CookieSessionStore {
     };
     const persistentChanged = this.upsert(cookie);
     if (persistentChanged) {
-      await this.schedulePersist();
+      await this.schedulePersist(true);
     }
     return { stored: true };
   }
@@ -413,7 +413,7 @@ export class CookieSessionStore {
       }
     }
     if (persistentChanged) {
-      await this.schedulePersist();
+      await this.schedulePersist(true);
     }
   }
 

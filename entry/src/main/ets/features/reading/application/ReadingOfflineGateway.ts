@@ -575,9 +575,11 @@ export class ReadingOfflineGateway {
     // newly claimed lease is visible to the Host.
     if (pending !== undefined) this.pendingMangaClaims.add(pending);
     let materializations: CacheChapterMaterializationLease[];
+    let prefetchData: JsonObject | undefined;
     const mangaWorks: MangaMaterializationWork[] = [];
     try {
       const result = await this.runtime.request('cache.book.prefetch', params, evidence === undefined ? this.requestOptions(current, 300000) : { timeoutMs: 300000 });
+      prefetchData = result.data;
       materializations = this.assertPrefetchResult(result, session, startInclusive, endExclusive);
       evidence?.confirmed();
       if (session.contentKind === 'manga') {
@@ -630,29 +632,38 @@ export class ReadingOfflineGateway {
       });
     if (materializationError !== undefined) throw materializationError;
     this.assertCurrent(isCurrent);
-    if (skipProjection) {
-      const windowEntries: LocalReadingTocEntry[] = [];
-      let completedChapters = 0;
-      for (const tocEntry of projectionSession.entries) {
-        if (tocEntry.navigable === false || tocEntry.url.trim().length === 0) {
+    if (skipProjection && Array.isArray(prefetchData?.['skippedCachedIndexes'])) {
+      const confirmedIndexes = new Set<number>();
+      for (const index of prefetchData['skippedCachedIndexes'] as unknown[]) {
+        if (typeof index === 'number' && Number.isSafeInteger(index)) confirmedIndexes.add(index);
+      }
+      for (const item of materializations) confirmedIndexes.add(item.chapterIndex);
+      const allConfirmed = projectionSession.entries.every((tocEntry): boolean =>
+        tocEntry.navigable === false || tocEntry.url.trim().length === 0 || confirmedIndexes.has(tocEntry.index));
+      if (allConfirmed) {
+        const windowEntries: LocalReadingTocEntry[] = [];
+        let completedChapters = 0;
+        for (const tocEntry of projectionSession.entries) {
+          if (tocEntry.navigable === false || tocEntry.url.trim().length === 0) {
+            windowEntries.push({ index: tocEntry.index, title: tocEntry.title,
+              displayTitle: tocEntry.displayTitle, isVip: tocEntry.isVip, isPay: tocEntry.isPay, contextTitle: tocEntry.contextTitle,
+              ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'unknown', navigable: false });
+            continue;
+          }
+          completedChapters += 1;
           windowEntries.push({ index: tocEntry.index, title: tocEntry.title,
             displayTitle: tocEntry.displayTitle, isVip: tocEntry.isVip, isPay: tocEntry.isPay, contextTitle: tocEntry.contextTitle,
-            ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'unknown', navigable: false });
-          continue;
+            ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'completed', navigable: true });
         }
-        completedChapters += 1;
-        windowEntries.push({ index: tocEntry.index, title: tocEntry.title,
-          displayTitle: tocEntry.displayTitle, isVip: tocEntry.isVip, isPay: tocEntry.isPay, contextTitle: tocEntry.contextTitle,
-          ...(tocEntry.level === undefined ? {} : { level: tocEntry.level }), downloadState: 'completed', navigable: true });
+        return {
+          processedChapters: completedChapters,
+          completedChapters,
+          cachedChapters: completedChapters,
+          failedChapters: 0,
+          totalChapters: completedChapters,
+          entries: windowEntries,
+        };
       }
-      return {
-        processedChapters: completedChapters,
-        completedChapters,
-        cachedChapters: completedChapters,
-        failedChapters: 0,
-        totalChapters: completedChapters,
-        entries: windowEntries,
-      };
     }
     return this.loadProjectionResult(projectionSession, isCurrent, proofs);
   }

@@ -1,7 +1,8 @@
 import { Font } from '@ohos.arkui.UIContext';
 import { fileIo } from '@kit.CoreFileKit';
-import { loadReaderFontChecked, markReaderFontFallbackReady, readerFontLoadReady,
-  registerVerifiedFontPackUriResolver } from '../platform/ReaderFontLoadHost';
+import { loadReaderFontChecked, markReaderFontFallbackReady, readerFontLoaded, readerFontLoadReady,
+  registerVerifiedFontPackUriResolver as registerHostVerifiedFontPackUriResolver,
+  resolveVerifiedFontPackUri } from '../platform/ReaderFontLoadHost';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   READER_FONT_INTER,
@@ -80,15 +81,25 @@ function resolveSandboxFontUri(fileName: string): string | undefined {
   return resolved;
 }
 
-export { registerVerifiedFontPackUriResolver };
+export function registerVerifiedFontPackUriResolver(resolver: ((family: string) => string | undefined) | undefined): void {
+  sandboxFontUriCache.clear();
+  registerHostVerifiedFontPackUriResolver(resolver);
+}
 
 /** Called by startup/configuration before admitting a new layout. System
  * families need no file load; bundled faces load from rawfile and optional CJK
  * faces load from sandbox files/fonts/ with graceful fallback to HarmonyOS Sans. */
 export function prepareReaderFontFamily(family: string): Promise<void> {
-  if (readerFontFamilyReady(family)) return Promise.resolve();
+  if (readerFontFamilyLoaded(family)) return Promise.resolve();
   const bundled = bundledFontSource(family);
   if (bundled !== undefined) return loadReaderFontChecked(family, bundled);
+  const verifiedPackUri = resolveVerifiedFontPackUri(family);
+  if (verifiedPackUri !== undefined) {
+    return loadReaderFontChecked(family, verifiedPackUri).catch((error: Error): void => {
+      reportFontFailure(error);
+      markReaderFontFallbackReady(family);
+    });
+  }
   const externalFile = externalFontFileName(family);
   if (externalFile === undefined) return Promise.resolve();
   const uri = resolveSandboxFontUri(externalFile);
@@ -100,6 +111,11 @@ export function prepareReaderFontFamily(family: string): Promise<void> {
     reportFontFailure(error);
     markReaderFontFallbackReady(family);
   });
+}
+
+/** First-build admission must not mistake a submitted/custom font for loaded. */
+export function readerFontFamilyLoaded(family: string): boolean {
+  return family === READER_FONT_HARMONYOS_SANS || readerFontLoaded(family);
 }
 
 /** First-build admission must not mistake a submitted/custom font for ready.

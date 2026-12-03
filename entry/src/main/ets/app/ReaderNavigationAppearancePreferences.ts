@@ -84,6 +84,7 @@ export class ReaderNavigationAppearancePreferences {
     const directory = this.context!.filesDir;
     const pending = this.pendingWrites.get(directory);
     if (pending === undefined) return;
+    let storePutDispatched = false;
     try {
       const store = await this.open(generation);
       let next = pending.snapshot;
@@ -95,6 +96,7 @@ export class ReaderNavigationAppearancePreferences {
         pending.snapshot = next;
       }
       this.current(generation);
+      storePutDispatched = true;
       await store.put(SNAPSHOT_KEY, JSON.stringify(next));
       await store.flush();
       this.pendingWrites.delete(directory);
@@ -102,7 +104,10 @@ export class ReaderNavigationAppearancePreferences {
       this.publish(next);
       AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, false);
     } catch (error) {
-      if (generation === this.generation) AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, true);
+      if (!storePutDispatched) {
+        this.pendingWrites.delete(directory);
+      }
+      if (generation === this.generation) AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, storePutDispatched);
       throw error;
     }
   }

@@ -281,6 +281,7 @@ export function syncFailureMessage(error: unknown): string {
   if (error instanceof Error && [
     WEBDAV_AUTH_FAILED, WEBDAV_READBACK_FAILED, WEBDAV_RETENTION_UNOWNED, WEBDAV_PROVIDER_CHANGED, WEBDAV_NOT_CONFIGURED,
     WEBDAV_EMPTY, WEBDAV_INVALID_BACKUP, WEBDAV_RESTORE_PENDING, WEBDAV_CANCELLED,
+    '请设置独立的备份加密密码', '安全配置中没有备份加密密码',
   ].includes(error.message)) return error.message;
   if (error === null || typeof error !== 'object') return WEBDAV_FAILURE;
   const event = (error as WebDavHttpEventEnvelope).event;

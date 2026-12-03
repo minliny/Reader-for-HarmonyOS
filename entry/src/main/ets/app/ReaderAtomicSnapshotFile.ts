@@ -1,25 +1,69 @@
 import fileIo from '@ohos.file.fs';
+import util from '@ohos.util';
 
 /** Thin adapter over the existing platform primitive. Domain owners keep
  * identity, serialization, recovery and admission. A published write whose
  * acknowledgement is lost is never rolled back by this IO adapter. */
 export async function replaceReaderAtomicSnapshot(path: string, parent: string, raw: string): Promise<void> {
+  const expectedBytes = new util.TextEncoder('utf-8').encodeInto(raw).byteLength;
   const writer = new fileIo.AtomicFile(path);
   let finishing = false;
   try {
     const stream = writer.startWrite();
     await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
-      stream.on('error', (): void => reject(new Error('atomic snapshot stream write failed')));
-      stream.end(raw, 'utf-8', resolve);
+      let settled = false;
+      const rejectOnce = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      stream.on('error', (): void => rejectOnce(new Error('atomic snapshot stream write failed')));
+      try {
+        stream.end(raw, 'utf-8', (): void => {
+          if (settled) return;
+          if (stream.bytesWritten !== expectedBytes) {
+            rejectOnce(new Error('atomic snapshot incomplete write'));
+            return;
+          }
+          settled = true;
+          resolve();
+        });
+      } catch (err) {
+        rejectOnce(err as Error);
+      }
     });
     finishing = true;
     writer.finishWrite();
-    const base = await fileIo.open(path, fileIo.OpenMode.READ_WRITE);
-    try { await fileIo.fsync(base.fd); } finally { await fileIo.close(base); }
-    const directory = await fileIo.open(parent, fileIo.OpenMode.READ_ONLY);
-    try { await fileIo.fsync(directory.fd); } finally { await fileIo.close(directory); }
+    try {
+      const base = await fileIo.open(path, fileIo.OpenMode.READ_WRITE);
+      try { await fileIo.fsync(base.fd); } finally { await fileIo.close(base); }
+      const directory = await fileIo.open(parent, fileIo.OpenMode.READ_ONLY);
+      try { await fileIo.fsync(directory.fd); } finally { await fileIo.close(directory); }
+    } catch (_) {
+      // finishWrite() has already atomically committed the rename; do not report post-commit sync errors as uncommitted.
+    }
   } catch (error) {
     if (!finishing) { try { writer.failWrite(); } catch (_) { /* Abort is best-effort; the original write error is rethrown below. */ } }
     throw error as Error;
+  }
+}
+
+/** Quarantines a corrupt snapshot by renaming it aside, falling back to an
+ * atomic empty-snapshot replacement only on non-ENOENT rename errors. */
+export async function quarantineCorruptSnapshotFile(
+  path: string,
+  parent: string,
+  fallbackContent?: string,
+): Promise<void> {
+  try {
+    await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    return;
+  } catch (renameError) {
+    if ((renameError as { code?: number })?.code === 13900002) return;
+    if (fallbackContent !== undefined) {
+      await replaceReaderAtomicSnapshot(path, parent, fallbackContent);
+      return;
+    }
+    throw renameError as Error;
   }
 }

@@ -1212,17 +1212,6 @@ export struct ReaderDirectoryNavigationList {
   @Builder
   private textChapterRow(node: ReaderDirectoryNavigationNode, active: boolean, viewId: string) {
     Stack({ alignContent: Alignment.Start }) {
-      ForEach(this.indentGuideIndices(this.displayLevel(node)), (guideIndex: number): void => {
-        Row()
-          .width(1)
-          .height(this.rowHeight)
-          .position({ x: 10 + guideIndex * 12, y: 0 })
-          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme))
-          .opacity(0.65)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no');
-      }, (guideIndex: number): string => `${node.nodeId}:guide:${guideIndex}`);
-
       Row() {
         if (active) {
           Row()
@@ -1281,6 +1270,17 @@ export struct ReaderDirectoryNavigationList {
         .alignItems(VerticalAlign.Center)
         .border(this.textRowBorder(active))
         .backgroundColor(this.textRowBackground(node, active));
+
+      ForEach(this.indentGuideIndices(this.displayLevel(node)), (guideIndex: number): void => {
+        Row()
+          .width(1)
+          .height(this.rowHeight)
+          .position({ x: 10 + guideIndex * 12, y: 0 })
+          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme))
+          .opacity(0.65)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+      }, (guideIndex: number): string => `${node.nodeId}:guide:${guideIndex}`);
     }.width('100%').height(this.rowHeight);
   }
 

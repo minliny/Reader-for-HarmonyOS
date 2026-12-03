@@ -6,7 +6,7 @@ import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderOperationRuntimePort, ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 
 export interface ReadingOperationContext { sourceId: string; bookId: string; title?: string; author?: string; requestedCount?: number; confirmedBefore?: number; ownerAction?: 'createChapterStart' | 'createPosition' | 'delete' | 'clear' | 'retiredSourceCleanup' | 'settingsTextClear'; }
@@ -299,7 +299,7 @@ class ReadingDomainIntent {
       }
       if (invalidReason !== undefined) {
         await this.quarantineCorrupt(invalidReason);
-        return undefined;
+        disk = undefined;
       }
     }
     const warm = this.lane.warm;
@@ -308,15 +308,12 @@ class ReadingDomainIntent {
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
+    this.assertCurrent();
     hilog.warn(0x5244, 'Reader', 'Quarantining invalid reading operation intent domain=%{public}s reason=%{public}s',
       this.domain, reason);
-    const path = this.path();
-    try {
-      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
-    } catch (_) {
-      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
-    }
-    this.lane.warm = undefined;
+    const context = this.runtime.getUIAbilityContext?.();
+    if (context === undefined) throw new Error('READING_OPERATION_DURABLE_IO_UNAVAILABLE');
+    await quarantineCorruptSnapshotFile(this.path(), readerHostFilesDirectory(context.filesDir), '');
   }
   private async write(intent: ReadingOperationIntent): Promise<void> {
     this.assertCurrent(); await this.replace(JSON.stringify(intent)); this.assertCurrent();

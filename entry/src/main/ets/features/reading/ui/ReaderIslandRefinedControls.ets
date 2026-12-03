@@ -8,7 +8,7 @@ import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial'
 import { readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderTtsWaveform } from './ReaderTtsWaveform';
 import { type ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 
@@ -239,12 +239,7 @@ export struct ReaderIslandC1PlaybackStrip {
               ],
             })
             .border({ width: 0.5, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
-            .shadow({
-              radius: 10,
-              offsetX: 0,
-              offsetY: 3,
-              color: this.scheme === 'night' ? '#70000000' : '#471F3D31',
-            })
+            .shadow(readerSurfaceElevation('popover', this.scheme))
             .scale(readerPressScale(this.pressedKey === 'toggle', this.reduceMotion))
             .opacity((this.toggleAvailable ? 1 : 0.45) * readerPressOpacity(this.pressedKey === 'toggle', this.reduceMotion));
           }

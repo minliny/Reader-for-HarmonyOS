@@ -17,21 +17,6 @@ import { type SourceManagementListOwnerSlot } from './SourceManagementListRow';
 export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, identity: string) {
   if ($$.owner.host.presentation.batchMode()) {
     Stack({ alignContent: Alignment.Bottom }) {
-      Stack({ alignContent: Alignment.Bottom }) {
-        Column()
-          .width('100%')
-          .height($$.owner.footerActionHeight() + $$.owner.actionBottomInset() + 20)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no')
-          .linearGradient({
-            direction: GradientDirection.Top,
-            colors: [
-              [readerAppColor('app.detail.footerFadeSolid', $$.owner.host.presentation.appThemeScheme()), 0],
-              [readerAppColor('app.detail.footerFadeSoft', $$.owner.host.presentation.appThemeScheme()), 0.65],
-              [readerAppColor('app.detail.footerFadeTransparent', $$.owner.host.presentation.appThemeScheme()), 1],
-            ],
-          });
-      }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
       Stack({ alignContent: Alignment.Center }) {
         Row() {
           SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_check'), '启用', 'enable');

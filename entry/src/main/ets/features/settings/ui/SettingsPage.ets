@@ -164,6 +164,7 @@ export struct SettingsPage {
   @State private selectionId: string = '';
   @State private selectionField: SettingsSelectField | '' = '';
   @State private paneWidth: number = 0;
+  @State private paneOriginX: number = -1;
   @Prop homeScrollY: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop homeScrollTopRequest: number = 0;
@@ -267,6 +268,8 @@ export struct SettingsPage {
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
       .onAreaChange((_old: Area, next: Area): void => {
         const width = readerPageAreaLength(next.width);
+        const originX = readerPageAreaLength(next.globalPosition.x);
+        if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.5) this.paneOriginX = originX;
         if (width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
       });
   }
@@ -455,6 +458,7 @@ export struct SettingsPage {
   @Builder
   private backupPageHeader() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1, paneWidthVp: this.embeddedWide && this.paneWidth > 0 ? this.paneWidth : -1,
       title: '备份与恢复', onBack: (): void => { this.settingsRouteBack(); } });
   }
 

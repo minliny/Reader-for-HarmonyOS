@@ -51,7 +51,7 @@ export function readerDirectoryToolbarBudget(width: number, chapterTools: boolea
   const fieldMinimumWidth = readerDirectoryFieldChromeWidth(!catalog) + text;
   const actionsWidth = catalog ?
     (showCacheTool ? DIRECTORY_TOOL_SIZE + DIRECTORY_TOOL_GAP : 0) + DIRECTORY_CATALOG_SORT_PILL_WIDTH :
-    chapterTools ? 3 * DIRECTORY_TOOL_SIZE + 2 * DIRECTORY_TOOL_GAP : 0;
+    chapterTools ? 2 * DIRECTORY_TOOL_SIZE + DIRECTORY_CATALOG_SORT_PILL_WIDTH + 2 * DIRECTORY_TOOL_GAP : 0;
   const gutter = (catalog ? 0 : 2 * DIRECTORY_TOOL_SIDE_INSET) + DIRECTORY_TOOL_GAP;
   const stacked = actionsWidth > 0 && Number.isFinite(width) && width > 0 && width - gutter - actionsWidth < fieldMinimumWidth;
   const row = Math.max(DIRECTORY_TOOL_TARGET, field);

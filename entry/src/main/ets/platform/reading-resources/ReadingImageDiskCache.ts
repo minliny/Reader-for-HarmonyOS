@@ -10,6 +10,7 @@ import {
 import {
   CACHE_FORMAT_VERSION,
   LEGACY_CACHE_FORMAT_VERSION,
+  MANGA_IDENTITY_METADATA_BYTES,
   TEXT_CACHE_OWNER,
   MAX_READING_IMAGE_BYTES,
   MIN_READING_IMAGE_FREE_RESERVE_BYTES,
@@ -186,6 +187,7 @@ export class ReadingImageDiskCache {
   private readonly mangaEvicting = new Map<string, MangaStorageGrant>();
   private readonly mangaClaiming = new Set<string>();
   private readonly mangaBooks = new Set<string>();
+  private readonly verifiedMangaIdentityPaths = new Set<string>();
   private readonly storageState: ReadingImageStoragePolicyState & ReadingImageMangaEvictionState = {
     closed: false,
     configuredCacheLimitBytes: undefined,
@@ -541,7 +543,10 @@ export class ReadingImageDiskCache {
   }
 
   close(): void {
-    this.storageState.closed = true; this.trimVerifiedDigests(); this.invalidateMangaBudgetInventory();
+    this.storageState.closed = true;
+    this.verifiedMangaIdentityPaths.clear();
+    this.trimVerifiedDigests();
+    this.invalidateMangaBudgetInventory();
   }
 
   trimVerifiedDigests(): void {
@@ -691,15 +696,37 @@ export class ReadingImageDiskCache {
       await this.enqueueBookMutation(bookMutationKey(identity.sourceId, identity.bookId), async (): Promise<void> => {
       const directory = await this.chapterDirectory(identity); await ensureDirectory(directory);
       if (chapter !== undefined) {
-        const identityPath = `${directory}/manga-identity.json`;
-        if (!(await fileIo.access(identityPath))) {
-          await this.writeAtomicBytes(identityPath, this.mangaIdentityBytes(chapter), valid, chapter);
-        }
+        await this.ensureMangaIdentityWritten(directory, chapter, valid);
       }
       await this.assertWriteCapacity(directory, bytes.byteLength, chapter !== undefined); await this.writeAtomicBytes(path, bytes, valid, chapter);
       await this.writeAtomicBytes(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), valid, chapter);
       });
     } finally { reservation?.release(); }
+  }
+
+  private async ensureMangaIdentityWritten(
+    directory: string,
+    chapter: MangaStorageChapter,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const identityPath = `${directory}/manga-identity.json`;
+    if (this.verifiedMangaIdentityPaths.has(identityPath)) return;
+    let validExisting = false;
+    if (await fileIo.access(identityPath)) {
+      try {
+        const raw = await readMangaMetadataBytes(identityPath, MANGA_IDENTITY_METADATA_BYTES, isCurrent);
+        const value = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(raw)) as MangaStorageChapter;
+        assertMangaStorageChapter(value);
+        validExisting = value.sourceId === chapter.sourceId && value.bookId === chapter.bookId &&
+          value.chapterId === chapter.chapterId && value.contentVersion === chapter.contentVersion;
+      } catch (_) {
+        validExisting = false;
+      }
+    }
+    if (!validExisting) {
+      await this.writeAtomicBytes(identityPath, this.mangaIdentityBytes(chapter), isCurrent, chapter);
+    }
+    this.verifiedMangaIdentityPaths.add(identityPath);
   }
 
   private mangaIdentityBytes(chapter: MangaStorageChapter): Uint8Array {
@@ -729,11 +756,8 @@ export class ReadingImageDiskCache {
       await ensureDirectory(directory);
       if (chapter === undefined && requestedIdentity.mangaDecodeRevision === undefined)
         await this.recordTextResourceOwnership(requestedIdentity, isCurrent);
-      if (identityBytes !== undefined) {
-        const identityPath = `${directory}/manga-identity.json`;
-        if (!(await fileIo.access(identityPath))) {
-          await this.writeAtomicBytes(identityPath, identityBytes, isCurrent, chapter);
-        }
+      if (chapter !== undefined) {
+        await this.ensureMangaIdentityWritten(directory, chapter, isCurrent);
       }
       await this.assertWriteCapacity(directory, payload.byteLength, chapter !== undefined);
       const path = await this.resourcePath(requestedIdentity);
@@ -1169,6 +1193,7 @@ export class ReadingImageDiskCache {
   }
 
   private async unlinkIfPresent(path: string): Promise<void> {
+    this.verifiedMangaIdentityPaths.delete(path);
     try {
       await fileIo.unlink(path);
       this.storageState.inFlightWriteRevision += 1;

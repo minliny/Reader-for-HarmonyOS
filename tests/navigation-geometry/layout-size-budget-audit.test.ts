@@ -92,3 +92,41 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
   assert.ok(html.includes('Alerts (6)'));
   assert.ok(html.includes('墨纸青松 2.0'));
 });
+
+test('auditor flags empty control host, missing quick-home required cards, and crushed/clipped modal controls', () => {
+  const emptyControl = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Stack', 'reader-control-motion-dock', [12.3, 460.3, 353.7, 790.3], [
+      node('Row', 'reader-control-island-grabber', [165.1, 471.4, 201.1, 475.4]),
+      node('Stack', 'reader-control-content-host', [25.4, 486.3, 292.9, 684.3], []),
+      node('Button', 'reader-control-entry-autoPage', [31.1, 705.4, 104.0, 769.4]),
+    ]),
+  ]);
+  const emptyRes = auditDumpLayout(emptyControl, { source: 'empty-control.json' });
+  assert.equal(emptyRes.status, 'FAIL');
+  const emptyIds = emptyRes.violations.map(v => v.ruleId);
+  assert.ok(emptyIds.includes('structural.emptyControlHost'));
+  assert.ok(emptyIds.includes('readerControl.chapterProgressCard'));
+  assert.ok(emptyIds.includes('readerControl.chapterBookmarkLane'));
+
+  const modalClipped = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', 'reader-source-v9-check-sheet', [0, 200, 365.7, 780], [
+      node('TextInput', 'kw-input', [20, 260, 200, 278]),
+      node('Button', 'footer-ok', [340, 760, 390, 800]),
+    ]),
+  ]);
+  const modalRes = auditDumpLayout(modalClipped, { source: 'modal-clipped.json' });
+  assert.equal(modalRes.status, 'FAIL');
+  assert.equal(modalRes.coverage, 'structural-only');
+  assert.ok(modalRes.violations.some(v => v.ruleId === 'structural.modalControlGeometry'));
+
+  const unbudgetedValidModal = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', 'reader-source-v9-check-sheet', [0, 200, 365.7, 780], [
+      node('TextInput', 'kw-input', [20, 260, 200, 300]),
+      node('Button', 'footer-ok', [20, 720, 180, 764]),
+    ]),
+  ]);
+  const unbudgetedRes = auditDumpLayout(unbudgetedValidModal, { source: 'unbudgeted-valid.json' });
+  assert.equal(unbudgetedRes.status, 'UNSUPPORTED');
+  assert.equal(unbudgetedRes.coverage, 'structural-only');
+  assert.deepEqual(unbudgetedRes.violations, []);
+});

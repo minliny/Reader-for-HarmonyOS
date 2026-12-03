@@ -1,6 +1,7 @@
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfViewModeHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
@@ -28,6 +29,8 @@ export struct BookshelfSettingsPage {
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @StorageLink('readerAppForeground') private appForeground: boolean = true;
+  @State private paneOriginX: number = -1;
+  @State private paneWidthVp: number = -1;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
   @StorageLink('readerBookshelfViewMode') private mode: string = DEFAULT_BOOKSHELF_VIEW;
@@ -176,12 +179,18 @@ export struct BookshelfSettingsPage {
       content: (): void => { this.pageContent(); },
       boundedOverlayVisible: this.settingsPending() || this.modePending(),
       boundedOverlayContent: (): void => { this.pendingRecovery(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      const originX = readerPageAreaLength(next.globalPosition.x);
+      const width = readerPageAreaLength(next.width);
+      if (Number.isFinite(originX)) this.paneOriginX = originX;
+      if (Number.isFinite(width) && width > 0) this.paneWidthVp = width;
     });
   }
 
   @Builder
   private pageHeader() {
     PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1, paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
       title: '书架设置', onBack: (): void => { if (this.userInputIsCurrent()) this.onBack(); } });
   }
 

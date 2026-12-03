@@ -635,9 +635,7 @@ export class AppRouteJourneyBindings {
     return this.navigationOwner.dispatchBack({
       wideSettings: this.ports.wideSettings(),
       nativeSurface: (): boolean => this.arkWebBack?.() === true ||
-        (this.route === 'detail' && (this.shelfGroupPresentation.back() || this.detailMoreBack?.() === true)) ||
-        (this.route === 'reading' && this.shelfGroupPresentation.back()) ||
-        (this.route === 'bookshelfMultiSelect' && this.shelfGroupPresentation.back()),
+        (this.route === 'detail' && this.detailMoreBack?.() === true),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
       jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.dismissJsonImport() : undefined,

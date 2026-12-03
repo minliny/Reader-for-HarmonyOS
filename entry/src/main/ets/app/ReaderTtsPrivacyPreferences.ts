@@ -33,7 +33,11 @@ export class ReaderTtsPrivacyPreferences {
     const generation = ++this.generation;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
     const store = this.tail.then((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)));
+      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      .catch((error: Error): never => {
+        if (this.store === store) this.store = undefined;
+        throw error;
+      });
     this.store = store;
     const read = store.then(async (owner): Promise<void> => {
       const value = await owner.get(PREFERENCE_KEY, false);

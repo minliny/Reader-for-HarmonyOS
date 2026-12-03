@@ -7,6 +7,7 @@ export type ReaderSurfaceMaterialRole = 'navigationBar' | 'chromeBar' | 'floatin
 export type ReaderImmersiveStyleName = 'ultraThin' | 'thin' | 'regular' | 'thick' | 'ultraThick';
 
 export interface ReaderSurfaceMaterialDecision {
+  readonly role?: ReaderSurfaceMaterialRole;
   readonly native: boolean;
   readonly frosted: boolean;
   readonly style: ReaderImmersiveStyleName;

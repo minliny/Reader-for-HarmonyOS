@@ -250,8 +250,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         let sizeProblem;
         if ((observed.environment?.fontScale ?? 1) <= 1.05 &&
             (observed.environment?.widthVp ?? 0) > 0 &&
-            observed.environment.widthVp < 600 &&
-            observed.modalOpen !== true) {
+            observed.environment.widthVp < 600) {
           const sizeAudit = auditDumpLayout(parsedRawTree, { source: description, density });
           if (sizeAudit.status !== 'UNSUPPORTED') {
             step.sizeAudit = sizeAudit;
