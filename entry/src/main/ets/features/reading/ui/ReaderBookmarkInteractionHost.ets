@@ -268,7 +268,8 @@ export class ReaderBookmarkInteractionHost {
           bookmarkRibbonFrame: { value: new ReaderBookmarkRibbonFrame(
             target.y + (ribbon.y - target.y) * remaining,
             target.fillHeight + (ribbon.fillHeight - target.fillHeight) * remaining,
-            target.opacity + (ribbon.opacity - target.opacity) * remaining) },
+            target.opacity + (ribbon.opacity - target.opacity) * remaining,
+            target.stretchY + (ribbon.stretchY - target.stretchY) * remaining) },
           bookmarkPullHintOpacity: hintOpacity * remaining,
         });
       };
@@ -452,17 +453,21 @@ export class ReaderBookmarkInteractionHost {
 
   snapshotCurrent(renderRevision: number): ReaderPageBookmarkSnapshot {
     const layout = this.cornerLayout();
+    const readingLayout = this.ports.layout();
+    const hideStatusBar = this.ports.chrome().settings.hideStatusBar === true;
     return new ReaderPageBookmarkSnapshot(this.feedbackMode(renderRevision), this.feedbackOpacity(),
-      this.ports.geometry().bookmarkRibbonX(layout), this.ribbonPaperTop(this.ports.layout()),
+      this.ports.geometry().bookmarkRibbonX(layout, readingLayout, hideStatusBar), this.ribbonPaperTop(readingLayout),
       READER_BOOKMARK_RIBBON_WIDTH, READER_BOOKMARK_RIBBON_HEIGHT);
   }
 
   snapshotPrepared(chapterIndex: number, sourceId: string, bookId: string, bodyVersion: string | undefined,
     processingVersion: string | undefined, startScalar: number, endScalar: number): ReaderPageBookmarkSnapshot {
     const layout = this.cornerLayout();
+    const readingLayout = this.ports.layout();
+    const hideStatusBar = this.ports.chrome().settings.hideStatusBar === true;
     const status = this.statusFor(chapterIndex, sourceId, bookId, bodyVersion, processingVersion, startScalar, endScalar);
     return new ReaderPageBookmarkSnapshot(status === 'bookmarked' ? 'filled' : 'hidden', status === 'bookmarked' ? 1 : 0,
-      this.ports.geometry().bookmarkRibbonX(layout), this.ribbonPaperTop(this.ports.layout()),
+      this.ports.geometry().bookmarkRibbonX(layout, readingLayout, hideStatusBar), this.ribbonPaperTop(readingLayout),
       READER_BOOKMARK_RIBBON_WIDTH, READER_BOOKMARK_RIBBON_HEIGHT);
   }
 
@@ -608,8 +613,8 @@ export class ReaderBookmarkInteractionHost {
 
   hintLabel(): string {
     return this.ports.projection().bookmarkPreviewChanged ? (this.previewStatus === 'bookmarked' ?
-      '松手移除本页书签' : '松手添加书签') :
-      this.previewStatus === 'bookmarked' ? '下拉移除本页书签' : '下拉添加书签';
+      '松手移出书签' : '松手夹入书签') :
+      this.previewStatus === 'bookmarked' ? '下拉移出书签' : '下拉夹入书签';
   }
 
   unavailableCurrent(_renderRevision: number): boolean {
@@ -629,12 +634,8 @@ export class ReaderBookmarkInteractionHost {
   }
 
   pullPaperTop(): number {
-    const layout = this.ports.layout();
-    const metrics = layout.pageChromeStatusMetrics;
-    const cutout = metrics?.statusBarCutoutRect;
-    // Full-width paper must clear the bottom of a cutout beside the ribbon.
-    return Math.max(this.ribbonPaperTop(layout), metrics?.cutoutInsets.top ?? 0,
-      cutout !== undefined && cutout.height > 0 ? cutout.top + cutout.height : 0);
+    return this.ports.geometry().bookmarkPullPaperTop(this.ports.layout(),
+      this.ports.chrome().settings.hideStatusBar === true);
   }
 
   private ribbonPaperTop(layout: ReaderReadingLayoutSnapshot): number {
@@ -649,7 +650,8 @@ export class ReaderBookmarkInteractionHost {
   }
 
   continuousMarkerX(): number {
-    return this.ports.geometry().bookmarkRibbonX(this.cornerLayout());
+    return this.ports.geometry().bookmarkRibbonX(this.cornerLayout(), this.ports.layout(),
+      this.ports.chrome().settings.hideStatusBar === true);
   }
 
   continuousMarkerTop(): number {
@@ -699,6 +701,7 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
     ReaderPageBookmarkRibbon({
       x: $$.host.continuousMarkerX(),
       paperTop: $$.host.continuousMarkerTop(),
+      stretchY: $$.host.continuousMarkerFrame($$.revision).stretchY,
       offsetY: $$.host.continuousMarkerFrame($$.revision).y,
       fillHeight: $$.host.continuousMarkerFrame($$.revision).fillHeight,
       alpha: $$.host.continuousMarkerFrame($$.revision).opacity,
@@ -713,7 +716,6 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
       ink: $$.host.pullHintInk(),
       offset: $$.host.pullOffset(),
       paperTop: $$.host.pullPaperTop(),
-      day: $$.host.feedbackTheme().scheme === 'day',
     });
   }
   // Reduced-motion alpha interpolation needs this node to remain mounted.

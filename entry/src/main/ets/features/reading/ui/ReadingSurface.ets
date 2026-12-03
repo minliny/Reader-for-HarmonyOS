@@ -29,7 +29,7 @@ import {
   createDefaultReaderReadingLayout,
 } from './ReaderLayoutGeometry';
 import { ReaderPageChrome } from './ReaderPageChrome';
-import { READER_BOOKMARK_RIBBON_HEIGHT, ReaderBookmarkRibbonFrame, readerBookmarkRibbonRest, type ReaderPageBookmarkMode,
+import { ReaderBookmarkRibbonFrame, readerBookmarkRibbonRest, type ReaderPageBookmarkMode,
   type ReaderPageBookmarkSnapshot } from '../presentation/ReaderPageBookmarkModel';
 import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
@@ -534,7 +534,7 @@ export struct ReadingSurface {
         ReaderPageBookmarkRibbon({
           x: this.bookmark.topAccessoryX,
           paperTop: this.bookmarkPaperTop ?? this.bookmark.topAccessoryY,
-          paperScale: this.pageBookmarkRibbonScale(),
+          stretchY: this.pageBookmarkRibbonFrame().stretchY,
           offsetY: this.pageBookmarkRibbonFrame().y,
           fillHeight: this.pageBookmarkRibbonFrame().fillHeight,
           alpha: this.pageBookmarkRibbonFrame().opacity,
@@ -579,15 +579,7 @@ export struct ReadingSurface {
   private pageBookmarkRibbonFrame(): ReaderBookmarkRibbonFrame {
     if (this.bookmarkRibbon !== undefined) return this.bookmarkRibbon;
     const rest = readerBookmarkRibbonRest(this.pageBookmarkMode() === 'filled');
-    return new ReaderBookmarkRibbonFrame(rest.y, rest.fillHeight, this.bookmarkOpacity ?? this.bookmark?.opacity ?? rest.opacity);
-  }
-
-  private pageBookmarkRibbonScale(): number {
-    if (this.bookmarkPaperTop === undefined) return 1;
-    const room = this.layout.contentTop - this.bookmarkPaperTop;
-    // The hidden-bar cutout can move the painted edge below the resting
-    // ribbon's anchor. Keep its entire silhouette above the existing text.
-    return Math.max(0, Math.min(1, room / READER_BOOKMARK_RIBBON_HEIGHT));
+    return new ReaderBookmarkRibbonFrame(rest.y, rest.fillHeight, this.bookmarkOpacity ?? this.bookmark?.opacity ?? rest.opacity, 1);
   }
 
   private usesHighlightCanvas(): boolean {
