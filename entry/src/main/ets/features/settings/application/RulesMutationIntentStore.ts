@@ -138,6 +138,8 @@ export class RulesMutationIntentStore {
       this.assertCurrent();
       if (RulesMutationIntentStore.warm !== warm) throw new Error('规则清理回执已退役');
       RulesMutationIntentStore.warm = undefined;
+      RulesMutationIntentStore.planCache = undefined;
+      await fileIo.unlink(this.planPath()).catch((): void => {});
     });
   }
   /** A qualified Source Core ACK remains attached to its complete original
@@ -164,20 +166,38 @@ export class RulesMutationIntentStore {
     try { raw = await fileIo.readText(this.path()); }
     catch (error) { if ((error as BusinessError).code === 13900002) return undefined; throw new Error('规则原记录暂时不可读，已停止新写入'); }
     if (raw === '') return undefined;
-    const intent = JSON.parse(raw) as RulesMutationIntent;
-    if (intent?.version !== 1 || !Number.isSafeInteger(intent.sequence) || intent.sequence <= 0 ||
-      typeof intent.operationId !== 'string' || intent.operationId.length > 128 ||
-      intent.operationId.split('/').pop() !== `${intent.sequence}` || typeof intent.label !== 'string' ||
-      !RULES_MUTATION_METHODS.includes(intent.mutation?.method) || intent.mutation.params === null ||
-      typeof intent.mutation.params !== 'object' || Array.isArray(intent.mutation.params)) throw new Error('规则原记录身份或内容无效，已保留');
-    // Current snapshots carry the immutable plan reference, not all 5000 DTOs.
-    // Legacy single-operation snapshots may retain their original DTO, but
-    // an unchecked stored terminal can never replace a new exact Core query.
-    if (intent.subscription===undefined && intent.recordFingerprint===undefined) intent.terminal=undefined;
-    await this.validateIntegrity(intent,false);
-    await this.hydratePlan(intent);
-    await this.validateSubscription(intent);
-    return intent;
+    try {
+      const intent = JSON.parse(raw) as RulesMutationIntent;
+      if (intent?.version !== 1 || !Number.isSafeInteger(intent.sequence) || intent.sequence <= 0 ||
+        typeof intent.operationId !== 'string' || intent.operationId.length > 128 ||
+        intent.operationId.split('/').pop() !== `${intent.sequence}` || typeof intent.label !== 'string' ||
+        !RULES_MUTATION_METHODS.includes(intent.mutation?.method) || intent.mutation.params === null ||
+        typeof intent.mutation.params !== 'object' || Array.isArray(intent.mutation.params)) throw new Error('规则原记录身份或内容无效，已保留');
+      // Current snapshots carry the immutable plan reference, not all 5000 DTOs.
+      // Legacy single-operation snapshots may retain their original DTO, but
+      // an unchecked stored terminal can never replace a new exact Core query.
+      if (intent.subscription===undefined && intent.recordFingerprint===undefined) intent.terminal=undefined;
+      await this.validateIntegrity(intent,false);
+      await this.hydratePlan(intent);
+      await this.validateSubscription(intent);
+      return intent;
+    } catch (error) {
+      await this.quarantineCorrupt(error instanceof Error ? error.message : 'invalid');
+      return undefined;
+    }
+  }
+
+  private async quarantineCorrupt(reason: string): Promise<void> {
+    hilog.warn(0x5244, 'Reader', 'Quarantining invalid rules mutation intent: %{public}s', reason);
+    const path = this.path();
+    try {
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try { await this.replace(''); } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
+    await fileIo.unlink(this.planPath()).catch((): void => {});
+    RulesMutationIntentStore.warm = undefined;
+    RulesMutationIntentStore.planCache = undefined;
   }
   private async write(intent: RulesMutationIntent): Promise<void> {
     this.assertCurrent();

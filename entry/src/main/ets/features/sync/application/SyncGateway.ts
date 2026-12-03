@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SyncWriteObservation } from './SyncOperationProjection';
 import { SyncHostConfigurationGateway } from './SyncHostConfiguration';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -297,7 +298,12 @@ export class SyncGateway {
     try {
       if (SyncLibraryBackupCoordinator.isOperationActive(this.runtimeOwner)) throw new Error('WebDAV library operation active');
       await this.requireBackupSettled();
-      const existing = await this.credentials.loadSerialized();
+      let existing: StoredWebDavConfig | null = null;
+      try {
+        existing = await this.credentials.loadSerialized();
+      } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before save, proceeding without secret reuse: %{public}s', syncFailureMessage(error));
+      }
       const normalizedUrl = requireWebDavBaseUrl(urlValue);
       const user = userValue.trim();
       const password = reuseWebDavSecret(passValue, existing, normalizedUrl, user, false);
@@ -832,7 +838,12 @@ export class SyncGateway {
     directoryValue: string,
     allowInsecureTls?: boolean,
   ): Promise<StoredWebDavConfig> {
-    const existing = await this.credentials.loadSerialized();
+    let existing: StoredWebDavConfig | null = null;
+    try {
+      existing = await this.credentials.loadSerialized();
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before test, proceeding without secret reuse: %{public}s', syncFailureMessage(error));
+    }
     const normalizedUrl = requireWebDavBaseUrl(urlValue);
     const user = userValue.trim();
     const config: StoredWebDavConfig = {

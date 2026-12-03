@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
@@ -122,13 +123,21 @@ export class WebDavCredentialStore {
     return (await this.loadState()).config;
   }
 
+  private logLoadFailure(reason: string, detail: string = 'none'): void {
+    hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{public}s', reason, detail);
+  }
+
   private async loadState(alias?: string, path: string = this.intentPath()): Promise<StoredWebDavState> {
     if (alias === undefined) {
       const head = await this.readConfigHead(path);
       if (head === null) return { config: null };
       if (head === undefined) return this.loadState(ASSET_ALIAS, path);
       const state = await this.loadState(this.configRecordAlias(head.operationId), path);
-      if (!this.matchesConfigIntent(state, head)) throw new Error('WebDAV current immutable configuration binding invalid');
+      if (!this.matchesConfigIntent(state, head)) {
+        this.logLoadFailure('head_binding_mismatch',
+          `hasConfig=${state.config !== null},opMatch=${state.saveOperationId === head.operationId},hashMatch=${state.savePayloadHash === head.payloadHash}`);
+        throw new Error('WebDAV current immutable configuration binding invalid');
+      }
       return state;
     }
     const query = new Map<asset.Tag, asset.Value>();
@@ -141,6 +150,7 @@ export class WebDavCredentialStore {
       if (this.errorCode(error) === asset.ErrorCode.NOT_FOUND) {
         return { config: null };
       }
+      this.logLoadFailure('asset_query_failed', `code=${String(this.errorCode(error))}`);
       throw new Error(`WebDAV secure configuration cannot be read: ${this.errorMessage(error)}`);
     }
     if (records.length === 0) {
@@ -148,6 +158,7 @@ export class WebDavCredentialStore {
     }
     const secret = records[0].get(asset.Tag.SECRET);
     if (!(secret instanceof Uint8Array)) {
+      this.logLoadFailure('no_secret_payload', `type=${typeof secret}`);
       throw new Error('WebDAV secure configuration has no secret payload');
     }
     let envelope: StoredWebDavEnvelope;
@@ -155,14 +166,48 @@ export class WebDavCredentialStore {
       envelope = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(secret)) as
         StoredWebDavEnvelope;
     } catch (error) {
+      this.logLoadFailure('json_decode_failed', `bytes=${secret.byteLength}`);
       throw new Error(`WebDAV secure configuration is invalid: ${this.errorMessage(error)}`);
     }
-    if (envelope.formatVersion !== FORMAT_VERSION || !this.isConfig(envelope.config)) {
+    if (envelope.formatVersion !== FORMAT_VERSION || !this.isConfig(envelope.config, true)) {
+      const configKeys = envelope.config !== null && typeof envelope.config === 'object' && !Array.isArray(envelope.config)
+        ? Object.keys(envelope.config as object).sort().join(',')
+        : typeof envelope.config;
+      let normErr = 'none';
+      if (envelope.config !== null && typeof envelope.config === 'object' && !Array.isArray(envelope.config)) {
+        try {
+          this.normalize(envelope.config as StoredWebDavConfig, true);
+        } catch (err) {
+          normErr = this.errorMessage(err);
+        }
+      }
+      this.logLoadFailure('unsupported_format',
+        `ver=${String(envelope.formatVersion)},keys=${configKeys},normErr=${normErr}`);
       throw new Error('WebDAV secure configuration has an unsupported format');
     }
-    if (envelope.saveOperationId !== undefined) this.validateSaveOperationId(envelope.saveOperationId);
-    if (envelope.savePayloadHash !== undefined && (typeof envelope.savePayloadHash !== 'string' || !/^[0-9a-f]{64}$/.test(envelope.savePayloadHash) ||
-      envelope.savePayloadHash !== await this.configHash(this.normalize(envelope.config)))) throw new Error('WebDAV secure payload binding is invalid');
+    if (envelope.saveOperationId !== undefined) {
+      try {
+        this.validateSaveOperationId(envelope.saveOperationId);
+      } catch (idErr) {
+        this.logLoadFailure('invalid_save_operation_id', this.errorMessage(idErr));
+        throw idErr;
+      }
+    }
+    if (envelope.savePayloadHash !== undefined) {
+      let computedHash = '';
+      try {
+        computedHash = await this.configHash(this.normalize(envelope.config, true), true);
+      } catch (hashErr) {
+        this.logLoadFailure('config_hash_error', this.errorMessage(hashErr));
+        throw hashErr;
+      }
+      const hashValid = typeof envelope.savePayloadHash === 'string' && /^[0-9a-f]{64}$/.test(envelope.savePayloadHash);
+      if (!hashValid || envelope.savePayloadHash !== computedHash) {
+        this.logLoadFailure('payload_hash_mismatch',
+          `hashValid=${hashValid},keys=${Object.keys(envelope.config as object).sort().join(',')},hasInsecure=${envelope.config.allowInsecureTls !== undefined},hasViewMode=${envelope.config.bookshelfViewMode !== undefined}`);
+        throw new Error('WebDAV secure payload binding is invalid');
+      }
+    }
     const loadedConfig: StoredWebDavConfig = {
       url: envelope.config.url,
       user: envelope.config.user,
@@ -213,12 +258,14 @@ export class WebDavCredentialStore {
       await this.readOrMigrateViewMode();
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       const store = await this.ensureLocalPreferences();
-      const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (raw !== '') {
-        if (typeof raw !== 'string') throw new Error('BOOKSHELF_RESTORE_PENDING');
-        const journal = JSON.parse(raw) as WebDavRestoreJournal;
-        this.validateRestoreJournal(journal);
-        if (journal.operationId !== restoreOperationId) throw new Error('BOOKSHELF_RESTORE_PENDING');
+      const journal = await this.quarantineLocalJournal<WebDavRestoreJournal>(
+        store,
+        LOCAL_RESTORE_JOURNAL_KEY,
+        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
+        (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
+      );
+      if (journal !== undefined && journal.operationId !== restoreOperationId) {
+        throw new Error('BOOKSHELF_RESTORE_PENDING');
       }
       await this.writeLocalViewMode(store, mode, observation,
         (): boolean => generation === this.contextGeneration && isCurrent());
@@ -247,7 +294,16 @@ export class WebDavCredentialStore {
     if (!allowMigration) throw new Error('BOOKSHELF_VIEW_MODE_MISSING');
     // Only a truly absent local key may consult the legacy raw Asset field.
     // Never interpret load()'s former synthetic cover as a prior user choice.
-    const legacy = version === LOCAL_CONFIG_VERSION ? null : await this.load();
+    let legacy: StoredWebDavConfig | null = null;
+    if (version !== LOCAL_CONFIG_VERSION) {
+      try {
+        legacy = await this.load();
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        this.logLoadFailure('view_mode_migration_fallback', this.errorMessage(error));
+        legacy = null;
+      }
+    }
     const mode = legacy?.bookshelfViewMode === 'cover' ? 'cover' : DEFAULT_BOOKSHELF_VIEW;
     await this.writeLocalViewMode(store, mode);
     return mode;
@@ -270,15 +326,39 @@ export class WebDavCredentialStore {
     }
   }
 
+  private async quarantineLocalJournal<T>(
+    store: preferences.Preferences,
+    key: string,
+    raw: preferences.ValueType,
+    validate: (value: T) => void,
+  ): Promise<T | undefined> {
+    if (raw === '') return undefined;
+    try {
+      if (typeof raw !== 'string' || raw.length > 1024) {
+        throw new Error(`Invalid local journal payload for ${key}`);
+      }
+      const value = JSON.parse(raw) as T;
+      validate(value);
+      return value;
+    } catch (error) {
+      const detail = this.errorMessage(error);
+      hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt %{public}s: %{public}s', key, detail);
+      this.logLoadFailure('corrupt_journal_' + key, detail);
+      await store.delete(key);
+      await store.flush();
+      return undefined;
+    }
+  }
+
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
-      const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (raw === '') return undefined;
-      if (typeof raw !== 'string' || raw.length > 1024) throw new Error('恢复记录无效，请保留当前数据');
-      const value = JSON.parse(raw) as WebDavRestoreJournal;
-      this.validateRestoreJournal(value);
-      return value;
+      return await this.quarantineLocalJournal<WebDavRestoreJournal>(
+        store,
+        LOCAL_RESTORE_JOURNAL_KEY,
+        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
+        (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
+      );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
     return next;
@@ -290,10 +370,12 @@ export class WebDavCredentialStore {
       const store = await this.ensureLocalPreferences();
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
-      if (raw === '') return undefined;
-      if (typeof raw !== 'string' || raw.length > 1024) throw new Error('备份记录无效，请保留当前数据');
-      const value = JSON.parse(raw) as WebDavBackupJournal;
-      this.validateBackupJournal(value); return value;
+      return await this.quarantineLocalJournal<WebDavBackupJournal>(
+        store,
+        LOCAL_BACKUP_JOURNAL_KEY,
+        raw,
+        (value: WebDavBackupJournal): void => { this.validateBackupJournal(value); },
+      );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
     return next;
@@ -439,19 +521,50 @@ export class WebDavCredentialStore {
       this.assertAdmission(current);
       await this.loadBookshelfViewMode();
       this.assertAdmission(current);
-      if (await this.readConfigIntent(path) !== undefined) throw new Error('WebDAV previous configuration intent must be reconciled');
+      let existingIntent: WebDavConfigIntent | undefined = undefined;
+      try {
+        existingIntent = await this.readConfigIntent(path);
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        this.logLoadFailure('save_corrupt_intent', this.errorMessage(error));
+        WebDavCredentialStore.warmPath = path;
+        WebDavCredentialStore.warmIntent = undefined;
+      }
+      if (existingIntent !== undefined) throw new Error('WebDAV previous configuration intent must be reconciled');
       const payloadHash = await this.configHash(normalized);
       this.validatePayloadCapacity(normalized, identity, payloadHash);
-      const existing = await this.loadState(undefined, path);
+      let head: WebDavConfigHead | null | undefined = undefined;
+      try {
+        head = await this.readConfigHead(path);
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        this.logLoadFailure('save_corrupt_head', this.errorMessage(error));
+      }
+      let existing: StoredWebDavState = { config: null };
+      let corruptExisting = false;
+      try {
+        existing = await this.loadState(undefined, path);
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        corruptExisting = true;
+        this.logLoadFailure('save_corrupt_existing', this.errorMessage(error));
+      }
       if (existing.saveOperationId === identity) {
         if (existing.savePayloadHash !== payloadHash) throw new Error('WebDAV configuration identity has different original payload');
         return;
       }
-      if ((await this.loadState(this.configRecordAlias(identity), path)).config !== null) throw new Error('WebDAV save identity already has a different historical record');
+      let aliasOccupied = false;
+      try {
+        aliasOccupied = (await this.loadState(this.configRecordAlias(identity), path)).config !== null;
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        aliasOccupied = true;
+      }
+      if (aliasOccupied) throw new Error('WebDAV save identity already has a different historical record');
       this.assertAdmission(current);
-      const head = await this.readConfigHead(path);
       const intent: WebDavConfigIntent = { version: 1, operationId: identity, payloadHash,
-        previousOperationId: head?.operationId, previousPayloadHash: head?.payloadHash, previousWasLegacy: head === undefined && existing.config !== null, phase: 'prepared' };
+        previousOperationId: head?.operationId, previousPayloadHash: head?.payloadHash,
+        previousWasLegacy: head === undefined && (existing.config !== null || corruptExisting), phase: 'prepared' };
       WebDavCredentialStore.activeConfig = true;
       try {
         await this.writeConfigIntent(intent, evidence, path);
@@ -553,13 +666,42 @@ export class WebDavCredentialStore {
     if (this.context === undefined || typeof this.context.filesDir !== 'string' || this.context.filesDir.length === 0) throw new Error('WebDAV local intent context unavailable');
     return readerHostFilesDirectory(this.context.filesDir) + '/' + CONFIG_INTENT_FILE;
   }
-  private async readConfigIntent(path: string = this.intentPath()): Promise<WebDavConfigIntent | undefined> { let disk: WebDavConfigIntent | undefined;
+  private async readConfigIntent(path: string = this.intentPath()): Promise<WebDavConfigIntent | undefined> {
+    let raw: string;
     try {
-      const raw = await fileIo.readText(path);
-      if (raw.length > 512) throw new Error('WebDAV fixed intent metadata exceeds format capacity');
-      if (raw !== '') { disk = JSON.parse(raw) as WebDavConfigIntent; this.validateConfigIntent(disk); }
+      raw = await fileIo.readText(path);
     } catch (error) {
-      if ((error as Record<string, unknown>)['code'] !== 13900002) throw new Error('WebDAV original intent cannot be read; retained');
+      if ((error as Record<string, unknown>)['code'] === 13900002) {
+        raw = '';
+      } else {
+        throw new Error('WebDAV original intent cannot be read; retained');
+      }
+    }
+    let disk: WebDavConfigIntent | undefined;
+    if (raw !== '') {
+      try {
+        if (raw.length > 512) throw new Error('WebDAV fixed intent metadata exceeds format capacity');
+        try {
+          disk = JSON.parse(raw) as WebDavConfigIntent;
+        } catch (_) {
+          throw new Error('WebDAV original intent format invalid');
+        }
+        this.validateConfigIntent(disk);
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        const detail = this.errorMessage(error);
+        hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt config intent: %{public}s', detail);
+        this.logLoadFailure('corrupt_config_intent', detail);
+        disk = undefined;
+        if (WebDavCredentialStore.warmPath === path) {
+          WebDavCredentialStore.warmIntent = undefined;
+        }
+        try {
+          await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
+        } catch (_) {
+          await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), '');
+        }
+      }
     }
     const warm = WebDavCredentialStore.warmPath === path ? WebDavCredentialStore.warmIntent : undefined;
     if (warm !== undefined && disk !== undefined && (warm.operationId !== disk.operationId || warm.payloadHash !== disk.payloadHash)) throw new Error('WebDAV original intent identity conflict; retained');
@@ -593,13 +735,32 @@ export class WebDavCredentialStore {
     await this.writeConfigHead(intent, evidence, path, admitted);
     if (intent.previousOperationId !== undefined) {
       if (intent.previousOperationId === intent.operationId) throw new Error('WebDAV previous configuration identity conflict');
-      const previous = await this.loadState(this.configRecordAlias(intent.previousOperationId));
-      if (previous.config !== null && (previous.saveOperationId !== intent.previousOperationId || previous.savePayloadHash !== intent.previousPayloadHash)) throw new Error('WebDAV previous immutable configuration changed');
+      let previous: StoredWebDavState = { config: null };
+      let corruptPrevious = false;
+      try {
+        previous = await this.loadState(this.configRecordAlias(intent.previousOperationId));
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        corruptPrevious = true;
+        this.logLoadFailure('finish_previous_corrupt', this.errorMessage(error));
+      }
+      if (!corruptPrevious && previous.config !== null && (previous.saveOperationId !== intent.previousOperationId || previous.savePayloadHash !== intent.previousPayloadHash)) throw new Error('WebDAV previous immutable configuration changed');
       this.assertAdmission(admitted);
-      if (previous.config !== null) await this.remove(evidence, this.configRecordAlias(intent.previousOperationId));
+      if (corruptPrevious || previous.config !== null) await this.remove(evidence, this.configRecordAlias(intent.previousOperationId));
     }
     this.assertAdmission(admitted);
-    if (intent.previousWasLegacy === true && (await this.loadState(ASSET_ALIAS, path)).config !== null) await this.remove(evidence, ASSET_ALIAS);
+    if (intent.previousWasLegacy === true) {
+      let legacyPresent = false;
+      let corruptLegacy = false;
+      try {
+        legacyPresent = (await this.loadState(ASSET_ALIAS, path)).config !== null;
+      } catch (error) {
+        if (!this.isRecoverableFormatError(error)) throw error;
+        corruptLegacy = true;
+        this.logLoadFailure('finish_legacy_corrupt', this.errorMessage(error));
+      }
+      if (corruptLegacy || legacyPresent) await this.remove(evidence, ASSET_ALIAS);
+    }
     this.assertAdmission(admitted);
     evidence?.dispatched();
     await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), ''); evidence?.confirmed();
@@ -623,8 +784,16 @@ export class WebDavCredentialStore {
   private async writeConfigHead(intent: WebDavConfigIntent, evidence?: ReaderWriteEvidence, intentPath: string = this.intentPath(), admitted?: () => boolean): Promise<void> {
     const live = await this.readConfigIntent(intentPath);
     if (live?.operationId !== intent.operationId || live.payloadHash !== intent.payloadHash) throw new Error('WebDAV original head update identity changed');
-    const head = await this.readConfigHead(intentPath);
-    if (head?.operationId !== intent.operationId) {
+    let head: WebDavConfigHead | null | undefined = undefined;
+    let corruptHead = false;
+    try {
+      head = await this.readConfigHead(intentPath);
+    } catch (error) {
+      if (!this.isRecoverableFormatError(error)) throw error;
+      corruptHead = true;
+      this.logLoadFailure('write_head_corrupt_prior', this.errorMessage(error));
+    }
+    if (!(corruptHead && intent.previousOperationId === undefined) && head?.operationId !== intent.operationId) {
       if (intent.previousOperationId !== undefined && (head?.operationId !== intent.previousOperationId || head?.payloadHash !== intent.previousPayloadHash) ||
         intent.previousOperationId === undefined && head !== undefined && head !== null ||
         intent.previousWasLegacy === true && head !== undefined) throw new Error('WebDAV current head moved beyond original configuration');
@@ -638,9 +807,9 @@ export class WebDavCredentialStore {
     evidence?.confirmed();
   }
 
-  private async configHash(config: StoredWebDavConfig): Promise<string> {
+  private async configHash(config: StoredWebDavConfig, allowEmptyBackupPassword: boolean = false): Promise<string> {
     const digest = cryptoFramework.createMd('SHA256');
-    await digest.update({ data: this.utf8(JSON.stringify(this.normalize(config))) });
+    await digest.update({ data: this.utf8(JSON.stringify(this.normalize(config, allowEmptyBackupPassword))) });
     const output = await digest.digest(); let hex = '';
     for (let index = 0; index < output.data.length; index += 1) hex += output.data[index].toString(16).padStart(2, '0');
     return hex;
@@ -715,12 +884,12 @@ export class WebDavCredentialStore {
     return this.utf8(scope === null ? alias : `reader.public-fixture.${scope}/${alias}`);
   }
 
-  private normalize(config: StoredWebDavConfig): StoredWebDavConfig {
+  private normalize(config: StoredWebDavConfig, allowEmptyBackupPassword: boolean = false): StoredWebDavConfig {
     const normalized: StoredWebDavConfig = {
       url: this.field(config.url, 'server URL'),
       user: this.field(config.user, 'user', true),
       password: this.field(config.password, 'password', true, false),
-      backupPassword: this.field(config.backupPassword, 'backup password', false, false),
+      backupPassword: this.field(config.backupPassword, 'backup password', allowEmptyBackupPassword, false),
       directory: this.field(config.directory, 'directory'),
     };
     if (config.allowInsecureTls === true) {
@@ -748,16 +917,33 @@ export class WebDavCredentialStore {
     return normalized;
   }
 
-  private isConfig(value: unknown): boolean {
+  private isConfig(value: unknown, allowEmptyBackupPassword: boolean = false): boolean {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       return false;
     }
     try {
-      this.normalize(value as StoredWebDavConfig);
+      this.normalize(value as StoredWebDavConfig, allowEmptyBackupPassword);
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  private isRecoverableFormatError(error: unknown): boolean {
+    if (error instanceof SyntaxError) return true;
+    const message = this.errorMessage(error);
+    return message.startsWith('WebDAV current immutable configuration binding invalid') ||
+      message.startsWith('WebDAV secure configuration has ') ||
+      message.startsWith('WebDAV secure configuration is invalid') ||
+      message.startsWith('WebDAV secure payload binding is invalid') ||
+      message.startsWith('WebDAV secure configuration receipt identity is invalid') ||
+      message.startsWith('WebDAV current configuration head invalid') ||
+      message.startsWith('WebDAV current configuration head binding invalid') ||
+      message.startsWith('WebDAV fixed intent metadata exceeds format capacity') ||
+      message.startsWith('WebDAV original intent format invalid') ||
+      message.startsWith('WebDAV original intent binding invalid') ||
+      message.startsWith('WebDAV previous immutable binding invalid') ||
+      message.startsWith('WebDAV previous/legacy binding invalid');
   }
 
   private hasControl(value: string): boolean {

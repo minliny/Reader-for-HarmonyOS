@@ -42,4 +42,5 @@ export interface SyncPresentationFacts {
   request?: OperationFacts<boolean>;
   busy: boolean;
   canMutate: boolean;
+  canConfigure?: boolean;
 }

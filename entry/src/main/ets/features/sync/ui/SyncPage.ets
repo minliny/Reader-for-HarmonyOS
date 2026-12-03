@@ -241,10 +241,10 @@ export struct SyncPage {
   private configActions() {
     Row({ space: TOK_SPACE_XS }) {
       ReaderButton({ scheme: this.appThemeScheme, specId: 'sync-config-test', variant: 'tonal', visualSize: 'medium',
-        label: '测试网络连通性', layout: 'equal', actionEnabled: this.canMutate(),
+        label: '测试网络连通性', layout: 'equal', actionEnabled: this.canConfigure(),
         onAction: (): void => this.onTestConnection(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(), this.webdavPass, this.effectiveWebdavPath().trim()) });
       ReaderButton({ scheme: this.appThemeScheme, specId: 'sync-config-save', variant: 'primary', visualSize: 'medium',
-        label: '保存配置', layout: 'equal', actionEnabled: this.canMutate(),
+        label: '保存配置', layout: 'equal', actionEnabled: this.canConfigure(),
         onAction: (): void => this.onSaveConfig(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(), this.webdavPass, this.backupPass, this.effectiveWebdavPath().trim()) });
     }.width('100%');
   }
@@ -606,6 +606,8 @@ export struct SyncPage {
   private canEdit(): boolean { return this.snapshot.facts?.busy !== true; }
 
   private canMutate(): boolean { return this.snapshot.facts?.canMutate ?? true; }
+
+  private canConfigure(): boolean { return this.snapshot.facts?.canConfigure ?? this.canMutate(); }
 
   private feedbackView(): ReaderRecoveryView {
     const facts = this.snapshot.facts;

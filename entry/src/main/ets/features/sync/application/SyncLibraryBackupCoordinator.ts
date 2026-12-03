@@ -78,39 +78,46 @@ export class SyncLibraryBackupCoordinator {
   }
 
   async libraryBackupConfiguration(): Promise<SyncLibraryBackupConfiguration> {
-    this.assertOwner();
-    const pendingConfig = await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
-    const saved = await this.credentials.loadSerializedState();
-    const identity = libraryProviderIdentity(saved);
-    const configNeedsOriginal = pendingConfig !== undefined &&
-      !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
-    let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
-    let includeOriginals = false;
     try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
-      includeOriginals = await readWebDavIncludeOriginals(ctx);
+      this.assertOwner();
+      const pendingConfig = await this.credentials.reconcileConfigIntent((): boolean => this.isOwner());
+      const saved = await this.credentials.loadSerializedState();
+      const identity = libraryProviderIdentity(saved);
+      const backupPasswordMissing = saved.config !== null && saved.config.backupPassword.length === 0;
+      const configNeedsOriginal = pendingConfig !== undefined &&
+        !await this.credentials.canContinueConfigIntent(pendingConfig.operationId);
+      let autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
+      let includeOriginals = false;
+      try {
+        const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+        autoBackupFrequency = (await readWebDavAutoBackupState(ctx)).frequency;
+        includeOriginals = await readWebDavIncludeOriginals(ctx);
+      } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup preferences read failed: %{private}s', syncFailureMessage(error));
+      }
+      this.assertOwner();
+      return {
+        url: saved.config?.url ?? '',
+        user: saved.config?.user ?? '',
+        directory: saved.config?.directory ?? DEFAULT_WEBDAV_DIRECTORY,
+        allowInsecureTls: saved.config?.allowInsecureTls === true,
+        autoBackupFrequency,
+        includeOriginals,
+        configured: identity !== undefined && !backupPasswordMissing,
+        backupPasswordMissing,
+        providerIdentity: identity,
+        pendingPublication: false,
+        publicationUnavailable: false,
+        cleanupReceipt: undefined,
+        pendingConfigId: pendingConfig?.operationId,
+        configNeedsOriginal,
+        removal: undefined,
+        retirementUnavailable: false,
+      };
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup preferences read failed: %{private}s', syncFailureMessage(error));
+      hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{public}s', syncFailureMessage(error));
+      throw error;
     }
-    this.assertOwner();
-    return {
-      url: saved.config?.url ?? '',
-      user: saved.config?.user ?? '',
-      directory: saved.config?.directory ?? DEFAULT_WEBDAV_DIRECTORY,
-      allowInsecureTls: saved.config?.allowInsecureTls === true,
-      autoBackupFrequency,
-      includeOriginals,
-      configured: identity !== undefined,
-      providerIdentity: identity,
-      pendingPublication: false,
-      publicationUnavailable: false,
-      cleanupReceipt: undefined,
-      pendingConfigId: pendingConfig?.operationId,
-      configNeedsOriginal,
-      removal: undefined,
-      retirementUnavailable: false,
-    };
   }
 
   async setLibraryAutoBackupFrequency(frequency: WebDavAutoBackupFrequency): Promise<boolean> {
@@ -212,7 +219,7 @@ export class SyncLibraryBackupCoordinator {
       autoState = await readWebDavAutoBackupState(ctx);
       if (!shouldRunWebDavAutoBackup(trigger, autoState, Date.now())) return 'skipped';
       const saved = await this.credentials.loadSerializedState();
-      if (libraryProviderIdentity(saved) === undefined) return 'skipped';
+      if (libraryProviderIdentity(saved) === undefined || saved.config === null || saved.config.backupPassword.length === 0) return 'skipped';
       await recordWebDavAutoBackupAttempt(ctx, Date.now()).catch((): void => {});
     } catch (_) {
       return 'skipped';

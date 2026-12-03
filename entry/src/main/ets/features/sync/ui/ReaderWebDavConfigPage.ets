@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -79,6 +80,7 @@ export struct ReaderWebDavConfigPage {
       this.pendingConfigId = state.pendingConfigId ?? '';
     } catch (_) {
       // Keep default editable empty fields if config store cannot be read yet.
+      hilog.warn(0x5244, 'Reader', 'WebDAV config page load failed; starting with editable form');
     } finally {
       if (this.mounted && this.revision === revision) this.loading = false;
     }

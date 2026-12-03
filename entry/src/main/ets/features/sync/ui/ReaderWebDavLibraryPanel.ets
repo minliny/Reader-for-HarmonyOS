@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { resolveReaderButtonMatrixPaint } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -50,6 +51,7 @@ export struct ReaderWebDavLibraryPanel {
   @State @Watch('publishBusy') private archiveSheetVisible: boolean = false;
   @State @Watch('publishBusy') private autoBackupSheetVisible: boolean = false;
   @State private includeOriginals: boolean = false;
+  @State private backupPasswordMissing: boolean = false;
   @State private includeOriginalsSaving: boolean = false;
   @State private pending: boolean = false;
   @State private publicationUnavailable: boolean = false;
@@ -96,6 +98,7 @@ export struct ReaderWebDavLibraryPanel {
     this.readOnly = false;
     this.deletionUnavailable = false;
     this.localCleanupPending = false;
+    this.backupPasswordMissing = false;
     this.includeOriginalsSaving = false;
     this.archives = undefined;
     this.password = '';
@@ -113,14 +116,18 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   private configuredHostLabel(): string {
-    if (!this.configured) return '未配置';
+    if (!this.configured && !this.backupPasswordMissing) return '未配置';
     const host = this.url.trim().replace(/^https?:\/\//i, '').split('/')[0];
+    if (this.backupPasswordMissing) {
+      return host.length > 0 ? `${host}（未设备份密码）` : '未设备份密码';
+    }
     return host.length > 0 ? host : '已配置';
   }
 
   private promptConfigRequired(): void {
     const revision = this.revision;
-    this.showMessage('请先配置 WebDAV 服务器', (): boolean => this.current(revision) && this.isInputAllowed());
+    this.showMessage(this.backupPasswordMissing ? '请先在服务器配置中补充备份密码' : '请先配置 WebDAV 服务器',
+      (): boolean => this.current(revision) && this.isInputAllowed());
   }
 
   private openConfig(): void {
@@ -213,6 +220,7 @@ export struct ReaderWebDavLibraryPanel {
       this.autoBackupFrequency = state.autoBackupFrequency;
       this.includeOriginals = state.includeOriginals;
       this.configured = state.configured;
+      this.backupPasswordMissing = state.backupPasswordMissing === true;
       if (this.providerIdentity !== state.providerIdentity) {
         this.archives = undefined;
         this.deletionUnavailable = false;
@@ -227,6 +235,7 @@ export struct ReaderWebDavLibraryPanel {
       this.configNeedsOriginal = state.configNeedsOriginal === true;
       this.removal = state.removal;
     } catch (_) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV library panel load failed');
       if (this.current(revision)) this.loadError = true;
     } finally {
       if (this.current(revision)) this.loading = false;
@@ -639,8 +648,13 @@ export struct ReaderWebDavLibraryPanel {
   @Builder
   private statusReadFailed() {
     ReaderPageState({ variant: 'inline', padded: false, title: 'WebDAV 配置暂时无法读取', actionLabel: '重试',
-      actionGeneration: this.revision, onAction: (expected: number): void => {
+      secondaryActionLabel: '服务器配置',
+      actionGeneration: this.revision,
+      onAction: (expected: number): void => {
         if (this.current(expected) && this.canAct()) void this.readConfiguration(expected);
+      },
+      onSecondaryAction: (expected: number): void => {
+        if (this.current(expected) && this.canAct()) this.openConfig();
       } });
   }
 
@@ -710,6 +724,16 @@ export struct ReaderWebDavLibraryPanel {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 160 })
           .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
+      if (this.backupPasswordMissing) {
+        Column() {
+          ReaderRecoveryNotice({ tag: '需要补充备份密码', actionLabel: '去配置',
+            view: { visible: true, canRetry: true, generation: this.revision,
+              message: '已保留原有服务器信息，请补充备份加密密码后再执行备份或恢复。' },
+            onReconcile: (expected: number): void => {
+              if (this.current(expected) && this.canAct()) this.openConfig();
+            } });
+        }.width('100%').padding(TOK_SPACE_SM);
+      }
       if (this.configured) {
         if (this.publicationUnavailable || this.retirementUnavailable) {
           Column() { this.localJournalNotice(); }.width('100%').padding(TOK_SPACE_SM);
@@ -768,10 +792,10 @@ export struct ReaderWebDavLibraryPanel {
       CategorySection({ title: 'WebDAV 备份' }) {
         if (this.loading || (this.active !== undefined && this.active !== 'list')) {
           Column() { this.processing(); }.width('100%').padding(TOK_SPACE_SM);
-        } else if (this.loadError) {
-          Column() { this.statusReadFailed(); }.width('100%').padding(TOK_SPACE_SM);
         } else if (this.editing) {
           this.configuration();
+        } else if (this.loadError) {
+          Column() { this.statusReadFailed(); }.width('100%').padding(TOK_SPACE_SM);
         } else if (this.pendingConfigId.length > 0) {
           Column() { this.configNotice(); }.width('100%').padding(TOK_SPACE_SM);
         } else {
