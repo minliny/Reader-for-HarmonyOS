@@ -1162,7 +1162,7 @@ export struct ReaderControlDirectoryContent {
         try {
           const offset = this.scroller.currentOffset().yOffset;
           this.updateDirectoryScrolled(offset);
-        } catch (_) {}
+        } catch (_) { /* Unbound scroller offset read is cosmetic; header shadow updates on next scroll. */ }
       })
       .onScrollStop((): void => this.observeDirectoryScrollSettled())
       .onAreaChange((_old: Area, area: Area): void => {
