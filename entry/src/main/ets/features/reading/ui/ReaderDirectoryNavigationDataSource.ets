@@ -439,7 +439,7 @@ export struct ReaderDirectoryTreeTitle {
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
           .fontSize(11).lineHeight('14fp').halfLeading(true).fontFeature('"tnum" 1')
           .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
-          .flexShrink(0).maxLines(1);
+          .flexShrink(0).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }
       if (this.showActiveBadge) {
         Text('在读')

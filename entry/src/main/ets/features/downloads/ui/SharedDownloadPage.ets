@@ -469,6 +469,17 @@ export struct SharedDownloadPage {
   private fixedDock() {
     if (this.fixedFooterDockVisible()) {
       Column() {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width('100%')
+            .height(16)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+            .linearGradient({
+              direction: GradientDirection.Bottom,
+              colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', this.appThemeScheme), 1]],
+            });
+        }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
         if (this.managing || this.bookList.detail() !== undefined) {
           SharedDownloadSelectionDock({ owner: this.bookList });
         } else {
@@ -864,10 +875,12 @@ export struct SharedDownloadPage {
       return 54;
     }
     const scale = this.frameView.fontScale();
-    const summaryLine = (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number) * scale;
-    const summary = this.managing ? Math.max(30, summaryLine) : summaryLine;
     const actions = readerScaledControlHeight(38, 20, scale);
-    return DOWNLOAD_VISUAL.selectionPadding * 2 + summary + 10 + actions + DOWNLOAD_VISUAL.borderWidth * 2;
+    if (this.managing) {
+      return DOWNLOAD_VISUAL.selectionPadding * 2 + actions + DOWNLOAD_VISUAL.borderWidth * 2;
+    }
+    const summaryLine = (TYPE_DOWNLOAD_CONTROL.lineHeightFp as number) * scale;
+    return DOWNLOAD_VISUAL.selectionPadding * 2 + summaryLine + 10 + actions + DOWNLOAD_VISUAL.borderWidth * 2;
   }
 
   private headerContentGap(): number {

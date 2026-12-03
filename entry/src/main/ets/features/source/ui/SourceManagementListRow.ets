@@ -4,7 +4,7 @@ import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPol
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
 import { readerHarmonyApi24 } from '../../../app/HarmonyCapabilityProbe';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -38,7 +38,8 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
 import { sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions, sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor, SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState, type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation, type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView } from './SourceManagementVerification';
-import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
@@ -191,6 +192,8 @@ interface SourceManagementListNativePort {
 
 interface SourceManagementListPresentationPort {
   readonly appThemeScheme: () => string;
+  readonly systemScheme: () => string;
+  readonly appearancePreferences: () => ReaderNavigationPreferences;
   readonly expandedLayout: () => boolean;
   readonly embeddedWide: () => boolean;
   readonly reduceMotion: () => boolean;
@@ -817,10 +820,19 @@ export class SourceManagementListOwner {
 
   footerActionHeight(): number {
     if (this.host.presentation.batchMode()) {
-      return Math.max(54, Math.ceil(16 + 4 + 14 * this.host.native.fontScale() + 14));
+      return Math.max(54, Math.ceil(16 + 4 + 15 * this.host.native.fontScale() + 14));
     }
     const controlHeight = this.footerControlHeight();
     return this.footerStacked() ? controlHeight * 2 + TOK_SPACE_CONTROL_INLINE : controlHeight;
+  }
+
+  batchDockMaterial(): ReaderSurfaceMaterialDecision {
+    return readerSurfaceMaterialDecision(
+      'chromeBar',
+      this.host.presentation.appearancePreferences(),
+      this.host.presentation.appThemeScheme(),
+      this.host.presentation.systemScheme(),
+    );
   }
 
   layoutBudget(source?: BookSource): SourceManagementLayout {
@@ -1258,7 +1270,7 @@ function SourceListSourceLeading($$: SourceManagementListOwnerSlot, source: Book
   if ($$.owner.host.presentation.batchMode()) {
     Stack({ alignContent: Alignment.Center }) {
       SourceV9CircleCheck({ selected: $$.owner.paint().batchSourceIds.includes(source.sourceId), interactive: false });
-    }.width(Math.max(44, SOURCE_ROW_ICON_WIDTH)).height(44);
+    }.width(SOURCE_ROW_ICON_WIDTH).height(44);
   } else {
     Stack({ alignContent: Alignment.Center }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -1271,7 +1283,7 @@ function SourceListSourceLeading($$: SourceManagementListOwnerSlot, source: Book
         .onTouch((event: TouchEvent): void => $$.owner.rowPressTouch(source, 'leading', event))
         .enabled($$.owner.sourceDetectBusinessEnabled(source.sourceId))
         .onClick($$.owner.sourceRowCommand($$.owner.currentSourceRow(source), 'check'));
-    }.width(Math.max(44, SOURCE_ROW_ICON_WIDTH)).height(44).accessibilityLevel('no-hide-descendants');
+    }.width(SOURCE_ROW_ICON_WIDTH).height(44).accessibilityLevel('no-hide-descendants');
   }
 }
 
@@ -1399,17 +1411,44 @@ function SourceListSourceSwitch($$: SourceManagementListOwnerSlot, value: boolea
 @Builder
 export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, identity: string) {
   if ($$.owner.host.presentation.batchMode()) {
-    Row() {
-      SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_check'), '启用', 'enable');
-      SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_pause'), '停用', 'disable');
-      SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_folder'), '移至分组', 'move');
-      SourceListBatchAction({ owner: $$.owner }, $r('app.media.source_v9_wave'), '检测', 'detect');
-      SourceListBatchAction({ owner: $$.owner }, $r('app.media.download_visual_trash'), '删除', 'delete');
-    }.id('reader-source-v9-batch-dock').width($$.owner.host.native.contentFrame().width).height($$.owner.footerActionHeight())
-      .padding({ left: 6, right: 6 }).borderRadius(999).margin({ top: TOK_SPACE_SM, bottom: $$.owner.actionBottomInset() })
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.sourceUi.border', $$.owner.host.presentation.appThemeScheme()) })
-      .backgroundColor(readerAppColor('TOK_CARD_BG', $$.owner.host.presentation.appThemeScheme()))
-      .shadow(readerSurfaceElevation('floating', $$.owner.host.presentation.appThemeScheme()));
+    Stack({ alignContent: Alignment.Bottom }) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column()
+          .width('100%')
+          .height($$.owner.footerActionHeight() + $$.owner.actionBottomInset() + 20)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [[Color.Transparent, 0], [readerAppColor('TOK_PAPER', $$.owner.host.presentation.appThemeScheme()), 1]],
+          });
+      }.width('100%').height(0).clip(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+      Stack({ alignContent: Alignment.Center }) {
+        Row() {
+          SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_check'), '启用', 'enable');
+          SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_pause'), '停用', 'disable');
+          SourceListBatchAction({ owner: $$.owner }, $r('app.media.reader_action_folder'), '分组', 'move', '移至分组');
+          SourceListBatchAction({ owner: $$.owner }, $r('app.media.source_v9_wave'), '检测', 'detect');
+          SourceListBatchAction({ owner: $$.owner }, $r('app.media.download_visual_trash'), '删除', 'delete');
+        }.id('reader-source-v9-batch-dock').width('100%').height($$.owner.footerActionHeight())
+          .padding({ left: 6, right: 6 }).borderRadius(999).clip(true)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', $$.owner.host.presentation.appThemeScheme()) })
+          .backgroundColor($$.owner.batchDockMaterial().native || $$.owner.batchDockMaterial().frosted ?
+            Color.Transparent : readerAppColor('app.surface.dock', $$.owner.host.presentation.appThemeScheme()))
+          .backgroundEffect($$.owner.batchDockMaterial().frosted ?
+            readerFrostedBarMaterial($$.owner.host.presentation.appThemeScheme()) : undefined)
+          .attributeModifier(new ReaderImmersiveMaterialModifier($$.owner.batchDockMaterial()));
+      }.width($$.owner.host.native.contentFrame().width).height($$.owner.footerActionHeight())
+        .borderRadius(999).clip(false)
+        .margin({ top: TOK_SPACE_SM, bottom: $$.owner.actionBottomInset() })
+        .shadow($$.owner.batchDockMaterial().native ? READER_NO_SHADOW :
+          $$.owner.batchDockMaterial().frosted ?
+            readerFrostedSurfaceElevation('raised', $$.owner.host.presentation.appThemeScheme()) :
+            readerSurfaceElevation('floating', $$.owner.host.presentation.appThemeScheme()))
+        .hitTestBehavior(HitTestMode.Default)
+        .onTouch((): void => {});
+    }.width('100%').clip(false).hitTestBehavior(HitTestMode.Default)
+      .responseRegion(readerLayoutCarrierResponseRegion());
   } else {
     Flex({ direction: $$.owner.footerStacked() ? FlexDirection.Column : FlexDirection.Row,
       alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(TOK_SPACE_CONTROL_INLINE) } }) {
@@ -1450,18 +1489,18 @@ export function SourceManagementBatchFooter($$: SourceManagementListOwnerSlot, i
 }
 
 @Builder
-function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource, label: string, action: SourceV9ListAction) {
+function SourceListBatchAction($$: SourceManagementListOwnerSlot, icon: Resource, label: string, action: SourceV9ListAction, accessibilityLabel: string = '') {
   Button({ type: ButtonType.Capsule, stateEffect: false }) {
     Column({ space: 2 }) {
       Image(icon).width(16).height(16).attributeModifier(readerSvgTint($$.owner.batchActionInk(action))).accessibilityLevel('no');
-      Text(label).fontSize(10).lineHeight('14fp').maxLines(1).textAlign(TextAlign.Center)
+      Text(label).fontSize(11).lineHeight('15fp').maxLines(1).textAlign(TextAlign.Center)
         .minFontScale(1).maxFontScale(1.4).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontColor($$.owner.batchActionInk(action))
         .accessibilityLevel('no');
     }
   }.layoutWeight(1).height('100%').padding(2)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.host.presentation.appThemeScheme(), 24, 24, $$.owner.host.view.inputEnabled() && $$.owner.paint().batchSourceIds.length > 0))
-    .id(`reader-source-batch-${action}`).accessibilityText(label).enabled($$.owner.paint().batchSourceIds.length > 0)
+    .id(`reader-source-batch-${action}`).accessibilityText(accessibilityLabel.length > 0 ? accessibilityLabel : label).enabled($$.owner.paint().batchSourceIds.length > 0)
     .opacity($$.owner.paint().batchSourceIds.length > 0 ? 1 : 0.45)
     .onClick((): void => {
       if ($$.owner.host.opening.managementInputIsCurrent() && $$.owner.host.presentation.batchMode() && $$.owner.paint().batchSourceIds.length > 0)
