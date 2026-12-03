@@ -4,6 +4,7 @@ import {
   READER_BOOKMARK_MAX_PULL_VP,
   READER_BOOKMARK_RIBBON_HEIGHT,
   READER_BOOKMARK_RIBBON_HIDDEN_Y,
+  READER_BOOKMARK_RIBBON_REMOVE_LIFT_VP,
   READER_BOOKMARK_RIBBON_REST_Y,
   READER_BOOKMARK_RIBBON_WIDTH,
   READER_BOOKMARK_TRIGGER_VP,
@@ -12,37 +13,46 @@ import {
   readerBookmarkRibbonRest,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderPageBookmarkModel.ts';
 
-test('resting bookmark ribbon geometry exposes 24vp when bookmarked and hides cleanly otherwise', () => {
-  assert.equal(READER_BOOKMARK_RIBBON_WIDTH, 20);
-  assert.equal(READER_BOOKMARK_RIBBON_HEIGHT, 40);
-  assert.equal(READER_BOOKMARK_RIBBON_REST_Y, -16);
-  assert.equal(READER_BOOKMARK_RIBBON_HIDDEN_Y, -40);
+test('resting spine bookmark ribbon geometry exposes 28vp when bookmarked and hides cleanly otherwise', () => {
+  assert.equal(READER_BOOKMARK_RIBBON_WIDTH, 18);
+  assert.equal(READER_BOOKMARK_RIBBON_HEIGHT, 28);
+  assert.equal(READER_BOOKMARK_RIBBON_REST_Y, 0);
+  assert.equal(READER_BOOKMARK_RIBBON_HIDDEN_Y, -28);
+  assert.equal(READER_BOOKMARK_RIBBON_REMOVE_LIFT_VP, 8);
 
   const active = readerBookmarkRibbonRest(true);
-  assert.equal(active.y, -16);
-  assert.equal(active.fillHeight, 40);
+  assert.equal(active.y, 0);
+  assert.equal(active.fillHeight, 28);
   assert.equal(active.opacity, 1);
   assert.equal(active.stretchY, 1);
 
   const inactive = readerBookmarkRibbonRest(false);
-  assert.equal(inactive.y, -40);
+  assert.equal(inactive.y, -28);
   assert.equal(inactive.fillHeight, 0);
   assert.equal(inactive.opacity, 0);
   assert.equal(inactive.stretchY, 1);
 });
 
-test('unbookmarked pull reveals fill from claim offset, reaches full ribbon at trigger, and caps over-pull stretch at 1.05', () => {
-  const claim = readerBookmarkRibbonPull(16.2, false, false);
-  const claimVisibleTop = Math.max(0, -claim.y);
-  const claimVisibleFill = claim.fillHeight - claimVisibleTop;
-  assert.ok(claim.y > READER_BOOKMARK_RIBBON_HIDDEN_Y);
-  assert.ok(claimVisibleFill > 0, `expected visible fill at claim offset, got ${claimVisibleFill}`);
-  assert.equal(claim.stretchY, 1);
+test('unbookmarked pull starts smoothly from 0, aligns emergence and fill at 46vp, and caps over-pull stretch at 1.05', () => {
+  const visibleFill = (frame: { y: number; fillHeight: number }): number =>
+    frame.fillHeight - Math.max(0, -frame.y);
+  const visibleExposed = (frame: { y: number }): number =>
+    READER_BOOKMARK_RIBBON_HEIGHT - Math.max(0, -frame.y);
 
-  const mid = readerBookmarkRibbonPull(30, false, false);
-  const midVisibleTop = Math.max(0, -mid.y);
-  assert.ok(mid.fillHeight - midVisibleTop > claimVisibleFill);
-  assert.equal(mid.stretchY, 1);
+  const early = readerBookmarkRibbonPull(1, false, false);
+  assert.ok(early.y > READER_BOOKMARK_RIBBON_HIDDEN_Y);
+  assert.ok(visibleFill(early) > 0, `expected smooth visible fill at 1vp, got ${visibleFill(early)}`);
+  assert.equal(early.stretchY, 1);
+
+  const half = readerBookmarkRibbonPull(READER_BOOKMARK_TRIGGER_VP / 2, false, false);
+  assert.equal(half.y, -14);
+  assert.equal(visibleExposed(half), 14);
+  assert.equal(visibleFill(half), 7);
+  assert.equal(half.stretchY, 1);
+
+  const beforeTrigger = readerBookmarkRibbonPull(36, false, false);
+  assert.ok(beforeTrigger.y < 0, 'ribbon must not reach full extension before trigger');
+  assert.ok(beforeTrigger.fillHeight < READER_BOOKMARK_RIBBON_HEIGHT);
 
   const trigger = readerBookmarkRibbonPull(READER_BOOKMARK_TRIGGER_VP, false, false);
   assert.equal(trigger.y, 0);
@@ -57,7 +67,7 @@ test('unbookmarked pull reveals fill from claim offset, reaches full ribbon at t
   assert.ok(maxPull.stretchY <= 1.05);
 });
 
-test('bookmarked pull keeps at least 18vp visible at trigger and drains visible fill monotonically', () => {
+test('bookmarked pull keeps at least 20vp visible at trigger and drains visible fill monotonically', () => {
   const rest = readerBookmarkRibbonPull(0, true, false);
   const mid = readerBookmarkRibbonPull(READER_BOOKMARK_TRIGGER_VP / 2, true, false);
   const trigger = readerBookmarkRibbonPull(READER_BOOKMARK_TRIGGER_VP, true, false);
@@ -65,7 +75,7 @@ test('bookmarked pull keeps at least 18vp visible at trigger and drains visible 
   const visibleFill = (frame: { y: number; fillHeight: number }): number =>
     frame.fillHeight - Math.max(0, -frame.y);
 
-  assert.ok(READER_BOOKMARK_RIBBON_HEIGHT + trigger.y >= 18);
+  assert.equal(READER_BOOKMARK_RIBBON_HEIGHT + trigger.y, 20);
   assert.ok(visibleFill(rest) > visibleFill(mid));
   assert.ok(visibleFill(mid) > visibleFill(trigger));
   assert.equal(visibleFill(trigger), 0);

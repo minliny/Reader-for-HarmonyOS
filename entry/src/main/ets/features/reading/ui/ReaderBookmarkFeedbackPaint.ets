@@ -57,22 +57,22 @@ export interface ReaderBookmarkPullFeedbackInput {
   ink: string;
   offset: number;
   paperTop: number;
+  hintTopInset?: number;
 }
 
 @Builder
 export function ReaderBookmarkPullFeedback($$: ReaderBookmarkPullFeedbackInput) {
   Column() {
-    if ($$.alpha > 0) {
-      Text($$.text)
-        .fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
-        .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
-        .fontColor($$.ink)
-        .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: '100%' })
-        .opacity($$.alpha);
-    }
+    Text($$.text)
+      .fontFamily(MESSAGE_META.fontFamily).fontWeight(MESSAGE_META.fontWeight)
+      .fontSize(MESSAGE_META.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_META.lineHeightFp, MESSAGE_META.fontSizeFp))
+      .fontColor($$.ink)
+      .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .constraintSize({ maxWidth: '100%' })
+      .opacity($$.alpha);
   }
-  .width('100%').height($$.offset).padding({ left: 16, right: 16 })
+  .width('100%').height($$.offset)
+  .padding({ top: Math.min($$.hintTopInset ?? 0, Math.max(0, $$.offset - 20)), left: 16, right: 16 })
   .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).clip(true)
   .position({ x: 0, y: $$.paperTop })
   .id('reader-bookmark-pull-feedback').hitTestBehavior(HitTestMode.None);

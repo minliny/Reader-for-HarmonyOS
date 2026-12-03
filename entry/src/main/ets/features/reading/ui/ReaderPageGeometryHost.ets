@@ -133,14 +133,18 @@ export class ReaderPageGeometryHost {
   }
 
   bookmarkPullPaperTop(layout: ReaderReadingLayoutSnapshot, hideStatusBar: boolean): number {
+    return this.bookmarkRibbonPaperTop(layout, hideStatusBar);
+  }
+
+  bookmarkPullHintTopInset(layout: ReaderReadingLayoutSnapshot, hideStatusBar: boolean): number {
+    if (!hideStatusBar) return 0;
     const metrics = layout.pageChromeStatusMetrics;
-    const ready = metrics?.ready === true;
     const cutout = metrics?.statusBarCutoutRect;
-    return Math.max(
-      this.bookmarkRibbonPaperTop(layout, hideStatusBar),
-      ready ? Math.max(0, metrics!.cutoutInsets.top) : 0,
-      ready && cutout !== undefined && cutout.height > 0 ? cutout.top + cutout.height : 0,
-    );
+    if (metrics?.ready !== true || cutout === undefined || cutout.width <= 0 || cutout.height <= 0) return 0;
+    const overlapsCenter = cutout.left < layout.viewportWidth * 0.65 &&
+      cutout.left + cutout.width > layout.viewportWidth * 0.35;
+    if (!overlapsCenter) return 0;
+    return Math.max(0, cutout.top + cutout.height - this.bookmarkRibbonPaperTop(layout, hideStatusBar));
   }
 
   bookmarkCornerLayout(layout: ReaderReadingLayoutSnapshot, context: UIContext,

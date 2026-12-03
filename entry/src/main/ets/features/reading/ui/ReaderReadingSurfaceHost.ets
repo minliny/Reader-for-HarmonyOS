@@ -840,7 +840,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
           viewportHeight: $$.actors.viewport.readingLayout().viewportHeight,
           statusRect: readingStageWindowMetrics($$.view.windowMetricsRevision()).statusBarRect,
           expanded: $$.actors.viewport.readingLayout().widthClass === 'expanded',
-          overlayTintColor: readerBookmarkWellTint(readerThemeDefinition($$.chrome.appearanceSnapshot.activeTheme).scheme === 'day'),
+          overlayTintColor: !$$.chrome.windowControlsPresented && $$.actors.bookmark.pullMounted() ?
+            readerBookmarkWellTint(readerThemeDefinition($$.chrome.appearanceSnapshot.activeTheme).scheme === 'day') : '',
           overlayOpacity: !$$.chrome.windowControlsPresented ?
             readerBookmarkWellOpacity($$.actors.bookmark.pullOffset()) : 0,
         }).id('reader-status-bar-underlay').zIndex(10).hitTestBehavior(HitTestMode.None);

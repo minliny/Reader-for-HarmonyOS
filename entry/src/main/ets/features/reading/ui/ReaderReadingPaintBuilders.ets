@@ -6,6 +6,7 @@ import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentat
 import { ReaderBookTurnSurface } from './ReaderBookTurnSurface';
 import { ReaderBookmarkPaperWell } from './ReaderBookmarkFeedbackPaint';
 import { ReaderBookmarkCornerFeedback, type ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
+import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderContinuousReadingStage, type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
@@ -136,7 +137,7 @@ export function ReaderContinuousReadingPaint($$: ReaderContinuousReadingPaintFac
 
 @Builder
 export function ReaderPagedReadingPaint($$: ReaderPagedReadingPaintFacts) {
-  if ($$.actors.bookmark.pullOffset() > 0) {
+  if ($$.actors.bookmark.pullMounted()) {
     ReaderBookmarkPaperWell({
       paperTop: $$.actors.bookmark.pullPaperTop(), offset: $$.actors.bookmark.pullOffset(),
       paperColor: readerThemeDefinition($$.appearance.activeTheme).paperStart,
@@ -169,6 +170,8 @@ export function ReaderPagedReadingPaint($$: ReaderPagedReadingPaintFacts) {
     bookmarkMode: $$.actors.bookmark.feedbackMode($$.projection.pageTurnRenderRevision),
     bookmarkOpacity: $$.actors.bookmark.feedbackOpacity(),
     bookmarkRibbon: $$.actors.bookmark.ribbonFrame($$.projection.pageTurnRenderRevision),
+    bookmarkRibbonHidden: $$.actors.bookmark.pullMounted(),
+    bookmarkPullActive: $$.actors.bookmark.pullMounted(),
     ttsHighlightStart: $$.ttsHighlightStart,
     ttsHighlightEnd: $$.ttsHighlightEnd,
     autoPageHighlightStart: $$.autoHighlightStart,
@@ -178,12 +181,25 @@ export function ReaderPagedReadingPaint($$: ReaderPagedReadingPaintFacts) {
     quoteCardAction: $$.actors.quoteCard,
     onSelectionActivity: $$.actors.selectionActivity,
     translateY: $$.actors.bookmark.pullOffset(),
-    bookmarkPaperTop: $$.actors.bookmark.pullOffset() > 0 ? $$.actors.bookmark.pullPaperTop() : undefined,
+    bookmarkPaperTop: $$.actors.bookmark.pullMounted() ? $$.actors.bookmark.pullPaperTop() : undefined,
     onCurrentPagePresented: $$.actors.framePresented,
     onCurrentPageContentReady: (revision: number): void => $$.actors.turn.onContentReady(revision),
     onDynamicHighlights: (identity: string, rects: ReaderDynamicHighlightRect[]): void =>
       $$.actors.turn.updateHighlights(identity, rects),
   });
+  if ($$.actors.bookmark.pullMounted() && $$.showCornerFeedback) {
+    ReaderPageBookmarkRibbon({
+      x: $$.actors.bookmark.spineRibbonX(),
+      paperTop: $$.actors.bookmark.pullPaperTop(),
+      stretchY: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).stretchY,
+      latchScaleY: $$.actors.bookmark.ribbonLatchScale(),
+      offsetY: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).y,
+      fillHeight: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).fillHeight,
+      alpha: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).opacity,
+      bookmarked: $$.actors.bookmark.feedbackFilled(),
+      night: $$.actors.bookmark.markerNight(),
+    });
+  }
   if ($$.mountBookTurnSurface) {
     ReaderBookTurnSurface({
       componentId: $$.bookTurnSurfaceId,

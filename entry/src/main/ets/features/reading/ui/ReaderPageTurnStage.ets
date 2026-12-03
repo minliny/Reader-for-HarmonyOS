@@ -150,6 +150,7 @@ struct ReaderPageTurnSurface {
   @Prop bookmarkMode: ReaderPageBookmarkMode | undefined = undefined;
   @Prop bookmarkOpacity: number | undefined = undefined;
   @Prop bookmarkRibbon: ReaderBookmarkRibbonFrame | undefined = undefined;
+  @Prop bookmarkRibbonHidden: boolean = false;
   @Prop bookmarkPaperTop: number | undefined = undefined;
   @Prop translateX: number = 0;
   @Prop shadowStrength: number = 0;
@@ -230,6 +231,7 @@ struct ReaderPageTurnSurface {
           bookmarkMode: this.bookmarkMode,
           bookmarkOpacity: this.bookmarkOpacity,
           bookmarkRibbon: this.bookmarkRibbon,
+          bookmarkRibbonHidden: this.bookmarkRibbonHidden,
           bookmarkPaperTop: this.bookmarkPaperTop,
           ttsHighlightStart: this.ttsHighlightStart,
           ttsHighlightEnd: this.ttsHighlightEnd,
@@ -313,6 +315,8 @@ export struct ReaderPageTurnStage {
   @Prop viewportWidth: number = 0;
   @Prop translateY: number = 0;
   @Prop bookmarkPaperTop: number | undefined = undefined;
+  @Prop bookmarkPullActive: boolean = false;
+  @Prop bookmarkRibbonHidden: boolean = false;
   @Prop topInfoMovesWithPage: boolean = false;
   @Prop bookmarkMode: ReaderPageBookmarkMode | undefined = undefined;
   @Prop bookmarkOpacity: number | undefined = undefined;
@@ -347,7 +351,7 @@ export struct ReaderPageTurnStage {
     Stack({ alignContent: Alignment.TopStart }) {
       this.pageSurface('a');
       this.pageSurface('b');
-      if (this.bookmarkEdgeFactor() > 0) {
+      if (this.bookmarkPullActive) {
         Stack()
           .width('100%').height(1)
           .position({ x: 0, y: 0 })
@@ -364,7 +368,7 @@ export struct ReaderPageTurnStage {
       topLeft: 14 * this.bookmarkEdgeFactor(), topRight: 14 * this.bookmarkEdgeFactor(), bottomLeft: 0, bottomRight: 0,
     })
     // Keep a counter-translated header inside the outer reading viewport.
-    .clip(this.topInfoMovesWithPage || this.translateY <= 0 || this.bookmarkEdgeFactor() > 0);
+    .clip(this.topInfoMovesWithPage || this.translateY <= 0 || this.bookmarkPullActive);
   }
 
   @Builder
@@ -399,7 +403,9 @@ export struct ReaderPageTurnStage {
       bookmarkMode: this.currentPageSlot === slot && this.turnDirection === undefined ? this.bookmarkMode : undefined,
       bookmarkOpacity: this.currentPageSlot === slot && this.turnDirection === undefined ? this.bookmarkOpacity : undefined,
       bookmarkRibbon: this.currentPageSlot === slot && this.turnDirection === undefined ? this.bookmarkRibbon : undefined,
-      bookmarkPaperTop: this.currentPageSlot === slot && this.bookmarkEdgeFactor() > 0 ? this.bookmarkPaperTop : undefined,
+      bookmarkRibbonHidden: this.currentPageSlot === slot && this.bookmarkRibbonHidden,
+      bookmarkPaperTop: this.currentPageSlot === slot && this.bookmarkPullActive &&
+        this.offsetX === 0 && this.turnDirection === undefined ? this.bookmarkPaperTop : undefined,
       longPressSelectText: this.currentPageSlot === slot && this.longPressSelectText,
       selectionInputCurrent: (): boolean => this.currentPageSlot === slot && this.selectionInputCurrent?.() !== false,
       quoteCardAction: this.quoteCardAction,
@@ -419,12 +425,13 @@ export struct ReaderPageTurnStage {
   }
 
   private bookmarkEdgeFactor(): number {
-    return this.bookmarkPaperTop !== undefined && this.translateY > 0.5 && this.offsetX === 0 &&
+    return this.bookmarkPullActive && this.translateY > 0 && this.offsetX === 0 &&
       this.turnDirection === undefined ? Math.min(1, this.translateY / 18) : 0;
   }
 
   private bookmarkClipTop(): number {
-    return this.bookmarkEdgeFactor() > 0 ? this.bookmarkPaperTop ?? 0 : 0;
+    return this.bookmarkPullActive && this.offsetX === 0 && this.turnDirection === undefined ?
+      this.bookmarkPaperTop ?? 0 : 0;
   }
 
   private slotPage(slot: ReaderPageTurnSlot): ReaderPageTurnRenderPage {
