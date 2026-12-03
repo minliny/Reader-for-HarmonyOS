@@ -30,7 +30,7 @@ import { readerAvailableWindowHeight, readerScaledControlHeight } from '../../..
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiAction, SharedDownloadUiIntent, SharedDownloadViewState } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 import { SharedDownloadBookList, SharedDownloadBookListOwner, SharedDownloadBookListPaint, SharedDownloadIdleFrame,
-  SharedDownloadHeader, SharedDownloadHeaderSelectAll, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock, SharedDownloadStorageDock,
+  SharedDownloadHeader, SharedDownloadManageHeaderAction, SharedDownloadSelectionDock, SharedDownloadStorageDock,
   sharedDownloadChapterUnit, sharedDownloadFocusKey, sharedDownloadFontScale, sharedDownloadControlHeight,
   type SharedDownloadFrameView, type SharedDownloadBookListView, type SharedDownloadFilterField, type DownloadChoice } from './SharedDownloadBookList';
 import { SharedDownloadChapterList, SharedDownloadChapterListOwner, SharedDownloadChapterListPaint,
@@ -177,7 +177,6 @@ export struct SharedDownloadPage {
       manageSelectAllAction: (generation: number): (() => void) => this.manageSelectAllAction(generation),
       managementGeneration: (): number => this.managementGeneration,
       renderManageAction: (): void => this.renderManageHeaderAction(),
-      renderSelectAllAction: (): void => this.renderSelectAllHeaderAction(),
     },
     chapters: {
       cancelChapterScrollRestore: (): void => this.chapterList.cancelChapterScrollRestore(),
@@ -410,9 +409,6 @@ export struct SharedDownloadPage {
 
   @Builder
   private renderManageHeaderAction() { SharedDownloadManageHeaderAction({ owner: this.bookList }); }
-
-  @Builder
-  private renderSelectAllHeaderAction() { SharedDownloadHeaderSelectAll({ owner: this.bookList }); }
 
   @Builder
   private pageOverlays() { SharedDownloadSheets({ owner: this.sheets }); }
