@@ -16,7 +16,7 @@ import { type ReaderControlNavigationIntent } from './ReaderControlPresentationC
 import { type ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import { type ReaderBookmarkRenderProjection } from './ReaderBookmarkInteractionHost';
+import { type ReaderBookmarkHintTone, type ReaderBookmarkRenderProjection } from './ReaderBookmarkInteractionHost';
 import { createReaderControlSessionState, type ReaderControlSessionState, type ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -151,8 +151,12 @@ export interface ReadingPageTurnRenderUpdate {
   readonly pageTurnCurrentSlot?: ReaderPageTurnSlot;
   readonly pageTurnSettlementActive?: boolean;
   readonly bookmarkPageOffsetY?: number;
+  readonly bookmarkPullMounted?: boolean;
   readonly bookmarkRibbonFrame?: ReadingOptionalRenderValue<ReaderBookmarkRibbonFrame>;
+  readonly bookmarkRibbonLatchScale?: number;
   readonly bookmarkPullHintOpacity?: number;
+  readonly bookmarkPullHintText?: string;
+  readonly bookmarkPullHintTone?: ReaderBookmarkHintTone;
   readonly bookmarkPendingTarget?: string;
   readonly bookmarkPreviewChanged?: boolean;
   readonly bookmarkPresentationRevision?: number;
@@ -179,8 +183,12 @@ export class ReadingPageTurnRenderSnapshot implements ReaderBookmarkRenderProjec
   @Track readonly pageTurnCurrentSlot: ReaderPageTurnSlot;
   @Track readonly pageTurnSettlementActive: boolean;
   @Track readonly bookmarkPageOffsetY: number;
+  @Track readonly bookmarkPullMounted: boolean;
   @Track readonly bookmarkRibbonFrame: ReaderBookmarkRibbonFrame | undefined;
+  @Track readonly bookmarkRibbonLatchScale: number;
   @Track readonly bookmarkPullHintOpacity: number;
+  @Track readonly bookmarkPullHintText: string;
+  @Track readonly bookmarkPullHintTone: ReaderBookmarkHintTone;
   @Track readonly bookmarkPendingTarget: string;
   @Track readonly bookmarkPreviewChanged: boolean;
   @Track readonly bookmarkPresentationRevision: number;
@@ -204,8 +212,12 @@ export class ReadingPageTurnRenderSnapshot implements ReaderBookmarkRenderProjec
     this.pageTurnCurrentSlot = update?.pageTurnCurrentSlot ?? previous?.pageTurnCurrentSlot ?? 'a';
     this.pageTurnSettlementActive = update?.pageTurnSettlementActive ?? previous?.pageTurnSettlementActive ?? false;
     this.bookmarkPageOffsetY = update?.bookmarkPageOffsetY ?? previous?.bookmarkPageOffsetY ?? 0;
+    this.bookmarkPullMounted = update?.bookmarkPullMounted ?? previous?.bookmarkPullMounted ?? false;
     this.bookmarkRibbonFrame = update?.bookmarkRibbonFrame === undefined ? previous?.bookmarkRibbonFrame : update.bookmarkRibbonFrame.value;
+    this.bookmarkRibbonLatchScale = update?.bookmarkRibbonLatchScale ?? previous?.bookmarkRibbonLatchScale ?? 1;
     this.bookmarkPullHintOpacity = update?.bookmarkPullHintOpacity ?? previous?.bookmarkPullHintOpacity ?? 0;
+    this.bookmarkPullHintText = update?.bookmarkPullHintText ?? previous?.bookmarkPullHintText ?? '';
+    this.bookmarkPullHintTone = update?.bookmarkPullHintTone ?? previous?.bookmarkPullHintTone ?? 'meta';
     this.bookmarkPendingTarget = update?.bookmarkPendingTarget ?? previous?.bookmarkPendingTarget ?? '';
     this.bookmarkPreviewChanged = update?.bookmarkPreviewChanged ?? previous?.bookmarkPreviewChanged ?? false;
     this.bookmarkPresentationRevision = update?.bookmarkPresentationRevision ?? previous?.bookmarkPresentationRevision ?? 0;

@@ -350,6 +350,7 @@ export struct ReadingSurface {
   @Prop bookmarkMode: ReaderPageBookmarkMode | undefined = undefined;
   @Prop bookmarkOpacity: number | undefined = undefined;
   @Prop bookmarkRibbon: ReaderBookmarkRibbonFrame | undefined = undefined;
+  @Prop bookmarkRibbonHidden: boolean = false;
   @Prop bookmarkPaperTop: number | undefined = undefined;
 
   aboutToAppear(): void {
@@ -530,10 +531,10 @@ export struct ReadingSurface {
         layout: this.layout,
         appearance: this.appearance,
       });
-      if (this.bookmark !== undefined) {
+      if (this.bookmark !== undefined && !this.bookmarkRibbonHidden) {
         ReaderPageBookmarkRibbon({
           x: this.bookmark.topAccessoryX,
-          paperTop: this.bookmarkPaperTop ?? this.bookmark.topAccessoryY,
+          paperTop: this.bookmark.topAccessoryY,
           stretchY: this.pageBookmarkRibbonFrame().stretchY,
           offsetY: this.pageBookmarkRibbonFrame().y,
           fillHeight: this.pageBookmarkRibbonFrame().fillHeight,

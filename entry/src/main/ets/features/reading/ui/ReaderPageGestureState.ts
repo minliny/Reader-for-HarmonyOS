@@ -307,7 +307,7 @@ function applyReaderPageGestureSample(
   let bookmarkOffsetY = state.bookmarkOffsetY;
   let bookmarkPreviewChanged = state.bookmarkPreviewChanged;
   if (owner === 'bookmark') {
-    bookmarkOffsetY = readerPaperPullOffset(inputY);
+    bookmarkOffsetY = readerPaperPullOffset(Math.max(0, inputY - READER_PAGE_GESTURE_BOOKMARK_START_SLOP));
     bookmarkPreviewChanged = bookmarkOffsetY >= READER_BOOKMARK_TRIGGER_VP &&
       absoluteX < absoluteY * READER_PAGE_GESTURE_BOOKMARK_WITHDRAWAL_RATIO;
   }

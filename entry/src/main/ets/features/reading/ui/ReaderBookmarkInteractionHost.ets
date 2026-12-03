@@ -14,7 +14,8 @@ import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayou
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderPageBookmarkToggleRequest } from '../presentation/ReaderDirectoryMarkerState';
 import {
-  READER_BOOKMARK_RIBBON_HEIGHT, READER_BOOKMARK_RIBBON_WIDTH,
+  READER_BOOKMARK_RIBBON_HEIGHT, READER_BOOKMARK_RIBBON_LATCH_ADD_SCALE,
+  READER_BOOKMARK_RIBBON_LATCH_REMOVE_SCALE, READER_BOOKMARK_RIBBON_WIDTH,
   ReaderBookmarkRibbonFrame, ReaderPageBookmarkSnapshot, readerBookmarkHintAlpha,
   readerBookmarkRibbonPull, readerBookmarkRibbonRest,
 } from '../presentation/ReaderPageBookmarkModel';
@@ -31,6 +32,7 @@ const LOCAL_READING_SOURCE_ID = 'local';
 type ReaderBookmarkStatus = 'unknown' | 'empty' | 'bookmarked';
 type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable';
 export type ReaderBookmarkGestureFinish = 'stale' | 'rebound';
+export type ReaderBookmarkHintTone = 'meta' | 'primary' | 'accent';
 
 export interface ReaderBookmarkViewport {
   readonly startScalar: number;
@@ -59,8 +61,12 @@ export interface ReaderBookmarkChrome {
 
 export interface ReaderBookmarkRenderProjection {
   readonly bookmarkPageOffsetY: number;
+  readonly bookmarkPullMounted: boolean;
   readonly bookmarkRibbonFrame: ReaderBookmarkRibbonFrame | undefined;
+  readonly bookmarkRibbonLatchScale: number;
   readonly bookmarkPullHintOpacity: number;
+  readonly bookmarkPullHintText: string;
+  readonly bookmarkPullHintTone: ReaderBookmarkHintTone;
   readonly bookmarkPreviewChanged: boolean;
   readonly bookmarkPendingTarget: string;
   readonly bookmarkPresentationRevision: number;
@@ -72,8 +78,12 @@ interface ReaderBookmarkRibbonUpdate {
 
 export interface ReaderBookmarkProjectionUpdate {
   readonly bookmarkPageOffsetY?: number;
+  readonly bookmarkPullMounted?: boolean;
   readonly bookmarkRibbonFrame?: ReaderBookmarkRibbonUpdate;
+  readonly bookmarkRibbonLatchScale?: number;
   readonly bookmarkPullHintOpacity?: number;
+  readonly bookmarkPullHintText?: string;
+  readonly bookmarkPullHintTone?: ReaderBookmarkHintTone;
   readonly bookmarkPreviewChanged?: boolean;
   readonly bookmarkPendingTarget?: string;
   readonly bookmarkPresentationRevision?: number;
@@ -120,6 +130,7 @@ export class ReaderBookmarkInteractionHost {
   private readonly ports: ReaderBookmarkInteractionPorts;
   private readonly transientFeedback: ReaderTransientFeedback;
   private rollbackGeneration: number = 0;
+  private latchGeneration: number = 0;
   private rollbackAnimator: AnimatorResult | undefined = undefined;
   private pendingAnchor: string = '';
   private pendingOwner: string = '';
@@ -164,15 +175,50 @@ export class ReaderBookmarkInteractionHost {
     if (state.owner !== 'bookmark') return;
     if (!this.gestureCurrent()) return;
     if (state.phase !== 'settling') this.rollbackGeneration += 1;
-    const justArmed = state.bookmarkPreviewChanged && !this.ports.projection().bookmarkPreviewChanged;
-    this.ports.publishProjection({ bookmarkPageOffsetY: this.ports.reduceMotion() ? 0 : state.bookmarkOffsetY });
-    this.ports.publishProjection({ bookmarkRibbonFrame: { value: readerBookmarkRibbonPull(state.bookmarkOffsetY,
-      this.previewStatus === 'bookmarked', this.ports.reduceMotion()) } });
-    this.ports.publishProjection({ bookmarkPullHintOpacity: readerBookmarkHintAlpha(state.bookmarkOffsetY) });
-    this.ports.publishProjection({ bookmarkPreviewChanged: state.bookmarkPreviewChanged });
-    if (justArmed && !this.ports.reduceMotion()) {
+    const reduceMotion = this.ports.reduceMotion();
+    const projection = this.ports.projection();
+    const justArmed = state.bookmarkPreviewChanged && !projection.bookmarkPreviewChanged;
+    const bookmarked = this.previewStatus === 'bookmarked';
+    const pullMounted = !reduceMotion && (state.bookmarkOffsetY > 0 || projection.bookmarkPullMounted);
+    const hintText = state.bookmarkPreviewChanged ?
+      (bookmarked ? '松手移出书签' : '松手夹入书签') :
+      (bookmarked ? '下拉移出书签' : '下拉夹入书签');
+    const hintTone: ReaderBookmarkHintTone = state.bookmarkPreviewChanged ?
+      (bookmarked ? 'accent' : 'primary') : 'meta';
+    this.ports.publishProjection({
+      bookmarkPageOffsetY: reduceMotion ? 0 : state.bookmarkOffsetY,
+      bookmarkPullMounted: pullMounted,
+      bookmarkRibbonFrame: { value: readerBookmarkRibbonPull(state.bookmarkOffsetY, bookmarked, reduceMotion) },
+      bookmarkPullHintOpacity: readerBookmarkHintAlpha(state.bookmarkOffsetY),
+      bookmarkPreviewChanged: state.bookmarkPreviewChanged,
+      bookmarkPullHintText: hintText,
+      bookmarkPullHintTone: hintTone,
+    });
+    if (justArmed && !reduceMotion) {
       try { void vibrator.startVibration({ type: 'time', duration: 10 }, { usage: 'touch' }).catch((): void => {}); }
       catch (_) { /* Haptic arm feedback is optional; vibrator may be unavailable or denied. */ }
+      this.triggerLatchPulse(bookmarked);
+    }
+  }
+
+  private triggerLatchPulse(bookmarked: boolean): void {
+    const latchGeneration = ++this.latchGeneration;
+    const peak = bookmarked ? READER_BOOKMARK_RIBBON_LATCH_REMOVE_SCALE : READER_BOOKMARK_RIBBON_LATCH_ADD_SCALE;
+    try {
+      this.ports.uiContext().animateTo(motionAnimateParam('reader.bookmark.latch.in', (): void => {
+        if (latchGeneration !== this.latchGeneration || !this.ports.scope().mounted || this.ports.reduceMotion()) return;
+        try {
+          this.ports.uiContext().animateTo(motionAnimateParam('reader.bookmark.latch.out'), (): void => {
+            this.ports.publishProjection({ bookmarkRibbonLatchScale: 1 });
+          });
+        } catch (_) {
+          this.ports.publishProjection({ bookmarkRibbonLatchScale: 1 });
+        }
+      }), (): void => {
+        this.ports.publishProjection({ bookmarkRibbonLatchScale: peak });
+      });
+    } catch (_) {
+      this.ports.publishProjection({ bookmarkRibbonLatchScale: 1 });
     }
   }
 
@@ -184,6 +230,7 @@ export class ReaderBookmarkInteractionHost {
     const current = this.gestureCurrent() && this.currentStatus() === this.previewStatus;
     const ownsPointerEpoch = this.ownsPointer(gesture);
     this.gesture = undefined;
+    this.latchGeneration += 1;
     if (!current) {
       if (!ownsPointerEpoch) return;
       this.rollbackGeneration += 1;
@@ -191,8 +238,27 @@ export class ReaderBookmarkInteractionHost {
       this.ports.finishGesture('stale');
       return;
     }
-    if (changed) this.toggle();
-    else this.ports.publishProjection({ bookmarkPreviewChanged: false });
+    const projection = this.ports.projection();
+    if (!this.ports.reduceMotion() && !projection.bookmarkPullMounted && projection.bookmarkPageOffsetY <= 0) {
+      if (changed) this.toggle();
+      this.clearMotion();
+      this.reconcile();
+      this.ports.finishGesture('rebound');
+      return;
+    }
+    if (changed) {
+      this.ports.publishProjection({
+        bookmarkPullHintText: this.previewStatus === 'bookmarked' ? '已移出书签' : '已夹入书签',
+        bookmarkPullHintTone: this.previewStatus === 'bookmarked' ? 'accent' : 'primary',
+      });
+      this.toggle();
+    } else {
+      this.ports.publishProjection({
+        bookmarkPreviewChanged: false,
+        bookmarkPullHintText: this.previewStatus === 'bookmarked' ? '下拉移出书签' : '下拉夹入书签',
+        bookmarkPullHintTone: 'meta',
+      });
+    }
     const generation = ++this.rollbackGeneration;
     const owner = this.feedbackOwner();
     const target = readerBookmarkRibbonRest(this.feedbackFilled(), this.ports.reduceMotion());
@@ -211,6 +277,7 @@ export class ReaderBookmarkInteractionHost {
         this.ports.publishProjection({
           bookmarkPageOffsetY: 0,
           bookmarkRibbonFrame: { value: target },
+          bookmarkRibbonLatchScale: 1,
           bookmarkPullHintOpacity: 0,
         });
       });
@@ -219,6 +286,7 @@ export class ReaderBookmarkInteractionHost {
         this.ports.publishProjection({
           bookmarkPageOffsetY: 0,
           bookmarkRibbonFrame: { value: target },
+          bookmarkRibbonLatchScale: 1,
           bookmarkPullHintOpacity: 0,
         });
       });
@@ -245,6 +313,7 @@ export class ReaderBookmarkInteractionHost {
     const projection = this.ports.projection();
     const offset = projection.bookmarkPageOffsetY;
     const ribbon = projection.bookmarkRibbonFrame ?? target;
+    const latchScale = projection.bookmarkRibbonLatchScale;
     const curve = readerMotionStandardCurve();
     const hintOpacity = projection.bookmarkPullHintOpacity;
     // The returning paper, the clip and the ribbon sample one curve.
@@ -270,6 +339,7 @@ export class ReaderBookmarkInteractionHost {
             target.fillHeight + (ribbon.fillHeight - target.fillHeight) * remaining,
             target.opacity + (ribbon.opacity - target.opacity) * remaining,
             target.stretchY + (ribbon.stretchY - target.stretchY) * remaining) },
+          bookmarkRibbonLatchScale: 1 + (latchScale - 1) * remaining,
           bookmarkPullHintOpacity: hintOpacity * remaining,
         });
       };
@@ -296,10 +366,17 @@ export class ReaderBookmarkInteractionHost {
   }
 
   private clearMotion(): void {
-    this.ports.publishProjection({ bookmarkPageOffsetY: 0 });
-    this.ports.publishProjection({ bookmarkRibbonFrame: { value: undefined } });
-    this.ports.publishProjection({ bookmarkPullHintOpacity: 0 });
-    this.ports.publishProjection({ bookmarkPreviewChanged: false });
+    this.latchGeneration += 1;
+    this.ports.publishProjection({
+      bookmarkPageOffsetY: 0,
+      bookmarkPullMounted: false,
+      bookmarkRibbonFrame: { value: undefined },
+      bookmarkRibbonLatchScale: 1,
+      bookmarkPullHintOpacity: 0,
+      bookmarkPullHintText: '',
+      bookmarkPullHintTone: 'meta',
+      bookmarkPreviewChanged: false,
+    });
   }
 
   background(): void {
@@ -309,6 +386,7 @@ export class ReaderBookmarkInteractionHost {
 
   invalidatePageTurn(): void {
     this.rollbackGeneration += 1;
+    this.latchGeneration += 1;
     this.gesture = undefined;
     this.ports.publishUnavailableMessage('');
     this.unavailableGeneration += 1;
@@ -316,6 +394,7 @@ export class ReaderBookmarkInteractionHost {
 
   interruptPageTurnGesture(): void {
     this.rollbackGeneration += 1;
+    this.latchGeneration += 1;
     const animator = this.rollbackAnimator;
     this.rollbackAnimator = undefined;
     if (animator !== undefined) {
@@ -335,6 +414,7 @@ export class ReaderBookmarkInteractionHost {
 
   retire(): void {
     this.rollbackGeneration += 1;
+    this.latchGeneration += 1;
     this.mutationGeneration += 1;
     this.gesture = undefined;
     this.unavailableGeneration += 1;
@@ -612,6 +692,8 @@ export class ReaderBookmarkInteractionHost {
   }
 
   hintLabel(): string {
+    const locked = this.ports.projection().bookmarkPullHintText;
+    if (locked.length > 0) return locked;
     return this.ports.projection().bookmarkPreviewChanged ? (this.previewStatus === 'bookmarked' ?
       '松手移出书签' : '松手夹入书签') :
       this.previewStatus === 'bookmarked' ? '下拉移出书签' : '下拉夹入书签';
@@ -630,11 +712,20 @@ export class ReaderBookmarkInteractionHost {
   pullOffset(): number {
     if (this.ports.reduceMotion()) return 0;
     const offset = this.ports.projection().bookmarkPageOffsetY;
-    return offset > 0.5 && !this.ports.pageTurnDisplaced() ? offset : 0;
+    return offset > 0 && !this.ports.pageTurnDisplaced() ? offset : 0;
+  }
+
+  pullMounted(): boolean {
+    return !this.ports.reduceMotion() && this.ports.projection().bookmarkPullMounted && !this.ports.pageTurnDisplaced();
   }
 
   pullPaperTop(): number {
     return this.ports.geometry().bookmarkPullPaperTop(this.ports.layout(),
+      this.ports.chrome().settings.hideStatusBar === true);
+  }
+
+  pullHintTopInset(): number {
+    return this.ports.geometry().bookmarkPullHintTopInset(this.ports.layout(),
       this.ports.chrome().settings.hideStatusBar === true);
   }
 
@@ -647,6 +738,19 @@ export class ReaderBookmarkInteractionHost {
     const context = this.ports.uiContext();
     const chrome = this.ports.chrome();
     return this.ports.geometry().bookmarkCornerLayout(layout, context, chrome.bookTitle, chrome.clockText, chrome.settings);
+  }
+
+  spineRibbonX(): number {
+    return this.ports.geometry().bookmarkRibbonX(this.cornerLayout(), this.ports.layout(),
+      this.ports.chrome().settings.hideStatusBar === true);
+  }
+
+  spineRibbonFrame(renderRevision: number): ReaderBookmarkRibbonFrame {
+    return this.ribbonFrame(renderRevision) ?? readerBookmarkRibbonRest(this.feedbackFilled(), this.ports.reduceMotion());
+  }
+
+  ribbonLatchScale(): number {
+    return this.ports.projection().bookmarkRibbonLatchScale;
   }
 
   continuousMarkerX(): number {
@@ -672,8 +776,10 @@ export class ReaderBookmarkInteractionHost {
 
   pullHintInk(): string {
     const theme = this.feedbackTheme();
-    return this.ports.projection().bookmarkPreviewChanged ?
-      readerAppColor(this.previewStatus === 'bookmarked' ? 'TOK_ACCENT' : 'TOK_READ_PRIMARY', theme.scheme) : theme.chromeMeta;
+    const tone = this.ports.projection().bookmarkPullHintTone;
+    if (tone === 'primary') return readerAppColor('TOK_READ_PRIMARY', theme.scheme);
+    if (tone === 'accent') return readerAppColor('TOK_ACCENT', theme.scheme);
+    return theme.chromeMeta;
   }
 
   quietHintText(renderRevision: number): string {
@@ -702,6 +808,7 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
       x: $$.host.continuousMarkerX(),
       paperTop: $$.host.continuousMarkerTop(),
       stretchY: $$.host.continuousMarkerFrame($$.revision).stretchY,
+      latchScaleY: $$.host.ribbonLatchScale(),
       offsetY: $$.host.continuousMarkerFrame($$.revision).y,
       fillHeight: $$.host.continuousMarkerFrame($$.revision).fillHeight,
       alpha: $$.host.continuousMarkerFrame($$.revision).opacity,
@@ -716,6 +823,7 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
       ink: $$.host.pullHintInk(),
       offset: $$.host.pullOffset(),
       paperTop: $$.host.pullPaperTop(),
+      hintTopInset: $$.host.pullHintTopInset(),
     });
   }
   // Reduced-motion alpha interpolation needs this node to remain mounted.

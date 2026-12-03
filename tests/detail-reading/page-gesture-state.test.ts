@@ -45,27 +45,31 @@ test('a slightly downward arc at the horizontal threshold claims the page', () =
   assert.equal(finishReaderPagePan(state, -32, 25).direction, 'next');
 });
 
-test('bookmark claims at 24 vp in the downward cone and commits at the damped threshold', () => {
+test('bookmark claims at 24 vp in the downward cone without jumping and commits at the damped threshold', () => {
   const state = startReaderPagePan(400);
   move(state, 12, 23.9);
   assert.equal(state.owner, 'undecided');
   move(state, 12, 24);
   assert.equal(state.owner, 'bookmark');
-  assert.ok(state.bookmarkOffsetY > 0);
+  assert.equal(state.bookmarkOffsetY, 0);
   assert.equal(state.bookmarkPreviewChanged, false);
 
-  move(state, 45, 90);
+  move(state, 12, 25);
+  assert.ok(state.bookmarkOffsetY > 0 && state.bookmarkOffsetY < 2);
+  assert.equal(state.bookmarkPreviewChanged, false);
+
+  move(state, 45, 114);
   assert.ok(state.bookmarkOffsetY >= 46);
   assert.equal(state.bookmarkPreviewChanged, true);
-  const release = finishReaderPagePan(state, 45, 90);
+  const release = finishReaderPagePan(state, 45, 114);
   assert.equal(release.bookmarkChanged, true);
   assert.equal(release.direction, undefined);
   assert.equal(release.state.settleTarget, 'commit');
 
-  move(state, 135, 90);
+  move(state, 175, 114);
   assert.equal(state.owner, 'bookmark');
   assert.equal(state.bookmarkPreviewChanged, false);
-  assert.equal(finishReaderPagePan(state, 135, 90).state.settleTarget, 'rollback');
+  assert.equal(finishReaderPagePan(state, 175, 114).state.settleTarget, 'rollback');
   assert.equal(cancelReaderPagePan(state).settleTarget, 'rollback');
 });
 
@@ -82,7 +86,7 @@ test('cone boundary belongs to the bookmark and terminal samples use the action 
   const bookmark = finishReaderPagePan(terminal, 0, 48);
   assert.equal(bookmark.state.owner, 'bookmark');
   assert.equal(bookmark.bookmarkChanged, false);
-  assert.equal(finishReaderPagePan(terminal, 0, 90).bookmarkChanged, true);
+  assert.equal(finishReaderPagePan(terminal, 0, 114).bookmarkChanged, true);
 });
 
 test('steep upward swipes leave the page and tap actions idle', () => {

@@ -126,6 +126,8 @@ const ENTRIES: MotionSpecEntry[] = [
   // Their distance/velocity clock must not acquire an implicit second animation.
   // The paper, ribbon and hint return in the same transaction.
   { id: 'reader.bookmark.rollback', durationMs: READER_BOOKMARK_RIBBON_RETURN_MS, curve: STANDARD_CURVE },
+  { id: 'reader.bookmark.latch.in', durationMs: 80, curve: Curve.EaseOut },
+  { id: 'reader.bookmark.latch.out', durationMs: 100, curve: STANDARD_CURVE },
   { id: 'reader.bookmark.pill.add', durationMs: 240, curve: STANDARD_CURVE },
   { id: 'reader.bookmark.pill.remove', durationMs: 160, curve: STANDARD_CURVE },
   // Figma: Review · J1 `1506:8807`, production dropdown expansion.

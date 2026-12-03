@@ -654,8 +654,12 @@ export function buildBookmarkInteractionPorts(
     projection: (): ReaderBookmarkRenderProjection => host.pageTurnProjection(),
     publishProjection: (update: ReaderBookmarkProjectionUpdate): void => host.publishPageTurnProjection({
       bookmarkPageOffsetY: update.bookmarkPageOffsetY,
+      bookmarkPullMounted: update.bookmarkPullMounted,
       bookmarkRibbonFrame: update.bookmarkRibbonFrame === undefined ? undefined : { value: update.bookmarkRibbonFrame.value },
+      bookmarkRibbonLatchScale: update.bookmarkRibbonLatchScale,
       bookmarkPullHintOpacity: update.bookmarkPullHintOpacity,
+      bookmarkPullHintText: update.bookmarkPullHintText,
+      bookmarkPullHintTone: update.bookmarkPullHintTone,
       bookmarkPreviewChanged: update.bookmarkPreviewChanged,
       bookmarkPendingTarget: update.bookmarkPendingTarget,
       bookmarkPresentationRevision: update.bookmarkPresentationRevision,

@@ -24,7 +24,7 @@ export struct ReaderStatusBarPaper {
           .width(this.viewportWidth).height(this.viewportHeight)
           .position({ x: -this.statusRect.left, y: -this.statusRect.top });
       }
-      if (this.overlayOpacity > 0 && this.overlayTintColor.length > 0) {
+      if (this.overlayTintColor.length > 0) {
         Stack()
           .width('100%').height('100%')
           .backgroundColor(this.overlayTintColor)
