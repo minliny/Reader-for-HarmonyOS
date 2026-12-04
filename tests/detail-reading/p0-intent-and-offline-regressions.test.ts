@@ -305,7 +305,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   assert.equal(commitCalls, 2);
 });
 
-test('P0-4: ReadingOfflineGateway skipProjection must not report completed when inline-image materialization fails', async () => {
+test('P0-4: ReadingOfflineGateway prefetchSelectedChapter reflects failed inline-image materialization and queries authoritative projection', async () => {
   const session = {
     identity: { sourceId: 'src-text', bookId: 'book-text' },
     book: { sourceId: 'src-text', bookId: 'book-text', name: '测试书籍', author: '作者', origin: 'src-text', kind: 'text' },
@@ -393,8 +393,8 @@ test('P0-4: ReadingOfflineGateway skipProjection must not report completed when 
 
   const gateway = new ReadingOfflineGateway(runtime as never);
 
-  // Failure path under skipProjection = true (mirrors SharedDownloadCoordinator text download)
-  const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true, true);
+  // Failure path uses authoritative cache.book.status projection
+  const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true);
   assert.deepEqual(reportedOutcomes, [{ outcome: 'failed', errorCode: 'host_materialization_failed' }]);
   assert.equal(failedResult.failedChapters, 1);
   assert.equal(failedResult.completedChapters, 0);
@@ -402,14 +402,14 @@ test('P0-4: ReadingOfflineGateway skipProjection must not report completed when 
   assert.equal(failedResult.firstFailure?.chapterIndex, 0);
   assert.equal(bookStatusCalls, 1);
 
-  // Companion success path under skipProjection = true still skips redundant cache.book.status projection
+  // Success path also goes through the single authoritative cache.book.status projection
   imagePrefetchShouldFail = false;
   reportedOutcomes.length = 0;
   bookStatusCalls = 0;
-  const okResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true, true);
+  const okResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true);
   assert.deepEqual(reportedOutcomes, [{ outcome: 'completed', errorCode: undefined }]);
   assert.equal(okResult.failedChapters, 0);
   assert.equal(okResult.completedChapters, 1);
   assert.equal(okResult.entries[0].downloadState, 'completed');
-  assert.equal(bookStatusCalls, 0);
+  assert.equal(bookStatusCalls, 1);
 });
