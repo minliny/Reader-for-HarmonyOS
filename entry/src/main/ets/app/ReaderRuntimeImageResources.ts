@@ -58,7 +58,7 @@ export class ReaderRuntimeImageResources {
     this.probe = probe;
     this.localEpubResourceHost = new LocalEpubResourceHost(context);
     this.storage = new ReadingImageDiskCache(context);
-    ReadingBodyImageHost.setDisplayCacheDir(readerHostCacheDirectory(context.cacheDir));
+    ReadingBodyImageHost.instance.configureDisplayCache(readerHostCacheDirectory(context.cacheDir));
     this.bindMangaStorage();
   }
 
@@ -590,14 +590,6 @@ export class ReaderRuntimeImageResources {
       });
     }
     return this.storage.isChapterComplete(chapter);
-  }
-
-  async isOfflineImageChapterMaterialized(
-    sourceId: string,
-    bookId: string,
-    chapterIndex: number,
-  ): Promise<boolean> {
-    return this.storage.isChapterMaterialized(sourceId, bookId, chapterIndex);
   }
 
   async clearOfflineBookImages(sourceId: string, bookId: string, manga: boolean = false): Promise<void> {

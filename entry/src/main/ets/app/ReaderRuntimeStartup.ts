@@ -19,7 +19,7 @@ import type { PendingLocalImportFinalize } from './ReaderHostLocalBookAssets';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
-import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
+import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageDecodeHost';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
 
 const LOG_DOMAIN = 0x5244;

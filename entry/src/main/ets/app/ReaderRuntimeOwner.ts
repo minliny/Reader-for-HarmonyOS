@@ -744,14 +744,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.images.isOfflineImageChapterComplete(chapter, manga, isCurrent);
   }
 
-  isOfflineImageChapterMaterialized(
-    sourceId: string,
-    bookId: string,
-    chapterIndex: number,
-  ): Promise<boolean> {
-    return this.images.isOfflineImageChapterMaterialized(sourceId, bookId, chapterIndex);
-  }
-
   clearOfflineBookImages(sourceId: string, bookId: string, manga: boolean = false): Promise<void> {
     return this.images.clearOfflineBookImages(sourceId, bookId, manga);
   }

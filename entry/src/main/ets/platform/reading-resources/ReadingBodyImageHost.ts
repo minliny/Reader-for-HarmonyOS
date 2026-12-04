@@ -3,7 +3,7 @@ import hilog from '@ohos.hilog';
 import { image } from '@kit.ImageKit';
 import util from '@ohos.util';
 import fs from '@ohos.file.fs';
-import { ensureDirectory, sha256Bytes } from './ReadingImageDiskFsOps';
+import { ensureDirectory, sha256Bytes } from './ReadingImageCacheFiles';
 import type { JsonObject } from '@reader/core-harmony';
 import { HttpExecuteHost } from '../network/HttpExecuteHost';
 import { readingImageHttpError } from './ReadingImageHttpError';
@@ -27,8 +27,33 @@ export class ReadingImagePresentationPolicyError extends Error {
   }
 }
 
-import type { ReadingBodyImagePayload } from './ReadingBodyImageTypes';
-export type { ReadingBodyImagePayload } from './ReadingBodyImageTypes';
+export type ReadingBodyImagePayload = {
+  /**
+   * Kept optional for the shared DTO boundary. Production Harmony rendering
+   * uses the file URI below; PixelMaps are decode-time validation/downsample
+   * objects and are released before this payload is published.
+   */
+  pixelMap: image.PixelMap | undefined;
+  /**
+   * Decoded image materialized as an app-cache file. ArkUI renders the body
+   * image from this `file://` URI: on this device Image(PixelMap) mounts but
+   * never paints regardless of how the PixelMap is created, while file-backed
+   * images render through the same loader as resource images.
+   */
+  fileUri: string;
+  width: number;
+  height: number;
+  intrinsicWidth: number;
+  intrinsicHeight: number;
+  regionY?: number;
+  revision: string;
+};
+
+function copyImagePayload(payload: ReadingBodyImagePayload): ReadingBodyImagePayload {
+  return { pixelMap: payload.pixelMap, fileUri: payload.fileUri, width: payload.width, height: payload.height,
+    intrinsicWidth: payload.intrinsicWidth, intrinsicHeight: payload.intrinsicHeight,
+    regionY: payload.regionY, revision: payload.revision };
+}
 
 type ReadingImageResourceRead = {
   consumers: Set<() => boolean>;
@@ -242,11 +267,6 @@ export class ReadingBodyImageHost {
     }
   }
 
-  /** Configure and crash-clean the app-cache directory used for display files. */
-  static setDisplayCacheDir(dir: string): void {
-    ReadingBodyImageHost.instance.configureDisplayCache(dir);
-  }
-
   /** Fetch bounded response bytes without allocating a PixelMap. */
   async fetchRequestBytes(
     request: JsonObject,
@@ -305,10 +325,6 @@ export class ReadingBodyImageHost {
   }
 
   async loadBytes(bytes: Uint8Array, isCurrent?: () => boolean, mangaPosition?: number, mangaPreview: boolean = false): Promise<ReadingBodyImagePayload> {
-    this.assertCurrent(isCurrent);
-    if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) {
-      throw new Error(`reading body image must contain 1..${MAX_READING_IMAGE_BYTES} bytes`);
-    }
     return this.decodeBytes(bytes, isCurrent, mangaPosition, mangaPreview);
   }
 
@@ -321,7 +337,7 @@ export class ReadingBodyImageHost {
     const generation = this.resourceGeneration;
     const current = (): boolean => generation === this.resourceGeneration && isCurrent?.() !== false;
     const retained = this.resourcePayloads.get(resourceKey);
-    if (retained !== undefined && this.retainPayload(retained)) return { ...retained };
+    if (retained !== undefined && this.retainPayload(retained)) return copyImagePayload(retained);
     let reading = this.resourceReads.get(resourceKey);
     if (reading === undefined) {
       const consumers = new Set<() => boolean>();
@@ -339,7 +355,7 @@ export class ReadingBodyImageHost {
       this.assertCurrent(current);
       if (!this.retainPayload(payload)) throw new Error('reading body image resource was released');
       this.resourcePayloads.set(resourceKey, payload);
-      return { ...payload };
+      return copyImagePayload(payload);
     } finally {
       reading.consumers.delete(current);
       if (reading.consumers.size === 0) {
@@ -364,7 +380,7 @@ export class ReadingBodyImageHost {
    * The chapter owner, not a PixelMap cache, keeps its physical file alive. */
   retainMangaDisplay(payload: ReadingBodyImagePayload): ReadingBodyImagePayload | undefined {
     if (payload.pixelMap !== undefined || !this.retainPayload(payload)) return undefined;
-    return { ...payload, pixelMap: undefined };
+    return copyImagePayload(payload);
   }
 
   /** Decode-validate one offline resource without creating a display file. */
@@ -897,7 +913,8 @@ export class ReadingBodyImageHost {
     };
   }
 
-  private configureDisplayCache(cacheDir: string): void {
+  /** Configure and recover the app-cache directory used for display files. */
+  configureDisplayCache(cacheDir: string): void {
     if (cacheDir.trim().length === 0) {
       throw new Error('reading body image display cache is not configured');
     }

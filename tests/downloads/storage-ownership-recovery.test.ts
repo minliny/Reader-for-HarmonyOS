@@ -31,6 +31,7 @@ const hooks = registerHooks({
       return {
         url: `data:text/javascript,${encodeURIComponent(`
           export default {
+            LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } },
             TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
             TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
           };
@@ -55,8 +56,8 @@ const hooks = registerHooks({
 
 const { SharedDownloadStorageGateway } =
   await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
-const { evictMangaCandidatesOps } =
-  await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageMangaEvictionOps.ts');
+const { ReadingImageDiskCache } =
+  await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();
 
 test('SharedDownloadStorageGateway.maintain triggers maintainMangaStorage once to heal unattributed files and still fails if recovery remains unattributed', async () => {
@@ -131,13 +132,12 @@ test('SharedDownloadStorageGateway.maintain triggers maintainMangaStorage once t
   await assert.rejects(() => unhealable.maintain('capacity'), /DOWNLOAD_STORAGE_OWNERSHIP_UNAVAILABLE/);
 });
 
-test('evictMangaCandidatesOps clears external orphans, missing-classified manga files, and unowned .manga files while keeping unknown untouched', async () => {
+test('manga maintenance clears external orphans and unowned .manga files while keeping unknown files', async () => {
   files.clear();
   directories.clear();
   unlinked.length = 0;
 
-  const root = '/files/reader-offline';
-  const legacy = '/files/reader-image-cache';
+  const root = '/files/reader-offline/images-v2';
   const orphanMangaDir = `${root}/bookhash1/.manga/ch1/v1`;
   const orphanFile = `${orphanMangaDir}/page0.webp`;
   const unknownTopFile = `${root}/unknown-top.bin`;
@@ -159,7 +159,7 @@ test('evictMangaCandidatesOps clears external orphans, missing-classified manga 
     async candidates() { return []; },
     async classify() { return 'missing'; },
     async classifyBatch(chapters: Array<unknown>) { return chapters.map(() => 'missing'); },
-    async claim() { return null; },
+    async claim() { return undefined; },
     async complete() {},
   };
   const external = {
@@ -177,45 +177,12 @@ test('evictMangaCandidatesOps clears external orphans, missing-classified manga 
     },
   };
 
-  await evictMangaCandidatesOps({
-    filesDir: () => '/files',
-    rootDirectory: () => root,
-    legacyRootDirectory: () => legacy,
-    state: {
-      closed: false,
-      configuredCleanupTtlSeconds: undefined,
-      mangaStorageEpoch: 1,
-      mangaBudgetInventory: undefined,
-      mangaInventoryRevision: 0,
-      mangaRestoreRequests: 0,
-      mangaRestoreBlocked: false,
-      mangaOrdinaryReservedBytes: 0,
-      mangaReservedBytes: 0,
-      inFlightWriteRevision: 0,
-    },
-    mangaAuthority: () => authority,
-    mangaExternal: () => external,
-    mangaPhysicalKey: stat => `${stat.ino}`,
-    mangaStorageCapacity: async () => ({ cacheBudgetBytes: 100000, freeBytes: 100000, systemReserveBytes: 0 }),
-    enqueueMangaPolicy: async op => op(),
-    enqueueBookMutation: async (_k, op) => op(),
-    hasInFlightWrite: () => false,
-    hasBookMutationTail: () => false,
-    hasMangaBusy: () => false,
-    hasMangaEvicting: () => false,
-    getMangaEvicting: () => undefined,
-    setMangaEvicting: () => {},
-    deleteMangaEvicting: () => {},
-    snapshotMangaEvicting: () => [],
-    hasMangaClaiming: () => false,
-    addMangaClaiming: () => {},
-    deleteMangaClaiming: () => {},
-    removeVerifiedDigest: () => {},
-    unlinkIfPresent: async (path: string) => {
-      unlinked.push(path);
-      files.delete(path);
-    },
-  }, 'capacity');
+  const cache = new ReadingImageDiskCache({ filesDir: '/files' } as never, {
+    getFreeBytes: async () => 1024 * 1024 * 1024,
+  });
+  cache.setMangaStorageAuthority(authority as Parameters<ReadingImageDiskCache['setMangaStorageAuthority']>[0]);
+  cache.setMangaExternalStorage(external);
+  await cache.maintainMangaStorage('capacity');
 
   assert.equal(clearOrphansCalls, 1);
   assert.deepEqual(unlinked, [orphanFile]);

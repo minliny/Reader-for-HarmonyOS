@@ -113,7 +113,6 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   isOfflineImageChapterComplete?(chapter: ReadingGatewayImageChapterIdentity, manga?: boolean,
     isCurrent?: () => boolean): Promise<boolean>;
 
-  isOfflineImageChapterMaterialized?(sourceId: string, bookId: string, chapterIndex: number): Promise<boolean>;
 
   clearOfflineBookImages?(sourceId: string, bookId: string, manga?: boolean): Promise<void>;
   clearOfflineChapterImages?(sourceId: string, bookId: string, chapterIndex: number, manga?: boolean): Promise<void>;
