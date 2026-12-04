@@ -96,7 +96,7 @@ export struct RulesManagementPage {
   @StorageLink('readerAppForeground') private appForeground: boolean = true;
 
   @Prop inputEnabled: boolean = true;
-  @Prop embeddedWide: boolean = false;
+  @Prop @Watch('syncOverlayChrome') embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop presentationIdentity: string = '';
   @Prop importFocusId: string = '';

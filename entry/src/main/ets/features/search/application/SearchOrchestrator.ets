@@ -41,21 +41,14 @@ const SEARCH_PARTIAL_PUBLISH_INTERVAL_MS = 250;
 const SEARCH_PARTIAL_PUBLISH_MAX_MS = 400;
 const SEARCH_SHARED_REFRESH_DEBOUNCE_MS = 150;
 const HOST_TRANSPORT_FAILURE_TRIP_COUNT = 2;
+const MAX_EMPTY_CONTINUATION_ROUNDS = 2;
 /** A failed live request is cooled down exponentially across retries; explicit retry bypasses it. */
 const SOURCE_FAILURE_COOLDOWN_MS = [60 * 1000, 180 * 1000, 600 * 1000];
+const MAX_SOURCE_COOLDOWN_ENTRIES = 256;
 
-interface SourceCooldownEntry {
-  until: number;
-  streak: number;
-}
-
+interface SourceCooldownEntry { until: number; streak: number; }
 /** One isolated source failure; healthy sources continue in the same search. */
-interface WorkerFailure {
-  source: SearchSource;
-  error: string;
-  diagnostic?: HttpTransportFailureSummary;
-}
-
+interface WorkerFailure { source: SearchSource; error: string; diagnostic?: HttpTransportFailureSummary; }
 type SearchBranchStatus = 'running' | 'done' | 'failed';
 
 /** Query ownership survives stop/retry and is independent of a rendered frame. */
@@ -67,6 +60,7 @@ class SearchQueryRun {
   sourceResults: Map<string, SearchBook[]> = new Map();
   pages: Map<string, BookSearchPageProgress> = new Map();
   continuationRunning: boolean = false;
+  emptyContinuationRounds: number = 0;
   resumePages: boolean = false;
   completed: Set<string> = new Set();
   completedVersions: Map<string, string | undefined> = new Map();
@@ -470,8 +464,8 @@ export class SearchOrchestrator {
       run.stopped = true;
       run.resumePages = true;
       run.continuationRunning = false;
-      hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s',
-        this.truncatedKeywordForLog(run.keyword));
+      run.retrying = false;
+      hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s', this.truncatedKeywordForLog(run.keyword));
       this.publishRun(run, true);
       this.work += 1;
       this.sweepAlive = false;
@@ -486,10 +480,7 @@ export class SearchOrchestrator {
       hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s',
         this.truncatedKeywordForLog(presentation.keyword));
       this.present({
-        kind: 'empty',
-        keyword: presentation.keyword,
-        searchedSourceCount: this.sweepCompletedSourceCount,
-        stopped: true,
+        kind: 'empty', keyword: presentation.keyword, searchedSourceCount: this.sweepCompletedSourceCount, stopped: true,
         operation: projectOperationFacts<SearchOperationValue>({ phase: 'cancelled', canRetry: true, generation: this.work }),
       });
       return;
@@ -498,31 +489,18 @@ export class SearchOrchestrator {
       this.work += 1;
       this.wakeDispatchers();
       this.sweepAlive = false;
-      hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s',
-        this.truncatedKeywordForLog(presentation.keyword));
+      hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s', this.truncatedKeywordForLog(presentation.keyword));
       this.present({
-        kind: 'results',
-        keyword: presentation.keyword,
-        results: presentation.results,
-        searching: false,
-        totalSourceCount: presentation.totalSourceCount,
-        completedSourceCount: presentation.completedSourceCount,
-        failedSourceCount: presentation.failedSourceCount,
-        skippedSourceCount: presentation.skippedSourceCount,
-        skippedSources: presentation.skippedSources,
-        stopped: true,
+        kind: 'results', keyword: presentation.keyword, results: presentation.results, searching: false,
+        totalSourceCount: presentation.totalSourceCount, completedSourceCount: presentation.completedSourceCount,
+        failedSourceCount: presentation.failedSourceCount, skippedSourceCount: presentation.skippedSourceCount,
+        skippedSources: presentation.skippedSources, stopped: true,
         localSearchFailed: presentation.localSearchFailed, sourceListFailed: presentation.sourceListFailed,
         localFailureMessage: presentation.localFailureMessage, sourceListFailureMessage: presentation.sourceListFailureMessage,
         operation: projectOperationFacts<SearchOperationValue>({
-          phase: 'cancelled',
-          value: {
-            resultCount: presentation.results.length,
-            totalSourceCount: presentation.totalSourceCount,
-            completedSourceCount: presentation.completedSourceCount,
-            failedSourceCount: presentation.failedSourceCount,
-          },
-          canRetry: true,
-          generation: this.work,
+          phase: 'cancelled', canRetry: true, generation: this.work,
+          value: { resultCount: presentation.results.length, totalSourceCount: presentation.totalSourceCount,
+            completedSourceCount: presentation.completedSourceCount, failedSourceCount: presentation.failedSourceCount },
         }),
       });
     }
@@ -574,19 +552,20 @@ export class SearchOrchestrator {
   retry(): void {
     const run = this.run;
     if (run !== undefined) {
-      if (run.continuationRunning) return;
+      if (run.continuationRunning || run.retrying) return;
       const retryLocal = run.localStatus === 'failed' || (!this.sweepAlive && run.localStatus !== 'done');
       const retryOnline = (!this.sweepAlive || run.onlineStatus !== 'running') && (run.onlineStatus !== 'done' || run.failures.size > 0 ||
         run.skippedSourceCount > 0 || run.resumePages || run.sources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown') || run.sources.some((source: SearchSource): boolean => !run.completed.has(source.sourceId)));
       if (!retryLocal && !retryOnline) {
         // The empty surface labels this action as a new search, not failure recovery.
-        if (this.presentation.kind === 'empty') this.search(run.keyword, run.scope);
+        if (this.presentation.kind === 'empty' || this.presentation.kind === 'error') this.search(run.keyword, run.scope);
         return;
       }
       this.cancelRunTimer();
       if (!this.sweepAlive) this.work += 1;
       this.wakeDispatchers();
       run.stopped = false;
+      run.emptyContinuationRounds = 0;
       this.sweepAlive = true;
       if (retryLocal) run.localStatus = 'running';
       if (retryOnline) {
@@ -911,9 +890,11 @@ export class SearchOrchestrator {
         localFailureMessage, sourceListFailureMessage,
         stopped: stopped || undefined,
         operation: this.operationFactsForRun(run, results, searching, stopped) });
-    } else if (this.presentation.kind !== 'loading') {
-      this.present({ kind: 'loading', keyword: run.keyword,
-        operation: this.operationFactsForRun(run, results, searching, stopped) });
+    } else {
+      const nextOperation = this.operationFactsForRun(run, results, searching, stopped);
+      if (this.presentation.kind !== 'loading' || this.presentation.operation?.fact !== nextOperation.fact) {
+        this.present({ kind: 'loading', keyword: run.keyword, operation: nextOperation });
+      }
     }
   }
 
@@ -1030,11 +1011,8 @@ export class SearchOrchestrator {
         run.resumePages = false;
         await runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
             const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
-            if (!forceSourceRetry && sourceHost.length > 0 &&
-              (run.hostTransportFailures.get(sourceHost) ?? 0) >= HOST_TRANSPORT_FAILURE_TRIP_COUNT) {
-              run.circuitSkippedIds.add(source.sourceId);
-              run.skippedSourceCount += 1;
-              run.skippedSources.push({ sourceId: source.sourceId, baseUrl: source.baseUrl, reason: 'cooldown' });
+            if (!forceSourceRetry && this.isCircuitOpen(run, sourceHost)) {
+              this.tripCircuitSkip(run, source);
               this.scheduleRunPublish(run, work, session);
               return;
             }
@@ -1057,28 +1035,12 @@ export class SearchOrchestrator {
             run.completed.add(source.sourceId);
             run.completedVersions.set(source.sourceId, source.sourceVersion);
             if (outcome.ok === false) {
-              run.failures.set(source.sourceId, { source, error: outcome.error, diagnostic: outcome.diagnostic });
-              if (outcome.diagnostic !== undefined && sourceHost.length > 0) {
-                run.hostTransportFailures.set(sourceHost, (run.hostTransportFailures.get(sourceHost) ?? 0) + 1);
-              }
-              const cooldownKey = this.sourceCooldownKey(source);
-              const previousCooldown = this.failedSourceCooldown.get(cooldownKey);
-              const nextStreak = previousCooldown === undefined ? 0 :
-                Math.min(previousCooldown.streak + 1, SOURCE_FAILURE_COOLDOWN_MS.length - 1);
-              this.failedSourceCooldown.set(cooldownKey, {
-                until: Date.now() + SOURCE_FAILURE_COOLDOWN_MS[nextStreak],
-                streak: nextStreak,
-              });
-              hilog.warn(DOMAIN, 'Reader', 'Search source %{private}s failed: %{private}s transport=%{public}s',
-                this.sourceIdentityForLog(source), this.sanitizedLogText(outcome.error),
-                outcome.diagnostic === undefined ? 'none' : JSON.stringify(outcome.diagnostic));
+              this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
             } else {
               if ((outcome.discardedCount ?? 0) > 0) hilog.warn(DOMAIN, 'Reader',
                 'Search source %{private}s discarded %{public}d malformed rows: %{public}s',
-                this.sourceIdentityForLog(source), outcome.discardedCount ?? 0,
-                (outcome.discardedReasons ?? []).join('; '));
-              run.failures.delete(source.sourceId);
-              this.failedSourceCooldown.delete(this.sourceCooldownKey(source));
+                this.sourceIdentityForLog(source), outcome.discardedCount ?? 0, (outcome.discardedReasons ?? []).join('; '));
+              this.recordSourceSuccess(run, source);
               const addedResultCount = run.append(source, outcome.results);
               const progress = run.progress(source);
               const receipt = outcome.pageReceipt;
@@ -1122,10 +1084,11 @@ export class SearchOrchestrator {
     await Promise.all([local(), online()]);
     if (this.isCurrentWork(work, session) && this.run === run) {
       this.cancelRunTimer();
-      run.retrying = false;
+      const settled = run.localStatus !== 'running' && run.onlineStatus !== 'running';
+      if (settled) run.retrying = false;
+      this.sweepAlive = !settled;
       this.publishRun(run);
-      this.sweepAlive = run.localStatus === 'running' || run.onlineStatus === 'running';
-      if (run.results().length === 0) this.needMoreResults();
+      if (settled && run.results().length === 0) this.needMoreResults();
     }
   }
 
@@ -1133,9 +1096,13 @@ export class SearchOrchestrator {
     const run = this.run;
     if (run === undefined || run.stopped || this.sweepAlive || run.continuationRunning || !this.isCurrent() ||
       run.localStatus === 'running' || run.onlineStatus !== 'done') return;
+    if (trigger === 'empty' && run.emptyContinuationRounds >= MAX_EMPTY_CONTINUATION_ROUNDS) return;
+    const now = Date.now();
     const pending = run.sources.filter((source: SearchSource): boolean => !run.circuitSkippedIds.has(source.sourceId) &&
-      run.completed.has(source.sourceId) && !run.failures.has(source.sourceId) && run.progress(source).state === 'ready');
+      run.completed.has(source.sourceId) && !run.failures.has(source.sourceId) &&
+      run.progress(source).state === 'ready' && !this.sourceInCooldown(source, now));
     if (pending.length === 0) return;
+    if (trigger === 'empty') run.emptyContinuationRounds += 1;
     const work = this.work, session = this.session;
     const observer = this.continuationObserver;
     const sourceOrdinals = observer?.enabled() === true ? new Map<string, number>() : undefined;
@@ -1145,33 +1112,36 @@ export class SearchOrchestrator {
     run.continuationRunning = true; this.sweepAlive = true;
     this.publishRun(run);
     void runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
+      const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
+      if (this.isCircuitOpen(run, sourceHost)) {
+        this.tripCircuitSkip(run, source);
+        this.scheduleRunPublish(run, work, session);
+        return;
+      }
       const progress = run.progress(source);
       const requestedPage = progress.page;
       const sourceOrdinal = sourceOrdinals?.get(source.sourceId);
-      // Only a validated Core next receipt advances ready progress beyond
-      // page one. The initial ready state is not a continuation receipt.
+      // Only a validated Core next receipt advances ready progress beyond page one.
       const observation: SearchContinuationPageObservation | undefined = sourceOrdinal !== undefined &&
         requestedPage > 1 && progress.state === 'ready' && this.isCurrentWork(work, session) && this.run === run
-        ? { stage: 'admitted', trigger, generation: work, session, sourceOrdinal, requestedPage,
-          previousPage: requestedPage - 1 }
+        ? { stage: 'admitted', trigger, generation: work, session, sourceOrdinal, requestedPage, previousPage: requestedPage - 1 }
         : undefined;
       if (observation !== undefined) observer?.observe(observation);
       const outcome = await this.gateway.searchBySource(source, run.keyword,
         (): boolean => this.isCurrentWork(work, session), run.requestId, (): boolean => this.isCurrent(), requestedPage);
       if (!this.acceptsCompletedWork(work, session, this.onlineWorkCompletion(outcome)) || this.run !== run) return;
       if (outcome.ok === false) {
-        run.failures.set(source.sourceId, { source, error: outcome.error, diagnostic: outcome.diagnostic });
+        this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
         if (observation !== undefined) {
           observer?.observe({ stage: 'settled', trigger: observation.trigger, generation: observation.generation,
             session: observation.session, sourceOrdinal: observation.sourceOrdinal,
-            requestedPage: observation.requestedPage, previousPage: observation.previousPage,
-            outcome: 'failed', addedResultCount: 0 });
+            requestedPage: observation.requestedPage, previousPage: observation.previousPage, outcome: 'failed', addedResultCount: 0 });
         }
       } else {
         const addedResultCount = run.append(source, outcome.results);
         const receipt = outcome.pageReceipt;
         progress.accept(receipt, outcome.results.map((book: SearchBook): string => book.bookId));
-        run.failures.delete(source.sourceId);
+        this.recordSourceSuccess(run, source);
         if (observation !== undefined) {
           observer?.observe({ stage: 'settled', trigger: observation.trigger, generation: observation.generation,
             session: observation.session, sourceOrdinal: observation.sourceOrdinal,
@@ -1208,13 +1178,9 @@ export class SearchOrchestrator {
     return this.sessionOpen && session === this.session && work === this.work;
   }
 
-  /** P2-9: hilog never carries a raw search keyword; keep a bounded prefix. */
   private truncatedKeywordForLog(keyword: string): string {
     const normalized = keyword.trim();
-    if (normalized.length <= 12) {
-      return normalized;
-    }
-    return `${normalized.slice(0, 12)}…`;
+    return normalized.length <= 12 ? normalized : `${normalized.slice(0, 12)}…`;
   }
 
   private sourceCooldownKey(source: SearchSource): string {
@@ -1222,23 +1188,57 @@ export class SearchOrchestrator {
   }
 
   private sourceInCooldown(source: SearchSource, now: number): boolean {
-    const key = this.sourceCooldownKey(source);
-    const entry = this.failedSourceCooldown.get(key);
-    if (entry === undefined) return false;
-    return entry.until > now;
+    const entry = this.failedSourceCooldown.get(this.sourceCooldownKey(source));
+    return entry !== undefined && entry.until > now;
   }
 
-  /**
-   * P2-9: hilog identity for a failing source. sourceId is the Legado
-   * bookSourceUrl, so only its host is logged; a non-URL id falls back to the
-   * bounded display name.
-   */
+  private isCircuitOpen(run: SearchQueryRun, sourceHost: string): boolean {
+    return sourceHost.length > 0 && (run.hostTransportFailures.get(sourceHost) ?? 0) >= HOST_TRANSPORT_FAILURE_TRIP_COUNT;
+  }
+
+  private tripCircuitSkip(run: SearchQueryRun, source: SearchSource): void {
+    if (run.circuitSkippedIds.has(source.sourceId)) return;
+    run.circuitSkippedIds.add(source.sourceId);
+    run.skippedSourceCount += 1;
+    run.skippedSources.push({ sourceId: source.sourceId, baseUrl: source.baseUrl, reason: 'cooldown' });
+  }
+
+  private recordSourceFailure(run: SearchQueryRun, source: SearchSource, sourceHost: string,
+    errorMessage: string, diagnostic?: HttpTransportFailureSummary): void {
+    run.failures.set(source.sourceId, { source, error: errorMessage, diagnostic });
+    if (diagnostic !== undefined && sourceHost.length > 0) {
+      run.hostTransportFailures.set(sourceHost, (run.hostTransportFailures.get(sourceHost) ?? 0) + 1);
+    }
+    const now = Date.now();
+    const cooldownKey = this.sourceCooldownKey(source);
+    const prev = this.failedSourceCooldown.get(cooldownKey);
+    const maxMs = SOURCE_FAILURE_COOLDOWN_MS[SOURCE_FAILURE_COOLDOWN_MS.length - 1];
+    const nextStreak = prev === undefined || now - prev.until > maxMs ? 0 : Math.min(prev.streak + 1, SOURCE_FAILURE_COOLDOWN_MS.length - 1);
+    if (this.failedSourceCooldown.size >= MAX_SOURCE_COOLDOWN_ENTRIES && !this.failedSourceCooldown.has(cooldownKey)) {
+      const expired: string[] = [];
+      this.failedSourceCooldown.forEach((e: SourceCooldownEntry, k: string): void => { if (e.until <= now) expired.push(k); });
+      for (const k of expired) this.failedSourceCooldown.delete(k);
+      if (this.failedSourceCooldown.size >= MAX_SOURCE_COOLDOWN_ENTRIES) {
+        let rem = this.failedSourceCooldown.size - MAX_SOURCE_COOLDOWN_ENTRIES + 1;
+        const evict: string[] = [];
+        this.failedSourceCooldown.forEach((_e: SourceCooldownEntry, k: string): void => { if (rem > 0) { evict.push(k); rem -= 1; } });
+        for (const k of evict) this.failedSourceCooldown.delete(k);
+      }
+    }
+    this.failedSourceCooldown.set(cooldownKey, { until: now + SOURCE_FAILURE_COOLDOWN_MS[nextStreak], streak: nextStreak });
+    hilog.warn(DOMAIN, 'Reader', 'Search source %{private}s failed: %{private}s transport=%{public}s',
+      this.sourceIdentityForLog(source), this.sanitizedLogText(errorMessage),
+      diagnostic === undefined ? 'none' : JSON.stringify(diagnostic));
+  }
+
+  private recordSourceSuccess(run: SearchQueryRun, source: SearchSource): void {
+    run.failures.delete(source.sourceId);
+    this.failedSourceCooldown.delete(this.sourceCooldownKey(source));
+  }
+
   private sourceIdentityForLog(source: SearchSource): string {
     const host = this.hostOfUrlText(source.sourceId);
-    if (host.length > 0) {
-      return host;
-    }
-    return this.truncatedKeywordForLog(source.name);
+    return host.length > 0 ? host : this.truncatedKeywordForLog(source.name);
   }
 
   /**

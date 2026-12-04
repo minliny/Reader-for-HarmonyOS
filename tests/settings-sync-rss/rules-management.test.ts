@@ -350,3 +350,8 @@ test('RulesManagementOrchestrator skips receipt on undispatched failure and relo
   await new Promise(r => setTimeout(r, 20));
   assert.deepEqual(listCounts, { replace: 2, txt: 1, dict: 1, sub: 1 });
 });
+
+test('RulesManagementPage watches embeddedWide to synchronize modal overlay chrome across layout transitions', () => {
+  const pageSource = readFileSync(new URL('features/settings/ui/RulesManagementPage.ets', sourceRoot), 'utf8');
+  assert.match(pageSource, /@Prop\s+@Watch\('syncOverlayChrome'\)\s+embeddedWide:\s*boolean\s*=\s*false;/);
+});
