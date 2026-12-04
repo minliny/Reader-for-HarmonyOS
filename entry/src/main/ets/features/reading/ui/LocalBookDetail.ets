@@ -70,10 +70,9 @@ export struct LocalBookDetail {
   @State private previewChapters: LocalReadingTocEntry[] = [];
   @State private moreOpen: boolean = false;
   @State private moreSheetId: string = '';
-  private moreLease: string = '';
   private moreRevision: number = 0;
   private moreRestoreFocus: boolean = false;
-  private afterMoreClose: (() => void) | undefined = undefined;
+  private pendingMoreAction: string = '';
   private shownBookIdentity: string = '';
   @State private failedCoverUrls: string[] = [];
   private mounted: boolean = false;
@@ -368,7 +367,6 @@ export struct LocalBookDetail {
     if (this.directoryFocusContext === 'directory') this.pendingDirectoryFocus = this.directoryFocusKey();
     if (this.directoryFocusContext !== 'detail') {
       this.closeMore(false);
-
       this.retireShareAction();
       this.transientFeedback.reset();
       return;
@@ -382,8 +380,7 @@ export struct LocalBookDetail {
       this.savePresentationIdentity = identity;
       this.retireSaveOriginal();
     }
-    if (this.moreSheetId.length > 0 && !this.moreSheetId.startsWith(`${this.detailScrollIdentity()}:`)) this.closeMore(false);
-
+    if (this.moreSheetId.length > 0 && !this.moreSheetId.startsWith(`${identity}:`)) this.closeMore(false);
     this.retireShareAction();
     if (this.pendingDirectoryFocus.length > 0 && this.pendingDirectoryFocus !== this.directoryFocusKey()) {
       this.cancelDirectoryFocusRestore();
@@ -441,10 +438,9 @@ export struct LocalBookDetail {
 
     const revision = ++this.moreRevision;
     const lease = `${this.detailScrollIdentity()}:${revision}`;
-    this.moreLease = lease;
     this.moreSheetId = lease;
     this.moreRestoreFocus = false;
-    this.afterMoreClose = undefined;
+    this.pendingMoreAction = '';
     this.moreOpen = true;
     this.onMoreBack((): boolean => {
       if (this.moreSheetId !== lease || !this.acceptsDetailInput()) return false;
@@ -454,44 +450,32 @@ export struct LocalBookDetail {
   }
 
   private closeMore(restoreFocus: boolean): void {
-    if (!restoreFocus) {
-      this.moreRevision += 1;
-      this.afterMoreClose = undefined;
-      this.moreRestoreFocus = false;
-      this.moreOpen = false;
-      this.moreSheetId = '';
-      if (this.moreLease.length > 0) {
-        this.onMoreBack(undefined, this.moreLease);
-        this.moreLease = '';
-      }
-      return;
-    }
-    if (!this.moreOpen) return;
+    if (restoreFocus && !this.moreOpen) return;
     this.moreRevision += 1;
-    this.afterMoreClose = undefined;
-    this.moreRestoreFocus = true;
+    this.pendingMoreAction = '';
+    this.moreRestoreFocus = restoreFocus;
     this.moreOpen = false;
+    if (!restoreFocus) this.retireMoreSheet();
+  }
+
+  private retireMoreSheet(): void {
+    const lease = this.moreSheetId;
+    this.moreSheetId = '';
+    if (lease.length > 0) this.onMoreBack(undefined, lease);
   }
 
   private finishMoreSheet(id: string): void {
     if (id.length === 0 || id !== this.moreSheetId) return;
-    const action = this.afterMoreClose;
+    const action = this.pendingMoreAction;
     const restoreFocus = this.moreRestoreFocus;
     const revision = this.moreRevision;
-    this.afterMoreClose = undefined;
+    this.pendingMoreAction = '';
     this.moreRestoreFocus = false;
     this.moreOpen = false;
-    this.moreSheetId = '';
-    if (this.moreLease === id) {
-      this.onMoreBack(undefined, id);
-      this.moreLease = '';
-    }
+    this.retireMoreSheet();
     if (!this.acceptsDetailInput()) return;
-    if (action !== undefined) {
-      action();
-      return;
-    }
-    if (restoreFocus) this.scheduleMoreFocus(revision, this.moreFocusKey());
+    if (action.length > 0) this.runMoreAction(action);
+    else if (restoreFocus) this.scheduleMoreFocus(revision, this.moreFocusKey());
   }
 
   private scheduleMoreFocus(revision: number, id: string): void {
@@ -519,30 +503,30 @@ export struct LocalBookDetail {
     });
   }
 
-  private chooseMoreAction(id: string, sheetId: string): void {
-    if (sheetId !== this.moreSheetId || !this.moreOpen || !this.acceptsDetailInput() || this.removing) return;
-    if (id === 'source' && this.sourceSwitchEnabled) {
-      this.queueMoreAction(false, (): void => { if (this.sourceSwitchEnabled && !this.removing) this.onSwitchSource(this.moreFocusKey()); });
-    } else if (id === 'downloads' && this.downloadsEnabled) {
-      this.queueMoreAction(false, (): void => { if (this.downloadsEnabled && !this.removing) this.onOpenDownloads(); });
-    } else if (id === 'group' && this.groupEnabled) {
-      this.queueMoreAction(false, (): void => { if (this.groupEnabled && !this.removing) this.onOpenGroup(this.moreFocusKey()); });
-    } else if (id === 'share-book' && this.shareActionAvailable()) {
-      this.queueMoreAction(true, (): void => { void this.runShareAction('book'); });
-    } else if (id === 'share-copy' && this.shareActionAvailable()) {
-      this.queueMoreAction(true, (): void => { void this.runShareAction('copy'); });
-    } else if (id === 'share-file' && this.shareActionAvailable()) {
-      this.queueMoreAction(true, (): void => { void this.runShareAction('file'); });
-    } else if (id === 'share-save' && this.shareActionAvailable()) {
-      this.queueMoreAction(true, (): void => { void this.saveOriginalBook(); });
-    }
+  private canChooseMoreAction(id: string): boolean {
+    return this.acceptsDetailInput() && !this.removing &&
+      this.detailMenuActions().some((action: ReaderMenuActionView): boolean => action.id === id && action.enabled);
   }
 
-  private queueMoreAction(restoreFocus: boolean, action: () => void): void {
+  private chooseMoreAction(id: string, sheetId: string): void {
+    if (sheetId !== this.moreSheetId || !this.moreOpen || !this.canChooseMoreAction(id)) return;
     this.moreRevision += 1;
-    this.moreRestoreFocus = restoreFocus;
-    this.afterMoreClose = action;
+    this.pendingMoreAction = id;
+    this.moreRestoreFocus = false;
     this.moreOpen = false;
+  }
+
+  private runMoreAction(id: string): void {
+    if (!this.canChooseMoreAction(id)) return;
+    switch (id) {
+      case 'source': this.onSwitchSource(this.moreFocusKey()); break;
+      case 'downloads': this.onOpenDownloads(); break;
+      case 'group': this.onOpenGroup(this.moreFocusKey()); break;
+      case 'share-book': void this.runShareAction('book'); break;
+      case 'share-copy': void this.runShareAction('copy'); break;
+      case 'share-file': void this.runShareAction('file'); break;
+      case 'share-save': void this.saveOriginalBook(); break;
+    }
   }
 
   private onShelfMessageChanged(): void {
