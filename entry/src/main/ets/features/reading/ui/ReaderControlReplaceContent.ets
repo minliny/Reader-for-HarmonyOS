@@ -331,7 +331,7 @@ export struct ReaderControlReplaceContent {
           Column({ space: 2 }) {
             this.statusView();
             ForEach(this.viewRules(), (rule: ReaderReplaceRule): void => this.row(rule),
-              (rule: ReaderReplaceRule): string => JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled]));
+              (rule: ReaderReplaceRule): string => JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled, this.scopeSummary(rule)]));
           }.width('100%');
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto);
       }.width('100%').height('100%').accessibilityLevel(this.layer === '' ? 'auto' : 'no-hide-descendants')
