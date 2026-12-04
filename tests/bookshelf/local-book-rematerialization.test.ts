@@ -46,6 +46,8 @@ function makeRuntimeStub(options: {
   tocError?: Error;
   parseError?: Error;
   failFinalize?: boolean;
+  created?: boolean;
+  addError?: Error;
 }) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let commits = 0;
@@ -123,7 +125,8 @@ function makeRuntimeStub(options: {
         return { data: { rolledBack: true } };
       }
       if (method === 'bookshelf.add') {
-        return { data: { sourceId: 'local', bookId: 'book-local-1', created: false, addedAt: 1 } };
+        if (options.addError !== undefined) throw options.addError;
+        return { data: { sourceId: 'local', bookId: 'book-local-1', created: options.created ?? false, addedAt: 1 } };
       }
       throw new Error(`unexpected method: ${method}`);
     },
@@ -198,4 +201,30 @@ test('rematerializeRetainedLocalBook records migration failure copy separately a
   const missingStub = makeRuntimeStub({ sourcePath: undefined });
   assert.equal(await new LocalBookImportGateway(missingStub.runtime as never).rematerializeRetainedLocalBook('book-migr-1', 'Novel'), false);
   assert.match(LocalBookImportGateway.rematerializeFailureMessage('book-migr-1'), /原文件缺失/);
+});
+
+
+test('TXT and EPUB imports publish the acknowledged shelf add before finalizing retained content', async () => {
+  for (const fileName of ['Novel.txt', 'Novel.epub']) {
+    const { runtime, calls, getCommits } = makeRuntimeStub({ created: true });
+    const gateway = new LocalBookImportGateway(runtime as never);
+    const result = await gateway.importPreparedSelections([{ state: 'ready',
+      input: { bookId: 'book-local-1', fileName, stagedPath: '/tmp/selected.source', assetKind: 'source' } } as never]);
+    assert.equal(result.imported, 1);
+    assert.equal(result.items[0].disposition, 'created');
+    assert.equal(getCommits(), 1);
+    assert.deepEqual(calls.map(call => call.method), ['import.parse', 'import.persist', 'bookshelf.add', 'import.finalize']);
+    assert.equal((calls[0].params['input'] as Record<string, unknown>)['fileName'], fileName);
+  }
+});
+
+test('lost shelf-add transport leaves the staged EPUB for exact recovery and never rolls it back', async () => {
+  const { runtime, calls, getCommits } = makeRuntimeStub({ addError: new Error('simulated transport timeout') });
+  const gateway = new LocalBookImportGateway(runtime as never);
+  const result = await gateway.importPreparedSelections([{ state: 'ready',
+    input: { bookId: 'book-local-1', fileName: 'Novel.epub', stagedPath: '/tmp/selected.source', assetKind: 'source' } } as never]);
+  assert.equal(result.failed, 1);
+  assert.equal(result.items[0].failure?.code, 'recoveryPending');
+  assert.equal(getCommits(), 1);
+  assert.deepEqual(calls.map(call => call.method), ['import.parse', 'import.persist', 'bookshelf.add']);
 });

@@ -7,12 +7,11 @@ import {
   localBookRematerializeFailureMessage, LocalBookSelectionFailure, localImportFailure,
   recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportFailure, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
-import type { LocalBookAssetCommit, LocalBookInput, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
+import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { LocalReadingFlowGateway } from '../../../app/services/LocalReadingService';
 import { isLocalBookPositionMigrationRequiredError } from '../../../app/services/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
-
 export type { LocalImportBatch, LocalImportItem };
 
 const DOMAIN = 0x5244;
@@ -104,23 +103,11 @@ export class LocalBookImportGateway {
           }
         }
       }
-      const parsed = await this.runtimeOwner.request('import.parse', {
-        kind: 'localBook',
-        input: this.localBookParseParams(selection.input),
-      });
-      const preview = this.requiredObject(parsed.data, 'preview');
-      const summary = this.requiredObject(preview, 'summary');
-      const integrity = this.requiredObject(summary, 'integrity');
-      if (integrity['schemaVersion'] !== 1 ||
-        (integrity['readability'] !== 'complete' && integrity['readability'] !== 'recoverable')) {
-        throw new Error('local_book_not_readable: incomplete content');
-      }
+      const input = selection.input;
+      const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
       persistenceStarted = true;
       onDispatched?.();
-      const persisted = await this.runtimeOwner.request('import.persist', {
-        transactionId: this.nextTransactionId(selection.input.bookId),
-        parsed: parsed.data,
-      });
+      const persisted = await this.persist(input.bookId, parsed);
       rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
       const shelfParams = this.shelfAddParams(persisted);
       assetCommit = await this.runtimeOwner.commitLocalBookInput(selection.input);
@@ -144,7 +131,7 @@ export class LocalBookImportGateway {
       // A matching later shelf row is readable state, not this operation's
       // ACK: the same metadata may predate the request. Keep the journal and
       // assets while a dispatched upsert has no authoritative terminal reply.
-      if (shelfAddStarted && this.isShelfMutationOutcomeUnknown(error)) recoveryPending = true;
+      if (shelfAddStarted && !this.isDeterministicCoreRejection(error)) recoveryPending = true;
       hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
       if (!recoveryPending && rollbackToken !== undefined) {
         try {
@@ -153,16 +140,11 @@ export class LocalBookImportGateway {
           recoveryPending = true;
         }
       }
-      try {
-        if (recoveryPending) {
-          // Preserve any committed asset still referenced by Core.
-        } else if (assetCommit !== undefined) {
-          await this.runtimeOwner.rollbackLocalBookAsset(assetCommit);
-        } else {
-          await this.runtimeOwner.discardLocalBookInput(selection.input);
-        }
-      } catch (_) {
-        recoveryPending = true;
+      if (!recoveryPending) {
+        try {
+          if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
+          else await this.runtimeOwner.rollbackLocalBookAsset(assetCommit);
+        } catch (_) { recoveryPending = true; }
       }
       return { fileName: selection.input.fileName, state: 'failed', failure: localImportFailure(message, recoveryPending) };
     }
@@ -172,96 +154,33 @@ export class LocalBookImportGateway {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const result = await this.runtimeOwner.request('import.finalize', { rollbackToken });
-        const data = result.data['data'];
-        if (result.data['kind'] === 'localBook' && typeof data === 'object' && data !== null &&
-          !Array.isArray(data) && data['finalized'] === true) return true;
-      } catch (_) {
-        // Keep the opaque Core error out of logs; the bounded retry and queue
-        // below are the only recovery state the Host needs to retain.
-      }
+        if (result.data['kind'] === 'localBook' && this.requiredObject(result.data, 'data')['finalized'] === true) return true;
+      } catch (_) { /* Retain a committed import and retry only its cleanup. */ }
     }
-    // The shelf write is the durable commit point.  A cleanup/finalize
-    // failure must remain observable for recovery, but must not turn an
-    // already-readable book back into a failed import or trigger rollback.
-    hilog.warn(DOMAIN, 'Reader', 'Local import finalize deferred after %{public}d attempts', 3);
-    try {
-      // Keep the opaque token in the app-private Host queue. The next Core
-      // owner drains it before publishing a fresh runtime, so a process death
-      // between shelf commit and cleanup cannot strand a large journal.
-      await this.runtimeOwner.enqueuePendingLocalImportFinalize(rollbackToken);
-    } catch (_) {
-      // The readable shelf commit still wins. Do not roll it back merely
-      // because the local cleanup queue itself was unavailable; the failure
-      // remains visible through the warning above without exposing the token.
-      hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable');
-    }
+    try { await this.runtimeOwner.enqueuePendingLocalImportFinalize(rollbackToken); }
+    catch (_) { hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable'); }
     return false;
   }
 
-  private isShelfMutationOutcomeUnknown(error: unknown): boolean {
-    // ReaderCoreRequestError carries the structured event, while transport
-    // timeouts/cancellation and Host failures are ordinary Error instances.
-    // Keep those latter cases conservative: the request may have reached Core
-    // before its reply was lost, so the durable shelf state must be checked.
-    if (typeof error !== 'object' || error === null) {
-      return true;
-    }
-    const event = (error as { event?: unknown }).event;
-    if (typeof event !== 'object' || event === null) {
-      return true;
-    }
-    const structuredError = (event as { error?: unknown }).error;
-    if (typeof structuredError !== 'object' || structuredError === null) {
-      return true;
-    }
-    const code = (structuredError as { code?: unknown }).code;
-    if (typeof code !== 'string') {
-      return true;
-    }
-    switch (code) {
-      // These errors are validated/rejected before bookshelf.add can commit.
-      case 'UNKNOWN_METHOD':
-      case 'INVALID_PARAMS':
-      case 'INVALID_PROTOCOL_VERSION':
-      case 'INVALID_MESSAGE':
-        return false;
-      default:
-        return true;
-    }
-  }
-
   private isDeterministicCoreRejection(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) {
-      return false;
-    }
-    const event = (error as { event?: unknown }).event;
-    if (typeof event !== 'object' || event === null) {
-      return false;
-    }
-    const structuredError = (event as { error?: unknown }).error;
-    if (typeof structuredError !== 'object' || structuredError === null) {
-      return false;
-    }
-    const code = (structuredError as { code?: unknown }).code;
-    switch (code) {
-      // These failures are rejected before import.persist commits any row or
-      // returns a rollback token.
-      case 'UNKNOWN_METHOD':
-      case 'INVALID_PARAMS':
-      case 'INVALID_PROTOCOL_VERSION':
-      case 'INVALID_MESSAGE':
-        return true;
-      default:
-        return false;
-    }
+    if (typeof error !== 'object' || error === null) return false;
+    const event = (error as { event?: { error?: { code?: unknown } } }).event;
+    const code = event?.error?.code;
+    return code === 'UNKNOWN_METHOD' || code === 'INVALID_PARAMS' || code === 'INVALID_PROTOCOL_VERSION' || code === 'INVALID_MESSAGE';
   }
-
-  private localBookParseParams(input: LocalBookInput): JsonObject {
-    return {
-      bookId: input.bookId,
-      filePath: input.stagedPath,
-      fileName: input.fileName,
-    };
+  private async parse(bookId: string, filePath: string, fileName: string): Promise<JsonObject> {
+    const result = await this.runtimeOwner.request('import.parse', { kind: 'localBook', input: { bookId, filePath, fileName } });
+    const preview = this.requiredObject(result.data, 'preview');
+    const integrity = this.requiredObject(this.requiredObject(preview, 'summary'), 'integrity');
+    if (integrity['schemaVersion'] !== 1 || (integrity['readability'] !== 'complete' && integrity['readability'] !== 'recoverable'))
+      throw new Error('local_book_not_readable: incomplete content');
+    return result.data;
+  }
+  private persist(bookId: string, parsed: JsonObject): Promise<ReaderCoreResultEvent> {
+    this.transactionSequence += 1;
+    return this.runtimeOwner.request('import.persist', {
+      transactionId: `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`, parsed,
+    });
   }
 
   private shelfAddParams(result: ReaderCoreResultEvent): ShelfBookUpsert {
@@ -311,12 +230,6 @@ export class LocalBookImportGateway {
     return candidate;
   }
 
-  private nextTransactionId(bookId: string): string {
-    this.transactionSequence += 1;
-    return `local-import-${Date.now()}-${this.transactionSequence}-${bookId}`;
-  }
-
-  /** Accurate user-facing failure copy from the last rematerialization attempt for `bookId`. */
   static rematerializeFailureMessage(bookId: string): string {
     return localBookRematerializeFailureMessage(bookId);
   }
@@ -353,21 +266,7 @@ export class LocalBookImportGateway {
     const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
     let rollbackToken: JsonObject | undefined = undefined;
     try {
-      const parsed = await this.runtimeOwner.request('import.parse', {
-        kind: 'localBook',
-        input: { bookId, filePath, fileName },
-      });
-      const preview = this.requiredObject(parsed.data, 'preview');
-      const summary = this.requiredObject(preview, 'summary');
-      const integrity = this.requiredObject(summary, 'integrity');
-      if (integrity['schemaVersion'] !== 1 ||
-        (integrity['readability'] !== 'complete' && integrity['readability'] !== 'recoverable')) {
-        return false;
-      }
-      const persisted = await this.runtimeOwner.request('import.persist', {
-        transactionId: this.nextTransactionId(bookId),
-        parsed: parsed.data,
-      });
+      const persisted = await this.persist(bookId, await this.parse(bookId, filePath, fileName));
       rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
       await this.finalizeCommittedImport(rollbackToken);
       hilog.info(DOMAIN, 'ReaderImport', 'rematerializeRetainedLocalBook succeeded');
