@@ -1,3 +1,5 @@
+import type { ShelfBook } from './ReaderCoreGatewayTypes';
+import { ReaderCoreGateway } from './ReaderCoreGateway';
 import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
 import type { ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
@@ -57,8 +59,8 @@ import type {
   SharedDownloadStorageBindings,
   SharedDownloadStorageGateway,
   SharedDownloadStoragePolicyResult,
+  DownloadStorageSummary,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { DownloadStorageSummary } from '../features/downloads/presentation/SharedDownloadProjection';
 import { ReadingRecordGateway } from '../features/reading/application/ReadingRecordGateway';
 import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
 import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
@@ -223,6 +225,17 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     );
     this.downloads = new ReaderRuntimeDownloadsBridge({
       runtime: this,
+      shelf: async (current: () => boolean): Promise<ShelfBook[]> => {
+        const gateway = new ReaderCoreGateway(this);
+        const books: ShelfBook[] = [];
+        for (let offset = 0; current();) {
+          const page = await gateway.loadBookshelf({ offset, limit: 48 }, current, true);
+          books.push(...page.books);
+          offset += page.books.length;
+          if (page.books.length === 0 || offset >= page.total) break;
+        }
+        return books;
+      },
       storage: (): typeof this.images.storage => this.images.storage,
       isCurrentReady: (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready',
       request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>

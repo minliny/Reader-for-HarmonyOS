@@ -1,0 +1,239 @@
+{
+  "commands": [
+    {
+      "protocolVersion": 1,
+      "requestId": 1,
+      "method": "cache.download.operation.query",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "chapterIndex": 2,
+        "action": "pause"
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 2,
+      "method": "cache.download.pause",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "chapterIndex": 2,
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "sequence": 1,
+        "now": 20
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 3,
+      "method": "cache.download.operation.query",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "chapterIndex": 2,
+        "action": "pause",
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "expected": {
+          "action": "pause",
+          "params": {
+            "sourceId": "source",
+            "bookId": "book",
+            "chapterIndex": 2,
+            "operationId": "12345678-1234-4234-8123-123456789abc/1",
+            "sequence": 1,
+            "now": 20
+          }
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 4,
+      "method": "cache.download.operation.settle",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "chapterIndex": 2,
+        "action": "pause",
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "sequence": 1,
+        "payloadFingerprint": {
+          "$ref": "3.data.receipt.binding.payloadFingerprint"
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 5,
+      "method": "cache.download.operation.query",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "chapterIndex": 2,
+        "action": "pause",
+        "operationId": "12345678-1234-4234-8123-123456789abc/1"
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 6,
+      "method": "cache.book.status",
+      "params": {
+        "sourceId": "source",
+        "bookId": "book",
+        "includeGlobalStats": false,
+        "includeChapterStates": true
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 1,
+      "data": {
+        "canResumeOriginal": false,
+        "head": null,
+        "receipt": null
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 2,
+      "data": {
+        "attempts": 0,
+        "bookId": "book",
+        "chapterIndex": 2,
+        "maxAttempts": 3,
+        "sourceId": "source",
+        "status": "paused"
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 3,
+      "data": {
+        "canResumeOriginal": false,
+        "head": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "f9d43625f627fd339ad57a2c61c4676ea89ce42b0f714ee337b7dc037340c1b5",
+          "sequence": 1
+        },
+        "receipt": {
+          "action": "pause",
+          "binding": {
+            "operationId": "12345678-1234-4234-8123-123456789abc/1",
+            "payloadFingerprint": "f9d43625f627fd339ad57a2c61c4676ea89ce42b0f714ee337b7dc037340c1b5",
+            "sequence": 1
+          },
+          "data": {
+            "attempts": 0,
+            "bookId": "book",
+            "chapterIndex": 2,
+            "maxAttempts": 3,
+            "sourceId": "source",
+            "status": "paused"
+          },
+          "phase": "committed"
+        }
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 4,
+      "data": {
+        "action": "pause",
+        "binding": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "f9d43625f627fd339ad57a2c61c4676ea89ce42b0f714ee337b7dc037340c1b5",
+          "sequence": 1
+        },
+        "data": {
+          "attempts": 0,
+          "bookId": "book",
+          "chapterIndex": 2,
+          "maxAttempts": 3,
+          "sourceId": "source",
+          "status": "paused"
+        },
+        "phase": "settled"
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 5,
+      "data": {
+        "canResumeOriginal": false,
+        "head": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "f9d43625f627fd339ad57a2c61c4676ea89ce42b0f714ee337b7dc037340c1b5",
+          "sequence": 1
+        },
+        "receipt": {
+          "action": "pause",
+          "binding": {
+            "operationId": "12345678-1234-4234-8123-123456789abc/1",
+            "payloadFingerprint": "f9d43625f627fd339ad57a2c61c4676ea89ce42b0f714ee337b7dc037340c1b5",
+            "sequence": 1
+          },
+          "data": {
+            "attempts": 0,
+            "bookId": "book",
+            "chapterIndex": 2,
+            "maxAttempts": 3,
+            "sourceId": "source",
+            "status": "paused"
+          },
+          "phase": "settled"
+        }
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 6,
+      "data": {
+        "bookId": "book",
+        "cachedCount": 0,
+        "cancelledCount": 0,
+        "chapterCount": 3,
+        "chapters": [
+          {
+            "attempts": 0,
+            "cachedBytes": 0,
+            "chapterIndex": 2,
+            "maxAttempts": 3,
+            "navigable": true,
+            "proofState": "legacyUnknown",
+            "resumeOnly": false,
+            "state": "paused",
+            "title": "Chapter 3",
+            "url": "https://example.test/chapter/3"
+          }
+        ],
+        "completedCount": 0,
+        "failedCount": 0,
+        "globalStats": {
+          "cancelledCount": 0,
+          "completedCount": 0,
+          "entryCount": 0,
+          "failedCount": 0,
+          "inProgressCount": 0,
+          "queueEntryCount": 0,
+          "queuedCount": 0,
+          "totalContentBytes": 0
+        },
+        "inProgressCount": 0,
+        "missingCount": 0,
+        "queuedCount": 1,
+        "sourceId": "source",
+        "tocAvailable": false
+      }
+    }
+  ]
+}

@@ -1,20 +1,19 @@
-import hilog from '@ohos.hilog';
-import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
+import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
+import { RemoteReadingSessionClient, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
 import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
-import { SharedDownloadHost, withoutDownloadStorageSummary, type SharedDownloadSnapshot, type SharedDownloadBookAction,
-  type SharedDownloadBatchReceipt } from '../application/SharedDownloadHost';
-import type { SharedDownloadStoragePolicyResult } from '../application/SharedDownloadStorageGateway';
-import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
-import { SharedDownloadActionTarget, canCleanDownloadStorage, downloadReadingShelfBook, formatDownloadStorageBytes, type DownloadBookView,
-  type DownloadReadingTarget } from './SharedDownloadProjection';
-import type { SharedDownloadOpeningIntent, SharedDownloadReadingControl, SharedDownloadReadingFocus,
-  SharedDownloadReturnState, SharedDownloadUiIntent, SharedDownloadViewState } from './SharedDownloadUiContract';
-
-const DOMAIN = 0x5244;
+import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
+import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
+import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
+import type {
+  SharedDownloadOpeningIntent,
+  SharedDownloadViewState,
+  SharedDownloadReturnState,
+  SharedDownloadReadingFocus,
+  SharedDownloadReadingControl,
+} from './SharedDownloadUiContract';
 
 export interface DownloadReadingEntry {
   shelfBook: ShelfBook;
@@ -24,442 +23,305 @@ export interface DownloadReadingEntry {
   sourceLabel: string;
   session?: RemoteReadingSession;
 }
-
-interface SharedDownloadOpening {
+interface DownloadOpening {
   owner: ReaderRuntimeOwner;
   identity: string;
-  isRouteCurrent: () => boolean;
+  current: () => boolean;
+  core: DownloadCore;
+}
+export interface DownloadPolicy { capacityBytes: number; expiryDays: number; }
+export interface DownloadPaint {
+  rows: DownloadBookView[];
+  jobs: SharedDownloadJob[];
+  loading: boolean;
+  error: string;
+  storage: DownloadStorageSummary;
+  policy?: DownloadPolicy;
+  storageBusy: boolean;
 }
 
-interface DownloadBatchObservation {
-  action: SharedDownloadBookAction;
-  targets: SharedDownloadActionTarget[];
+export function downloadInitialView(): SharedDownloadViewState {
+  return { query: '', type: 'all', state: 'all', detailKey: '', listScroll: 0, chapterScroll: 0 };
 }
 
-/** Owns the active view and its in-process return state. SharedDownloadHost
- * and the runtime continue to own readback and accepted operations. */
 @Observed
 export class SharedDownloadPresentation {
-  snapshot: SharedDownloadSnapshot = { books: [], loading: false, error: '', storageSummary: {} };
   identity: string = '';
-  storagePolicyBusy: boolean = false;
-  storageCleanupBusy: boolean = false;
-  batchRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
-  private batchOwner: ReaderRuntimeOwner | undefined;
-  private batchObservations: DownloadBatchObservation[] = [];
-  private storagePolicyWrite: SharedDownloadOpening | undefined;
-  private storageCleanupWrite: SharedDownloadOpening | undefined;
-  private storageCleanupRevision: number = 0;
-  private opening: SharedDownloadOpening | undefined;
-  private host: SharedDownloadHost | undefined;
-  private retainedSnapshot: SharedDownloadSnapshot | undefined;
-  private retainedOwner: ReaderRuntimeOwner | undefined;
+  paint: DownloadPaint = { rows: [], jobs: [], loading: false, error: '', storage: {}, storageBusy: false };
+  recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
+  private recoveryRevision: number = 0;
+  private view: SharedDownloadViewState = downloadInitialView();
+  private opening?: DownloadOpening;
+  private unbind?: () => void;
+  private savedOwner?: ReaderRuntimeOwner;
+  private savedRows: DownloadBookView[] = [];
   private membershipRevision: number = 0;
-  private readingRequestRevision: number = 0;
-  private readingFocus: SharedDownloadReadingFocus | undefined;
-  private view: SharedDownloadViewState = { query: '', type: 'all', state: 'all',
-    sourceId: 'all', sort: 'recent', direction: 'desc', listScroll: 0, detailKey: '' };
+  private reloadRevision: number = 0;
+  private readRevision: number = 0;
+  private readingFocus?: SharedDownloadReadingFocus;
 
-  isCurrent(identity: string): boolean {
-    const opening = this.opening;
-    return opening !== undefined && identity.length > 0 && opening.identity === identity && opening.isRouteCurrent();
-  }
+  isCurrent(identity: string): boolean { return identity.length > 0 && this.opening?.identity === identity && this.opening.current(); }
 
   open(owner: ReaderRuntimeOwner, identity: string, isRouteCurrent: () => boolean, intent: SharedDownloadOpeningIntent,
-    readingBook: ShelfBook | undefined,
-    feedback: (message: string) => void): void {
-    const opening: SharedDownloadOpening = { owner, identity, isRouteCurrent };
-    if (this.batchOwner !== owner) this.resetBatchRecovery(owner);
+    readingBook: ShelfBook | undefined, _feedback: (message: string) => void): void {
+    this.retire();
+    const opening: DownloadOpening = { owner, identity, current: isRouteCurrent, core: new DownloadCore(owner) };
     this.opening = opening;
-    if (intent.kind !== 'resume') this.readingFocus = undefined;
-    this.storagePolicyBusy = this.storagePolicyWrite?.owner === owner;
-    this.storageCleanupBusy = this.storageCleanupWrite?.owner === owner;
-    if (intent.kind !== 'resume' && (intent.kind === 'fresh' || intent.detailKey.length > 0)) {
-      const view = this.copyView(this.view);
-      if (view.detailKey !== intent.detailKey) view.chapterScroll = 0;
-      view.detailKey = intent.detailKey;
-      this.view = view;
+    if (intent.kind !== 'resume') {
+      this.readingFocus = undefined;
+      if (intent.detailKey !== this.view.detailKey) this.view.chapterScroll = 0;
+      this.view.detailKey = intent.detailKey;
     }
-    const retained = intent.kind === 'resume' && this.retainedOwner === owner && this.retainedSnapshot?.loading === false ?
-      this.retainedSnapshot : undefined;
-    if (retained === undefined) {
-      this.retainedSnapshot = undefined;
-      this.retainedOwner = undefined;
-    }
-    this.snapshot = retained ?? { books: [], loading: true, error: '', storageSummary: {} };
-    const current = (): boolean => this.opening === opening && isRouteCurrent();
-    const host = new SharedDownloadHost(owner, (snapshot: SharedDownloadSnapshot): void => {
-      if (!current() || this.host !== host) return;
-      this.retainedSnapshot = snapshot;
-      this.retainedOwner = owner;
-      this.snapshot = snapshot;
-    });
-    this.host = host;
+    const rows = intent.kind === 'resume' && this.savedOwner === owner ? this.savedRows : [];
+    this.paint = { rows, jobs: owner.getDownloadCoordinator().jobs(), loading: rows.length === 0, error: '', storage: {}, storageBusy: false };
     this.identity = identity;
-    if (retained === undefined) {
-      void host.reload(current);
-    } else {
-      host.resume(retained, current);
-      if (retained.storageSummary.cleanableBytes === undefined && !this.storageCleanupBusy)
-        void host.refreshStorageSummary(current);
-      if (readingBook !== undefined) {
-        void host.refreshReadingMetadata(readingBook.sourceId, readingBook.bookId, current).catch((): void => {
-          if (current() && this.host === host) feedback('阅读位置暂未刷新，请稍后重试');
-        });
+    this.updateRecovery(owner.getDownloadCoordinator().snapshot().error, true);
+    this.unbind = owner.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
+      if (!this.isCurrent(identity)) return;
+      this.updateRecovery(snapshot.error);
+      const changed = snapshot.jobs.filter(job => this.paint.jobs.find(old => old.key === job.key)?.status !== job.status);
+      this.paint = { rows: this.paint.rows, jobs: snapshot.jobs, loading: this.paint.loading,
+        error: this.paint.error, storage: this.paint.storage, policy: this.paint.policy, storageBusy: this.paint.storageBusy };
+      for (const job of changed) {
+        if (job.status !== 'queued' && job.status !== 'downloading')
+          void this.refreshBook(identity, job.book);
       }
-    }
+    });
+    void this.reload(identity, readingBook);
+    void this.refreshStorage(identity);
   }
 
   retire(): void {
+    this.unbind?.();
+    this.unbind = undefined;
     this.opening = undefined;
-    this.host?.retire();
-    this.host = undefined;
     this.identity = '';
   }
 
   dispose(): void {
     this.retire();
-    this.resetBatchRecovery();
+    this.savedOwner = undefined;
+    this.savedRows = [];
     this.readingFocus = undefined;
-    this.retainedSnapshot = undefined;
-    this.retainedOwner = undefined;
   }
 
-  initialView(): SharedDownloadViewState { return this.view; }
+  initialView(): SharedDownloadViewState { return Object.assign(downloadInitialView(), this.view); }
+
+  updateView(identity: string, view: SharedDownloadViewState): void {
+    if (this.isCurrent(identity)) this.view = Object.assign(downloadInitialView(), view);
+  }
+
+  captureReturn(owner: ReaderRuntimeOwner): SharedDownloadReturnState {
+    return { view: this.initialView(), readingFocus: this.readingFocus,
+      rows: this.savedOwner === owner ? this.savedRows : [], membershipRevision: this.membershipRevision };
+  }
+
+  restoreReturn(owner: ReaderRuntimeOwner, state: SharedDownloadReturnState): void {
+    this.view = Object.assign(downloadInitialView(), state.view);
+    this.readingFocus = state.readingFocus;
+    this.savedRows = state.membershipRevision === this.membershipRevision ? state.rows : [];
+    this.savedOwner = owner;
+  }
 
   takeReadingFocus(identity: string): SharedDownloadReadingFocus | undefined {
     if (!this.isCurrent(identity)) return undefined;
     const focus = this.readingFocus;
     this.readingFocus = undefined;
-    return focus?.bookKey === this.view.detailKey ? focus : undefined;
-  }
-
-  updateView(identity: string, view: SharedDownloadViewState): void {
-    if (this.isCurrent(identity)) this.view = view;
-  }
-
-  captureReturn(owner: ReaderRuntimeOwner): SharedDownloadReturnState {
-    return { view: this.copyView(this.view), readingFocus: this.readingFocus, membershipRevision: this.membershipRevision,
-      storageCleanupRevision: this.storageCleanupRevision,
-      snapshot: this.retainedOwner === owner ? this.retainedSnapshot : undefined };
-  }
-
-  restoreReturn(owner: ReaderRuntimeOwner, state: SharedDownloadReturnState): void {
-    this.view = this.copyView(state.view);
-    this.readingFocus = state.readingFocus;
-    const retained = state.membershipRevision === this.membershipRevision ? state.snapshot : undefined;
-    this.retainedSnapshot = retained !== undefined && state.storageCleanupRevision !== this.storageCleanupRevision ?
-      withoutDownloadStorageSummary(retained) : retained;
-    this.retainedOwner = this.retainedSnapshot === undefined ? undefined : owner;
+    return focus;
   }
 
   invalidateMembership(): void {
     this.membershipRevision += 1;
-    this.retainedSnapshot = undefined;
-    this.retainedOwner = undefined;
+    this.savedRows = [];
+    if (this.identity.length > 0) void this.reload(this.identity);
   }
 
-  private copyView(view: SharedDownloadViewState): SharedDownloadViewState {
-    return { query: view.query, type: view.type, state: view.state, sourceId: view.sourceId, sort: view.sort,
-      direction: view.direction, listScroll: view.listScroll, chapterScroll: view.chapterScroll, detailKey: view.detailKey };
-  }
-
-  refresh(identity: string): void {
-    if (this.isCurrent(identity)) void this.host?.reload((): boolean => this.isCurrent(identity));
-  }
-
-  refreshBatchRecovery(identity: string, generation: number): void {
-    if (!this.batchRecovery.visible || generation !== this.batchRecovery.generation || this.snapshot.loading) return;
-    this.refresh(identity);
-  }
-
-  async reconcileBatchRecovery(identity: string, generation: number, feedback: (message: string) => void): Promise<void> {
-    if (!this.batchRecovery.visible || generation !== this.batchRecovery.generation || this.snapshot.loading ||
-      !this.isCurrent(identity)) return;
-    const host = this.host;
-    if (host === undefined) return;
-    const current = (): boolean => this.isCurrent(identity) && this.host === host;
-    await host.reload(current);
-    if (!current() || !this.batchRecovery.visible || generation !== this.batchRecovery.generation) return;
-    if (this.snapshot.error.length > 0) {
-      feedback('核对失败，请重试');
-      return;
+  async reload(identity: string, readingBook?: ShelfBook): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity)) return;
+    const revision = ++this.reloadRevision;
+    const current = (): boolean => this.isCurrent(identity) && this.reloadRevision === revision;
+    this.setRows(this.paint.rows, true, '');
+    try {
+      const shelf = await new BookshelfFlowGateway(opening.owner,
+        { readingState: 'all', sourceKind: 'all', contentKind: 'all' }, true).loadAll(current);
+      if (!current() || shelf === undefined) return;
+      const combined = new Map(shelf.books.map(book => [downloadKey(book.sourceId, book.bookId), book]));
+      for (const book of opening.owner.getDownloadCoordinator().books()) {
+        const key = downloadKey(book.sourceId, book.bookId);
+        if (!combined.has(key)) combined.set(key, book);
+      }
+      const recovered = await opening.owner.getDownloadStorageGateway().completedBooks().catch(() => []);
+      if (!current()) return;
+      for (const identity of recovered) {
+        const key = downloadKey(identity.sourceId, identity.bookId);
+        if (!combined.has(key)) {
+          const fallback: ShelfBook = { sourceId: identity.sourceId, bookId: identity.bookId,
+            title: '未加入书架的下载', author: '', addedAt: 0 };
+          combined.set(key, fallback);
+        }
+      }
+      if (readingBook !== undefined) {
+        const key = downloadKey(readingBook.sourceId, readingBook.bookId);
+        if (!shelf.books.some(book => downloadKey(book.sourceId, book.bookId) === key)) combined.set(key, readingBook);
+      }
+      const existing = new Map(this.paint.rows.map(row => [row.key, row]));
+      const rows = Array.from(combined.values()).map(book => existing.get(downloadKey(book.sourceId, book.bookId)) ?? new DownloadBookView(book));
+      this.setRows(rows, true, '');
+      for (let offset = 0; offset < rows.length && current(); offset += 4) {
+        const batch = await Promise.all(rows.slice(offset, offset + 4).map(row => this.qualifiedRow(opening.core, row.book, current)));
+        if (!current()) return;
+        const next = this.paint.rows.slice();
+        batch.forEach((row, index): void => { next[offset + index] = row; });
+        this.setRows(next, true, '');
+      }
+      if (current()) this.setRows(this.paint.rows, false, '');
+    } catch (error) {
+      if (current()) this.setRows(this.paint.rows, false, readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取');
     }
-    const allSettled = this.batchObservations.every(batch =>
-      batch.targets.every(target => {
-        if (!host.isOperationSettled(target.sourceId, target.bookId)) return false;
-        const book = this.snapshot.books.find(row => row.sourceId === target.sourceId && row.bookId === target.bookId);
-        return book === undefined || book.projectionStatus === 'ready';
-      }));
-    if (allSettled) {
-      this.batchObservations = [];
-      this.batchRecovery = { message: '', visible: false, canRetry: false, generation };
-      feedback('已核对下载状态');
-    } else {
-      feedback('仍有下载操作正在处理或读取未完成，请稍后再核对');
-    }
   }
 
-  refreshBook(identity: string, book: DownloadBookView): void {
-    if (this.isCurrent(identity)) void this.host?.refreshBook(book, (): boolean => this.isCurrent(identity));
-  }
-
-  refreshStorage(identity: string): void {
-    if (!this.isCurrent(identity)) return;
+  async refreshBook(identity: string, book: ShelfBook): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity)) return;
     const current = (): boolean => this.isCurrent(identity);
-    if (!this.storagePolicyBusy && this.snapshot.storagePolicy === undefined)
-      void this.host?.refreshStoragePolicy(current);
-    if (!this.storageCleanupBusy && this.snapshot.storageSummary.cleanableBytes === undefined)
-      void this.host?.refreshStorageSummary(current);
-  }
-
-  async applyIntent(identity: string, intent: SharedDownloadUiIntent, feedback: (message: string) => void): Promise<void> {
-    const host = this.host;
-    const opening = this.opening;
-    const current = (): boolean => this.isCurrent(identity) && this.host === host;
-    if (!current() || host === undefined || opening === undefined) return;
-    if (intent.action === 'cleanup') {
-      if (intent.scope === 'storage' && intent.books.length === 0 && this.storageCleanupWrite?.owner !== opening.owner &&
-        canCleanDownloadStorage(this.snapshot.storageSummary))
-        await this.clearCache(opening, current, feedback);
-      return;
-    }
-    if (intent.action === 'configureStorage') {
-      await this.configureStorage(opening, intent, current, feedback);
-      return;
-    }
-    if (intent.books.length === 0) return;
-    const targets = intent.books.map((target): SharedDownloadActionTarget =>
-      new SharedDownloadActionTarget(target.sourceId, target.bookId, target.chapterIndices?.slice(),
-        target.expectedChapters?.map((chapter: SharedDownloadExpectedChapter): SharedDownloadExpectedChapter =>
-          ({ chapterIndex: chapter.chapterIndex, chapterId: chapter.chapterId }))));
-    const action = intent.action;
-    if (this.batchObservations.some(batch => batch.action === action && batch.targets.some(previous =>
-      targets.some(target => this.overlapsBatchTarget(previous, target))))) {
-      feedback('上次下载操作结果未确认，请先在顶部提示中核对');
-      return;
-    }
-    const batch: DownloadBatchObservation = { action, targets };
-    this.batchObservations.push(batch);
-    let receipt: SharedDownloadBatchReceipt | undefined;
-    try {
-      receipt = await host.runAction(action, targets, current);
-    } catch (error) {
-      if (current()) feedback('暂时无法发起下载操作，请稍后重试');
-      hilog.warn(DOMAIN, 'Reader', 'Download-page action failed: %{private}s', errorMessageOf(error));
-      return;
-    } finally {
-      if (receipt?.stop !== 'operationUnconfirmed') this.batchObservations = this.batchObservations.filter(value => value !== batch);
-    }
-    if (receipt.error !== undefined)
-      hilog.warn(DOMAIN, 'Reader', 'Download-page action stopped: %{private}s', errorMessageOf(receipt.error));
-    if (receipt.stop === 'operationUnconfirmed') {
-      // The Host stops at the first unknown result. Prior confirmed and
-      // unavailable targets count toward that position in the original order.
-      if (!this.batchObservations.includes(batch)) return;
-      const uncertain = targets[receipt.confirmed + receipt.unavailable];
-      if (uncertain !== undefined) batch.targets = [uncertain];
-      const generation = this.batchRecovery.generation + 1;
-      const other = generation > 1 ? `。另有 ${generation - 1} 批操作结果未确认` : '';
-      this.batchRecovery = { message: this.batchFeedback(action, receipt) + other +
-        '。点击「核对状态」刷新列表并确认当前结果。', visible: true, canRetry: true, generation };
-      if (current()) await host.reload(current);
-      return;
-    }
+    const row = await this.qualifiedRow(opening.core, book, current);
     if (!current()) return;
-    feedback(this.batchFeedback(action, receipt));
-    // A confirmed write whose projection failed keeps the existing explicit
-    // refresh entry; reporting that failure must not silently retry the read.
-    if (receipt.confirmed > 0 && receipt.stop !== 'readbackFailed') await host.reload(current);
+    const previous = this.paint.rows.findIndex(prior => prior.key === row.key);
+    const rows = this.paint.rows.slice();
+    if (previous < 0) rows.push(row);
+    else rows[previous] = row;
+    this.setRows(rows, this.paint.loading, this.paint.error);
   }
 
-  private resetBatchRecovery(owner?: ReaderRuntimeOwner): void {
-    this.batchOwner = owner;
-    this.batchObservations = [];
-    this.batchRecovery = { message: '', visible: false, canRetry: false, generation: 0 };
-  }
-
-  private overlapsBatchTarget(previous: SharedDownloadActionTarget, next: SharedDownloadActionTarget): boolean {
-    if (previous.sourceId !== next.sourceId || previous.bookId !== next.bookId) return false;
-    if (previous.chapterIndices === undefined || next.chapterIndices === undefined) return true;
-    const previousChapters = previous.expectedChapters, nextChapters = next.expectedChapters;
-    if (previousChapters !== undefined && nextChapters !== undefined)
-      return previousChapters.some(chapter => nextChapters.some(candidate => candidate.chapterId === chapter.chapterId));
-    return previous.chapterIndices.some(index => next.chapterIndices?.includes(index) === true);
-  }
-
-  private batchFeedback(action: SharedDownloadBookAction, receipt: SharedDownloadBatchReceipt): string {
-    if (receipt.confirmed === receipt.requested) {
-      if (receipt.stop === 'readbackFailed') return '下载状态已保存，列表刷新失败';
-      return action === 'download' ? '下载任务已提交' : action === 'pause' ? '下载已暂停' :
-        action === 'cancel' ? '下载任务已取消' : '本地内容已删除';
-    }
-    if (receipt.requested === 1) {
-      if (receipt.stop === 'scopeChanged') return '目录已变化，章节操作未执行，请刷新后重新选择';
-      if (receipt.stop === 'operationRejected') return receipt.error?.message ?? '目标书籍暂不可操作';
-      if (receipt.stop === 'operationUnconfirmed') {
-        const hint = receipt.error === undefined ? '' : readingOfflineFailureHint(receipt.error);
-        const status = '下载操作结果未确认';
-        return hint.length > 0 && hint !== '请稍后重试。' ? status + '。' + hint : status;
-      }
-      return '目标书籍暂不可操作，请刷新后重新选择';
-    }
-    const unconfirmed = receipt.stop === 'operationUnconfirmed' ? 1 : 0;
-    const rejected = receipt.stop === 'operationRejected' ? 1 : 0;
-    const remaining = receipt.requested - receipt.confirmed - receipt.unavailable - unconfirmed - rejected;
-    const parts: string[] = [];
-    if (receipt.confirmed > 0) parts.push(`已确认 ${receipt.confirmed} 本`);
-    if (receipt.unavailable > 0) parts.push(`目标不可用 ${receipt.unavailable} 本`);
-    if (unconfirmed > 0) parts.push('1 本结果未确认');
-    if (rejected > 0) parts.push(`1 本操作未执行${receipt.error === undefined ? '' : `（${receipt.error.message}）`}`);
-    if (remaining > 0) parts.push(`${remaining} 本未处理`);
-    if (receipt.stop === 'scopeChanged') parts.push('章节目录已变化');
-    if (receipt.stop === 'readbackFailed') parts.push('已保存的状态未能读回');
-    const label = action === 'download' ? '提交下载' : action === 'pause' ? '暂停下载' :
-      action === 'cancel' ? '取消下载' : '删除本地内容';
-    return label + ' · ' + parts.join('，');
-  }
-
-  private async configureStorage(opening: SharedDownloadOpening,
-    intent: SharedDownloadUiIntent, current: () => boolean, feedback: (message: string) => void): Promise<void> {
-    const policy = this.snapshot.storagePolicy;
-    if (intent.scope !== 'storage' || intent.books.length > 0 || policy === undefined || this.storagePolicyBusy) return;
-    const limit = intent.cacheLimitMb ?? policy.capacityBytes / (1024 * 1024);
-    const days = intent.cleanupAfterDays ?? policy.expiryDays;
-    const capacity = limit * 1024 * 1024;
-    if (!Number.isSafeInteger(capacity) || capacity < 0 || !Number.isSafeInteger(days) || days < 1 ||
-      (capacity === policy.capacityBytes && days === policy.expiryDays)) return;
-    this.storagePolicyWrite = opening;
-    this.storagePolicyBusy = true;
-    try {
-      let receipt: SharedDownloadStoragePolicyResult | undefined;
-      try {
-        receipt = await opening.owner.configureDownloadStorage(limit, days);
-      } catch (error) {
-        hilog.warn(DOMAIN, 'Reader', 'Download storage policy write failed: %{private}s', errorMessageOf(error));
-      }
-      if (this.storagePolicyWrite !== opening) return;
-      // A newly opened page for the same Runtime receives the real policy
-      // without replaying feedback from the previous opening.
-      const latest = this.opening;
-      const latestHost = this.host;
-      if (latest === undefined || latestHost === undefined || latest.owner !== opening.owner) return;
-      const readCurrent = (): boolean => this.opening === latest && this.host === latestHost && latest.isRouteCurrent();
-      let readback = false;
-      if (receipt !== undefined) latestHost.acceptStoragePolicy(receipt.capacityBytes, receipt.expiryDays, readCurrent);
-      else readback = await latestHost.refreshStoragePolicy(readCurrent, true);
-      if (readCurrent()) void latestHost.refreshStorageSummary(readCurrent);
-      if (!current()) return;
-      if (receipt === undefined) feedback(readback ? '存储设置结果未确认，已重新读取当前设置' : '存储设置结果未确认，请重新打开存储管理');
-      else feedback(receipt.maintenanceMessage ?? '存储设置已保存');
-    } finally {
-      if (this.storagePolicyWrite === opening) {
-        this.storagePolicyWrite = undefined;
-        this.storagePolicyBusy = false;
-      }
+  private async qualifiedRow(core: DownloadCore, book: ShelfBook, current: () => boolean): Promise<DownloadBookView> {
+    try { return await core.rows(book, current); }
+    catch (error) {
+      const unavailable = new DownloadBookView(book);
+      unavailable.error = readingOfflineFailureHint(error as Error) || '章节状态暂时无法读取';
+      return unavailable;
     }
   }
 
-  async read(identity: string, target: DownloadReadingTarget, present: (entry: DownloadReadingEntry) => void,
-    feedback: (message: string) => void, isViewCurrent: () => boolean, control: SharedDownloadReadingControl): Promise<void> {
+  private setRows(rows: DownloadBookView[], loading: boolean, error: string): void {
+    this.paint = { rows, loading, error, jobs: this.paint.jobs, storage: this.paint.storage,
+      policy: this.paint.policy, storageBusy: this.paint.storageBusy };
+    this.savedRows = rows;
+    this.savedOwner = this.opening?.owner;
+  }
+
+  async operate(identity: string, action: SharedDownloadAction, rows: DownloadBookView[], selected: DownloadChapter[] | undefined,
+    feedback: (message: string) => void): Promise<void> {
     const opening = this.opening;
-    if (opening === undefined || !this.isCurrent(identity) || !isViewCurrent() ||
-      target.route === 'unavailable' || target.chapterIndex === undefined) return;
-    const findBook = (): DownloadBookView | undefined => this.snapshot.books.find((entry: DownloadBookView): boolean =>
-      entry.sourceId === target.sourceId && entry.bookId === target.bookId);
-    const book = findBook();
-    if (book === undefined || book.contentKind === undefined || book.projectionStatus !== 'ready') return;
-    const local = book.sourceId === 'local';
-    const chapter = book.chapters.find(row => row.navigable && row.index === target.chapterIndex &&
-      (local || row.chapterId === target.chapterId));
-    if (chapter === undefined) { feedback('目录已变化，请刷新下载页后重新选择'); return; }
-    const revision = ++this.readingRequestRevision;
-    const current = (): boolean => this.opening === opening && opening.isRouteCurrent() &&
-      revision === this.readingRequestRevision && isViewCurrent();
-    const deliver = (entry: DownloadReadingEntry): void => {
-      const focus: SharedDownloadReadingFocus = { bookKey: book.key, chapterKey: chapter.key,
-        chapterId: chapter.chapterId, control };
-      this.readingFocus = focus;
+    if (opening === undefined || !this.isCurrent(identity)) return;
+    const coordinator = opening.owner.getDownloadCoordinator();
+    let accepted = 0, failed = 0;
+    let lastFailure = '';
+    for (const row of rows) {
+      if (!this.isCurrent(identity)) return;
       try {
-        present(entry);
-      } finally {
-        if (this.opening === opening && this.readingFocus === focus) this.readingFocus = undefined;
+        const available = selected ?? (action === 'download' && row.ready ? row.chapters.filter(chapter => chapter.navigable) : undefined);
+        await coordinator.operate(action, { book: row.book, chapterIndexes: available?.map(chapter => chapter.index),
+          expectedChapters: available?.map(chapter => ({ chapterIndex: chapter.index, chapterId: chapter.chapterId })) });
+        accepted += 1;
+        if (action !== 'download') await this.refreshBook(identity, row.book);
+      } catch (error) {
+        failed += 1;
+        lastFailure = readingOfflineFailureHint(error as Error) || '下载操作暂时无法完成';
       }
-    };
-    // Catalog admission reads metadata. The reader owns storage protection
-    // once it accepts the handoff.
-    try {
-      if (local) {
-        deliver({ shelfBook: book.shelfBook, chapterIndex: chapter.index, sourceLabel: book.sourceLabel });
-        return;
-      }
-      const contentKind = book.contentKind === 'manga' ? 'manga' : 'text';
-      const seed: RemoteReadingBookSeed = { sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId,
-        title: book.title, author: book.author, coverUrl: book.coverUrl, contentKind };
-      const session = await new RemoteReadingFlowGateway(opening.owner)
-        .openCachedCatalogSession(seed, current, false, book.contentKind === 'manga');
-      if (!current()) return;
-      // The Host may publish a replacement before ArkUI forwards its Props to the page.
-      const latest = findBook();
-      if (latest === undefined || latest.projectionStatus !== 'ready' || latest.contentKind !== book.contentKind ||
-        !latest.chapters.some(row => row.navigable && row.index === chapter.index && row.chapterId === chapter.chapterId)) {
-        feedback('目录已变化，请刷新下载页后重新选择');
-        return;
-      }
-      if (!session.entries.some(row => row.navigable !== false && row.index === chapter.index && row.url === chapter.chapterId))
-        throw new Error('目录已变化，请刷新下载页后重新选择');
-      // Carry the admitted download's media projection with the exact chapter.
-      // Older shelf rows can lack it, but the reading route and its download
-      // return must be admitted synchronously from this opening.
-      const entry: DownloadReadingEntry = { shelfBook: downloadReadingShelfBook(latest, contentKind), chapterIndex: chapter.index,
-        seed, sourceLabel: latest.sourceLabel, session };
-      if (book.contentKind === 'manga') entry.mangaOfflineChapterId = chapter.chapterId;
-      deliver(entry);
-    } catch (error) {
-      if (!current()) return;
-      feedback(`无法打开阅读页：${readingOfflineFailureHint(error as Error) || '本地目录尚未完整，请先重新校验下载。'}`);
-      hilog.warn(DOMAIN, 'Reader', 'Download reading admission failed: %{private}s', errorMessageOf(error));
+    }
+    if (!this.isCurrent(identity)) return;
+    if (failed > 0) feedback(accepted === 0 ? lastFailure : `已处理 ${accepted} 本，${failed} 本需要重试`);
+  }
+
+  async reconcile(identity: string, generation: number): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity) || generation !== this.recovery.generation || !this.recovery.canRetry) return;
+    const message = this.recovery.message;
+    this.updateRecovery(message, true, false);
+    try { await opening.owner.getDownloadCoordinator().reconcileReceipts(); }
+    catch (_) { if (this.isCurrent(identity)) this.updateRecovery(message, true); }
+    if (this.isCurrent(identity)) {
+      this.updateRecovery(opening.owner.getDownloadCoordinator().snapshot().error, true);
+      await this.reload(identity);
     }
   }
 
-  private async clearCache(opening: SharedDownloadOpening,
-    current: () => boolean, feedback: (message: string) => void): Promise<void> {
-    this.storageCleanupWrite = opening;
-    this.storageCleanupBusy = true;
+  private updateRecovery(message: string, force: boolean = false, canRetry: boolean = true): void {
+    if (!force && this.recovery.message === message) return;
+    this.recovery = { message, visible: message.length > 0, canRetry: canRetry && message.length > 0,
+      generation: ++this.recoveryRevision };
+  }
+
+  async refreshStorage(identity: string): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity)) return;
+    const storage = opening.owner.getDownloadStorageGateway();
     try {
-      let message: string;
-      try {
-        const cleanup = await opening.owner.clearDownloadRebuildableCache();
-        const contentBytes = typeof cleanup['removedContentBytes'] === 'number' ? cleanup['removedContentBytes'] as number : 0;
-        const imageBytes = typeof cleanup['deletedBytes'] === 'number' ? cleanup['deletedBytes'] as number : 0;
-        const files = typeof cleanup['deletedFiles'] === 'number' ? cleanup['deletedFiles'] as number : 0;
-        const partial = typeof cleanup['cleanupError'] === 'string';
-        message = contentBytes > 0 || imageBytes > 0 || files > 0 ?
-          `已清理正文缓存 ${formatDownloadStorageBytes(contentBytes)}，回收图片 ${formatDownloadStorageBytes(imageBytes)}（${files} 个文件）${partial ? '；部分清理未完成，请重试' : ''}` :
-          partial ? '缓存清理未完成，请重试；已下载与受保护内容保留' : '当前没有可清理的缓存；已下载与受保护内容保留';
-      } catch (error) {
-        message = '清理结果暂未确认，请在存储管理核对';
-        hilog.warn(DOMAIN, 'Reader', 'Download cache cleanup failed: %{private}s', errorMessageOf(error));
+      const summary = await storage.summary();
+      const policy = await storage.readPolicy();
+      if (this.isCurrent(identity)) this.setStorage(summary, policy, this.paint.storageBusy);
+    } catch (_) { /* Unknown measurements stay empty. */ }
+  }
+
+  async storageAction(identity: string, requested: DownloadPolicy | undefined, feedback: (message: string) => void): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity) || this.paint.storageBusy) return;
+    this.setStorage(this.paint.storage, this.paint.policy, true);
+    try {
+      if (requested === undefined) {
+        const receipt = await opening.owner.getDownloadStorageGateway().cleanup();
+        if (this.isCurrent(identity)) feedback(receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理');
+      } else {
+        const result = await opening.owner.getDownloadStorageGateway().configurePolicy(requested);
+        if (this.isCurrent(identity) && result.maintenanceMessage !== undefined) feedback(result.maintenanceMessage);
       }
-      if (this.storageCleanupWrite !== opening) return;
-      // A pre-cleanup estimate cannot authorize another clear, including
-      // a retained return from reading captured before the receipt arrived.
-      this.storageCleanupRevision += 1;
-      if (this.retainedOwner === opening.owner && this.retainedSnapshot !== undefined)
-        this.retainedSnapshot = withoutDownloadStorageSummary(this.retainedSnapshot);
-      const latest = this.opening;
-      const latestHost = this.host;
-      if (latest !== undefined && latest.owner === opening.owner && latestHost !== undefined) {
-        const readCurrent = (): boolean => this.opening === latest && this.host === latestHost && latest.isRouteCurrent();
-        latestHost.invalidateStorageSummary(readCurrent);
-        void latestHost.reload(readCurrent);
-      }
-      if (current()) feedback(message);
+      await this.refreshStorage(identity);
+    } catch (_) {
+      if (this.isCurrent(identity)) feedback('暂时无法更新存储，请稍后重试');
     } finally {
-      if (this.storageCleanupWrite === opening) {
-        this.storageCleanupWrite = undefined;
-        this.storageCleanupBusy = false;
+      if (this.isCurrent(identity)) this.setStorage(this.paint.storage, this.paint.policy, false);
+    }
+  }
+
+  private setStorage(storage: DownloadStorageSummary, policy: DownloadPolicy | undefined, busy: boolean): void {
+    this.paint = { rows: this.paint.rows, jobs: this.paint.jobs, loading: this.paint.loading,
+      error: this.paint.error, storage, policy, storageBusy: busy };
+  }
+
+  async read(identity: string, book: DownloadBookView, chapter: DownloadChapter, control: SharedDownloadReadingControl,
+    present: (entry: DownloadReadingEntry) => void, feedback: (message: string) => void): Promise<void> {
+    const opening = this.opening;
+    if (opening === undefined || !this.isCurrent(identity) || !chapter.readable() || !chapter.navigable) return;
+    const revision = ++this.readRevision;
+    const current = (): boolean => this.isCurrent(identity) && revision === this.readRevision &&
+      this.paint.rows.find(row => row.key === book.key)?.chapters.some(row => row.index === chapter.index &&
+        row.chapterId === chapter.chapterId && row.readable()) === true;
+    try {
+      const owner = book.book;
+      const sourceLabel = owner.sourceName ?? '';
+      const admitted: ShelfBook = { sourceId: owner.sourceId, bookId: owner.bookId, title: owner.title, author: owner.author,
+        sourceName: owner.sourceName, coverUrl: owner.coverUrl, kind: owner.kind, addedAt: owner.addedAt,
+        lastReadAt: owner.lastReadAt, readingPosition: owner.readingPosition, currentChapterIndex: owner.currentChapterIndex,
+        contentKind: owner.contentKind ?? book.kind };
+      const entry: DownloadReadingEntry = { shelfBook: admitted, chapterIndex: chapter.index, sourceLabel };
+      if (owner.sourceId !== 'local') {
+        const seed: RemoteReadingBookSeed = { sourceId: owner.sourceId, bookId: owner.bookId, detailUrl: owner.bookId,
+          title: owner.title, author: owner.author, coverUrl: owner.coverUrl, contentKind: book.kind };
+        const session = await new RemoteReadingSessionClient(opening.owner)
+          .openCachedCatalogSession(seed, current, false, book.kind === 'manga');
+        if (!current()) return;
+        if (!session.entries.some(row => row.index === chapter.index && row.url === chapter.chapterId && row.navigable !== false))
+          throw new Error('目录已变化，请刷新后再试');
+        entry.seed = seed;
+        entry.session = session;
+        if (book.kind === 'manga') entry.mangaOfflineChapterId = chapter.chapterId;
       }
+      if (!current()) return;
+      this.readingFocus = { bookKey: book.key, chapterIndex: chapter.index, chapterId: chapter.chapterId, control };
+      present(entry);
+    } catch (error) {
+      if (current()) feedback(readingOfflineFailureHint(error as Error) || '本地目录尚未完整，请重新校验下载');
     }
   }
 }

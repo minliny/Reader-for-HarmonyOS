@@ -1,4 +1,5 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import type { ShelfBook } from './ReaderCoreGatewayTypes';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
 import { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
@@ -10,11 +11,12 @@ import {
   type SharedDownloadStoragePolicyResult,
   type SharedDownloadStorageRuntime,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { DownloadStorageSummary } from '../features/downloads/presentation/SharedDownloadProjection';
+import type { DownloadStorageSummary } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
 
 export interface ReaderRuntimeDownloadsPorts {
   readonly runtime: SharedDownloadStorageRuntime;
+  readonly shelf: (current: () => boolean) => Promise<ShelfBook[]>;
   readonly storage: () => ReadingImageDiskCache;
   readonly isCurrentReady: () => boolean;
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
@@ -44,6 +46,7 @@ export class ReaderRuntimeDownloadsBridge {
       this.downloadCoordinator = new SharedDownloadCoordinator(
         this.ports.runtime,
         (): boolean => this.ports.isCurrentReady(),
+        this.ports.shelf,
       );
     }
     return this.downloadCoordinator;
@@ -110,9 +113,6 @@ export class ReaderRuntimeDownloadsBridge {
       if (job.book.contentKind !== 'manga') {
         for (const chapterIndex of job.retainedIndexes) {
           retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        }
-        for (const chapter of job.preservedRetentions) {
-          retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex: chapter.chapterIndex });
         }
       }
       if (job.status === 'queued' || job.status === 'downloading') {
