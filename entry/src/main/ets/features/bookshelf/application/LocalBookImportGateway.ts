@@ -5,7 +5,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
   BOOKSHELF_DROP_FILE_LIMIT, clearLocalBookRematerializeFailureMessage, LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
   localBookRematerializeFailureMessage, LocalBookSelectionFailure, localImportFailure,
-  recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportFailure, type LocalImportItem,
+  recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -85,25 +85,11 @@ export class LocalBookImportGateway {
     let persistenceStarted = false;
     let shelfAddStarted = false;
     try {
-      if (preserveExisting) {
-        const existing = await this.bookshelf.loadShelfBook('local', selection.input.bookId);
-        if (existing !== undefined && existing.localOriginalMissing !== true) {
-          let tocReadable = false;
-          try {
-            const toc = await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(selection.input.bookId);
-            tocReadable = toc.entries.length > 0;
-          } catch (_) {
-            tocReadable = false;
-          }
-          if (tocReadable) {
-            // A second copy of the same bytes can replenish a missing original.
-            // Leave existing catalog metadata, progress, bookmarks and notes alone.
-            await this.runtimeOwner.commitLocalBookInput(selection.input);
-            return { fileName: selection.input.fileName, state: 'success', disposition: 'existing' };
-          }
-        }
-      }
       const input = selection.input;
+      if (preserveExisting && await this.readableOriginal(input.bookId)) {
+        await this.runtimeOwner.commitLocalBookInput(input);
+        return { fileName: input.fileName, state: 'success', disposition: 'existing' };
+      }
       const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
       persistenceStarted = true;
       onDispatched?.();
@@ -114,42 +100,32 @@ export class LocalBookImportGateway {
       shelfAddStarted = true;
       // Reuse the existing full composite-key ACK decoder.
       const added = await this.bookshelf.upsertBook(shelfParams);
-      const item: LocalImportItem = { fileName: selection.input.fileName, state: 'success' };
-      if (added.created === true) item.disposition = 'created';
-      else if (added.created === false) item.disposition = 'existing';
-      if (!await this.finalizeCommittedImport(rollbackToken)) item.cleanupDeferred = true;
-      return item;
+      return { fileName: input.fileName, state: 'success',
+        disposition: added.created === undefined ? undefined : added.created ? 'created' : 'existing',
+        cleanupDeferred: !await this.finalizeCommittedImport(rollbackToken) || undefined };
     } catch (error) {
       const message = errorMessageOf(error);
-      // A missing persist reply cannot establish that Core did not commit.
-      // Preserve completed EPUB resources until restart/reconciliation.
-      // A structured deterministic Core rejection is different: import.persist
-      // validates before its first storage mutation, so its staged input can
-      // be discarded immediately instead of leaking a recovery orphan.
-      let recoveryPending = persistenceStarted && rollbackToken === undefined &&
+      // Lost admission or add replies leave the source bytes and journal owned by Core recovery.
+      let recoveryPending = ((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
         !this.isDeterministicCoreRejection(error);
-      // A matching later shelf row is readable state, not this operation's
-      // ACK: the same metadata may predate the request. Keep the journal and
-      // assets while a dispatched upsert has no authoritative terminal reply.
-      if (shelfAddStarted && !this.isDeterministicCoreRejection(error)) recoveryPending = true;
-      hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
-      if (!recoveryPending && rollbackToken !== undefined) {
-        try {
-          await this.runtimeOwner.request('import.rollback', { rollbackToken });
-        } catch (_) {
-          recoveryPending = true;
-        }
-      }
       if (!recoveryPending) {
         try {
+          if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
           if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
           else await this.runtimeOwner.rollbackLocalBookAsset(assetCommit);
         } catch (_) { recoveryPending = true; }
       }
+      hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
       return { fileName: selection.input.fileName, state: 'failed', failure: localImportFailure(message, recoveryPending) };
     }
   }
 
+  private async readableOriginal(bookId: string): Promise<boolean> {
+    const existing = await this.bookshelf.loadShelfBook('local', bookId);
+    if (existing === undefined || existing.localOriginalMissing === true) return false;
+    try { return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0; }
+    catch (_) { return false; }
+  }
   private async finalizeCommittedImport(rollbackToken: JsonObject): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -188,19 +164,11 @@ export class LocalBookImportGateway {
     if (persisted['kind'] !== 'localBook') {
       throw new Error('import.persist returned a non-local-book result');
     }
-    const importData = this.requiredObject(persisted, 'data');
-    const book = this.requiredObject(importData, 'book');
-    const params: ShelfBookUpsert = {
-      sourceId: 'local',
-      bookId: this.requiredString(book, 'bookId'),
-      title: this.requiredString(book, 'title'),
-      author: this.requiredString(book, 'author'),
-    };
-    params.coverUrl = this.optionalString(book, 'coverUrl');
-    params.intro = this.optionalString(book, 'intro');
-    params.kind = this.optionalString(book, 'kind');
-    params.lastChapter = this.optionalString(book, 'lastChapter');
-    return params;
+    const book = this.requiredObject(this.requiredObject(persisted, 'data'), 'book');
+    const bookId = this.string(book, 'bookId'), title = this.string(book, 'title'), author = this.string(book, 'author');
+    if (bookId === undefined || title === undefined || author === undefined) throw new Error('Core result lacks book identity');
+    return { sourceId: 'local', bookId, title, author, coverUrl: this.string(book, 'coverUrl'),
+      intro: this.string(book, 'intro'), kind: this.string(book, 'kind'), lastChapter: this.string(book, 'lastChapter') };
   }
 
   private requiredObject(value: JsonObject, key: string): JsonObject {
@@ -211,23 +179,11 @@ export class LocalBookImportGateway {
     return candidate as JsonObject;
   }
 
-  private requiredString(value: JsonObject, key: string): string {
-    const candidate = value[key];
-    if (typeof candidate !== 'string') {
-      throw new Error(`Core result is missing string ${key}`);
-    }
-    return candidate;
-  }
-
-  private optionalString(from: JsonObject, key: string): string | undefined {
-    const candidate = from[key];
-    if (candidate === undefined || candidate === null) {
-      return undefined;
-    }
-    if (typeof candidate !== 'string') {
-      throw new Error(`Core result has invalid ${key}`);
-    }
-    return candidate;
+  private string(value: JsonObject, key: string): string | undefined {
+    const field = value[key];
+    if (field === undefined || field === null) return undefined;
+    if (typeof field !== 'string') throw new Error(`Core result has invalid ${key}`);
+    return field;
   }
 
   static rematerializeFailureMessage(bookId: string): string {

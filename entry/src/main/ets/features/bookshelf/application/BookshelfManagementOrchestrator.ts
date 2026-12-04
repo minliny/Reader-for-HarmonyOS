@@ -1,5 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
+import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -7,8 +8,9 @@ import { projectOperationFacts, type CommitConfirmationKind, type CommitReadback
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import {
   BookshelfManagementGateway,
-  type BookGroup, type BookshelfManagementMutationState,
-  type BookshelfManagementData,
+  isBookshelfRemovalMethod,
+  type BookGroup, type BookshelfManagementMethod, type BookshelfManagementMutationState,
+  type BookshelfManagementData, type BookshelfOriginalIdentity,
   type BookshelfManagementPort,
 } from './BookshelfManagementIntentStore';
 const DOMAIN = 0x5244;
@@ -16,12 +18,6 @@ let bookshelfManagementGeneration: number = 0;
 
 export interface BookshelfManagementSnapshot {
   data: BookshelfManagementData;
-  selectedGroupId: number;
-  groupNameDraft: string;
-  groupOrderDraft: string;
-  selectedSourceId: string;
-  selectedBookId: string;
-  assignmentGroupDraft: string;
   busy: boolean;
   statusMessage: string;
   receipt?: PersistedReceiptProjection<BookshelfManagementData>;
@@ -39,12 +35,11 @@ export interface BookshelfBatchGroupResult {
   readback: CommitReadbackPhase;
 }
 
-interface BookshelfBatchGroupWrite {
-  confirmed: boolean;
-  confirmation: CommitConfirmationKind;
-  readback: CommitReadbackPhase;
-}
+interface BookshelfChange { method: BookshelfManagementMethod; params: JsonObject; book?: ShelfBook; }
 
+function shelfGroupMutation(book: ShelfBook, group: string): JsonObject {
+  return { sourceId: book.sourceId, bookId: book.bookId, group: group.trim() };
+}
 export function uniqueBooksByIdentity(books: readonly ShelfBook[]): ShelfBook[] {
   const keys = new Set<string>();
   return books.filter((book: ShelfBook): boolean => {
@@ -55,8 +50,7 @@ export function uniqueBooksByIdentity(books: readonly ShelfBook[]): ShelfBook[] 
   });
 }
 export const EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT: BookshelfManagementSnapshot = {
-  data: { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 }, selectedGroupId: 0, groupNameDraft: '',
-  groupOrderDraft: '0', selectedSourceId: '', selectedBookId: '', assignmentGroupDraft: '', busy: false, statusMessage: '', batchGroupResults: [],
+  data: { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 }, busy: false, statusMessage: '', batchGroupResults: [],
 };
 
 export class BookshelfManagementOrchestrator {
@@ -101,10 +95,9 @@ export class BookshelfManagementOrchestrator {
   }
   isPresentationCurrent(identity: string): boolean { return this.admitted(identity); }
   currentSnapshot(): BookshelfManagementSnapshot {
-    const snapshot = JSON.parse(JSON.stringify(this.snapshot)) as BookshelfManagementSnapshot;
-    snapshot.busy = this.pending > 0;
-    snapshot.mutationBlocked = this.blocked();
-    return snapshot;
+    const s = this.snapshot;
+    return { data: s.data, busy: this.pending > 0, mutationBlocked: this.blocked(), statusMessage: s.statusMessage,
+      receipt: s.receipt, readFacts: s.readFacts, managementMutation: s.managementMutation, batchGroupResults: s.batchGroupResults };
   }
   owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
   private admitted(identity: string | undefined): boolean { return identity === this.identity && this.active(this.session); }
@@ -143,134 +136,91 @@ export class BookshelfManagementOrchestrator {
       (write?.facts.generation === generation && (write.facts.canRetry || this.blocked())))) this.read();
   }
   continueOriginal(generation: number, identity?: string): void {
-    const original = this.gateway.mutationSnapshot();
+    const original = this.snapshot.managementMutation;
     if (this.admitted(identity) && this.pending === 0 && this.snapshot.receipt?.facts.generation === generation &&
-      original.canContinueOriginal && original.method !== 'bookshelf.remove' && original.method !== 'bookshelf.removeBatch') this.read(true);
+      original?.canContinueOriginal && original.operationId !== undefined && original.method !== undefined &&
+      !isBookshelfRemovalMethod(original.method)) this.read({ operationId: original.operationId, method: original.method });
   }
-  private read(continuing: boolean = false): void {
+  private read(continuation?: BookshelfOriginalIdentity): void {
     void this.queue(async (session: number): Promise<void> => {
-      await this.recover(session, continuing);
+      await this.recover(session, continuation);
       await this.reload(session);
     });
   }
-  private async recover(session: number, continueOriginal: boolean = false): Promise<void> {
+  private async recover(session: number, continuation?: BookshelfOriginalIdentity): Promise<void> {
     let state: BookshelfManagementMutationState;
-    try { state = await this.gateway.recoverWrites((): boolean => this.active(session), continueOriginal); }
+    try { state = await this.gateway.recoverWrites((): boolean => this.active(session), continuation); }
     catch (_) { state = this.gateway.mutationSnapshot(); }
     if (!this.active(session)) return;
-    const removal = state.method === 'bookshelf.remove' || state.method === 'bookshelf.removeBatch';
+    const removal = isBookshelfRemovalMethod(state.method);
     if (removal) state.canContinueOriginal = false;
     this.snapshot.managementMutation = state;
     if (!removal && (state.operationId !== undefined || state.blocked))
       this.receipt(state.confirmation, 'reading', state.message || undefined);
   }
 
-  updateGroupName(value: string, identity?: string): void {
-    if (this.admitted(identity) && value.length <= 256) { this.snapshot.groupNameDraft = value; this.publish(); }
-  }
-  updateGroupOrder(value: string, identity?: string): void {
-    if (this.admitted(identity) && /^-?\d{0,9}$/.test(value)) { this.snapshot.groupOrderDraft = value; this.publish(); }
-  }
-  selectGroup(groupId: number, identity?: string): void {
-    if (!this.admitted(identity)) return;
-    const group = this.group(groupId);
-    if (group === undefined) return;
-    this.snapshot.selectedGroupId = groupId;
-    this.snapshot.groupNameDraft = group.groupName;
-    this.snapshot.groupOrderDraft = group.order.toString();
-    this.snapshot.assignmentGroupDraft = group.groupName;
-    this.publish();
-  }
-  clearGroupEditor(identity?: string): void {
-    if (!this.admitted(identity)) return;
-    this.snapshot.selectedGroupId = 0;
-    this.snapshot.groupNameDraft = '';
-    this.snapshot.groupOrderDraft = '0';
-    this.publish();
-  }
-  saveGroup(identity?: string): void {
-    if (!this.mayWrite(identity)) return;
-    const name = this.snapshot.groupNameDraft, draft = this.snapshot.groupOrderDraft, order = Number(draft);
-    if (!/^-?\d+$/.test(draft) || !Number.isSafeInteger(order)) {
-      this.receipt('undispatched', 'failed', '分组顺序必须为整数');
-      return;
+  async saveGroup(draft: string, orderDraft: string, groupId: number, identity: string): Promise<BookshelfManagementSnapshot> {
+    if (!this.mayWrite(identity)) return this.currentSnapshot();
+    const order = Number(orderDraft), name = draft.trim(), group = this.group(groupId);
+    if (name === '' || name.length > 256) this.receipt('undispatched', 'failed', '分组名不能为空且不得超过 256 字符');
+    else if (!/^-?\d+$/.test(orderDraft) || !Number.isSafeInteger(order)) this.receipt('undispatched', 'failed', '分组顺序必须为整数');
+    else if (groupId === 0 || group !== undefined) {
+      const params: JsonObject = { groupName: name, order, enableRefresh: group?.enableRefresh ?? true, show: group?.show ?? true };
+      if (group !== undefined) params['groupId'] = group.groupId;
+      await this.dispatch(identity, group === undefined ? 'book-group.create' : 'book-group.update', params);
     }
-    const group = this.group(this.snapshot.selectedGroupId);
-    void this.dispatch(identity, (): Promise<BookGroup> => group === undefined ?
-      this.gateway.createGroup(name, order) : this.gateway.updateGroup(group, name, order),
-      (): void => this.clearGroupEditor(identity));
+    return this.currentSnapshot();
   }
   toggleGroupShown(groupId: number, identity?: string): void {
     const group = this.group(groupId);
-    if (group !== undefined) void this.dispatch(identity, (): Promise<BookGroup> => this.gateway.setGroupShown(group, !group.show));
+    if (group !== undefined) void this.dispatch(identity, 'book-group.update', { groupId, show: !group.show });
   }
   deleteGroup(groupId: number, identity?: string): void {
-    void this.dispatch(identity, (): Promise<boolean> => this.gateway.deleteGroup(groupId));
+    if (Number.isSafeInteger(groupId)) void this.dispatch(identity, 'book-group.delete', { groupId });
   }
   private group(groupId: number): BookGroup | undefined {
     return this.snapshot.data.groups.find((item: BookGroup): boolean => item.groupId === groupId);
   }
-  private book(sourceId: string, bookId: string): ShelfBook | undefined {
-    return this.snapshot.data.books.find((item: ShelfBook): boolean => item.sourceId === sourceId && item.bookId === bookId);
-  }
-  selectBook(sourceId: string, bookId: string, identity?: string): void {
-    if (!this.admitted(identity)) return;
-    const book = this.book(sourceId, bookId);
-    if (book === undefined) return;
-    this.snapshot.selectedSourceId = sourceId;
-    this.snapshot.selectedBookId = bookId;
-    this.snapshot.assignmentGroupDraft = book.group ?? '';
-    this.publish();
-  }
-  updateAssignmentGroup(value: string, identity?: string): void {
-    if (this.admitted(identity) && value.length <= 256) { this.snapshot.assignmentGroupDraft = value; this.publish(); }
-  }
-  assignSelectedBook(identity?: string): void {
-    const book = this.book(this.snapshot.selectedSourceId, this.snapshot.selectedBookId), group = this.snapshot.assignmentGroupDraft;
-    if (book !== undefined) void this.dispatch(identity, (): Promise<ShelfBook> => this.gateway.assignGroup(book, group));
-  }
-  async assignBookGroup(book: ShelfBook, group: string, identity: string): Promise<BookshelfManagementSnapshot> {
-    await this.dispatch(identity, (): Promise<ShelfBook> => this.gateway.assignGroup(book, group));
-    return this.currentSnapshot();
-  }
-  private dispatch<T>(identity: string | undefined, run: () => Promise<T>, committed?: () => void): Promise<void> {
-    if (!this.mayWrite(identity)) return Promise.resolve();
-    return this.queue(async (session: number): Promise<void> => {
-      if ((await this.write(session, run)).confirmed && this.active(session)) committed?.();
-    }, true);
+  assignBookGroup(book: ShelfBook, group: string, identity: string): Promise<BookshelfManagementSnapshot> {
+    return this.assignBooksGroup([book], group, identity);
   }
   async assignBooksGroup(books: ShelfBook[], group: string, identity: string): Promise<BookshelfManagementSnapshot> {
-    if (!this.mayWrite(identity) || books.length === 0) return this.currentSnapshot();
-    await this.queue(async (session: number): Promise<void> => {
-      const result: BookshelfBatchGroupResult[] = [];
-      for (const book of uniqueBooksByIdentity(books)) {
-        if (!this.active(session) || this.blocked()) break;
-        const write = await this.write(session, () => this.gateway.assignGroup(book, group));
-        result.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title,
-          confirmation: write.confirmation, readback: write.readback });
-      }
-      if (this.active(session)) {
-        this.snapshot.batchGroupResults = result;
-        this.publish();
-      }
-    }, true);
+    const changes = uniqueBooksByIdentity(books).map((book: ShelfBook): BookshelfChange =>
+      ({ method: 'bookshelf.group.assign', params: shelfGroupMutation(book, group), book }));
+    await this.dispatchChanges(identity, changes);
     return this.currentSnapshot();
   }
-  private async write<T>(session: number, work: () => Promise<T>): Promise<BookshelfBatchGroupWrite> {
-    const evidence = new ReaderWriteEvidence();
-    this.gateway.observeWrites(evidence, (): boolean => this.active(session));
-    let failure: string | undefined;
-    try { await work(); }
-    catch (error) { failure = (error as Error).message; }
-    finally { this.gateway.observeWrites(undefined); }
-    const state = this.gateway.mutationSnapshot();
-    const confirmation = state.blocked ? state.confirmation : evidence.confirmation();
-    if (!this.active(session)) return { confirmed: false, confirmation, readback: 'failed' };
-    this.snapshot.managementMutation = state;
-    this.receipt(confirmation, failure === undefined ? 'reading' : 'failed', failure);
-    if (failure !== undefined) return { confirmed: false, confirmation, readback: 'failed' };
-    const refreshed = await this.reload(session);
-    return { confirmed: confirmation === 'confirmed' && refreshed, confirmation, readback: refreshed ? 'succeeded' : 'failed' };
+  private dispatch(identity: string | undefined, method: BookshelfManagementMethod, params: JsonObject): Promise<void> {
+    return this.dispatchChanges(identity, [{ method, params }]);
+  }
+  private dispatchChanges(identity: string | undefined, changes: BookshelfChange[]): Promise<void> {
+    if (!this.mayWrite(identity) || changes.length === 0) return Promise.resolve();
+    return this.queue(async (session: number): Promise<void> => {
+      const batch: BookshelfBatchGroupResult[] = [];
+      let read = false;
+      for (const change of changes) {
+        if (!this.active(session) || this.blocked()) break;
+        const evidence = new ReaderWriteEvidence();
+        let failure: string | undefined;
+        try { await this.gateway.write(change.method, change.params, evidence, (): boolean => this.active(session)); }
+        catch (error) { failure = (error as Error).message; }
+        if (!this.active(session)) return;
+        const state = this.gateway.mutationSnapshot();
+        const confirmation = state.blocked ? state.confirmation : evidence.confirmation();
+        const readback: CommitReadbackPhase = failure === undefined || confirmation === 'confirmed' ? 'reading' : 'failed';
+        this.snapshot.managementMutation = state;
+        this.receipt(confirmation, readback, failure);
+        read = read || readback === 'reading';
+        const book = change.book;
+        if (book !== undefined) batch.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title, confirmation, readback });
+      }
+      if (!this.active(session)) return;
+      const readback = read && await this.reload(session) ? 'succeeded' : 'failed';
+      if (!this.active(session)) return;
+      for (const result of batch) if (result.readback === 'reading') result.readback = readback;
+      this.snapshot.batchGroupResults = batch;
+      this.publish();
+    }, true);
   }
   private async reload(session: number): Promise<boolean> {
     if (!this.active(session)) return false;

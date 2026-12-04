@@ -70,8 +70,7 @@ test('a cold plaintext rollback rechecks user admission before any physical rest
   try {
     await writeFile(file, original);
     const gateway = new LocalRecoveryGateway(runtime as never);
-    assert.equal(await gateway.pendingAction(), 'rollback');
-    assert.equal(await gateway.pendingNeedsPassphrase(), false);
+    assert.deepEqual(await gateway.pendingRecovery(), { action: 'rollback', needsPassphrase: false });
     const cancelledAtAdmission = async (): Promise<void> => {
       admissions++;
       throw new Error('User revoked admission');

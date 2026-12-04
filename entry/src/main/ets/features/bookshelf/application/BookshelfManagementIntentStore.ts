@@ -27,6 +27,7 @@ export interface BookshelfManagementMutationState {
   operationId?: string; sequence?: number; method?: BookshelfManagementMethod;
   sourceId?: string; bookId?: string; group?: string;
 }
+export interface BookshelfOriginalIdentity { operationId: string; method: BookshelfManagementMethod; }
 interface ManagementReceipt { binding: { operationId: string; sequence: number; payloadFingerprint: string };
   method: BookshelfManagementMethod; outcome: 'applied' | 'rejected'; data: JsonObject; ackFingerprint: string; }
 interface ManagementQuery { head?: { operationId: string; sequence: number; payloadFingerprint?: string };
@@ -95,7 +96,7 @@ export class BookshelfManagementIntentStore {
     });
   }
 
-  recover(qualify: OriginalQualification<unknown>, admitted: () => boolean, continuing: boolean = false):
+  recover(qualify: OriginalQualification<unknown>, admitted: () => boolean, continuation?: BookshelfOriginalIdentity):
     Promise<BookshelfManagementMutationState> {
     return BookshelfManagementIntentStore.lane.enqueue(async (): Promise<BookshelfManagementMutationState> => {
       try {
@@ -114,7 +115,8 @@ export class BookshelfManagementIntentStore {
           receipt = query.receipt;
           if (receipt === undefined) {
             this.state.canContinueOriginal = query.canApplySameOriginal;
-            if (!continuing || !query.canApplySameOriginal) return this.snapshot();
+            if (!query.canApplySameOriginal || continuation === undefined || original.operationId !== continuation.operationId ||
+              original.mutation.method !== continuation.method) return this.snapshot();
             await this.save(original);
             let sent = false;
             receipt = await this.apply(original, admitted, (): void => { sent = true; });
@@ -243,7 +245,9 @@ export class BookshelfManagementIntentStore {
     this.check();
     original.recordFingerprint = await sha256Hex(this.raw(original, false));
     this.check();
-    await replaceReaderAtomicSnapshot(this.path(), this.directory(), this.raw(original, true));
+    const path = this.path(), raw = this.raw(original, true);
+    await replaceReaderAtomicSnapshot(path, this.directory(), raw);
+    if (await fileIo.readText(path) !== raw) throw new Error('原书架记录写入尚未确认');
   }
   private async retire(original: BookshelfManagementIntent): Promise<void> {
     const retained = await this.load();
@@ -281,15 +285,10 @@ function fingerprint(value: unknown): boolean { return typeof value === 'string'
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : '书架操作未确认'; }
 
 export interface BookshelfManagementPort {
-  observeWrites(evidence: ReaderWriteEvidence | undefined, admitted?: () => boolean): void;
   mutationSnapshot(): BookshelfManagementMutationState;
-  recoverWrites(admitted: () => boolean, continueOriginal?: boolean): Promise<BookshelfManagementMutationState>;
+  recoverWrites(admitted: () => boolean, continuation?: BookshelfOriginalIdentity): Promise<BookshelfManagementMutationState>;
   load(): Promise<BookshelfManagementData>;
-  createGroup(name: string, order: number): Promise<BookGroup>;
-  updateGroup(group: BookGroup, name: string, order: number): Promise<BookGroup>;
-  setGroupShown(group: BookGroup, visible: boolean): Promise<BookGroup>;
-  deleteGroup(groupId: number): Promise<boolean>;
-  assignGroup(book: ShelfBook, group: string): Promise<ShelfBook>;
+  write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, current: () => boolean): Promise<void>;
 }
 
 export interface BookGroup {
@@ -326,39 +325,15 @@ function groupValue(raw: unknown): BookGroup {
     throw new Error('分组结果格式无效');
   return value as unknown as BookGroup;
 }
-function bookValue(raw: unknown): ShelfBook {
-  const value = object(raw);
-  for (const field of ['sourceId', 'bookId', 'title', 'author']) {
-    if (typeof value[field] !== 'string') throw new Error('书籍字段格式无效');
-  }
-  for (const field of ['group', 'coverUrl', 'intro', 'lastChapter']) {
-    if (value[field] !== undefined && value[field] !== null && typeof value[field] !== 'string') throw new Error('书籍元数据无效');
-  }
-  if (!Number.isSafeInteger(value['sortIndex']) || !Number.isSafeInteger(value['addedAt']) || (value['addedAt'] as number) < 0 ||
-    (value['lastReadAt'] != null && !Number.isSafeInteger(value['lastReadAt']))) throw new Error('书籍时间或顺序无效');
-  return value as unknown as ShelfBook;
-}
-function groupName(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed === '' || trimmed.length > 256) throw new Error('分组名不能为空且不得超过 256 字符');
-  return trimmed;
-}
-
 export class BookshelfManagementGateway implements BookshelfManagementPort {
   private readonly core: ReaderCoreGateway;
   private readonly intents: BookshelfManagementIntentStore;
-  private evidence?: ReaderWriteEvidence = undefined;
-  private admitted?: () => boolean = undefined;
 
   private readonly owner: ReaderRuntimeOwner;
   constructor(owner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(), intents?: BookshelfManagementIntentStore) {
     this.owner = owner;
     this.core = new ReaderCoreGateway(owner);
     this.intents = intents ?? BookshelfManagementIntentStore.forRuntime(owner);
-  }
-  observeWrites(evidence: ReaderWriteEvidence | undefined, admitted?: () => boolean): void {
-    this.evidence = evidence;
-    this.admitted = admitted;
   }
   mutationSnapshot(): BookshelfManagementMutationState { return this.intents.snapshot(); }
 
@@ -396,8 +371,9 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
       return;
     }
     if (method === 'bookshelf.group.assign') {
-      const book = bookValue(data['book']);
-      if (book.sourceId !== params['sourceId'] || book.bookId !== params['bookId'] || (book.group ?? '').trim() !== params['group'])
+      const book = object(data['book']), group = book['group'];
+      if (book['sourceId'] !== params['sourceId'] || book['bookId'] !== params['bookId'] ||
+        (group != null && typeof group !== 'string') || ((group as string | undefined) ?? '').trim() !== params['group'])
         throw new Error('分配结果与原请求不符');
       return;
     }
@@ -409,38 +385,12 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
     }
   }
 
-  async recoverWrites(current: () => boolean, continuing: boolean = false): Promise<BookshelfManagementMutationState> {
-    const qualify = (method: BookshelfManagementMethod, params: JsonObject, data: JsonObject): void => this.qualifyOriginal(method, params, data);
-    const state = await this.intents.recover(qualify, current, false);
-    return continuing && state.canContinueOriginal && state.method !== 'bookshelf.remove' && state.method !== 'bookshelf.removeBatch' ?
-      this.intents.recover(qualify, current, true) : state;
+  recoverWrites(current: () => boolean, continuation?: BookshelfOriginalIdentity): Promise<BookshelfManagementMutationState> {
+    return this.intents.recover((method, params, data) => this.qualifyOriginal(method, params, data), current,
+      isBookshelfRemovalMethod(continuation?.method) ? undefined : continuation);
   }
 
-  private write(method: BookshelfManagementMethod, params: JsonObject): Promise<JsonObject> {
-    const current = this.admitted;
-    return this.intents.execute(method, params, (actual: BookshelfManagementMethod, original: JsonObject, result: JsonObject): JsonObject => {
-      this.qualifyOriginal(actual, original, result);
-      return result;
-    }, this.evidence, (): boolean => ReaderRuntimeOwner.isCurrent(this.owner) && (current?.() ?? true));
-  }
-  async createGroup(name: string, order: number): Promise<BookGroup> {
-    if (!Number.isSafeInteger(order)) throw new Error('分组顺序无效');
-    return groupValue((await this.write('book-group.create', { groupName: groupName(name), order, enableRefresh: true, show: true }))['group']);
-  }
-  async updateGroup(group: BookGroup, name: string, order: number): Promise<BookGroup> {
-    if (!Number.isSafeInteger(group.groupId) || !Number.isSafeInteger(order)) throw new Error('分组标识或顺序无效');
-    return groupValue((await this.write('book-group.update', { groupId: group.groupId, groupName: groupName(name), order,
-      enableRefresh: group.enableRefresh, show: group.show }))['group']);
-  }
-  async setGroupShown(group: BookGroup, visible: boolean): Promise<BookGroup> {
-    return groupValue((await this.write('book-group.update', { groupId: group.groupId, show: visible }))['group']);
-  }
-  async deleteGroup(groupId: number): Promise<boolean> {
-    if (!Number.isSafeInteger(groupId)) throw new Error('分组标识无效');
-    return (await this.write('book-group.delete', { groupId }))['deleted'] === true;
-  }
-  async assignGroup(book: ShelfBook, group: string): Promise<ShelfBook> {
-    return bookValue((await this.write('bookshelf.group.assign',
-      { sourceId: book.sourceId, bookId: book.bookId, group: group.trim() }))['book']);
+  write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, current: () => boolean): Promise<void> {
+    return this.intents.execute(method, params, (actual, original, data): void => this.qualifyOriginal(actual, original, data), evidence, current);
   }
 }

@@ -20,6 +20,11 @@ export interface LocalRecoveryOutcome {
   missing?: number;
 }
 
+export interface LocalRecoveryPending {
+  action: 'restore' | 'rollback' | 'system';
+  needsPassphrase: boolean;
+}
+
 export type LocalRecoveryArchiveReceiver = (destination: string) => Promise<boolean>;
 export type LocalRecoveryArchiveConsumer = (path: string, sha256: string, size: number) => Promise<boolean>;
 
@@ -79,7 +84,7 @@ interface Journal extends Preview {
 }
 
 type Admission = () => Promise<void>;
-type RecoverResult = LocalRecoveryOutcome | WebDavMetadataCapture | LocalRecoveryArchiveProof;
+type RecoverResult = LocalRecoveryOutcome | WebDavMetadataCapture;
 interface MetadataCommit { committed: boolean; dispatched: boolean; }
 const ALWAYS_CURRENT = (): boolean => true;
 
@@ -116,18 +121,14 @@ export class LocalRecoveryGateway {
     this.directory = `${directory}/reader-local-recovery`;
   }
 
-  pending(): Promise<boolean> { return fileIo.access(this.journalPath()); }
+  private pending(): Promise<boolean> { return fileIo.access(this.journalPath()); }
 
-  async pendingAction(): Promise<'restore' | 'rollback' | 'system' | undefined> {
+  async pendingRecovery(): Promise<LocalRecoveryPending | undefined> {
     const journal = await this.readJournal();
     if (journal === undefined) return undefined;
-    if (isSystemRecovery(journal)) return 'system';
-    return journal.rollbackRequested === true ? 'rollback' : 'restore';
-  }
-
-  async pendingNeedsPassphrase(): Promise<boolean> {
-    const journal = await this.readJournal();
-    return journal !== undefined && !isSystemRecovery(journal) && journal.unprotected !== true;
+    const system = isSystemRecovery(journal);
+    return { action: system ? 'system' : journal.rollbackRequested ? 'rollback' : 'restore',
+      needsPassphrase: !system && journal.unprotected !== true };
   }
 
   clearPreview(): void {
@@ -200,8 +201,8 @@ export class LocalRecoveryGateway {
   }
 
   private async blocksExport(): Promise<boolean> {
-    const pending = await this.pendingAction();
-    return pending !== undefined && pending !== 'system';
+    const pending = await this.pendingRecovery();
+    return pending !== undefined && pending.action !== 'system';
   }
 
   private retained(original: Original, current: () => boolean): Promise<string | undefined> {
@@ -287,29 +288,15 @@ export class LocalRecoveryGateway {
   }
 
   inspectLocalFile(current: () => boolean): Promise<LocalRecoveryOutcome> {
-    return this.inspectSelection('', (path: string): Promise<boolean> => this.pickArchive(path, current), current, true);
-  }
-
-  inspectPackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
-    return this.inspectStagedPackage(passphrase, (path: string): Promise<boolean> => this.pickArchive(path, current), current);
-  }
-
-  inspectStagedPackage(passphrase: string, receive: LocalRecoveryArchiveReceiver,
-    current: () => boolean): Promise<LocalRecoveryOutcome> {
-    return this.inspectSelection(passphrase, receive, current, false);
-  }
-
-  private inspectSelection(passphrase: string, receive: LocalRecoveryArchiveReceiver,
-    current: () => boolean, detect: boolean): Promise<LocalRecoveryOutcome> {
-    return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
+    return this.perform('', async (work): Promise<LocalRecoveryOutcome> => {
       if (!await this.beginPreview(current)) return { state: 'interrupted' };
       const staged = `${work}/selected.readerbackup`;
-      if (!await receive(staged)) return { state: 'cancelled' };
+      if (!await this.pickArchive(staged, current)) return { state: 'cancelled' };
       this.checkCurrent(current);
       const sha256 = await recoveryHashFile(staged);
-      if (detect && await detectRecoveryFileFormat(staged) === 'encrypted') return this.publish(staged, sha256, current);
-      return this.previewArchive(staged, work, passphrase, sha256, current);
-    }, detect);
+      if (await detectRecoveryFileFormat(staged) === 'encrypted') return this.publish(staged, sha256, current);
+      return this.previewArchive(staged, work, '', sha256, current);
+    }, true);
   }
 
   unlockCandidatePackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
@@ -363,23 +350,6 @@ export class LocalRecoveryGateway {
       return this.accept(work, archive, bundleSha256, passphrase,
         async (): Promise<void> => this.checkCurrent(current), operationId, path);
     });
-  }
-
-  async verifyBackupArchive(path: string, passphrase: string, current: () => boolean): Promise<LocalRecoveryArchiveProof> {
-    const outcome = await this.perform(passphrase, async (work): Promise<LocalRecoveryArchiveProof> => {
-      this.checkCurrent(current);
-      if (!(await fileIo.lstat(path)).isFile()) this.reject();
-      await recoveryReserve(this.directory, 2 * await this.archiveSize(path));
-      const archive = await this.open(path, work, passphrase, current, true);
-      await this.checkOriginalsReadable(work, archive, current);
-      this.checkCurrent(current);
-      const hashes = new Set<string>();
-      for (const row of archive.rows) if (row.included && row.original !== null) hashes.add(row.original.sha256);
-      return { libraryId: archive.libraryId, createdAt: archive.createdAt, includedOriginals: Array.from(hashes).sort() };
-    });
-    this.checkCurrent(current);
-    if ('includedOriginals' in outcome) return outcome;
-    throw new Error('Backup archive verification failed');
   }
 
   applyPackage(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
@@ -552,20 +522,14 @@ export class LocalRecoveryGateway {
     return journal;
   }
 
-  private async checkOriginalsReadable(work: string, archive: Archive,
-    verificationCurrent?: () => boolean): Promise<void> {
+  private async checkOriginalsReadable(work: string, archive: Archive): Promise<void> {
     for (let index = 0; index < archive.rows.length; index++) {
       const row = archive.rows[index];
       if (!row.included || row.original === null) continue;
       const input: JsonObject = { bookId: row.bookId, fileName: `book.${row.original.sourceFormat}`,
         filePath: this.originalPath(work, index, row.original) };
-      const current = verificationCurrent ?? ALWAYS_CURRENT;
-      this.checkCurrent(current);
-      // Verification uses the pure parser to preserve any prepared import.
-      const summary = verificationCurrent === undefined ?
-        this.object(this.object((await this.request('import.parse', { kind: 'localBook', input }))['preview'])['summary']) :
-        await this.request('local_book.parse', input);
-      this.checkCurrent(current);
+      const parsed = await this.request('import.parse', { kind: 'localBook', input });
+      const summary = this.object(this.object(parsed['preview'])['summary']);
       const readability = this.object(summary['integrity'])['readability'];
       if (readability !== 'complete' && readability !== 'recoverable') this.reject();
     }
@@ -630,8 +594,7 @@ export class LocalRecoveryGateway {
     return archive;
   }
 
-  private async open(path: string, work: string, passphrase: string, current: () => boolean,
-    includeLibraryId: boolean = false): Promise<Archive> {
+  private async open(path: string, work: string, passphrase: string, current: () => boolean): Promise<Archive> {
     const plaintext = `${work}/quarantine`;
     let completed = false;
     try {
@@ -646,7 +609,7 @@ export class LocalRecoveryGateway {
         const content = decoded['content'], packageSha256 = decoded['packageSha256'];
         if (typeof content !== 'string' || typeof packageSha256 !== 'string') this.reject();
         const rows = this.decodeRows(decoded['rows'], false);
-        const inspection = await this.inspectCore(content, packageSha256, resolveCoreRecoveryPassphrase(passphrase), includeLibraryId);
+        const inspection = await this.inspectCore(content, packageSha256, resolveCoreRecoveryPassphrase(passphrase));
         const expected = inspection.rows;
         if (expected.length !== rows.length) this.reject();
         for (let index = 0; index < rows.length; index++) {

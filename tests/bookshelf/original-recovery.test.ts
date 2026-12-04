@@ -151,3 +151,67 @@ test('the accepted deletion keeps its original on disk until independently quali
   assert.equal(await readFile(path, 'utf8'), '');
   assert.equal(writes, 1);
 });
+
+test('a newer Core head without the exact receipt leaves the original blocked after restart', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-superseded-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, name);
+  let sent = 0, later = false;
+  const runtime = (): ReaderRuntimeOwner => ({
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: () => true,
+    async request(method: string, _params: BookshelfManagementIntent, options: { onDispatch?: () => void }) {
+      if (method.endsWith('.query')) return { data: { receipt: null, canApplySameOriginal: false,
+        head: later ? { operationId: '00000000-0000-4000-8000-000000000002/2', sequence: 2, payloadFingerprint: SHA('later') } : null } };
+      sent += 1;
+      options.onDispatch?.();
+      throw new Error('simulated transport loss');
+    },
+  }) as unknown as ReaderRuntimeOwner;
+  await assert.rejects(new BookshelfManagementIntentStore(runtime())
+    .execute('book-group.create', { groupName: 'Original' }, () => undefined, undefined, current), /transport loss/);
+  const prior = await readFile(path, 'utf8');
+  later = true;
+  const cold = new BookshelfManagementIntentStore(runtime());
+  const result = await cold.recover(() => assert.fail('head alone cannot qualify an original'), current,
+    { operationId: JSON.parse(prior).operationId, method: 'book-group.create' });
+  assert.equal(result.confirmation, 'unknown');
+  assert.equal(result.blocked, true);
+  assert.equal(result.canContinueOriginal, false);
+  assert.equal(await readFile(path, 'utf8'), prior);
+  assert.equal(sent, 1);
+});
+
+test('continuation applies only the operation identity and action shown to the user', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-continuance-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, name);
+  let sent = 0;
+  const owner = new BookshelfManagementIntentStore({
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: () => true,
+    async request(method: string, params: BookshelfManagementIntent, options: { onDispatch?: () => void }) {
+      if (method.endsWith('.query')) return { data: { head: null, receipt: null, canApplySameOriginal: params.operationId !== undefined } };
+      options.onDispatch?.();
+      sent += 1;
+      if (sent === 1) throw new Error('transport lost before Core admission');
+      assert.equal(params.mutation.params['groupName'], 'Held group');
+      return { data: receiptFor(params, { group: 'Held group' }) };
+    },
+  } as unknown as ReaderRuntimeOwner);
+  const qualify = (_method: string, _params: Record<string, unknown>, reply: Record<string, unknown>) =>
+    assert.equal(reply['group'], 'Held group');
+  await assert.rejects(owner.execute('book-group.create', { groupName: 'Held group' }, qualify, undefined, current), /transport lost/);
+  const prior = await readFile(path, 'utf8');
+  const held = JSON.parse(prior) as BookshelfManagementIntent;
+  const stale = await owner.recover(qualify, current, { operationId: 'retired-original/1', method: held.mutation.method });
+  assert.equal(stale.operationId, held.operationId);
+  assert.equal(stale.canContinueOriginal, true);
+  await owner.recover(qualify, current, { operationId: held.operationId, method: 'bookshelf.remove' });
+  assert.equal(sent, 1);
+  assert.equal(await readFile(path, 'utf8'), prior);
+  const result = await owner.recover(qualify, current, { operationId: held.operationId, method: held.mutation.method });
+  assert.equal(result.confirmation, 'confirmed');
+  assert.equal(await readFile(path, 'utf8'), '');
+  assert.equal(sent, 2);
+});
