@@ -3,11 +3,11 @@ import fileIo from '@ohos.file.fs';
 import picker from '@ohos.file.picker';
 import fileUri from '@ohos.file.fileuri';
 import util from '@ohos.util';
-import { errorMessageOf } from './ErrorMessage';
+import { errorMessageOf } from '../common/ErrorMessage';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { HttpExecuteHost } from '../platform/network/HttpExecuteHost';
 import type { ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
-import { readerVmJourneyImportDocument } from './diagnostics/ReaderVmJourneyData';
+import { readerVmJourneyImportDocument } from '../common/diagnostics/ReaderVmJourneyData';
 
 export const READER_JSON_DOCUMENT_LIMIT_BYTES = 16 * 1024 * 1024;
 const JSON_DOCUMENT_READ_CHUNK_BYTES = 64 * 1024;

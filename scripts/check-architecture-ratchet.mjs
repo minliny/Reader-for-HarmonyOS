@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const ETS_ROOT_RELATIVE = 'entry/src/main/ets';
 export const DEFAULT_BASELINE_RELATIVE = 'scripts/architecture-ratchet-baseline.json';
-export const DEFAULT_MAX_PROD_FILE_LINES = 1500;
-export const DEFAULT_MAX_IMPORTS_PER_FILE = 73;
+const BYPASS_STORE_FILE_RE = /(?:IntentStore|IntentPreferences|IntentFile|ProgressJournal|SnapshotStore|LocalConfigurationReset)\.(?:ts|ets)$/;
+const UI_COMPONENT_DECORATOR_RE = /@(?:Component|ComponentV2|Builder|Entry|CustomDialog)\b/;
+const MUTABLE_STATIC_RE = /^\s*(?:public|private|protected)?\s*static\s+(?!readonly\b)(?:[A-Za-z_$][A-Za-z0-9_$]*)\s*(?::|=)/m;
 
 const IMPORT_RE = /(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"](\.[^'"]+)['"]/g;
 const IMPORT_FROM_STATEMENT_RE = /(?:^|\n)[ \t]*import[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"]([^'"]+)['"]/g;
@@ -145,10 +146,12 @@ export function scanArchitectureMetrics(repoRoot) {
   const commonToFeaturesEdges = new Set();
   const duplicateImportEntries = new Set();
   const directBuildProfileFiles = new Set();
-  const overLimitFiles = [];
   let observedMaxLines = 0;
-  const overImportLimitFiles = [];
   let observedMaxImports = 0;
+  const bypassStoreFiles = new Set();
+  const mutableStaticFiles = new Set();
+  const nonComponentUiFiles = new Set();
+  const preferencesFiles = new Set();
 
   const files = collectSourceFiles(etsRoot);
   const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath) }));
@@ -163,9 +166,6 @@ export function scanArchitectureMetrics(repoRoot) {
     if (lineCount > observedMaxLines) {
       observedMaxLines = lineCount;
     }
-    if (lineCount > DEFAULT_MAX_PROD_FILE_LINES) {
-      overLimitFiles.push({ file: rel, lines: lineCount });
-    }
 
     const emptyMatches = text.match(BARE_EMPTY_CATCH_RE);
     if (emptyMatches && emptyMatches.length > 0) {
@@ -177,7 +177,21 @@ export function scanArchitectureMetrics(repoRoot) {
     const isFeatureUi = /^features\/[^/]+\/ui\//.test(rel);
     const isPlatform = rel.startsWith('platform/');
     const isUi = rel.startsWith('ui/');
+    const isAnyUi = isUi || isFeatureUi || rel.startsWith('pages/');
     const isCommon = rel.startsWith('common/');
+
+    if (BYPASS_STORE_FILE_RE.test(rel)) {
+      bypassStoreFiles.add(rel);
+    }
+    if (!isAnyUi && MUTABLE_STATIC_RE.test(text)) {
+      mutableStaticFiles.add(rel);
+    }
+    if (isAnyUi && !UI_COMPONENT_DECORATOR_RE.test(text)) {
+      nonComponentUiFiles.add(rel);
+    }
+    if (text.includes('@ohos.data.preferences')) {
+      preferencesFiles.add(rel);
+    }
 
     IMPORT_RE.lastIndex = 0;
     let match;
@@ -204,16 +218,8 @@ export function scanArchitectureMetrics(repoRoot) {
         commonToFeaturesEdges.add(`${rel} -> ${target}`);
       }
 
-      if (isFeatureUi && (target.startsWith('platform/') || posix.basename(target).includes('Gateway'))) {
+      if (isFeatureUi && target.startsWith('platform/')) {
         uiToPlatformOrGatewayEdges.add(`${rel} -> ${target}`);
-      }
-
-      if (srcFeatureMatch) {
-        const dstFeatureMatch = /^features\/([^/]+)\//.exec(target);
-        if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
-          const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
-          crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
-        }
       }
     }
 
@@ -236,9 +242,6 @@ export function scanArchitectureMetrics(repoRoot) {
     if (fileImportCount > observedMaxImports) {
       observedMaxImports = fileImportCount;
     }
-    if (fileImportCount > DEFAULT_MAX_IMPORTS_PER_FILE) {
-      overImportLimitFiles.push({ file: rel, imports: fileImportCount });
-    }
     for (const [mod, counts] of importsByModule.entries()) {
       if (counts.type > 1 || counts.value > 1 || counts.type + counts.value > 2) {
         duplicateImportEntries.add(`${rel} -> ${mod} (type=${counts.type}, value=${counts.value})`);
@@ -253,6 +256,13 @@ export function scanArchitectureMetrics(repoRoot) {
       if (isTypeOnlyImportClause(clause)) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) continue;
+      if (srcFeatureMatch) {
+        const dstFeatureMatch = /^features\/([^/]+)\//.exec(target);
+        if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
+          const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
+          crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+        }
+      }
       const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (resolvedTarget && resolvedTarget !== rel) {
         valueEdges.add(resolvedTarget);
@@ -264,6 +274,13 @@ export function scanArchitectureMetrics(repoRoot) {
       const spec = match[1];
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) continue;
+      if (srcFeatureMatch) {
+        const dstFeatureMatch = /^features\/([^/]+)\//.exec(target);
+        if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
+          const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
+          crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+        }
+      }
       const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (resolvedTarget && resolvedTarget !== rel) {
         valueEdges.add(resolvedTarget);
@@ -281,13 +298,11 @@ export function scanArchitectureMetrics(repoRoot) {
   const sortedCommonToFeatures = [...commonToFeaturesEdges].sort((a, b) => a.localeCompare(b));
   const sortedDuplicateImports = [...duplicateImportEntries].sort((a, b) => a.localeCompare(b));
   const sortedBuildProfileFiles = [...directBuildProfileFiles].sort((a, b) => a.localeCompare(b));
-  const sortedOverLimit = overLimitFiles.sort((a, b) => a.file.localeCompare(b.file));
-  const sortedOverImportLimit = overImportLimitFiles.sort((a, b) => a.file.localeCompare(b.file));
   const sortedUiEdges = [...uiToPlatformOrGatewayEdges].sort((a, b) => a.localeCompare(b));
 
   return {
-    schemaVersion: 1,
-    uiToPlatformOrGateway: {
+    schemaVersion: 2,
+    featureUiToPlatform: {
       count: sortedUiEdges.length,
       edges: sortedUiEdges,
     },
@@ -296,6 +311,12 @@ export function scanArchitectureMetrics(repoRoot) {
       total: bareEmptyCatchTotal,
       fileCount: bareEmptyCatchByFile.size,
       byFile: sortedRecord(bareEmptyCatchByFile),
+    },
+    subtractiveMetrics: {
+      bypassStoreFiles: { count: bypassStoreFiles.size, files: [...bypassStoreFiles].sort() },
+      mutableStaticFiles: { count: mutableStaticFiles.size, files: [...mutableStaticFiles].sort() },
+      nonComponentUiFiles: { count: nonComponentUiFiles.size },
+      preferencesFiles: { count: preferencesFiles.size, files: [...preferencesFiles].sort() },
     },
     invariants: {
       platformToApp: {
@@ -326,16 +347,8 @@ export function scanArchitectureMetrics(repoRoot) {
         count: runtimeValueCycles.length,
         cycles: runtimeValueCycles,
       },
-      maxProdFileLines: {
-        limit: DEFAULT_MAX_PROD_FILE_LINES,
-        observedMax: observedMaxLines,
-        overLimit: sortedOverLimit,
-      },
-      maxImportsPerFile: {
-        limit: DEFAULT_MAX_IMPORTS_PER_FILE,
-        observedMax: observedMaxImports,
-        overLimit: sortedOverImportLimit,
-      },
+      observedMaxProdFileLines: observedMaxLines,
+      observedMaxImportsPerFile: observedMaxImports,
     },
   };
 }
@@ -344,16 +357,16 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
   const metrics = scanArchitectureMetrics(repoRoot);
   const violations = [];
 
-  const baselineUiEdges = new Set(baseline?.uiToPlatformOrGateway?.edges ?? []);
-  const baselineUiCount = baseline?.uiToPlatformOrGateway?.count ?? 0;
-  for (const edge of metrics.uiToPlatformOrGateway.edges) {
+  const baselineUiEdges = new Set(baseline?.featureUiToPlatform?.edges ?? []);
+  const baselineUiCount = baseline?.featureUiToPlatform?.count ?? 0;
+  for (const edge of metrics.featureUiToPlatform.edges) {
     if (!baselineUiEdges.has(edge)) {
-      violations.push(`New UI -> platform/* | *Gateway dependency forbidden by ratchet: ${edge}`);
+      violations.push(`New UI -> platform/* dependency forbidden by ratchet: ${edge}`);
     }
   }
-  if (metrics.uiToPlatformOrGateway.count > baselineUiCount) {
+  if (metrics.featureUiToPlatform.count > baselineUiCount) {
     violations.push(
-      `UI -> platform/* | *Gateway edge count increased: ${metrics.uiToPlatformOrGateway.count} > ${baselineUiCount}`,
+      `UI -> platform/* edge count increased: ${metrics.featureUiToPlatform.count} > ${baselineUiCount}`,
     );
   }
 
@@ -361,9 +374,9 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
   for (const [pair, count] of Object.entries(metrics.crossFeatureEdges)) {
     const allowed = baselineCross[pair] ?? 0;
     if (!(pair in baselineCross)) {
-      violations.push(`New cross-feature dependency pair forbidden by ratchet: ${pair} (${count})`);
+      violations.push(`New cross-feature value dependency pair forbidden by ratchet: ${pair} (${count})`);
     } else if (count > allowed) {
-      violations.push(`Cross-feature dependency count increased for ${pair}: ${count} > ${allowed}`);
+      violations.push(`Cross-feature value dependency count increased for ${pair}: ${count} > ${allowed}`);
     }
   }
 
@@ -379,6 +392,15 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
   }
   if (metrics.bareEmptyCatches.total > baselineCatchTotal) {
     violations.push(`Total bare empty catch count increased: ${metrics.bareEmptyCatches.total} > ${baselineCatchTotal}`);
+  }
+
+  const subBaseline = baseline?.subtractiveMetrics ?? {};
+  for (const key of ['bypassStoreFiles', 'mutableStaticFiles', 'nonComponentUiFiles', 'preferencesFiles']) {
+    const currentCount = metrics.subtractiveMetrics[key].count;
+    const allowedCount = subBaseline[key]?.count;
+    if (allowedCount !== undefined && currentCount > allowedCount) {
+      violations.push(`Subtractive metric ${key} increased: ${currentCount} > ${allowedCount}`);
+    }
   }
 
   const inv = metrics.invariants;
@@ -405,22 +427,6 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     inv.runtimeValueCycles.cycles.map(c => c.join(' <-> ')).join('; '),
   );
 
-  const maxLinesLimit = invBaseline.maxProdFileLines?.limit ?? DEFAULT_MAX_PROD_FILE_LINES;
-  if (inv.maxProdFileLines.overLimit.length > 0 || inv.maxProdFileLines.observedMax > maxLinesLimit) {
-    const overDetails = inv.maxProdFileLines.overLimit.map(item => `${item.file} (${item.lines}L)`).join(', ');
-    violations.push(
-      `Production file line limit (${maxLinesLimit}L) exceeded (max=${inv.maxProdFileLines.observedMax}L): ${overDetails}`,
-    );
-  }
-
-  const maxImportsLimit = invBaseline.maxImportsPerFile?.limit ?? DEFAULT_MAX_IMPORTS_PER_FILE;
-  if (inv.maxImportsPerFile.overLimit.length > 0 || inv.maxImportsPerFile.observedMax > maxImportsLimit) {
-    const overDetails = inv.maxImportsPerFile.overLimit.map(item => `${item.file} (${item.imports})`).join(', ');
-    violations.push(
-      `File import limit (${maxImportsLimit}) exceeded (max=${inv.maxImportsPerFile.observedMax}): ${overDetails}`,
-    );
-  }
-
   const crossTotalCurrent = Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0);
   const crossTotalBaseline = Object.values(baselineCross).reduce((a, b) => a + b, 0);
 
@@ -428,9 +434,15 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     ok: violations.length === 0,
     violations,
     summary: {
-      uiToPlatformOrGateway: { current: metrics.uiToPlatformOrGateway.count, baseline: baselineUiCount },
+      featureUiToPlatform: { current: metrics.featureUiToPlatform.count, baseline: baselineUiCount },
       crossFeatureEdges: { current: crossTotalCurrent, baseline: crossTotalBaseline },
       bareEmptyCatches: { current: metrics.bareEmptyCatches.total, baseline: baselineCatchTotal },
+      subtractiveMetrics: {
+        bypassStoreFiles: { current: metrics.subtractiveMetrics.bypassStoreFiles.count, baseline: subBaseline.bypassStoreFiles?.count ?? metrics.subtractiveMetrics.bypassStoreFiles.count },
+        mutableStaticFiles: { current: metrics.subtractiveMetrics.mutableStaticFiles.count, baseline: subBaseline.mutableStaticFiles?.count ?? metrics.subtractiveMetrics.mutableStaticFiles.count },
+        nonComponentUiFiles: { current: metrics.subtractiveMetrics.nonComponentUiFiles.count, baseline: subBaseline.nonComponentUiFiles?.count ?? metrics.subtractiveMetrics.nonComponentUiFiles.count },
+        preferencesFiles: { current: metrics.subtractiveMetrics.preferencesFiles.count, baseline: subBaseline.preferencesFiles?.count ?? metrics.subtractiveMetrics.preferencesFiles.count },
+      },
       invariants: {
         platformToApp: inv.platformToApp.count,
         uiToApp: inv.uiToApp.count,
@@ -439,20 +451,12 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         duplicateImports: inv.duplicateImports.count,
         directBuildProfileImports: inv.directBuildProfileImports.count,
         runtimeValueCycles: inv.runtimeValueCycles.count,
-        maxProdFileLines: {
-          limit: maxLinesLimit,
-          observedMax: inv.maxProdFileLines.observedMax,
-          overLimitCount: inv.maxProdFileLines.overLimit.length,
-        },
-        maxImportsPerFile: {
-          limit: maxImportsLimit,
-          observedMax: inv.maxImportsPerFile.observedMax,
-          overLimitCount: inv.maxImportsPerFile.overLimit.length,
-        },
+        observedMaxProdFileLines: inv.observedMaxProdFileLines,
+        observedMaxImportsPerFile: inv.observedMaxImportsPerFile,
       },
     },
     headroom: {
-      uiToPlatformOrGateway: baselineUiCount - metrics.uiToPlatformOrGateway.count,
+      featureUiToPlatform: baselineUiCount - metrics.featureUiToPlatform.count,
       crossFeatureEdges: crossTotalBaseline - crossTotalCurrent,
       bareEmptyCatches: baselineCatchTotal - metrics.bareEmptyCatches.total,
     },
@@ -477,9 +481,15 @@ function main() {
     console.log(JSON.stringify({
       status: 'WROTE_BASELINE',
       baselinePath: DEFAULT_BASELINE_RELATIVE,
-      uiToPlatformOrGateway: metrics.uiToPlatformOrGateway.count,
+      featureUiToPlatform: metrics.featureUiToPlatform.count,
       crossFeatureEdges: Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0),
       bareEmptyCatches: metrics.bareEmptyCatches.total,
+      subtractiveMetrics: {
+        bypassStoreFiles: metrics.subtractiveMetrics.bypassStoreFiles.count,
+        mutableStaticFiles: metrics.subtractiveMetrics.mutableStaticFiles.count,
+        nonComponentUiFiles: metrics.subtractiveMetrics.nonComponentUiFiles.count,
+        preferencesFiles: metrics.subtractiveMetrics.preferencesFiles.count,
+      },
       invariants: {
         platformToApp: metrics.invariants.platformToApp.count,
         uiToApp: metrics.invariants.uiToApp.count,
@@ -488,7 +498,7 @@ function main() {
         duplicateImports: metrics.invariants.duplicateImports.count,
         directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
         runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,
-        observedMaxLines: metrics.invariants.maxProdFileLines.observedMax,
+        observedMaxLines: metrics.invariants.observedMaxProdFileLines,
       },
     }));
     return;

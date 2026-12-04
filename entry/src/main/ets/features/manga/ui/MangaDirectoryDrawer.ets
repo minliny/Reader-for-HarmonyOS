@@ -18,8 +18,8 @@ import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDi
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { mangaUsesPersistentDirectory, mangaDirectoryColumnWidth } from './MangaLayoutPolicy';
-import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
-import { mangaDirectoryDisplay } from './MangaDirectoryDisplay';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { mangaDirectoryDisplay } from '../../../ui/patterns/MangaDirectoryDisplay';
 import { MangaReadingDirectoryFallback } from './MangaReadingDirectoryFallback';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import type { MangaSessionController } from '../application/MangaSessionController';

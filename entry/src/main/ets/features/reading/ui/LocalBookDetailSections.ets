@@ -1,4 +1,4 @@
-import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconAction';
@@ -31,7 +31,7 @@ import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSu
 import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import {
   DEFAULT_DETAIL_MANGA_GEOMETRY_SPEC,
   DETAIL_DOCK_HEIGHT,

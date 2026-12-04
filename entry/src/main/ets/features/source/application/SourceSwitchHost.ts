@@ -7,15 +7,15 @@ import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGatewa
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
 import { MangaSourceSwitchIntents, type MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';
-import type { MangaSwitchProposal } from '../../../app/services/MangaSourceSwitchService';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwitchGateway';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingSessionFlowGateway } from '../../../app/services/ReadingSessionService';
 import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingProgressState,
   type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
 import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
-import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
+import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
+import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, retainSourceSwitchSearchTiming, sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
   type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchSweepProgress,
   type SourceSwitchProbeQuery, type SourceSwitchDiscoveryOutcome } from './SourceSwitchGateway';

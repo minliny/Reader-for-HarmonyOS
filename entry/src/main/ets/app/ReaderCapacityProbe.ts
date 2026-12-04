@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { ReaderStartupTrace, type ReaderCapacityCounters, type ReaderCapacityObservation } from './ReaderStartupTrace.ts';
+import { ReaderStartupTrace, type ReaderCapacityCounters, type ReaderCapacityObservation } from '../common/ReaderStartupTrace.ts';
 
 export function readerCapacityProbeEnabled(debug: boolean, mode: string, requested: Object | undefined): boolean {
   return debug === true && mode === 'debug' && requested === true;

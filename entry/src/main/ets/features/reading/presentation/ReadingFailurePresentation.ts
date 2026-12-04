@@ -1,5 +1,5 @@
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import { READING_CATALOG_SOURCE_SWITCH_PENDING, type RemoteReadingTocDiagnostic } from '../application/RemoteReadingContract.ts';
+import { READING_CATALOG_SOURCE_SWITCH_PENDING, type RemoteReadingTocDiagnostic } from '../../../common/reading/RemoteReadingContract.ts';
 
 /** Public copy only. The owning operation retains the original diagnostic. */
 export function readingFailureHint(code: string, kind?: RemoteReadingFailureKind,

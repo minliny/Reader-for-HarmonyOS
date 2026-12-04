@@ -6,10 +6,10 @@ import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { resolveDrawerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
-import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
+import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { SourceSwitchWindow } from './SourceSwitchWindow';
 import { FrameCallback } from '@kit.ArkUI';
 

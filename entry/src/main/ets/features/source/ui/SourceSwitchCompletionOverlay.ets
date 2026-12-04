@@ -1,5 +1,5 @@
 import { ReaderPaperBackground } from '../../../app/composition/ReaderPaperBackgroundBridge';
-import type { ReaderAppearanceTheme } from '../../../app/services/ReaderAppearanceState';
+import type { ReaderAppearanceTheme } from '../../reading/application/ReaderAppearanceState';
 
 /** Paper wash for an already-confirmed source switch. The reader admits the
  * reveal and publishes its message through the shared feedback host. */

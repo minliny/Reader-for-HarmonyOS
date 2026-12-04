@@ -18,7 +18,7 @@ import { readerReadingTopBarFontsReady, readerReadingTopBarHeight } from '../../
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import { remoteReadingFailureKindOf, type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import { RemoteReadingGatewayError } from '../application/RemoteReadingContract';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry';

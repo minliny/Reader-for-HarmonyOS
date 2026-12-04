@@ -2,12 +2,12 @@ import { readBookSearchPageReceipt, type BookSearchPageReceipt } from '../../../
 import { bookTitleAuthorKey, readBookAuthorIdentity, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { readBookSearchTiming } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
-import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
+import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../common/ErrorMessage';
 import { SearchBookProjection, type SearchBookPatch } from './SearchBookProjection';
-import type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
-export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
+import type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from '../../../common/SearchContracts';
+export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from '../../../common/SearchContracts';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   classifyReaderSource,

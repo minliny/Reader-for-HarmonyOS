@@ -1,5 +1,5 @@
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
-import type { ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 
 /** A directory proof authorizes entry into one target, until Core acknowledges
  * its position. The reusable chapter body never owns that selection authority. */

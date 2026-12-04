@@ -1,8 +1,8 @@
 import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
 import type { JsonObject } from '@reader/core-harmony';
-import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { SearchBook, SearchBookVariable, SearchSource } from './SearchTypes';
+import type { SearchBook, SearchBookVariable, SearchSource } from '../../../common/SearchContracts';
 
 export interface SearchBookPatch {
   upserted: SearchBook[];

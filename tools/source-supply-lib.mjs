@@ -6,7 +6,7 @@
 // entry/src/main/ets/app/BundledBookSourceSupply.ts and must stay byte-identical.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { classifyReaderSource } from '../entry/src/main/ets/features/source/application/ReaderSourceCategory.ts';
+import { classifyReaderSource } from '../entry/src/main/ets/common/ReaderSourceCategory.ts';
 
 export function isExternalBundledSource(source) {
   return classifyReaderSource({

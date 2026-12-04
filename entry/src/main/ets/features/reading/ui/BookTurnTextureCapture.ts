@@ -1,4 +1,4 @@
-import { errorMessageOf } from '../../../app/ErrorMessage.ts';
+import { errorMessageOf } from '../../../common/ErrorMessage.ts';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 
 export const BOOK_TURN_TEXTURE_PREVIOUS = 0;

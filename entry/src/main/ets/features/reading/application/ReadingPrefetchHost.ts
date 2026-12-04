@@ -1,10 +1,10 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from './RemoteReadingFlowGateway';
-import type { LocalReadingTocEntry } from './LocalReadingFlowTypes';
-import type { RemoteReadingIdentity } from './RemoteReadingContract';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { sameRemoteSessionEvidence, canAppendRemoteReadingCatalog } from './RemoteReadingEvidence';
 import { DEEP_PREFETCH_STEP_INTERVAL_MS, deepPrefetchAllowed, hasDeepPrefetchLowWater,
   immediateReadingPrefetchWindow, nextDeepPrefetchChapter,

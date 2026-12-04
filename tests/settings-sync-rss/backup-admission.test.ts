@@ -6,10 +6,6 @@ import {
   sameReaderSystemMigration,
   type ReaderSystemMigrationManifest,
 } from '../../entry/src/main/ets/backup/ReaderSystemMigrationPolicy.ts';
-import type { LocalRecoveryArchiveProof } from
-  '../../entry/src/main/ets/features/bookshelf/application/LocalRecoveryGateway.ts';
-import { webDavReplacementAdmission } from
-  '../../entry/src/main/ets/features/sync/application/WebDavLibraryBackupPolicy.ts';
 
 const manifest: ReaderSystemMigrationManifest = {
   format: 'reader.system-migration',
@@ -46,30 +42,4 @@ test('system migration retries only the exact same staged archive', () => {
   ]) {
     assert.equal(sameReaderSystemMigration(manifest, changed), false);
   }
-});
-
-test('WebDAV retirement requires authenticated same-library chronology and retained originals', () => {
-  const original: LocalRecoveryArchiveProof = {
-    libraryId: 'a'.repeat(32), createdAt: 100, includedOriginals: ['b'.repeat(64), 'c'.repeat(64)],
-  };
-  const newer: LocalRecoveryArchiveProof = { ...original, createdAt: 200 };
-  assert.deepEqual(webDavReplacementAdmission(original, newer), {
-    state: 'admitted', libraryId: original.libraryId, createdAt: newer.createdAt,
-  });
-  for (const unverified of [
-    { ...newer, libraryId: 'd'.repeat(32) },
-    { ...newer, libraryId: undefined },
-    { ...newer, createdAt: undefined },
-    { ...newer, createdAt: 99 },
-    { ...newer, createdAt: 100 },
-    { ...newer, createdAt: Number.NaN },
-  ]) {
-    assert.deepEqual(webDavReplacementAdmission(original, unverified), { state: 'replacementUnverified' });
-  }
-  assert.deepEqual(webDavReplacementAdmission({ ...original, libraryId: undefined }, newer), {
-    state: 'replacementUnverified',
-  });
-  assert.deepEqual(webDavReplacementAdmission(original, { ...newer, includedOriginals: ['c'.repeat(64)] }), {
-    state: 'replacementMissingOriginals',
-  });
 });

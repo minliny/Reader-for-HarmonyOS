@@ -1,8 +1,8 @@
-import type { RemoteReadingSession, RemoteReadingPreparedChapter } from './ReadingFlowContracts';
-export type { RemoteReadingPreparedChapter } from './ReadingFlowContracts';
-import { mergeRemoteReadingVariables } from './RemoteReadingContract';
+import type { RemoteReadingSession, RemoteReadingPreparedChapter } from '../../../common/reading/ReadingFlowTypes';
+export type { RemoteReadingPreparedChapter } from '../../../common/reading/ReadingFlowTypes';
+import { mergeRemoteReadingVariables } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
-import { captureRemotePositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import { captureRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 
 /** Metadata changes do not alter canonical acquisition identity. Legacy
  * snapshots may only share evidence while their original arrays survive. */

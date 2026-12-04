@@ -2,7 +2,7 @@ import type {
   LocalReadingChapterContentMetric,
   LocalReadingContentMetrics,
   LocalReadingTocEntry,
-} from './LocalReadingFlowTypes';
+} from '../../../common/reading/LocalReadingFlowTypes';
 
 export type LocalReadingWholeBookAnchor = {
   chapterIndex: number;

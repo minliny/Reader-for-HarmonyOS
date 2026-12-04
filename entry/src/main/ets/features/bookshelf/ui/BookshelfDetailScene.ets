@@ -1,4 +1,4 @@
-import type { RetainedShareFile } from '../../../app/services/ReaderShareActions';
+import type { RetainedShareFile } from '../../reading/application/ReaderShareActions';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingEntryPresentation, remoteContentVerdictLabel } from '../../../app/composition/ReadingEntryPresentationBridge';

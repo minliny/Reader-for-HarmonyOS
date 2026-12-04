@@ -1,4 +1,4 @@
-import { readerVmJourneyFixtureActive } from './diagnostics/ReaderPublicFixtureScope.ts';
+import { readerVmJourneyFixtureActive } from '../common/diagnostics/ReaderPublicFixtureScope.ts';
 
 /**
  * Product-surface admission for the shipping HarmonyOS application.

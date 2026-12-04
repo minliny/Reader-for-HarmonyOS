@@ -1,9 +1,9 @@
-import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { TOK_SPACE_CONTROL_INLINE } from '../../../ui/foundation/ReaderTokens';

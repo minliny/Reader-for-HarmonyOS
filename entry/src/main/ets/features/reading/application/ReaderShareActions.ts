@@ -1,4 +1,4 @@
-import type { ReadingBookDetail } from '../presentation/ReadingBookDetail';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type {
   ReaderShareText,
   ReaderShareFile,

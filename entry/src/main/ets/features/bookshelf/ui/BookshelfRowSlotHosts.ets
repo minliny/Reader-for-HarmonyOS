@@ -9,7 +9,7 @@ import { CoverProgressBadge } from '../../../ui/patterns/CoverProgressBadge';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import { noCoverFooterInsets } from '../../../ui/patterns/NoCoverLayout';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';
+import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import {
   BOOKSHELF_GRID_TEXT_GAP,

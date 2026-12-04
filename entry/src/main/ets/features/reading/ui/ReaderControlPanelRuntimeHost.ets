@@ -18,7 +18,7 @@ import hilog from '@ohos.hilog';
 import type { ReaderControlGestureConfig } from './ReaderControlGestureDriver';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { ReaderControlGeometry } from './ReaderControlGeometry';
-import { ReaderControlPlacement, readerControlAlignment, type ReaderControlAlignment } from './ReaderControlPlacement';
+import { ReaderControlPlacement, readerControlAlignment, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import { subscribeReaderHoldingHand, type ReaderHoldingHandSubscriptionStatus } from '../application/ReadingPlatformBridge';
 import type { ReaderHoldingHand } from '../../../common/ReaderHoldingHand';
 import curves from '@ohos.curves';

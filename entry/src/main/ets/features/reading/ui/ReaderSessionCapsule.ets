@@ -10,7 +10,7 @@ import { readerSessionCapsuleColor } from './ReaderSessionCapsulePaint';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 

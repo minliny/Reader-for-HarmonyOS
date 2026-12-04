@@ -1,7 +1,7 @@
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
-import type { SourceSwitchPresentation } from '../../../app/composition/SourceSwitchPresentationBridge';
+import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
-import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerEmptyPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -12,7 +12,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { MangaReadingSurface } from '../../../app/composition/MangaReadingSurfaceBridge';
 import type { ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -25,14 +25,14 @@ import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
 import { SourceSwitchPanel } from '../../../app/composition/SourceSwitchPanelBridge';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type {
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderDirectoryMarkerState';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type { RemoteReadingIdentity } from '../application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass';

@@ -43,7 +43,7 @@ import { sourceSwitchNovelChapter, sourceSwitchNovelLatency, sourceSwitchSearchL
   sourceSwitchNovelDiscoveryActionVisibleHeight, sourceSwitchNovelDiscoveryActionHitHeight,
   sourceSwitchNovelTimingWidth, sourceSwitchNovelFilterRowHeight, sourceSwitchNovelToolbarHeight,
   sourceSwitchCandidateMatches, sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
-import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
+import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 
 class SourceSwitchLayoutFrame extends ReaderPostLayoutFrame {}
 

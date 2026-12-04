@@ -1,12 +1,12 @@
 import url from '@ohos.url';
 import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import type { JsonObject } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
-import type { RuleSubscriptionStep } from '../../../app/services/RulesMutationIntentStore';
+import type { RuleSubscriptionStep } from '../../settings/application/RulesMutationIntentStore';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceTransferPublication';
 import type {
@@ -34,7 +34,7 @@ import type {
   SourcePatch,
   SourceReportClearOutcome,
   SourceSubscriptionDocument,
-} from './SourceGatewayTypes';
+} from '../../../common/SourceContracts';
 import {
   MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
   parseBookSourceDocument,
@@ -98,7 +98,7 @@ export type {
   SourceReportClearOutcome,
   SourceSubscriptionDocument,
   SourceSubscriptionItem,
-} from './SourceGatewayTypes';
+} from '../../../common/SourceContracts';
 
 /**
  * Feature-local gateway for Source Management. Owns the `source.list` and

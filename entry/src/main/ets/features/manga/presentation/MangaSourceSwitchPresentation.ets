@@ -1,9 +1,9 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { errorMessageOf } from '../../../app/ErrorMessage';
-import type { SourceSwitchPresentation } from '../../../app/composition/SourceSwitchPresentationBridge';
-import type { SourceSwitchHost } from '../../../app/services/SourceSwitchHost';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
+import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';
 import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchGateway, type SourceSwitchProbeQuery } from '../../../app/services/SourceSwitchService';
 import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -14,7 +14,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import { MangaSessionGateway } from '../application/MangaSessionGateway';
 import { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired, type MangaSwitchProposal } from '../application/MangaSourceSwitchGateway';
 import { MangaSwitchRecoveryError } from '../application/MangaSourceSwitchIntents';
-import type { MangaProgressToken } from '../application/MangaContract';
+import type { MangaProgressToken } from '../../../common/MangaContracts';
 
 export interface MangaSourceSwitchScene {
   owner?: ReaderRuntimeOwner;

@@ -1,11 +1,11 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReadingCommit } from '../application/ReadingCommit';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
 import type { ReadingEntryPresentation } from './ReadingEntryPresentation';
 import { sameRemoteSessionEvidence } from '../application/RemoteReadingEvidence';
 import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchLease } from '../application/ReadingPrefetchHost';
-import type { SourceSwitchPendingTransaction } from '../../../app/services/SourceSwitchHost';
+import type { SourceSwitchPendingTransaction } from '../../source/application/SourceSwitchHost';
 import { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 
 export interface ReadingCommitScene {

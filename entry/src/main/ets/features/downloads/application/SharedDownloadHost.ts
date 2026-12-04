@@ -1,4 +1,4 @@
-import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from '../../../app/ReaderCoreGateway';

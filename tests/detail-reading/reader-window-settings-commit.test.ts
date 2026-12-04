@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { completeReaderWindowSettingsCommit, type ReaderWindowSettingsCommitPort } from '../../entry/src/main/ets/features/reading/application/ReaderWindowSettingsCommit';
-import { createDefaultReaderSettingsSnapshot, safeReaderWindowSettingsFallback, type ReaderSettingsSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderSettingsState';
+import { createDefaultReaderSettingsSnapshot, safeReaderWindowSettingsFallback, type ReaderSettingsSnapshot } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
 
 const before = createDefaultReaderSettingsSnapshot();
 const requested: ReaderSettingsSnapshot = { ...before, hideStatusBar: true };

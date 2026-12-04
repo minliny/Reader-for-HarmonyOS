@@ -2,7 +2,7 @@ import { mangaDirectoryDisplay, type MangaDirectoryDisplayProjection } from '../
 import { mangaDirectoryDownloadStatusText, mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryNodePlacements, mangaDirectorySameNodeRun, type MangaDirectoryNodePlacement } from '../../../ui/patterns/MangaDirectoryLayout';
 import type { ReaderDirectoryNavigationNode, ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
 import type { ReaderDirectoryLoadedPage, ReaderDirectoryNavigationDataSource, ReaderDirectoryNavigationItem } from './ReaderDirectoryNavigationDataSource';
 

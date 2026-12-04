@@ -2,7 +2,7 @@ import { PullToRefresh, PullDirection } from '../vendor/pulltorefresh/PullToRefr
 import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerMotionDurationMs } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion';
-import type { MangaManifest } from '../application/MangaContract';
+import type { MangaManifest } from '../../../common/MangaContracts';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import type { MangaStripRow } from './MangaStripProjection';
 import type { MangaRowRetryVisit } from './MangaReadingViewportGeometry';

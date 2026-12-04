@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { DEFAULT_READER_SMART_GESTURES, normalizeReaderSmartGestureSettings,
   type ReaderSmartGestureSettings } from '../features/reading/application/ReaderSmartGesturePolicy';
 

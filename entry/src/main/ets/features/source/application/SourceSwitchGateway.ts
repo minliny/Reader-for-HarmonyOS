@@ -3,15 +3,15 @@ import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata'
 import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
+import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
-import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../app/ErrorMessage';
+import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   classifyReaderSource,
   readerSourceCategoryIsText,
   readerSourceCategoryIsReadable,
-} from './ReaderSourceCategory';
+} from '../../../common/ReaderSourceCategory';
 import { sourceSwitchProviderFamilyKey } from './SourceSwitchProviderFamily';
 import { SourceSwitchPublicationFlush } from './SourceSwitchPublicationFlush';
 import {
@@ -44,7 +44,7 @@ import {
   type SourceSwitchTargetTocEntry,
   type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
-} from './SourceSwitchTypes';
+} from '../../../common/SourceSwitchContracts';
 import {
   assertNonBlankString,
   decodeCachedCandidate,

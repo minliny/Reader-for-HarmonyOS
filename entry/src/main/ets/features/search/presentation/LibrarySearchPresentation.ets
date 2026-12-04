@@ -1,12 +1,12 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../../app/services/BookAcquisitionCoordinator';
+import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
 import { readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
 import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
-import type { RemoteReadingEntryInput } from '../../../app/services/ReadingEntryHost';
+import type { RemoteReadingEntryInput } from '../../reading/application/ReadingEntryHost';
 import { readingEntryInputForShelfSnapshot } from '../../../app/services/ReadingEntryDto';
 import { readingFailureHint } from '../../../app/services/ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';

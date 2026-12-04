@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { READER_SHEET_CLOSE_MS } from '../../entry/src/main/ets/ui/foundation/ProductMotionTiming.ts';
-import { SourceSwitchSurfaceLifecycle, type SourceSwitchSurfaceSnapshot } from '../../entry/src/main/ets/features/source/presentation/SourceSwitchSurfaceLifecycle.ts';
+import { SourceSwitchSurfaceLifecycle, type SourceSwitchSurfaceSnapshot } from '../../entry/src/main/ets/common/SourceSwitchSurfaceLifecycle.ts';
 
 test('an owner close releases its native surface without a child frame or transition callback', context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });

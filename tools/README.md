@@ -106,7 +106,6 @@ node tools/reader-hdc-preflight.mjs \
 | --- | --- |
 | `diagnostics/manga-capacity-maintenance.mjs` | 漫画容量维护诊断 |
 | `diagnostics/shared-download-host-recovery.mjs` | 共享下载 Host 恢复诊断 |
-| `diagnostics/retired-arkts/` | 已退役诊断/结构夹具的只读归档（含原 `pages/` 夹具与 `message-entrypoints.json` 快照），不再参与构建或测试 |
 
 ## 第三方源码
 

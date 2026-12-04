@@ -3,7 +3,7 @@ import { registerReadingEntryMemoryRelease } from './ReadingEntryHandoff';
 import { readingChapterLayoutMap, readingChapterTextIdentity } from './ReadingSurfaceLayoutMap';
 import { readingChapterMatchesDirectoryProof } from './ReadingChapterOpening';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 
 function documentBytes(chapter: ReadingSessionChapter): number {
   // Text plus the lazily shared UTF-16/scalar maps, not native textures.

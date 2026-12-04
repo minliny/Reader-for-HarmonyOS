@@ -1,4 +1,4 @@
-import { errorMessageOf } from './ErrorMessage';
+import { errorMessageOf } from '../common/ErrorMessage';
 
 export type ReaderStartupStorageFailureReason =
   'storage-schema-too-new' |

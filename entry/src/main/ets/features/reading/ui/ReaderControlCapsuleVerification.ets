@@ -1,5 +1,5 @@
 import { FrameNode, UIContext } from '@kit.ArkUI';
-import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace';
+import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import { readReaderControlNativeActors, type MotionActor } from './ReaderControlVerificationMotion';

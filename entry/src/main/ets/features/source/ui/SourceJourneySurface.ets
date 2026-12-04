@@ -19,7 +19,7 @@ import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { readerDetailSceneOpacity, readerRouteMotionPose } from '../../../app/navigation/ReaderRouteMotionModel';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData,
   SourceGroupMutateParams, SourceGroupRecord } from '../../../common/SourceContracts';
 import type { SourceV9CheckOptions } from '../application/SourceOrchestrator';
@@ -31,7 +31,7 @@ import { sourceV9BlocksOuterBackPreview, sourceV9ForegroundPane, sourceV9GroupRo
 import type { SourceToolsSelection } from '../application/SourceToolsOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 import { SourceLoginOverlay } from './SourceLoginOverlay';
-import type { SourceLoginFormState } from '../application/SourceLoginSession';
+import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 interface SourceJourneyPaneOpening {

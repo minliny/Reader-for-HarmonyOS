@@ -31,7 +31,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
@@ -41,7 +41,7 @@ import { createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable,
   isReaderScreenDirectionAvailable, isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable,
   readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderScreenDirection,
   type ReaderScreenTimeout, type ReaderSettingsSnapshot, type ReaderSettingsToggleKey,
-  type ReaderWidePageLayout } from '../application/ReaderSettingsState';
+  type ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 
 import { readerControlSettingsLabel, readerControlSettingsBar, readerControlSettingsChoice, readerControlSettingsScreenTitle, readerControlSettingsAddedGroup, readerControlSettingsAddedChild, sampleReaderControlSettings, type ReaderControlSettingsFrame, type ReaderControlSettingsGroup, type ReaderControlSettingsAddedGroup, type ReaderControlSettingsMinimumProfile } from './ReaderControlSettingsGeometry';
 

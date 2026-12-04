@@ -1,7 +1,7 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
-import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../application/ReaderSettingsState';
+import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 import { READER_BOOKMARK_RIBBON_REST_EXPOSED_VP, READER_BOOKMARK_RIBBON_WIDTH }
   from '../presentation/ReaderPageBookmarkModel';
 import {

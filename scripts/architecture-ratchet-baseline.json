@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "uiToPlatformOrGateway": {
+  "schemaVersion": 2,
+  "featureUiToPlatform": {
     "count": 0,
     "edges": []
   },
@@ -9,6 +9,103 @@
     "total": 0,
     "fileCount": 0,
     "byFile": {}
+  },
+  "subtractiveMetrics": {
+    "bypassStoreFiles": {
+      "count": 8,
+      "files": [
+        "app/ReaderHostSnapshotStore.ts",
+        "features/bookshelf/application/BookshelfManagementIntentStore.ts",
+        "features/downloads/application/SharedDownloadIntentPreferences.ts",
+        "features/reading/application/ReadingProgressIntentFile.ts",
+        "features/reading/application/ReadingProgressJournal.ts",
+        "features/settings/application/LocalConfigurationReset.ts",
+        "features/settings/application/RulesMutationIntentStore.ts",
+        "features/source/application/SourceSwitchIntentStore.ts"
+      ]
+    },
+    "mutableStaticFiles": {
+      "count": 54,
+      "files": [
+        "app/ReaderAppearancePreferences.ts",
+        "app/ReaderContinuationState.ts",
+        "app/ReaderControlPlacementPreferences.ts",
+        "app/ReaderCustomFontHost.ts",
+        "app/ReaderNavigationAppearancePreferences.ts",
+        "app/ReaderRuntimeOwner.ts",
+        "app/ReaderSmartGesturePreferences.ts",
+        "app/ReaderStartupContentOwner.ts",
+        "app/ReaderThemeHost.ts",
+        "app/ReaderTtsPrivacyPreferences.ts",
+        "app/ReaderWindowCoordinator.ts",
+        "app/composition/ReaderAppShortcutHost.ts",
+        "app/composition/ReaderLibraryAcquisitionBinding.ts",
+        "app/composition/system-open/ReaderSystemFileOpenHost.ts",
+        "app/composition/system-open/ReaderSystemFileOpenQueue.ts",
+        "app/diagnostics/ReaderAppearancePixelProbe.ets",
+        "app/diagnostics/ReaderUIVerificationProbe.ts",
+        "app/navigation/ReaderSystemFileOpenNavigationHost.ts",
+        "common/MangaBookPresentation.ts",
+        "common/ReaderStartupTrace.ts",
+        "entryability/EntryAbility.ets",
+        "features/bookshelf/application/BookshelfHost.ets",
+        "features/bookshelf/application/BookshelfManagementIntentStore.ts",
+        "features/downloads/application/SharedDownloadIntentPreferences.ts",
+        "features/manga/application/MangaChapterPreparationCoordinator.ts",
+        "features/manga/application/MangaRetainedTileCache.ts",
+        "features/manga/application/MangaSessionController.ts",
+        "features/manga/application/MangaSourceSwitchIntents.ts",
+        "features/reading/application/ReaderDirectoryHost.ts",
+        "features/reading/application/ReaderDirectoryNavigation.ts",
+        "features/reading/application/ReaderSettingsGateway.ts",
+        "features/reading/application/ReaderTtsPreferencesGateway.ts",
+        "features/reading/application/ReadingEntryHost.ts",
+        "features/reading/application/ReadingOfflineHost.ts",
+        "features/reading/application/ReadingPrefetchHost.ts",
+        "features/reading/application/ReadingProgressIntentFile.ts",
+        "features/reading/application/ReadingRecordGateway.ts",
+        "features/settings/application/LocalConfigurationReset.ts",
+        "features/settings/application/RulesManagementOrchestrator.ets",
+        "features/settings/application/RulesMutationIntentStore.ts",
+        "features/settings/application/SettingsGateway.ts",
+        "features/source/application/SourceSwitchHost.ts",
+        "features/source/application/SourceSwitchIntentStore.ts",
+        "features/sync/application/SyncGateway.ts",
+        "features/sync/application/WebDavCredentialStore.ts",
+        "platform/ReaderDocumentPickerActivity.ts",
+        "platform/interaction/HarmonySmartGestureHost.ets",
+        "platform/network/CookieSessionStore.ts",
+        "platform/network/HttpExecuteHost.ts",
+        "platform/share/ReaderDocumentSaveHost.ts",
+        "platform/share/ReaderKnockShareHost.ts",
+        "platform/tts/HarmonyTtsAudioListenerRegistry.ts",
+        "platform/tts/HarmonyTtsBackgroundSession.ts",
+        "platform/tts/HarmonyTtsMediaSession.ts"
+      ]
+    },
+    "nonComponentUiFiles": {
+      "count": 297
+    },
+    "preferencesFiles": {
+      "count": 15,
+      "files": [
+        "app/ReaderAppearancePreferences.ts",
+        "app/ReaderControlPlacementPreferences.ts",
+        "app/ReaderNavigationAppearancePreferences.ts",
+        "app/ReaderRuntimeOwner.ts",
+        "app/ReaderSmartGesturePreferences.ts",
+        "app/ReaderSystemMigrationPreferences.ts",
+        "app/ReaderTtsPrivacyPreferences.ts",
+        "features/downloads/application/SharedDownloadIntentPreferences.ts",
+        "features/reading/application/ReaderSettingsGateway.ts",
+        "features/reading/application/ReaderTtsPreferencesGateway.ts",
+        "features/reading/application/ReadingRecordGateway.ts",
+        "features/settings/application/LocalConfigurationReset.ts",
+        "features/settings/application/SettingsGateway.ts",
+        "features/sync/application/WebDavAutoBackupPreferences.ts",
+        "features/sync/application/WebDavCredentialStore.ts"
+      ]
+    }
   },
   "invariants": {
     "platformToApp": {
@@ -39,15 +136,7 @@
       "count": 0,
       "cycles": []
     },
-    "maxProdFileLines": {
-      "limit": 1500,
-      "observedMax": 1493,
-      "overLimit": []
-    },
-    "maxImportsPerFile": {
-      "limit": 73,
-      "observedMax": 73,
-      "overLimit": []
-    }
+    "observedMaxProdFileLines": 1499,
+    "observedMaxImportsPerFile": 73
   }
 }

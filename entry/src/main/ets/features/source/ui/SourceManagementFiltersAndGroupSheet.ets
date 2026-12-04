@@ -1,7 +1,7 @@
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import type { SourceProjectionTrigger, SourceV9ListReturnView } from './SourceManagementVerification';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import type { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
@@ -21,7 +21,7 @@ import { TYPE_SELECT_SOURCE_GROUP_VALUE } from '../../../ui/foundation/ReaderTyp
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { type BookSource } from '../../../common/SourceContracts';
-import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../application/ReaderSourceCategory';
+import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';
 import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';

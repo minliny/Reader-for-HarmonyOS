@@ -1,4 +1,4 @@
-import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';

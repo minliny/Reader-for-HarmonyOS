@@ -7,7 +7,7 @@ import type { BookshelfDataState, BookshelfFilter, BookshelfFlowGateway } from '
 import type { BookSource } from '../../../app/services/SourceService';
 import { BookshelfLocalMetricsBackfill } from './BookshelfLocalMetricsBackfill';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup, readableBookshelfSourceName,
-  type BookshelfNamedSource } from './BookshelfSourceNameProjection';
+  type BookshelfNamedSource } from '../../../common/BookshelfSourceNameProjection';
 
 export interface BookshelfProjectionSnapshot {
   generation: number;

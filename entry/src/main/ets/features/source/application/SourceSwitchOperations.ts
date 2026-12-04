@@ -3,7 +3,7 @@ import { decodeBookSearchResult, type SearchSource } from '../../../app/services
 import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   type PendingSourceSwitch,
@@ -23,7 +23,7 @@ import {
   type SourceSwitchTargetToc,
   type SourceSwitchTargetTocEntry,
   type SourceSwitchTransactionId,
-} from './SourceSwitchTypes';
+} from '../../../common/SourceSwitchContracts';
 import {
   assertNonBlankString,
   decodeMatchedChapter,

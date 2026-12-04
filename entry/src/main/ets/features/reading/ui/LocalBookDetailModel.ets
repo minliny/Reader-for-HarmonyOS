@@ -1,7 +1,7 @@
 import { FrameCallback } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { MeasureOptions } from '@ohos.measure';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { bookIntroText } from '../../../app/library/BookIntroText';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
@@ -34,9 +34,9 @@ import {
   resolveHorizontalFrame,
 } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerCanShareOriginal, type RetainedShareFile } from '../application/ReaderShareActions';
-import type { ReadingBookDetail } from '../presentation/ReadingBookDetail';
+import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 
 export const DETAIL_INFO_WIDTH = 228;
 export const DETAIL_COLUMN_GAP = 16;

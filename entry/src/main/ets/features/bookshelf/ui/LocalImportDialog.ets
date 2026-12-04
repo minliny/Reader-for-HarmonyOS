@@ -10,7 +10,7 @@ import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerImportCardTransition, readerImportCloseDurationMs, readerImportOverlayTransition } from '../../../ui/surfaces/ReaderImportDialogStyle';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';

@@ -1,5 +1,5 @@
-import type { LocalReadingAnchor, LocalReadingRetainedProgressReceipt, LocalReadingToc, LocalReadingTocEntry, LocalReadingLayout } from './LocalReadingFlowTypes';
-import type { ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof';
+import type { LocalReadingAnchor, LocalReadingRetainedProgressReceipt, LocalReadingToc, LocalReadingTocEntry, LocalReadingLayout } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 
 /** Core-facing scalar facts only. SDK text/layout objects remain in the UI adapter. */
 export class CoreReadingAnchor implements LocalReadingAnchor {

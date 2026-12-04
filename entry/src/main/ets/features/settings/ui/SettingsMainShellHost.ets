@@ -2,7 +2,7 @@ import type {
   ReaderNavigationPreferenceChange,
   ReaderNavigationPreferences,
   ReaderRenderMode,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass';

@@ -14,7 +14,7 @@
 // frozen V2 settlement schedule (direction-symmetric durations, linear-in-tau
 // settle/cancel, ease-out programmatic, INV-3 time reversal).
 
-#include "../bookturn/bookturn_motion.h"
+#include "../../entry/src/main/cpp/bookturn/bookturn_motion.h"
 
 #include <algorithm>
 #include <cstdio>

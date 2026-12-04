@@ -1,9 +1,9 @@
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
-import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof.ts';
-import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from './ReaderDirectoryDisplayMetadata.ts';
+import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
+import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { readBookAuthorIdentity, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
-import { appendReadingSelectionContext, appendExpectedPositionVersions, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import { appendReadingSelectionContext, appendExpectedPositionVersions, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import type {
   JsonObject,
   ReaderCoreResultEvent,
@@ -25,7 +25,7 @@ import {
   type RemoteReadingHostCapabilityId,
   type RemoteReadingIdentity,
   type RemoteReadingVariable,
-} from './RemoteReadingContract';
+} from '../../../common/reading/RemoteReadingContract';
 import { type ReadingSessionChapter } from './ReadingChapterWindow';
 import { materializeReadingDocument } from './ReadingDocumentProjection';
 import { classifyChapterBody, RemoteReadingSourceError } from './RemoteContentAdmission';
@@ -45,7 +45,7 @@ import type {
   RemoteReadingProgressUpdate,
   RemoteReadingSession,
   RemoteReadingTocEntry,
-} from './ReadingFlowContracts';
+} from '../../../common/reading/ReadingFlowTypes';
 export type {
   RemoteReadingAnchor,
   RemoteReadingBookDetail,
@@ -56,7 +56,7 @@ export type {
   RemoteReadingProgressUpdate,
   RemoteReadingSession,
   RemoteReadingTocEntry,
-} from './ReadingFlowContracts';
+} from '../../../common/reading/ReadingFlowTypes';
 
 export { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 

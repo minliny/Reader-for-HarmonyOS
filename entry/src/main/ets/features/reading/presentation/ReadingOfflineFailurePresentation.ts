@@ -1,6 +1,6 @@
-import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../app/ErrorMessage';
+import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { normalizeReadingOfflineMaterializationError } from '../application/ReadingOfflineContract';
+import { normalizeReadingOfflineMaterializationError } from '../../../platform/contracts/ReadingOfflineContract';
 
 /** Fixed public copy only; the original error remains with its owner. */
 export function readingOfflineFailureHint(error: Error): string {

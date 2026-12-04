@@ -1,4 +1,4 @@
-import type { ReaderSettingsSnapshot } from './ReaderSettingsState';
+import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 
 export interface ReaderWindowSettingsCommitPort {
   current(): boolean;

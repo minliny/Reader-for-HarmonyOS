@@ -66,7 +66,7 @@
 //  * T08: the stated tolerance "0.2*100*h" contradicts its own examples
 //    (2vp@h=0.01); the examples are used: tol = 200*h vp.
 
-#include "../bookturn/bookturn_solver.h"
+#include "../../entry/src/main/cpp/bookturn/bookturn_solver.h"
 
 #include <algorithm>
 #include <cmath>

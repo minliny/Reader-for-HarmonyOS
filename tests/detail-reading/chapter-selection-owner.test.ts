@@ -9,7 +9,7 @@ import type { ReaderControlSelectionDisplayAnchor, ReaderControlSelectionCommit,
   '../../entry/src/main/ets/features/reading/application/ReaderControlSelectionTransaction.ts';
 import type { LocalReadingProgressState } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import type { RemoteReadingPositionContext } from '../../entry/src/main/ets/features/reading/application/RemoteReadingPositionMigration.ts';
+import type { RemoteReadingPositionContext } from '../../entry/src/main/ets/common/reading/RemoteReadingPositionMigration.ts';
 
 interface Display { label: string; anchor: ReaderControlSelectionDisplayAnchor; matchesLayout: boolean; }
 

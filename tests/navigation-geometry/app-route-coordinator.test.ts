@@ -5,8 +5,8 @@ import {
   type AppExtensionOpeningPorts,
   type AppExtensionOpeningScope,
 } from '../../entry/src/main/ets/app/AppRouteCoordinator.ts';
-import { bindReaderNamedPublicStorage } from '../../entry/src/main/ets/app/diagnostics/ReaderPublicFixtureScope.ts';
-import { READER_VM_JOURNEY_SCOPE } from '../../entry/src/main/ets/app/diagnostics/ReaderVmJourneyData.ts';
+import { bindReaderNamedPublicStorage } from '../../entry/src/main/ets/common/diagnostics/ReaderPublicFixtureScope.ts';
+import { READER_VM_JOURNEY_SCOPE } from '../../entry/src/main/ets/common/diagnostics/ReaderVmJourneyData.ts';
 import {
   ReaderNavigation,
   type ReaderRoute,

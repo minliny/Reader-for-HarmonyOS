@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { RulesMutationOwner, RulesMutationError } from '../../../app/services/RulesMutationOwner';
 import type { ReaderReplaceRule } from './ReaderReplaceQuickState';

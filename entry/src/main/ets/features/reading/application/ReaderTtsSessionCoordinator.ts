@@ -4,9 +4,9 @@ import type {
   ReaderTtsHostEvent,
   ReaderTtsMediaMetadata,
   ReaderTtsNativeSpeakPoint,
-} from './ReaderTtsHostContract.ts';
-import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace.ts';
-import { errorMessageOf } from '../../../app/ErrorMessage.ts';
+} from '../../../platform/contracts/ReaderTtsHostContract.ts';
+import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace.ts';
+import { errorMessageOf } from '../../../common/ErrorMessage.ts';
 import {
   createReaderTtsState,
   readerTtsChapterKey,

@@ -1,7 +1,7 @@
 import lazy { motion } from '@kit.MultimodalAwarenessKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
-import type { ReaderHoldingHand } from './ReaderHoldingHand';
+import type { ReaderHoldingHand } from '../../common/ReaderHoldingHand';
 
 export type ReaderHoldingHandSubscriptionStatus = 'subscribed' | 'unsupported' | 'retired-busy' | 'failed';
 

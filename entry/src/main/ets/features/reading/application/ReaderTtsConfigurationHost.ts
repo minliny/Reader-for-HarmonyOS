@@ -1,7 +1,7 @@
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from './ReaderOnlineTtsProfile';
-import type { ReaderHttpTtsConfig, ReaderHttpTtsDeleteResult } from './ReaderHttpTtsGateway';
+import type { ReaderHttpTtsConfig, ReaderHttpTtsDeleteResult } from '../../../platform/tts/ReaderHttpTtsGateway';
 import type { ReaderTtsConfig, ReaderTtsConfigUpdate } from './ReaderTtsGateway';
 
 /** UI-only draft fields never enter the Core gateway payload. */

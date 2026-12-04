@@ -4,7 +4,7 @@ import { readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam, readerReduceMotionFromStorage } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { resolveReaderModalScrimSpec, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimSpec, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 
 /** Mounted ArkUI owner for the native dialog. The scene supplies admission
  * and the existing bookshelf action through BookRemovalDialogPresentation. */

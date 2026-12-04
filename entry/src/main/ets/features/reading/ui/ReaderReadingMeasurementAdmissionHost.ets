@@ -1,12 +1,12 @@
-import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderReadingMountHostPort } from './ReaderReadingHostContracts';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { LocalReadingAnchor, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingAnchor, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import type { ReadingMeasurementCoordinator } from '../application/ReadingMeasurementCoordinator';
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
-import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
+import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';

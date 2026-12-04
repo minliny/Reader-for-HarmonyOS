@@ -2,7 +2,7 @@ import { CacheClearOperationIntentStore, type ReadingOperationIntent, type Readi
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { SettingsTextCleanupJournal } from '../../../app/services/SharedDownloadStorageService';
+import type { SettingsTextCleanupJournal } from '../../downloads/application/SharedDownloadStorageGateway';
 
 export interface SettingsCacheClearReport {
   scope: 'cache' | 'text';

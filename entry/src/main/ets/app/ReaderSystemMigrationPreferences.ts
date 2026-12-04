@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 
 const NAME = 'reader_system_migration_v1';
 const KEY = 'include_originals';

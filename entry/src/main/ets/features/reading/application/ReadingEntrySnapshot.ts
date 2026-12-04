@@ -3,10 +3,10 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { completeReadingParagraphWindow, type ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import { readingChapterLayoutMap, sliceReadingChapterText, type ReadingDocumentRange } from './ReadingSurfaceLayoutMap';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
-import type { LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from './LocalReadingFlowTypes';
+import type { LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentProjection';
-import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
-import { classifyRemoteReadingCommandFailure } from './RemoteReadingContract';
+import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { classifyRemoteReadingCommandFailure } from '../../../common/reading/RemoteReadingContract';
 
 export type ReadingEntryNavigationItem = LocalReadingTocEntry & { position: number; readablePosition?: number };
 export type ReadingEntryNavigation = {
