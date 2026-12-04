@@ -73,14 +73,11 @@ struct SyncPage {
   @Prop @Watch('onSnapshotChanged') snapshot: SyncSnapshot = DEFAULT_SYNC_SNAPSHOT;
   operations: () => SyncOrchestrator | undefined = (): SyncOrchestrator | undefined => undefined;
   onBack: () => void = (): void => {};
-  @State webdavUrl: string = '';
-  @State webdavUser: string = '';
-  @State webdavPass: string = '';
-  @State backupPass: string = '';
-  @State webdavPath: string = '';
-  @State private webdavUrlEdited: boolean = false;
-  @State private webdavUserEdited: boolean = false;
-  @State private webdavPathEdited: boolean = false;
+  @State private urlDraft: string | undefined;
+  @State private userDraft: string | undefined;
+  @State private pathDraft: string | undefined;
+  @State private webdavPass: string = '';
+  @State private backupPass: string = '';
   @State private viewportWidth: number = 0;
   @State private paneOriginX: number = -1;
   @State private localRecoveryBusy: boolean = false;
@@ -89,7 +86,7 @@ struct SyncPage {
   private appliedSnapshotIdentity: string = '';
   private acknowledgedSaveGeneration: number = 0;
 
-  aboutToAppear(): void { this.syncSnapshotInputs(); }
+  aboutToAppear(): void { this.onSnapshotChanged(); }
 
   build() {
     ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
@@ -121,17 +118,11 @@ struct SyncPage {
       onBusyChange: (busy: boolean): void => { this.localRecoveryBusy = busy; } });
     Column({ space: TOK_SPACE_MD }) {
       CategorySection({ title: 'WebDAV 配置' }) {
-        this.field('服务器地址', this.effectiveWebdavUrl(), false, (value: string): void => {
-          this.webdavUrlEdited = true; this.webdavUrl = value;
-        });
-        this.field('账号', this.effectiveWebdavUser(), false, (value: string): void => {
-          this.webdavUserEdited = true; this.webdavUser = value;
-        });
+        this.field('服务器地址', this.effectiveWebdavUrl(), false, (value: string): void => { this.urlDraft = value; });
+        this.field('账号', this.effectiveWebdavUser(), false, (value: string): void => { this.userDraft = value; });
         this.field('密码', this.webdavPass, true, (value: string): void => { this.webdavPass = value; });
         this.field('备份加密密码', this.backupPass, true, (value: string): void => { this.backupPass = value; });
-        this.field('备份目录', this.effectiveWebdavPath(), false, (value: string): void => {
-          this.webdavPathEdited = true; this.webdavPath = value;
-        });
+        this.field('备份目录', this.effectiveWebdavPath(), false, (value: string): void => { this.pathDraft = value; });
         Row({ space: TOK_SPACE_SM }) {
           this.action('测试网络连通性', false, this.canConfigure(), (): void =>
             this.operations()?.testConnection(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(),
@@ -146,7 +137,10 @@ struct SyncPage {
           ReaderPageState({ message: this.feedbackView().message, padded: true,
             loading: this.snapshot.facts?.busy === true,
             actionLabel: this.feedbackView().canRetry ? this.recoveryLabel() : '',
-            onAction: (): void => { if (!this.hasOriginalRecovery()) this.operations()?.reconcile(this.feedbackView().generation); } });
+            actionGeneration: this.feedbackView().generation,
+            onAction: (generation: number): void => {
+              if (!this.hasOriginalRecovery() && generation === this.feedbackView().generation) this.operations()?.reconcile(generation);
+            } });
         } else if (this.snapshot.statusMessage.length > 0) {
           this.caption(this.snapshot.statusMessage);
         }
@@ -216,7 +210,7 @@ struct SyncPage {
 
   private recoveryIdentity(): string {
     const operation = this.snapshot.facts?.operation;
-    return JSON.stringify([operation?.operationId ?? '', operation?.projection.facts.generation ?? 0]);
+    return `${operation?.operationId ?? ''}:${operation?.projection.facts.generation ?? 0}:${this.continuation()}`;
   }
 
   private recoveryCurrent(identity: string): boolean {
@@ -224,49 +218,38 @@ struct SyncPage {
       identity === this.recoveryIdentity() && this.snapshot.facts?.busy !== true;
   }
 
-  @Builder
-  private originalRecovery(identity: string) {
-    if (this.canContinueConfigSave()) {
-      ForEach(this.configSaveContinuationIdentities(), (continuationId: string): void => {
-        this.originalRecoveryNotice(identity, continuationId, 'config');
-      }, (continuationId: string): string => continuationId);
-    } else if (this.canSkipBackupRetention()) {
-      ForEach(this.backupRetentionActionIdentities(), (retentionId: string): void => {
-        this.originalRecoveryNotice(identity, retentionId, 'retention');
-      }, (retentionId: string): string => retentionId);
-    } else {
-      this.originalRecoveryNotice(identity, '', 'none');
-    }
-  }
-
-  @Builder
-  private originalRecoveryNotice(identity: string, secondaryIdentity: string, kind: 'config' | 'retention' | 'none') {
-    ReaderRecoveryNotice({ view: this.feedbackView(), actionLabel: this.recoveryLabel(),
-      retainPrimaryAction: this.snapshot.facts?.busy === true,
-      actionEnabled: this.recoveryCurrent(identity) && this.feedbackView().canRetry,
-      secondaryActionEnabled: this.recoveryCurrent(identity),
-      secondaryActionLabel: kind === 'config' ? '继续原操作' : kind === 'retention' ? '保留备份，结束清理' : '',
-      onReconcile: (generation: number): void => {
-        if (this.recoveryCurrent(identity) && this.feedbackView().canRetry) this.operations()?.reconcile(generation);
-      },
-      onSecondaryAction: (): void => {
-        if (!this.recoveryCurrent(identity)) return;
-        if (kind === 'config' && this.canContinueConfigSave() &&
-          this.configSaveContinuationIdentities().indexOf(secondaryIdentity) >= 0) {
-          this.operations()?.continueConfigSave(this.configSaveGeneration(secondaryIdentity), this.effectiveWebdavUrl(),
-            this.effectiveWebdavUser(), this.webdavPass, this.backupPass, this.effectiveWebdavPath());
-        }
-        if (kind === 'retention' && this.canSkipBackupRetention() &&
-          this.backupRetentionActionIdentities().indexOf(secondaryIdentity) >= 0) {
-          this.operations()?.skipBackupRetention(this.backupGeneration(secondaryIdentity));
-        }
-      } });
+  private continuation(): 'config' | 'retention' | 'none' {
+    const operation = this.snapshot.facts?.operation;
+    if (operation?.operationId === undefined || operation.completed) return 'none';
+    if (operation.action === 'saveConfig' && operation.canContinueOriginal === true) return 'config';
+    if (operation.action === 'backup' && operation.uploadQualified && operation.retentionSkipped !== true) return 'retention';
+    return 'none';
   }
 
   @Builder
   private pendingRecovery() {
-    ForEach([this.recoveryIdentity()], (identity: string): void => { this.originalRecovery(identity); },
-      (identity: string): string => identity);
+    ForEach([this.recoveryIdentity()], (identity: string): void => {
+      ReaderRecoveryNotice({ view: this.feedbackView(), actionLabel: this.recoveryLabel(),
+        retainPrimaryAction: this.snapshot.facts?.busy === true,
+        actionEnabled: this.recoveryCurrent(identity) && this.feedbackView().canRetry,
+        secondaryActionEnabled: this.recoveryCurrent(identity),
+        secondaryActionLabel: this.continuation() === 'config' ? '继续原操作' :
+          this.continuation() === 'retention' ? '保留备份，结束清理' : '',
+        onReconcile: (generation: number): void => {
+          if (this.recoveryCurrent(identity) && this.feedbackView().canRetry) this.operations()?.reconcile(generation);
+        },
+        onSecondaryAction: (): void => {
+          if (!this.recoveryCurrent(identity)) return;
+          const generation = this.snapshot.facts?.operation?.projection.facts.generation;
+          if (generation === undefined) return;
+          if (this.continuation() === 'config') {
+            this.operations()?.continueConfigSave(generation, this.effectiveWebdavUrl(), this.effectiveWebdavUser(),
+              this.webdavPass, this.backupPass, this.effectiveWebdavPath());
+          } else if (this.continuation() === 'retention') {
+            this.operations()?.skipBackupRetention(generation);
+          }
+        } });
+    }, (identity: string): string => identity);
   }
 
   private canEdit(): boolean { return this.operations() !== undefined && this.snapshot.facts?.busy !== true; }
@@ -282,36 +265,6 @@ struct SyncPage {
       facts?.operation?.projection, read);
   }
 
-  private canContinueConfigSave(): boolean {
-    const operation = this.snapshot.facts?.operation;
-    return operation?.action === 'saveConfig' && !operation.completed && operation.canContinueOriginal === true;
-  }
-  private configSaveContinuationIdentities(): string[] {
-    const operation = this.snapshot.facts?.operation;
-    return this.canContinueConfigSave() && operation?.operationId !== undefined ?
-      [`${operation.operationId}:${operation.projection.facts.generation}`] : [];
-  }
-  private configSaveGeneration(identity: string): number {
-    return Number(identity.substring(identity.lastIndexOf(':') + 1));
-  }
-
-  private canSkipBackupRetention(): boolean {
-    const operation = this.snapshot.facts?.operation;
-    return operation?.action === 'backup' && operation.uploadQualified && !operation.completed &&
-      operation.retentionSkipped !== true;
-  }
-
-  private backupRetentionActionIdentities(): string[] {
-    const operation = this.snapshot.facts?.operation;
-    return operation?.operationId === undefined ? [] :
-      [`${operation.operationId}:${operation.projection.facts.generation}`];
-  }
-
-  private backupGeneration(identity?: string): number {
-    return identity === undefined ? this.snapshot.facts?.operation?.projection.facts.generation ?? 0 :
-      Number(identity.substring(identity.lastIndexOf(':') + 1));
-  }
-
   private recoveryLabel(): string {
     const operation = this.snapshot.facts?.operation;
     if (operation?.action === 'saveConfig' && !operation.completed) return '核对原配置保存';
@@ -321,44 +274,27 @@ struct SyncPage {
   }
 
   private effectiveWebdavUrl(): string {
-    return this.webdavUrlEdited ? this.webdavUrl : this.snapshot.webdavUrl;
+    return this.urlDraft ?? this.snapshot.webdavUrl;
   }
 
   private effectiveWebdavUser(): string {
-    return this.webdavUserEdited ? this.webdavUser : this.snapshot.webdavUser;
+    return this.userDraft ?? this.snapshot.webdavUser;
   }
 
   private effectiveWebdavPath(): string {
-    return this.webdavPathEdited ? this.webdavPath : this.snapshot.webdavPath;
+    return this.pathDraft ?? this.snapshot.webdavPath;
   }
 
   private onSnapshotChanged(): void {
     const operation = this.snapshot.facts?.operation;
-    if (operation?.action === 'saveConfig' && operation.projection.receipt.confirmation === 'confirmed' &&
-      operation.writeGeneration > this.acknowledgedSaveGeneration) {
-      this.acknowledgedSaveGeneration = operation.writeGeneration;
+    const acknowledged = operation?.action === 'saveConfig' && operation.projection.receipt.confirmation === 'confirmed' ?
+      operation.writeGeneration : 0;
+    const identity = `${this.snapshot.webdavUrl}\n${this.snapshot.webdavUser}\n${this.snapshot.webdavPath}`;
+    if (identity !== this.appliedSnapshotIdentity || acknowledged > this.acknowledgedSaveGeneration) {
+      this.appliedSnapshotIdentity = identity;
+      this.acknowledgedSaveGeneration = Math.max(acknowledged, this.acknowledgedSaveGeneration);
       this.webdavPass = '';
       this.backupPass = '';
-    }
-    this.syncSnapshotInputs();
-  }
-
-  private syncSnapshotInputs(): void {
-    const identity = `${this.snapshot.webdavUrl}\n${this.snapshot.webdavUser}\n${this.snapshot.webdavPath}`;
-    if (identity === this.appliedSnapshotIdentity) {
-      return;
-    }
-    this.appliedSnapshotIdentity = identity;
-    if (!this.webdavUrlEdited) {
-      this.webdavUrl = this.snapshot.webdavUrl;
-    }
-    if (!this.webdavUserEdited) {
-      this.webdavUser = this.snapshot.webdavUser;
-    }
-    this.webdavPass = '';
-    this.backupPass = '';
-    if (!this.webdavPathEdited) {
-      this.webdavPath = this.snapshot.webdavPath;
     }
   }
 }
