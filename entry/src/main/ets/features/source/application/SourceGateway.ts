@@ -21,7 +21,7 @@ import {
   type SourceParsedUrl,
   admitCheckOptions, buildGroupedImportOutcome, decodeSourceDebugOutcome, decodeSourceExportResult,
   decodeSourceGroupCatalog, decodeSourceList, decodeSourceLoginInspection, decodeSourceLoginSubmission,
-  optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
+  encodeGroupMutation, optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
 } from './SourceWire';
 
 export type {
@@ -322,12 +322,7 @@ export class SourceGateway {
     if (!this.runtimeOwner.supportsCoreCapability('rules.mutation.source-groups.v1')) {
       throw new Error('当前版本不支持保存书源分组');
     }
-    const params: JsonObject = { expectedRevision: input.expectedRevision, action: input.action };
-    if (input.groupId !== undefined) params['groupId'] = input.groupId;
-    if (input.name !== undefined) params['name'] = input.name.trim();
-    if (input.sourceIds !== undefined) params['sourceIds'] = input.sourceIds.slice();
-    if (input.action === 'delete') params['targetGroupId'] = '';
-    else if (input.targetGroupId !== undefined) params['targetGroupId'] = input.targetGroupId;
+    const params = encodeGroupMutation(input);
     const owner = RulesMutationOwner.forRuntime(this.runtimeOwner);
     const admitted = current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner));
     const method = 'source.group.mutate';

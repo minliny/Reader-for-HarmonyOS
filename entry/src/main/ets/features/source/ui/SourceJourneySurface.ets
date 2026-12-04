@@ -77,7 +77,8 @@ export struct SourceJourneySurface {
   @State private name: string = '';
   @State private replacementSubscription: boolean = false;
   @State private subscription: ManagedRuleSubscription | undefined = undefined;
-  @State private review: SourceSubscriptionReview | undefined = undefined;
+  @State private reviews: SourceSubscriptionReview[] = [];
+  @State private reviewIndex: number = 0;
   @State private reviewIds: string[] = [];
   @State private error: string = '';
   @State private busy: boolean = false;
@@ -187,6 +188,7 @@ export struct SourceJourneySurface {
   private setPane(next: SourcePane): void {
     if (this.pane === 'import' && next !== 'import') this.clearImport();
     if (this.pane === 'groups' && next !== 'groups') this.editingGroup = undefined;
+    if (this.pane === 'review' && next !== 'review') this.reviews = [];
     this.pane = next;
     this.publishBack();
     if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity);
@@ -343,7 +345,8 @@ export struct SourceJourneySurface {
   private groupMutation(action: SourceGroupMutateParams['action'], groupId?: string): void {
     const catalog = this.snapshot().catalog;
     if (catalog === undefined) return;
-    const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision, groupId,
+    const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
+      groupId: action === 'rename' || action === 'delete' ? groupId : undefined,
       name: action === 'create' || action === 'rename' ? this.groupDraft.trim() : undefined,
       targetGroupId: action === 'assign' ? groupId : undefined, sourceIds: action === 'assign' ? this.ids() : undefined };
     void this.run((host): Promise<void> => host.editGroup(this.identity, input));
@@ -389,6 +392,31 @@ export struct SourceJourneySurface {
     this.subscription = undefined;
     this.name = '';
     this.url = '';
+  }
+
+  private checkSubscriptions(rows: ManagedRuleSubscription[]): void {
+    void this.run(async (host): Promise<void> => {
+      const reviews: SourceSubscriptionReview[] = [], failed: string[] = [];
+      for (const row of rows) {
+        if (!this.current() || this.host() !== host) return;
+        try { reviews.push(await host.previewSubscription(this.identity, row)); }
+        catch (error) { failed.push(`${row.name}：${errorMessageOf(error)}`); }
+      }
+      if (!this.current() || this.host() !== host) return;
+      this.error = failed.join('；');
+      if (reviews.length === 0) return;
+      this.reviews = reviews;
+      this.selectReview(0);
+      this.setPane('review');
+    });
+  }
+
+  private selectReview(index: number): void {
+    const review = this.reviews[index];
+    if (review === undefined) return;
+    this.reviewIndex = index;
+    this.reviewIds = review.changes.filter((row: RuleSourceChange): boolean => row.kind === 'added' || row.kind === 'update')
+      .map((row: RuleSourceChange): string => row.sourceId);
   }
 
   @Builder
@@ -592,18 +620,19 @@ export struct SourceJourneySurface {
 
   @Builder
   private subscriptions() {
+    this.action('检查启用的订阅', (): void => {
+      this.checkSubscriptions(this.snapshot().subscriptions.filter((sub: ManagedRuleSubscription): boolean => sub.autoUpdate));
+    }, this.snapshot().subscriptions.some((sub: ManagedRuleSubscription): boolean => sub.autoUpdate), 'reader-source-v9-subscription-check-all');
     ForEach(this.snapshot().subscriptions, (sub: ManagedRuleSubscription): void => {
       Row({ space: 8 }) {
         Text(sub.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
-        this.action('查看更新', (): void => { void this.run(async (host): Promise<void> => {
-          const review = await host.previewSubscription(this.identity, sub);
-          if (host !== this.host()) return;
-          this.review = review;
-          this.reviewIds = review.changes.filter((row: RuleSourceChange): boolean => row.kind === 'added' || row.kind === 'update')
-            .map((row: RuleSourceChange): string => row.sourceId);
-          this.pane = 'review';
-          this.publishBack();
-        }); });
+        ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focus}:subscription:${sub.id}`,
+          actionEnabled: this.current() && !this.busy && this.snapshot().original?.blocked !== true,
+          onToggle: (autoUpdate: boolean): void => { void this.run(async (host): Promise<void> => {
+            await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
+              customOrder: sub.customOrder, autoUpdate });
+          }); } });
+        this.action('查看更新', (): void => this.checkSubscriptions([sub]));
         this.action('编辑', (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; });
         this.action('删除', (): void => { void this.run((host): Promise<void> => host.deleteSubscription(this.identity, sub.id)); });
       }.width('100%');
@@ -619,6 +648,9 @@ export struct SourceJourneySurface {
 
   @Builder
   private reviewRows(review: SourceSubscriptionReview) {
+    if (this.reviews.length > 1) ReaderInlineSelect({
+      options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name), selectedIndex: this.reviewIndex,
+      onSelect: (index: number): void => { if (this.current() && !this.busy) this.selectReview(index); } });
     if (review.replacementDocument !== undefined) {
       Text(review.replacementDocument).maxLines(10).textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
         .fontColor(readerAppColor('TOK_INK', this.scheme));
@@ -635,7 +667,12 @@ export struct SourceJourneySurface {
       }.width('100%');
     }, (row: RuleSourceChange): string => row.sourceId);
     this.action('应用所选更新', (): void => { void this.run(async (host): Promise<void> => {
-      if (await host.applySubscription(this.identity, review, this.reviewIds.slice()) && this.host() === host) this.pane = 'subscriptions';
+      const id = review.subscription.id;
+      if (this.reviews[this.reviewIndex]?.subscription.id !== id ||
+        !await host.applySubscription(this.identity, review, this.reviewIds.slice()) || this.host() !== host) return;
+      this.reviews = this.reviews.filter((row: SourceSubscriptionReview): boolean => row.subscription.id !== id);
+      if (this.reviews.length === 0) this.setPane('subscriptions');
+      else this.selectReview(Math.min(this.reviewIndex, this.reviews.length - 1));
     }); }, this.reviewIds.length > 0 || review.replacementDocument !== undefined);
   }
 
@@ -697,7 +734,7 @@ export struct SourceJourneySurface {
         if (this.pane === 'groups') this.groups();
         else if (this.pane === 'import') this.importForm();
         else if (this.pane === 'subscriptions') this.subscriptions();
-        else if (this.pane === 'review' && this.review !== undefined) this.reviewRows(this.review);
+        else if (this.pane === 'review' && this.reviews.length > 0) this.reviewRows(this.reviews[this.reviewIndex]);
         else if (this.pane === 'editor' && this.focused !== undefined) {
           TextArea({ text: this.draft, placeholder: '原始书源 JSON' }).height(340)
             .onChange((value: string): void => { this.draft = value; });

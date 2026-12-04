@@ -23,6 +23,7 @@ import type {
   SourceGroupCatalogData,
   SourceGroupMembership,
   SourceGroupMutateData,
+  SourceGroupMutateParams,
   SourceGroupRecord,
   SourceGroupedImportOutcome,
   SourceGroupedImportPlan,
@@ -294,6 +295,16 @@ export function decodeSourceGroupCatalog(data: JsonObject): SourceGroupCatalogDa
     memberships.push({ sourceId, groupId, locallyAssigned });
   }
   return { version: 1, revision: revision as number, groups, memberships };
+}
+
+export function encodeGroupMutation(input: SourceGroupMutateParams): JsonObject {
+  const params: JsonObject = { expectedRevision: input.expectedRevision, action: input.action };
+  if ((input.action === 'rename' || input.action === 'delete') && input.groupId !== undefined) params['groupId'] = input.groupId;
+  if ((input.action === 'create' || input.action === 'rename') && input.name !== undefined) params['name'] = input.name.trim();
+  if (input.action === 'assign' && input.sourceIds !== undefined) params['sourceIds'] = input.sourceIds.slice();
+  if (input.action === 'delete') params['targetGroupId'] = '';
+  else if (input.action === 'assign' && input.targetGroupId !== undefined) params['targetGroupId'] = input.targetGroupId;
+  return params;
 }
 
 export function readGroupMutation(params: JsonObject, data: JsonObject): SourceGroupMutateData {

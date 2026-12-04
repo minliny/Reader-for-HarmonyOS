@@ -22,7 +22,7 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { sourceSwitchCandidateKey } from '../../../common/SourceSwitchContracts';
 import { SourceSwitchProgress } from './SourceSwitchProgress';
 import { sourceSwitchCandidateMatches, sourceSwitchNovelChapter, sourceSwitchNovelDrawerHeight, sourceSwitchNovelLatency,
-  sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
+  sourceSwitchNovelRowHeight, sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
 import { FrameCallback } from '@kit.ArkUI';
 
 class SourceSwitchSurfaceFrame extends FrameCallback {
@@ -262,21 +262,25 @@ export struct SourceSwitchPanel {
         List({ space: 4 }) {
           LazyForEach(this.rows, (source: SourceSwitchCandidate): void => {
             ListItem() {
-              Column() {
-              ReaderButton({ label: source.sourceName ?? source.sourceId,
-                variant: source.isCurrent === true ? 'primary' : 'tonal', layout: 'full',
-                actionEnabled: this.isCurrent(scopeId) && source.isCurrent !== true,
-                onAction: (): void => { if (this.isCurrent(scopeId)) this.onSelectCandidate(source, scopeId); } });
-              Text(`${sourceSwitchNovelChapter(source)} · ${sourceSwitchNovelLatency(source, this.state.kind === 'candidates' && this.state.allowCachedLatency === true)}`)
-                .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).fontSize(11);
-              }.width('100%')
+              Row() {
+                Column() {
+                  Text(source.sourceName || source.sourceId).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1);
+                  Text(`${sourceSwitchNovelChapter(source)} · ${sourceSwitchNovelLatency(source, this.state.kind === 'candidates' && this.state.allowCachedLatency === true)}`)
+                    .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).fontSize(11).maxLines(1);
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+              }.width('100%').padding({ left: 12, right: 10 }).constraintSize({ minHeight: sourceSwitchNovelRowHeight(1) })
+                .accessibilityGroup(true).accessibilityText(source.sourceName || source.sourceId).accessibilitySelected(source.isCurrent === true)
+                .enabled(this.isCurrent(scopeId) && source.isCurrent !== true)
                 .backgroundColor(this.pressed === sourceSwitchCandidateKey(source.sourceId, source.bookUrl)
                   ? readerAppColor('app.sourceSwitch.selectedRow', this.appThemeScheme) : Color.Transparent)
-                .onTouch((event: TouchEvent): void => this.rowPress.observe(event,
-                  sourceSwitchCandidateKey(source.sourceId, source.bookUrl), this.isCurrent(scopeId)));
+                .onTouch((event: TouchEvent): void => this.rowPress.observe(event, sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
+                  this.isCurrent(scopeId) && source.isCurrent !== true))
+                .onClick((): void => {
+                  if (this.isCurrent(scopeId) && source.isCurrent !== true) this.onSelectCandidate(source, scopeId);
+                });
             }
           }, (source: SourceSwitchCandidate): string => sourceSwitchCandidateKey(source.sourceId, source.bookUrl));
-        }.width('100%').layoutWeight(1).scrollBar(BarState.Off);
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Off).onScrollStart((): void => this.rowPress.cancel());
       } else if (this.state.kind === 'discovering') {
         ReaderPageState({ title: '正在查找书源', loading: true,
           message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` });
