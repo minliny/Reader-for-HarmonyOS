@@ -1,5 +1,5 @@
 import curves from '@ohos.curves';
-import { FrameCallback } from '@kit.ArkUI';
+import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerHighlightColor } from './ReaderDynamicHighlight';
@@ -14,12 +14,6 @@ const WAVEFORM_CLOCK = new ReaderTtsWaveformClock({
 }, readerMotionNowMs);
 
 export function readerTtsWaveformSnapshot(): ReaderTtsWaveformSample { return WAVEFORM_CLOCK.snapshot(); }
-
-class ReaderTtsWaveformFrame extends FrameCallback {
-  private readonly callback: () => void;
-  constructor(callback: () => void) { super(); this.callback = callback; }
-  onFrame(_time: number): void { this.callback(); }
-}
 
 @Component
 export struct ReaderTtsWaveform {
@@ -49,9 +43,13 @@ export struct ReaderTtsWaveform {
   aboutToDisappear(): void {
     this.mounted = false; WAVEFORM_CLOCK.unsubscribe(this.subscription); this.subscription = -1;
   }
+  private canAnimate(): boolean {
+    return this.mounted && this.playing && this.foreground && !this.frozen && this.active && this.visible && !this.reduceMotion;
+  }
+
   private onPlaybackChanged(): void {
     if (!this.mounted) return;
-    if (!this.playing || !this.foreground || this.frozen || !this.active || !this.visible || this.reduceMotion) {
+    if (!this.canAnimate()) {
       WAVEFORM_CLOCK.unsubscribe(this.subscription); this.subscription = -1;
       this.lastSampleAtMs = 0;
       if (!this.frozen) this.liveSample = createReaderTtsWaveformSample();
@@ -60,15 +58,13 @@ export struct ReaderTtsWaveform {
     if (this.subscription < 0) {
       this.subscription = WAVEFORM_CLOCK.subscribe(true, false,
         (sample: ReaderTtsWaveformSample): void => {
-          if (!this.mounted || !this.playing || !this.foreground || !this.active || !this.visible || this.frozen || this.reduceMotion) {
-            return;
-          }
+          if (!this.canAnimate()) return;
           const now = readerMotionNowMs();
           if (now - this.lastSampleAtMs < 32) return;
           this.lastSampleAtMs = now;
           this.liveSample = sample;
         },
-        (callback: () => void): void => this.getUIContext().postFrameCallback(new ReaderTtsWaveformFrame(callback)));
+        (callback: () => void): void => this.getUIContext().postFrameCallback(new ReaderUIFrameCallback(callback)));
     }
   }
   private barScaleY(index: number): number {

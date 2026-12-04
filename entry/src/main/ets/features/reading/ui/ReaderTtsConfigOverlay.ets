@@ -54,7 +54,7 @@ import { READER_TTS_CONFIG_BODY_GAP, READER_TTS_CONFIG_BODY_HORIZONTAL_PADDING, 
   READER_TTS_CONFIG_BODY_BOTTOM_PADDING, READER_TTS_CONFIG_CHOICE_GAP, READER_TTS_CONFIG_CHOICE_PAD_X,
   READER_TTS_CONFIG_VOICE_BADGE_WIDTH, readerTtsConfigChoiceHeight, readerTtsConfigChoiceTextWidth, readerTtsConfigCompactVoicePreview,
   readerTtsConfigPanelBudget, readerTtsConfigPanelLayout, readerTtsConfigViewport, type ReaderTtsConfigPanelLayout }
-  from './ReaderTtsConfigGeometry';
+  from './ReaderPlaybackLayout';
 
 const FORM_PAD_X = 18;
 const FORM_PAD_TOP = 8;
@@ -66,7 +66,6 @@ const FORMAT_GAP = 8;
 let ttsOverlayChromeSequence = 0;
 
 interface ReaderTtsPreviewMetrics {
-  readonly fullWidth: number;
   readonly compact: boolean;
   readonly width: number;
   readonly paintHeight: number;
@@ -348,7 +347,7 @@ export struct ReaderTtsConfigOverlay {
     const key = `${this.metricsRevision}|${panelWidth}|${borderWidth}`;
     if (key === this.previewMetricsKey && this.cachedPreviewMetrics !== undefined) return this.cachedPreviewMetrics;
     const label = measureReaderControlText(this.getUIContext(), '试听中', TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY, panelWidth);
-    const chrome = this.previewActionChromeWidth();
+    const chrome = 8 + 9 + 5 + 13;
     const fullWidth = Math.max(44, Math.ceil((label?.singleLineWidthVp ?? 30 * this.fontScale()) + chrome));
     const glyph = Math.max(TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp, TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp) * this.fontScale();
     const compact = readerTtsConfigCompactVoicePreview(panelWidth, borderWidth, fullWidth, TOK_BORDER_W, glyph);
@@ -357,32 +356,30 @@ export struct ReaderTtsConfigOverlay {
       Math.max(26, this.textHeight('试听中', TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY, width - chrome, 1) + 16);
     const height = Math.max(44, paintHeight);
     this.previewMetricsKey = key;
-    this.cachedPreviewMetrics = { fullWidth, compact, width, paintHeight, height };
+    this.cachedPreviewMetrics = { compact, width, paintHeight, height };
     return this.cachedPreviewMetrics;
   }
 
-  private fullPreviewActionWidth(panelWidth: number): number { return this.previewMetrics(panelWidth).fullWidth; }
+  private choiceStyle(id: string): ReaderTextStyle {
+    if (this.voicePicker) return id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED : TYPE_READER_TTS_VOICE_REGULAR;
+    return id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED : TYPE_READER_TTS_CHOICE_REGULAR;
+  }
 
-  private compactVoicePreview(panelWidth: number): boolean { return this.previewMetrics(panelWidth).compact; }
+  private choiceLabel(label: string): string {
+    return this.voicePicker ? label.split(' · ')[0] : label;
+  }
 
-  private previewActionWidth(panelWidth: number): number { return this.previewMetrics(panelWidth).width; }
-
-  private previewPaintHeight(panelWidth: number): number { return this.previewMetrics(panelWidth).paintHeight; }
-
-  private previewActionHeight(panelWidth: number): number { return this.previewMetrics(panelWidth).height; }
-  private previewActionChromeWidth(): number { return 8 + 9 + 5 + 13; }
+  private choiceMeta(label: string): string {
+    return this.voicePicker ? label.split(' · ').slice(1).join(' · ') : '';
+  }
 
   private choiceHeight(choice: ReaderTtsConfigChoice, panelWidth: number): number {
-    const border = this.surfaceSpec().borderWidth;
-    const width = readerTtsConfigChoiceTextWidth(panelWidth, border, this.voicePicker,
-      this.voicePicker ? this.previewActionWidth(panelWidth) : 0, TOK_BORDER_W);
-    const style = this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED : TYPE_READER_TTS_VOICE_REGULAR) :
-      (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED : TYPE_READER_TTS_CHOICE_REGULAR);
-    const label = this.voicePicker ? choice.label.split(' · ')[0] : choice.label;
-    const meta = this.voicePicker ? choice.label.split(' · ').slice(1).join(' · ') : '';
-    return readerTtsConfigChoiceHeight(this.textHeight(label, style, width, 2),
-      this.textHeight(meta, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY, width, 2),
-      this.voicePicker ? this.previewActionHeight(panelWidth) : 0, this.voicePicker, TOK_BORDER_W);
+    const preview = this.voicePicker ? this.previewMetrics(panelWidth) : undefined;
+    const width = readerTtsConfigChoiceTextWidth(panelWidth, this.surfaceSpec().borderWidth, this.voicePicker,
+      preview?.width ?? 0, TOK_BORDER_W);
+    return readerTtsConfigChoiceHeight(this.textHeight(this.choiceLabel(choice.label), this.choiceStyle(choice.id), width, 2),
+      this.textHeight(this.choiceMeta(choice.label), TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY, width, 2),
+      preview?.height ?? 0, this.voicePicker, TOK_BORDER_W);
   }
 
   private viewport(): ReaderRectVp {
@@ -640,20 +637,15 @@ export struct ReaderTtsConfigOverlay {
           .fontColor(readerAppColor('TOK_TTS_TEAL', this.appThemeScheme)).backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme)).borderRadius(17);
       }
       Column({ space: 0 }) {
-        Text(this.voicePicker ? this.currentChoice(choice).label.split(' · ')[0] : this.currentChoice(choice).label).width('100%')
-          .fontFamily(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontFamily : TYPE_READER_TTS_VOICE_REGULAR.fontFamily) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontFamily : TYPE_READER_TTS_CHOICE_REGULAR.fontFamily)).fontSize(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontSizeFp : TYPE_READER_TTS_CHOICE_REGULAR.fontSizeFp)).lineHeight(this.voicePicker
-            ? (choice.id === this.selectedId
-              ? readerLineHeightFp(TYPE_READER_TTS_VOICE_SELECTED.lineHeightFp, TYPE_READER_TTS_VOICE_SELECTED.fontSizeFp)
-              : readerLineHeightFp(TYPE_READER_TTS_VOICE_REGULAR.lineHeightFp, TYPE_READER_TTS_VOICE_REGULAR.fontSizeFp))
-            : (choice.id === this.selectedId
-              ? readerLineHeightFp(TYPE_READER_TTS_CHOICE_SELECTED.lineHeightFp, TYPE_READER_TTS_CHOICE_SELECTED.fontSizeFp)
-              : readerLineHeightFp(TYPE_READER_TTS_CHOICE_REGULAR.lineHeightFp, TYPE_READER_TTS_CHOICE_REGULAR.fontSizeFp)))
-          .fontWeight(this.voicePicker ? (choice.id === this.selectedId ? TYPE_READER_TTS_VOICE_SELECTED.fontWeight : TYPE_READER_TTS_VOICE_REGULAR.fontWeight) : (choice.id === this.selectedId ? TYPE_READER_TTS_CHOICE_SELECTED.fontWeight : TYPE_READER_TTS_CHOICE_REGULAR.fontWeight),
-            { enableVariableFontWeight: true })
+        Text(this.choiceLabel(this.currentChoice(choice).label)).width('100%')
+          .fontFamily(this.choiceStyle(choice.id).fontFamily)
+          .fontSize(this.choiceStyle(choice.id).fontSizeFp)
+          .lineHeight(readerLineHeightFp(this.choiceStyle(choice.id).lineHeightFp, this.choiceStyle(choice.id).fontSizeFp))
+          .fontWeight(this.choiceStyle(choice.id).fontWeight, { enableVariableFontWeight: true })
           .fontColor(choice.id === this.selectedId ? readerAppColor('TOK_TTS_TEAL', this.appThemeScheme) : readerAppColor('TOK_TTS_INK', this.appThemeScheme))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.voicePicker && this.currentChoice(choice).label.includes(' · ')) {
-          Text(this.currentChoice(choice).label.split(' · ').slice(1).join(' · ')).width('100%')
+          Text(this.choiceMeta(this.currentChoice(choice).label)).width('100%')
             .fontFamily(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontFamily).fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontWeight)
             .fontSize(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.lineHeightFp, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_SECONDARY.fontSizeFp)).fontColor(readerAppColor('TOK_TTS_MUTED', this.appThemeScheme)).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
@@ -669,7 +661,7 @@ export struct ReaderTtsConfigOverlay {
             Image($r(this.previewId === choice.id ?
               (this.appThemeScheme === 'night' ? 'app.media.reader_tts_make_stop_theme_night' : 'app.media.reader_tts_make_stop') :
               (this.appThemeScheme === 'night' ? 'app.media.reader_tts_make_play_theme_night' : 'app.media.reader_tts_make_play'))).width(13).height(13);
-            if (!this.compactVoicePreview(this.panelWidth())) {
+            if (!this.previewMetrics(this.panelWidth()).compact) {
               Text(this.previewId === choice.id ? '试听中' : '试听')
                 .fontFamily(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontFamily)
                 .fontWeight(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontWeight)
@@ -677,12 +669,12 @@ export struct ReaderTtsConfigOverlay {
                 .lineHeight(readerLineHeightFp(TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.lineHeightFp, TYPE_READER_TTS_CONFIG_CHOICE_ROW_VALUE_TERTIARY.fontSizeFp)).halfLeading(true)
                 .fontColor(readerAppColor('TOK_TTS_TEAL', this.appThemeScheme));
             }
-          }.width('100%').height(this.previewPaintHeight(this.panelWidth())).padding({ left: 8, right: 9 })
+          }.width('100%').height(this.previewMetrics(this.panelWidth()).paintHeight).padding({ left: 8, right: 9 })
             .justifyContent(FlexAlign.Center)
             .backgroundColor(readerAppColor('TOK_TTS_TEAL_SOFT', this.appThemeScheme))
-            .borderRadius(Math.min(this.previewActionWidth(this.panelWidth()), this.previewPaintHeight(this.panelWidth())) / 2)
+            .borderRadius(Math.min(this.previewMetrics(this.panelWidth()).width, this.previewMetrics(this.panelWidth()).paintHeight) / 2)
             .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
-        }.width(this.previewActionWidth(this.panelWidth())).height(this.previewActionHeight(this.panelWidth())).padding(0).backgroundColor(Color.Transparent)
+        }.width(this.previewMetrics(this.panelWidth()).width).height(this.previewMetrics(this.panelWidth()).height).padding(0).backgroundColor(Color.Transparent)
           .enabled(!this.busy).accessibilityText(`${this.currentChoice(choice).label}，${this.previewId === choice.id ? '停止试听' : '试听'}`)
           .onTouch((event: TouchEvent): void => {
             if (event.type === TouchType.Up) this.observePreviewInput('button-touch-up');
@@ -745,17 +737,9 @@ export struct ReaderTtsConfigOverlay {
     if (!this.mounted || this.busy || !this.choices.some((choice: ReaderTtsConfigChoice): boolean => choice.id === id)) return;
     this.stopPreview();
     const identity = this.selectionId;
-    const generation = ++this.generation;
-    this.setBusy(true);
-    this.errorText = '';
-    void this.onChoose(id, identity).then((): void => {
-      if (this.mounted && generation === this.generation) this.onClose(identity);
-    }).catch((error: Error): void => {
-      if (this.mounted && generation === this.generation) this.errorText = error.message;
-    }).finally((): void => {
-      if (this.mounted && generation === this.generation) this.setBusy(false);
-    });
+    this.runChoiceOperation((): Promise<void> => this.onChoose(id, identity), (): void => this.onClose(identity));
   }
+
   @Builder
   private managerLabel(text: string) {
     Text(text).width('100%').height(this.formLabelHeight(this.formWidth(this.panelWidth())))
@@ -891,46 +875,35 @@ export struct ReaderTtsConfigOverlay {
     };
     // Retain the allocated identity across a partially saved activation failure.
     this.draftId = config.id;
-    const generation = ++this.generation;
-    this.setBusy(true);
-    this.errorText = '';
-    void this.onPut(config)
-      .then((): void => { if (this.current(generation)) { this.resetDraft(); this.onClose(this.selectionId); } })
-      .catch((error: Error): void => {
-        if (this.current(generation)) this.errorText = error.message;
-      })
-      .finally((): void => {
-        if (this.current(generation)) this.setBusy(false);
-      });
+    this.runChoiceOperation((): Promise<void> => this.onPut(config), (): void => {
+      this.resetDraft();
+      this.onClose(this.selectionId);
+    });
   }
 
   private selectEngine(engine: string): void {
     if (!this.acceptsInput() || this.busy) return;
-    const generation = ++this.generation;
-    this.setBusy(true);
-    this.errorText = '';
-    void this.onChoose(engine, this.selectionId)
-      .catch((error: Error): void => {
-        if (this.current(generation)) this.errorText = error.message;
-      })
-      .finally((): void => {
-        if (this.current(generation)) this.setBusy(false);
-      });
+    this.runChoiceOperation((): Promise<void> => this.onChoose(engine, this.selectionId));
   }
 
   private deleteEngine(id: number): void {
     if (!this.acceptsInput() || this.busy) return;
+    this.runChoiceOperation((): Promise<void> => this.onDelete(id), (): void => {
+      if (this.draftId === id) this.resetDraft();
+    });
+  }
+
+  private runChoiceOperation(action: () => Promise<void>, success?: () => void): void {
     const generation = ++this.generation;
     this.setBusy(true);
     this.errorText = '';
-    void this.onDelete(id)
-      .then((): void => { if (this.current(generation) && this.draftId === id) this.resetDraft(); })
-      .catch((error: Error): void => {
-        if (this.current(generation)) this.errorText = error.message;
-      })
-      .finally((): void => {
-        if (this.current(generation)) this.setBusy(false);
-      });
+    void action().then((): void => {
+      if (this.current(generation)) success?.();
+    }).catch((error: Error): void => {
+      if (this.current(generation)) this.errorText = error.message;
+    }).finally((): void => {
+      if (this.current(generation)) this.setBusy(false);
+    });
   }
 
   private clearDraft(): void {
