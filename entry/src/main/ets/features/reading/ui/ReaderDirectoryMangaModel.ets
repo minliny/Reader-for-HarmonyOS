@@ -18,9 +18,7 @@ export interface MangaGridProjectionState {
 }
 
 export interface MangaNodeAccessibilityInput {
-  readonly item: ReaderDirectoryNavigationItem;
-  readonly context: boolean;
-  readonly quickDisplay: boolean;
+  readonly node: ReaderDirectoryNavigationNode;
   readonly isCurrent: boolean;
   readonly chapter: LocalReadingTocEntry | undefined;
   readonly downloadable: boolean;
@@ -147,29 +145,24 @@ export function computeMangaAccessoryWidth(
 }
 
 export function formatMangaRowAccessibility(input: MangaNodeAccessibilityInput): string {
-  if (input.item.node === undefined) return '目录加载中';
-  const node = input.item.node;
-  const path = input.context || input.quickDisplay ? input.contextTitle : '';
+  const node = input.node;
+  const path = input.contextTitle;
   const state = node.kind === 'group' ? `，分组，${node.expanded ? '已展开' : '已折叠'}` :
     node.kind === 'disabled' ? '，暂不可读' : '，打开章节';
   return `${path ? `${path}，` : ''}${input.title}${state}${input.isCurrent ? '，正在读' : ''}` +
     `${input.statusText ? `，${input.statusText}` : ''}${input.chapter?.downloadState === 'completed' && input.downloadable ? '，已下载' : ''}`;
 }
 
-export function mangaLoadedRunsOps(
-  residentPages: ReaderDirectoryLoadedPage[],
-  displayNode: (node: ReaderDirectoryNavigationNode) => ReaderDirectoryNavigationNode,
-): ReaderDirectoryLoadedPage[] {
+function mangaLoadedRuns(residentPages: ReaderDirectoryLoadedPage[]): ReaderDirectoryLoadedPage[] {
   const resident = residentPages.slice().sort((left: ReaderDirectoryLoadedPage,
     right: ReaderDirectoryLoadedPage): number => left.offset - right.offset);
   const runs: ReaderDirectoryLoadedPage[] = [];
   for (const page of resident) {
     const previous = runs[runs.length - 1];
-    const mapped = page.nodes.map((node: ReaderDirectoryNavigationNode): ReaderDirectoryNavigationNode => displayNode(node));
     if (previous !== undefined && previous.offset + previous.nodes.length === page.offset) {
-      previous.nodes = previous.nodes.concat(mapped);
+      previous.nodes = previous.nodes.concat(page.nodes);
     } else {
-      runs.push({ offset: page.offset, nodes: mapped });
+      runs.push({ offset: page.offset, nodes: page.nodes });
     }
   }
   return runs;
@@ -188,7 +181,6 @@ export function updateMangaGridProjection(
   narrow: boolean,
   mangaSearchActive: boolean,
   chapterDownloadEnabled: boolean,
-  displayNode: (node: ReaderDirectoryNavigationNode) => ReaderDirectoryNavigationNode,
   accessoryWidthOf: (node: ReaderDirectoryNavigationNode) => number,
 ): void {
   const signature = JSON.stringify([
@@ -205,23 +197,18 @@ export function updateMangaGridProjection(
   state.layoutByNode.clear();
   state.layoutPageRefs.clear();
   for (const page of resident) state.layoutPageRefs.set(page.offset, page.nodes);
-  const pages = mangaLoadedRunsOps(resident, displayNode);
-  if (rowPresentationRevision >= 0) {
-    for (const page of pages) {
-      const placements = mangaDirectoryNodePlacements(
-        page.nodes, narrow, page.offset, fontScale, contentWidth,
-        accessoryWidthOf, mangaSearchActive ? 'search' : '',
-      );
-      placements.forEach((placement: MangaDirectoryNodePlacement, ordinal: number): void => {
-        const node = page.nodes[ordinal];
-        if (node !== undefined) state.layoutByNode.set(node.nodeId, placement);
-        const position = page.offset + ordinal;
-        const column = position - placement.startIndex;
-        const span = placement.kind === 'row' ? 12 :
-          (column === placement.rowLength - 1 ? placement.columns - column : 1) * (12 / placement.columns);
-        state.gridSpans.set(position, span);
-      });
-    }
+  for (const page of mangaLoadedRuns(resident)) {
+    const placements = mangaDirectoryNodePlacements(page.nodes, narrow, page.offset, fontScale, contentWidth,
+      accessoryWidthOf, mangaSearchActive ? 'search' : '');
+    placements.forEach((placement: MangaDirectoryNodePlacement, ordinal: number): void => {
+      const node = page.nodes[ordinal];
+      if (node !== undefined) state.layoutByNode.set(node.nodeId, placement);
+      const position = page.offset + ordinal;
+      const column = position - placement.startIndex;
+      const span = placement.kind === 'row' ? 12 :
+        (column === placement.rowLength - 1 ? placement.columns - column : 1) * (12 / placement.columns);
+      state.gridSpans.set(position, span);
+    });
   }
   if (visibleTotal === 0) state.gridSpans.set(0, 12);
 }

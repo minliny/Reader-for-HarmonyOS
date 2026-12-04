@@ -2,6 +2,7 @@ import { util } from '@kit.ArkTS';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
+import { MANGA_DIRECTORY_VISUAL } from '../../../ui/patterns/MangaDirectoryVisual';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import {
@@ -347,14 +348,6 @@ export struct ReaderDirectoryMangaEmptyState {
   @Prop viewId: string = '';
   @Prop searchActive: boolean = false;
   @Prop fontScale: number = 1;
-  @Prop bodyFontWeight: number = 400;
-  @Prop quietEmptyFontSize: number = 13;
-  @Prop quietEmptyLineHeight: number = 18;
-  @Prop quietEmptyClearHeight: number = 36;
-  @Prop quietEmptyMinHeight: number = 120;
-  @Prop quietEmptyPaddingY: number = 24;
-  @Prop quietEmptyPaddingX: number = 16;
-  @Prop gridBorder: number = 1;
   @Prop mutedColor: string = '';
   @Prop accentColor: string = '';
   @Prop lineColor: string = '';
@@ -364,13 +357,13 @@ export struct ReaderDirectoryMangaEmptyState {
   private actions() {
     if (this.searchActive) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Text('清除搜索').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(this.bodyFontWeight)
-          .fontSize(this.quietEmptyFontSize).lineHeight(`${this.quietEmptyLineHeight}fp`)
+        Text('清除搜索').fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(MANGA_DIRECTORY_VISUAL.bodyFontWeight)
+          .fontSize(MANGA_DIRECTORY_VISUAL.quietEmptyFontSize).lineHeight(`${MANGA_DIRECTORY_VISUAL.quietEmptyLineHeight}fp`)
           .minFontScale(Math.min(1, this.fontScale)).maxFontScale(Math.max(1, this.fontScale)).halfLeading(true)
-          .constraintSize({ minHeight: Math.max(44, this.quietEmptyClearHeight) })
+          .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
           .fontColor(this.accentColor).textAlign(TextAlign.Center).accessibilityLevel('no');
       }.padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-        .constraintSize({ minHeight: Math.max(44, this.quietEmptyClearHeight) })
+        .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
         .accessibilityText('清除搜索')
         .onClick((): void => { this.onClearSearch(); });
     }
@@ -387,9 +380,9 @@ export struct ReaderDirectoryMangaEmptyState {
           actionContent: (): void => this.actions(),
         });
       }, (id: string): string => id);
-    }.width('100%').constraintSize({ minHeight: this.quietEmptyMinHeight })
-      .padding({ top: this.quietEmptyPaddingY, bottom: this.quietEmptyPaddingY, left: this.quietEmptyPaddingX, right: this.quietEmptyPaddingX })
+    }.width('100%').constraintSize({ minHeight: MANGA_DIRECTORY_VISUAL.quietEmptyMinHeight })
+      .padding({ top: MANGA_DIRECTORY_VISUAL.quietEmptyPaddingY, bottom: MANGA_DIRECTORY_VISUAL.quietEmptyPaddingY, left: MANGA_DIRECTORY_VISUAL.quietEmptyPaddingX, right: MANGA_DIRECTORY_VISUAL.quietEmptyPaddingX })
       .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
-      .border({ width: { top: this.gridBorder }, color: this.lineColor });
+      .border({ width: { top: MANGA_DIRECTORY_VISUAL.gridBorder }, color: this.lineColor });
   }
 }
