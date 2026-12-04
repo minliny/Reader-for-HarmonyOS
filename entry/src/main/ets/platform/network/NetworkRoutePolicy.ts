@@ -213,11 +213,14 @@ async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<con
 
 function parsePacProxyEndpoint(pacResult: string, exclusionList: string[]): connection.HttpProxy | undefined {
   const firstDirective = pacResult.split(';')[0]?.trim() ?? '';
-  const match = /^(?:PROXY|HTTP|HTTPS)\s+(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/i.exec(firstDirective);
+  const match = /^(PROXY|HTTP|HTTPS)\s+(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/i.exec(firstDirective);
   if (match === null) return undefined;
-  const host = match[1].replace(/^\[/, '').replace(/\]$/, '').trim();
-  const port = Number(match[2]);
-  if (host.length === 0 || !Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
+  const scheme = match[1].toUpperCase();
+  const authorityHost = match[2].trim();
+  const bareHost = authorityHost.replace(/^\[/, '').replace(/\]$/, '').trim();
+  const port = Number(match[3]);
+  if (bareHost.length === 0 || !Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
+  const host = scheme === 'HTTPS' ? `https://${authorityHost}` : bareHost;
   return { host, port, exclusionList: [...exclusionList] };
 }
 

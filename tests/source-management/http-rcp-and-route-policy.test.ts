@@ -376,6 +376,12 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   assert.equal(pacParsedProxy.route, 'systemProxy');
   assert.deepEqual(pacParsedProxy.systemProxy, { host: '127.0.0.1', port: 8888, exclusionList: [] });
 
+  // PAC HTTPS proxy directive must preserve https:// scheme and never downgrade to bare plaintext host.
+  state.findProxyForUrlImpl = () => 'HTTPS proxy.example:8443; DIRECT';
+  const pacHttpsProxy = await prepareNetworkTarget('https://novel.example/https-proxied');
+  assert.equal(pacHttpsProxy.route, 'systemProxy');
+  assert.deepEqual(pacHttpsProxy.systemProxy, { host: 'https://proxy.example', port: 8443, exclusionList: [] });
+
   // 3. NetworkEnvironmentError.fromPlatform marks non-transient TypeError as retryable=false, while transient errors remain retryable=true.
   const transientErr = new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试');
   assert.equal(transientErr.retryable, true);

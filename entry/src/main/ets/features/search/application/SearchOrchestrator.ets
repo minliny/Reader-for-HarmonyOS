@@ -372,6 +372,7 @@ export class SearchOrchestrator {
       run.stopped = true;
       run.resumePages = true;
       run.continuationRunning = false;
+      run.retrying = false;
       hilog.info(DOMAIN, 'Reader', 'Search sweep stopped by user: %{private}s',
         this.truncatedKeywordForLog(run.keyword));
       this.publishRun(run, true);

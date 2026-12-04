@@ -250,5 +250,74 @@ test('retry() ignores duplicate taps while retrying and keeps retrying=true unti
   onlineGate.resolve({ ok: true, results: [] });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(orch.observeWriteLease().active, false);
+
+  // Also prove retry() -> stop() -> retry() clears run.retrying instead of wedging subsequent retries!
+  orch.close();
+});
+
+test('stop() during an active retry() clears run.retrying so a subsequent retry() is admitted', async () => {
+  const retry2Gate = Promise.withResolvers<Record<string, unknown>>();
+  let sourceCalls = 0;
+
+  const gateway = {
+    resetBookProjection() {},
+    generateSearchRequestId: (kw: string) => `req-${kw}`,
+    async loadSources() {
+      return [{
+        sourceId: 'https://stop-retry.example/s1',
+        sourceVersion: 'v1',
+        name: 'StopRetrySource',
+        baseUrl: 'https://stop-retry.example',
+        enabled: true,
+        category: 'novel',
+      }];
+    },
+    async loadHistory() { return { keywords: [], count: 0 }; },
+    async addHistory() {},
+    async searchLocalBooks() { return []; },
+    async searchBySource() {
+      sourceCalls += 1;
+      if (sourceCalls === 1) {
+        return {
+          ok: false,
+          error: 'initial transport error',
+          diagnostic: { category: 'SOURCE_HTTP_FAILED', phase: 'transport', stage: 'request.dispatch', platformCode: 2300028 },
+        };
+      }
+      if (sourceCalls === 2) {
+        return await retry2Gate.promise;
+      }
+      return { ok: true, results: [] };
+    },
+  };
+
+  const { SearchOrchestrator } = loadSearchOrchestrator(gateway);
+  const orch = new SearchOrchestrator(() => {}, () => {}, () => true) as unknown as {
+    open(): void;
+    search(kw: string): void;
+    retry(): void;
+    stop(): void;
+    close(): void;
+  };
+  orch.open();
+  await new Promise((r) => setTimeout(r, 10));
+
+  orch.search('遮天');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sourceCalls, 1);
+
+  // Start retry (blocks on retry2Gate); stop() cancels it and must clear run.retrying.
+  orch.retry();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sourceCalls, 2);
+  orch.stop();
+
+  // Subsequent retry() after stop() must NOT be silently ignored by stale run.retrying=true.
+  orch.retry();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sourceCalls, 3);
+
+  retry2Gate.resolve({ ok: false, error: 'superseded' });
+  await new Promise((r) => setTimeout(r, 20));
   orch.close();
 });
