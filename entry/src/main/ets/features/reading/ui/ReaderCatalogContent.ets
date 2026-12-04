@@ -1,0 +1,373 @@
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
+import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
+import { MangaDirectoryEntryRow } from '../../../app/composition/MangaDirectoryEntryRowBridge';
+import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
+import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
+import { readerDirectoryScopeKey, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
+import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
+import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
+import { readerBookmarkEmptyCopy, projectReaderBookmarkRows, readerBookmarkLoadState,
+  type ReaderBookIdentity, type ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
+import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
+import { ReaderDirectoryToolbar } from './ReaderDirectoryToolbar';
+import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
+import { ReaderBookmarkRow } from './ReaderBookmarkRow';
+
+@Component
+export struct ReaderCatalogContent {
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @Prop @Watch('onRowsChanged') entries: LocalReadingTocEntry[] = [];
+  @Prop @Watch('reset') opening: string = '';
+  @Prop @Watch('changeTab') tab: string = 'directory';
+  @Prop @Watch('onRowsChanged') bookmarkIdentity: ReaderBookIdentity | undefined = undefined;
+  @Prop @Watch('onRowsChanged') catalogComplete: boolean = true;
+  @Prop catalogBusy: boolean = false;
+  @Prop catalogMessage: string = '';
+  @Prop bookmarkLoadFailed: boolean = false;
+  @Prop bookmarkLoadMessage: string = '';
+  @Prop mangaSearch: boolean = false;
+  @Prop manga: boolean = false;
+  @Prop compact: boolean = false;
+  @Prop showLocate: boolean = true;
+  @Prop showTools: boolean = true;
+  @Prop sourceId: string = '';
+  @Prop bookId: string = '';
+  @Prop prepareLocalTxt: boolean = false;
+  @Prop navigationRevision: number = 0;
+  @Prop @Watch('onRowsChanged') currentChapterIndex: number = -1;
+  @Prop rowHeight: number = 44;
+  @Prop @Watch('onRowsChanged') availableWidth: number = 0;
+  @Prop interactionEnabled: boolean = true;
+  @Prop downloadEnabled: boolean = false;
+  @Prop bookmarkWriteEnabled: boolean = false;
+  @Prop bookmarkCreationEnabled: boolean = false;
+  @Prop verificationActions: boolean = false;
+  navigationPortFactory?: ReaderDirectoryNavigationPortFactory;
+  inputCurrent?: () => boolean;
+  editorCurrent?: () => boolean;
+  onEditorChanged: (focused: boolean) => void = (_focused: boolean): void => {};
+  onRequireCatalog: () => void = (): void => {};
+  onReturnDirectory: () => void = (): void => {};
+  onRetryBookmarks: () => void = (): void => {};
+  onSelectChapter: (index: number) => void = (_index: number): void => {};
+  onSelectTarget: (index: number, offset: number, scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof) => void = (): void => {};
+  onSelectBookmark?: (id: string, index: number, offset: number, scope?: RemoteReadingPositionScope) => void;
+  onDownloadChapter: (index: number) => void = (_index: number): void => {};
+  onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
+  onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  @State private query: string = '';
+  @State private ascending: boolean = true;
+  @State private locateRevision: number = 0;
+  @State private directoryEntriesRevision: number = 0;
+  @State private visible: LocalReadingTocEntry[] = [];
+  @State private bookmarkCount: number = 0;
+  @State private collapsedBranches: number[] = [];
+  @State private bookmarkLoading: boolean = false;
+  @State private navigationActive: boolean = false;
+  private readonly editingHost = new ReaderEditingVisibility();
+  private readonly chapters = new Scroller();
+  private readonly bookmarks = new Scroller();
+  private readonly directoryPublication = new ReaderDirectoryDataPublication();
+  private readonly bookmarkRows = new ReaderArrayDataSource<ReaderBookmarkRowModel>();
+  private active: boolean = false;
+  private positioned: boolean = false;
+  private deferredEdge: Edge | undefined = undefined;
+  private mangaFacts: Map<number, MangaDirectoryRowPresentation> = new Map();
+  private mangaRows: Map<number, MangaDirectoryLayoutRow> = new Map();
+  private flatIndices: Map<number, number> = new Map();
+  private bookmarksById: Map<string, ReaderBookmarkRowModel> = new Map();
+  private chapterByIndex: Map<number, LocalReadingTocEntry> = new Map();
+  private visibleIdentity: string = '';
+  private rowRevision: number = 0;
+  private pointerMoved: boolean = false;
+
+  aboutToAppear(): void { this.active = true; this.reset(); }
+  aboutToDisappear(): void { this.active = false; this.rowRevision += 1; }
+
+  private reset(): void {
+    this.query = '';
+    this.ascending = true;
+    this.collapsedBranches = [];
+    this.changeTab();
+  }
+
+  private changeTab(): void {
+    this.positioned = false;
+    this.pointerMoved = false;
+    this.navigationActive = false;
+    this.updateRows();
+  }
+
+  private onRowsChanged(): void { this.updateRows(); }
+
+  private current(): boolean { return this.active && this.interactionEnabled && (this.inputCurrent?.() ?? true); }
+  private editorAllowed(): boolean { return this.active && (this.editorCurrent?.() ?? this.current()); }
+  private focusId(): string { return 'reader-directory-filter:' + this.opening; }
+
+  private updateRows(query: string = this.query, ascending: boolean = this.ascending, scrollTop: boolean = false): void {
+    if (!this.active) return;
+    const revision = ++this.rowRevision;
+    const entries = this.entries;
+    const identity = this.opening;
+    const tab = this.tab;
+    // The native list invokes @Watch during its render pass. Publish on the next turn.
+    setTimeout((): void => {
+      if (!this.active || revision !== this.rowRevision || tab !== this.tab || identity !== this.opening) return;
+      this.visibleIdentity = identity;
+      this.directoryEntriesRevision = this.directoryPublication.publish(entries);
+      this.chapterByIndex = new Map<number, LocalReadingTocEntry>();
+      for (const entry of entries) this.chapterByIndex.set(entry.index, entry);
+      const projected = projectReaderDirectoryEntries(entries, query, ascending, this.manga || this.mangaSearch);
+      if (this.manga) {
+        this.mangaFacts = mangaDirectoryPresentation(entries);
+        const chapters = query.trim().length > 0 ? projected : mangaDirectoryVisibleEntries(projected, this.mangaFacts, this.collapsedBranches);
+        const rows = mangaDirectoryEntryRows(chapters, this.mangaFacts, this.availableWidth > 0 && this.availableWidth < 360, 1, this.availableWidth, 0, query);
+        this.mangaRows = new Map<number, MangaDirectoryLayoutRow>();
+        this.flatIndices.clear();
+        const first: LocalReadingTocEntry[] = [];
+        for (const row of rows) {
+          const entry = row.entries[0];
+          if (entry === undefined) continue;
+          for (const child of row.entries) this.flatIndices.set(child.index, first.length);
+          this.mangaRows.set(entry.index, row);
+          first.push(entry);
+        }
+        this.visible = first;
+      } else this.visible = projected;
+      const marks = tab === 'bookmarks' ? projectReaderBookmarkRows(entries, query, this.bookmarkIdentity) : [];
+      this.bookmarksById.clear();
+      for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
+      this.bookmarkRows.replaceRows(marks);
+      this.bookmarkCount = marks.length;
+      this.bookmarkLoading = tab === 'bookmarks' && readerBookmarkLoadState(entries) === 'loading';
+      if (scrollTop) (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
+      else if (this.deferredEdge !== undefined && this.catalogComplete) {
+        const edge = this.deferredEdge;
+        this.deferredEdge = undefined;
+        this.chapters.scrollEdge(edge);
+      } else this.placeFlatList();
+    }, 0);
+  }
+
+  private submit(query: string, fromEditor: boolean = false): void {
+    if (!(fromEditor ? this.editorAllowed() : this.current())) return;
+    this.query = query;
+    if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
+    this.updateRows(query, this.ascending, true);
+  }
+
+  private sort(): void {
+    if (!this.current()) return;
+    const ascending = !this.ascending;
+    this.ascending = ascending;
+    if (!this.catalogComplete && !this.navigationActive) this.onRequireCatalog();
+    this.updateRows(this.query, ascending, true);
+  }
+
+  private locate(): void {
+    if (!this.current() || this.currentChapterIndex < 0) return;
+    this.query = '';
+    this.pointerMoved = false;
+    this.positioned = false;
+    this.locateRevision += 1;
+    this.updateRows('');
+  }
+
+  private scrollEdge(edge: Edge): void {
+    if (!this.current()) return;
+    if (!this.catalogComplete && !this.navigationActive) {
+      this.deferredEdge = edge;
+      this.onRequireCatalog();
+      return;
+    }
+    this.pointerMoved = true;
+    const scope = readerDirectoryScopeKey(this.sourceId, this.bookId);
+    readerDirectorySignalScrollIntent(scope);
+    this.chapters.scrollEdge(edge);
+    readerDirectorySignalScrollCommand(scope);
+  }
+
+  private placeFlatList(): void {
+    if (!this.active || this.pointerMoved || this.positioned || this.navigationActive ||
+      this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
+    let index = this.manga ? this.flatIndices.get(this.currentChapterIndex) ?? -1 :
+      this.visible.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
+    if (this.tab === 'bookmarks') {
+      index = -1;
+      let distance = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < this.bookmarkRows.totalCount(); i++) {
+        const row = this.bookmarkRows.getData(i);
+        const delta = Math.abs(row.chapterIndex - this.currentChapterIndex);
+        if (delta < distance) { distance = delta; index = i; }
+      }
+    }
+    if (index < 0) return;
+    try {
+      (this.tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollToIndex(index, false, ScrollAlign.CENTER);
+      this.positioned = true;
+    } catch (_) { /* Wait for the list's first native layout. */ }
+  }
+
+  private chapterCurrent(entry: LocalReadingTocEntry): boolean {
+    const current = this.chapterByIndex.get(entry.index);
+    return this.current() && this.visibleIdentity === this.opening && current !== undefined &&
+      sameReaderDirectoryData([entry], [current]);
+  }
+
+  private mangaRow(entry: LocalReadingTocEntry): MangaDirectoryLayoutRow {
+    return this.mangaRows.get(entry.index) ?? { kind: 'row', columns: 1, startIndex: 0, entries: [entry], labels: [] };
+  }
+
+  @Builder
+  private chapterRow(entry: LocalReadingTocEntry) {
+    if (this.manga) {
+      MangaDirectoryEntryRow({ row: this.mangaRow(entry), presentation: this.mangaFacts, scheme: this.scheme,
+        currentChapterIndex: this.currentChapterIndex, collapsedBranches: this.collapsedBranches,
+        query: this.query, showContext: this.query.length > 0, interactionEnabled: this.interactionEnabled,
+        chapterDownloadEnabled: this.downloadEnabled,
+        onSelectEntry: (chapter: LocalReadingTocEntry): void => {
+          if (this.chapterCurrent(chapter) && chapter.navigable !== false) this.onSelectChapter(chapter.index);
+        },
+        onToggleBranch: (chapter: LocalReadingTocEntry): void => {
+          if (!this.chapterCurrent(chapter)) return;
+          this.collapsedBranches = this.collapsedBranches.includes(chapter.index) ?
+            this.collapsedBranches.filter((index: number): boolean => index !== chapter.index) : [...this.collapsedBranches, chapter.index];
+          this.updateRows();
+        }, onDownloadEntry: (chapter: LocalReadingTocEntry): void => {
+          if (this.chapterCurrent(chapter)) this.onDownloadChapter(chapter.index);
+        },
+      });
+    } else {
+      ReaderDirectoryChapterRow({ entry, rowHeight: this.rowHeight, currentChapterIndex: this.currentChapterIndex,
+        variant: this.compact ? 'control' : 'standalone', compactSheet: this.compact,
+        chapterDownloadEnabled: this.downloadEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
+        chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled,
+        selectionFocusId: this.verificationActions && entry.index !== this.currentChapterIndex ? `reader-control-directory-chapter:${entry.index}` : '',
+        canActOnEntry: (): boolean => this.chapterCurrent(entry),
+        onSelectChapter: this.onSelectChapter, onDownloadChapter: this.onDownloadChapter,
+        onDeleteBookmarks: this.onDeleteBookmarks, onCreateChapterStartBookmark: this.onCreateBookmark });
+    }
+  }
+
+  @Builder
+  private emptyChapters() {
+    ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
+      message: this.catalogMessage || (this.query.length > 0 ? '没有匹配的章节' : '暂无章节信息'),
+      actionLabel: this.query.length > 0 ? '清除搜索' : this.catalogBusy ? '' : '重试',
+      onAction: (): void => {
+        if (!this.current()) return;
+        if (this.query.length > 0) this.submit(''); else this.onRequireCatalog();
+      } });
+  }
+
+  @Builder
+  private flatChapters() {
+    ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.rowHeight,
+      naturalRowHeight: this.manga, edgeEffectMode: EdgeEffect.Spring,
+      onFirstLayout: (): void => this.placeFlatList(), onUserScrollIntent: (): void => { this.pointerMoved = true; },
+      rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
+      emptyBuilder: (): void => this.emptyChapters() }).width('100%').height('100%');
+  }
+
+  @Builder
+  private chapterList() {
+    if (this.bookId.length > 0) {
+      ReaderDirectoryNavigationSurface({ sourceId: this.sourceId, bookId: this.bookId, openRevision: this.opening,
+        query: this.query, ascending: this.ascending, currentChapterIndex: this.currentChapterIndex,
+        locateCurrentRevision: this.locateRevision, refreshRevision: this.navigationRevision,
+        prepareLocalTxt: this.prepareLocalTxt, navigationPortFactory: this.navigationPortFactory,
+        interactionEnabled: this.interactionEnabled, inputCurrent: (): boolean => this.current(),
+        scroller: this.chapters, rowHeight: this.rowHeight, compactSheet: this.compact,
+        mangaDisplay: this.manga, mangaFullCatalog: this.manga && !this.compact, mangaCatalogDisplay: this.manga,
+        directoryPublication: this.directoryPublication, directoryEntriesRevision: this.directoryEntriesRevision,
+        chapterInputCurrent: (entry: LocalReadingTocEntry): boolean => this.chapterCurrent(entry),
+        verificationChapterActions: this.verificationActions,
+        chapterDownloadEnabled: this.downloadEnabled, chapterDownloadActionsEnabled: this.manga && this.downloadEnabled,
+        chapterStartBookmarkCreationEnabled: this.bookmarkCreationEnabled, bookmarkActionsEnabled: this.bookmarkWriteEnabled,
+        onDownloadChapter: this.onDownloadChapter, onDeleteBookmarks: this.onDeleteBookmarks,
+        onCreateChapterStartBookmark: this.onCreateBookmark, onSelectTarget: this.onSelectTarget,
+        onTreeStateChange: (active: boolean): void => { this.navigationActive = active; },
+        onUserScrollIntent: (): void => { this.pointerMoved = true; },
+        onClearSearch: (): void => this.submit(''), fallbackBuilder: (): void => this.flatChapters(),
+      }).width('100%').height('100%');
+    } else {
+      this.flatChapters();
+    }
+  }
+
+  @Builder
+  private bookmarkList() {
+    if (this.bookmarkCount === 0 || this.bookmarkLoadFailed) {
+      ReaderPageState({ variant: 'readingBookmark', loading: this.bookmarkLoading && !this.bookmarkLoadFailed,
+        title: this.bookmarkLoadFailed ? '书签载入失败' : readerBookmarkEmptyCopy(this.query.length > 0).title,
+        message: this.bookmarkLoadFailed ? this.bookmarkLoadMessage : readerBookmarkEmptyCopy(this.query.length > 0).message,
+        actionLabel: this.bookmarkLoadFailed ? '重试' : readerBookmarkEmptyCopy(this.query.length > 0).action,
+        onAction: (): void => {
+          if (!this.current()) return;
+          if (this.bookmarkLoadFailed) this.onRetryBookmarks();
+          else if (this.query.length > 0) this.submit('');
+          else this.onReturnDirectory();
+        } });
+    } else {
+      List({ space: 4, scroller: this.bookmarks }) {
+        LazyForEach(this.bookmarkRows, (row: ReaderBookmarkRowModel): void => {
+          ListItem() {
+            ReaderBookmarkRow({ row, availableWidth: this.availableWidth || 316,
+              onSelectBookmark: (id: string, index: number, offset: number, scope?: RemoteReadingPositionScope): void => {
+                const current = this.bookmarksById.get(id);
+                if (!this.current() || this.visibleIdentity !== this.opening || current === undefined ||
+                  current.chapterIndex !== index || current.chapterOffset !== offset ||
+                  JSON.stringify(current.positionScope) !== JSON.stringify(scope)) return;
+                if (this.onSelectBookmark !== undefined) this.onSelectBookmark(id, index, offset, scope);
+                else this.onSelectChapter(index);
+              },
+            });
+          }
+        }, (row: ReaderBookmarkRowModel): string => JSON.stringify([row.bookmarkId, row.excerpt, row.positionStatus]));
+      }.width('100%').height('100%').scrollBar(BarState.Auto)
+        .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) this.placeFlatList(); })
+        .onWillStartDragging((): void => { this.pointerMoved = true; });
+    }
+  }
+
+  build() {
+    Column({ space: 4 }) {
+      if (this.showTools) {
+        ReaderDirectoryToolbar({ editingHost: this.editingHost, variant: this.manga ? 'manga-catalog' : 'full-directory',
+          compactSheet: this.compact, actionEnabled: this.current(), availableWidthVp: this.availableWidth,
+          text: this.query, placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', ascending: this.ascending,
+          showChapterTools: this.tab === 'directory', showCacheTool: false,
+          directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
+          directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
+          onDirectoryFocusChanged: (_id: string, focused: boolean): void => this.onEditorChanged(focused),
+          onTextChange: (value: string): void => this.submit(value, true), onSearch: (): void => this.submit(this.query),
+          onTop: (): void => this.scrollEdge(Edge.Top), onBottom: (): void => this.scrollEdge(Edge.Bottom),
+          onToggleSort: (): void => this.sort(), onLocateCurrent: (): void => this.locate(),
+          locateEnabled: this.currentChapterIndex >= 0 });
+      }
+      if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) {
+        ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
+          message: this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),
+          actionLabel: this.catalogBusy ? '' : '加载完整目录',
+          onAction: (): void => { if (this.current()) this.onRequireCatalog(); } });
+      }
+      Column() {
+        if (this.tab === 'bookmarks') this.bookmarkList();
+        else this.chapterList();
+      }.width('100%').layoutWeight(1);
+      if (this.showLocate && this.tab === 'directory' && this.currentChapterIndex >= 0) {
+        ReaderButton({ label: '定位当前章节', scheme: this.scheme, actionEnabled: this.current(), onAction: (): void => this.locate() });
+      }
+    }.width('100%').height('100%').padding({ left: 8, right: 8 })
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme));
+  }
+}

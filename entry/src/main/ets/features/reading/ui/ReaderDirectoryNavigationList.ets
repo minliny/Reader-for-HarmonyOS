@@ -1,23 +1,13 @@
-import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
-import { TYPE_APP_INHERITED_HINT, TYPE_READER_DIRECTORY_TITLE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import {
-  isReaderNativeChromeStyle,
-  isReaderRealtimeBlurEnabled,
-  type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
-  READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
-import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey, isReaderDirectoryViewStale, type ReaderDirectoryNavigationNode,
   type ReaderDirectoryNavigationReady, type ReaderDirectoryNavigationPage } from '../application/ReaderDirectoryNavigation';
@@ -37,9 +27,7 @@ import {
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
   ReaderDirectoryNavigationDataSource,
-  ReaderDirectoryTreeTitle,
   ReaderDirectoryMangaEmptyState,
-  ReaderDirectoryTextChapterAccessories,
   type ReaderDirectoryNavigationItem,
   type ReaderDirectoryNavigationPendingPage,
   type ReaderDirectoryPositionPlan,
@@ -64,7 +52,6 @@ import {
   formatMangaStatusText,
   computeMangaAccessoryWidth,
   formatMangaRowAccessibility,
-  formatTextRowAccessibility,
   updateMangaGridProjection,
   resolveMangaCellTop,
   resolveMangaCellBottom,
@@ -78,33 +65,26 @@ import {
 /** Virtual, Core-paged display rows. Its placeholders never claim a chapter identity. */
 @Component
 export struct ReaderDirectoryNavigationList {
+
+
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-
-  private isFrostedInner(): boolean {
-    return this.compactSheet &&
-      isReaderNativeChromeStyle(this.navigationPreferences) &&
-      isReaderRealtimeBlurEnabled(this.navigationPreferences);
-  }
-  @Prop @Watch('onViewChanged') view: ReaderDirectoryNavigationReady;
+  @Prop @Watch('adoptView') view: ReaderDirectoryNavigationReady;
   @Prop bookId: string = '';
   @Prop sourceId: string = 'local';
-  @Prop @Watch('onControlRowHeightChanged') rowHeight: number = 44;
+  @Prop @Watch('relayout') rowHeight: number = 44;
   @Prop compactSheet: boolean = false;
   @Prop expandedLayout: boolean = false;
   @Prop titleMaxLines: number = 1;
   @Prop mangaDisplay: boolean = false;
-  @Prop @Watch('onMangaQuickChanged') mangaQuickDisplay: boolean = false;
+  @Prop @Watch('relayout') mangaQuickDisplay: boolean = false;
   @Prop mangaRowMinHeight: number = 58;
   @Prop mangaCatalogDisplay: boolean = false;
   @Prop mangaCatalogNarrow: boolean | undefined = undefined;
   @Prop mangaInitialViewportWidth: number = 0;
-  /** Parent-owned fixed header bottom in this scroll viewport's coordinates. */
   @Prop mangaVisibleTopInset: number = 0;
-  @Prop @Watch('onMangaQuickChanged') mangaSearchActive: boolean = false;
+  @Prop @Watch('relayout') mangaSearchActive: boolean = false;
   @State private rowPresentationRevision: number = 0;
   @State private mangaViewportWidth: number = 0;
   @Prop mangaScheme: string = '';
@@ -116,7 +96,7 @@ export struct ReaderDirectoryNavigationList {
   @Prop listPaddingTop: number = -1;
   @Prop listPaddingBottom: number = -1;
   @Prop edgeEffectMode: EdgeEffect = EdgeEffect.None;
-  @Prop @Watch('onInteractionChanged') interactionEnabled: boolean = true;
+  @Prop @Watch('relayout') interactionEnabled: boolean = true;
   inputCurrent: (() => boolean) | undefined = undefined;
   chapterInputCurrent: ((chapter: LocalReadingTocEntry) => boolean) | undefined = undefined;
   chapterEntries: LocalReadingTocEntry[] = [];
@@ -130,10 +110,9 @@ export struct ReaderDirectoryNavigationList {
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
   @Prop bookmarkActionsEnabled: boolean = true;
   @Prop verificationChapterActions: boolean = false;
-  /** One optional native-only prefix; Core/page ranks stay zero based. */
-  @Prop @Watch('onPrefixChanged') headerCount: number = 0;
-  @Prop @Watch('onPrefixChanged') prefixHeight: number = 0;
-  @Prop @Watch('onPrefixChanged') prefixIdentity: string = '';
+  @Prop @Watch('relayout') headerCount: number = 0;
+  @Prop @Watch('relayout') prefixHeight: number = 0;
+  @Prop @Watch('relayout') prefixIdentity: string = '';
   @Prop @Watch('onPrefixReveal') prefixRevealRevision: number = 0;
   @BuilderParam prefixBuilder: () => void = this.emptyPrefix;
   @BuilderParam mangaTailBuilder: () => void = this.emptyPrefix;
@@ -155,102 +134,83 @@ export struct ReaderDirectoryNavigationList {
   onDownloadChapter: (chapterIndex: number) => void = (_chapterIndex: number): void => {};
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+
   private dataSource: ReaderDirectoryNavigationDataSource =
     new ReaderDirectoryNavigationDataSource((offset: number): void => this.loadPage(offset));
-  /** Optional dependency only; absent callers keep the production Gateway. */
+
   navigationPortFactory: ReaderDirectoryNavigationPortFactory | undefined = undefined;
+
   private gateway: ReaderDirectoryNavigationPort | undefined = undefined;
+
   @State private chapterPressKey: string = '';
+
   private readonly chapterDelayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
     if (key.length === 0) this.chapterPressKey = '';
     else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.chapterPressKey = key; });
   });
+
   private mounted: boolean = false;
+
   private generation: number = 0;
+
   private layoutReady: boolean = false;
+
   private mangaViewportHeight: number = 0;
+
   private chapterByIndex: Map<number, LocalReadingTocEntry> = new Map<number, LocalReadingTocEntry>();
+
   private loadedChapters: Map<number, LocalReadingTocEntry> = new Map<number, LocalReadingTocEntry>();
+
   private chapterSource: LocalReadingTocEntry[] | undefined = undefined;
+
   private initialPositionPending: boolean = true;
+
   private positionPlan: ReaderDirectoryPositionPlan | undefined = undefined;
+
   private firstVisibleIndex: number = 0;
-  private boundHeaderCount: number = 0;
-  private boundPrefixIdentity: string = '';
-  private boundPrefixHeight: number = 0;
-  private prefixLayoutGeneration: number = 0;
-  private prefixChangePending: boolean = false;
-  private prefixChangeHadHeader: boolean = false;
-  private prefixChangeIdentity: string = '';
-  private prefixChangeOffset: number = 0;
-  private prefixRevealActive: boolean = false;
-  private prefixEverMounted: boolean = false;
-  private prefixScrollIntentUnsubscribe: (() => void) | undefined = undefined;
+
   private selectionGeneration: number = 0;
+
   private pendingPages: ReaderDirectoryNavigationPendingPage[] = [];
+
   private scrollCommandUnsubscribe: (() => void) | undefined = undefined;
-  // Numeric layout metadata only: chapter nodes remain solely in the shared
-  // 12-page LRU, including while a different directory owns the viewport.
+
   private readonly mangaGrid: MangaGridProjectionState = createMangaGridProjectionState();
+
   private mangaDisplayCache: MangaNodeDisplayCache = createMangaNodeDisplayCache();
+
   private gridOptions: GridLayoutOptions = { regularSize: [1, 1] };
+
   private mangaDragging: boolean = false;
+
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.generation += 1;
-    this.layoutReady = false;
-    this.mangaViewportHeight = 0;
-    this.initialPositionPending = true;
-    this.mangaDragging = false;
-    this.pendingPages = [];
-    this.boundHeaderCount = this.nativeHeaderCount();
-    if (this.boundHeaderCount === 1) this.prefixEverMounted = true;
-    this.boundPrefixIdentity = this.prefixIdentity;
-    this.boundPrefixHeight = this.prefixHeight;
-    this.prefixRevealActive = false; this.prefixChangePending = false;
-    this.bindPrefixScrollIntent();
-    if (this.navigationPortFactory !== undefined) {
-      this.gateway = this.navigationPortFactory();
-    } else {
-      this.gateway = new ReaderDirectoryNavigationGateway(ReaderRuntimeOwner.current());
-    }
+    this.gateway = this.navigationPortFactory?.() ?? new ReaderDirectoryNavigationGateway(ReaderRuntimeOwner.current());
     this.scrollCommandUnsubscribe = readerDirectoryObserveScrollCommand(readerDirectoryScopeKey(this.sourceId, this.bookId),
-      (): void => this.onScrollCommand());
-    this.dataSource.replace(this.view);
-    this.rowPresentationRevision += 1;
-    this.positionPlan = this.planPosition(true);
-    this.onChapterEntriesChanged();
+      (): void => setTimeout((): void => {
+        if (this.mounted) { this.captureViewportAnchor(); this.onScrollSettled(); }
+      }, 0));
+    this.adoptView();
   }
+
 
   aboutToDisappear(): void {
     this.clearChapterPress();
     this.captureViewportAnchor();
+    this.mounted = false;
+    this.generation += 1;
+    this.selectionGeneration += 1;
+    this.pendingPages = [];
     this.scrollCommandUnsubscribe?.();
     this.scrollCommandUnsubscribe = undefined;
-    this.prefixScrollIntentUnsubscribe?.(); this.prefixScrollIntentUnsubscribe = undefined;
-    this.mounted = false; this.generation += 1; this.selectionGeneration += 1; this.prefixLayoutGeneration += 1; this.pendingPages = [];
     resetMangaGridProjectionState(this.mangaGrid);
   }
 
-  private onScrollCommand(): void {
-    const generation = this.generation;
-    // A no-op at the current edge need not produce ArkUI onScrollStop. Let
-    // scrollEdge update native geometry, then reuse the normal settle path.
-    setTimeout((): void => {
-      if (!this.mounted || generation !== this.generation) return;
-      this.captureViewportAnchor();
-      this.onScrollSettled();
-    }, 0);
-  }
-
-  private onViewChanged(): void {
+  private adoptView(): void {
     this.clearChapterPress();
-    if (!this.mounted) return;
-    if (this.dataSource.currentView()?.viewId === this.view.viewId) return;
-    if (!this.prefixChangePending) this.captureViewportAnchor();
-    this.prefixLayoutGeneration += 1; this.prefixChangePending = false;
-    this.prefixRevealActive = false;
+    if (!this.mounted || this.dataSource.currentView()?.viewId === this.view.viewId) return;
+    this.captureViewportAnchor();
     this.generation += 1;
     this.selectionGeneration += 1;
     this.pendingPages = [];
@@ -258,84 +218,108 @@ export struct ReaderDirectoryNavigationList {
     this.initialPositionPending = this.positionPlan !== undefined;
     this.dataSource.replace(this.view);
     this.rowPresentationRevision += 1;
+    this.onChapterEntriesChanged();
     this.schedulePosition();
   }
 
-  private onMangaQuickChanged(): void {
+  private relayout(): void {
     if (!this.mounted) return;
+    this.clearChapterPress();
     this.selectionGeneration += 1;
-    this.captureViewportAnchor();
-    this.rowPresentationRevision += 1;
-    this.positionPlan = this.planPosition();
-    this.initialPositionPending = this.positionPlan !== undefined;
-    this.schedulePosition();
-  }
-
-  private onControlRowHeightChanged(): void {
-    if (!this.mounted || this.mangaDisplay || this.initialPositionPending) return;
-    this.captureViewportAnchor();
-    const anchor = readerDirectoryViewportAnchor(readerDirectoryScopeKey(this.sourceId, this.bookId));
-    if (anchor === undefined || anchor.viewId !== this.view.viewId ||
-      anchor.navigationRevision !== this.view.navigationRevision) return;
-    this.positionPlan = { viewId: this.view.viewId, index: anchor.visibleIndex,
-      rowFraction: anchor.rowFraction, align: ScrollAlign.START };
-    this.initialPositionPending = true;
-    this.schedulePosition();
-  }
-
-  private onInteractionChanged(): void {
-    if (!this.interactionEnabled) this.clearChapterPress();
-    if (!this.mounted) return;
-    if (!this.interactionEnabled) {
-      this.retirePrefixPosition();
-      this.mangaDragging = false;
-      this.selectionGeneration += 1;
-      this.captureViewportAnchor();
-      return;
-    }
     const generation = this.generation;
-    // @Watch runs in ArkUI reconciliation. Publish DataSource notifications
-    // on the next turn, after the motion endpoint's component update exits.
+    this.captureViewportAnchor();
+    if (!this.interactionEnabled) return;
     setTimeout((): void => {
-      if (!this.mounted || !this.interactionEnabled || generation !== this.generation) return;
+      if (!this.mounted || generation !== this.generation || !this.interactionEnabled) return;
       const pages = this.takePendingViewportPages();
       for (const item of pages) this.dataSource.admit(item.offset, item.page);
       if (pages.length > 0) this.rowPresentationRevision += 1;
-      const anchor = readerDirectoryViewportAnchor(readerDirectoryScopeKey(this.sourceId, this.bookId));
-      if (anchor !== undefined && anchor.viewId === this.view.viewId &&
-        anchor.navigationRevision === this.view.navigationRevision) {
-        this.positionPlan = { viewId: this.view.viewId, index: anchor.visibleIndex,
-          rowFraction: anchor.rowFraction, leadingInsetProgress: anchor.leadingInsetProgress, align: ScrollAlign.START };
-        this.initialPositionPending = true;
-        this.positionInitialCurrent();
-      }
+      this.positionPlan = this.planPosition();
+      this.initialPositionPending = this.positionPlan !== undefined;
+      this.positionInitialCurrent();
     }, 0);
   }
 
+  private onPrefixReveal(): void {
+    if (!this.mounted || this.prefixRevealRevision <= 0) return;
+    this.initialPositionPending = false;
+    this.scroller?.scrollEdge(Edge.Top);
+  }
+
+  private onLayout(area: Area): void {
+    if (!this.mounted) return;
+    const width = Number(area.width);
+    const height = Number(area.height);
+    if (this.mangaDisplay && width > 0) this.mangaViewportWidth = width;
+    if (!(height > 0)) return;
+    this.mangaViewportHeight = height;
+    if (!this.layoutReady) { this.layoutReady = true; this.onFirstLayout(); }
+    this.positionInitialCurrent();
+  }
+
+  private drag(): void {
+    this.clearChapterPress();
+    this.mangaDragging = this.mangaDisplay;
+    this.initialPositionPending = false;
+    this.positionPlan = undefined;
+    this.onUserScrollIntent();
+  }
+
+  private observeScroll(start: number, end: number): void {
+    if (!this.mounted) return;
+    this.observeViewport(start, end);
+    if (!this.initialPositionPending) this.captureViewportAnchor();
+  }
+
+
+  @Builder private emptyPrefix() {}
+
+  private currentPaintNode(node: ReaderDirectoryNavigationNode): ReaderDirectoryNavigationNode {
+    return this.dataSource.loadedItemById(node.nodeId)?.node ?? node;
+  }
+
+  private textEntry(node: ReaderDirectoryNavigationNode): LocalReadingTocEntry {
+    const chapter = node.chapterIndex === undefined ? undefined : this.chapterEntry(node.chapterIndex);
+    return { index: node.chapterIndex ?? -1, title: node.title, displayTitle: node.displayTitle, level: node.depth,
+      navigable: node.kind === 'target', downloadState: chapter?.downloadState ?? 'unknown', bookmarks: chapter?.bookmarks };
+  }
+
   @Builder
-  private emptyPrefix() {}
+  private row(item: ReaderDirectoryNavigationItem) {
+    if (item.node !== undefined) this.textRow(item.node, item);
+    else Blank().height(this.rowHeight).width('100%');
+  }
+
+  @Builder
+  private textRow(node: ReaderDirectoryNavigationNode, item: ReaderDirectoryNavigationItem) {
+    Row({ space: 2 }) {
+      if (node.hasChildren) {
+        ReaderButton({ label: node.expanded ? '▾' : '▸', scheme: this.appThemeScheme,
+          actionAccessibilityLabel: node.expanded ? '折叠' : '展开', actionEnabled: this.directoryInputCurrent(),
+          onAction: (): void => { if (this.directoryInputCurrent()) this.toggleNode(this.currentPaintNode(node)); } });
+      }
+      if (node.kind === 'target') {
+        ReaderDirectoryChapterRow({ entry: this.textEntry(node), rowHeight: this.rowHeight, compactSheet: this.compactSheet,
+          expandedLayout: this.expandedLayout, variant: this.compactSheet ? 'control' : 'standalone',
+          currentChapterIndex: this.isCurrentNode(item) ? this.currentChapterIndex : -1,
+          selectionFocusId: this.verificationChapterSelectionId(node, this.isCurrentNode(item)),
+          chapterDownloadEnabled: this.chapterDownloadEnabled, bookmarkActionsEnabled: this.bookmarkActionsEnabled,
+          chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
+          canActOnEntry: (): boolean => this.directoryInputCurrent() && this.dataSource.loadedItemById(node.nodeId)?.node?.chapterIndex === node.chapterIndex,
+          onSelectChapter: (): void => this.selectTarget(this.currentPaintNode(node)),
+          onDownloadChapter: (): void => this.downloadTarget(this.currentPaintNode(node)),
+          onDeleteBookmarks: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
+          onCreateChapterStartBookmark: (): void => { const chapter = this.chapterEntry(node.chapterIndex ?? -1); if (chapter !== undefined) this.marker(chapter); },
+        }).layoutWeight(1);
+      } else {
+        Text(node.displayTitle ?? node.title).layoutWeight(1).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+          .maxLines(this.titleMaxLines).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .onClick((): void => { if (node.hasChildren) this.toggleNode(this.currentPaintNode(node)); });
+      }
+    }.width('100%').height(this.rowHeight);
+  }
 
   private nativeHeaderCount(): number { return this.headerCount === 1 ? 1 : 0; }
-
-  private retirePrefixPosition(): void {
-    if (this.nativeHeaderCount() !== 1 && !this.prefixChangePending) return;
-    this.prefixLayoutGeneration += 1; this.prefixChangePending = false;
-    this.prefixRevealActive = false;
-    this.initialPositionPending = false; this.positionPlan = undefined;
-  }
-
-  private onPrefixReveal(): void {
-    this.retirePrefixPosition();
-    if (this.nativeHeaderCount() === 1) this.prefixRevealActive = true;
-  }
-
-  private bindPrefixScrollIntent(): void {
-    this.prefixScrollIntentUnsubscribe?.(); this.prefixScrollIntentUnsubscribe = undefined;
-    if (this.nativeHeaderCount() === 1) {
-      this.prefixScrollIntentUnsubscribe = readerDirectoryObserveScrollIntent(readerDirectoryScopeKey(this.sourceId, this.bookId),
-        (): void => this.retirePrefixPosition());
-    }
-  }
 
   private nativeDisplayIndex(index: number, headerCount: number = this.nativeHeaderCount()): number | undefined {
     const total = this.dataSource.currentView()?.visibleTotal ?? this.view.visibleTotal;
@@ -350,49 +334,6 @@ export struct ReaderDirectoryNavigationList {
     if (!Number.isInteger(index) || index < 0) return -1;
     return this.mangaDisplay && this.mangaQuickDisplay && !this.mangaSearchActive ?
       this.dataSource.coreIndex(index) : index < this.view.visibleTotal ? index : -1;
-  }
-
-  private onPrefixChanged(): void {
-    if (!this.mounted) return;
-    const count = this.nativeHeaderCount();
-    if (count === 1) this.prefixEverMounted = true;
-    if (count === this.boundHeaderCount && this.prefixIdentity === this.boundPrefixIdentity &&
-      this.prefixHeight === this.boundPrefixHeight) return;
-    // One reconciliation may update count, identity and measured height. Only
-    // its first watch still owns the old native index space.
-    if (!this.prefixChangePending) {
-      this.captureViewportAnchor(this.boundHeaderCount);
-      this.prefixChangeHadHeader = this.prefixRevealActive || this.boundHeaderCount > 0 && this.firstVisibleIndex < 0;
-      this.prefixChangeIdentity = this.boundPrefixIdentity;
-      this.prefixChangeOffset = 0;
-      if (this.prefixChangeHadHeader && !this.prefixRevealActive) {
-        try { this.prefixChangeOffset = Math.max(0, this.scroller?.currentOffset().yOffset ?? 0); } catch (_error) { /* Unbound scroller keeps offset 0, which restores to the prefix top. */ }
-      }
-      this.prefixChangePending = true;
-    }
-    if (count !== this.boundHeaderCount) this.layoutReady = false;
-    this.boundHeaderCount = count; this.boundPrefixIdentity = this.prefixIdentity; this.boundPrefixHeight = this.prefixHeight;
-    this.bindPrefixScrollIntent();
-    const epoch = ++this.prefixLayoutGeneration, generation = this.generation, viewId = this.view.viewId;
-    setTimeout((): void => {
-      if (!this.mounted || !this.interactionEnabled || epoch !== this.prefixLayoutGeneration ||
-        generation !== this.generation || viewId !== this.view.viewId) return;
-      const prefixWasVisible = this.prefixChangeHadHeader;
-      const prefixOffset = this.prefixChangeIdentity === this.prefixIdentity ? this.prefixChangeOffset : 0;
-      this.prefixChangePending = false;
-      if (prefixWasVisible) {
-        // Prefix pixels are UI state only. Never save them as Core rank zero.
-        this.initialPositionPending = false; this.positionPlan = undefined;
-        try {
-          if (count > 0) this.scroller?.scrollTo({ xOffset: 0, yOffset: Math.min(prefixOffset, Math.max(0, this.prefixHeight)) });
-          else if (this.view.visibleTotal > 0) this.scroller?.scrollToIndex(0, false, ScrollAlign.START);
-        } catch (_error) { /* Scroller may be unbound during list rebuild; the next layout re-anchors. */ }
-      } else {
-        this.positionPlan = this.planPosition();
-        this.initialPositionPending = this.positionPlan !== undefined;
-        this.positionInitialCurrent();
-      }
-    }, 0);
   }
 
   private captureViewportAnchor(headerCount: number = this.nativeHeaderCount()): void {
@@ -436,18 +377,12 @@ export struct ReaderDirectoryNavigationList {
     };
   }
 
+
   private schedulePosition(): void {
-    const generation = this.generation, prefixEpoch = this.prefixLayoutGeneration;
-    const apply = (): void => {
-      if (this.mounted && generation === this.generation && prefixEpoch === this.prefixLayoutGeneration) this.positionInitialCurrent();
-    };
-    if (this.positionPlan?.startAtCatalogTop) {
-      const context = this.getUIContext();
-      // LazyForEach must adopt the accepted view before its first item can align.
-      context.postFrameCallback(new ReaderPostLayoutFrame(context, apply));
-    } else {
-      setTimeout(apply, 0);
-    }
+    const generation = this.generation;
+    setTimeout((): void => {
+      if (this.mounted && generation === this.generation) this.positionInitialCurrent();
+    }, 0);
   }
 
   private chapterEntry(index: number): LocalReadingTocEntry | undefined {
@@ -725,20 +660,8 @@ export struct ReaderDirectoryNavigationList {
     return current !== undefined && this.dataSource.loadedNode(current)?.nodeId === nodeId;
   }
 
-  /** Manga disclosure keeps its Image actor for rotation. Both row variants
-   * read current bounded data. Text keeps its disclosure identity policy,
-   * while viewport identity remains nodeId. */
   private rowKey(item: ReaderDirectoryNavigationItem): string {
     return formatNavigationRowKey(this.mangaDisplay, item);
-  }
-
-  private currentPaintNode(node: ReaderDirectoryNavigationNode): ReaderDirectoryNavigationNode {
-    // Register dependencies on both a published view and same-view page
-    // admission. The Builder argument itself is retained by LazyForEach.
-    const revision = this.rowPresentationRevision;
-    const viewId = this.view.viewId;
-    const current = this.dataSource.loadedItemById(node.nodeId);
-    return revision >= 0 && this.dataSource.currentView()?.viewId === viewId ? current?.node ?? node : node;
   }
 
   private mangaGroupNode(node: ReaderDirectoryNavigationNode): ReaderDirectoryNavigationNode {
@@ -1140,10 +1063,6 @@ export struct ReaderDirectoryNavigationList {
     });
   }
 
-  private textRowAccessibility(node: ReaderDirectoryNavigationNode): string {
-    return formatTextRowAccessibility(node, this.view.currentAncestorNodeId);
-  }
-
   private clearChapterPress(): void {
     this.chapterDelayedPress.cancel();
   }
@@ -1162,123 +1081,6 @@ export struct ReaderDirectoryNavigationList {
       chapter !== this.currentChapterIndex ? `reader-control-directory-chapter:${chapter}` : '';
   }
 
-  @Builder
-  private row(item: ReaderDirectoryNavigationItem) {
-    if (item.node === undefined) {
-      Row() {
-        Text('…').fontFamily(TYPE_APP_INHERITED_HINT.fontFamily).fontWeight(TYPE_APP_INHERITED_HINT.fontWeight)
-          .fontSize(TYPE_APP_INHERITED_HINT.fontSizeFp).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-      }.width('100%').height(this.rowHeight);
-    } else {
-      this.textChapterRow(this.currentPaintNode(item.node), this.isCurrentNode(item), this.view.viewId);
-    }
-  }
-
-  private textRowBorder(active: boolean): BorderOptions {
-    if (this.compactSheet) {
-      return !active ? { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } } :
-        { width: 0 };
-    }
-    if (this.expandedLayout) {
-      return active ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) } : { width: 0 };
-    }
-    return { width: { bottom: 0.5 }, color: { bottom: readerAppColor('TOK_LINE', this.appThemeScheme) } };
-  }
-
-  private indentGuideIndices(level: number): number[] {
-    const stops = Math.min(3, Math.max(0, level - 1));
-    const indices: number[] = [];
-    for (let i = 0; i < stops; i += 1) indices.push(i);
-    return indices;
-  }
-
-  private textRowBackground(node: ReaderDirectoryNavigationNode, active: boolean): string | Color {
-    if (active) {
-      return this.isFrostedInner() ? readerFrostedInnerSurfaceColor('emphasis', this.appThemeScheme) :
-        readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme);
-    }
-    if (node.kind === 'group') {
-      return this.isFrostedInner() ? readerFrostedInnerSurfaceColor('soft', this.appThemeScheme) :
-        readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appThemeScheme);
-    }
-    return this.expandedLayout ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent;
-  }
-
-  @Builder
-  private textChapterRow(node: ReaderDirectoryNavigationNode, active: boolean, viewId: string) {
-    Stack({ alignContent: Alignment.Start }) {
-      Row() {
-        if (active) {
-          Row()
-            .width(3)
-            .height(this.compactSheet ? Math.round(this.rowHeight * 0.48) : Math.max(24, this.rowHeight - 16))
-            .borderRadius(this.compactSheet ? 1.5 : { topRight: 2, bottomRight: 2 })
-            .margin({ left: this.compactSheet ? 4 : 0 })
-            .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
-        }
-        ReaderDirectoryTreeTitle({
-          title: node.title, label: this.textRowAccessibility(node),
-          focusId: this.verificationChapterSelectionId(node, active), rowHeight: this.rowHeight,
-          compactSheet: this.compactSheet, expandedLayout: this.expandedLayout,
-          leftPadding: (active ? 6 : 9) + Math.min(3, this.displayLevel(node) - 1) * 12, titleMaxLines: this.titleMaxLines,
-          scheme: this.appThemeScheme, active: active, showActiveBadge: active && !this.compactSheet,
-          inputEnabled: this.interactionEnabled && node.kind !== 'disabled', dimmed: node.kind === 'disabled',
-          displayLevel: this.displayLevel(node),
-          isGroup: node.kind === 'group',
-          isBranchParent: this.displayLevel(node) === 2 && node.hasChildren,
-          collapsedChildCount: node.hasChildren && !node.expanded && (node.readableDescendantCount ?? 0) > 0 ?
-            (node.readableDescendantCount ?? 0) : 0,
-          viewId: viewId,
-          activate: (): void => {
-            if (this.view.viewId !== viewId) return;
-            const current = this.dataSource.loadedItemById(node.nodeId)?.node;
-            if (current === undefined) return;
-            if (current.kind === 'group') this.toggleNode(current);
-            else this.selectTarget(current);
-          },
-        });
-        if (node.hasChildren) {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-              .width(16).height(16).rotate({ angle: node.expanded ? 90 : 0 })
-              .fillColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme)).accessibilityLevel('no');
-          }.width(this.compactSheet ? 34 : 44).height(this.rowHeight).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-            .accessibilityText(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`)
-            .responseRegion(readerActionTouchRegion(this.compactSheet ? 34 : 44, '100%'))
-            .attributeModifier(new ReaderActionAccessibility(`${node.expanded ? '折叠' : '展开'}${node.title}子目录`,
-              true, false, true,
-              new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 0, 0, this.interactionEnabled,
-                this.chapterPressKey === `text-fold:${node.nodeId}`, false), 'nativeButton'))
-            .onTouch((event: TouchEvent): void => {
-              this.observeChapterPress(event, `text-fold:${node.nodeId}`, this.interactionEnabled);
-            })
-            .onClick((): void => {
-              if (this.view.viewId !== viewId) return;
-              const current = this.dataSource.loadedItemById(node.nodeId)?.node;
-              if (current !== undefined) this.toggleNode(current);
-            });
-        }
-        if (node.kind === 'target' && node.chapterIndex !== undefined) {
-          this.textChapterAccessories(node, this.chapterEntry(node.chapterIndex), viewId);
-        }
-      }.width('100%').height(this.rowHeight).borderRadius(this.expandedLayout ? 12 : this.compactSheet ? 7 : 0)
-        .alignItems(VerticalAlign.Center)
-        .border(this.textRowBorder(active))
-        .backgroundColor(this.textRowBackground(node, active));
-
-      ForEach(this.indentGuideIndices(this.displayLevel(node)), (guideIndex: number): void => {
-        Row()
-          .width(1)
-          .height(this.rowHeight)
-          .position({ x: 10 + guideIndex * 12, y: 0 })
-          .backgroundColor(readerAppColor('TOK_LINE', this.appThemeScheme))
-          .opacity(0.65)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no');
-      }, (guideIndex: number): string => `${node.nodeId}:guide:${guideIndex}`);
-    }.width('100%').height(this.rowHeight);
-  }
-
   private downloadLabel(entry: LocalReadingTocEntry): string {
     if (this.chapterDownloadActionsEnabled) return '管理本章下载';
     return entry.downloadState === 'completed' ? '已下载' : '下载章节';
@@ -1286,44 +1088,6 @@ export struct ReaderDirectoryNavigationList {
 
   private bookmarkLabel(entry: LocalReadingTocEntry): string {
     return (entry.bookmarks?.length ?? 0) > 0 ? '删除本章已有书签' : '添加本章章首书签';
-  }
-
-  @Builder
-  private textChapterAccessories(node: ReaderDirectoryNavigationNode, entry: LocalReadingTocEntry | undefined, viewId: string) {
-    ReaderDirectoryTextChapterAccessories({
-      showDownload: entry !== undefined && this.chapterDownloadEnabled && entry.navigable !== false && entry.downloadState !== 'unknown',
-      downloadCompleted: entry?.downloadState === 'completed',
-      downloadLabel: entry === undefined ? '' : this.downloadLabel(entry),
-      downloadVisualEnabled: entry !== undefined && this.canDownloadTargetVisual(node, entry),
-      downloadTouchEnabled: entry !== undefined && this.canDownloadTarget(node, entry),
-      downloadPressed: this.chapterPressKey === `text-dl:${node.nodeId}`,
-      showBookmark: entry !== undefined && entry.bookmarks !== undefined,
-      hasBookmark: (entry?.bookmarks?.length ?? 0) > 0,
-      bookmarkLabel: entry === undefined ? '' : this.bookmarkLabel(entry),
-      bookmarkVisualEnabled: this.bookmarkActionVisual(entry),
-      bookmarkTouchEnabled: this.bookmarkActionEnabled(entry),
-      bookmarkPressed: this.chapterPressKey === `text-bm:${node.nodeId}`,
-      compactSheet: this.compactSheet,
-      rowHeight: this.rowHeight,
-      appThemeScheme: this.appThemeScheme,
-      onTouchDownload: (event: TouchEvent): void => {
-        if (entry !== undefined) this.observeChapterPress(event, `text-dl:${node.nodeId}`, this.canDownloadTarget(node, entry));
-      },
-      onPressDownload: (): void => {
-        if (this.view.viewId !== viewId) return;
-        const current = this.dataSource.loadedItemById(node.nodeId)?.node;
-        if (current !== undefined) this.downloadTarget(current);
-      },
-      onTouchBookmark: (event: TouchEvent): void => {
-        if (entry !== undefined) this.observeChapterPress(event, `text-bm:${node.nodeId}`, this.bookmarkActionEnabled(entry));
-      },
-      onPressBookmark: (): void => {
-        if (this.view.viewId !== viewId) return;
-        const currentNode = this.dataSource.loadedItemById(node.nodeId)?.node;
-        const current = currentNode?.chapterIndex === undefined ? undefined : this.chapterEntry(currentNode.chapterIndex);
-        if (current !== undefined) this.marker(current);
-      },
-    });
   }
 
   build() {
@@ -1353,31 +1117,12 @@ export struct ReaderDirectoryNavigationList {
         .contentEndOffset(this.nativeHeaderCount() === 1 ? 0 : this.mangaContentEndOffset())
         .scrollBar(BarState.Auto).scrollBarWidth(MANGA_DIRECTORY_VISUAL.scrollbarWidth).scrollBarColor(this.mangaColor('scrollbar')).edgeEffect(this.edgeEffectMode)
         .enableScrollInteraction(this.interactionEnabled).cachedCount(4)
-        .onWillStartDragging((): void => {
-          this.clearChapterPress();
-          this.mangaDragging = true;
-          this.initialPositionPending = false;
-          this.positionPlan = undefined;
-          this.onUserScrollIntent();
-        })
+        .onWillStartDragging((): void => this.drag())
         .onScrollStart((): void => this.clearChapterPress())
-        .onScrollIndex((start: number, _end: number): void => {
-          this.observeViewport(start, _end);
-          if (!this.initialPositionPending) this.captureViewportAnchor();
-        })
+        .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
         .onDidScroll((): void => this.publishScrollOffset())
         .onScrollStop((): void => { this.publishScrollOffset(); this.settleMangaScroll(); })
-        .onAreaChange((_oldArea: Area, newArea: Area): void => {
-          const width = Number(newArea.width);
-          const height = Number(newArea.height);
-          if (Number.isFinite(width) && width > 0 && this.mangaViewportWidth !== width) this.mangaViewportWidth = width;
-          if (Number.isFinite(height) && height > 0) this.mangaViewportHeight = height;
-          if (!this.layoutReady && height > 0) {
-            this.layoutReady = true;
-            this.onFirstLayout();
-            this.positionInitialCurrent();
-          }
-        });
+        .onAreaChange((_oldArea: Area, newArea: Area): void => this.onLayout(newArea));
     } else {
       List({ space: 0, scroller: this.scroller }) {
       if (this.nativeHeaderCount() === 1) {
@@ -1412,32 +1157,12 @@ export struct ReaderDirectoryNavigationList {
     .scrollBarColor(this.mangaDisplay ? this.mangaColor('scrollbar') : undefined).edgeEffect(this.edgeEffectMode)
     .enableScrollInteraction(this.interactionEnabled)
     .cachedCount(4)
-    .onWillStartDragging((): void => {
-      this.clearChapterPress();
-      if (this.prefixEverMounted && !this.mounted) return;
-      this.prefixLayoutGeneration += 1;
-      this.prefixChangePending = false;
-      this.prefixRevealActive = false;
-      this.initialPositionPending = false;
-      this.positionPlan = undefined;
-      this.onUserScrollIntent();
-    })
+    .onWillStartDragging((): void => this.drag())
     .onScrollStart((): void => this.clearChapterPress())
-    .onScrollIndex((start: number, _end: number, _center: number): void => {
-      if (this.prefixEverMounted && !this.mounted) return;
-      this.observeViewport(start, _end);
-      if (!this.initialPositionPending) this.captureViewportAnchor();
-    })
+    .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
     .onDidScroll((): void => this.publishScrollOffset())
-    .onScrollStop((): void => { if (this.prefixEverMounted && !this.mounted) return; this.publishScrollOffset(); this.captureViewportAnchor(); this.onScrollSettled(); })
-    .onAreaChange((_oldArea: Area, newArea: Area): void => {
-      if (this.prefixEverMounted && !this.mounted) return;
-      if (Number(newArea.height) > 0 && (!this.layoutReady || this.nativeHeaderCount() === 1)) {
-        this.layoutReady = true;
-        this.onFirstLayout();
-        this.positionInitialCurrent();
-      }
-      });
+    .onScrollStop((): void => { this.publishScrollOffset(); this.captureViewportAnchor(); this.onScrollSettled(); })
+    .onAreaChange((_oldArea: Area, newArea: Area): void => this.onLayout(newArea));
     }
   }
 }
