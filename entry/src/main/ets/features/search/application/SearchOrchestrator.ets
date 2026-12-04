@@ -33,7 +33,7 @@ import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
 import { readerSourceCategoryIsReadable } from '../../../common/ReaderSourceCategory';
 
 const DOMAIN = 0x5244;
@@ -959,7 +959,7 @@ export class SearchOrchestrator {
             run.completed.add(source.sourceId);
             run.completedVersions.set(source.sourceId, source.sourceVersion);
             if (outcome.ok === false) {
-              this.recordSourceFailure(run, source, sourceHost, outcome);
+              this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
             } else {
               if ((outcome.discardedCount ?? 0) > 0) hilog.warn(DOMAIN, 'Reader',
                 'Search source %{private}s discarded %{public}d malformed rows: %{public}s',
@@ -1060,7 +1060,7 @@ export class SearchOrchestrator {
         (): boolean => this.isCurrentWork(work, session), run.requestId, (): boolean => this.isCurrent(), requestedPage);
       if (!this.acceptsCompletedWork(work, session, this.onlineWorkCompletion(outcome)) || this.run !== run) return;
       if (outcome.ok === false) {
-        this.recordSourceFailure(run, source, sourceHost, outcome);
+        this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
         if (observation !== undefined) {
           observer?.observe({ stage: 'settled', trigger: observation.trigger, generation: observation.generation,
             session: observation.session, sourceOrdinal: observation.sourceOrdinal,
@@ -1140,10 +1140,10 @@ export class SearchOrchestrator {
   }
 
   private recordSourceFailure(run: SearchQueryRun, source: SearchSource, sourceHost: string,
-    outcome: Extract<SearchOutcome, { ok: false }>): void {
-    const failure: WorkerFailure = { source, error: outcome.error, diagnostic: outcome.diagnostic };
+    errorMessage: string, diagnostic?: HttpTransportFailureSummary): void {
+    const failure: WorkerFailure = { source, error: errorMessage, diagnostic };
     run.failures.set(source.sourceId, failure);
-    if (outcome.diagnostic !== undefined && sourceHost.length > 0) {
+    if (diagnostic !== undefined && sourceHost.length > 0) {
       run.hostTransportFailures.set(sourceHost, (run.hostTransportFailures.get(sourceHost) ?? 0) + 1);
     }
     const now = Date.now();
@@ -1153,11 +1153,21 @@ export class SearchOrchestrator {
     const nextStreak = previousCooldown === undefined || now - previousCooldown.until > maxCooldownMs ? 0 :
       Math.min(previousCooldown.streak + 1, SOURCE_FAILURE_COOLDOWN_MS.length - 1);
     if (this.failedSourceCooldown.size >= MAX_SOURCE_COOLDOWN_ENTRIES && !this.failedSourceCooldown.has(cooldownKey)) {
-      for (const [k, entry] of this.failedSourceCooldown.entries()) {
-        if (entry.until <= now || this.failedSourceCooldown.size >= MAX_SOURCE_COOLDOWN_ENTRIES) {
-          this.failedSourceCooldown.delete(k);
-        }
-        if (this.failedSourceCooldown.size < MAX_SOURCE_COOLDOWN_ENTRIES) break;
+      const expiredKeys: string[] = [];
+      this.failedSourceCooldown.forEach((entry: SourceCooldownEntry, k: string): void => {
+        if (entry.until <= now) expiredKeys.push(k);
+      });
+      for (const k of expiredKeys) this.failedSourceCooldown.delete(k);
+      if (this.failedSourceCooldown.size >= MAX_SOURCE_COOLDOWN_ENTRIES) {
+        let remaining = this.failedSourceCooldown.size - MAX_SOURCE_COOLDOWN_ENTRIES + 1;
+        const evictKeys: string[] = [];
+        this.failedSourceCooldown.forEach((_entry: SourceCooldownEntry, k: string): void => {
+          if (remaining > 0) {
+            evictKeys.push(k);
+            remaining -= 1;
+          }
+        });
+        for (const k of evictKeys) this.failedSourceCooldown.delete(k);
       }
     }
     this.failedSourceCooldown.set(cooldownKey, {
@@ -1165,8 +1175,8 @@ export class SearchOrchestrator {
       streak: nextStreak,
     });
     hilog.warn(DOMAIN, 'Reader', 'Search source %{private}s failed: %{private}s transport=%{public}s',
-      this.sourceIdentityForLog(source), this.sanitizedLogText(outcome.error),
-      outcome.diagnostic === undefined ? 'none' : JSON.stringify(outcome.diagnostic));
+      this.sourceIdentityForLog(source), this.sanitizedLogText(errorMessage),
+      diagnostic === undefined ? 'none' : JSON.stringify(diagnostic));
   }
 
   private recordSourceSuccess(run: SearchQueryRun, source: SearchSource): void {
