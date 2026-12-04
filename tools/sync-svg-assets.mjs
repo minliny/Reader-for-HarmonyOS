@@ -124,7 +124,6 @@ function paintThemeDay(file, source) {
 const ARKUI_CLIP_PATH_STRIP_FILES = new Set([
   'bookshelf_compass_outline', 'bookshelf_compass_outline_theme_night',
   'bookshelf_library_outline', 'bookshelf_library_outline_theme_night',
-  'bookshelf_rss_outline', 'bookshelf_rss_outline_theme_night',
   'bookshelf_settings_outline', 'bookshelf_settings_outline_theme_night',
   'rc_list', 'rc_list_theme_night', 'rc_replace', 'rc_replace_theme_night',
   'rc_search', 'rc_search_theme_night',

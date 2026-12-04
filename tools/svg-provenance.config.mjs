@@ -113,8 +113,7 @@ export const svgRadixSheetRecipes = [
   radixSheetIcon('chevron_right_theme_night', 'ChevronRightIcon', '#767D71', 'manga sheet chapter disclosure night'),
   radixSheetIcon('chevron_down', 'ChevronDownIcon', '#756F69', 'manga sheet volume group disclosure'),
   radixSheetIcon('chevron_down_theme_night', 'ChevronDownIcon', '#ABA99F', 'manga sheet volume group disclosure night'),
-  ...[['back', 'ArrowLeftIcon', 'ink'], ['previous', 'ArrowLeftIcon', 'accent'],
-    ['chevron_right_accent', 'ChevronRightIcon', 'accent'], ['chevron_down_accent', 'ChevronDownIcon', 'accent']]
+  ...[['back', 'ArrowLeftIcon', 'ink'], ['chevron_down_accent', 'ChevronDownIcon', 'accent']]
     .flatMap(([slot, component, role]) => ['day', 'night'].map(scheme => ({
       file: `manga_directory_${slot}${scheme === 'night' ? '_theme_night' : ''}`,
       semanticRole: `manga directory ${slot} ${scheme}`, originType: 'radix-component-derived',
@@ -194,8 +193,6 @@ const icons = [
     ['day', 'night'].map(scheme => icon(
       `manga_directory_sort_${name}${scheme === 'night' ? '_theme_night' : ''}`, component,
       '#' + mangaDirectoryColor('accent', scheme).slice(3), `manga directory ${name} sort ${scheme}`))),
-  icon('bookshelf_rss_active', 'Rss', '#FFFAF4', 'bookshelf rss active navigation'),
-  icon('bookshelf_rss_outline', 'Rss', '#756F69', 'bookshelf rss inactive navigation'),
   icon('bookshelf_search', 'Search', '#1F1B17', 'bookshelf search', { fillNone: true }),
   icon('bookshelf_settings', 'Settings', '#756F69', 'bookshelf settings inactive', { fillNone: true }),
   icon('bookshelf_settings_active', 'Settings', '#FFFAF4', 'bookshelf settings active navigation'),
@@ -267,24 +264,7 @@ const icons = [
   icon('reader_settings_nav_active', 'ReaderModuleSettings', '#FFFAF4',
     'reader settings module active outline', { fillNone: true }),
 
-  icon('rss_add', 'Plus', '#2D4A3E', 'rss add subscription'),
-  icon('rss_bookmark', 'Bookmark', '#756F69', 'rss bookmark inactive', { fillNone: true }),
-  icon('rss_bookmark_active', 'Bookmark', '#1F3528', 'rss bookmark active', { fillNone: true }),
   icon('rss_edit', 'Edit', '#3F372F', 'rss edit'),
-  icon('rss_empty', 'Rss', '#1F1B17', 'rss empty state'),
-  icon('rss_error', 'Warning', '#1F1B17', 'rss error state'),
-  icon('rss_external', 'Expand', '#3F372F', 'rss external link'),
-  icon('rss_filter', 'Filter', '#3F372F', 'rss filter'),
-  icon('rss_filter_chevron', 'Chevron', '#3F372F', 'rss filter disclosure'),
-  icon('rss_item_chevron', 'Chevron', '#1F1B17', 'rss item disclosure'),
-  icon('rss_link', 'Link', '#3F372F', 'rss link'),
-  icon('rss_manage', 'Settings', '#756F69', 'rss manage'),
-  icon('rss_manage_delete', 'Trash', '#AB2E28', 'rss management delete', { fillNone: true }),
-  icon('rss_manage_edit', 'Edit', '#1F1B17', 'rss management edit', { fillNone: true }),
-  icon('rss_manage_view_all', 'List', '#1F1B17', 'rss management view all', { fillNone: true }),
-  icon('rss_refresh', 'Refresh', '#1F3528', 'rss refresh'),
-  icon('rss_source', 'Rss', '#1F3528', 'rss source'),
-  icon('rss_view_all', 'List', '#1F3528', 'rss view all'),
 
   icon('search_mag', 'Search', '#756F69', 'search field search'),
 
@@ -529,7 +509,7 @@ export const svgControlForegroundRecipes = [
     file: `reader_control_${kind}${scheme === 'night' ? '_theme_night' : ''}`,
     baseFile, scheme, paletteRole, semanticRole: `reader ${kind} ${scheme} on paper`,
   }))),
-  ...['compass', 'rss'].map(kind => ({
+  ...['compass'].map(kind => ({
     file: `bookshelf_${kind}_active_theme_night`, baseFile: `bookshelf_${kind}_active`,
     scheme: 'night', paletteRole: 'TOK_ON_PRIMARY', semanticRole: `main tab ${kind} selected night foreground`,
   })),
