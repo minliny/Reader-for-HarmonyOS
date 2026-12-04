@@ -10,7 +10,7 @@ import type {
   StoredWebDavState,
   WebDavBackupJournal,
   WebDavConfigIntent,
-} from './WebDavCredentialStore';
+} from './WebDavConfiguration';
 
 export const DEFAULT_WEBDAV_DIRECTORY: string = '/ReaderBackup/ReaderHarmony';
 export const MAX_TRANSACTION_STEPS: number = 12;

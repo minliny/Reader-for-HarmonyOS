@@ -2,7 +2,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { migrateLegacyReaderThemeSelection, restoreReaderThemeSelection,
   type ReaderThemeSelectionBackup } from '../../../app/ReaderThemeSelection';
-import { WebDavCredentialStore } from './WebDavCredentialStore';
+import { WebDavConfiguration } from './WebDavConfiguration';
 
 export interface SyncHostConfiguration {
   version: number;
@@ -14,7 +14,7 @@ export interface SyncHostConfiguration {
  * access tokens, device observation, or second persistent authority. */
 export class SyncHostConfigurationGateway {
   async capture(): Promise<SyncHostConfiguration> {
-    return { version: 1, bookshelfViewMode: await WebDavCredentialStore.instance.loadBookshelfViewMode(),
+    return { version: 1, bookshelfViewMode: await WebDavConfiguration.instance.loadBookshelfViewMode(),
       themeSelection: await ReaderThemeHost.durableBackup() };
   }
 
@@ -74,13 +74,13 @@ export class SyncHostConfigurationGateway {
   async apply(value: SyncHostConfiguration, restoreOperationId?: string): Promise<string> {
     const previous = await this.capture();
     try {
-      await WebDavCredentialStore.instance.saveBookshelfViewMode(value.bookshelfViewMode, restoreOperationId);
+      await WebDavConfiguration.instance.saveBookshelfViewMode(value.bookshelfViewMode, restoreOperationId);
       const fallback = await ReaderThemeHost.restore(value.themeSelection);
       AppStorage.setOrCreate('readerBookshelfViewMode', value.bookshelfViewMode);
       return fallback;
     } catch (_) {
       try {
-        await WebDavCredentialStore.instance.saveBookshelfViewMode(previous.bookshelfViewMode, restoreOperationId);
+        await WebDavConfiguration.instance.saveBookshelfViewMode(previous.bookshelfViewMode, restoreOperationId);
         await ReaderThemeHost.restore(previous.themeSelection);
         AppStorage.setOrCreate('readerBookshelfViewMode', previous.bookshelfViewMode);
       } catch (_) { throw new Error('本机配置恢复未完成，回退失败，请保留当前数据并重试恢复'); }

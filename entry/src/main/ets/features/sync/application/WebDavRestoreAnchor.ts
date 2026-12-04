@@ -8,7 +8,6 @@ export const RESTORE_ANCHOR_PREFERENCES_KEY = 'webdavRestoreJournal';
 const LEGACY_RESTORE_ANCHOR_FILE = 'reader-webdav-restore-anchor-v1.json';
 
 export interface WebDavRestoreAnchor {
-  version: number;
   operationId: string;
   checksum: string;
 }
@@ -20,12 +19,22 @@ export interface WebDavRestorePreferencesStore {
   flush(): Promise<void>;
 }
 
-export function validateRestoreAnchor(value: WebDavRestoreAnchor): void {
-  if (value?.version !== 1 || typeof value.operationId !== 'string' || value.operationId.length === 0 ||
+interface VersionedRestoreAnchor extends WebDavRestoreAnchor { version: number; }
+
+function validateRestoreAnchor(value: WebDavRestoreAnchor): void {
+  if (typeof value?.operationId !== 'string' || value.operationId.length === 0 ||
     value.operationId.length > 128 || /[\u0000-\u001f\u007f]/.test(value.operationId) ||
     typeof value.checksum !== 'string' || !/^[0-9a-f]{64}$/.test(value.checksum)) {
     throw new Error('恢复记录无效');
   }
+}
+
+function decodeRestoreAnchor(raw: unknown): WebDavRestoreAnchor {
+  if (typeof raw !== 'string' || raw.length > 1024) throw new Error('恢复记录无效');
+  const parsed = JSON.parse(raw) as VersionedRestoreAnchor;
+  if (parsed?.version !== 1) throw new Error('恢复记录无效');
+  validateRestoreAnchor(parsed);
+  return { operationId: parsed.operationId, checksum: parsed.checksum };
 }
 
 export function legacyRestoreAnchorPath(filesDir: string): string {
@@ -40,12 +49,7 @@ export async function readPreferencesRestoreAnchor(
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
   if (raw === '') return undefined;
   try {
-    if (typeof raw !== 'string' || raw.length > 1024) {
-      throw new Error(`Invalid local journal payload for ${RESTORE_ANCHOR_PREFERENCES_KEY}`);
-    }
-    const parsed = JSON.parse(raw) as WebDavRestoreAnchor;
-    validateRestoreAnchor(parsed);
-    return parsed;
+    return decodeRestoreAnchor(raw);
   } catch (error) {
     const detail = errorMessageOf(error);
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{public}s',
@@ -69,12 +73,16 @@ export async function writePreferencesRestoreAnchor(
 ): Promise<void> {
   validateRestoreAnchor(anchor);
   const prior = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
-  const encoded = JSON.stringify(anchor);
-  if (prior !== '' && prior !== encoded) {
-    throw new Error('上一次恢复尚未完成');
+  if (prior !== '') {
+    const pending = decodeRestoreAnchor(prior);
+    if (pending.operationId !== anchor.operationId || pending.checksum !== anchor.checksum) {
+      throw new Error('上一次恢复尚未完成');
+    }
   }
+  // Preserve the version marker older builds require for this Preferences key.
+  const wire: VersionedRestoreAnchor = { version: 1, operationId: anchor.operationId, checksum: anchor.checksum };
   try {
-    await store.put(RESTORE_ANCHOR_PREFERENCES_KEY, encoded);
+    await store.put(RESTORE_ANCHOR_PREFERENCES_KEY, JSON.stringify(wire));
     await store.flush();
   } catch (error) {
     onFlushError?.();
@@ -89,9 +97,7 @@ export async function clearPreferencesRestoreAnchor(
 ): Promise<void> {
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
   if (raw === '') return;
-  if (typeof raw !== 'string') throw new Error('恢复记录无效');
-  const prior = JSON.parse(raw) as WebDavRestoreAnchor;
-  validateRestoreAnchor(prior);
+  const prior = decodeRestoreAnchor(raw);
   if (prior.operationId !== operationId) throw new Error('恢复记录已被替换');
   try {
     await store.delete(RESTORE_ANCHOR_PREFERENCES_KEY);
@@ -113,10 +119,7 @@ export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<Web
   }
   if (raw === '') return undefined;
   try {
-    if (raw.length > 1024) throw new Error('WebDAV restore anchor exceeds capacity');
-    const parsed = JSON.parse(raw) as WebDavRestoreAnchor;
-    validateRestoreAnchor(parsed);
-    return parsed;
+    return decodeRestoreAnchor(raw);
   } catch (error) {
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
     try {

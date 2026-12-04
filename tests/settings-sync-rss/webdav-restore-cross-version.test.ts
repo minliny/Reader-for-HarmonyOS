@@ -117,8 +117,8 @@ const globals = globalThis as Record<string, unknown>;
 globals['__wvPrefs'] = prefData;
 globals['__wvFs'] = fsFiles;
 
-const { WebDavCredentialStore } =
-  await import('../../entry/src/main/ets/features/sync/application/WebDavCredentialStore.ts');
+const { WebDavConfiguration } =
+  await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
 const { SyncGateway } =
   await import('../../entry/src/main/ets/features/sync/application/SyncGateway.ts');
 hooks.deregister();
@@ -165,7 +165,7 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
     ['restore-B', { present: true, checksum: 'b'.repeat(64) }],
   ]);
 
-  const credStore = WebDavCredentialStore.instance;
+  const credStore = WebDavConfiguration.instance;
   credStore.attachContext({ filesDir: FILES_DIR } as never);
   prefData.set('bookshelfViewMode', 'cover');
   prefData.set('bookshelfConfigVersion', 1);
@@ -221,7 +221,7 @@ test('WebDAV residual file anchor A is retired via Core receipt without reviving
     ['restore-B-pref', { present: true, checksum: anchorB.checksum }],
   ]);
 
-  const credStore = WebDavCredentialStore.instance;
+  const credStore = WebDavConfiguration.instance;
   credStore.attachContext({ filesDir: FILES_DIR } as never);
   const core = createCoreReceiptsRuntime(receipts);
   currentOwnerRef = core.owner;

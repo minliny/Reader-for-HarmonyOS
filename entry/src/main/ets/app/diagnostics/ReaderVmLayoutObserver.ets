@@ -1,10 +1,8 @@
-import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
-import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../ui/foundation/ReaderFontFamilies';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
-import { ReaderUIVerificationProbe } from '../diagnostics/ReaderUIVerificationProbe';
-import { ReaderTransitionRecorder } from '../diagnostics/ReaderTransitionRecorder';
-import { ReaderNativeLayoutAudit, type ReaderNativeLayoutParent } from '../diagnostics/ReaderNativeLayoutAudit';
-import { readerJourneyEnvironment, type ReaderJourneyEnvironment } from '../diagnostics/ReaderJourneyEnvironment';
+import { ReaderUIVerificationProbe } from './ReaderUIVerificationProbe';
+import { ReaderTransitionRecorder } from './ReaderTransitionRecorder';
+import { ReaderNativeLayoutAudit, type ReaderNativeLayoutParent } from './ReaderNativeLayoutAudit';
+import { readerJourneyEnvironment, type ReaderJourneyEnvironment } from './ReaderJourneyEnvironment';
 import { observeReaderTransitions } from '../../ui/foundation/ReaderTransitionSignals';
 import { readerVisualSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderWindowMetricsSnapshot } from '../../ui/foundation/ReaderWindowMetrics';
@@ -56,24 +54,11 @@ interface ReaderDebugRect {
   height: number;
 }
 
-interface ReaderDebugHeader {
-  key: string;
-  parent: ReaderDebugHeader | undefined;
-}
-
-interface ReaderDebugBounds extends ReaderDebugRect {
-  kind: string;
-  opacity: number;
-  clip: ReaderDebugRect | undefined;
-  headers: ReaderDebugHeader | undefined;
-}
-
 interface ReaderDebugNodeVisit {
   node: FrameNode;
   depth: number;
   opacity: number;
   clip: ReaderDebugRect | undefined;
-  headers: ReaderDebugHeader | undefined;
   invariantHeaderId: string | undefined;
   auditParent?: ReaderNativeLayoutParent;
 }
@@ -118,7 +103,7 @@ const MODAL_RECOVERY_ALLOWANCE_MS: number = 200;
 let layoutInvariantSequence: number = 0;
 
 @Component
-export struct ReaderLayoutDebugOverlay {
+export struct ReaderVmLayoutObserver {
   @StorageProp('readerDeveloperMode') @Watch('onDeveloperModeChanged') private developerModeEnabled: boolean = false;
   @StorageProp('readerLayoutInvariantAutomation') @Watch('onDeveloperModeChanged') private automationEnabled: boolean = false;
   @StorageProp('readerAppForeground') @Watch('onDeveloperModeChanged') private appForeground: boolean = true;
@@ -130,15 +115,10 @@ export struct ReaderLayoutDebugOverlay {
   @Prop requiresHeader: boolean = true;
   @Prop requiresFirstContent: boolean = false;
   @Prop requiresControl: boolean = false;
-  @State private invariantLabel: string = '…';
-  @State private invariantColor: string = '#6F512D';
-  @State private frameCount: number = 0;
-  @State private frameOriginX: number = 0;
-  @State private frameOriginY: number = 0;
-  @State private frameScanTruncated: boolean = false;
-  @State private frameScanIssue: string = '';
-  private frameBounds: ReaderDebugBounds[] = [];
-  private readonly opaqueHeaders: Map<string, ReaderDebugRect> = new Map();
+  private frameCount: number = 0;
+  private frameScanTruncated: boolean = false;
+  private frameScanIssue: string = '';
+  private readonly opaqueHeaders: Set<string> = new Set();
   private scannedNodes: number = 0;
   private childIndexQueries: number = 0;
   private frameScanIssueNode: string = '';
@@ -152,8 +132,6 @@ export struct ReaderLayoutDebugOverlay {
   private mountedIdHints: number = 0;
   private resolvedMountedIds: number = 0;
   private unresolvedMountedIds: number = 0;
-  private canvasReady: boolean = false;
-  private drawingContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private frameScanHandle: number = -1;
   private lastWindowSample: string = '';
   private detachToastWindowReporter: (() => void) | undefined = undefined;
@@ -183,7 +161,6 @@ export struct ReaderLayoutDebugOverlay {
       clearInterval(this.frameScanHandle);
       this.frameScanHandle = -1;
     }
-    this.canvasReady = false;
   }
 
   private diagnosticsActive(): boolean {
@@ -306,10 +283,6 @@ export struct ReaderLayoutDebugOverlay {
       this.modalRecoveryAfter = -1;
       this.modalRecoveryVerified = true;
     }
-    if (this.developerModeEnabled) {
-      this.invariantLabel = receipt.violations.length > 0 ? `${receipt.violations.length}` : receipt.status === 'measured' ? '0' : '…';
-      this.invariantColor = receipt.violations.length > 0 ? '#A51A27' : receipt.status === 'measured' ? '#206841' : '#6F512D';
-    }
     hilog.info(0x5244, 'Reader', 'READER_LAYOUT_INVARIANTS %{public}s', JSON.stringify(receipt));
   }
 
@@ -330,8 +303,8 @@ export struct ReaderLayoutDebugOverlay {
     }
     const report: ReaderDeveloperWindowReport = {
       metrics, vpPixels, fpPixels, followsSystemFontScale, maxFontScale,
-      canvasWidthVp: this.canvasReady ? this.drawingContext.width : null,
-      canvasHeightVp: this.canvasReady ? this.drawingContext.height : null,
+      canvasWidthVp: null,
+      canvasHeightVp: null,
       frameTreeReady: this.frameCount > 0,
       frameScanTruncated: this.frameScanTruncated,
       frameScanIssue: this.frameScanIssue.length > 0 ? this.frameScanIssue : null,
@@ -340,7 +313,7 @@ export struct ReaderLayoutDebugOverlay {
       scannedFrameNodes: this.scannedNodes,
       uniqueFrameNodes: this.uniqueNodes,
       repeatedFrameNodes: this.repeatedNodes,
-      collectedFrameNodes: this.frameBounds.length,
+      collectedFrameNodes: this.frameCount,
       excludedBackgroundBranches: this.excludedBackgroundBranches,
       excludedTransparentBranches: this.excludedTransparentBranches,
       measuredOpaqueHeaders: this.opaqueHeaders.size,
@@ -384,7 +357,6 @@ export struct ReaderLayoutDebugOverlay {
     this.nativeLayoutAudit.reset();
     if (!this.diagnosticsActive()) {
       this.lastWindowSample = '';
-      this.frameBounds = [];
       this.frameCount = 0;
       this.frameScanTruncated = false;
       this.frameScanIssue = '';
@@ -392,11 +364,9 @@ export struct ReaderLayoutDebugOverlay {
       this.frameScanIssueDepth = -1;
       this.frameScanIssueFirstChildIndex = undefined;
       this.frameScanIssueLastChildIndex = undefined;
-      this.paintFrameBounds();
       return;
     }
     let root: FrameNode | null = null;
-    let overlayNode: FrameNode | null = null;
     this.frameScanTruncated = false;
     this.frameScanIssue = '';
     this.frameScanIssueNode = '';
@@ -414,11 +384,8 @@ export struct ReaderLayoutDebugOverlay {
       // getPageRootNode is API 24 while this project supports API 23. Start
       // from our attached overlay (API 12), then walk to the highest parent
       // available on the current device.
-      overlayNode = this.getUIContext().getAttachedFrameNodeById('reader-layout-debug-overlay');
+      const overlayNode = this.getUIContext().getAttachedFrameNodeById('reader-vm-layout-observer');
       if (overlayNode !== null) {
-        const overlayPosition = overlayNode.getPositionToWindowWithTransform();
-        this.frameOriginX = Number(overlayPosition.x);
-        this.frameOriginY = Number(overlayPosition.y);
         root = overlayNode;
         let parent: FrameNode | null = overlayNode.getParent();
         let parentDepth = 0;
@@ -428,32 +395,28 @@ export struct ReaderLayoutDebugOverlay {
           parent = parent.getParent();
         }
         if (parent !== null) {
-          this.markFrameScanIncomplete('parent-depth-limit', 'reader-layout-debug-overlay', parentDepth);
+          this.markFrameScanIncomplete('parent-depth-limit', 'reader-vm-layout-observer', parentDepth);
         }
       }
     } catch (_) {
-      this.frameBounds = [];
       this.frameCount = 0;
-      this.markFrameScanIncomplete('overlay-attach-read', 'reader-layout-debug-overlay', 0);
+      this.markFrameScanIncomplete('overlay-attach-read', 'reader-vm-layout-observer', 0);
       this.reportInvariants(false);
       if (this.developerModeEnabled) this.reportWindowSample();
-      this.paintFrameBounds();
       return;
     }
     if (root === null) {
-      this.frameBounds = [];
       this.frameCount = 0;
-      this.markFrameScanIncomplete('overlay-anchor-unresolved', 'reader-layout-debug-overlay', 0);
+      this.markFrameScanIncomplete('overlay-anchor-unresolved', 'reader-vm-layout-observer', 0);
       this.reportInvariants(false);
       if (this.developerModeEnabled) this.reportWindowSample();
-      this.paintFrameBounds();
       return;
     }
-    const next: ReaderDebugBounds[] = [];
+    this.frameCount = 0;
     this.scannedNodes = 0;
     this.childIndexQueries = 0;
     const visited: Set<number> = new Set<number>();
-    this.collectFrameBounds(root, next, 0, 1, undefined, undefined, visited);
+    this.collectFrames(root, visited);
     // A cover, a custom dialog or a popup can be attached outside the page.
     // Each current root is registered by its mounted content in this window.
     const context = this.getUIContext();
@@ -467,19 +430,14 @@ export struct ReaderLayoutDebugOverlay {
         const panel = context.getAttachedFrameNodeById(id);
         if (panel === null || !panel.isAttached() || panel.isDisposed()) {
           this.markFrameScanIncomplete('overlay-root-unresolved', id, 0);
-        } else this.collectMountedOverlay(panel, next, visited);
+        } else this.collectMountedOverlay(panel, visited);
       } catch (_) { this.markFrameScanIncomplete('native-surface-read', id, 0); }
     }
-    this.frameBounds = next;
-    this.frameCount = next.length;
     this.reportInvariants(true);
-    if (this.developerModeEnabled) {
-      this.reportWindowSample();
-      this.paintFrameBounds();
-    }
+    if (this.developerModeEnabled) this.reportWindowSample();
   }
 
-  private collectMountedOverlay(panel: FrameNode, output: ReaderDebugBounds[], visited: Set<number>): void {
+  private collectMountedOverlay(panel: FrameNode, visited: Set<number>): void {
     const panelId = panel.getUniqueId();
     if (visited.has(panelId)) return;
     // Include the platform container when its attached branch is available.
@@ -493,16 +451,15 @@ export struct ReaderLayoutDebugOverlay {
       depth += 1;
     }
     if (depth >= 128) this.markFrameScanIncomplete('overlay-parent-depth-limit', this.debugNodeLabel(panel), depth);
-    this.collectFrameBounds(root, output, 0, 1, undefined, undefined, visited);
+    this.collectFrames(root, visited);
     // Some native overlay containers do not enumerate their attached panel
     // in the normal child range even when its id looks up successfully.
-    if (!visited.has(panelId)) this.collectFrameBounds(panel, output, 0, 1, undefined, undefined, visited);
+    if (!visited.has(panelId)) this.collectFrames(panel, visited);
   }
 
-  private collectFrameBounds(root: FrameNode, output: ReaderDebugBounds[], rootDepth: number, rootOpacity: number,
-    parentClip: ReaderDebugRect | undefined, parentHeaders: ReaderDebugHeader | undefined, visited: Set<number>): void {
-    const queue: ReaderDebugNodeVisit[] = [{ node: root, depth: rootDepth, opacity: rootOpacity,
-      clip: parentClip, headers: parentHeaders, invariantHeaderId: undefined }];
+  private collectFrames(root: FrameNode, visited: Set<number>): void {
+    const queue: ReaderDebugNodeVisit[] = [{ node: root, depth: 0, opacity: 1,
+      clip: undefined, invariantHeaderId: undefined }];
     let cursor = 0;
     while (cursor < queue.length) {
       const visit = queue[cursor];
@@ -534,7 +491,6 @@ export struct ReaderLayoutDebugOverlay {
       let nodeType: string = '';
       let visible: boolean = true;
       let effectiveOpacity: number = visit.opacity;
-      let contentUnderHeader: string = '';
       let opaqueHeader: string = '';
       let mountedDebugIds: string[] = [];
       let invariantTag: LayoutInvariantTag | undefined;
@@ -543,9 +499,8 @@ export struct ReaderLayoutDebugOverlay {
       let width: number = 0;
       let height: number = 0;
       try { nodeId = node.getId(); } catch (_) { nodeId = ''; }
-      // The overlay is a sibling of the page content. Exclude its subtree so
-      // the diagnostic frames do not recursively outline themselves.
-      if (nodeId === 'reader-layout-debug-overlay') continue;
+      // The mounted scan anchor supplies the native page root.
+      if (nodeId === 'reader-vm-layout-observer') continue;
       try {
         const property = node.getCustomProperty(READER_LAYOUT_INVARIANT_PROPERTY);
         if (property !== undefined && property !== null && typeof property === 'object') invariantTag = property as LayoutInvariantTag;
@@ -557,8 +512,6 @@ export struct ReaderLayoutDebugOverlay {
           this.excludedBackgroundBranches += 1;
           continue;
         }
-        const contentKey = node.getCustomProperty('readerLayoutDebugContentUnderHeader');
-        if (typeof contentKey === 'string') contentUnderHeader = contentKey;
         const headerKey = node.getCustomProperty('readerLayoutDebugOpaqueHeader');
         if (typeof headerKey === 'string') opaqueHeader = headerKey;
         const mountedIds = node.getCustomProperty('readerLayoutDebugMountedIds');
@@ -612,8 +565,6 @@ export struct ReaderLayoutDebugOverlay {
         width = 0;
         height = 0;
       }
-      const headers: ReaderDebugHeader | undefined = contentUnderHeader.length > 0
-        ? { key: contentUnderHeader, parent: visit.headers } : visit.headers;
       const bounds: ReaderDebugRect | undefined =
         Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
       const isHeader = invariantTag?.role === 'fixed-header' || invariantTag?.role === 'floating-header';
@@ -650,10 +601,9 @@ export struct ReaderLayoutDebugOverlay {
       }
       if (bounds !== undefined && effectiveOpacity > 0) {
         if (opaqueHeader.length > 0 && effectiveOpacity === 1) {
-          this.opaqueHeaders.set(opaqueHeader,
-            visit.clip === undefined ? bounds : this.intersectBounds(bounds, visit.clip));
+          this.opaqueHeaders.add(opaqueHeader);
         }
-        output.push({ kind: nodeType, opacity: effectiveOpacity, x, y, width, height, clip: visit.clip, headers });
+        this.frameCount += 1;
       }
       let childClip = visit.clip;
       let scrollClip = visit.auditParent?.scrollClip === true;
@@ -720,7 +670,7 @@ export struct ReaderLayoutDebugOverlay {
           }
           if (childUniqueId > 0) childIds.add(childUniqueId);
           queue.push({ node: child, depth: visit.depth + 1, opacity: effectiveOpacity,
-            clip: childClip, headers, invariantHeaderId, auditParent });
+            clip: childClip, invariantHeaderId, auditParent });
         }
         if (childQuery.byMountedIndex && !reachedMountedEnd) {
           const issue = remainingQueries < remainingNodes ? 'child-index-query-limit' : 'child-index-limit';
@@ -750,7 +700,7 @@ export struct ReaderLayoutDebugOverlay {
         }
         this.resolvedMountedIds += 1;
         queue.push({ node: mounted, depth: visit.depth + 1, opacity: effectiveOpacity,
-          clip: childClip, headers, invariantHeaderId, auditParent });
+          clip: childClip, invariantHeaderId, auditParent });
       }
     }
   }
@@ -814,155 +764,10 @@ export struct ReaderLayoutDebugOverlay {
       height: Math.min(a.y + a.height, b.y + b.height) - y };
   }
 
-  private paintOutline(entry: ReaderDebugBounds, canvas: ReaderDebugRect, x: number, y: number): void {
-    // Include half of the centered one-vp stroke when deciding if it can be
-    // drawn directly. Preserve the real path when only a portion is exposed.
-    const stroke: ReaderDebugRect = { x: entry.x - 0.5, y: entry.y - 0.5, width: entry.width + 1, height: entry.height + 1 };
-    let clipped = false;
-    if (entry.clip !== undefined) {
-      const visible = this.intersectBounds(stroke, entry.clip);
-      if (visible.width <= 0 || visible.height <= 0) return;
-      if (visible.width < stroke.width || visible.height < stroke.height) {
-        this.drawingContext.save();
-        clipped = true;
-        this.drawingContext.beginPath();
-        this.drawingContext.rect(entry.clip.x - canvas.x, entry.clip.y - canvas.y, entry.clip.width, entry.clip.height);
-        this.drawingContext.clip();
-      }
-    }
-    let header = entry.headers;
-    while (header !== undefined) {
-      const mask = this.opaqueHeaders.get(header.key);
-      if (mask !== undefined) {
-        const cover = this.intersectBounds(canvas, mask);
-        const hidden = this.intersectBounds(stroke, cover);
-        if (hidden.width >= stroke.width && hidden.height >= stroke.height) {
-          if (clipped) this.drawingContext.restore();
-          return;
-        }
-        if (hidden.width > 0 && hidden.height > 0) {
-          if (!clipped) this.drawingContext.save();
-          clipped = true;
-          this.drawingContext.beginPath();
-          this.drawingContext.rect(0, 0, canvas.width, canvas.height);
-          this.drawingContext.rect(cover.x - canvas.x, cover.y - canvas.y, cover.width, cover.height);
-          this.drawingContext.clip('evenodd');
-        }
-      }
-      header = header.parent;
-    }
-    this.drawingContext.strokeRect(x, y, entry.width, entry.height);
-    if (clipped) this.drawingContext.restore();
-  }
-
-  private paintFrameBounds(): void {
-    if (!this.canvasReady) return;
-    const canvasWidth = this.drawingContext.width;
-    const canvasHeight = this.drawingContext.height;
-    this.drawingContext.clearRect(0, 0, canvasWidth, canvasHeight);
-    if (!this.developerModeEnabled) return;
-    this.drawingContext.lineWidth = 1;
-    const canvas: ReaderDebugRect = { x: this.frameOriginX, y: this.frameOriginY,
-      width: canvasWidth, height: canvasHeight };
-    let paintedOpacity = -1;
-    for (const entry of this.frameBounds) {
-      const x = entry.x - this.frameOriginX;
-      const y = entry.y - this.frameOriginY;
-      if (x + entry.width <= 0 || y + entry.height <= 0 || x >= canvasWidth || y >= canvasHeight) continue;
-      const color = entry.kind.startsWith('Text') ? '#147BCD' :
-        entry.kind.startsWith('Image') ? '#D87913' : '#7B61FF';
-      if (entry.opacity !== paintedOpacity) {
-        this.drawingContext.globalAlpha = 0.32 * entry.opacity;
-        paintedOpacity = entry.opacity;
-      }
-      this.drawingContext.strokeStyle = color;
-      if (entry.clip === undefined && entry.headers === undefined) {
-        this.drawingContext.strokeRect(x, y, entry.width, entry.height);
-      } else {
-        this.paintOutline(entry, canvas, x, y);
-      }
-    }
-  }
-
-  private statusTop(): number {
-    this.metricsRevision;
-    return Math.max(0, ReaderWindowCoordinator.metrics().statusBarRect.top);
-  }
-
-  private statusHeight(): number {
-    this.metricsRevision;
-    const metrics = ReaderWindowCoordinator.metrics();
-    return Math.max(0, metrics.statusBarRect.height, metrics.statusBarHeight);
-  }
-
-  private contentTop(): number {
-    const metrics = ReaderWindowCoordinator.metrics();
-    const bottom = this.statusTop() + this.statusHeight();
-    return Math.max(metrics.systemInsets.top, bottom > 0 ? bottom + 8 : 0);
-  }
-
-  private windowLabel(): string {
-    this.metricsRevision;
-    const metrics = ReaderWindowCoordinator.metrics();
-    return metrics.ready ? `${Math.round(metrics.windowRect.width)}×${Math.round(metrics.windowRect.height)}vp ` +
-      `d${metrics.densityPixels.toFixed(2)} f${metrics.systemFontScale.toFixed(2)} ` +
-      `IME ${metrics.keyboardArea.available ? (metrics.keyboardArea.visible ? '开' : '关') : '未知'}` : '窗口参数未就绪';
-  }
-
   build() {
-    // Let the mounted page host determine the overlay size. The window
-    // snapshot can briefly be zero-sized during startup or an immersive
-    // transition; using those values here collapsed the guide to a strip.
-    Stack({ alignContent: Alignment.TopStart }) {
-      if (this.developerModeEnabled) {
-      Stack().width('100%').height('100%')
-        .border({ width: 1, color: '#66FF3B30' })
-        .hitTestBehavior(HitTestMode.None);
-      if (this.statusTop() >= this.frameOriginY) {
-        Row().width('100%').height(1)
-          .position({ x: 0, y: this.statusTop() - this.frameOriginY }).backgroundColor('#66FF6B6B')
-          .hitTestBehavior(HitTestMode.None);
-      }
-      if (this.statusTop() + this.statusHeight() >= this.frameOriginY) {
-        Row().width('100%').height(1)
-          .position({ x: 0, y: this.statusTop() + this.statusHeight() - this.frameOriginY })
-          .backgroundColor('#66FF6B6B').hitTestBehavior(HitTestMode.None);
-      }
-      if (this.contentTop() >= this.frameOriginY) {
-        Row().width('100%').height(1)
-          .position({ x: 0, y: this.contentTop() - this.frameOriginY }).backgroundColor('#662A9D8F')
-          .hitTestBehavior(HitTestMode.None);
-      }
-      Canvas(this.drawingContext)
-        .width('100%').height('100%')
-        .hitTestBehavior(HitTestMode.None)
-        .onReady((): void => {
-          this.canvasReady = true;
-          this.scanFrameTree();
-        });
-      Text(`开发者模式 ${this.windowLabel()} · ${this.scannedNodes}→${this.frameCount}` +
-        `${this.mountedIdHints > 0 ? ` id${this.resolvedMountedIds}/${this.mountedIdHints}` : ''}` +
-        `${this.frameScanTruncated ? ` 扫描未完整:${this.frameScanIssue}` +
-          `${this.frameScanIssueNode.length > 0 ? `@${this.frameScanIssueNode}` : ''}` :
-          this.frameCount === 0 ? ' 等待组件树' : ''} · r${this.metricsRevision}`)
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontWeight(FontWeight.Regular).fontSize(8)
-        .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
-        .backgroundColor(readerAppColor('TOK_PRIMARY_TEXT', this.appThemeScheme))
-        .minFontScale(1).maxFontScale(1)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .padding({ left: 4, right: 4, top: 1, bottom: 1 })
-        .position({ x: 4, y: 2 })
-        .hitTestBehavior(HitTestMode.None);
-      Text(this.invariantLabel).fontSize(11).fontColor('#FFFFFF').backgroundColor(this.invariantColor)
-        .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(5)
-        .align(Alignment.TopEnd).margin(4).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      }
-    }.id('reader-layout-debug-overlay').width('100%').height('100%')
-      // Transparent lets the page below continue receiving taps. None on a
-      // full-screen sibling can still mask the lower sibling on some API
-      // levels even though the overlay itself has no gesture handlers.
-      .hitTestBehavior(HitTestMode.Transparent)
-      .accessibilityLevel('no')
-      .zIndex(10000);
+    Blank().width(1).height(1)
+      .id('reader-vm-layout-observer')
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no');
   }
 }

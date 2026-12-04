@@ -35,8 +35,8 @@ import {
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
-  WebDavCredentialStore,
-} from './WebDavCredentialStore';
+  WebDavConfiguration,
+} from './WebDavConfiguration';
 import {
   buildWebDavAuthorization,
   DEFAULT_WEBDAV_DIRECTORY,
@@ -65,14 +65,14 @@ export class SyncLibraryBackupCoordinator {
   private static readonly libraryStaging: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
 
   private readonly runtimeOwner: ReaderRuntimeOwner;
-  private readonly credentials: WebDavCredentialStore;
+  private readonly credentials: WebDavConfiguration;
   private libraryPreview: SyncLibraryProvider | undefined;
 
   static isOperationActive(owner: ReaderRuntimeOwner): boolean {
     return SyncLibraryBackupCoordinator.libraryOperations.has(owner);
   }
 
-  constructor(runtimeOwner: ReaderRuntimeOwner, credentials: WebDavCredentialStore) {
+  constructor(runtimeOwner: ReaderRuntimeOwner, credentials: WebDavConfiguration) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
   }

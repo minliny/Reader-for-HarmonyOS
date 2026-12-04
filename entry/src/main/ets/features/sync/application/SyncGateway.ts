@@ -14,8 +14,8 @@ import {
   type StoredWebDavConfig,
   type StoredWebDavState,
   type WebDavBackupJournal,
-  WebDavCredentialStore,
-} from './WebDavCredentialStore';
+  WebDavConfiguration,
+} from './WebDavConfiguration';
 import { SyncLibraryBackupCoordinator } from './SyncLibraryBackupCoordinator';
 import {
   assertWebDavTransactionIdentity,
@@ -87,7 +87,7 @@ export {
 export class SyncGateway {
   private readonly hostConfiguration: SyncHostConfigurationGateway = new SyncHostConfigurationGateway();
   private readonly runtimeOwner: ReaderRuntimeOwner;
-  private readonly credentials: WebDavCredentialStore;
+  private readonly credentials: WebDavConfiguration;
   private readonly libraryCoordinator: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
@@ -95,7 +95,7 @@ export class SyncGateway {
 
   constructor(
     runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
-    credentials: WebDavCredentialStore = WebDavCredentialStore.instance,
+    credentials: WebDavConfiguration = WebDavConfiguration.instance,
   ) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
@@ -809,7 +809,7 @@ export class SyncGateway {
         // Persist only identity/checksum. Config credentials and full snapshots
         // never enter Host Preferences. No Host theme changes precede Core apply.
         this.assertAdmission(admitted);
-        await this.credentials.saveRestoreJournal({ version: 1, operationId: current.transactionId, checksum });
+        await this.credentials.saveRestoreJournal({ operationId: current.transactionId, checksum });
         let completed: CoreWebDavTransaction;
         try {
           this.assertAdmission(admitted);
