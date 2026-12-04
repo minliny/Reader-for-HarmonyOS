@@ -1,4 +1,4 @@
-import { READER_TTS_RATE_MIN, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
+import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import {
   ReaderTextStyle, ReaderInheritedTextStyle,
@@ -22,7 +22,7 @@ import {
   sampleReaderControlAutoPage, type ReaderControlAutoPageNaturalProfile, type ReaderControlAutoPageFrame,
 } from './ReaderControlPlaybackGeometry';
 import { readerControlLerp } from './ReaderControlActorGeometry';
-import { measureReaderControlText, type ReaderControlTextExtent } from './ReaderControlTextMeasurement';
+import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderControlMotionBounds } from './ReaderControlMotionGeometry';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
@@ -34,34 +34,17 @@ export function readerControlTtsStatusLabel(state: ReaderTtsState): string {
     status === 'completed' ? '已完成' : status === 'stopping' ? '停止中' : status === 'error' || status === 'failed' ? '播放失败' :
     status === 'unavailable' ? '当前引擎不可用' : '未开始';
 }
-export function readerControlTtsTwoDigits(value: number): string {
+function readerControlTtsTwoDigits(value: number): string {
   const normalized = Math.max(0, Math.trunc(value));
   return normalized < 10 ? `0${normalized}` : `${normalized}`;
 }
-export function readerControlTtsTimerSummary(minutes: number, seconds: number): string {
+function readerControlTtsTimerSummary(minutes: number, seconds: number): string {
   return `${readerControlTtsTwoDigits(minutes)}:${readerControlTtsTwoDigits(seconds)}`;
 }
 export function readerControlTtsTimerCaption(mode: ReaderTtsTimerMode, minutes: number, seconds: number): string {
   return mode === 'chapterEnd' ? '本章结束' : mode === 'off' || minutes === 0 && seconds === 0 ?
     '不开启' : seconds === 0 ? `${minutes} 分钟` : readerControlTtsTimerSummary(minutes, seconds);
 }
-export interface ReaderTtsMinimumFacts {
-  readViewState: () => ReaderTtsState;
-  viewTimerMode: ReaderTtsTimerMode;
-  viewTimerMinutes: number;
-  viewTimerSeconds: number;
-  viewRate: number;
-  error: string;
-  seek: boolean;
-}
-
-export function readerControlTtsMinimumFacts(state: ReaderTtsState, timerMode: ReaderTtsTimerMode,
-  timerMinutes: number, timerSeconds: number, ratePreview: number): ReaderTtsMinimumFacts {
-  return { readViewState: (): ReaderTtsState => state, viewTimerMode: timerMode, viewTimerMinutes: timerMinutes,
-    viewTimerSeconds: timerSeconds, viewRate: ratePreview >= READER_TTS_RATE_MIN ? ratePreview : state.rate,
-    seek: state.totalSlices > 1, error: state.errorMessage ?? '' };
-}
-
 export interface ReaderTtsMinimumProfile { minimum: ReaderControlModuleMinimum; }
 
 export function measureReaderTtsMinimum(widths: ReaderControlCandidateWidths): ReaderTtsMinimumProfile {
@@ -72,26 +55,6 @@ export function measureReaderTtsMinimum(widths: ReaderControlCandidateWidths): R
   return { minimum: { module: 'tts',
     quick: { heightVp, minWidthVp, fits: widths.quickContentWidthVp >= minWidthVp },
     full: { heightVp, minWidthVp, fits: widths.fullContentWidthVp >= minWidthVp } } };
-}
-
-function actual(style: ReaderTextStyle | ReaderInheritedTextStyle, weight: boolean = true): ReaderInheritedTextStyle {
-  return new ReaderInheritedTextStyle(style.fontFamily, weight ? style.fontWeight : undefined,
-    style.fontSizeFp, undefined, undefined, 'system', 'appBaseline');
-}
-
-function largest(context: UIContext, texts: string[], style: ReaderTextStyle | ReaderInheritedTextStyle,
-  width: number, wrap: boolean = false): ReaderControlTextExtent | undefined {
-  let result: ReaderControlTextExtent | undefined = undefined;
-  for (const text of texts) {
-    const extent = measureReaderControlText(context, text, style, width, wrap ? 'wrap' : 'singleLine');
-    if (extent === undefined) return undefined;
-    if (result === undefined) result = extent;
-    else result = { widthVp: Math.max(result.widthVp, extent.widthVp),
-      heightVp: Math.max(result.heightVp, extent.heightVp),
-      singleLineWidthVp: Math.max(result.singleLineWidthVp, extent.singleLineWidthVp),
-      fitsWidth: result.fitsWidth && extent.fitsWidth };
-  }
-  return result;
 }
 
 export interface ReaderControlAutoPageFactsInput { status: string; timerSummary: string; }
@@ -340,10 +303,9 @@ export function measureReaderControlAutoPageMinimum(context: UIContext, widths: 
 /** Already measured, finite playback projections. No task or measurement port. */
 export interface ReaderControlPlaybackProfileData {
   tts?: ReaderTtsMinimumProfile;
-  ttsFacts?: ReaderTtsMinimumFacts;
+  ttsState?: ReaderTtsState;
   autoPage?: ReaderControlAutoPageMinimumProfile;
   autoPageFacts?: ReaderControlAutoPageMinimumFacts;
-  ttsPlaybackErrorHeight?: number;
 }
 
 export type ReaderControlPlaybackProfileReader = (key: string) => ReaderControlPlaybackProfileData | undefined;
@@ -393,10 +355,8 @@ export function readerControlPlaybackProfileMatches(receipt: ReaderControlPlayba
     receipt.bounds.quickHeight <= 0 || receipt.bounds.quickHeight > receipt.bounds.fullHeight ||
     !Number.isFinite(receipt.quickContentHeightVp) || receipt.quickContentHeightVp < 0 ||
     !Number.isFinite(receipt.fullContentHeightVp) || receipt.fullContentHeightVp < 0 ||
-    receipt.quickContentHeightVp !== budget.quickContentHeightVp || receipt.fullContentHeightVp !== budget.fullContentHeightVp ||
-    (receipt.data.ttsPlaybackErrorHeight !== undefined && (!Number.isFinite(receipt.data.ttsPlaybackErrorHeight) ||
-      receipt.data.ttsPlaybackErrorHeight < 0))) return false;
+    receipt.quickContentHeightVp !== budget.quickContentHeightVp || receipt.fullContentHeightVp !== budget.fullContentHeightVp) return false;
   return module === 'tts' ? receipt.data.tts !== undefined && receipt.data.tts.minimum.module === 'tts' &&
     receipt.data.autoPage === undefined && receipt.data.autoPageFacts === undefined : receipt.data.autoPage !== undefined &&
-    receipt.data.autoPage.minimum.module === 'autoPage' && receipt.data.tts === undefined && receipt.data.ttsFacts === undefined;
+    receipt.data.autoPage.minimum.module === 'autoPage' && receipt.data.tts === undefined && receipt.data.ttsState === undefined;
 }

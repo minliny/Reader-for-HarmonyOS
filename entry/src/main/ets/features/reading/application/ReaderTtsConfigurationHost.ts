@@ -107,14 +107,12 @@ export class ReaderTtsConfigurationHost {
     this.publish(this.generation);
   }
 
-  async refreshMetadata(): Promise<void> {
-    await this.readList(this.generation);
-  }
+  refreshMetadata(): Promise<void> { return this.readList(this.generation); }
 
-  private async readList(generation: number, receipt?: ReaderTtsConfigurationReceipt): Promise<boolean> {
+  private async readList(generation: number, receipt?: ReaderTtsConfigurationReceipt, retiredAlias?: string): Promise<void> {
     const revision = ++this.metadataGeneration;
     const current = (): boolean => this.current(generation) && revision === this.metadataGeneration;
-    if (!current()) return false;
+    if (!current()) return;
     if (receipt === undefined) {
       this.metadata = projectOperationFacts({ phase: 'loading', value: this.metadataKnown ? this.engines : undefined,
         generation, canRetry: true });
@@ -122,16 +120,16 @@ export class ReaderTtsConfigurationHost {
     }
     try {
       const engines = await this.deps.http.list();
-      if (!current()) return false;
+      if (!current()) return;
       this.engines = engines;
       this.metadataKnown = true;
       this.metadata = projectOperationFacts({ phase: 'succeeded', value: engines, generation });
       if (receipt !== undefined) this.durable = projectPersistedReceipt({
         confirmation: 'confirmed', readback: 'succeeded', value: receipt, generation });
       this.publish(generation);
-      return true;
+      if (this.current(generation) && retiredAlias !== undefined && !this.usesCredential(retiredAlias)) await this.removeCredential(retiredAlias);
     } catch (error) {
-      if (!current()) return false;
+      if (!current()) return;
       const message = this.message(error);
       if (receipt !== undefined) {
         this.notice = receipt.kind === 'http-delete' ? '配置已删除，列表刷新失败，可关闭后重新打开重试' :
@@ -142,7 +140,6 @@ export class ReaderTtsConfigurationHost {
       this.metadata = projectOperationFacts({ phase: 'failed', value: this.metadataKnown ? this.engines : undefined,
         generation, canRetry: true, message: this.notice ?? message });
       this.publish(generation);
-      return false;
     }
   }
 
@@ -201,7 +198,7 @@ export class ReaderTtsConfigurationHost {
           this.pendingHttp = receipt;
           await this.reconcileHttp(receipt, generation);
         }, createdRef);
-      this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== saved.id).concat([saved]);
+      this.replaceEngine(saved.id, saved);
       await this.refreshHttpReceipt(receipt, generation, oldRef !== profile.credentialRef ? oldRef : undefined);
       if (!this.current(generation)) return;
       if ((this.config?.engine ?? 'system') !== `http-tts:${saved.id}`) {
@@ -236,7 +233,7 @@ export class ReaderTtsConfigurationHost {
       await this.writeHttp(receipt, generation,
         (dispatch: () => void): Promise<ReaderHttpTtsDeleteResult> => this.deps.http.delete(id, dispatch),
         (): Promise<void> => this.refreshMetadata());
-      this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== id);
+      this.replaceEngine(id);
       let alias: string | undefined;
       if (existing !== undefined) {
         try { alias = readerOnlineTtsProfile(existing.readerProfile).credentialRef; }
@@ -276,11 +273,7 @@ export class ReaderTtsConfigurationHost {
     retiredAlias?: string): Promise<void> {
     this.metadataKnown = true;
     this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'reading', value: receipt, generation });
-    if (!this.current(generation)) return;
-    const refreshed = await this.readList(generation, receipt);
-    if (this.current(generation) && refreshed && retiredAlias !== undefined && !this.usesCredential(retiredAlias)) {
-      await this.removeCredential(retiredAlias);
-    }
+    if (this.current(generation)) await this.readList(generation, receipt, retiredAlias);
   }
 
   private enqueue(action: (generation: number) => Promise<void>): Promise<void> {
@@ -327,8 +320,7 @@ export class ReaderTtsConfigurationHost {
         generation, canRetry: true, canCancel: false });
       // Read-back is safe after retirement, unlike an activation or rewrite.
       try {
-        const observed = await this.deps.config.getConfig();
-        if (observed !== undefined) this.config = observed;
+        await this.readConfig();
         this.selection = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded', value: receipt,
           generation, canRetry: true, canCancel: false });
       } catch (readError) {
@@ -345,12 +337,15 @@ export class ReaderTtsConfigurationHost {
   private async assertConfigSettled(generation: number): Promise<void> {
     if (this.selection.receipt.fact !== 'pendingReconciliation') return;
     try {
-      const observed = await this.deps.config.getConfig();
-      if (observed !== undefined) this.config = observed;
+      await this.readConfig();
     } finally {
       this.publish(generation);
     }
     throw new Error('上次引擎或语速保存回执未确认，请关闭配置后核对；不能重复写入');
+  }
+
+  private async readConfig(): Promise<void> {
+    this.config = await this.deps.config.getConfig() ?? this.config;
   }
 
   private async probe(generation: number): Promise<void> {
@@ -372,7 +367,7 @@ export class ReaderTtsConfigurationHost {
     try {
       const observed = await this.deps.http.get(id);
       if (observed !== undefined) {
-        this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== observed.id).concat([observed]);
+        this.replaceEngine(observed.id, observed);
         this.metadataKnown = true;
       }
       this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded',
@@ -382,6 +377,11 @@ export class ReaderTtsConfigurationHost {
         generation, refreshError: this.message(error), canRetry: true, canCancel: false });
     }
     this.publish(generation);
+  }
+
+  private replaceEngine(id: number, replacement?: ReaderHttpTtsConfig): void {
+    this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== id);
+    if (replacement !== undefined) this.engines.push(replacement);
   }
 
   private usesCredential(alias: string): boolean {

@@ -299,9 +299,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     onOpenMore: (): void => { $$.scene.input.openMore?.('tts'); },
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined,
-      profileReader?: ReaderControlPlaybackProfileReader): void => $$.scene.minimum.bind('tts', identity, measurer, profileReader),
     sourceDetached: sourceDetached($$.launch, 'tts'),
     sourceTransferGeneration: $$.launch.generation,
     onMorphActorRetired: (generation: number, actorId: string): void => {

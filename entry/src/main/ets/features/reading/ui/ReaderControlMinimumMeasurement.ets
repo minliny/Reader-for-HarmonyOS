@@ -1,3 +1,4 @@
+import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import { type ReaderControlLayoutSnapshot, type ReaderControlCandidateWidths, type ReaderControlCandidateMinimum, type ReaderControlModuleMinimum, type ReaderControlModuleMeasurer, type ReaderControlContentModule } from './ReaderLayoutGeometry';
 import {
@@ -13,7 +14,7 @@ import {
   measureReaderControlReplaceMinimum, type ReaderControlReplaceMinimumFacts,
 } from './ReaderControlDirectoryMinimum';
 import {
-  measureReaderTtsMinimum, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile,
+  measureReaderTtsMinimum, type ReaderTtsMinimumProfile,
   measureReaderControlAutoPageMinimum, type ReaderControlAutoPageMinimumFacts,
   type ReaderControlAutoPageMinimumProfile, type ReaderControlPlaybackProfileData,
   type ReaderControlPlaybackProfileReader,
@@ -61,7 +62,7 @@ export interface ReaderControlModuleFacts {
   appearance?: ReaderControlAppearanceMinimumInput;
   settings?: ReaderControlSettingsMinimumFacts;
   search?: ReaderSearchMinimumFacts;
-  tts?: ReaderTtsMinimumFacts;
+  tts?: ReaderTtsState;
   autoPage?: ReaderControlAutoPageMinimumFacts;
   replace?: ReaderControlReplaceMinimumFacts;
 }
@@ -336,7 +337,7 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
       sharedHeaderHeight = Math.max(sharedHeaderHeight, sharedHeader.heightVp);
     }
     const playbackData: ReaderControlPlaybackProfileData | undefined = prepared?.moduleData.tts !== undefined ?
-      { tts: prepared.moduleData.tts, ttsFacts: input.moduleFacts?.tts } : prepared?.moduleData.autoPage !== undefined ?
+      { tts: prepared.moduleData.tts, ttsState: input.moduleFacts?.tts } : prepared?.moduleData.autoPage !== undefined ?
         { autoPage: prepared.moduleData.autoPage, autoPageFacts: input.moduleFacts?.autoPage } :
       module === 'tts' || module === 'autoPage' ? profileReader?.(key) : undefined;
     const profile: ReaderControlMeasuredProfile = { module: module, moduleData: prepared?.moduleData,
@@ -370,8 +371,7 @@ export function readerControlMeasuredProfileGeometryKey(profile: ReaderControlMe
   return JSON.stringify([profile.module, profile.widths, profile.quick, profile.full,
     profile.topBarVisible, profile.navigationLabelHeight, profile.navigationHeight,
     profile.titleHeight, profile.collapseLabelHeight, profile.collapseWidth, profile.headerHeight,
-    profile.headerPaint, profile.moduleData, profile.playbackData?.tts, profile.playbackData?.autoPage,
-    profile.playbackData?.ttsPlaybackErrorHeight]);
+    profile.headerPaint, profile.moduleData, profile.playbackData?.tts, profile.playbackData?.autoPage]);
 }
 
 /** Only fields consumed by the pure measurers enter this key. Display rows,

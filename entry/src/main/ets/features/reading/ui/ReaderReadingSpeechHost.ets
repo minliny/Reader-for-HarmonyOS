@@ -28,7 +28,7 @@ import {
 } from '../../../common/tts/ReaderTtsPreferencesState';
 import {
   loadNextReaderTtsChapter, ReaderTtsRuntimeBinding, type HostTtsTransportState, type ReaderTtsChapterAdvanceInput,
-  type ReaderTtsChapterAdvanceLease, type ReaderTtsChapterAdvanceRange, type ReaderTtsAuditionPhase, type ReaderTtsAuditionReceipt,
+  type ReaderTtsChapterAdvanceLease, type ReaderTtsChapterAdvanceRange, type ReaderTtsAuditionReceipt,
   type ReaderTtsHostResumeOrigin, type ReaderTtsProgressCommit, type ReaderTtsSessionCoordinator, type ReaderTtsStartInput,
 } from '../application/ReaderTtsSessionCoordinator';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -152,16 +152,11 @@ export class ReaderReadingSpeechHost {
   private ttsTimerMode: ReaderTtsTimerMode = 'duration';
   private ttsTimerMinutes: number = READER_TTS_TIMER_DEFAULT_MINUTES;
   private ttsTimerSeconds: number = 0;
-  private ttsEngine: string = 'system';
-  private ttsHttpEngines: ReaderHttpTtsConfig[] = [];
   private ttsVoiceOptions: ReaderTtsVoiceOption[] = [];
   private ttsPreferencesRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   private ttsPreferencesRecoveryBusy: boolean = false;
-  private ttsConfigurationLoading: boolean = false;
-  private ttsConfigurationLoadFailed: boolean = false;
-  private ttsConfigurationMetadataFailed: boolean = false;
   private ttsConfigurationRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
-  private ttsConfig: ReaderTtsConfig | undefined = undefined;
+  private configuration: ReaderTtsConfigurationSnapshot | undefined;
   private ttsConfigurationHost: ReaderTtsConfigurationHost | undefined = undefined;
   private ttsConfigurationNotice: string | undefined = undefined;
   /** Exact durable TTS receipt. A later page or manual commit replaces ownership. */
@@ -213,6 +208,8 @@ export class ReaderReadingSpeechHost {
   }
 
   presentation(): ReaderReadingSpeechPresentation {
+    const configuration = this.configuration;
+    const metadata = configuration?.metadata;
     return {
       ttsState: this.ttsState,
       ttsTimerMode: this.ttsTimerMode,
@@ -224,18 +221,20 @@ export class ReaderReadingSpeechHost {
       ttsBackgroundPlayback: this.preferences.backgroundPlayback,
       ttsKeepScreenOn: this.preferences.keepScreenOn,
       ttsFailurePolicy: this.preferences.failurePolicy,
-      ttsEngine: this.ttsEngine,
-      ttsHttpEngines: this.ttsHttpEngines,
+      ttsEngine: this.engine(),
+      ttsHttpEngines: configuration?.engines ?? [],
       ttsVoiceOptions: this.ttsVoiceOptions,
       ttsLanguage: this.preferences.language,
       ttsPerson: this.preferences.person,
       ttsPreferencesRecovery: this.ttsPreferencesRecovery,
       ttsPreferencesRecoveryBusy: this.ttsPreferencesRecoveryBusy,
-      ttsConfigurationLoading: this.ttsConfigurationLoading,
-      ttsConfigurationLoadFailed: this.ttsConfigurationLoadFailed,
+      ttsConfigurationLoading: metadata !== undefined && !metadata.hasValue && metadata.fact === 'loading',
+      ttsConfigurationLoadFailed: metadata !== undefined && !metadata.hasValue && this.metadataFailed(configuration),
       ttsConfigurationRecovery: this.ttsConfigurationRecovery,
     };
   }
+
+  private engine(): string { return this.configuration?.config?.engine ?? 'system'; }
 
   private publishPresentation(): void {
     this.view.publish(this.presentation());
@@ -387,12 +386,7 @@ export class ReaderReadingSpeechHost {
       probe: coordinator,
       isCurrent: (): boolean => isOwnerCurrent() && this.ttsTransport?.coordinator === coordinator,
       loadMetadata: (): Promise<void> => this.loadTtsPresentationMetadata(owner, coordinator, lifecycleToken),
-      admitConfig: (config: ReaderTtsConfig | undefined): void => {
-        this.ttsConfig = config;
-        this.ttsEngine = config?.engine ?? 'system';
-        this.publishPresentation();
-        this.ttsConfigurationHost?.admitInitialConfig(config);
-      },
+      admitConfig: (config: ReaderTtsConfig | undefined): void => this.ttsConfigurationHost?.admitInitialConfig(config),
       reportFailure: (stage: 'initial-rate' | 'initialization', error: Error): void => this.logTtsFailure(stage, error),
     };
   }
@@ -496,31 +490,18 @@ export class ReaderReadingSpeechHost {
   async auditionReaderTtsVoice(language: string, person: number): Promise<void> {
     const coordinator = this.ttsTransport?.coordinator;
     const lifecycle = this.session.scope().lifecycleToken;
-    const sceneActive = this.session.active(lifecycle);
-    const controlVisible = this.controls.controlVisible();
-    const controlInput = this.controls.controlInputEnabled();
-    const chromeOverlay = this.controls.chromeOverlayActive();
-    const observing = READER_LAYOUT_DEBUG_BUILD && AppStorage.get<boolean>('readerLayoutInvariantAutomation') === true;
-    if (observing) {
-      hilog.info(0x5244, 'Reader', 'READER_VM_TTS_AUDITION_INPUT speech-owner scene=%{public}d visible=%{public}d input=%{public}d cover=%{public}d coordinator=%{public}d',
-        Number(sceneActive), Number(controlVisible), Number(controlInput), Number(chromeOverlay), Number(coordinator !== undefined));
-    }
-    if (!sceneActive || !controlVisible || !controlInput || chromeOverlay) {
+    if (!this.session.active(lifecycle) || !this.controls.controlVisible() || !this.controls.controlInputEnabled() ||
+      this.controls.chromeOverlayActive()) {
       throw new Error('当前阅读界面无法试听，请返回朗读配置后重试。');
     }
     if (coordinator === undefined) throw new Error('朗读服务尚未就绪，请重试。');
+    const observing = READER_LAYOUT_DEBUG_BUILD && AppStorage.get<boolean>('readerLayoutInvariantAutomation') === true;
     const observe = observing ?
       (receipt: ReaderTtsAuditionReceipt): void => {
         hilog.info(0x5244, 'Reader', 'READER_VM_TTS_AUDITION %{public}s', JSON.stringify(receipt));
       } : undefined;
-    const trace = observing ?
-      (operationId: number, phase: ReaderTtsAuditionPhase): void => {
-        hilog.info(0x5244, 'Reader', 'READER_VM_TTS_AUDITION_INPUT coordinator operation=%{public}d phase=%{public}s',
-          operationId, phase);
-      } : undefined;
     this.controls.pauseAutoPage();
-    await coordinator.auditionVoice({ engine: this.ttsEngine, language, person, rate: this.ttsState.rate, pitch: 1,
-      observe, trace });
+    await coordinator.auditionVoice({ engine: this.engine(), language, person, rate: this.ttsState.rate, pitch: 1, observe });
     if (!this.session.active(lifecycle) && this.ttsTransport?.coordinator === coordinator) await coordinator.stopAudition();
   }
 
@@ -573,11 +554,9 @@ export class ReaderReadingSpeechHost {
       isCurrent: current,
       persistRate: (rate: number): Promise<void> => this.persistTtsConfig(rate),
       presentPendingReconciliation: (): boolean => {
-        if (this.ttsConfigurationHost?.snapshot().selection.receipt.fact !== 'pendingReconciliation') return false;
-        // A missing config reply may have committed. Retain the live rate
-        // while the configuration owner reconciles the durable receipt.
         const snapshot = this.ttsConfigurationHost?.snapshot();
-        if (snapshot !== undefined) this.projectTtsConfigurationRecovery(snapshot);
+        if (snapshot === undefined || snapshot.selection.receipt.fact !== 'pendingReconciliation') return false;
+        this.projectTtsConfigurationRecovery(snapshot);
         return true;
       },
       declineRate: (): void => {
@@ -650,20 +629,15 @@ export class ReaderReadingSpeechHost {
           coordinator.probeConfigurationAvailability(isAdmitted),
       },
       isCurrent: current,
-      fallbackConfig: (): ReaderTtsConfig => ({ engine: this.ttsEngine,
+      fallbackConfig: (): ReaderTtsConfig => ({ engine: this.engine(),
         rate: readerTtsCoreRateForMultiplier(this.ttsState.rate),
         ratePercent: readerTtsRatePercentForMultiplier(this.ttsState.rate),
-        pitch: this.ttsConfig?.pitch ?? 0, followSys: this.ttsConfig?.followSys ?? false }),
+        pitch: this.configuration?.config?.pitch ?? 0, followSys: this.configuration?.config?.followSys ?? false }),
       publish: (snapshot: ReaderTtsConfigurationSnapshot): void => {
-        if (!current() || this.ttsConfigurationHost !== host) return;
-        this.ttsConfig = snapshot.config;
-        this.ttsEngine = snapshot.config?.engine ?? 'system';
-        this.ttsHttpEngines = snapshot.engines;
-        // Configuration receipts are independent from formal speech state.
-        this.projectTtsConfigurationRecovery(snapshot);
+        if (current() && this.ttsConfigurationHost === host) this.projectTtsConfigurationRecovery(snapshot);
       },
       log: (message: string): void => hilog.error(0x5244, 'Reader', '%{private}s', message),
-    }, this.ttsConfig, this.ttsHttpEngines);
+    }, this.configuration?.config, this.configuration?.engines);
     this.ttsConfigurationHost = host;
     return host;
   }
@@ -679,27 +653,27 @@ export class ReaderReadingSpeechHost {
     }
   }
 
+  private metadataFailed(snapshot: ReaderTtsConfigurationSnapshot | undefined): boolean {
+    const fact = snapshot?.metadata.fact;
+    return fact === 'failed' || fact === 'refreshFailed';
+  }
+
   private projectTtsConfigurationRecovery(snapshot: ReaderTtsConfigurationSnapshot): void {
     const lifecycleToken = this.session.scope().lifecycleToken;
     const feedbackCurrent = (): boolean => this.session.active(lifecycleToken) && this.controls.controlInputEnabled();
-    const metadataFailed = snapshot.metadata.fact === 'failed' || snapshot.metadata.fact === 'refreshFailed';
-    this.ttsConfigurationLoading = !snapshot.metadata.hasValue && snapshot.metadata.fact === 'loading';
-    this.ttsConfigurationLoadFailed = !snapshot.metadata.hasValue && metadataFailed;
-    this.publishPresentation();
-    if (metadataFailed && snapshot.metadata.hasValue && !this.ttsConfigurationMetadataFailed &&
-      snapshot.notice === undefined && snapshot.durable.receipt.fact !== 'pendingReconciliation' &&
-      snapshot.selection.receipt.fact !== 'pendingReconciliation' && this.controls.preferenceModule() === 'tts') {
-      this.transientFeedback.show(() => this.session.uiContext(), { message: '朗读配置刷新失败，当前配置已保留' },
-        feedbackCurrent);
-    }
-    this.ttsConfigurationMetadataFailed = metadataFailed;
+    const previous = this.configuration;
+    this.configuration = snapshot;
     const pending = snapshot.durable.receipt.fact === 'pendingReconciliation' ||
       snapshot.selection.receipt.fact === 'pendingReconciliation';
     const message = pending ? '配置操作结果尚未确认，请核对当前配置；确认前不会重复提交。' : '';
     if (message !== this.ttsConfigurationRecovery.message) {
       this.ttsConfigurationRecovery = { message, visible: pending, canRetry: pending,
         generation: this.ttsConfigurationRecovery.generation + 1 };
-      this.publishPresentation();
+    }
+    this.publishPresentation();
+    if (!pending && snapshot.notice === undefined && snapshot.metadata.hasValue &&
+      this.metadataFailed(snapshot) && !this.metadataFailed(previous) && this.controls.preferenceModule() === 'tts') {
+      this.transientFeedback.show(() => this.session.uiContext(), { message: '朗读配置刷新失败，当前配置已保留' }, feedbackCurrent);
     }
     if (!pending && snapshot.notice !== undefined && snapshot.notice !== this.ttsConfigurationNotice) {
       const message = snapshot.durable.receipt.fact === 'confirmedRefreshFailed' ?

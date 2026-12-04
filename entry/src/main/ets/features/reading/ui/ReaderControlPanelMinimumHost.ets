@@ -20,7 +20,7 @@ import {
 import {
   readerControlAutoPageMinimumFacts, readerControlPlaybackProfileMatches,
   type ReaderControlPlaybackProfileData, type ReaderControlPlaybackProfileReader,
-  type ReaderControlPlaybackProfileReceipt, readerControlTtsMinimumFacts,
+  type ReaderControlPlaybackProfileReceipt,
 } from './ReaderControlTtsMinimum';
 import {
   readerControlDirectoryMinimumFacts, readerControlReplaceMinimumFacts, readerControlSearchMinimumFacts,
@@ -206,7 +206,7 @@ export class ReaderControlPanelMinimumHost {
       snapshot: this.view.facts().preferences.appearance, chineseConversionMode: this.view.facts().preferences.conversion.mode }) };
     if (module === 'tts') {
       const speech = this.view.facts().playback.speech;
-      return { module, tts: readerControlTtsMinimumFacts(speech.state, speech.timerMode, speech.timerMinutes, speech.timerSeconds, -1) };
+      return { module, tts: speech.state };
     }
     if (module === 'autoPage') return { module: module, autoPage: readerControlAutoPageMinimumFacts({
       status: this.view.facts().playback.automatic.status, timerSummary: this.view.facts().playback.automatic.timerSummary }) };
@@ -467,7 +467,7 @@ export class ReaderControlPanelMinimumHost {
     if (!this.view.mounted() || !this.minimumFontsReady || this.view.facts().geometry.minimum.identity.length === 0) return;
     const identity = this.view.facts().geometry.minimum.identity;
     const module = this.minimumModule();
-    if (this.view.facts().geometry.minimum.preparedRequired) {
+    if (this.view.facts().geometry.minimum.preparedRequired || module === 'tts') {
       const defaults = this.defaultMinimumFacts();
       const ownerSignature = readerControlModuleFactsGeometryKey(defaults);
       if (ownerSignature !== this.minimumOwnerFactsSignature || !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
@@ -586,8 +586,7 @@ export class ReaderControlPanelMinimumHost {
     if (budget === undefined) return;
     const data: ReaderControlPlaybackProfileData = this.view.facts().geometry.minimum.preparedRequired ? {
       tts: profile.playbackData.tts, autoPage: profile.playbackData.autoPage,
-      ttsPlaybackErrorHeight: profile.playbackData.ttsPlaybackErrorHeight,
-      ttsFacts: facts?.tts, autoPageFacts: facts?.autoPage,
+      ttsState: facts?.tts, autoPageFacts: facts?.autoPage,
     } : profile.playbackData;
     const receipt: ReaderControlPlaybackProfileReceipt = { module: module, identity: profile.identity,
       key: key, metricsRevision: this.view.facts().geometry.minimum.metricsRevision, widths: profile.widths,

@@ -44,7 +44,6 @@ export class ReaderTtsPreferenceHost {
   private base: ReaderTtsPreferencesSnapshot | undefined = undefined;
   private save: ReaderTtsPreferenceSave | undefined = undefined;
   private readonly choices = new Map<NativePreference, number>();
-  private readonly pending = new Set<NativePreference>();
   private choiceRevision = 0;
   private readonly store: ReaderTtsPreferenceStore;
   private readonly view: ReaderTtsPreferencePresentation;
@@ -54,13 +53,10 @@ export class ReaderTtsPreferenceHost {
     this.view = view;
   }
 
-  retireChoiceObservations(): void {
-    this.choices.clear();
-    this.pending.clear();
-  }
+  retireChoiceObservations(): void { this.choices.clear(); }
 
-  voiceChangePending(): boolean { return this.pending.has('voice'); }
-  mixingChangePending(): boolean { return this.pending.has('mixing'); }
+  voiceChangePending(): boolean { return this.choices.has('voice'); }
+  mixingChangePending(): boolean { return this.choices.has('mixing'); }
 
   /** Configuration, preferences and voice discovery admit independently. */
   async refreshMetadata(isCurrent: () => boolean, refreshConfiguration: () => Promise<void>,
@@ -127,7 +123,6 @@ export class ReaderTtsPreferenceHost {
     if (!owner()) return;
     const revision = ++this.choiceRevision;
     this.choices.set(field, revision);
-    this.pending.add(field);
     const current = (): boolean => owner() && this.choices.get(field) === revision;
     void admit().then((allow: boolean): void => {
       if (allow && current()) this.accept(accepted());
@@ -135,7 +130,7 @@ export class ReaderTtsPreferenceHost {
       if (current()) this.view.log(field === 'mixing' ? 'audio-session' : field, error);
     }).finally((): void => {
       if (!current()) return;
-      this.pending.delete(field);
+      this.choices.delete(field);
       if (this.base !== undefined) this.admit(this.base, this.view.voices());
     });
   }
@@ -151,12 +146,12 @@ export class ReaderTtsPreferenceHost {
     if (patch.keepScreenOn !== undefined) accepted.keepScreenOn = patch.keepScreenOn;
     this.overrides = accepted;
     this.mutationGeneration = this.mutationGeneration >= Number.MAX_SAFE_INTEGER ? 1 : this.mutationGeneration + 1;
-    this.persist();
+    void this.persist();
   }
 
   retryPending(): void {
     if (this.savedGeneration !== this.mutationGeneration) {
-      this.persist();
+      void this.persist();
       return;
     }
     if (!this.store.writeFacts().pendingReconciliation) {
@@ -175,23 +170,19 @@ export class ReaderTtsPreferenceHost {
     return (): boolean => generation === this.mutationGeneration && owner();
   }
 
-  private persist(): void {
-    const current = this.captureAdmission(this.mutationGeneration);
-    if (!current()) return;
-    if (this.save?.generation === this.mutationGeneration && this.save.current()) return;
-    void this.persistPatch(copyReaderTtsPreferencesPatch(this.overrides), current)
-      .catch((error: Error): void => { if (current()) this.notifyPending(error, current); });
-  }
-
-  private async persistPatch(patch: ReaderTtsPreferencesPatch, current: () => boolean): Promise<void> {
-    if (!current()) return;
+  private async persist(): Promise<void> {
     const generation = this.mutationGeneration;
+    const current = this.captureAdmission(generation);
+    if (!current() || this.save?.generation === generation && this.save.current()) return;
     const save: ReaderTtsPreferenceSave = { generation, current };
     this.save = save;
     try {
-      await this.store.patch(patch, save.current);
-      if (save.current()) this.savedGeneration = generation;
-      this.settleNotice(save.current);
+      await this.store.patch(copyReaderTtsPreferencesPatch(this.overrides), current);
+      if (!current()) return;
+      this.savedGeneration = generation;
+      this.settleNotice(current);
+    } catch (error) {
+      this.notifyPending(error as Error, current);
     } finally {
       if (this.save === save) this.save = undefined;
     }

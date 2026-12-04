@@ -17,17 +17,14 @@ import {
   createReaderTtsState, type ReaderTtsState,
 } from '../application/ReaderTtsState';
 import {
-  measureReaderTtsMinimum, readerControlPlaybackProfileMatches, readerControlTtsMinimumFacts,
-  readerControlTtsStatusLabel, readerControlTtsTimerCaption,
-  type ReaderControlPlaybackProfileData, type ReaderControlPlaybackProfileReader,
-  type ReaderControlPlaybackProfileReceipt, type ReaderTtsMinimumProfile,
+  readerControlPlaybackProfileMatches, readerControlTtsStatusLabel, readerControlTtsTimerCaption,
+  type ReaderControlPlaybackProfileReceipt,
 } from './ReaderControlTtsMinimum';
 import {
   readerControlModuleProfileMatches,
-  type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile,
+  type ReaderControlPreparedModuleProfile,
 } from './ReaderControlMinimumMeasurement';
 import type { ReaderControlForm } from './ReaderControlSessionState';
-import type { ReaderControlCandidateWidths, ReaderControlModuleMeasurer, ReaderControlModuleMinimum } from './ReaderLayoutGeometry';
 import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlPlaybackGeometry';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import type { ReaderControlIntent, ReaderControlIntentHandler, ReaderControlPlaybackSnapshot } from './ReaderControlPanelNativeContract';
@@ -63,20 +60,23 @@ const EMPTY_PANEL: TtsPanelFacts = {
 
 let nextTtsPanelId = 0;
 type TimerPreset = number | 'chapterEnd';
-type TtsPanelToggle = 'follow' | 'interrupt' | 'background' | 'awake';
+const PLAYBACK_INTENTS = {
+  previous: 'ttsPrevious', toggle: 'ttsToggle', stop: 'ttsStop', next: 'ttsNext',
+} as const;
+type PlaybackAction = keyof typeof PLAYBACK_INTENTS;
+type ToggleIntent = 'ttsFollowHighlightChange' | 'ttsPauseOnInterruptionChange' |
+  'ttsBackgroundPlaybackChange' | 'ttsKeepScreenOnChange';
 
 /** The panel hosts one playback strip and one editor. The reader remains the intent owner. */
 @Component
 export struct ReaderControlTtsContent {
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') @Watch('publishMinimum') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @Prop fixedIsland: boolean = false;
   @Prop sourceOnly: 'none' | 'quick' | 'full' = 'none';
   @Prop @Watch('adoptMinimum') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
   @Prop preparedMinimumRequired: boolean = false;
-  onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void =
-    (_identity: string, _facts: ReaderControlModuleFacts): void => {};
   @Prop sourceMinimum: ReaderControlPlaybackProfileReceipt | undefined = undefined;
   @Prop sourceMinimumIdentity: string = '';
   @Prop sourceMinimumKey: string = '';
@@ -95,12 +95,8 @@ export struct ReaderControlTtsContent {
   inputCurrent?: () => boolean;
   editorInputCurrent?: () => boolean;
   @Prop @Watch('updateActor') form: ReaderControlForm = 'quick';
-  @Prop @Watch('publishMinimum') minimumIdentity: string = '';
+  @Prop @Watch('adoptMinimum') minimumIdentity: string = '';
   @Prop @Watch('adoptMinimum') minimumKey: string = '';
-  onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined,
-    profileReader?: ReaderControlPlaybackProfileReader) => void =
-    (_identity: string, _measurer: ReaderControlModuleMeasurer | undefined,
-      _profileReader?: ReaderControlPlaybackProfileReader): void => {};
   @Prop @Watch('stateChanged') speech: TtsPanelFacts = EMPTY_PANEL;
   @Prop frozenState: ReaderTtsState | undefined = undefined;
   @Prop @Watch('closeEditor') dismissTemporaryRevision: number = 0;
@@ -116,7 +112,6 @@ export struct ReaderControlTtsContent {
   private mounted = false;
   private actor: ReaderControlPlaybackMeasuredRect | undefined;
   private actorVisible = false;
-  private measurementIdentity = '';
   private paintProfile: ReaderControlPreparedModuleProfile | undefined;
   private rateIntent = 0;
   @State private message = '';
@@ -136,7 +131,6 @@ export struct ReaderControlTtsContent {
     if (this.sourceOnly !== 'none') return;
     this.mounted = true;
     this.adoptMinimum();
-    this.publishMinimum();
   }
 
   aboutToDisappear(): void {
@@ -144,7 +138,6 @@ export struct ReaderControlTtsContent {
     this.closeEditor();
     this.mounted = false;
     ++this.rateIntent;
-    if (this.measurementIdentity.length > 0) this.onMinimumMeasurerReady(this.measurementIdentity, undefined);
   }
 
   private adoptMinimum(): void {
@@ -152,27 +145,6 @@ export struct ReaderControlTtsContent {
     if (profile !== undefined && profile.identity === this.minimumIdentity && profile.key === this.minimumKey &&
       readerControlModuleProfileMatches(profile.moduleData, 'tts')) this.paintProfile = profile;
     this.updateActor();
-  }
-
-  private publishMinimum(): void {
-    if (!this.mounted || this.minimumIdentity.length === 0) return;
-    const identity = this.minimumIdentity;
-    const facts = readerControlTtsMinimumFacts(this.speech.state, this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds, this.ratePreview);
-    if (this.preparedMinimumRequired) {
-      this.onMinimumFactsChanged(identity, { module: 'tts', tts: facts });
-      return;
-    }
-    const profiles = new Map<string, ReaderTtsMinimumProfile>();
-    const current = (): boolean => this.mounted && identity === this.minimumIdentity;
-    const measure: ReaderControlModuleMeasurer = (widths: ReaderControlCandidateWidths, key: string): ReaderControlModuleMinimum | undefined => {
-      if (!current()) return undefined;
-      const profile = measureReaderTtsMinimum(widths);
-      profiles.set(key, profile);
-      return profile.minimum;
-    };
-    this.measurementIdentity = identity;
-    this.onMinimumMeasurerReady(identity, measure, (key: string): ReaderControlPlaybackProfileData | undefined =>
-      current() ? { tts: profiles.get(key), ttsFacts: facts } : undefined);
   }
 
   private showFull(): boolean {
@@ -198,7 +170,6 @@ export struct ReaderControlTtsContent {
     this.retireEditor();
     this.field = field;
     this.focusClose();
-
   }
 
   private closeEditor(): void {
@@ -243,18 +214,17 @@ export struct ReaderControlTtsContent {
       state.status === 'paused' || state.status === 'interrupted';
   }
 
-  private transportAvailable(action: 'previous' | 'toggle' | 'stop' | 'next'): boolean {
+  private transportAvailable(action: PlaybackAction): boolean {
     if (action === 'toggle') return this.speech.state.status !== 'probing' && this.speech.state.status !== 'stopping';
     if (action === 'stop') return this.active();
     return this.active() && this.speech.state.sliceIndex !== undefined &&
       (action === 'previous' ? this.speech.state.sliceIndex > 0 : this.speech.state.totalSlices > 0);
   }
 
-  private transport(action: 'previous' | 'toggle' | 'stop' | 'next'): void {
+  private transport(action: PlaybackAction): void {
     if (!this.canControl() || !this.transportAvailable(action)) return;
     if (action === 'toggle') this.updateActor();
-    this.dispatch({ kind: action === 'toggle' ? 'ttsToggle' : action === 'stop' ? 'ttsStop' :
-      action === 'previous' ? 'ttsPrevious' : 'ttsNext' });
+    this.dispatch({ kind: PLAYBACK_INTENTS[action] });
   }
 
   private sliderCommit(mode: SliderChangeMode): boolean {
@@ -271,7 +241,6 @@ export struct ReaderControlTtsContent {
 
   private stateChanged(): void {
     if (this.ratePreview === this.speech.state.rate) this.ratePreview = -1;
-    this.publishMinimum();
   }
 
   private timerPreset(preset: TimerPreset): void {
@@ -288,14 +257,8 @@ export struct ReaderControlTtsContent {
       mode: nextMinutes + nextSeconds === 0 ? 'off' : 'duration' });
   }
 
-  private changeToggle(kind: TtsPanelToggle, value: boolean): void {
-    if (!this.canControl()) return;
-    this.dispatch({ kind: kind === 'follow' ? 'ttsFollowHighlightChange' : kind === 'interrupt' ? 'ttsPauseOnInterruptionChange' :
-      kind === 'background' ? 'ttsBackgroundPlaybackChange' : 'ttsKeepScreenOnChange', enabled: value });
-  }
-
   private visualState(): ReaderTtsState {
-    return this.sourceOnly === 'none' ? this.speech.state : this.sourceMinimum?.data.ttsFacts?.readViewState() ?? this.frozenState ?? this.speech.state;
+    return this.sourceOnly === 'none' ? this.speech.state : this.sourceMinimum?.data.ttsState ?? this.frozenState ?? this.speech.state;
   }
 
   @Builder
@@ -371,11 +334,11 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
-  private toggleRow(kind: TtsPanelToggle, label: string, value: boolean) {
+  private toggleRow(kind: ToggleIntent, label: string, value: boolean) {
     Row({ space: 8 }) {
       Text(label).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1);
       ReaderToggle({ value: value, accessibilityLabel: label, inputIdentity: this.focusPrefix + ':' + kind,
-        onToggle: (enabled: boolean): void => this.changeToggle(kind, enabled) });
+        onToggle: (enabled: boolean): void => { if (this.canControl()) this.dispatch({ kind, enabled }); } });
     }.width('100%').constraintSize({ minHeight: 44 });
   }
 
@@ -394,10 +357,10 @@ export struct ReaderControlTtsContent {
     }
     this.fieldButton('session', '音频会话');
     this.fieldButton('failure', '不可用处理');
-    this.toggleRow('follow', '跟随高亮', this.speech.followHighlight);
-    this.toggleRow('interrupt', '来电自动暂停', this.speech.pauseOnInterruption);
-    this.toggleRow('background', '后台继续朗读', this.speech.backgroundPlayback);
-    this.toggleRow('awake', '朗读时屏幕常亮', this.speech.keepScreenOn);
+    this.toggleRow('ttsFollowHighlightChange', '跟随高亮', this.speech.followHighlight);
+    this.toggleRow('ttsPauseOnInterruptionChange', '来电自动暂停', this.speech.pauseOnInterruption);
+    this.toggleRow('ttsBackgroundPlaybackChange', '后台继续朗读', this.speech.backgroundPlayback);
+    this.toggleRow('ttsKeepScreenOnChange', '朗读时屏幕常亮', this.speech.keepScreenOn);
   }
 
   private retireEditor(): void {
@@ -435,9 +398,7 @@ export struct ReaderControlTtsContent {
   }
 
   private languages(): string[] {
-    const seen = new Set<string>();
-    this.speech.voiceOptions.forEach((voice: ReaderTtsVoiceOption): void => { seen.add(voice.language); });
-    return Array.from(seen);
+    return Array.from(new Set(this.speech.voiceOptions.map((voice: ReaderTtsVoiceOption): string => voice.language)));
   }
 
   private chooseLanguage(language: string): void {
@@ -471,19 +432,17 @@ export struct ReaderControlTtsContent {
     await (this.dispatch(intent) as Promise<void> | undefined);
   }
 
-  private run(action: () => Promise<void>, completed?: () => void): void {
+  private run(intent: ReaderControlIntent, completed?: () => void): void {
     if (!this.accepts()) return;
     const operation = ++this.operation;
     this.message = '';
     this.busy = true;
-    void action().then((): void => {
+    void this.runIntent(intent).then((): void => {
       if (this.mounted && operation === this.operation && this.canEdit()) completed?.();
     }).catch((error: Error): void => {
       if (this.mounted && operation === this.operation) this.message = error.message;
     }).finally((): void => {
-      if (this.mounted && operation === this.operation) {
-        this.busy = false;
-          }
+      if (this.mounted && operation === this.operation) this.busy = false;
     });
   }
 
@@ -521,7 +480,7 @@ export struct ReaderControlTtsContent {
     if (this.draftId < 0) this.draftId = now;
     const draft: ReaderTtsConfigurationDraft = { id: this.draftId, name: this.name.trim(), url: this.url.trim(),
       apiKey: this.apiKey, voice: this.voice.trim(), format: this.format, clearApiKey: this.clearKey, lastUpdateTime: now };
-    this.run((): Promise<void> => this.runIntent({ kind: 'ttsHttpEnginePut', config: draft }), (): void => { this.clearDraft(); this.closeEditor(); });
+    this.run({ kind: 'ttsHttpEnginePut', config: draft }, (): void => this.closeEditor());
   }
 
   @Builder
@@ -532,14 +491,18 @@ export struct ReaderControlTtsContent {
       .onClick((): void => { if (this.accepts()) choose(); });
   }
 
+  private chooseEngine(engine: string): void {
+    this.run({ kind: 'ttsEngineChange', engine }, (): void => this.closeEditor());
+  }
+
   @Builder
   private choices() {
     if (this.field === 'engine') {
       this.choice('系统 TTS', this.speech.engine === 'system', (): void =>
-        this.run((): Promise<void> => this.runIntent({ kind: 'ttsEngineChange', engine: 'system' }), (): void => this.closeEditor()));
+        this.chooseEngine('system'));
       ForEach(this.speech.httpEngines, (engine: ReaderHttpTtsConfig): void => {
         this.choice(engine.name, this.speech.engine === 'http-tts:' + String(engine.id), (): void =>
-          this.run((): Promise<void> => this.runIntent({ kind: 'ttsEngineChange', engine: 'http-tts:' + String(engine.id) }), (): void => this.closeEditor()));
+          this.chooseEngine('http-tts:' + String(engine.id)));
       }, (engine: ReaderHttpTtsConfig): string => String(engine.id));
       this.choice('管理在线 TTS', false, (): void => this.setEditor('manage'));
     } else if (this.field === 'language') {
@@ -576,7 +539,7 @@ export struct ReaderControlTtsContent {
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         Button('编辑').enabled(!this.busy).onClick((): void => { if (this.accepts()) this.edit(engine); });
         Button('删除').enabled(!this.busy).onClick((): void =>
-          this.run((): Promise<void> => this.runIntent({ kind: 'ttsHttpEngineDelete', id: engine.id }), (): void => {
+          this.run({ kind: 'ttsHttpEngineDelete', id: engine.id }, (): void => {
             if (this.draftId === engine.id) this.clearDraft();
           }));
       }.width('100%');
