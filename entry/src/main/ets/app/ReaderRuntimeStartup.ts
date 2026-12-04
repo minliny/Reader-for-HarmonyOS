@@ -19,7 +19,7 @@ import type { PendingLocalImportFinalize } from './ReaderHostLocalBookAssets';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
-import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageDecodeHost';
+import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
 
 const LOG_DOMAIN = 0x5244;
@@ -87,7 +87,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
     params.host.setResponseAssetBridge(runtime.assetBridge());
     runtime.setCapabilityRouter(params.host.createCapabilityRouter());
     ReadingBodyImageHost.instance.setMangaMetadataInspector((bytes: Uint8Array, digest: string, current: () => boolean): Promise<MangaImageMetadataProof> =>
-      MangaImageMetadataHost.instance.inspect(bytes, digest,
+      MangaImageTransferHost.instance.inspect(bytes, digest,
         (inspectParams: JsonObject): Promise<ReaderCoreResultEvent> => runtime.request('manga.resource.inspect', inspectParams,
           { timeoutMs: 15000, shouldCancel: (): boolean => !current() }), current));
     const hostCapabilities: JsonObject = {

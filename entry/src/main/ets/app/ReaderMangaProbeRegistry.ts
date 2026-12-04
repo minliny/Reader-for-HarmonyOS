@@ -1,7 +1,7 @@
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import { MangaOfflineNetworkProbe, type MangaOfflineProbeScope, type MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
-import type { MangaPlatformObserver, MangaBodyDiagnosticState } from '../platform/reading-resources/MangaPlatformObservation';
+import type { MangaPlatformObserver, MangaBodyDiagnosticState } from '../platform/reading-resources/MangaImagePlatform';
 
 interface MangaProbeBodyObservation {
   attachDiagnosticObserver(observer: MangaPlatformObserver, debug: boolean, buildMode: string): () => void;

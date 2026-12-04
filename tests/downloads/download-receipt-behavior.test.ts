@@ -169,8 +169,8 @@ test('a 48 chapter batch reports every exact materialization before settlement w
 test('cleanup sends protection to Core and removes only the captured Host file of the returned chapter', async () => {
   const keep = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
   const remove = { sourceId: 'source', bookId: 'book', chapterIndex: 1 };
-  const captured = { path: '/files/cached.webp', physicalKey: '1:200', mtime: '1', size: 12, textOwner: remove };
-  const unrelated = { path: '/files/keep.webp', physicalKey: '1:201', mtime: '1', size: 12, textOwner: keep };
+  const captured = { owners: [], live: false, external: false, path: '/files/cached.webp', physicalKey: '1:200', mtime: '1', size: 12, textOwner: remove };
+  const unrelated = { owners: [], live: false, external: false, path: '/files/keep.webp', physicalKey: '1:201', mtime: '1', size: 12, textOwner: keep };
   const files = [captured, unrelated];
   const base = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, hasMore: false,
     protectedChapters: [], removedChapters: [], completedQueueChapters: [keep], completedQueueHasMore: false };
@@ -184,8 +184,11 @@ test('cleanup sends protection to Core and removes only the captured Host file o
     },
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [keep] }; },
   } as never, {
-    readPolicy: async () => ({ capacityBytes: 1024, expiryDays: 30 }),
-    captureReadingStorageInventory: async () => ({ files, hostImageChapters: [], protectedChapters: [] }),
+    setStorageLimits() {},
+    mangaStorageCapacity: async () => ({ freeBytes: 16 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
+    captureReadingStorageInventory: async () => ({ files, writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: files.map(file => [file]), availableBytes: 16 * 1024 * 1024,
+      mangaClass: () => undefined }),
     isReadingStorageInventoryCurrent: () => true,
     clearMangaRebuildableCache: async () => {},
     clearChapter: async (_source: string, _book: string, index: number, candidates: typeof files) => {
@@ -198,6 +201,34 @@ test('cleanup sends protection to Core and removes only the captured Host file o
   const result = await gateway.cleanup();
   assert.deepEqual(unlinked, ['/files/cached.webp']);
   assert.deepEqual([result.removedContentBytes, result.deletedFiles, result.deletedBytes], [7, 1, 12]);
+});
+
+test('one physical image is counted once while both hardlink owners are protected', async () => {
+  const first = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
+  const second = { sourceId: 'source', bookId: 'other', chapterIndex: 2 };
+  const files = [first, second].map((chapter, index) => ({ path: `/files/alias-${index}.png`, physicalKey: '/files:20',
+    mtime: '1000000000', size: 12, textOwner: chapter, owners: [], live: false, external: false }));
+  const totals = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, hasMore: false,
+    protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false };
+  const gateway = new SharedDownloadStorageGateway({
+    async request(method: string, params: Payload) {
+      assert.equal(method, 'cache.storage.summary');
+      if (params.hostImageChapters !== undefined) {
+        assert.deepEqual(params.protectedChapters, [first, second]);
+        assert.equal((params.hostImageChapters as unknown[]).length, 2);
+      }
+      return { data: totals };
+    },
+    async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
+  } as never, {
+    setStorageLimits() {},
+    captureReadingStorageInventory: async () => ({ files, writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [files], availableBytes: 1024, mangaClass: () => undefined }),
+    isReadingStorageInventoryCurrent: () => true,
+  } as never);
+  assert.deepEqual(await gateway.summary(), { totalBytes: 12, retainedBytes: 0, automaticBytes: 12, cleanableBytes: 0, availableBytes: 1024 });
+  assert.equal(gateway.bookImageBytes('source', 'book'), 12);
+  assert.equal(gateway.bookImageBytes('source', 'other'), 12);
 });
 
 test('an unconfirmed resume leaves no runnable job for an unrelated download to drain', async () => {

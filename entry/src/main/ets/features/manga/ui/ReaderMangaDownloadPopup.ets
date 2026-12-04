@@ -1,3 +1,7 @@
+import { ReaderDirectoryRecoverySurface } from '../../../app/composition/ReaderDirectoryRecoverySurfaceBridge';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
+import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import {
   EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery,
 } from '../../../app/services/ReadingDirectoryRecovery';
@@ -13,7 +17,6 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { MangaDownloadOperationsPanel } from './MangaDownloadOperationsPanel';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
 /** Layout for the manga catalog download popup.
@@ -126,27 +129,43 @@ export struct ReaderMangaDownloadPopup {
   @Builder
   private popupContent(generation: number) {
     Scroll() {
-      MangaDownloadOperationsPanel({ reduceMotion: this.reduceMotion,
-        actions: this.actions, loading: this.loading, failureMessage: this.failureMessage,
-        directoryRecovery: this.directoryRecovery, recoveryActive: this.isCurrent(generation) && this.visible && this.recoveryActive,
-        onReconcileOffline: (expected: number, presentation: string): void => {
-          if (this.isCurrent(generation) && this.visible) this.onReconcileOffline(expected, presentation, generation);
-        },
-        onContinueOffline: (expected: number, presentation: string): void => {
-          if (this.isCurrent(generation) && this.visible) this.onContinueOffline(expected, presentation, generation);
-        },
-        onAction: (action: MangaDownloadActionId): void => {
-          if (this.isCurrent(generation) && this.visible) this.onAction(action, generation);
-        },
-        onRetry: (): void => { if (this.isCurrent(generation) && this.visible) this.onRetry(generation); } });
+      Column({ space: 8 }) {
+        if (this.directoryRecovery.offline.visible && this.directoryRecovery.offlineKind !== 'result') {
+          ReaderDirectoryRecoverySurface({ recovery: this.directoryRecovery, presentationActive: this.isCurrent(generation) && this.visible && this.recoveryActive,
+            isPresentationCurrent: (): boolean => this.isCurrent(generation) && this.visible && this.recoveryActive,
+            onReconcileOffline: (expected: number, presentation: string): void => {
+              if (this.isCurrent(generation) && this.visible) this.onReconcileOffline(expected, presentation, generation);
+            },
+            onContinueOffline: (expected: number, presentation: string): void => {
+              if (this.isCurrent(generation) && this.visible) this.onContinueOffline(expected, presentation, generation);
+            } });
+        }
+        if (this.loading || this.failureMessage.length > 0) {
+          ReaderPageState({ padded: false, loading: this.loading, loadingActive: !this.reduceMotion,
+            message: this.loading ? '正在读取下载状态…' : this.failureMessage,
+            actionLabel: this.loading ? '' : '重试', actionEnabled: !this.loading,
+            onAction: (): void => { if (this.isCurrent(generation) && this.visible) this.onRetry(generation); } });
+        } else {
+          ReaderActionMenuSurface({ variant: 'grouped', actions: this.menuActions(), scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
+            reduceMotion: this.reduceMotion, onAction: (id: string): void => {
+              const item = this.actions.find((action: MangaDownloadAction): boolean => action.id === id);
+              if (item !== undefined && this.isCurrent(generation) && this.visible) this.onAction(item.id, generation);
+            } });
+        }
+      }.width('100%');
     }.id(this.layoutOverlay?.id()).width(this.popupRect().width).constraintSize({ maxHeight: this.popupRect().height })
-      .customProperty(READER_LAYOUT_SURFACE_HINT, this.popupLayoutHint())
-      .padding(this.spec().padding).scrollBar(BarState.Auto)
+      .customProperty(READER_LAYOUT_SURFACE_HINT, this.popupLayoutHint()).padding(this.spec().padding).scrollBar(BarState.Auto)
       .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext()))
       .onDisAppear((): void => this.layoutOverlay?.unmount());
   }
-  private spec(): ReaderMangaDownloadPopupRecipe {
-    if (this.specId !== 'manga-download') throw new Error('Unsupported manga download popup specification');
-    return READER_MANGA_DOWNLOAD_POPUP;
+  private menuActions(): ReaderMenuActionView[] {
+    return this.actions.map(item => {
+      const danger = item.id === 'deleteDownloads' || item.id === 'clearCache';
+      const icon = item.id === 'pause' ? 'pause' : item.id === 'resume' ? 'play' : item.id === 'deleteDownloads' ? 'trash' :
+        item.id === 'clearCache' || item.id === 'cancel' ? 'close' : item.id === 'updateChapter' ? 'refresh' : 'download';
+      return new ReaderMenuActionView(item.id, item.label, true, readerActionIcon(icon, this.appThemeScheme),
+        item.label, danger || item.id === 'releaseRetention' ? '存储清理' : '下载任务', '', '', danger ? 'danger' : 'default');
+    });
   }
+  private spec(): ReaderMangaDownloadPopupRecipe { return READER_MANGA_DOWNLOAD_POPUP; }
 }

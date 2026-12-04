@@ -1,8 +1,7 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import { MangaSessionGateway } from './MangaSessionGateway';
-import { MangaResourceGateway } from './MangaResourceGateway';
+import { MangaSessionGateway, MangaResourceGateway, type MangaResourcePage } from './MangaSession';
 import type { MangaChapterResult, MangaFirstImageReceipt } from '../../../common/MangaContracts';
 
 interface MangaPreparedFirstImage { chapter: MangaChapterResult; image: ReadingGatewayImage; }
@@ -30,8 +29,9 @@ export class MangaAdmissionGateway {
         sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision,
         pageId: first.pageId, resourceRef: first.resourceRef, imageRevision: image.revision,
         width: image.width, height: image.height };
-      return await this.runtime.request('bookshelf.add', { ...book, requireReadable: true,
-        preparationRevision: revision, mangaFirstImage: receipt as unknown as JsonObject }, { shouldCancel: (): boolean => !current() });
+      const params: JsonObject = { requireReadable: true, preparationRevision: revision, mangaFirstImage: receipt as unknown as JsonObject };
+      for (const key of Object.keys(book)) if (!(key in params)) params[key] = book[key];
+      return await this.runtime.request('bookshelf.add', params, { shouldCancel: (): boolean => !current() });
     } finally { new MangaResourceGateway(this.runtime).release(image); }
   }
 
@@ -60,10 +60,11 @@ export class MangaAdmissionGateway {
     if (chapter.manifest.sourceRuleVersion !== session.sourceVersion) throw new Error('MANGA_ADMISSION_SOURCE_CHANGED');
     const first = chapter.manifest.pages[0];
     const binding = chapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
-    const resources = new MangaResourceGateway(this.runtime);
-    return resources.loadPage({ sourceId: session.identity.sourceId, bookId: session.identity.bookId,
+    const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, resourceRef: first.resourceRef,
+      referrer: binding?.referrer, requestRule: binding?.requestRule, headers: binding?.headers };
+    return new MangaResourceGateway(this.runtime).loadPage({ sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision, chapterIndex: chapter.chapterIndex,
       chapterUrl: chapter.manifest.chapter.chapterId, contentVersion: chapter.manifest.manifestVersion },
-      { ...(binding ?? { url: first.resourceRef }), resourceRef: first.resourceRef }, binding !== undefined, current, 0);
+      page, binding !== undefined, current, 0);
   }
 }

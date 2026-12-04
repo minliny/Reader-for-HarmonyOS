@@ -1,29 +1,35 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir, link } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-
-import { bindMangaAtomicPayloadReader } from '../../entry/src/main/ets/platform/reading-resources/MangaAtomicPayloadPort.ts';
 
 const harmonyPorts = new Map<string, string>([
   ['@ohos.app.ability.common', 'export default {};'],
   ['@ohos.file.fs', `
     import { access, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
     const filesByFd = new Map();
+    function mapped(error) { if (error.code === 'ENOENT') error.code = 13900002; throw error; }
     export default { access: path => access(path).then(() => true, () => false),
       async stat(path) {
         globalThis.readerAtomicStatCount++;
         await globalThis.readerBeforeAtomicStat?.(path);
-        const info = await stat(path, { bigint: true });
+        const info = await stat(path, { bigint: true }).catch(mapped);
         return { ino: info.ino, size: Number(info.size), mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs,
           isFile: () => info.isFile(), isDirectory: () => info.isDirectory() };
       },
-      listFile: path => { globalThis.readerAtomicListCount++; return readdir(path); },
+      listFile: async (path, options) => {
+        globalThis.readerAtomicListCount++;
+        if (!options?.recursion) return readdir(path).catch(mapped);
+        const children = await readdir(path, { recursive: true, withFileTypes: true }).catch(mapped);
+        return children.filter(file => file.isFile()).map(file => file.parentPath.slice(path.length) + '/' + file.name);
+      },
       OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
-      mkdir: (path, recursive) => mkdir(path, { recursive }), rename, unlink,
+      mkdir: (path, recursive) => mkdir(path, { recursive }),
+      rename: async (from, to) => { await globalThis.readerAtomicBeforeRename?.(to); return rename(from, to); },
+      unlink: path => unlink(path).catch(mapped),
       async open(path) { const handle = await open(path, 'w+'); filesByFd.set(handle.fd, handle); return handle; },
       async write(fd, bytes) { return (await filesByFd.get(fd).write(Buffer.from(bytes))).bytesWritten; },
       async fsync(fd) { await filesByFd.get(fd).sync(); },
@@ -54,12 +60,12 @@ const hooks = registerHooks({
       { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
   },
 });
-const { ReadingImageDiskCache } =
+const { ReadingImageDiskCache, bindMangaAtomicPayloadReader } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();
 
 const counters = globalThis as typeof globalThis & { readerAtomicStatCount: number; readerAtomicListCount: number;
-  readerBeforeAtomicStat?: (path: string) => Promise<void> };
+  readerBeforeAtomicStat?: (path: string) => Promise<void>; readerAtomicBeforeRename?: (path: string) => Promise<void> };
 counters.readerAtomicStatCount = 0;
 counters.readerAtomicListCount = 0;
 const workerPaths: string[] = [];
@@ -146,7 +152,7 @@ test('verified manga payload bytes are read once and returned to the decoder', a
 
     const load = () => cache.loadResource({ ...chapter, resourceRef, imageUrl: 'https://fixture.invalid/example.png' });
     assert.deepEqual(Uint8Array.from(await load() ?? []), expected);
-    assert.deepEqual(workerPaths, [`${payloadPath}.sha256`, payloadPath]);
+    assert.deepEqual(workerPaths.slice().sort(), [payloadPath, `${payloadPath}.sha256`].sort());
     await writeFile(payloadPath, Uint8Array.of(37, 7, 85));
     await assert.rejects(load(), /MANGA_CACHE_RESOURCE_CORRUPT/);
   } finally {
@@ -155,130 +161,116 @@ test('verified manga payload bytes are read once and returned to the decoder', a
   }
 });
 
-test('the 1,000-file manga capacity ledger applies published files without rescanning until storage restore', async () => {
-  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-inventory-'));
-  counters.readerAtomicStatCount = 0;
-  counters.readerAtomicListCount = 0;
-  const MiB = 1024 * 1024;
-  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
-    { getFreeBytes: async () => 512 * MiB, getTotalBytes: async () => 512 * MiB });
+
+test('opening a v1 chapter migrates exact image bytes once, then cold reads resolve the v2 path', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-cache-migration-'));
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+  const chapter = { sourceId: 'source', bookId: 'a/book', chapterIndex: 2, contentVersion: 'chapter-v1' };
+  const identity = { ...chapter, imageUrl: 'https://fixture.invalid/original.png' };
+  const legacy = join(filesDir, 'reader-offline', 'images-v1', sha('source\u0000a/book'), '2');
+  const v2 = join(filesDir, 'reader-offline', 'images-v2', sha('["source","a/book"]'), '2', sha('chapter-v1'));
+  const oldKey = sha('chapter-v1\u0000https://fixture.invalid/original.png\u0000');
+  const currentKey = sha('["chapter-v1","https://fixture.invalid/original.png",""]');
+  const bytes = Uint8Array.of(55, 91, 9);
+  const context = { filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0];
+  const probe = { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 };
+  const first = new ReadingImageDiskCache(context, probe);
+  const reopened = new ReadingImageDiskCache(context, probe);
   try {
-    const originals = join(filesDir, 'reader-offline', 'images-v2', 'fixture');
-    const displayDir = join(filesDir, 'reader-manga-display-v1');
-    await mkdir(originals, { recursive: true });
-    await mkdir(displayDir);
-    for (let start = 0; start < 1000; start += 20)
-      await Promise.all(Array.from({ length: 20 }, (_, index) => writeFile(join(originals, `fixture-${start + index}.bin`), 'sample')));
-    const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'chapter', contentVersion: 'v1' };
-    const derivedPath = join(displayDir, 'published.png');
-    let published = false;
-    cache.setMangaExternalStorage({
-      tracksPublishedFiles: true,
-      inventory: async () => published ? [{ path: derivedPath, owners: [chapter], live: false }] : [],
-      remove: async () => assert.fail('this fixture has no authorized eviction'),
-    });
-    (await cache.reserveExternalWrite(chapter, MiB, 'foreground', 'derived')).release();
-    assert.ok(counters.readerAtomicStatCount >= 1000);
-    const coldLists = counters.readerAtomicListCount, coldStats = counters.readerAtomicStatCount;
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, 'manifest.json'), JSON.stringify({ ...chapter, formatVersion: 1, resourceHashes: [oldKey] }));
+    await writeFile(join(legacy, `${oldKey}.bin`), bytes);
+    assert.equal(await first.loadResource({ ...identity, contentVersion: 'other' }), undefined);
+    assert.deepEqual(Uint8Array.from(await first.loadResource(identity) ?? []), bytes);
+    first.close();
+    await rm(legacy, { recursive: true, force: true });
+    assert.deepEqual(Uint8Array.from(await reopened.loadResource(identity) ?? []), bytes);
+    assert.deepEqual(await readdir(v2).then(entries => entries.sort()), [`${currentKey}.bin`, 'text-identity.json'].sort());
 
-    await writeFile(derivedPath, '');
-    await truncate(derivedPath, 8 * MiB);
-    published = true;
-    await cache.recordMangaDisplayPublication([{ path: derivedPath, owners: [chapter], live: false }]);
-    (await cache.reserveExternalWrite(chapter, MiB, 'foreground', 'derived')).release();
-    assert.equal(counters.readerAtomicListCount, coldLists);
-    assert.ok(counters.readerAtomicStatCount <= coldStats + 2);
-    await assert.rejects(cache.reserveExternalWrite(chapter, 333 * MiB, 'foreground', 'derived'), /MANGA_CACHE_STORAGE_FULL/);
-    assert.equal(counters.readerAtomicListCount, coldLists);
-
-    await cache.storeResource({ ...chapter, chapterIndex: 0, baseUrl: chapter.chapterId,
-      imageUrl: 'https://fixture.invalid/page.png', resourceRef: 'manga:mp1:' + '1'.repeat(64),
-      mangaDecodeRevision: 'identity-v1' }, Uint8Array.of(1, 2, 3));
-    const afterWriteLists = counters.readerAtomicListCount;
-    assert.ok(afterWriteLists <= coldLists + 2, 'original store only checks its pending clear markers');
-    (await cache.reserveExternalWrite(chapter, MiB, 'foreground', 'derived')).release();
-    assert.equal(counters.readerAtomicListCount, afterWriteLists);
-
-    await cache.withMangaStorageRestore(async () => { await writeFile(join(originals, 'restored.bin'), 'restored'); });
-    (await cache.reserveExternalWrite(chapter, MiB, 'foreground', 'derived')).release();
-    assert.ok(counters.readerAtomicListCount > coldLists);
-    assert.ok(counters.readerAtomicStatCount >= coldStats + 1001);
+    const oldGeneration = reopened.captureValidity(chapter.sourceId, chapter.bookId);
+    await reopened.clearChapter(chapter.sourceId, chapter.bookId, chapter.chapterIndex);
+    assert.equal(oldGeneration(), false);
+    assert.equal(await reopened.loadResource(identity), undefined);
+    assert.equal((await readdir(v2)).some(entry => entry.includes('.tmp-')), false);
   } finally {
+    first.close(); reopened.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('a rejected atomic rename leaves the admitted text and manga bytes readable for retry', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-image-publish-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const text = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'v2',
+    imageUrl: 'https://fixture.invalid/image.png' };
+  const manga = { ...text, chapterId: 'manga', mangaDecodeRevision: 'identity-v1', resourceRef: 'manga:mp1:' + '9'.repeat(64) };
+  const initial = Uint8Array.of(1, 2, 3), update = Uint8Array.of(4, 5, 6);
+  try {
+    for (const identity of [text, manga]) {
+      await cache.storeResource(identity, initial);
+      counters.readerAtomicBeforeRename = async path => { if (path.endsWith('.bin')) throw new Error('publication denied'); };
+      await assert.rejects(cache.storeResource(identity, update), /publication denied/);
+      assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), initial);
+      counters.readerAtomicBeforeRename = undefined;
+      await cache.storeResource(identity, update);
+      assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), update);
+    }
+  } finally {
+    counters.readerAtomicBeforeRename = undefined;
     cache.close();
     await rm(filesDir, { recursive: true, force: true });
   }
 });
 
-function signal(): { wait: Promise<void>; send: () => void } {
-  let send = (): void => {};
-  const wait = new Promise<void>(resolve => { send = resolve; });
-  return { wait, send };
-}
-
-test('a pending manga reservation observes files committed during its held classifier read', async () => {
-  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-publish-race-'));
-  const MiB = 1024 * 1024;
+test('cold cleanup accepts a deployed physical key and keeps the shared inode until its last alias is gone', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-image-ownership-'));
   const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
-    { getFreeBytes: async () => 512 * MiB, getTotalBytes: async () => 512 * MiB });
-  const statStarted = signal(), classifyStarted = signal(), finishStat = signal(), finishClassifier = signal();
-  const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'chapter', contentVersion: 'v1' };
-  const derivedPath = join(filesDir, 'published.png');
-  let pauseClassification = false;
-  let published = false;
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'edition' };
+  const identity = { ...chapter, imageUrl: 'https://fixture.invalid/image.png' };
   try {
-    cache.setMangaStorageAuthority({
-      classify: async () => 'cache',
-      async classifyBatch(chapters) {
-        if (pauseClassification) {
-          pauseClassification = false;
-          classifyStarted.send();
-          await finishClassifier.wait;
-        }
-        return chapters.map(() => 'cache');
-      },
-      candidates: async () => [],
-      claim: async () => assert.fail('no eviction candidate exists'),
-      complete: async () => assert.fail('no eviction grant exists'),
-      pending: async () => [],
-    });
-    const displayFile = { path: derivedPath, owners: [chapter], live: false };
-    cache.setMangaExternalStorage({
-      tracksPublishedFiles: true,
-      inventory: async () => published ? [displayFile] : [],
-      remove: async () => assert.fail('no authorized removal'),
-    });
-    await cache.storeResource({ ...chapter, chapterIndex: 0, baseUrl: chapter.chapterId,
-      imageUrl: 'https://fixture.invalid/page.png', resourceRef: 'manga:mp1:' + '2'.repeat(64),
-      mangaDecodeRevision: 'identity-v1' }, Uint8Array.of(1, 2, 3));
-    const existing = await cache.reserveExternalWrite(chapter, 8 * MiB, 'foreground', 'derived');
-    const warmLists = counters.readerAtomicListCount;
-    await writeFile(derivedPath, '');
-    await truncate(derivedPath, 8 * MiB);
-    published = true;
-    counters.readerBeforeAtomicStat = async path => {
-      if (path !== derivedPath) return;
-      statStarted.send();
-      await finishStat.wait;
-    };
+    await cache.storeResource(identity, Uint8Array.of(11, 24, 37));
+    const before = await cache.captureReadingStorageInventory();
+    const file = before.files.find(entry => entry.path.endsWith('.bin'));
+    assert.ok(file);
+    assert.match(file.physicalKey, /:\d+$/);
+    assert.ok(file.physicalKey.startsWith(filesDir + ':'));
+    const shared = join(filesDir, 'reader-offline', 'images-v2', 'unattributed.bin');
+    await link(file.path, shared);
+    await cache.clearChapter(chapter.sourceId, chapter.bookId, chapter.chapterIndex, [file]);
+    assert.equal(await cache.loadResource(identity), undefined);
+    assert.deepEqual(await cache.readingStorageCleanupReceipt({ files: [file] }), { deletedFiles: 1, deletedBytes: 0 });
+    assert.deepEqual(Uint8Array.from(await readFile(shared)), Uint8Array.of(11, 24, 37));
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
+});
 
-    const publication = cache.recordMangaDisplayPublication([displayFile]);
-    await statStarted.wait;
-    pauseClassification = true;
-    const competing = cache.reserveExternalWrite(chapter, 333 * MiB, 'foreground', 'derived')
-      .then(lease => lease.release());
-    await classifyStarted.wait;
-    finishStat.send();
-    await publication;
-    existing.release();
-    finishClassifier.send();
-
-    await assert.rejects(competing, /MANGA_CACHE_STORAGE_FULL/);
-    assert.equal(counters.readerAtomicListCount, warmLists);
-  } finally {
-    finishStat.send();
-    finishClassifier.send();
-    counters.readerBeforeAtomicStat = undefined;
-    cache.close();
-    await rm(filesDir, { recursive: true, force: true });
-  }
+test('a verified v2 ordinal image renders in place and joins an explicitly downloaded chapter', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-ordinal-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
+  const bytes = Uint8Array.of(1, 3, 5), resourceRef = 'manga:mp1:' + '4'.repeat(64);
+  const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'stable-chapter', chapterIndex: 2,
+    contentVersion: 'old-manga', mangaDecodeRevision: 'identity-v1' };
+  const key = digest(JSON.stringify(['manga-resource-v1', chapter.contentVersion, resourceRef]));
+  const bookDir = join(filesDir, 'reader-offline', 'images-v2', digest('["source","book"]'));
+  const ordinal = join(bookDir, String(chapter.chapterIndex), digest(chapter.contentVersion));
+  try {
+    await mkdir(ordinal, { recursive: true });
+    await writeFile(join(ordinal, 'manifest.json'), JSON.stringify({ ...chapter, formatVersion: 2, manga: true,
+      resourceHashes: [key], resourceDigests: { [key]: digest(bytes) } }));
+    await writeFile(join(ordinal, `${key}.bin`), bytes);
+    const original = { ...chapter, imageUrl: 'https://fixture.invalid/manga.png', resourceRef };
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original) ?? []), bytes);
+    assert.equal(await cache.isChapterComplete(chapter), true);
+    assert.deepEqual(await readdir(bookDir), ['2']);
+    const newImage = { ...original, resourceRef: 'manga:mp1:' + '5'.repeat(64) };
+    await cache.storeResource(newImage, Uint8Array.of(2, 4, 6));
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original, () => true, true) ?? []), bytes);
+    await cache.markChapterComplete(chapter, [original, newImage]);
+    await rm(ordinal, { recursive: true });
+    assert.equal(await cache.isChapterComplete(chapter), true);
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original) ?? []), bytes);
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });

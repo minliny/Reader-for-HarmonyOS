@@ -1,19 +1,22 @@
+import type { ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
+import type { ReaderRoute } from '../../../app/navigation/ReaderNavigation';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { SourceGateway } from '../../../app/services/SourceService';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';
-import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchGateway, type SourceSwitchProbeQuery } from '../../../app/services/SourceSwitchService';
+import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../../../app/services/SourceSwitchService';
 import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { remoteReadingSeedForSession, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { ReadingEntryPresentation } from '../../../app/composition/ReadingEntryPresentationBridge';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import { MangaSessionGateway } from '../application/MangaSessionGateway';
-import { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired, type MangaSwitchProposal } from '../application/MangaSourceSwitchGateway';
-import { MangaSwitchRecoveryError } from '../application/MangaSourceSwitchIntents';
+import { MangaSessionGateway } from '../application/MangaSession';
+import { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired, MangaSwitchRecoveryError, type MangaSwitchProposal } from '../application/MangaSourceSwitchGateway';
 import type { MangaProgressToken } from '../../../common/MangaContracts';
 
 export interface MangaSourceSwitchScene {
@@ -95,6 +98,8 @@ export class MangaSourceSwitchPresentation {
     const original = opening.book, owner = opening.owner, session = opening.session;
     if (original === undefined || owner === undefined || !isCurrent()) return;
     const current = (): boolean => isCurrent() && this.ownsOpening(opening);
+    const host = this.ports.sourceHost();
+    if (host === undefined) return;
     let previous = session?.identity.sourceId === original.sourceId &&
       session.identity.bookId === original.bookId ? session : undefined;
     const registryRevision = owner.bookAcquisitions?.().sourceRegistryRevision?.();
@@ -103,8 +108,6 @@ export class MangaSourceSwitchPresentation {
     try {
       if (candidate.category !== 'comic') throw new Error('漫画只能切换至漫画书源');
       if (opening.inBookshelf) {
-        const host = this.ports.sourceHost();
-        if (host === undefined) throw new Error('MANGA_SESSION_CANCELLED');
         try { await host.assertMangaSwitchAvailable(original, { sourceId: candidate.sourceId, bookId: candidate.bookUrl }); }
         catch (error) {
           if (current()) this.presentMangaSourceSwitchCommitRecovery(original, candidate, host, false, error);
@@ -112,7 +115,7 @@ export class MangaSourceSwitchPresentation {
         }
         if (!current()) return;
       }
-      const sourceGateway = this.getSourceSwitchGateway();
+      const sourceGateway = host.mangaPreparationGateway();
       // Qualification belongs to this click, including cold Core-only proof.
       // Keep the same resolved query after retiring the discovery overlay.
       const query = await sourceGateway.resolveProbeQueryIdentity(rawQuery, current, candidate);
@@ -135,8 +138,6 @@ export class MangaSourceSwitchPresentation {
       };
       assertQualified();
       if (!this.ports.scene().inBookshelf && !this.ports.scene().reading) {
-        const host = this.ports.sourceHost();
-        if (host === undefined) throw new Error('MANGA_SESSION_CANCELLED');
         const target = await host.prepareMangaPreview(candidate, qualifiedCurrent, query);
         if (!current()) return;
         assertQualified();
@@ -189,7 +190,7 @@ export class MangaSourceSwitchPresentation {
         }
         return;
       }
-      this.presentMangaSourceSwitchAcquisitionFailure(original, candidate, this.mangaSourceSwitchFailureMessage(error));
+      this.presentMangaSourceSwitchAcquisitionFailure(original, candidate, this.failureMessage(error));
     }
   }
 
@@ -198,7 +199,6 @@ export class MangaSourceSwitchPresentation {
     if (!current()) return;
     const target = selection.targetSession;
     if (selection.fromSourceId !== original.sourceId || selection.fromBookId !== original.bookId ||
-      this.ports.scene().book?.sourceId !== original.sourceId || this.ports.scene().book?.bookId !== original.bookId ||
       target.contentKind !== 'manga' || target.identity.sourceId !== candidate.sourceId ||
       target.identity.bookId !== candidate.bookUrl) {
       this.presentMangaSourceSwitchAcquisitionFailure(original, candidate, '漫画目标目录已变化，请重新选择书源');
@@ -221,26 +221,13 @@ export class MangaSourceSwitchPresentation {
     this.selectionVisible = true;
   }
 
-  private mangaSourceSwitchFailureMessage(error: Object): string {
-    const message = errorMessageOf(error);
-    switch (message) {
-      case 'MANGA_SWITCH_PROGRESS_CHANGED':
-        return '阅读位置已变化，请重新选择书源';
-      case 'MANGA_SWITCH_SELECTED_CHAPTER_INVALID':
-        return '目标章节不可用，请重新选择章节';
-      case 'MANGA_SWITCH_SOURCE_CHANGED':
-        return '目标书源已更新，请重新选择书源';
-      case 'MANGA_SWITCH_CATALOG_CHANGED':
-        return '目标目录已更新，请重新选择章节';
-      case 'MANGA_SWITCH_RECEIPT_INVALID':
-        return '换源结果需要重新读取，请重试';
-      case 'MANGA_SWITCH_LANDING_INVALID':
-        return '目标阅读位置不可用，请重新选择章节';
-      case 'MANGA_SWITCH_INVALID':
-        return '请选择漫画书源';
-      default:
-        return message.startsWith('MANGA_') ? '漫画换源失败，请重试' : message;
-    }
+  private failureMessage(error: Object): string {
+    const code = errorMessageOf(error);
+    if (code === 'MANGA_SWITCH_PROGRESS_CHANGED') return '阅读位置已变化，请重新选择书源';
+    if (code === 'MANGA_SWITCH_SOURCE_CHANGED') return '目标书源已更新，请重新选择书源';
+    if (['MANGA_SWITCH_SELECTED_CHAPTER_INVALID', 'MANGA_SWITCH_CATALOG_CHANGED', 'MANGA_SWITCH_LANDING_INVALID'].includes(code))
+      return '目标章节或位置已变化，请重新选择章节';
+    return code.startsWith('MANGA_') ? '漫画换源失败，请重试' : code;
   }
 
   private isMangaSourceSwitchSelectionCurrent(selection: MangaSourceSwitchSelection): boolean {
@@ -343,7 +330,7 @@ export class MangaSourceSwitchPresentation {
         let failure: Object = error;
         try { selection.assertQualified(); } catch (qualifiedError) { failure = qualifiedError; }
         this.presentMangaSourceSwitchAcquisitionFailure(selection.original,
-          selection.candidate, this.mangaSourceSwitchFailureMessage(failure));
+          selection.candidate, this.failureMessage(failure));
       }
     } finally {
       if (this.selection === selection) {
@@ -393,7 +380,7 @@ export class MangaSourceSwitchPresentation {
       if (!confirmed && host.mangaWriteWasNotDispatched(error)) {
         let failure: Object = error;
         try { qualify?.(); } catch (qualifiedError) { failure = qualifiedError; }
-        if (current()) this.presentMangaSourceSwitchAcquisitionFailure(original, candidate, this.mangaSourceSwitchFailureMessage(failure));
+        if (current()) this.presentMangaSourceSwitchAcquisitionFailure(original, candidate, this.failureMessage(failure));
         return;
       }
       this.ports.refreshShelf();
@@ -407,8 +394,7 @@ export class MangaSourceSwitchPresentation {
 
   private presentMangaSourceSwitchCommitRecovery(original: ReadingBookDetail, candidate: SourceSwitchCandidate,
     host: SourceSwitchHost, confirmed: boolean, error?: Object): void {
-    this.clear();
-    host.retire(); this.ports.source().visible = false; this.ports.source().state = { kind: 'discovering' };
+    this.closePicker(host);
     this.failure = undefined; this.ports.source().failureMessage = '';
     const opening = this.ports.scene();
     const current = (): boolean => this.ownsOpening(opening) && this.ports.source().host() === host &&
@@ -457,13 +443,16 @@ export class MangaSourceSwitchPresentation {
     session: RemoteReadingSession, chapterIndex: number, host: SourceSwitchHost, current: () => boolean): Promise<void> {
     const shelfSnapshot = await host.readPreviewShelf(session, current);
     if (!current()) throw new Error('MANGA_SESSION_CANCELLED');
-    this.clear();
-    this.ports.source().host()?.retire();
-    this.ports.source().visible = false;
-    this.ports.source().state = { kind: 'discovering' };
+    this.closePicker(host);
     this.failure = undefined;
     this.ports.preview(remoteReadingSeedForSession(session), candidate.sourceName ?? candidate.sourceId, session, shelfSnapshot);
     if (this.ports.entry().requestMangaPreviewBeginning(session, chapterIndex)) this.showChapterStart(session);
+  }
+
+  private closePicker(host?: SourceSwitchHost): void {
+    this.clear(); host?.retire();
+    const picker = this.ports.source();
+    picker.visible = false; picker.state = { kind: 'discovering' };
   }
 
   private showChapterStart(session: RemoteReadingSession): void {
@@ -475,12 +464,6 @@ export class MangaSourceSwitchPresentation {
   canCancelPreparation(): boolean {
     return this.ports.source().state.kind === 'switching' && this.ports.scene().book?.contentKind === 'manga' &&
       this.commitGeneration !== this.ports.scene().navigation;
-  }
-
-  private getSourceSwitchGateway(): SourceSwitchGateway {
-    const host = this.ports.sourceHost();
-    if (host === undefined) throw new Error('MANGA_SESSION_CANCELLED');
-    return host.mangaPreparationGateway();
   }
 
   private presentMangaSourceSwitchAcquisitionFailure(book: ReadingBookDetail,
@@ -495,10 +478,7 @@ export class MangaSourceSwitchPresentation {
       this.ports.source().state = { kind: 'candidates', candidates: [candidate], stopped: true, refreshError: message };
       return;
     }
-    this.clear();
-    this.ports.source().host()?.retire();
-    this.ports.source().visible = false;
-    this.ports.source().state = { kind: 'discovering' };
+    this.closePicker(this.ports.source().host());
     this.ports.showReaderFailure();
     this.failure = { candidate, opening: this.ports.scene() };
     this.ports.source().failureMessage = message;
@@ -550,5 +530,141 @@ export class MangaSourceSwitchPresentation {
     this.ports.source().hidePicker();
     this.ports.source().state = { kind: 'discovering' };
     this.ports.consumeFileOpen();
+  }
+}
+
+export interface MangaSourceLoginScene {
+  owner?: ReaderRuntimeOwner; sourceId?: string; navigation: number; mounting: number; readerIdentity: string;
+  chapterRequest: number; foreground: boolean; route: string; sessionActive: boolean; contentKind: string;
+  sourceSwitchVisible: boolean; candidateVisible: boolean;
+}
+
+export class MangaSourceLogin {
+  private opening: boolean = false;
+
+  openCurrent(read: () => MangaSourceLoginScene): Promise<void> {
+    const opening = read(), owner = opening.owner, sourceId = opening.sourceId;
+    if (owner === undefined || sourceId === undefined) return Promise.reject(new Error('MANGA_SESSION_CANCELLED'));
+    return this.open(owner, sourceId, (): boolean => {
+      const current = read();
+      return current.owner === owner && current.sourceId === sourceId && current.navigation === opening.navigation &&
+        current.mounting === opening.mounting && current.readerIdentity === opening.readerIdentity &&
+        current.chapterRequest === opening.chapterRequest && current.foreground && current.route === 'reading' &&
+        current.sessionActive && current.contentKind === 'manga' && !current.sourceSwitchVisible && !current.candidateVisible;
+    });
+  }
+
+  async open(owner: ReaderRuntimeOwner, sourceId: string, current: () => boolean): Promise<void> {
+    ensureMangaInput(current);
+    if (this.opening) throw new Error('MANGA_LOGIN_IN_PROGRESS');
+    this.opening = true;
+    try {
+      const gateway = new SourceGateway(owner);
+      const source = (await gateway.loadSourcesForIds([sourceId], current)).find(item => item.sourceId === sourceId);
+      ensureMangaInput(current);
+      if (source?.enabled !== true) throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
+      const inspection = await gateway.inspectLogin(sourceId, current);
+      ensureMangaInput(current);
+      if (inspection.mode === 'form') throw new Error('MANGA_SOURCE_LOGIN_FORM_REQUIRED');
+      const url = inspection.loginUrl ?? source.loginUrl;
+      if (inspection.mode !== 'webview' || url === undefined || url.trim().length === 0) throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
+      await owner.openSourceLogin(sourceId, url, source.name, current, async (): Promise<boolean> =>
+        (await gateway.clearSourceCheckReports([sourceId], current)).supported);
+      ensureMangaInput(current);
+    } finally { this.opening = false; }
+  }
+}
+
+function ensureMangaInput(current: () => boolean): void { if (!current()) throw new Error('MANGA_SESSION_CANCELLED'); }
+
+interface MangaBookIdentity { sourceId: string; bookId: string; }
+export interface MangaPositionCandidate extends MangaBookIdentity { contentKind?: string; }
+export interface MangaPositionScene {
+  owner?: ReaderRuntimeRequestPort; mounting: number; navigation: number; route: ReaderRoute; shelfGeneration: number;
+  shelfBooks: MangaBookIdentity[]; continueReading?: MangaPositionCandidate; detail?: MangaPositionCandidate; covered: boolean;
+}
+interface MangaPositionWork { key: string; current: () => boolean; run: () => Promise<boolean>; }
+
+export class MangaPositionHydrator {
+  private signature: string = '';
+  private generation: number = 0;
+  private workers: number = 0;
+  private queue: MangaPositionWork[] = [];
+  private readonly admitted: Set<string> = new Set<string>();
+  retire(): void { this.generation++; this.signature = ''; this.queue = []; this.admitted.clear(); }
+
+  hydrateVisible(books: MangaPositionCandidate[], scene: () => MangaPositionScene, project: () => void): void {
+    const opening = scene(), owner = opening.owner;
+    if (owner === undefined || opening.covered || !['bookshelf', 'detail', 'directory'].includes(opening.route)) return;
+    const candidates = books.filter(book => book.contentKind === 'manga').slice(0, 24);
+    const signature = JSON.stringify([opening.mounting, opening.navigation, opening.shelfGeneration, opening.route,
+      opening.detail?.sourceId, opening.detail?.bookId, candidates.map(book => [book.sourceId, book.bookId])]);
+    const revision = MangaBookPresentation.revision;
+    MangaBookPresentation.useOwner(owner);
+    if (signature !== this.signature || revision !== MangaBookPresentation.revision) { this.retire(); this.signature = signature; }
+    const retained = opening.shelfBooks.slice(0, 144);
+    for (const book of [opening.continueReading, opening.detail]) if (book?.contentKind === 'manga') retained.push(book);
+    MangaBookPresentation.retainIdentities(retained);
+    this.publish(revision); project();
+    const generation = this.generation;
+    const current = (): boolean => {
+      const actual = scene();
+      return generation === this.generation && owner === actual.owner && !actual.covered && opening.mounting === actual.mounting &&
+        opening.navigation === actual.navigation && opening.shelfGeneration === actual.shelfGeneration && opening.route === actual.route &&
+        opening.detail?.sourceId === actual.detail?.sourceId && opening.detail?.bookId === actual.detail?.bookId;
+    };
+    const gateway = new MangaSessionGateway(owner);
+    for (const book of candidates) {
+      const key = JSON.stringify([book.sourceId, book.bookId]);
+      if (this.admitted.has(key)) continue;
+      this.admitted.add(key);
+      const run = async (): Promise<boolean> => {
+        this.publish(this.begin(book));
+        try {
+          const entry = await gateway.entry(book.sourceId, book.bookId, undefined, current);
+          if (!current()) return false;
+          const before = MangaBookPresentation.revision;
+          if (!MangaBookPresentation.admitEntry(book.sourceId, book.bookId, entry)) {
+            const progress = await gateway.progress(book.sourceId, book.bookId, current);
+            if (!current()) return false;
+            MangaBookPresentation.admitProgress(book.sourceId, book.bookId, progress);
+          }
+          const outcome = MangaBookPresentation.outcome(book.sourceId, book.bookId);
+          if (outcome !== 'confirmed-position' && outcome !== 'confirmed-none') throw new Error('MANGA_POSITION_UNCONFIRMED');
+          this.publish(before); project();
+          return true;
+        } catch (_) {
+          if (current()) {
+            const before = MangaBookPresentation.revision;
+            MangaBookPresentation.hydrationFailed(book.sourceId, book.bookId);
+            this.publish(before);
+          }
+          return false;
+        }
+      };
+      this.queue.push({ key, current, run });
+    }
+    this.pump();
+  }
+
+  private begin(book: MangaBookIdentity): number {
+    const before = MangaBookPresentation.revision;
+    MangaBookPresentation.beginHydration(book.sourceId, book.bookId);
+    return before;
+  }
+  private publish(before: number): void {
+    if (before === MangaBookPresentation.revision) return;
+    try { AppStorage.setOrCreate('readerMangaPresentationRevision', MangaBookPresentation.revision); }
+    catch (_) { /* Optional UI publication cannot change the saved position. */ }
+  }
+  private pump(): void {
+    while (this.workers < 2 && this.queue.length > 0) {
+      const work = this.queue.shift();
+      if (work === undefined || !work.current()) continue;
+      this.workers++;
+      void work.run().then(confirmed => {
+        if (!confirmed && work.current()) this.admitted.delete(work.key);
+      }).finally((): void => { this.workers--; this.pump(); });
+    }
   }
 }

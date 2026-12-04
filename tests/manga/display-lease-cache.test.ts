@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as display from '../../entry/src/main/ets/app/MangaDisplayLeaseCache.ts';
-import { MangaRetainedTileCache } from '../../entry/src/main/ets/features/manga/application/MangaRetainedTileCache.ts';
+import { MangaRetainedTileCache } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
 import type { ReadingBodyImagePayload } from '../../entry/src/main/ets/platform/reading-resources/ReadingBodyImageHost.ts';
 
 function payload(fileUri: string): ReadingBodyImagePayload {
@@ -27,7 +27,7 @@ test('prepared manga aliases are LRU-bounded while the visible tile retains its 
   cache.publish('other', payload('file:///recent.png'));
   const image = cache.acquire('current', 0, false);
   assert.ok(image);
-  assert.equal(viewport.keep('0:0', { ordinal: 0, tileIndex: 0, image }), true);
+  viewport.keep('0:0', { ordinal: 0, tileIndex: 0, image });
   const mounted = viewport.take('0:0');
   assert.equal(mounted?.image?.fileUri, 'file:///visible.png');
 

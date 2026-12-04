@@ -17,7 +17,10 @@ const fsStub = `
       if (state.directories.has(path)) return { size: 0, mtimeNs: 0n, ctimeNs: 0n, ino: 1n, isFile: () => false, isDirectory: () => true };
       const err = new Error('ENOENT'); err.code = 13900002; throw err;
     },
-    async listFile(dir) { return state.directories.get(dir) ?? []; },
+    async listFile(dir, options) {
+      return options?.recursion ? [...state.files.keys()].filter(path => path.startsWith(dir + '/')).map(path => path.slice(dir.length)) :
+        state.directories.get(dir) ?? [];
+    },
     async unlink(path) { state.unlinked.push(path); state.files.delete(path); },
   };
 `;
