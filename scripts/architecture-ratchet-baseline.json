@@ -37,7 +37,7 @@
       ]
     },
     "nonComponentUiFiles": {
-      "count": 291
+      "count": 289
     },
     "preferencesFiles": {
       "count": 14,
@@ -89,6 +89,6 @@
       "cycles": []
     },
     "observedMaxProdFileLines": 1496,
-    "observedMaxImportsPerFile": 73
+    "observedMaxImportsPerFile": 110
   }
 }

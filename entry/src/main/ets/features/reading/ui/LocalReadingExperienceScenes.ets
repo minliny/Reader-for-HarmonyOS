@@ -1,132 +1,105 @@
+import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type {
-  ReaderAuxiliarySessionHost,
-  ReaderBookmarkChrome,
-  ReaderBookmarkGestureFinish,
-  ReaderBookmarkInteractionHost,
-  ReaderBookmarkInteractionPorts,
-  ReaderBookmarkPointer,
-  ReaderBookmarkProjectionUpdate,
-  ReaderBookmarkRenderProjection,
-  ReaderBookmarkScope,
-  ReaderBookmarkViewport,
-  ReaderContinuousChromeCatalogWitness,
-  ReaderControlDirectoryOperationsHost,
-  ReaderControlDirectorySession,
-  ReaderControlGeometryEffects,
-  ReaderControlGeometryHost,
-  ReaderControlGeometryPublication,
+  ReaderBookmarkChrome, ReaderBookmarkGestureFinish, ReaderBookmarkInteractionHost,
+  ReaderBookmarkInteractionPorts, ReaderBookmarkPointer, ReaderBookmarkProjectionUpdate,
+  ReaderBookmarkRenderProjection, ReaderBookmarkScope, ReaderBookmarkViewport,
+} from './ReaderBookmarkInteractionHost';
+import type { ReaderControlDirectorySession, ReaderNativeControlFrameInput } from './ReaderControlDirectoryHost';
+import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
+import type {
+  ReaderControlGeometryEffects, ReaderControlGeometryHost, ReaderControlGeometryPublication,
   ReaderControlGeometryScene,
-  ReaderMountedEntryScene,
-  ReaderMountedReadingSceneActors,
-  ReaderMountedReadingSceneView,
-  ReaderNativeControlFrameInput,
-  ReaderNativeRecoveryActors,
-  ReaderNativeRecoveryView,
-  ReaderPageChromeDocument,
-  ReaderPageChromeEffects,
-  ReaderPageChromeView,
-  ReaderPageGeometryHost,
-  ReaderPageTurnDeferredEffects,
-  ReaderPageTurnInputHost,
-  ReaderPageTurnPreparationHost,
-  ReaderPageTurnRuntimeHost,
-  ReaderPageTurnSettlementHost,
-  ReaderPlaybackCapsule,
-  ReaderPlaybackLifecycleEffects,
-  ReaderPlaybackPage,
-  ReaderPlaybackPrefetch,
-  ReaderPlaybackScene,
-  ReaderReadingChapterAcquisitionHost,
-  ReaderReadingChapterPresentationHost,
-  ReaderReadingChapterPresentationLifetime,
-  ReaderReadingChapterPresentationReady,
-  ReaderReadingChapterPresentationScope,
-  ReaderReadingChapterPresentationSpeech,
-  ReaderReadingChapterPresentationView,
-  ReaderReadingContentMutationHost,
-  ReaderReadingControlInteractionActors,
-  ReaderReadingControlInteractionEffects,
-  ReaderReadingControlInteractionHost,
-  ReaderReadingControlInteractionScene,
-  ReaderReadingControlInteractionView,
-  ReaderReadingDirectoryRecovery,
-  ReaderReadingDocumentIdentity,
-  ReaderReadingDocumentIndexView,
-  ReaderReadingImageResidencyHost,
-  ReaderReadingImageResidencyOwners,
-  ReaderReadingImageResidencyView,
-  ReaderReadingImageScope,
-  ReaderReadingInputDeviceActors,
-  ReaderReadingInputDevices,
-  ReaderReadingInputDeviceView,
-  ReaderReadingMeasurementAdmissionHost,
-  ReaderReadingMountHost,
-  ReaderReadingNativeMountActors,
-  ReaderReadingNativeMountView,
-  ReaderReadingPlaybackFlowHost,
-  ReaderReadingPreferencesHost,
-  ReaderReadingProgressHost,
-  ReaderReadingRecoveryHost,
-  ReaderReadingRecoveryScope,
-  ReaderReadingRouteSelectionActors,
-  ReaderReadingRouteSelectionView,
-  ReaderReadingSourceRecovery,
-  ReaderReadingSpeechHost,
-  ReaderReadingStageActors,
-  ReaderReadingSurfaceHost,
-  ReaderReadingViewportEffects,
-  ReaderReadingViewportHost,
-  ReaderReadingViewportScope,
-  ReaderReadingViewportView,
-  ReaderRetainedChapterFrame,
-  ReadingChromeRenderSnapshot,
-  ReadingChromeRenderUpdate,
-  ReadingOverlayRenderSnapshot,
-  ReadingOverlayRenderUpdate,
-  ReadingPageTurnRenderSnapshot,
-  ReadingPageTurnRenderUpdate,
-  ReadingSessionRenderSnapshot,
-  ReadingSessionRenderUpdate,
-  ReadingSourceSwitchOverlayHost,
-} from './ReadingControlHostsFacade';
+} from './ReaderControlGeometryHost';
+import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
+import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import type { ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
+import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type {
-  PhysicalReadingPage,
-  PreparedReaderPageTurn,
-  ReaderAutoPageCoordinator,
-  ReaderBookmarkAnchorRequest,
-  ReaderBrightnessSession,
-  ReaderControlFontOrderFacts,
-  ReaderControlIntentHandler,
-  ReaderControlLayoutSnapshot,
-  ReaderControlLocation,
-  ReaderControlNavigation,
-  ReaderControlNavigationIntent,
+  ReaderReadingChapterPresentationHost, ReaderReadingChapterPresentationLifetime,
+  ReaderReadingChapterPresentationReady, ReaderReadingChapterPresentationScope,
+  ReaderReadingChapterPresentationSpeech, ReaderReadingChapterPresentationView,
+} from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
+import type {
+  ReaderReadingControlInteractionActors, ReaderReadingControlInteractionEffects,
+  ReaderReadingControlInteractionHost, ReaderReadingControlInteractionScene,
+  ReaderReadingControlInteractionView,
+} from './ReaderReadingControlInteractionHost';
+import type {
+  ReaderReadingDocumentIdentity, ReaderReadingDocumentIndexView,
+} from './ReaderReadingDocumentIndexHost';
+import type {
+  ReaderReadingImageResidencyHost, ReaderReadingImageResidencyOwners, ReaderReadingImageResidencyView,
+  ReaderReadingImageScope,
+} from './ReaderReadingImageResidencyHost';
+import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
+import type {
+  ReaderMountedEntryScene, ReaderReadingMountHost, ReaderReadingNativeMountActors,
+  ReaderReadingNativeMountView,
+} from './ReaderReadingMountHost';
+import type {
+  ReaderContinuousChromeCatalogWitness, ReaderPageChromeDocument, ReaderPageChromeEffects,
+  ReaderPageChromeView, ReaderRetainedChapterFrame,
+} from './ReaderReadingPageChromeHost';
+import type {
+  ReaderPlaybackCapsule, ReaderPlaybackLifecycleEffects, ReaderPlaybackPage, ReaderPlaybackPrefetch,
+  ReaderPlaybackScene, ReaderReadingPlaybackFlowHost,
+} from './ReaderReadingPlaybackFlowHost';
+import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
+import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
+import type {
+  ReaderNativeRecoveryActors, ReaderNativeRecoveryView, ReaderReadingDirectoryRecovery,
+  ReaderReadingRecoveryHost, ReaderReadingRecoveryScope, ReaderReadingSourceRecovery,
+} from './ReaderReadingRecoveryHost';
+import type {
+  ReaderReadingRouteSelectionActors, ReaderReadingRouteSelectionView,
+} from './ReaderReadingRouteSelectionHost';
+import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
+import type {
+  ReaderMountedReadingSceneActors, ReaderMountedReadingSceneView, ReaderReadingInputDeviceActors,
+  ReaderReadingInputDevices, ReaderReadingInputDeviceView, ReaderReadingStageActors,
+  ReaderReadingSurfaceHost, ReaderReadingViewportEffects, ReaderReadingViewportHost,
+  ReaderReadingViewportScope, ReaderReadingViewportView, ReadingChromeRenderSnapshot,
+  ReadingChromeRenderUpdate, ReadingOverlayRenderSnapshot, ReadingOverlayRenderUpdate,
+  ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate, ReadingSessionRenderSnapshot,
+  ReadingSessionRenderUpdate,
+} from './ReaderReadingSurfaceHost';
+import type { ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
+import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
+import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
+import type { ReaderPageBookmarkToggleRequest } from '../presentation/ReaderDirectoryMarkerState';
+import type { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
+import type {
+  PreparedReaderPageTurn, ReaderMaterializedChapterContext, ReaderRetainedPresentation,
+} from '../presentation/ReaderPagePresentationModels';
+import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
+import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
+import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
+import type { ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
+import type { ReaderDeferredControlMinimum } from './ReaderControlMinimumState';
+import type { ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
+import type {
+  ReaderControlFontOrderFacts, ReaderControlNavigation, ReaderControlNavigationIntent,
   ReaderControlNavigationScope,
-  ReaderControlPage,
-  ReaderControlPresentationReceipt,
-  ReaderControlSessionState,
-  ReaderControlTemporaryInputKind,
-  ReaderControlVerificationSession,
-  ReaderDeferredChapterSelection,
-  ReaderDeferredControlMinimum,
-  ReaderFirstPageSurfacePublication,
-  ReaderMaterializedChapterContext,
-  ReaderMeasuredPagePublication,
-  ReaderPageBookmarkToggleRequest,
-  ReaderPageChromeSnapshot,
-  ReaderPageGestureDecision,
-  ReaderPageTurnDirection,
-  ReaderPageTurnRenderPage,
-  ReaderReadingLayoutSnapshot,
-  ReaderRetainedPresentation,
-  ReaderSessionCapsuleType,
-  ReaderSessionLaunchTransaction,
-  ReaderTtsFollowLease,
-  ReaderTtsFollowScope,
-  ReaderTtsFollowTarget,
-  ReadingDirectoryRecovery,
-  ReadingSurfacePageFragment,
-} from './ReadingStageModelsFacade';
+} from './ReaderControlPresentationCoordinator';
+import type { ReaderControlPage } from './ReaderControlRouting';
+import type {
+  ReaderControlLocation, ReaderControlSessionState, ReaderControlTemporaryInputKind,
+} from './ReaderControlSessionState';
+import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
+import type { ReaderControlLayoutSnapshot, ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import type {
+  ReaderFirstPageSurfacePublication, ReaderMeasuredPagePublication,
+} from './ReaderMeasuredPagePublication';
+import type { ReaderPageGestureDecision, ReaderPageTurnDirection } from './ReaderPageGestureState';
+import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
+import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
+import type { ReaderTtsFollowLease, ReaderTtsFollowScope, ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
+import type { PhysicalReadingPage } from './ReadingMeasurementModels';
+import type { ReadingSurfacePageFragment } from './ReadingSurface';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
