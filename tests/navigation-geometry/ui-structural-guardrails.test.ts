@@ -374,7 +374,6 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
     'features/source/ui/SourceManagementPage.ets',
     'features/source/ui/SourceV9TransferPage.ets',
     'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
-    'features/downloads/ui/SharedDownloadPage.ets',
     'features/reading/ui/BookDirectoryPage.ets',
     'features/reading/ui/LocalBookDetailModel.ets',
   ];
@@ -443,10 +442,8 @@ test('ReaderDialogSurface overlay callers converge on ReaderDialogHost, zIndex a
     'app/composition/JsonImportDialog.ets',
     'features/bookshelf/ui/BookshelfGroupDialog.ets',
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
-    'features/downloads/ui/SharedDownloadSheets.ets',
-    'features/settings/ui/RulesManagementEditorSheet.ets',
-    'features/settings/ui/RulesManagementSubscriptionPreviewSheet.ets',
-    'features/settings/ui/SettingsAboutAndDeveloperPages.ets',
+    'features/downloads/ui/SharedDownloadScene.ets',
+    'features/settings/ui/RulesManagementPage.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/source/ui/SourceV9TransferPage.ets',
@@ -454,10 +451,8 @@ test('ReaderDialogSurface overlay callers converge on ReaderDialogHost, zIndex a
   for (const rel of dialogHostCallers) {
     const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
     assert.match(src, /\bReaderDialogHost\s*\(/, `${rel} must mount dialogs via ReaderDialogHost`);
-    if (rel !== 'features/downloads/ui/SharedDownloadSheets.ets') {
-      assert.equal(/\bReaderModalScrimModifier\b/.test(src), false,
-        `${rel} must delegate dialog scrim to ReaderDialogHost instead of instantiating ReaderModalScrimModifier`);
-    }
+    assert.equal(/\bReaderModalScrimModifier\b/.test(src), false,
+      `${rel} must delegate dialog scrim to ReaderDialogHost instead of instantiating ReaderModalScrimModifier`);
   }
 
   for (const file of ALL_FILES) {
@@ -539,15 +534,19 @@ test('keyed list diff ArkUI adapter snapshots listeners and forwards CHANGE rend
   assert.match(headerHost, /nativeMeasurement\.mount\([\s\S]*this\.resolvedId\(\)\)/);
 
   const searchSurface = fs.readFileSync(path.join(ETS_ROOT, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
-  assert.match(searchSurface, /readerCustomSurfaceBackground\(this\.headerMaterial\(\)/);
-  assert.match(searchSurface, /readerCustomSurfaceEffect\(this\.headerMaterial\(\)/);
-  assert.match(searchSurface, /\.backgroundEffect\(this\.headerBackgroundEffect\(\)\)/);
+  assert.match(searchSurface, /\bReaderFixedHeaderHost\s*\(/);
+  assert.match(searchSurface, /\.backgroundEffect\([^\n]*readerFrostedBarMaterial\(/);
 });
 
-test('unbounded download/discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {
-  const downloadList = fs.readFileSync(path.join(ETS_ROOT, 'features/downloads/ui/SharedDownloadBookList.ets'), 'utf8');
-  assert.match(downloadList, /\bLazyForEach\s*\(/);
-  assert.equal(/ForEach\s*\(\s*owner\.visibleBooks\s*\(\)/.test(downloadList), false);
+test('unbounded search, download and discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {
+  const searchResults = fs.readFileSync(path.join(ETS_ROOT, 'features/search/ui/LibrarySearchResults.ets'), 'utf8');
+  assert.match(searchResults, /new ReaderArrayDataSource</);
+  assert.match(searchResults, /\bLazyForEach\s*\(/);
+  assert.match(searchResults, /reader-search-result:/);
+
+  const downloads = fs.readFileSync(path.join(ETS_ROOT, 'features/downloads/ui/SharedDownloadScene.ets'), 'utf8');
+  assert.match(downloads, /new ReaderArrayDataSource/);
+  assert.equal(downloads.match(/\bLazyForEach\s*\(/g)?.length, 2, 'Downloads must virtualize both book and chapter lists');
 
   const discoverPage = fs.readFileSync(path.join(ETS_ROOT, 'features/discover/ui/DiscoverPage.ets'), 'utf8');
   assert.match(discoverPage, /\bLazyForEach\s*\(/);

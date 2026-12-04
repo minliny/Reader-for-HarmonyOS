@@ -291,8 +291,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(fixedHeader, /\.padding\(\s*\{\s*top:\s*this\.style\.topSafeInset\s*\}\s*\)/);
   assert.match(fixedHeader, /\.expandSafeArea\(/);
   const searchHeader = readFileSync(join(etsRoot, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
-  assert.match(searchHeader, /nativeTopSafeInset/);
-  assert.match(searchHeader, /\.expandSafeArea\(/);
+  assert.match(searchHeader, /ReaderFixedHeaderHost\(\{[\s\S]*?new ReaderHeaderFrameStyle\([^\n]*this\.topInset\(\)/);
+  assert.match(searchHeader, /@Prop[^\n]*\bheaderTopSafeInset\b/);
   const backBar = readFileSync(join(etsRoot, 'ui/chrome/PageBackBar.ets'), 'utf8');
   assert.equal(/\btopSafeInset\b/.test(backBar), false, 'PageBackBar.ets must not own topSafeInset; ReaderFixedHeaderHost is the sole owner');
   assert.equal(/@Prop[^\n]*\bscrolled\b/.test(backBar), false, 'PageBackBar.ets must not own scrolled surface state');

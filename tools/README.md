@@ -73,7 +73,6 @@ node tools/reader-hdc-preflight.mjs \
 | `generate-theme-icons.mjs` | 生成主题图标变体（调用 `generate-theme-registry.mjs`、`sync-svg-assets.mjs`） |
 | `generate-theme-registry.mjs` | 生成主题注册表 |
 | `generate-manga-directory-visual.mjs` | 生成漫画目录视觉常量 |
-| `generate-shared-download-visual.mjs` | 由已批准 demo 生成共享下载视觉 |
 | `generate-source-switch-visual.mjs` | 由已批准视觉定义生成书源切换视觉 |
 | `generate-manga-sheet-fonts.py` | 生成漫画字体（依赖 `manga-sheet-fonts-requirements.txt`） |
 
@@ -105,7 +104,6 @@ node tools/reader-hdc-preflight.mjs \
 | 文件 | 用途 |
 | --- | --- |
 | `diagnostics/manga-capacity-maintenance.mjs` | 漫画容量维护诊断 |
-| `diagnostics/shared-download-host-recovery.mjs` | 共享下载 Host 恢复诊断 |
 
 ## 第三方源码
 

@@ -115,9 +115,8 @@ function fixture({ source = rawDisk, free = 8 * GiB, total, limit = 128 * MiB } 
     protectedChapters: [], removedChapters: [], hasMore: false, removedContentBytes: 0,
     completedQueueChapters: [], completedQueueHasMore: false };
   class CoreRequestError extends Error {}
-  const Storage = new Function('SharedDownloadIntentPreferences', 'ReaderCoreRequestError', 'isReaderCoreTransactionPendingError',
-    stripped(rawGateway) + '\nreturn SharedDownloadStorageGateway;')(
-    class { constructor() { assert.fail('fixture supplies explicit persistence'); } }, CoreRequestError, () => false);
+  const Storage = new Function('ReaderCoreRequestError', 'isReaderCoreTransactionPendingError',
+    stripped(rawGateway) + '\nreturn SharedDownloadStorageGateway;')(CoreRequestError, () => false);
   const storage = new Storage({
     captureDownloadStorageValidity: () => () => true,
     readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
@@ -125,7 +124,7 @@ function fixture({ source = rawDisk, free = 8 * GiB, total, limit = 128 * MiB } 
       assert.ok(['cache.storage.summary', 'cache.storage.cleanup'].includes(method), 'only expected synthetic text metadata request');
       runtimeCalls.push({ method, reason: params?.reason }); return { data: { ...zero } };
     },
-  }, cache, { loadLegacyProtection: async () => [], saveLegacyProtection: async () => {} });
+  }, cache);
   function register(id, classification = 'cache', policy = {}) {
     const c = chapter(id); owners.set(key(c), c); classes.set(key(c), classification); policies.set(key(c), policy); return c;
   }

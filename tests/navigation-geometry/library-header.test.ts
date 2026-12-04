@@ -7,8 +7,6 @@ import { readerLibraryHeaderContentHeight } from '../../entry/src/main/ets/ui/fo
 import { readerCompactSearchHeight, readerSearchActionWidth, readerSearchControlHeight,
   readerSearchControlVisualHeight, SEARCH_CAPSULE_EMPTY_CHROME, SEARCH_CAPSULE_HEIGHT }
   from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
-import { projectSearchHistoryPanel, SearchHistoryGeometry, SearchHistoryViewport }
-  from '../../entry/src/main/ets/features/search/ui/SearchFilterGeometry.ts';
 
 test('at standard text size both enclosing borders count towards the authored shelf height', () => {
   for (const border of [0, 1, 2]) {
@@ -61,36 +59,4 @@ test('compact search border boxes grow only as needed for the full scaled line',
   assert.equal(readerCompactSearchHeight(SEARCH_CAPSULE_HEIGHT, 18, 2), 38);
   assert.equal(readerCompactSearchHeight(40, 18, 1), 40);
   assert.equal(readerCompactSearchHeight(40, 18, 2), 40);
-});
-
-test('search history keeps its compact heading, row height and spacing at both font scales', () => {
-  for (const [scale, headingHeight, fixedHeight, rowHeight] of [[1, 24, 54, 40], [2, 48, 78, 58]]) {
-    const layout = new SearchHistoryGeometry(286, fixedHeight, scale, false);
-    assert.equal(layout.headingHeight, headingHeight);
-    assert.equal(layout.rowHeight, rowHeight);
-    assert.equal(layout.topInset, 12);
-    assert.equal(layout.headingGap, 6);
-    assert.equal(layout.bottomInset, 12);
-    assert.equal(layout.fixedHeight(), fixedHeight);
-    assert.equal(new SearchHistoryGeometry(286, fixedHeight - 1, scale, false).headingVisible, false);
-  }
-});
-
-test('search history admits up to 6 rows without scrolling and clamps safely when viewport shrinks', () => {
-  const keywords = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
-  const full = projectSearchHistoryPanel(keywords, new SearchHistoryGeometry(336, 385, 1, false));
-  assert.deepEqual(full.items, ['one', 'two', 'three', 'four', 'five', 'six']);
-  assert.equal(full.height, 294);
-
-  const unbounded = projectSearchHistoryPanel(keywords, new SearchHistoryGeometry(336, 385, 1, false), true);
-  assert.deepEqual(unbounded.items, keywords);
-  assert.equal(unbounded.height, 374);
-
-  const tight = projectSearchHistoryPanel(keywords, new SearchHistoryGeometry(336, 200, 1, false));
-  assert.deepEqual(tight.items, ['one', 'two', 'three']);
-  assert.equal(tight.height, 174);
-
-  const viewport = new SearchHistoryViewport(full.height, 98, 483, 280, 120);
-  assert.equal(viewport.height, 294);
-  assert.equal(viewport.suppressContinueCard, false);
 });

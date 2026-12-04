@@ -5,7 +5,7 @@ import { ReaderControlReplacePanel, type ReaderControlReplacePanelGateway } from
   '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplacePanel.ts';
 import { createReaderControlReplaceDraft, createReaderControlReplaceState } from
   '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
-import type { RulesMutationSnapshot } from '../../entry/src/main/ets/features/settings/application/RulesMutationOwner.ts';
+import type { RulesMutationSnapshot } from '../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts';
 import type { ReaderReplaceRule } from '../../entry/src/main/ets/features/reading/application/ReaderReplaceQuickState.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { ReaderReplacePreview } from '../../entry/src/main/ets/features/reading/application/ReaderReplaceQuickGateway.ts';

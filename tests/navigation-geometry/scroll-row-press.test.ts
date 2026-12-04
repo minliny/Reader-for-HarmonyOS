@@ -102,9 +102,7 @@ test('ReaderRowPressMachine paints a brief release flash for quick taps and clea
 
 test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid immediate press regressions', () => {
   const delayedPressFiles = [
-    'features/search/ui/ReaderSearchHistoryPanel.ets',
     'ui/controls/ReaderFormRow.ets',
-    'features/search/ui/SearchResultCard.ets',
     'features/bookshelf/ui/BookshelfPage.ets',
     'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
@@ -122,16 +120,10 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     }
   }
 
-  const historySource = readEntrySource('features/search/ui/ReaderSearchHistoryPanel.ets');
-  assert.match(historySource, /\.onScrollStart\(/, 'ReaderSearchHistoryPanel must cancel row press on Scroll start');
-  assert.match(historySource, /\.scrollBar\(BarState\.Off\)/, 'ReaderSearchHistoryPanel must keep scroll bar hidden');
-  const historyRowsStart = historySource.indexOf('private historyRows()');
-  const historyRowsEnd = historySource.indexOf('build()', historyRowsStart);
-  assert.ok(historyRowsStart >= 0 && historyRowsEnd > historyRowsStart, 'historyRows() builder not found');
-  assertEveryPressFeedbackDisablesNativePress(
-    historySource.slice(historyRowsStart, historyRowsEnd),
-    'ReaderSearchHistoryPanel.historyRows',
-  );
+  for (const file of ['ReaderLibrarySearchSurface.ets', 'LibrarySearchResults.ets']) {
+    const search = readEntrySource(`features/search/ui/${file}`);
+    assert.doesNotMatch(search, /\breaderPressPointer\b/, `${file} must not immediately highlight scrollable rows`);
+  }
 
   const multiSelectSource = readEntrySource('features/bookshelf/ui/BookshelfMultiSelectPage.ets');
   assert.match(multiSelectSource, /\.onScrollStart\(/, 'BookshelfMultiSelectPage must cancel row press on List start');

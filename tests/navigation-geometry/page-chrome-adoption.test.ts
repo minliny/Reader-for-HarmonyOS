@@ -16,7 +16,6 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
     'features/source/ui/SourceManagementPage.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/source/ui/SourceV9TransferPage.ets',
-    'features/downloads/ui/SharedDownloadPage.ets',
     'features/reading/ui/ReaderFullDirectory.ets',
     'features/reading/ui/BookDirectoryPage.ets',
     'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
@@ -69,7 +68,6 @@ test('book cover surfaces convert logical dimensions to physical pixels via vp2p
     'features/reading/ui/LocalBookDetail.ets',
     'features/bookshelf/ui/BookshelfContinueCard.ets',
     'features/bookshelf/ui/BookshelfRowSlotHosts.ets',
-    'features/downloads/ui/SharedDownloadBookCover.ets',
   ]) {
     const content = readEts(rel);
     const matches = content.match(/\.sourceSize\(\{[\s\S]*?\}\)/g) ?? [];
@@ -85,16 +83,11 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderDialogHost.ets',
     'features/bookshelf/ui/LocalImportDialog.ets',
-    'features/settings/ui/SettingsPage.ets',
-    'features/settings/ui/RulesManagementPage.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/source/ui/SourceV9TransferPage.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/bookshelf/ui/BookshelfPage.ets',
     'features/bookshelf/ui/BookshelfShell.ets',
-    'features/search/ui/SearchPage.ets',
-    'features/search/ui/ReaderLibrarySearchSurface.ets',
-    'features/downloads/ui/SharedDownloadSheets.ets',
     'features/reading/ui/ReaderTtsConfigOverlay.ets',
   ]) {
     const content = readEts(rel);
@@ -131,14 +124,12 @@ test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePol
   const routeByStandardPageFile = new Map<string, string>([
     ['features/bookshelf/ui/BookshelfSettingsPage.ets', 'bookshelfSettings'],
     ['features/bookshelf/ui/BookshelfManagementPage.ets', 'bookshelfManagement'],
+    ['features/downloads/ui/SharedDownloadScene.ets', 'downloads'],
     ['features/settings/ui/RulesManagementPage.ets', 'rulesManagement'],
     ['features/source/ui/SourceToolsPage.ets', 'sourceTools'],
     ['features/sync/ui/SyncPage.ets', 'sync'],
     ['features/sync/ui/ReaderWebDavConfigPage.ets', 'settings'],
     ['features/settings/ui/SettingsPage.ets', 'settings'],
-    ['features/settings/ui/SettingsShell.ets', 'settings'],
-    ['features/settings/ui/SettingsLicensesPage.ets', 'settings'],
-    ['features/settings/ui/ReaderMessagePreviewPage.ets', 'settings'],
   ]);
 
   for (const [rel, route] of routeByStandardPageFile.entries()) {
@@ -281,7 +272,7 @@ test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Downlo
     'features/source/ui/SourceManagementPage.ets',
     'features/source/ui/SourceV9GroupsPage.ets',
     'features/source/ui/SourceV9TransferPage.ets',
-    'features/downloads/ui/SharedDownloadPage.ets',
+    'features/downloads/ui/SharedDownloadScene.ets',
   ]) {
     const content = readEts(rel);
     assert.equal(
@@ -306,7 +297,6 @@ test('Batch A: fallback systemMaterial clear, clip/shadow split, and Rules heade
   );
 
   for (const rel of [
-    'features/settings/ui/SettingsSelectOverlay.ets',
     'ui/controls/ReaderSelectPanel.ets',
     'ui/surfaces/ReaderPanelFrame.ets',
     'ui/surfaces/ReaderBoundedSurface.ets',
@@ -472,14 +462,10 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
     );
   }
 
-  const settingsOverlay = readEts('features/settings/ui/SettingsSelectOverlay.ets');
-  assert.match(settingsOverlay, /ReaderBottomSheet\s*\(/, 'SettingsSelectOverlay must delegate phone modal sheet to ReaderBottomSheet');
-
   const checkDialog = readEts('features/source/ui/SourceV9CheckDialog.ets');
   assert.match(checkDialog, /ReaderBottomSheet\s*\(/, 'SourceV9CheckDialog must delegate modal sheet to ReaderBottomSheet');
 
   for (const [rel, retiredHex] of [
-    ['features/settings/ui/SettingsSelectOverlay.ets', ['#FF222824', '#FFF7F4EE', '#24FFFFFF', '#1A1E2421']],
     ['features/reading/ui/ReaderControlPanel.ets', ['#FF222824', '#FFF7F4EE', '#2EFFFFFF', '#E6FFFFFF', '#24FFFFFF', '#161E2421']],
     ['features/source/presentation/SourceManagementV9.ts', ['#3FA374', '#247551', '#98BA52', '#7C9C35', '#E0655B', '#C24136', '#E09F46', '#C97A22']],
   ] as const) {
@@ -496,8 +482,9 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
   assert.match(multiSelect, /footerMode\s*:\s*'floatingActionBar'/,
     'BookshelfMultiSelectPage must delegate bottom action dock styling to ReaderFooterHost via floatingActionBar');
 
-  const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
-  assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');
+  const downloads = readEts('features/downloads/ui/SharedDownloadScene.ets');
+  assert.match(downloads, /\bReaderBottomSheet\s*\(/, 'Downloads must use shared phone-sheet chrome');
+  assert.doesNotMatch(downloads, /\b(?:sharedDownloadTextUnits|charCodeAt)\s*\(/);
 
   const ttsOverlay = readEts('features/reading/ui/ReaderTtsConfigOverlay.ets');
   assert.match(ttsOverlay, /this\.windowModal\s*\|\|\s*this\.manager[\s\S]*app\.scrim\.modal/,

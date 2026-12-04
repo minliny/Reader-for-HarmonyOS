@@ -11,7 +11,6 @@ import {
   resolveSegmentThumbMetrics,
   shouldStackOptionGroup,
 } from '../../entry/src/main/ets/ui/controls/ReaderOptionGroupGeometry.ts';
-import { SearchFilterGeometry } from '../../entry/src/main/ets/features/search/ui/SearchFilterGeometry.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -43,15 +42,6 @@ test('ReaderOptionGroupGeometry preserves golden bounds, stacking and sliding th
 
   assert.ok(estimateOptionLabelUnits('L2 快速') < estimateOptionLabelUnits('全汉字四'));
   assert.ok(estimateOptionLabelUnits('粘贴 JSON') < 6);
-
-  const searchNormal = new SearchFilterGeometry(343, 300, 30, 20, [58, 58, 58], 32, 16, 1.0);
-  assert.equal(searchNormal.stackedLabels, true);
-  assert.equal(searchNormal.choiceRows.length, 1);
-
-  const searchLarge = new SearchFilterGeometry(300, 240, 46, 30, [92, 92, 92], 40, 16, 1.75);
-  assert.equal(searchLarge.stackedLabels, true);
-  assert.equal(searchLarge.choiceRows.length, 2);
-  assert.equal(searchLarge.scrollRequired, true);
 
   assert.deepEqual(resolveSegmentThumbMetrics(0, 3, 3, 0), { width: 0, offsetX: 0, visible: false });
   assert.deepEqual(resolveSegmentThumbMetrics(216, 3, 3, 1), { width: 70, offsetX: 70, visible: true });
@@ -97,10 +87,6 @@ test('option and button text uses fp lineHeight units and avoids hard maxFontSiz
   assert.equal(directorySrc.includes('.lineHeight(TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number)'), false);
   assert.equal(directorySrc.includes('.lineHeight(`${TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp}fp`)'), true);
 
-  const searchFilterSrc = readEts('entry/src/main/ets/features/search/ui/ReaderSearchFilterPanel.ets');
-  assert.equal(searchFilterSrc.includes('TYPE_APP_FILTER_OPTION.lineHeightFp as number'), false);
-  assert.equal(searchFilterSrc.includes('.lineHeight(`${TYPE_CARD_SECTION_HEADING.lineHeightFp ?? 20}fp`)'), true);
-
   const shelfRowSrc = readEts('entry/src/main/ets/features/bookshelf/ui/BookshelfFilterRow.ets');
   assert.equal(shelfRowSrc.includes('TYPE_CARD_SECTION_HEADING'), true);
   assert.equal(shelfRowSrc.includes('twoColumnCard'), true);
@@ -130,11 +116,9 @@ test('critical test automation IDs remain preserved across refactored controls',
   assert.ok(shelfRow.includes('.width(Math.max(40, resetWidth))'));
   assert.ok(shelfRow.includes('readerUnionTouchRegion(Math.max(40, resetWidth), this.headingRowHeight())'));
 
-  const searchPanel = readEts('entry/src/main/ets/features/search/ui/ReaderSearchFilterPanel.ets');
-  assert.ok(searchPanel.includes('search-content-type-'));
-  assert.ok(searchPanel.includes('reader-search-filter-online'));
-  assert.ok(searchPanel.includes('ReaderOptionGroup('));
-  assert.ok(searchPanel.includes('this.systemFontScale()'));
+  const search = readEts('entry/src/main/ets/features/search/ui/LibrarySearchResults.ets');
+  assert.match(search, /\bReaderOptionGroup\s*\(/);
+  assert.match(search, /reader-search-filter-online/);
 
   const optionGroup = readEts('entry/src/main/ets/ui/controls/ReaderOptionGroup.ets');
   assert.ok(optionGroup.includes('top: GROOVE_INSET_VP'));

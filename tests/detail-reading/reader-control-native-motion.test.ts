@@ -112,19 +112,4 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
   assert.equal(/\.visibility\([^)]*sourceSwitchVisible\(\)/.test(
     readingSurfaceHost.slice(controlHostIndex, launchStageIndex)), false,
   'ReaderReadingSurfaceHost must not hide ReaderControlDirectoryHost while SourceSwitchPanel scrim is open');
-
-  const downloadSheets = readFileSync(
-    new URL('../../entry/src/main/ets/features/downloads/ui/SharedDownloadSheets.ets', import.meta.url),
-    'utf8',
-  );
-  const opsStart = downloadSheets.indexOf('function DownloadOperationsSurface(');
-  const opsEnd = downloadSheets.indexOf('interface DownloadOperationsHeaderInput');
-  assert.ok(opsStart >= 0 && opsEnd > opsStart);
-  assert.equal(/\.opacity\([^)]*modal\.confirmation\(\)\.length/.test(downloadSheets.slice(opsStart, opsEnd)), false,
-    'DownloadOperationsSurface must stay visible beneath DownloadConfirmationOverlay');
-  const confirmStart = downloadSheets.indexOf('function DownloadConfirmationOverlay(');
-  const confirmEnd = downloadSheets.indexOf('interface DownloadConfirmationSurfaceInput');
-  assert.ok(confirmStart >= 0 && confirmEnd > confirmStart);
-  assert.equal(/if\s*\([^)]*modal\.sheet\(\)\.length\s*===\s*0/.test(downloadSheets.slice(confirmStart, confirmEnd)), false,
-    'DownloadConfirmationOverlay must unconditionally render its scrim over underlying sheets');
 });

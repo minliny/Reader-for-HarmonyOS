@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { DOWNLOAD_VISUAL } from '../../entry/src/main/ets/features/downloads/ui/SharedDownloadVisualSpec.ts';
 import {
   DIRECTORY_SHEET_FIELD_HEIGHT,
   DIRECTORY_SHEET_TOOL_GAP,
@@ -42,7 +41,6 @@ interface DesignSizeContract {
     READER_CONTROL_BRIGHTNESS_RAIL_WIDTH: number;
     READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT: number;
     SOURCE_ROW_ICON_WIDTH: number;
-    downloadVisual: Record<string, number>;
     sourceSwitchVisual: Record<string, number>;
     sourceManagement: {
       rowMaxMinHeightInlineAt366: number;
@@ -91,9 +89,6 @@ test('production layout tokens and geometry constants match the single-source de
   assert.equal(READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, expected.READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT);
   assert.equal(SOURCE_ROW_ICON_WIDTH, expected.SOURCE_ROW_ICON_WIDTH);
 
-  for (const [key, value] of Object.entries(expected.downloadVisual)) {
-    assert.equal(DOWNLOAD_VISUAL[key as keyof typeof DOWNLOAD_VISUAL], value, `DOWNLOAD_VISUAL.${key}`);
-  }
   for (const [key, value] of Object.entries(expected.sourceSwitchVisual)) {
     assert.equal(SOURCE_SWITCH_VISUAL[key as keyof typeof SOURCE_SWITCH_VISUAL], value, `SOURCE_SWITCH_VISUAL.${key}`);
   }

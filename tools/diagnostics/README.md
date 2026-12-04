@@ -1,30 +1,6 @@
-# 下载 Host 恢复诊断（仅手动）
+# HarmonyOS Host 诊断
 
-在 HarmonyOS Host 仓库中显式选择：
-
-```sh
-node tools/diagnostics/shared-download-host-recovery.mjs --case host-negative-recovery
-```
-
-无参数或 `--list` 只输出 `NOT_RUN` 和唯一 case，不读取生产源码或执行断言。其他参数拒绝执行。源码根通过 `import.meta.url` 定位，调用方的当前目录不影响源码选择。需要提供 `node:module.stripTypeScriptTypes` 的 Node；不需要 HarmonyOS SDK。
-
-此入口没有注册到合同索引、默认发现、full、CI 或构建流程。只有需要核对下载状态缓存恢复与旧 revision 回调隔离时才手动选择；不能据此扩大其他检查范围。
-
-## 执行范围与证据
-
-入口读取真实的 `SharedDownloadHost`、`SharedDownloadGateway`、`MangaSessionGateway`、`SharedDownloadProjection` 和 `ReadingImageDiskCache` 五个生产源。前四个加载完整类/投影，第五个只提取实际 `readValidManifest` 方法。书架、Core 响应和文件完整性边界使用有限 fixture；不读取真实资源文件、数据库或用户数据，也不启动 Core/Native、SDK、子进程、网络或设备。
-
-17 组断言包括：
-
-- `cached` / `completed` 候选分别从 Host 不完整和 IO 失败恢复，普通 reload 重验，完整结果继续复用。
-- revision 变化、Core 拒绝、小说以及 Core-only missing / 无版本的既有行为。
-- entry 为空或版本不匹配后的恢复、已索引负结果重验，以及完整漫画复用。
-- R1 负结果迟到时保留 R2 完整索引及后续复用。
-- 在内存中旁路两个负缓存保护，重现旧粘滞零值；调回旧 revision fence 顺序，确认竞态断言拒绝它。
-
-反例仅改变加载到内存的真实生产源码，不复制生产缓存算法，不修改任何生产文件。成功输出唯一 `PASS` JSON，包含 17 组观察、诊断自身 SHA256 与五个源文件 SHA256；任何断言或源提取失败均退出失败，不自动重试或转跑其他检查。Node 的 TypeScript stripping 实验性提示不属于产品诊断输出。
-
-这是受控边界下的本地恢复行为证据，不证明历史 VM `0/2` 的原因、安装包行为、SDK `AtomicFile` 兼容性、当前业务数据、资源完整性或用户验收。运行前仍须按工作区规则记录入口、隐式依赖、范围、具体风险和本次必要性。
+下载恢复行为使用 `node scripts/test-host.mjs --domain downloads` 检查。
 
 ## 漫画容量维护诊断（仅手动）
 
