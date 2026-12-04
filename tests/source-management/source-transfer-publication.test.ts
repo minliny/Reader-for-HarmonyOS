@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { qualifySourceTransferReports, remainingSourceReviewRows, storedSourceTransferEvidence } from
-  '../../entry/src/main/ets/features/source/application/SourceTransferPublication.ts';
-import type { SourceV9Change, SourceV9ImportedReport } from '../../entry/src/main/ets/features/source/application/SourceV9TransferState.ts';
+import {
+  qualifySourceTransferReports, remainingSourceReviewRows, storedSourceTransferEvidence, type SourceV9Change,
+  type SourceV9ImportedReport,
+} from '../../entry/src/main/ets/features/source/application/SourceV9TransferState.ts';
 
 test('partial review completion removes only individually confirmed rows', () => {
   const rows: SourceV9Change[] = [

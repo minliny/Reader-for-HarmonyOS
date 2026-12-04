@@ -1,6 +1,9 @@
 import { readerHardwareKeyboardShortcut } from '../application/MangaPlatformBridge';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
-import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture, type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '@reader/foundation-contracts';
+import {
+  READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
+  type ReaderSmartGestureAction, type ReaderSmartGestureSettings,
+} from '@reader/foundation-contracts';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
@@ -9,38 +12,23 @@ import type { MangaManifest } from '../../../common/MangaContracts';
 import { MangaSessionController, MangaTileRequest } from '../application/MangaSessionController';
 import type { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import { PhotoViewScaleModel } from '../vendor/photoview/PhotoViewScaleModel';
-import { MangaStripRow } from './MangaStripProjection';
-import { mangaPinchImagePoint, mangaPinchRestoreMatches, mangaPinchRestoreOffset, type MangaViewportPoint } from './MangaViewportPinch';
+import {
+  MangaStripRow, mangaPinchImagePoint, mangaPinchRestoreMatches, mangaPinchRestoreOffset, type MangaViewportPoint,
+} from './MangaStripProjection';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import {
-  MangaLayoutFrame,
-  MangaStripDataSource,
-  MangaViewportRenderState,
-  type MangaRowRetryVisit,
-  resolveMangaEffectiveFit,
-  computeMangaRowDisplayWidth,
-  computeMangaRowDisplayHeight,
-  computeMangaUnavailableImageWidth,
-  computeMangaUnavailableImageHeight,
-  findMangaUnavailableMarkerTile,
-  computeMangaUnavailableMarkerTop,
-  formatMangaChapterTitle,
-  buildMangaRowRenderKey,
+  MangaLayoutFrame, MangaStripDataSource, MangaViewportRenderState, type MangaRowRetryVisit,
+  resolveMangaEffectiveFit, computeMangaRowDisplayWidth, computeMangaRowDisplayHeight,
+  computeMangaUnavailableImageWidth, computeMangaUnavailableImageHeight, findMangaUnavailableMarkerTile,
+  computeMangaUnavailableMarkerTop, formatMangaChapterTitle, buildMangaRowRenderKey,
 } from './MangaReadingViewportGeometry';
 import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
 import type {
-  MangaBoundaryLayoutSample,
-  MangaBoundaryPaintResult,
-  MangaBoundaryViewportPort,
-  MangaChromeReaderControls,
-  MangaConfirmedPosition,
-  MangaDirectoryPosition,
-  MangaRetainedPixel,
-  MangaViewportAnchor,
-  MangaViewportBoundaryAdmission,
-  MangaViewportChromeInput,
-  MangaViewportDirectory,
+  MangaBoundaryLayoutSample, MangaBoundaryPaintResult, MangaBoundaryViewportPort, MangaChromeReaderControls,
+  MangaConfirmedPosition, MangaDirectoryPosition, MangaRetainedPixel, MangaViewportAnchor,
+  MangaViewportBoundaryAdmission, MangaViewportChromeInput, MangaViewportDirectory,
 } from './MangaReaderUiContracts';
+
 export type {
   MangaBoundaryLayoutSample,
   MangaBoundaryPaintResult,

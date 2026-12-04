@@ -2,10 +2,9 @@ import type { JsonObject } from '@reader/core-harmony';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { BookshelfManagementIntentStore, type BookshelfManagementMethod, type BookshelfManagementMutationState } from './BookshelfManagementIntentStore';
-import type { BookGroup, BookshelfManagementData, ShelfReadRecord } from './BookshelfManagementContracts';
-
-export type { BookGroup, BookshelfManagementData, ShelfReadRecord } from './BookshelfManagementContracts';
+import {
+  BookshelfManagementIntentStore, type BookshelfManagementMethod, type BookshelfManagementMutationState,
+} from './BookshelfManagementIntentStore';
 
 /** Core-only data boundary for Legado-style groups, assignment and read records. */
 export class BookshelfManagementGateway {
@@ -275,4 +274,27 @@ export class BookshelfManagementGateway {
   private requireInteger(value: number, label: string): void {
     if (!Number.isSafeInteger(value)) throw new Error(`${label} must be a safe integer`);
   }
+}
+
+export interface BookGroup {
+  groupId: number;
+  groupName: string;
+  order: number;
+  enableRefresh: boolean;
+  show: boolean;
+}
+
+export interface ShelfReadRecord {
+  deviceId: string;
+  bookName: string;
+  readTime: number;
+  lastRead: number;
+}
+
+export interface BookshelfManagementData {
+  groups: BookGroup[];
+  books: ShelfBook[];
+  records: ShelfReadRecord[];
+  totalReadTime: number;
+  latestReadAt: number;
 }

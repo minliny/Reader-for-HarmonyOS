@@ -3,14 +3,23 @@ import type { JsonObject } from '@reader/core-harmony';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
-import { RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceChange, type RuleSourceSubscriptionPreview,
-  type RuleSubscriptionDraft, type RuleSubscriptionType } from '../../../app/services/RulesManagementService';
-import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupMembership, type SourceGroupRecord, type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceGroupedImportPreview, type SourceImportCandidate, type SourceImportFailure, type SourceImportGroupTarget, type SourceGroupedImportRow } from './SourceGateway';
-import { qualifySourceTransferReports, remainingSourceReviewRows } from './SourceTransferPublication';
-import { applyV9ImportReport, assignV9ImportSelection, buildV9ImportRows, chooseV9ImportRow,
-  resetV9ImportChecks, retireV9CheckReport, runV9CandidateChecks, sourceV9CanonicalDocument, sourceV9ChangesToApply, sourceV9ImportedReports, sourceV9ReplaceRuleComparable,
-  sourceV9Levels, sourceV9SelectedImportRows, SOURCE_V9_IMPORT_CHECK_CONCURRENCY, type SourceV9Change, type SourceV9Depth, type SourceV9GroupStrategy,
-  type SourceV9ImportedReport, type SourceV9ImportOrigin, type SourceV9ImportRow, type SourceV9Mode } from './SourceV9TransferState';
+import {
+  RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceChange, type RuleSourceSubscriptionPreview,
+  type RuleSubscriptionDraft, type RuleSubscriptionType,
+} from '../../../app/services/RulesManagementService';
+import {
+  SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupMembership, type SourceGroupRecord,
+  type SourceGroupedImportOutcome, type SourceGroupedImportPlan, type SourceGroupedImportPreview,
+  type SourceImportCandidate, type SourceImportFailure, type SourceImportGroupTarget, type SourceGroupedImportRow,
+} from './SourceGateway';
+import {
+  qualifySourceTransferReports, remainingSourceReviewRows, applyV9ImportReport, assignV9ImportSelection,
+  buildV9ImportRows, chooseV9ImportRow, resetV9ImportChecks, retireV9CheckReport, runV9CandidateChecks,
+  sourceV9CanonicalDocument, sourceV9ChangesToApply, sourceV9ImportedReports, sourceV9ReplaceRuleComparable,
+  sourceV9Levels, sourceV9SelectedImportRows, SOURCE_V9_IMPORT_CHECK_CONCURRENCY, type SourceV9Change,
+  type SourceV9Depth, type SourceV9GroupStrategy, type SourceV9ImportedReport, type SourceV9ImportOrigin,
+  type SourceV9ImportRow, type SourceV9Mode,
+} from './SourceV9TransferState';
 
 export interface SourceV9ImportDraft {
   origin: SourceV9ImportOrigin;

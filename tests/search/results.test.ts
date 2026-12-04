@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SearchResultProjection } from '../../entry/src/main/ets/features/search/presentation/SearchResultProjection.ts';
-import { SearchViewState } from '../../entry/src/main/ets/features/search/presentation/SearchViewState.ts';
 import {
-  cleanDisplaySourceName,
-  formatSearchInitialEmptyHint,
-  formatSearchSourceSummary,
-} from '../../entry/src/main/ets/features/search/presentation/SearchSourceDisplay.ts';
+  SearchResultProjection, cleanDisplaySourceName, formatSearchInitialEmptyHint, formatSearchSourceSummary,
+} from '../../entry/src/main/ets/features/search/presentation/SearchResultProjection.ts';
+import { SearchViewState } from '../../entry/src/main/ets/features/search/presentation/SearchViewState.ts';
 import type { SearchBook } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 

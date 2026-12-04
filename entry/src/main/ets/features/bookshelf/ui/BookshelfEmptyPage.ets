@@ -30,7 +30,7 @@ import { registerReaderShelfFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { BookshelfSectionHeader } from './BookshelfSectionHeader';
 import { bookshelfFileDropHint } from './BookshelfPage';
-import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/BookshelfFileDrop';
+import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { dispatchBookshelfFileDrop, showBookshelfFileDropFeedback } from './BookshelfFileDropEvent';
 
 @Component

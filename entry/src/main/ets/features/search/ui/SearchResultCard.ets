@@ -1,9 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
+import {
+  ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale, readerPressSurface,
+} from '../../../ui/foundation/ReaderPressMotion';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
-import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
-import { searchBookSnapshot } from '../presentation/SearchBookSnapshot';
-import { formatSearchSourceSummary } from '../presentation/SearchSourceDisplay';
+import { SEARCH_RESULT_GEOMETRY } from './SearchFilterGeometry';
+import { formatSearchSourceSummary } from '../presentation/SearchResultProjection';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { SearchViewState } from '../presentation/SearchViewState';
 import { bookIntroText } from '../../../app/library/BookIntroText';
@@ -11,18 +12,30 @@ import type { SearchBook } from '../../../common/SearchContracts';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import {
-  TYPE_SEARCH_RESULT_AUTHOR,
-  TYPE_SEARCH_RESULT_CHAPTER,
-  TYPE_SEARCH_RESULT_INTRO,
-  TYPE_SEARCH_RESULT_TAG,
+  TYPE_SEARCH_RESULT_AUTHOR, TYPE_SEARCH_RESULT_CHAPTER, TYPE_SEARCH_RESULT_INTRO, TYPE_SEARCH_RESULT_TAG,
   TYPE_SEARCH_RESULT_TITLE,
 } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import {
-  SearchBookGroup,
-  SearchLayoutFrame,
-  type SearchResultSelection,
-} from './SearchResultDataSource';
+import { SearchBookGroup, SearchLayoutFrame, type SearchResultSelection } from './SearchResultDataSource';
+
+/** Keep a displayed or pressed identity independent of a retained row update. */
+function searchBookSnapshot(book: SearchBook): SearchBook {
+  const snapshot: SearchBook = {
+    sourceId: book.sourceId, sourceName: book.sourceName, bookSourceUrl: book.bookSourceUrl,
+    bookId: book.bookId, detailUrl: book.detailUrl, searchRequestId: book.searchRequestId,
+    sourceRuleVersion: book.sourceRuleVersion, category: book.category, title: book.title, author: book.author,
+    variables: book.variables,
+  };
+  if (book.admittedOrder !== undefined) snapshot.admittedOrder = book.admittedOrder;
+  if (book.acquisition !== undefined) snapshot.acquisition = book.acquisition;
+  if (book.groupKey !== undefined) snapshot.groupKey = book.groupKey;
+  if (book.authorIdentity !== undefined) snapshot.authorIdentity = book.authorIdentity;
+  if (book.coverUrl !== undefined) snapshot.coverUrl = book.coverUrl;
+  if (book.intro !== undefined) snapshot.intro = book.intro;
+  if (book.kind !== undefined) snapshot.kind = book.kind;
+  if (book.latestChapterTitle !== undefined) snapshot.latestChapterTitle = book.latestChapterTitle;
+  return snapshot;
+}
 
 export interface SearchResultDisplayFacts {
   queryRevision: number;

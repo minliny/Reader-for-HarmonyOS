@@ -1,3 +1,5 @@
+import type { BookGroup } from '../application/BookshelfManagementGateway';
+
 export type BookshelfFilterDimension = 'content' | 'source';
 export type BookshelfContentFilter = 'all' | 'text' | 'manga';
 export type BookshelfSourceFilter = 'all' | 'local' | 'online';
@@ -265,4 +267,39 @@ export function resolveBookshelfFilterDisplayState(
     showFilteredEmpty: displayedBookCount === 0 && hasActive && !input.filterRefreshing && !input.filterFailed,
     listDimmed: false,
   };
+}
+
+export type BookshelfGroupSelection = 'ignore' | 'dismiss' | 'assign';
+
+export function bookshelfGroupSelection(
+  selected: string,
+  current: string,
+  groups: readonly BookGroup[],
+  writeBlocked: boolean,
+): BookshelfGroupSelection {
+  if (writeBlocked) return 'ignore';
+  if (selected === current) return 'dismiss';
+  if (selected.length === 0 || groups.some(group => group.groupName === selected)) return 'assign';
+  return 'ignore';
+}
+
+/** Native actors can outlive a route. Sample the opening when they dispatch
+ * an event and keep that opening for work completed after an animation. */
+export class BookshelfInputAdmission {
+  private readonly generation: () => number;
+  private readonly interactive: (navigation: number) => boolean;
+
+  constructor(generation: () => number, interactive: (navigation: number) => boolean) {
+    this.generation = generation;
+    this.interactive = interactive;
+  }
+
+  begin(): number | undefined {
+    const navigation = this.generation();
+    return this.interactive(navigation) ? navigation : undefined;
+  }
+
+  isCurrent(opening: number): boolean {
+    return opening === this.generation() && this.interactive(opening);
+  }
 }

@@ -8,54 +8,81 @@ import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabil
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import {
+  readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom,
+} from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerStandardPageSpec } from '../../../ui/layout/ReaderPageShell';
-import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import {
+  ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry,
+} from '../../../ui/layout/ReaderPageGeometry';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { resolveSourceManagementLayout, SOURCE_FOOTER_ACTION_HEIGHT, SOURCE_ROW_ACTION_GAP, SOURCE_ROW_ICON_WIDTH, type SourceManagementLayout } from '../presentation/SourceManagementLayout';
-import { sourceManagementFilterKey, copySourceManagementScroll, type SourceManagementScrollState } from '../presentation/SourceManagementScrollState';
-import { sourceV9DisplayUrl, sourceV9ReportTone, sourceV9Supports, type SourceV9Counts, type SourceV9ListAction, type SourceV9Projection, type SourceV9View } from '../presentation/SourceManagementV9';
+import {
+  resolveSourceManagementLayout, SOURCE_FOOTER_ACTION_HEIGHT, SOURCE_ROW_ACTION_GAP, SOURCE_ROW_ICON_WIDTH,
+  type SourceManagementLayout,
+} from '../presentation/SourceManagementLayout';
+import {
+  sourceManagementFilterKey, copySourceManagementScroll, type SourceManagementScrollState,
+  type SourceManagementViewState, type SourceToolsEntry,
+} from '../presentation/SourceJourneyPresentation';
+import {
+  sourceV9DisplayUrl, sourceV9ReportTone, sourceV9Supports, type SourceV9Counts, type SourceV9ListAction,
+  type SourceV9Projection, type SourceV9View,
+} from '../presentation/SourceManagementV9';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { resolveReaderLabeledIconActionSpec } from '../../../ui/controls/ReaderLabeledIconActionSpecs';
-import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL,
-  readerLineHeightFp,
+import {
+  TYPE_SOURCE_MANAGEMENT_ROW_TITLE, TYPE_SOURCE_MANAGEMENT_ROW_URL, readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
-import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { type BookSource } from '../../../common/SourceContracts';
+import {
+  ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset,
+} from '../../../ui/layout/ReaderScrollLayout';
+import type { BookSource } from '../../../common/SourceContracts';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
 import { diffKeyedList, type KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
-import { sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions, sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor, SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState, type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation, type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView } from '../application/SourceVerificationContracts';
+import {
+  ReaderSourceTextMetrics, type SourceTextLayoutLabel, type SourceTextLayoutScope,
+} from '../presentation/ReaderSourceTextMetrics';
+import {
+  sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions,
+  sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor,
+  SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState,
+  type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation,
+  type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView,
+} from '../application/SourceVerificationContracts';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { SourceV9CircleCheck, SourceV9DetectButton, SourceV9TypeSeal } from './SourceV9Chrome';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
-import { TOK_BORDER_W, TOK_SPACE_CONTROL_INLINE, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import {
+  TOK_BORDER_W, TOK_SPACE_CONTROL_INLINE, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS,
+} from '../../../ui/foundation/ReaderTokens';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { SourceManagementSearchField, SourceManagementFilters, SourceManagementCategoryFilter,
-  type SourceManagementFiltersOwner } from './SourceManagementFiltersAndGroupSheet';
-import { SourceManagementReadState, SourceManagementRetainedReadFeedback, SourceManagementStatusAction,
-  type SourceManagementRecoveryOwner } from './SourceManagementRecoveryBanner';
-import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
+import {
+  SourceManagementSearchField, SourceManagementFilters, SourceManagementCategoryFilter,
+  type SourceManagementFiltersOwner,
+} from './SourceManagementFiltersAndGroupSheet';
+import {
+  SourceManagementReadState, SourceManagementRetainedReadFeedback, SourceManagementStatusAction,
+  type SourceManagementRecoveryOwner,
+} from './SourceManagementRecoveryBanner';
 
 const SOURCE_TEXT_ROLES = ['status/all', 'category/all', 'row/title',
   'row/domain', 'footer/manage', 'footer/add'];
 const SOURCE_RESERVED_TEXT_ROLES = ['row/domain'];
 export type SourceTextOptions = (role: string, sourceId?: string, text?: string) => TextOptions | undefined;
 
-export type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
+export type { SourceTextLayoutScope } from "../presentation/ReaderSourceTextMetrics";
 
 function sourceListItemSignature(source: BookSource): string {
   return `${source.name}-${source.baseUrl}-${source.group ?? ''}-${source.category}-` +

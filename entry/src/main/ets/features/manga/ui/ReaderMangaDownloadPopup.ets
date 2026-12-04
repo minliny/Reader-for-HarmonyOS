@@ -1,6 +1,10 @@
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
+import {
+  EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery,
+} from '../../../app/services/ReadingDirectoryRecovery';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import {
+  READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot,
+} from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantNativeAudit';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderInsetsVp, ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -9,9 +13,21 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { READER_MANGA_DOWNLOAD_POPUP, ReaderMangaDownloadPopupRecipe } from './ReaderMangaDownloadPopupSpec';
 import { MangaDownloadOperationsPanel } from './MangaDownloadOperationsPanel';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
+
+/** Layout for the manga catalog download popup.
+ * ArkUI owns anchoring, dismissal and native popup lifecycle. */
+export class ReaderMangaDownloadPopupRecipe {
+  readonly anchorSize: number = 44;
+  readonly iconSize: number = 20;
+  readonly maxWidth: number = 240;
+  readonly maxHeight: number = 340;
+  readonly padding: number = 8;
+  readonly radius: number = 16;
+  readonly borderWidth: number = 1;
+}
+export const READER_MANGA_DOWNLOAD_POPUP = new ReaderMangaDownloadPopupRecipe();
 
 /** Finite catalog popup adapter. The parent owns session/generation admission
  * and all download mutations; the existing panel owns loading/error/actions. */

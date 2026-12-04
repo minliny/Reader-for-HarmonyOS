@@ -7,7 +7,7 @@ import type { BookshelfProjectionSnapshot } from '../application/BookshelfProjec
 import type { BookshelfDataState, BookshelfFilter, BookshelfRemovalTarget,
   BookshelfRemoveBatchOutcome, BookshelfRemoveOutcome } from '../application/BookshelfFlowGateway';
 import { EMPTY_BOOKSHELF_OPERATION_SNAPSHOT, type BookshelfOperationSnapshot } from '../application/BookshelfOperationOwner';
-import type { BookshelfFileDrop } from '../application/BookshelfFileDrop';
+import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { LOCAL_IMPORT_PRESENTATION_KEY } from './LocalImportPresentationOwner';
 import { ShelfBookPresentation } from './ShelfBookPresentation';
 

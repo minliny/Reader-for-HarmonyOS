@@ -1,8 +1,10 @@
 import { SearchViewState } from '../presentation/SearchViewState';
-import { SearchPublication } from '../presentation/SearchPublication';
-import { SearchOrchestrator, type SearchContinuationObserver, type SearchObsoleteWorkObserver, type SearchSourceRetryObservation, type SearchWriteLease } from './SearchOrchestrator';
+import { SearchPublication, type SearchPresentation } from '../presentation/SearchPresentation';
+import {
+  SearchOrchestrator, type SearchContinuationObserver, type SearchObsoleteWorkObserver,
+  type SearchSourceRetryObservation, type SearchWriteLease,
+} from './SearchOrchestrator';
 import type { SearchSource } from './SearchGateway';
-import type { SearchPresentation } from '../presentation/SearchPresentation';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 

@@ -13,7 +13,7 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { SearchHistoryStatus } from '../presentation/SearchPresentation';
-import { SearchHistoryGeometry, SearchHistoryPanelLayout } from './SearchHistoryGeometry';
+import { SearchHistoryGeometry, SearchHistoryPanelLayout } from './SearchFilterGeometry';
 
 /** A bounded non-scrolling history panel showing at most 6 complete rows. */
 @Component

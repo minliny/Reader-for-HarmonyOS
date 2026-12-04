@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as pinch from '../../entry/src/main/ets/features/manga/ui/MangaViewportPinch.ts';
+import * as pinch from '../../entry/src/main/ets/features/manga/ui/MangaStripProjection.ts';
 
 test('pinch retains the image point beneath an off-center gesture across scale changes', () => {
   const center = { x: 120, y: 150 };

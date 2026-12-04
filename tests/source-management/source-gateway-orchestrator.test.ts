@@ -24,7 +24,7 @@ import {
   sourceV9AuthenticationDenied,
   sourceV9Supports,
 } from '../../entry/src/main/ets/features/source/presentation/SourceManagementV9.ts';
-import { storedSourceTransferEvidence } from '../../entry/src/main/ets/features/source/application/SourceTransferPublication.ts';
+import { storedSourceTransferEvidence } from '../../entry/src/main/ets/features/source/application/SourceV9TransferState.ts';
 import {
   MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
   parseBookSourceDocument,
@@ -160,11 +160,9 @@ function loadSourceOrchestratorModule(opts: { probeEnabled?: boolean } = {}) {
   class StubRuntimeOwner {
     static isCurrent(owner: unknown) { return owner !== undefined; }
   }
-  class SourceInitialMembershipUnconfirmed extends Error {}
   const hilog = { warn() {}, info() {}, error() {}, debug() {} };
   const mod = new Function(
     'SourceGateway',
-    'SourceInitialMembershipUnconfirmed',
     'decideSourceOpenRead',
     'SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS',
     'projectSourceV9Check',
@@ -192,13 +190,11 @@ function loadSourceOrchestratorModule(opts: { probeEnabled?: boolean } = {}) {
     'SourceLoginSession',
     stripped('features/source/application/SourceOrchestratorVerification.ts') + '\n' +
       stripped('features/source/application/SourceCheckProjectionStore.ts') + '\n' +
-      stripped('features/source/application/SourceOrchestratorLoginFlow.ts') + '\n' +
       stripped('features/source/application/SourceOrchestratorMutations.ts') + '\n' +
       stripped('features/source/application/SourceOrchestrator.ets') +
       '; return { SourceOrchestrator };',
   )(
     SourceGateway,
-    SourceInitialMembershipUnconfirmed,
     decideSourceOpenRead,
     SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS,
     projectSourceV9Check,

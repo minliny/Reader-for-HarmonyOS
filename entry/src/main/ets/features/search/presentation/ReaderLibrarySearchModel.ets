@@ -1,5 +1,5 @@
 import type { SearchHistoryStatus } from './SearchPresentation';
-import { formatSearchInitialEmptyHint } from './SearchSourceDisplay';
+import { formatSearchInitialEmptyHint } from './SearchResultProjection';
 import type { ReaderUIVerificationChannel } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 
 export const READER_LIBRARY_SEARCH_BACK_FOCUS_ID: string = 'reader-library-search-back';

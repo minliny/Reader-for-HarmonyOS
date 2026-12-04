@@ -4,7 +4,7 @@ import { BookshelfCatalogPresentation } from '../presentation/BookshelfCatalogPr
 import { BookshelfEmptyPage } from './BookshelfEmptyPage';
 import { BookshelfMutationPresentation } from '../presentation/BookshelfMutationPresentation';
 import { BookshelfPage } from './BookshelfPage';
-import type { BookshelfFileDrop } from '../application/BookshelfFileDrop';
+import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { BookshelfReadPresentation } from '../presentation/BookshelfReadPresentation';
 import { BookshelfShell } from './BookshelfShell';
 import { BookshelfStatusContent } from './BookshelfStatusContent';

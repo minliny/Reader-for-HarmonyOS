@@ -33,12 +33,10 @@ import { sourceV9CheckStepText, sourceV9DisplayUrl, sourceV9LatestReport } from 
 import {
   buildSourceCheckEntries, formatSourceCheckDuration, isSourceCheckRowDone, isSourceCheckRowPassed,
   mergeUpdatedCheckRows, SOURCE_V9_CHECK_KEYWORD_OPTIONS, sourceCheckDisplaySteps, sourceCheckOutcomeRow,
-  sourceCheckRowDisplaySteps, sourceCheckRowTotalDurationMs, sourceCheckStepTitle,
-  type SourceV9CheckChoice, type SourceV9CheckFilter, type SourceV9CheckRowEntry,
+  sourceCheckRowDisplaySteps, sourceCheckRowTotalDurationMs, sourceCheckStepTitle, type SourceV9CheckChoice,
+  type SourceV9CheckFilter, type SourceV9CheckRowEntry, recordSourceV9Check, runSourceV9Checks,
+  SOURCE_V9_BATCH_CHECK_CONCURRENCY, type SourceV9CheckRow,
 } from '../presentation/SourceV9CheckPresentation';
-import {
-  recordSourceV9Check, runSourceV9Checks, SOURCE_V9_BATCH_CHECK_CONCURRENCY, type SourceV9CheckRow,
-} from '../presentation/SourceV9CheckRun';
 import { SourceV9SegmentedTrack, SourceV9TypeSeal, type SourceV9SegmentChoice } from './SourceV9Chrome';
 
 export { SourceV9ReportSteps } from './SourceV9ReportSteps';

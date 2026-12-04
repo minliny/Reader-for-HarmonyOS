@@ -4,7 +4,7 @@ import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.t
 import {
   BookshelfLocalMetricsBackfill,
   localBookNeedsScalarMetrics,
-} from '../../entry/src/main/ets/features/bookshelf/application/BookshelfLocalMetricsBackfill.ts';
+} from '../../entry/src/main/ets/features/bookshelf/application/BookshelfProjectionOwner.ts';
 
 function flushMicrotasks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 10));

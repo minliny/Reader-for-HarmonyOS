@@ -11,7 +11,7 @@ import type {
   SourceCheckOutcome,
   SourceDefinitionSnapshot,
 } from '../../../common/SourceContracts';
-import type { SourceCheckCapture, SourceDefinitionReader } from './SourceOrchestratorTypes';
+import type { SourceCheckCapture, SourceDefinitionReader } from './SourceOrchestrator';
 import { observeOfflineDetectResult } from './SourceOrchestratorVerification';
 
 export function sourceCheckSignature(source: BookSource): string {

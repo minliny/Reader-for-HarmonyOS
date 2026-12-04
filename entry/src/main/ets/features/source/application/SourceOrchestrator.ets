@@ -1,71 +1,124 @@
 import {
-  SourceGateway,
-  type BookSource,
-  type SourceCheckHistoryEntry,
-  type SourceCheckOutcome,
-  type SourceDefinitionSnapshot,
-  type SourceDeleteOutcome,
-  type SourceGroupCatalogData,
-  type SourceGroupMutateData,
-  type SourceGroupMutateParams,
-  type SourceImportSummary,
-  type SourceLoginInspection,
-  type SourceLoginSubmission,
-  type SourcePatch,
-  type SourceReportClearOutcome,
+  SourceGateway, type BookSource, type SourceCheckHistoryEntry, type SourceCheckOutcome,
+  type SourceDefinitionSnapshot, type SourceDeleteOutcome, type SourceGroupCatalogData, type SourceGroupMutateData,
+  type SourceGroupMutateParams, type SourceImportSummary, type SourceLoginInspection, type SourceLoginSubmission,
+  type SourcePatch, type SourceReportClearOutcome,
 } from './SourceGateway';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import { decideSourceOpenRead, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS } from './SourceReadPolicy';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
-import { SourceListIndex, SourceListPublication, SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
+import {
+  SourceListIndex, SourceListPublication, SourceToggleAdmission, type SourceToggleTicket,
+} from '../presentation/SourceListPublication';
 import type { BookSourceJsonSelection } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { projectOperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
+import {
+  projectOperationFacts, type CommitConfirmationKind, type OperationFacts,
+} from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
-import type {
-  PendingImportReadback,
-  RulesMutationSnapshot,
-  SourceCheckCapture,
-  SourceImportCompletion,
-  SourceManagementProjection,
-  SourceManagementStatusKind,
-  SourceV9CheckOptions,
-} from './SourceOrchestratorTypes';
+import type { SourceToggleObservationIdentity, SourceOfflineDetectAdmission } from './SourceVerificationContracts';
 import {
-  observeOfflineDetectAdmission,
-  observeSourceReadRetry,
-  observeSourceRecoveryControl,
-  observeSourceToggleAdmission,
-  observeSourceToggleSettled,
+  observeOfflineDetectAdmission, observeSourceReadRetry, observeSourceRecoveryControl, observeSourceToggleAdmission,
+  observeSourceToggleSettled, observeSourceRowLoginControl,
 } from './SourceOrchestratorVerification';
 import { SourceCheckProjectionStore } from './SourceCheckProjectionStore';
-import { runSourceLoginFlow, type SourceLoginFlowContext } from './SourceOrchestratorLoginFlow';
 import {
-  buildToggledSourceRows,
-  isPendingTransactionError,
-  runBookSourceImport,
-  runSourceBatchToggles,
-  runSourceDelete,
-  runSourceGroupMutation,
-  selectedSupportedSourceIds,
-  waitForCoreIdle,
-  type SourceBatchToggleFlowContext,
-  type SourceDeleteFlowContext,
-  type SourceGroupMutationFlowContext,
-  type SourceImportFlowContext,
+  buildToggledSourceRows, isPendingTransactionError, runBookSourceImport, runSourceBatchToggles, runSourceDelete,
+  runSourceGroupMutation, selectedSupportedSourceIds, waitForCoreIdle, type SourceBatchToggleFlowContext,
+  type SourceDeleteFlowContext, type SourceGroupMutationFlowContext, type SourceImportFlowContext,
   type SourceOrchestratorLogger,
 } from './SourceOrchestratorMutations';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 
-export type {
-  SourceImportCompletion,
-  SourceManagementProjection,
-  SourceManagementStatusKind,
-  SourceV9CheckOptions,
-} from './SourceOrchestratorTypes';
+export interface SourceLoginFlowContext {
+  presentationIdentity: string | undefined;
+  isCurrentSession(session: number): boolean;
+  isCurrentCheck(capture: SourceCheckCapture): boolean;
+  validateSourceCheck(capture: SourceCheckCapture, expected?: SourceDefinitionSnapshot): Promise<SourceDefinitionSnapshot | undefined>;
+  inspectLogin(sourceId: string, current: () => boolean): Promise<SourceLoginInspection>;
+  beginLoginForm(inspection: SourceLoginInspection): void;
+  setCheckProjection(id: string, state: 'unchecked' | 'checking' | 'passed' | 'failed', levels: string[], message: string): void;
+  isOriginalBlocked(): boolean;
+  receiptConfirmation(): CommitConfirmationKind | undefined;
+  openSourceLogin(
+    sourceId: string,
+    loginUrl: string,
+    sourceName: string,
+    current: () => boolean,
+    clearReport: () => Promise<boolean>,
+  ): Promise<void>;
+  clearLoginReport(capture: SourceCheckCapture): Promise<boolean>;
+  checkSource(sourceId: string, current: () => boolean): Promise<SourceCheckOutcome>;
+  applySourceCheckOutcome(outcome: SourceCheckOutcome, capture: SourceCheckCapture, checkedAtMs: number, completedLogin: boolean): boolean;
+  publishSourceCheckFailure(capture: SourceCheckCapture, state: 'unchecked' | 'failed', message: string): Promise<void>;
+  publishStatus(kind: SourceManagementStatusKind, message: string): void;
+  deleteCheckIfMatches(id: string, capture: SourceCheckCapture): void;
+  logger: SourceOrchestratorLogger;
+}
+
+export async function runSourceLoginFlow(
+  ctx: SourceLoginFlowContext,
+  source: BookSource,
+  loginUrl: string,
+  session: number,
+  capture: SourceCheckCapture,
+): Promise<void> {
+  try {
+    const definition = await ctx.validateSourceCheck(capture);
+    if (definition === undefined) return;
+    const inspection = await ctx.inspectLogin(source.sourceId, (): boolean => ctx.isCurrentCheck(capture));
+    if (!ctx.isCurrentCheck(capture)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+    if (inspection.mode === 'form') {
+      ctx.beginLoginForm(inspection);
+      ctx.setCheckProjection(source.sourceId, 'checking', [], '请填写登录信息并提交');
+      return;
+    }
+    if (inspection.mode === 'none') throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
+    const effectiveLoginUrl = inspection.loginUrl ?? loginUrl;
+    if (ctx.isCurrentSession(session)) {
+      observeSourceRowLoginControl(
+        ctx.presentationIdentity,
+        source,
+        loginUrl,
+        ctx.isOriginalBlocked(),
+        ctx.receiptConfirmation(),
+      );
+    }
+    await ctx.openSourceLogin(
+      source.sourceId,
+      effectiveLoginUrl,
+      source.name,
+      (): boolean => ctx.isCurrentCheck(capture),
+      (): Promise<boolean> => ctx.clearLoginReport(capture),
+    );
+    if (await ctx.validateSourceCheck(capture, definition) === undefined) return;
+    const outcome = await ctx.checkSource(
+      source.sourceId,
+      (): boolean => ctx.isCurrentCheck(capture),
+    );
+    if (await ctx.validateSourceCheck(capture, definition) !== undefined) {
+      ctx.applySourceCheckOutcome(outcome, capture, Date.now(), true);
+    }
+  } catch (error) {
+    const code = (error as SourceLoginError | undefined)?.code;
+    const detail = errorMessageOf(error);
+    const message = code === 'CANCELLED' || detail === 'SOURCE_LOGIN_SESSION_RETIRED'
+      ? '登录 / 验证已取消'
+      : detail === 'SOURCE_LOGIN_COOKIE_CLEAR_FAILED'
+        ? '未能清除登录态，请重新打开登录页后重试'
+        : `登录 / 验证失败：${detail}`;
+    await ctx.publishSourceCheckFailure(capture, 'unchecked', message);
+    if (code !== 'CANCELLED' && detail !== 'SOURCE_LOGIN_SESSION_RETIRED' && ctx.isCurrentCheck(capture)) {
+      ctx.publishStatus('warning', message);
+    }
+    ctx.logger.warn(`Source login/challenge ended without completion: sourceId=${source.sourceId} err=${detail}`);
+  } finally {
+    ctx.deleteCheckIfMatches(source.sourceId, capture);
+  }
+}
 
 const DOMAIN = 0x5244;
 let sourceProjectionGeneration: number = 0;
@@ -1116,4 +1169,71 @@ export class SourceOrchestrator {
       } catch (_) { /* Detached status subscriber is ignored. */ }
     }
   }
+}
+
+export type { RulesMutationSnapshot };
+
+export interface SourceV9CheckOptions {
+  mode: 'search' | 'explore';
+  levels: string[];
+  keyword: string;
+}
+
+export interface SourceCheckCapture {
+  sourceId: string;
+  sourceVersion?: string;
+  signature: string;
+  session: number;
+  active?: () => boolean;
+  definition?: SourceDefinitionSnapshot;
+  offlineDetect?: SourceOfflineDetectAdmission;
+}
+
+export interface SourceLoginError {
+  code?: string;
+}
+
+export interface SourceReadRetryObservation {
+  readonly phase: 'started' | 'settled';
+  readonly failedReadGeneration: number;
+  readonly startedReadGeneration: number;
+  readonly readGeneration: number;
+  readonly readFact: string;
+  readonly count: number;
+}
+
+export interface PendingImportReadback {
+  readonly identity: number;
+  readonly sourceIds: string[];
+  readonly confirmedParts: number;
+}
+
+export interface ConfirmedSourceToggle {
+  id: string;
+  confirmation: CommitConfirmationKind;
+  cleanupWarning: string;
+}
+
+export interface SourceManagementProjection {
+  action: string;
+  sourceId: string;
+  receipt?: PersistedReceiptProjection<BookSource[]>;
+  readFacts?: OperationFacts<BookSource[]>;
+  confirmedParts?: number;
+  importIdentity?: number;
+  original?: RulesMutationSnapshot;
+  explicitLoading?: boolean;
+}
+
+export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
+
+export interface SourceImportCompletion {
+  importedCount: number;
+  refreshWarning?: string;
+  failureSummary?: string;
+}
+
+export interface SourceDefinitionReader {
+  readSourceDefinition(sourceId: string, admitted?: () => boolean): Promise<SourceDefinitionSnapshot | undefined>;
+  loadSources(sourceId?: string, includeReports?: boolean, current?: () => boolean): Promise<BookSource[]>;
 }

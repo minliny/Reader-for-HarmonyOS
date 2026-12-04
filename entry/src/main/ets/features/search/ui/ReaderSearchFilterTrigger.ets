@@ -1,4 +1,4 @@
-import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
+import { SEARCH_RESULT_GEOMETRY } from './SearchFilterGeometry';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { SearchContentType } from '../presentation/SearchViewState';
 

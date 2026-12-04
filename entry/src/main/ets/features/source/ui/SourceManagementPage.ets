@@ -3,30 +3,45 @@ import { readerKeyboardHostBottom } from '../../../ui/layout/ReaderKeyboardGeome
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerStableInteractiveSafeTop,
-  readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
+import {
+  readerStableInteractiveSafeTop, readerInteractiveSafeLeft, readerInteractiveSafeRight,
+} from '../../../ui/foundation/ReaderWindowMetrics';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
-import { consumeReaderControlKeyboardBack, readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
+import {
+  consumeReaderControlKeyboardBack, readerControlKeyboardVisible,
+} from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
-import { readerPageAreaLength, readerStandardPageSpec, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
+import {
+  readerPageAreaLength, readerStandardPageSpec, READER_STANDARD_PAGE_CONTENT_GAP,
+} from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
-import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from '../../../ui/layout/ReaderPageChromeFrame';
+import {
+  ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry,
+} from '../../../ui/layout/ReaderPageGeometry';
+import {
+  applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode,
+} from '../../../ui/layout/ReaderPageChromeFrame';
 import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { type SourceManagementScrollState } from '../presentation/SourceManagementScrollState';
-import { type SourceV9Counts, type SourceV9ListAction, type SourceV9View } from '../presentation/SourceManagementV9';
+import type {
+  SourceManagementScrollState, SourceManagementViewState, SourceToolsEntry,
+} from '../presentation/SourceJourneyPresentation';
+import type { SourceV9Counts, SourceV9ListAction, SourceV9View } from '../presentation/SourceManagementV9';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
-import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { type BookSource } from '../../../common/SourceContracts';
+import {
+  ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset,
+} from '../../../ui/layout/ReaderScrollLayout';
+import type { BookSource } from '../../../common/SourceContracts';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { sourceVerificationOpening, type SourceGeometryObservation, type SourceOverlayObservation, type SourceProjectionTrigger, type SourceV9ListReturnView, type SourceV9ListTransitionObservation } from '../application/SourceVerificationContracts';
+import {
+  sourceVerificationOpening, type SourceGeometryObservation, type SourceOverlayObservation,
+  type SourceProjectionTrigger, type SourceV9ListReturnView, type SourceV9ListTransitionObservation,
+} from '../application/SourceVerificationContracts';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -34,10 +49,19 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { SourceManagementFiltersOwner, SourceManagementFilterPaint, SourceManagementGroupSheet, SourceManagementMoreMenu, SourceManagementGroupSearch, SourceManagementGroupFooter, type SourceManagementFiltersHost } from './SourceManagementFiltersAndGroupSheet';
-import { SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, type SourceTextOptions, type SourceManagementListHost } from './SourceManagementListRow';
+import {
+  SourceManagementFiltersOwner, SourceManagementFilterPaint, SourceManagementGroupSheet, SourceManagementMoreMenu,
+  SourceManagementGroupSearch, SourceManagementGroupFooter, type SourceManagementFiltersHost,
+} from './SourceManagementFiltersAndGroupSheet';
+import {
+  SourceManagementListOwner, SourceManagementListPaint, SourceManagementList, type SourceTextOptions,
+  type SourceManagementListHost,
+} from './SourceManagementListRow';
 import { SourceManagementBatchFooter, SourceManagementBatchHeaderAction } from './SourceManagementBatchFooter';
-import { SourceManagementRecoveryOwner, SourceManagementRecoveryPaint, SourceManagementRecoveryBanner, type SourceManagementRecoveryHost } from './SourceManagementRecoveryBanner';
+import {
+  SourceManagementRecoveryOwner, SourceManagementRecoveryPaint, SourceManagementRecoveryBanner,
+  type SourceManagementRecoveryHost,
+} from './SourceManagementRecoveryBanner';
 
 let sourceTemporaryGeneration: number = 0;
 

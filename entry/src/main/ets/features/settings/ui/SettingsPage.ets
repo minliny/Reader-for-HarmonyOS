@@ -1,4 +1,4 @@
-import { createDefaultSettingsSnapshot, type SettingsSnapshot, type GeneralSettingsKey } from '../application/SettingsContracts';
+import { createDefaultSettingsSnapshot, type SettingsSnapshot, type GeneralSettingsKey } from '../application/SettingsGateway';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -46,7 +46,7 @@ import {
   readerAppBuildCopy,
   readerAppBuildDisplay,
   type ReaderAppBuildInfo,
-} from '../application/SettingsPlatformBridge';
+} from '../application/SettingsHost';
 import {
   SettingsAboutPage,
   SettingsDeveloperPage,

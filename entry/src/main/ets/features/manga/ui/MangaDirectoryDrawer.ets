@@ -8,8 +8,13 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { MangaDirectoryCurrentFooter } from './MangaDirectoryCurrentFooter';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryQuickMinimumListHeight } from '../../../ui/patterns/MangaDirectoryVisual';
-import { mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry } from './MangaDirectoryUtilityGeometry';
+import {
+  MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale, mangaDirectoryQuickMinimumListHeight,
+} from '../../../ui/patterns/MangaDirectoryVisual';
+import {
+  mangaDirectoryUtilityGeometry, type MangaDirectoryUtilityGeometry, mangaUsesPersistentDirectory,
+  mangaDirectoryColumnWidth,
+} from './MangaLayoutPolicy';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
@@ -17,20 +22,19 @@ import { ReaderDirectoryNavigationSurface } from '../../../app/composition/Reade
 import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import { mangaUsesPersistentDirectory, mangaDirectoryColumnWidth } from './MangaLayoutPolicy';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { mangaDirectoryDisplay } from '../../../ui/patterns/MangaDirectoryDisplay';
 import { MangaReadingDirectoryFallback } from './MangaReadingDirectoryFallback';
-import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import {
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
+} from '../../../ui/foundation/ReaderFontFamilies';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import type { ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type {
-  MangaChromeDirectory,
-  MangaDirectoryChapterNavigation,
-  MangaDirectoryPosition,
-  MangaDirectorySheetControls,
+  MangaChromeDirectory, MangaDirectoryChapterNavigation, MangaDirectoryPosition, MangaDirectorySheetControls,
   MangaViewportDirectory,
 } from './MangaReaderUiContracts';
+
 export type {
   MangaDirectoryChapterNavigation,
   MangaDirectoryPosition,

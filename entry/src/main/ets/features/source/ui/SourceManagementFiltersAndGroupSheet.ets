@@ -1,6 +1,9 @@
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import type { SourceProjectionTrigger, SourceV9ListReturnView } from '../application/SourceVerificationContracts';
-import type { SourceV9View } from '../presentation/SourceManagementV9';
+import {
+  type SourceV9View, projectSourceManagementV9, sourceV9Supports, type SourceV9Counts, type SourceV9ListAction,
+  type SourceV9Projection,
+} from '../presentation/SourceManagementV9';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
@@ -16,22 +19,25 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerOverlayListHeight, readerOverlayPanel } from '../../../ui/layout/ReaderOverlayGeometry';
-import { projectSourceManagementV9, sourceV9Supports, type SourceV9Counts, type SourceV9ListAction, type SourceV9Projection } from '../presentation/SourceManagementV9';
 import { TYPE_SELECT_SOURCE_GROUP_VALUE } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
-import { type BookSource } from '../../../common/SourceContracts';
+import type { BookSource } from '../../../common/SourceContracts';
 import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';
-import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderSourceTextMetrics, type SourceTextLayoutScope } from '../presentation/ReaderSourceTextMetrics';
+import {
+  READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation,
+  resolvePopupSpec,
+} from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
 import { ReaderSelectPanel } from '../../../ui/controls/ReaderSelectPanel';
-import { TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
+import {
+  TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS,
+} from '../../../ui/foundation/ReaderTokens';
 
 type SourceFilterTextLane = 'status' | 'category';
 

@@ -1,13 +1,42 @@
-import { copySourceManagementScroll, type SourceManagementScrollState } from './SourceManagementScrollState';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { BookSource } from '../application/SourceGateway';
 import { SourceHost } from '../application/SourceHost';
 import type { SourceV9ConfirmedImport } from '../application/SourceV9TransferOwner';
 import type { SourceV9ImportedReport } from '../application/SourceV9TransferState';
-import type { SourceImportCompletion, SourceManagementProjection,
-  SourceManagementStatusKind } from '../application/SourceOrchestrator';
-import { EMPTY_SOURCE_TOOLS_SNAPSHOT, SourceToolsOrchestrator, type SourceToolsSelection,
-  type SourceToolsSnapshot } from '../application/SourceToolsOrchestrator';
+import type {
+  SourceImportCompletion, SourceManagementProjection, SourceManagementStatusKind,
+} from '../application/SourceOrchestrator';
+import {
+  EMPTY_SOURCE_TOOLS_SNAPSHOT, SourceToolsOrchestrator, type SourceToolsSelection, type SourceToolsSnapshot,
+} from '../application/SourceToolsOrchestrator';
+
+export interface SourceManagementFilterValues {
+  searchQuery: string;
+  status: string;
+  category: string;
+  group: string;
+}
+
+export interface SourceManagementScrollState {
+  anchorId: string;
+  firstIndex: number;
+  itemY: number;
+  /** Native signed offset includes the negative contentStartOffset at the top. */
+  offset: number;
+  filterKey: string;
+  layoutKey: string;
+}
+
+export function sourceManagementFilterKey(filters: SourceManagementFilterValues): string {
+  return JSON.stringify([filters.searchQuery, filters.status, filters.category, filters.group]);
+}
+
+export function copySourceManagementScroll(value: SourceManagementScrollState | undefined): SourceManagementScrollState | undefined {
+  if (value === undefined || !Number.isFinite(value.firstIndex) || value.firstIndex < 0 ||
+    !Number.isFinite(value.itemY) || !Number.isFinite(value.offset)) return undefined;
+  return { anchorId: value.anchorId, firstIndex: Math.floor(value.firstIndex), itemY: value.itemY,
+    offset: value.offset, filterKey: value.filterKey, layoutKey: value.layoutKey };
+}
 
 export type SourceToolsEntry = 'header' | 'footer';
 

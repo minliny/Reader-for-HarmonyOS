@@ -3,11 +3,17 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { LocalBookSelectionFailure } from '../../../common/LocalBookImportContracts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { BookshelfFlowGateway, type BookshelfDataState, type BookshelfFilter, type BookshelfRemovalTarget,
-  type BookshelfRemoveOutcome, type BookshelfRemoveBatchOutcome, type BookshelfImportOutcome } from './BookshelfFlowGateway';
-import { LocalImportPresentationOwner, type LocalImportPresentation } from '../presentation/LocalImportPresentationOwner';
-import { BookshelfRemovalGateway } from './BookshelfRemovalGateway';
-import { BookshelfManagementIntentStore, isBookshelfRemovalMethod, type BookshelfManagementMutationState } from './BookshelfManagementIntentStore';
+import {
+  BookshelfFlowGateway, type BookshelfDataState, type BookshelfFilter, type BookshelfRemovalTarget,
+  type BookshelfRemoveOutcome, type BookshelfRemoveBatchOutcome, type BookshelfImportOutcome,
+  BookshelfRemovalGateway,
+} from './BookshelfFlowGateway';
+import {
+  LocalImportPresentationOwner, type LocalImportPresentation,
+} from '../presentation/LocalImportPresentationOwner';
+import {
+  BookshelfManagementIntentStore, isBookshelfRemovalMethod, type BookshelfManagementMutationState,
+} from './BookshelfManagementIntentStore';
 
 export interface BookshelfOperationSnapshot {
   generation: number;
