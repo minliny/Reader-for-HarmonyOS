@@ -6,8 +6,8 @@ import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFi
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type {
-  ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingTextStorageChapter,
-  ReadingImageCleanupFile, SharedDownloadStoragePolicy,
+  ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageFacts, ReadingTextStorageChapter,
+  ReadingImageCleanupFile, ReadingStorageLimits, SharedDownloadStoragePolicy,
 } from '../../../platform/reading-resources/ReadingImageDiskCache';
 
 export interface SharedDownloadStorageBindings {
@@ -44,12 +44,29 @@ export interface SettingsTextCleanupJournal {
   cleanupError?: string;
 }
 type Cleanup = 'clear' | 'capacity' | 'expiry';
+interface ImageChapter extends ReadingTextStorageChapter { contentBytes: number; cachedAtSeconds: number; }
+interface ReclaimableImages { bytes: number; textChapters: Set<string>; }
+interface HostImages {
+  chapters: ImageChapter[];
+  protectedChapters: ReadingTextStorageChapter[];
+  bookBytes: Map<string, number>;
+  totalBytes: number;
+  retainedBytes: number;
+  automaticTextBytes: number;
+  cleanable: ReclaimableImages[];
+  unattributed: boolean;
+  classificationKnown: boolean;
+}
 interface StorageView {
   inventory: ReadingImageStorageSnapshot;
+  images: HostImages;
+  availableBytes: number;
   bindings: SharedDownloadStorageBindings;
   current: () => boolean;
 }
+interface StoredLimits { version: number; limitMb?: number; cleanupAfterDays: number; }
 
+const MIB = 1024 * 1024;
 const PREFETCH_HEADROOM = 32 * 1024 * 1024;
 const CLEANUP_PARTIAL = 'TEXT_CACHE_CLEANUP_PARTIAL';
 
@@ -60,9 +77,8 @@ export class SharedDownloadStorageGateway {
   private maintenanceAt: number = 0;
   private legacy?: Promise<ReadingTextStorageChapter[]>;
   private measured?: Promise<DownloadStorageSummary>;
-  private inventory?: ReadingImageStorageSnapshot;
-  private imageBytes: Map<string, number | undefined> = new Map();
-  private unattributed: boolean = true;
+  private images?: StorageView;
+  private limits?: Promise<StoredLimits>;
   private acknowledged?: SettingsTextCleanupJournal;
 
   private readonly runtime: SharedDownloadStorageRuntime;
@@ -71,9 +87,51 @@ export class SharedDownloadStorageGateway {
   constructor(runtime: SharedDownloadStorageRuntime, disk: ReadingImageDiskCache) {
     this.runtime = runtime;
     this.disk = disk;
+    this.disk.setStorageLimits(async (): Promise<ReadingStorageLimits> => {
+      const settings = await this.readLimits();
+      return { capacityBytes: settings.limitMb === undefined ? undefined : settings.limitMb * MIB, expiryDays: settings.cleanupAfterDays };
+    });
   }
 
-  readPolicy(): Promise<SharedDownloadStoragePolicy> { return this.disk.readPolicy(); }
+  async readPolicy(): Promise<SharedDownloadStoragePolicy> {
+    const capacity = await this.disk.mangaStorageCapacity();
+    return { capacityBytes: capacity.cacheBudgetBytes, expiryDays: (await this.readLimits()).cleanupAfterDays };
+  }
+  private readLimits(): Promise<StoredLimits> {
+    this.limits ??= (async (): Promise<StoredLimits> => {
+      const context = this.runtime.getUIAbilityContext?.();
+      if (context === undefined) return { version: 1, cleanupAfterDays: 7 };
+      const row = await this.readJson<StoredLimits>(this.policyPath(), true);
+      if (row?.version === 1 && Number.isSafeInteger(row.cleanupAfterDays) && row.cleanupAfterDays >= 1 && row.cleanupAfterDays <= 365 &&
+        (row.limitMb === undefined || (Number.isSafeInteger(row.limitMb) && row.limitMb >= 128 && row.limitMb <= 10240))) return row;
+      return { version: 1, cleanupAfterDays: 7 };
+    })();
+    const pending = this.limits;
+    void pending.catch((): void => { if (this.limits === pending) this.limits = undefined; });
+    return pending;
+  }
+
+  private privatePath(name: string): string {
+    const context = this.runtime.getUIAbilityContext?.();
+    if (context === undefined) throw new Error('DOWNLOAD_STORAGE_PERSISTENCE_UNAVAILABLE');
+    return `${readerHostFilesDirectory(context.filesDir)}/${name}`;
+  }
+  private policyPath(): string { return this.privatePath('reader-offline/storage-policy.json'); }
+  private async readJson<T>(path: string, damagedAsEmpty: boolean = false): Promise<T | undefined> {
+    let content: string;
+    try {
+      if (damagedAsEmpty && (await fileIo.stat(path)).size > 65536) return undefined;
+      content = await fileIo.readText(path);
+    } catch (error) {
+      if ((error as BusinessError).code === 13900002) return undefined;
+      throw error;
+    }
+    try { return (JSON.parse(content) as T | null) ?? undefined; }
+    catch (error) { if (damagedAsEmpty) return undefined; throw error; }
+  }
+  private writeJson(path: string, value: object | null): Promise<void> {
+    return replaceReaderAtomicSnapshot(path, path.slice(0, path.lastIndexOf('/')), JSON.stringify(value));
+  }
   hasActiveMutation(): boolean { return this.writing > 0; }
   waitForActiveMutation(): Promise<void> { return this.tail; }
 
@@ -86,18 +144,18 @@ export class SharedDownloadStorageGateway {
       const required = capacity.systemReserveBytes + PREFETCH_HEADROOM;
       if (capacity.freeBytes < required || capacity.cacheBudgetBytes < PREFETCH_HEADROOM || !current()) return false;
       const usage = await this.summary();
-      return current() && revision === this.revision && owned?.() !== false && this.inventory !== undefined &&
-        this.disk.isReadingStorageInventoryCurrent(this.inventory) &&
+      return current() && revision === this.revision && owned?.() !== false && this.images !== undefined &&
+        this.disk.isReadingStorageInventoryCurrent(this.images.inventory) &&
         this.bytes(usage.automaticBytes) <= capacity.cacheBudgetBytes - PREFETCH_HEADROOM &&
         this.bytes(usage.availableBytes) >= required;
     } catch (_) { return false; }
   }
 
   bookImageBytes(sourceId: string, bookId: string): number | undefined {
-    if (this.inventory === undefined || !this.disk.isReadingStorageInventoryCurrent(this.inventory)) return undefined;
-    const key = JSON.stringify([sourceId, bookId]);
-    if (this.imageBytes.has(key)) return this.imageBytes.get(key);
-    return this.unattributed ? undefined : 0;
+    const images = this.images;
+    if (images === undefined || !this.disk.isReadingStorageInventoryCurrent(images.inventory)) return undefined;
+    const books = images.images.bookBytes;
+    return books.get(JSON.stringify([sourceId, bookId])) ?? (images.images.unattributed ? undefined : 0);
   }
 
   async restoreLegacyProtection(): Promise<void> { await this.completedQueue(); }
@@ -150,19 +208,12 @@ export class SharedDownloadStorageGateway {
       const view = await this.storageView(current);
       const data = (await this.runtime.request('cache.storage.summary', this.params(view), { timeoutMs: 30000 })).data;
       this.check(data);
-      const retained = new Set(view.bindings.retainedChapters.map(chapter => this.key(chapter)));
-      const protectedChapters = new Set(view.bindings.protectedChapters.concat(this.chapters(data['protectedChapters']))
-        .map(chapter => this.key(chapter)));
-      const images = await this.disk.readingStorageSummary(view.inventory, chapter => ({
-        retained: chapter.sourceId === 'local' || retained.has(this.key(chapter)), inUse: protectedChapters.has(this.key(chapter)),
-      }));
-      this.imageBytes = await this.disk.readingStorageBookIndex(view.inventory);
-      this.unattributed = this.disk.hasUnattributedReadingStorageFiles(view.inventory);
-      this.inventory = view.inventory;
+      const { images, availableBytes } = view;
+      const cleanable = this.cleanableBytes(view, this.chapters(data['protectedChapters']));
+      this.images = view;
       return { totalBytes: this.sum(data['totalBytes'], images.totalBytes), retainedBytes: this.sum(data['retainedBytes'], images.retainedBytes),
-        automaticBytes: this.sum(data['automaticBytes'], images.automaticBytes),
-        cleanableBytes: images.cleanableBytes === undefined ? undefined : this.sum(data['cleanableBytes'], images.cleanableBytes),
-        availableBytes: images.availableBytes };
+        automaticBytes: this.sum(data['automaticBytes'], images.totalBytes - images.retainedBytes),
+        cleanableBytes: cleanable === undefined ? undefined : this.sum(data['cleanableBytes'], cleanable), availableBytes };
     };
     const promise = work();
     this.measured = promise;
@@ -173,7 +224,18 @@ export class SharedDownloadStorageGateway {
 
   configurePolicy(policy: SharedDownloadStoragePolicy): Promise<SharedDownloadStoragePolicyResult> {
     return this.serial(async (): Promise<SharedDownloadStoragePolicyResult> => {
-      const saved = await this.disk.configurePolicy(policy);
+      const capacity = await this.disk.mangaStorageCapacity();
+      const limitMb = policy.capacityBytes === capacity.cacheBudgetBytes ? (await this.readLimits()).limitMb : policy.capacityBytes / MIB;
+      const maximum = capacity.totalBytes === undefined ? 10240 : Math.min(10240, (capacity.totalBytes - capacity.systemReserveBytes) / MIB);
+      if (!Number.isSafeInteger(policy.expiryDays) || policy.expiryDays < 1 || policy.expiryDays > 365 ||
+        (limitMb !== undefined && (!Number.isSafeInteger(limitMb) || limitMb < 128 || limitMb > maximum)))
+        throw new Error('MANGA_CACHE_STORAGE_POLICY_INVALID');
+      const file = this.policyPath(), parent = file.slice(0, file.lastIndexOf('/'));
+      if (!await fileIo.access(parent)) await fileIo.mkdir(parent, true);
+      const limits: StoredLimits = { version: 1, limitMb, cleanupAfterDays: policy.expiryDays };
+      await this.writeJson(file, limits);
+      this.limits = Promise.resolve(limits);
+      const saved = await this.readPolicy();
       try { await this.clean('expiry'); await this.clean('capacity'); }
       catch (_) { return { capacityBytes: saved.capacityBytes, expiryDays: saved.expiryDays, maintenanceMessage: '设置已保存，自动清理暂未完成' }; }
       return saved;
@@ -203,15 +265,11 @@ export class SharedDownloadStorageGateway {
         const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
         let capacity = policy.capacityBytes;
         if (reason === 'capacity') {
-          const retained = new Set(view.bindings.retainedChapters.map(chapter => this.key(chapter)));
-          const protectedChapters = new Set(view.bindings.protectedChapters.map(chapter => this.key(chapter)));
-          const usage = await this.disk.readingStorageSummary(view.inventory, chapter => ({
-            retained: chapter.sourceId === 'local' || retained.has(this.key(chapter)), inUse: protectedChapters.has(this.key(chapter)),
-          }));
-          if (!usage.classificationKnown || usage.cleanableBytes === undefined) throw new Error('DOWNLOAD_STORAGE_OWNERSHIP_UNAVAILABLE');
-          const textImages = view.inventory.hostImageChapters.filter(chapter => chapter.sourceId !== 'local' && !retained.has(this.key(chapter)))
-            .reduce((sum, chapter) => sum + chapter.contentBytes, 0);
-          capacity = Math.max(0, capacity - Math.max(0, usage.automaticBytes - textImages));
+          const images = view.images;
+          if (!images.classificationKnown || !this.disk.isReadingStorageInventoryCurrent(view.inventory))
+            throw new Error('DOWNLOAD_STORAGE_OWNERSHIP_UNAVAILABLE');
+          const other = images.totalBytes - images.retainedBytes - images.automaticTextBytes;
+          capacity = Math.max(0, capacity - Math.max(0, other));
         }
         const data = await this.cleanupCore(view, reason, policy.expiryDays, capacity);
         removed = this.sum(removed, data['removedContentBytes']);
@@ -230,15 +288,8 @@ export class SharedDownloadStorageGateway {
 
   async readSettingsTextCleanup(): Promise<SettingsTextCleanupJournal | undefined> {
     if (this.acknowledged !== undefined) return this.acknowledged;
-    const path = this.settingsPath();
-    let encoded: string;
-    try { encoded = await fileIo.readText(path); }
-    catch (error) {
-      if ((error as BusinessError).code === 13900002) return undefined;
-      throw error;
-    }
-    const journal = JSON.parse(encoded) as SettingsTextCleanupJournal | null;
-    if (journal === null) return undefined;
+    const journal = await this.readJson<SettingsTextCleanupJournal>(this.settingsPath());
+    if (journal === undefined) return undefined;
     if (journal.version !== 2 || journal.scope !== 'text' ||
       !['pending', 'core_confirmed', 'host_completed', 'confirmed'].includes(journal.phase))
       throw new Error('TEXT_CACHE_CLEANUP_JOURNAL_INVALID');
@@ -328,32 +379,75 @@ export class SharedDownloadStorageGateway {
     return result;
   }
 
-  private settingsPath(): string {
-    const context = this.runtime.getUIAbilityContext?.();
-    if (context === undefined) throw new Error('TEXT_CACHE_CLEANUP_PERSISTENCE_UNAVAILABLE');
-    return `${readerHostFilesDirectory(context.filesDir)}/reader-settings-text-cleanup-v2.json`;
-  }
-
-  private writeSettings(journal?: SettingsTextCleanupJournal): Promise<void> {
-    const path = this.settingsPath();
-    return replaceReaderAtomicSnapshot(path, path.slice(0, path.lastIndexOf('/')), JSON.stringify(journal ?? null));
-  }
+  private settingsPath(): string { return this.privatePath('reader-settings-text-cleanup-v2.json'); }
+  private writeSettings(journal?: SettingsTextCleanupJournal): Promise<void> { return this.writeJson(this.settingsPath(), journal ?? null); }
 
   private async storageView(current: () => boolean = (): boolean => true): Promise<StorageView> {
-    const inventory = await this.disk.captureReadingStorageInventory();
-    const retained = await this.completedQueue();
-    const binding = await this.runtime.readDownloadStorageBindings();
-    const active = inventory.hostImageChapters.filter(chapter => this.runtime.protectsDownloadStorageChapter?.(chapter) === true);
-    const bindings: SharedDownloadStorageBindings = {
-      retainedChapters: this.unique(binding.retainedChapters),
-      protectedChapters: this.unique(binding.protectedChapters.concat(retained, inventory.protectedChapters, active)),
-    };
-    return { inventory, bindings, current };
+    const [inventory, legacyProtection, binding] = await Promise.all([
+      this.disk.captureReadingStorageInventory(), this.completedQueue(), this.runtime.readDownloadStorageBindings(),
+    ]);
+    const facts = await this.disk.readingStorageFacts(inventory);
+    const protectedText = this.unique(binding.protectedChapters.concat(legacyProtection));
+    const images = this.projectImages(facts, new Set(binding.retainedChapters.map(chapter => this.key(chapter))),
+      new Set(protectedText.map(chapter => this.key(chapter))));
+    const bindings: SharedDownloadStorageBindings = { retainedChapters: this.unique(binding.retainedChapters),
+      protectedChapters: this.unique(protectedText.concat(images.protectedChapters)) };
+    return { inventory, bindings, images, availableBytes: facts.availableBytes, current };
+  }
+
+  private projectImages(facts: ReadingImageStorageFacts, retained: Set<string>, protectedText: Set<string>): HostImages {
+    const chapters = new Map<string, ImageChapter>(), bookBytes = new Map<string, number>();
+    const active = new Map<string, ReadingTextStorageChapter>(), cleanable: ReclaimableImages[] = [];
+    let totalBytes = 0, retainedBytes = 0, automaticTextBytes = 0, unattributed = false, classificationKnown = true;
+    for (const aliases of facts.physicalFiles) {
+      const bytes = aliases[0].size, books = new Set<string>(), textChapters = new Set<string>();
+      let keep = false, release = true;
+      for (const file of aliases) {
+        if (file.live) release = false;
+        if (file.textOwner !== undefined) {
+          const chapter = file.textOwner, key = this.key(chapter);
+          const row: ImageChapter = chapters.get(key) ?? { sourceId: chapter.sourceId, bookId: chapter.bookId,
+            chapterIndex: chapter.chapterIndex, contentBytes: 0, cachedAtSeconds: 0 };
+          if (!textChapters.has(key)) row.contentBytes += bytes;
+          row.cachedAtSeconds = Math.max(row.cachedAtSeconds, Math.floor(Number(file.mtime) / 1e9));
+          chapters.set(key, row); textChapters.add(key);
+          books.add(JSON.stringify([chapter.sourceId, chapter.bookId]));
+          if (file.live || aliases.length > 1 || this.runtime.protectsDownloadStorageChapter?.(chapter) === true) active.set(key, chapter);
+          if (chapter.sourceId === 'local' || retained.has(key)) keep = true;
+          if (protectedText.has(key) || active.has(key)) release = false;
+        } else if (file.owners.length > 0) {
+          for (const owner of file.owners) {
+            books.add(JSON.stringify([owner.sourceId, owner.bookId]));
+            const status = facts.mangaClass(owner);
+            if (status === undefined || status === 'unknown' || status === 'missing') classificationKnown = false;
+            if (!file.external && status === 'download') keep = true;
+            if (status !== 'cache') release = false;
+          }
+        } else {
+          release = false;
+          if (!file.path.includes('/.clear/')) { unattributed = true; classificationKnown = false; }
+        }
+      }
+      if (!keep && textChapters.size > 0) automaticTextBytes += bytes;
+      for (const book of books) bookBytes.set(book, (bookBytes.get(book) ?? 0) + bytes);
+      totalBytes += bytes;
+      if (keep) retainedBytes += bytes;
+      else if (release) cleanable.push({ bytes, textChapters });
+    }
+    return { chapters: Array.from(chapters.values()), protectedChapters: Array.from(active.values()), bookBytes, cleanable,
+      totalBytes, retainedBytes, automaticTextBytes, unattributed, classificationKnown };
+  }
+
+  private cleanableBytes(view: StorageView, protectedChapters: ReadingTextStorageChapter[]): number | undefined {
+    if (!this.disk.isReadingStorageInventoryCurrent(view.inventory)) return undefined;
+    const protectedKeys = new Set(protectedChapters.map(chapter => this.key(chapter)));
+    return view.images.cleanable.reduce((sum, item) => sum +
+      (Array.from(item.textChapters).some(key => protectedKeys.has(key)) ? 0 : item.bytes), 0);
   }
 
   private params(view: StorageView): JsonObject {
     const { retainedChapters, protectedChapters } = view.bindings;
-    const host = view.inventory.hostImageChapters;
+    const host = view.images.chapters;
     if (Math.max(retainedChapters.length, protectedChapters.length, host.length) > 100000) throw new Error('DOWNLOAD_STORAGE_SCOPE_CAPACITY');
     return { retainedChapters, protectedChapters, hostImageChapters: host };
   }

@@ -7,6 +7,7 @@ import {
   isPrivateNetworkTarget,
   isWebDavLanAddress,
   normalizeCharsetLabel,
+  publishCoreResponseAsset,
   redirectMethodDecision,
   resolveResponseCharset,
   retryBackoffMillis,
@@ -80,35 +81,10 @@ export function buildResponse(
     result['bodyBase64'] = new util.Base64Helper().encodeToStringSync(response.bytes);
   }
   if (binaryBody && response.bytes.length > 0 && binarySink === undefined && assetSink !== undefined) {
-    let assetId: number | undefined;
-    try {
-      assetId = assetSink.bridge.begin(assetSink.requestId, assetSink.operationId, response.bytes.byteLength);
-      const chunkBytes = 1024 * 1024;
-      for (let offset = 0; offset < response.bytes.byteLength; offset += chunkBytes) {
-        assetSink.bridge.write(
-          assetSink.requestId,
-          assetSink.operationId,
-          assetId,
-          response.bytes.subarray(offset, Math.min(response.bytes.byteLength, offset + chunkBytes)),
-        );
-      }
-      const committedBytes = assetSink.bridge.commit(assetSink.requestId, assetSink.operationId, assetId);
-      if (committedBytes !== response.bytes.byteLength) {
-        throw new Error('Core response asset length mismatch after commit');
-      }
-      result['body'] = '';
-      result['bodyAsset'] = {
-        assetId,
-        operationId: assetSink.operationId,
-        bytes: committedBytes,
-        contentType: contentType ?? undefined,
-      };
-    } catch (error) {
-      if (assetId !== undefined) {
-        try { assetSink.bridge.release(assetSink.requestId, assetSink.operationId, assetId); } catch (_) { /* Core teardown owns cleanup. */ }
-      }
-      throw error;
-    }
+    const assetId = publishCoreResponseAsset(assetSink, response.bytes);
+    result['body'] = '';
+    result['bodyAsset'] = { assetId, operationId: assetSink.operationId, bytes: response.bytes.byteLength,
+      contentType: contentType ?? undefined };
   }
   if (sessionId !== null) {
     result['session'] = { id: sessionId };

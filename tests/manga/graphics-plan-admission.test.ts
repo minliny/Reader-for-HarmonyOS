@@ -40,3 +40,26 @@ test('v2 JPEG and RGB565 admit rectangles with the same coverage as legacy strip
   rectangles[0].target.top--;
   assert.throws(() => validateMangaGraphicsPlan(v2), /MANGA_GRAPHICS_COVERAGE/);
 });
+
+test('Core asset upload preserves chunk bounds and releases an operation whose owner retires', async () => {
+  const { publishCoreResponseAsset } = await import('../../entry/src/main/ets/platform/network/HttpTransportPolicy.ts');
+  const chunk = 1024 * 1024, bytes = new Uint8Array(chunk + 17), sent: number[] = [], closed: number[] = [];
+  const bridge = {
+    begin: () => 9,
+    write: (_request: number, _operation: number, asset: number, value: Uint8Array) => {
+      assert.equal(asset, 9); sent.push(value.byteLength); return value.byteLength;
+    },
+    commit: () => sent.reduce((total, size) => total + size, 0),
+    release: (_request: number, _operation: number, asset: number) => { closed.push(asset); },
+  };
+  const owner = { bridge, requestId: 10, operationId: 11 };
+  assert.equal(publishCoreResponseAsset(owner, bytes), 9);
+  assert.deepEqual(sent, [chunk, 17]);
+  assert.deepEqual(closed, []);
+  sent.length = 0;
+  assert.throws(() => publishCoreResponseAsset(owner, bytes, () => {
+    if (sent.length > 0) throw new Error('owner retired');
+  }), /owner retired/);
+  assert.deepEqual(sent, [chunk]);
+  assert.deepEqual(closed, [9]);
+});

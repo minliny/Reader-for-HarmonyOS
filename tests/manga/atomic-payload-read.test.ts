@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir, link } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +20,12 @@ const harmonyPorts = new Map<string, string>([
         return { ino: info.ino, size: Number(info.size), mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs,
           isFile: () => info.isFile(), isDirectory: () => info.isDirectory() };
       },
-      listFile: path => { globalThis.readerAtomicListCount++; return readdir(path).catch(mapped); },
+      listFile: async (path, options) => {
+        globalThis.readerAtomicListCount++;
+        if (!options?.recursion) return readdir(path).catch(mapped);
+        const children = await readdir(path, { recursive: true, withFileTypes: true }).catch(mapped);
+        return children.filter(file => file.isFile()).map(file => file.parentPath.slice(path.length) + '/' + file.name);
+      },
       OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
       mkdir: (path, recursive) => mkdir(path, { recursive }),
       rename: async (from, to) => { await globalThis.readerAtomicBeforeRename?.(to); return rename(from, to); },
@@ -147,7 +152,7 @@ test('verified manga payload bytes are read once and returned to the decoder', a
 
     const load = () => cache.loadResource({ ...chapter, resourceRef, imageUrl: 'https://fixture.invalid/example.png' });
     assert.deepEqual(Uint8Array.from(await load() ?? []), expected);
-    assert.deepEqual(workerPaths, [payloadPath, `${payloadPath}.sha256`]);
+    assert.deepEqual(workerPaths.slice().sort(), [payloadPath, `${payloadPath}.sha256`].sort());
     await writeFile(payloadPath, Uint8Array.of(37, 7, 85));
     await assert.rejects(load(), /MANGA_CACHE_RESOURCE_CORRUPT/);
   } finally {
@@ -213,4 +218,26 @@ test('a rejected atomic rename leaves the admitted bytes readable and permits a 
     cache.close();
     await rm(filesDir, { recursive: true, force: true });
   }
+});
+
+test('cold cleanup accepts a deployed physical key and keeps the shared inode until its last alias is gone', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-image-ownership-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'edition' };
+  const identity = { ...chapter, imageUrl: 'https://fixture.invalid/image.png' };
+  try {
+    await cache.storeResource(identity, Uint8Array.of(11, 24, 37));
+    const before = await cache.captureReadingStorageInventory();
+    const file = before.files.find(entry => entry.path.endsWith('.bin'));
+    assert.ok(file);
+    assert.match(file.physicalKey, /:\d+$/);
+    assert.ok(file.physicalKey.startsWith(filesDir + ':'));
+    const shared = join(filesDir, 'reader-offline', 'images-v2', 'unattributed.bin');
+    await link(file.path, shared);
+    await cache.clearChapter(chapter.sourceId, chapter.bookId, chapter.chapterIndex, [file]);
+    assert.equal(await cache.loadResource(identity), undefined);
+    assert.deepEqual(await cache.readingStorageCleanupReceipt({ files: [file] }), { deletedFiles: 1, deletedBytes: 0 });
+    assert.deepEqual(Uint8Array.from(await readFile(shared)), Uint8Array.of(11, 24, 37));
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });
