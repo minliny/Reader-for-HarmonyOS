@@ -39,8 +39,8 @@ export const supportedVmDimensions = {
   motion: { values: ['standard', 'reduced'], control: 'Reader settings', observe: 'effective motion preference' },
   scheme: { values: ['day', 'night'], control: 'Reader settings', observe: 'effective App scheme' },
   readingMode: { values: ['paged', 'continuous'], control: 'reading settings', observe: 'native stage identity' },
-  fontScale: { values: ['actual', '1.6', '2.0'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
-  window: { values: ['actual', 'portrait', 'landscape', 'narrow'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
+  fontScale: { values: ['actual', '1.3', '1.6', '2.0'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
+  window: { values: ['actual', 'portrait', 'landscape', 'narrow', 'tablet'], control: 'requires provisioned VM or physical device', observe: 'native metrics' },
 };
 
 export function vmJourneyMatrix(values) {
@@ -79,7 +79,9 @@ export function matchesVmEnvironment(profile, report) {
     Math.abs(Number(expected.fontScale) - environment.fontScale) > .05) mismatches.push('系统字号需要对应配置的 VM 或真机');
   const { widthVp, heightVp } = environment;
   const windowMatches = expected.window === 'portrait' ? heightVp >= widthVp :
-    expected.window === 'landscape' ? widthVp > heightVp : expected.window === 'narrow' ? widthVp <= 320 : true;
+    expected.window === 'landscape' ? widthVp > heightVp :
+    expected.window === 'narrow' ? widthVp <= 320 :
+    expected.window === 'tablet' ? widthVp >= 600 : true;
   if (!windowMatches) mismatches.push('窗口尺寸需要对应配置的 VM 或真机');
   return mismatches;
 }
@@ -174,8 +176,15 @@ export function transitionReceiptProblem(receipt, requiredRules) {
 }
 
 export function layoutReceiptProblem(receipt, outcome) {
-  if (receipt?.status !== 'measured' || !Array.isArray(receipt.violations) || receipt.violations.length ||
-    !Array.isArray(receipt.missing) || receipt.missing.length) return '原生布局回执存在违规或缺失';
+  if (receipt?.frameScanTruncated === true) return '原生树扫描被截断，未完成全量审计';
+  const hasViolations = (Array.isArray(receipt?.violations) && receipt.violations.length > 0) ||
+    (typeof receipt?.violationCount === 'number' && receipt.violationCount > 0) ||
+    receipt?.violationsTruncated === true;
+  const hasMissing = (Array.isArray(receipt?.missing) && receipt.missing.length > 0) ||
+    (typeof receipt?.missingCount === 'number' && receipt.missingCount > 0) ||
+    receipt?.missingTruncated === true;
+  if (receipt?.status !== 'measured' || !Array.isArray(receipt.violations) || hasViolations ||
+    !Array.isArray(receipt.missing) || hasMissing) return '原生布局回执存在违规或缺失';
   const rules = outcome.requiredRules ?? [];
   if (!Array.isArray(receipt.observedRules) || rules.some(rule => !receipt.observedRules.includes(rule))) return '缺少要求的 R 规则';
   if (rules.includes('R13') && receipt.nativeAudit?.complete !== true) return '缺少已完成的原生树扫描';

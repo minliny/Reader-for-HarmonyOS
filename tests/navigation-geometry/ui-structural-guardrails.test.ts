@@ -290,21 +290,22 @@ test('no ArkUI component modifier chain attaches both bindSheet and bindContentC
   }
 });
 
-test('IDataSource implementations must not mix onDatasetChange with legacy DataChangeListener methods', () => {
+test('all IDataSource implementations use onDatasetChange/notifyKeyedListDiff without legacy DataChangeListener calls', () => {
   const legacyListenerCall = /\.(onDataReloaded|onDataAdd|onDataChange|onDataDelete|onDataMove)\s*\(/;
   for (const file of ALL_FILES) {
     if (!file.endsWith('.ets')) continue;
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
     const content = fs.readFileSync(file, 'utf8');
     if (!/\bimplements\s+IDataSource\b/.test(content)) continue;
-    const usesBatchDataset = /\.(onDatasetChange)\s*\(|\bnotifyKeyedListDiff\s*\(/.test(content);
-    if (usesBatchDataset && legacyListenerCall.test(content)) {
+    if (legacyListenerCall.test(content)) {
       const legacyMatch = legacyListenerCall.exec(content);
       const line = legacyMatch ? lineNumberAt(content, legacyMatch.index) : 1;
       assert.fail(
-        `${rel}:${line} mixes onDatasetChange/notifyKeyedListDiff with ${legacyMatch?.[1] ?? 'legacy listener API'} on an IDataSource`,
+        `${rel}:${line} uses legacy DataChangeListener API ${legacyMatch?.[1] ?? ''} on an IDataSource`,
       );
     }
+    const usesBatchDataset = /\.(onDatasetChange)\s*\(|\bnotifyKeyedListDiff\s*\(/.test(content);
+    assert.ok(usesBatchDataset, `${rel} implements IDataSource and must notify via onDatasetChange/notifyKeyedListDiff`);
   }
 });
 
@@ -339,4 +340,167 @@ test('production UI code must not reintroduce opaque bottom fade veil overlays o
       }
     }
   }
+});
+
+test('footer surface is owned by ReaderFooterHost without solid+frosted contradictions or position+TOK_PAPER overlays', () => {
+  const scaffold = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderPageScaffold.ets'), 'utf8');
+  assert.match(scaffold, /\bReaderFooterHost\s*\(\s*\{/, 'ReaderPageScaffold must host footers via ReaderFooterHost');
+  assert.match(scaffold, /@BuilderParam\s+subHeader\s*:\s*\(\)\s*=>\s*void/, 'ReaderPageScaffold must declare @BuilderParam subHeader');
+
+  const sourcePage = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceManagementPage.ets'), 'utf8');
+  assert.equal(/\bfooterMode\s*\([\s\S]{0,120}'solid'/.test(sourcePage), false, 'SourceManagementPage footerMode must not return solid');
+  assert.equal(/\.id\('reader-source-footer'\)[\s\S]{0,400}TOK_PAPER/.test(sourcePage), false,
+    'SourceManagementPage pageFooter must not paint opaque TOK_PAPER over ReaderFooterHost');
+
+  const transferPage = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceV9TransferPage.ets'), 'utf8');
+  assert.equal(/\bfooterMode\s*\([\s\S]{0,120}'solid'/.test(transferPage), false, 'SourceV9TransferPage footerMode must not return solid');
+  const transferPanels = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceV9TransferPanels.ets'), 'utf8');
+  assert.equal(/export struct SourceV9ImportFooterBar[\s\S]{0,2800}\.backgroundEffect\s*\(/.test(transferPanels), false,
+    'SourceV9ImportFooterBar must not paint a duplicate backgroundEffect shell inside ReaderFooterHost');
+
+  const directoryPage = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/BookDirectoryPage.ets'), 'utf8');
+  assert.match(directoryPage, /\bsubHeader\s*:\s*\(\)\s*:\s*void\s*=>\s*\{/, 'BookDirectoryPage must mount mangaSubHeader via ReaderPageScaffold subHeader');
+  assert.equal(directoryPage.includes('mangaToolbar('), false,
+    'BookDirectoryPage must host manga toolbar through subHeader slot instead of ad-hoc overlay');
+  assert.equal(/mangaSubHeader[\s\S]{0,2000}TOK_PAPER/.test(directoryPage), false,
+    'BookDirectoryPage mangaSubHeader must not paint opaque TOK_PAPER');
+
+  const footerCallers = [
+    'ui/layout/ReaderStandardPage.ets',
+    'features/source/ui/SourceManagementPage.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+    'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
+    'features/downloads/ui/SharedDownloadPage.ets',
+    'features/reading/ui/BookDirectoryPage.ets',
+    'features/reading/ui/LocalBookDetailModel.ets',
+  ];
+  for (const rel of footerCallers) {
+    const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+    assert.ok(src.includes('applyReaderPageChromeFooter'), `${rel} must use applyReaderPageChromeFooter`);
+  }
+});
+
+test('custom containers must not use native-host material decision or ReaderImmersiveMaterialModifier', () => {
+  const nativeHostAllowlist = new Set<string>([
+    'ui/surfaces/ReaderSurfaceMaterial.ets',
+    'app/navigation/ReaderSystemNavigationBar.ets',
+    'ui/controls/ReaderInlineSelect.ets',
+    'ui/surfaces/ReaderBottomSheet.ets',
+    'app/diagnostics/ReaderJourneyEnvironment.ets',
+  ]);
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets') && !file.endsWith('.ts')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    if (rel !== 'ui/surfaces/ReaderSurfaceMaterial.ets' && /\breaderSurfaceMaterialDecision\b/.test(content)) {
+      assert.fail(`${rel} must not call readerSurfaceMaterialDecision directly`);
+    }
+    if (!nativeHostAllowlist.has(rel)) {
+      for (const symbol of ['readerNativeHostMaterial', 'ReaderImmersiveMaterialModifier', 'applyReaderImmersiveMaterial']) {
+        if (new RegExp(`\\b${symbol}\\b`).test(content)) {
+          assert.fail(`${rel} is a custom container/caller and must use readerCustomSurfacePaint instead of ${symbol}`);
+        }
+      }
+    }
+  }
+});
+
+test('Index route stack wires extendsToWindowEdges from ReaderRouteChromePolicy and retired write-only AppStorage keys stay deleted', () => {
+  const indexSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
+  assert.match(indexSrc, /extendsToWindowEdges:\s*this\.chromePolicy\(this\.appRouteLane\(\)\)\.nestedStackExtendsEdges/);
+  assert.equal(/extendsToWindowEdges:\s*true\b/.test(indexSrc), false,
+    'Index.ets must not hardcode extendsToWindowEdges: true');
+
+  const retiredKeys = [
+    'readerBookshelfReadingFilter',
+    'readerThemeRestoreFallback',
+    'readerWindowChromeOwner',
+    'readerWindowChromeTone',
+    'readerWindowExtendIntoCutout',
+    'readerWindowHideNavigationBar',
+    'readerWindowHideStatusBar',
+    'readerWindowKeepScreenOn',
+    'readerWindowOrientation',
+  ];
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets') && !file.endsWith('.ts')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    for (const key of retiredKeys) {
+      if (content.includes(key)) {
+        assert.fail(`${rel} references retired write-only AppStorage key '${key}'`);
+      }
+    }
+  }
+});
+
+test('ReaderDialogSurface overlay callers converge on ReaderDialogHost, zIndex aligns with Back order, and group dialog respects modal mutex', () => {
+  const dialogHostCallers = [
+    'app/composition/JsonImportDialog.ets',
+    'features/bookshelf/ui/BookshelfGroupDialog.ets',
+    'features/bookshelf/ui/LocalRecoveryPanel.ets',
+    'features/downloads/ui/SharedDownloadSheets.ets',
+    'features/settings/ui/RulesManagementEditorSheet.ets',
+    'features/settings/ui/RulesManagementSubscriptionPreviewSheet.ets',
+    'features/settings/ui/SettingsAboutAndDeveloperPages.ets',
+    'features/source/ui/SourceJourneySurface.ets',
+    'features/source/ui/SourceV9GroupsPage.ets',
+    'features/source/ui/SourceV9TransferPage.ets',
+  ];
+  for (const rel of dialogHostCallers) {
+    const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+    assert.match(src, /\bReaderDialogHost\s*\(/, `${rel} must mount dialogs via ReaderDialogHost`);
+    if (rel !== 'features/downloads/ui/SharedDownloadSheets.ets') {
+      assert.equal(/\bReaderModalScrimModifier\b/.test(src), false,
+        `${rel} must delegate dialog scrim to ReaderDialogHost instead of instantiating ReaderModalScrimModifier`);
+    }
+  }
+
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets') && !file.endsWith('.ts')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const content = fs.readFileSync(file, 'utf8');
+    assert.equal(/\bSourceV9TransferModalScrim\b/.test(content), false,
+      `${rel} must not reference retired SourceV9TransferModalScrim`);
+  }
+
+  const overlayHostSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/AppOverlayHost.ets'), 'utf8');
+  assert.match(overlayHostSrc, /appOverlayZIndex\('bookshelfGroup'\)/);
+  assert.match(overlayHostSrc, /appOverlayZIndex\('bookshelfImport'\)/);
+  assert.match(overlayHostSrc, /appOverlayZIndex\('jsonImport'\)/);
+  assert.match(overlayHostSrc, /appOverlayZIndex\('sourceSwitch'\)/);
+
+  const jsonDialogSrc = fs.readFileSync(path.join(ETS_ROOT, 'app/composition/JsonImportDialog.ets'), 'utf8');
+  assert.equal(/\.zIndex\s*\(\s*200\s*\)/.test(jsonDialogSrc), false,
+    'JsonImportDialog.ets must not hardcode .zIndex(200) outside AppOverlayHost');
+
+  const indexSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
+  assert.match(indexSrc,
+    /groupInput:[\s\S]{0,400}bookRemovalConfirmation\.isOpen\(\)[\s\S]{0,200}jsonImportPresentation\.opening[\s\S]{0,200}importPresentation[\s\S]{0,200}sourceSwitchPresentation\.isSurfacePresented\(\)[\s\S]{0,200}mangaSourceSwitch\.selectionVisible/);
+});
+
+test('unbounded download/RSS/discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {
+  const downloadList = fs.readFileSync(path.join(ETS_ROOT, 'features/downloads/ui/SharedDownloadBookList.ets'), 'utf8');
+  assert.match(downloadList, /\bLazyForEach\s*\(/);
+  assert.equal(/ForEach\s*\(\s*owner\.visibleBooks\s*\(\)/.test(downloadList), false);
+
+  const rssPage = fs.readFileSync(path.join(ETS_ROOT, 'features/rss/ui/RssPage.ets'), 'utf8');
+  assert.match(rssPage, /\bLazyForEach\s*\(/);
+  assert.equal(/ForEach\s*\(\s*recentUnread\s*\(\)/.test(rssPage), false);
+
+  const discoverPage = fs.readFileSync(path.join(ETS_ROOT, 'features/discover/ui/DiscoverPage.ets'), 'utf8');
+  assert.match(discoverPage, /\bLazyForEach\s*\(/);
+  assert.equal(/ForEach\s*\(\s*this\.presentation\.books\b/.test(discoverPage), false);
+
+  const scaffold = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderPageScaffold.ets'), 'utf8');
+  assert.match(scaffold, /\.attributeModifier\(this\.frameModifier\(\)\)/);
+  assert.equal(/\.attributeModifier\(new\s+ReaderPageFrameModifier\s*\(/.test(scaffold), false);
+
+  const button = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderButton.ets'), 'utf8');
+  assert.match(button, /@StorageProp\('readerSystemFontScale'\)/);
+  assert.equal(button.includes('readerWindowMetricsRevision'), false);
+  assert.equal(/\.attributeModifier\(new\s+ReaderButton(?:Label|Frame|Text|Selection)Modifier\s*\(/.test(button), false);
+
+  const coordinator = fs.readFileSync(path.join(ETS_ROOT, 'app/ReaderWindowCoordinator.ts'), 'utf8');
+  assert.match(coordinator, /AppStorage\.setOrCreate<number>\('readerSystemFontScale'/);
 });

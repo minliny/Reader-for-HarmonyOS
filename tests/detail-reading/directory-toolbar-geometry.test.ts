@@ -142,7 +142,7 @@ test('full directory pages align top bar, toolbar visible top inset, bottom fade
   assert.equal(fullDirectorySource.includes("title: '目录', subtitle: this.detailHeaderSubtitle()"), true);
 
   // Manga toolbar top clearance: mangaVisibleTopInset accounts for toolbar height (content.startInset), and toolbar has bottom hairline.
-  assert.match(bookDirectorySource, /private mangaVisibleTopInset\(\): number \{\s*return this\.mangaFlowFooter\(\) \? this\.geometry\.header\.bottom : this\.geometry\.content\.startInset;/);
+  assert.match(bookDirectorySource, /private mangaVisibleTopInset\(\): number \{\s*return this\.geometry\.content\.startInset;/);
   assert.equal(bookDirectorySource.includes("readerAppColor('app.detail.footerFadeSolid'"), false);
   assert.equal(navListSource.includes('if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0)'), true);
 

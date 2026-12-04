@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditDumpLayout, renderLayoutAuditHtml } from '../../scripts/lib/layout-size-budget-audit.mjs';
+import { auditDumpLayout, renderLayoutAuditHtml, treesStructurallyStable } from '../../scripts/lib/layout-size-budget-audit.mjs';
 
 const D = 3.5;
 
@@ -129,4 +129,29 @@ test('auditor flags empty control host, missing quick-home required cards, and c
   assert.equal(unbudgetedRes.status, 'UNSUPPORTED');
   assert.equal(unbudgetedRes.coverage, 'structural-only');
   assert.deepEqual(unbudgetedRes.violations, []);
+});
+
+test('auditor covers large-font and tablet dumps structurally and detects animated frame drift', () => {
+  const tabletClean = node('Stack', 'root', [0, 0, 800, 1000], [
+    node('Column', 'reader-source-footer', [40, 910, 760, 980], []),
+  ]);
+  const tabletAudit = auditDumpLayout(tabletClean, { source: 'tablet.json', fontScale: 1.3 });
+  assert.equal(tabletAudit.coverage, 'responsive-structural');
+  assert.equal(tabletAudit.status, 'PASS');
+
+  const offscreenFooter = node('Stack', 'root', [0, 0, 390, 844], [
+    node('Column', 'reader-source-footer', [0, 810, 390, 880], []),
+  ]);
+  const largeFontFail = auditDumpLayout(offscreenFooter, { source: 'large-font-fail.json', fontScale: 1.3 });
+  assert.equal(largeFontFail.coverage, 'responsive-structural');
+  assert.equal(largeFontFail.status, 'FAIL');
+  assert.ok(largeFontFail.violations.some(v => v.ruleId === 'structural.footerDockInBounds'));
+
+  assert.equal(treesStructurallyStable(tabletClean, tabletClean).stable, true);
+  const shifted = node('Stack', 'root', [0, 0, 800, 1000], [
+    node('Column', 'reader-source-footer', [40, 930, 760, 1000], []),
+  ]);
+  const drift = treesStructurallyStable(tabletClean, shifted);
+  assert.equal(drift.stable, false);
+  assert.ok(drift.drifts[0].includes('reader-source-footer'));
 });

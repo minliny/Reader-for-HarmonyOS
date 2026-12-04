@@ -3,8 +3,9 @@ import test from 'node:test';
 import { fontReorderPair, journeys } from '../../scripts/lib/vm-journey-cases.mjs';
 import { layoutReceiptProblem, layoutReports, matchingTransitions, matchesVmEnvironment, shareReports, ttsAuditionReports,
   transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane, vmJourneyMatrix } from '../../scripts/lib/vm-journey-evidence.mjs';
-import { READER_VM_IMPORT_SOURCE, readerVmJourneyImportDocument, readerVmJourneyResponse,
-  readerVmJourneySources } from '../../entry/src/main/ets/app/diagnostics/ReaderVmJourneyData.ts';
+import { READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE, READER_VM_MANGA_TITLE, READER_VM_NEW_TITLE,
+  readerVmJourneyImportDocument, readerVmJourneyResponse, readerVmJourneySources }
+  from '../../entry/src/main/ets/app/diagnostics/ReaderVmJourneyData.ts';
 
 const log = (pid: string, marker: string, payload: string): string =>
   `11-27 15:42:00.001  ${pid}  401 I A05244/Reader: ${marker} ${payload}`;
@@ -152,4 +153,26 @@ test('foreign, missing and contradictory transition chunks stay unaccepted', () 
     assert.equal(reports.length, 1);
     assert.match(transitionReceiptProblem(reports[0], ['T3']), /分片不完整/);
   }
+});
+
+test('expanded fixture, large-font/tablet matrix axes, and explicit truncation failure gates hold', () => {
+  assert.ok(READER_VM_EXTRA_SHELF_TITLES.length >= 10);
+  for (const title of READER_VM_EXTRA_SHELF_TITLES) {
+    assert.match(title, /^[A-Za-z]+$/);
+    assert.equal(title.includes(READER_VM_NEW_TITLE), false);
+    assert.equal(title.includes(READER_VM_MANGA_TITLE), false);
+  }
+  const sources = readerVmJourneySources();
+  assert.ok(sources.length >= 14);
+  assert.equal(sources.some(row => row.bookSourceUrl === READER_VM_IMPORT_SOURCE), false);
+
+  const [tabletScaled] = vmJourneyMatrix({ 'font-scale': '1.3', window: 'tablet' });
+  assert.deepEqual(matchesVmEnvironment(tabletScaled, {
+    ...layout,
+    environment: { ...layout.environment, fontScale: 1.3, widthVp: 800, heightVp: 1000 },
+  }), []);
+  assert.ok(matchesVmEnvironment(tabletScaled, layout).length > 0);
+
+  assert.match(layoutReceiptProblem({ ...layout, frameScanTruncated: true }, {}), /截断/);
+  assert.match(layoutReceiptProblem({ ...layout, violationCount: 15, violationsTruncated: true }, {}), /违规/);
 });

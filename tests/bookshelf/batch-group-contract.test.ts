@@ -8,7 +8,9 @@ const read = (relative: string): string => readFileSync(resolve(root, relative),
 
 test('multi-select keeps one dock and exposes grouped batch actions', () => {
   const source = read('features/bookshelf/ui/BookshelfMultiSelectPage.ets');
-  assert.match(source, /ReaderBottomActionDock\s*\(/);
+  const footerHost = read('ui/layout/ReaderFooterHost.ets');
+  assert.match(source, /footerMode:\s*'floatingActionBar'/);
+  assert.match(footerHost, /ReaderBottomActionDock\s*\(/);
   assert.match(source, /onGroupSelected/);
   assert.match(source, /id\('reader-bookshelf-multiselect-group'\)/);
   assert.match(source, /alignItems\(VerticalAlign\.Center\)[\s\S]*?justifyContent\(FlexAlign\.Center\)/);

@@ -403,3 +403,24 @@ test('bottom-center windowEdge sheets dock flush at window bottom even with asym
     assert.deepEqual(gate({ surfaces: [hollowCavitySheet] }).violations.map(issue => issue.rule), ['R10']);
   }
 });
+
+test('R13 catches cross-zIndex painted veil occlusion and non-dock control occluded by footer dock', () => {
+  const veiled = gate({
+    nodes: [
+      leaf('Text', 'covered-label', rect(40, 200, 120, 24), { zIndex: 0 }),
+      leaf('Column', 'opaque-veil', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+      }),
+    ],
+  });
+  assert.deepEqual(veiled.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'covered-label']]);
+
+  const occludedAction = gate({
+    dockBounds: [rect(0, 518, 320, 54)],
+    nodes: [
+      leaf('Button', 'list-row-action', rect(40, 520, 80, 44), { zIndex: 0, insideDock: false }),
+      leaf('Button', 'dock-action', rect(160, 520, 80, 44), { zIndex: 20, insideDock: true }),
+    ],
+  });
+  assert.deepEqual(occludedAction.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'list-row-action']]);
+});
