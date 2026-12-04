@@ -175,9 +175,10 @@ function remoteRecoveryFixture(t, { recoveryAccess = () => result(refusal), logs
         calls.push('mount table');
         return checkedResult(command, mountOutput ?? '/dev/block/vdd on /data type ext4 (rw,seclabel)');
       }
-      if (command === `ls -ld '${mountRoot}'`) {
+      const checkedRoot = /^ls -ld '(\/mnt\/debug\/\d+\/debug_hap)'$/.exec(command)?.[1];
+      if (checkedRoot) {
         calls.push('mount root');
-        return pathOutput ?? result(`ls: ${mountRoot}: No such file or directory\n`);
+        return pathOutput ?? result(`ls: ${checkedRoot}: No such file or directory\n`);
       }
       if (command === `aa start -a EntryAbility -b ${bundleName} -m entry`) {
         calls.push('start installed Reader');
@@ -209,6 +210,11 @@ test('remote install starts Reader once for a confirmed missing mount before usi
 test('remote install keeps the error when only stale, ambiguous or contradicted mount evidence exists', async t => {
   const cases = [
     ['only a stale daemon entry', { logs: () => missingMountLog }],
+    ['another account reports a missing root while Reader is mounted', {
+      logs: alreadyRead => alreadyRead ? missingMountLog.replace('/100/', '/101/') : '',
+      mountOutput: `/mnt/debugtmp/100/debug_hap/${bundleName} on ${mountRoot}/${bundleName} type sharefs (rw,nodev)`,
+      launchOutput: result('unexpected launch output'),
+    }],
     ['two different account roots in fresh daemon entries', {
       logs: alreadyRead => alreadyRead ? `${missingMountLog}\n${missingMountLog.replace('/100/', '/101/')}` : '',
     }],

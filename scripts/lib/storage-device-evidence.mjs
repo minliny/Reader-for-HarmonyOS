@@ -20,6 +20,7 @@ const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 const json = value => JSON.stringify(value);
 const errorText = /Permission denied|No such file|Connect server failed|Device not found|No devices|\berror:|\bfailed\b/i;
 const hdcRefusal = /^\[Fail\]\[(E[0-9]{6})\](?=[ \t]|$)/m;
+const ohosUidUserStride = 200_000;
 const debugMountRefusal = /^\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+\s+\d+\s+\d+\s+[DIWEF]\s+\S+\/HDC_LOG:\s+\[CheckBundlePath:\d+\] debug path (\/mnt\/debug\/\d+\/debug_hap)\/ not found$/;
 const recoveryQueryOptions = { timeoutMs: 5000, allowFailure: true };
 function successful(result, label) {
@@ -127,11 +128,13 @@ function debugMountRefusalLog(context) {
     return match ? [[entry, match[1]]] : [];
   }));
 }
-function debugMountIsMissing(context, previousLog) {
+function debugMountIsMissing(context, previousLog, uid) {
   const roots = new Set([...debugMountRefusalLog(context)]
     .filter(([line]) => !previousLog.has(line)).map(([, root]) => root));
-  if (roots.size !== 1) return false;
-  const [root] = roots;
+  // OpenHarmony assigns application UIDs within a range for each OS account.
+  // A daemon message for another account cannot explain the Reader probe.
+  const root = `/mnt/debug/${Math.floor(uid / ohosUidUserStride)}/debug_hap`;
+  if (roots.size !== 1 || !roots.has(root)) return false;
   const mounts = checkedShell(context, 'mount', 'remote VM mount table', false, recoveryQueryOptions.timeoutMs);
   const mountPoints = mounts.split(/\r?\n/).map(line => /\s+on\s+(\S+)\s+type\s+\S+\s+\(.+\)$/.exec(line)?.[1]);
   if (mountPoints.some(point => !point || point === root || point.startsWith(`${root}/`))) return false;
@@ -156,7 +159,7 @@ function ensureSandboxForInstall(context, bundle) {
   try {
     probeSandbox(context, recoveryQueryOptions.timeoutMs);
   } catch (error) {
-    if (error.code !== 'E003001' || !debugMountIsMissing(context, previousLog)) throw error;
+    if (error.code !== 'E003001' || !debugMountIsMissing(context, previousLog, bundle.uid)) throw error;
     requireInstalledTarget(context, bundle.uid);
     return restoreDebugSandbox(context, bundle.uid);
   }
