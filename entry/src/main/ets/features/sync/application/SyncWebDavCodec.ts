@@ -153,7 +153,7 @@ export type SyncRecoveryOutcomeState =
   'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' |
   'interrupted' | 'rejected' | 'failed' | 'tooLarge';
 
-export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' | 'authentication' |
+export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' | 'authentication' | 'unchanged' |
   'readOnly' | 'empty' | 'missingDirectory' | 'tooLarge' | 'providerChanged' | 'conflict' | 'unconfirmed' | 'cleanupPending' |
   'listed' | 'retirementPending' | 'retirementCompleted' | 'retirementAbandoned' | 'retirementPaused' |
   'deletionUnavailable' | 'cleanupFailed' | 'replacementUnverified' | 'replacementMissingOriginals';
