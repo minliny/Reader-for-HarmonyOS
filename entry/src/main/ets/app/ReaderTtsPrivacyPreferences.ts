@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
+import type preferences from '@ohos.data.preferences';
+import { openHostPreferences } from '../common/persistence/HostPreferencesStore';
 
 const STORE_NAME = 'reader_tts_privacy_v1';
 const PREFERENCE_KEY = 'hideLockScreenBookTitle';
@@ -33,7 +33,7 @@ export class ReaderTtsPrivacyPreferences {
     const generation = ++this.generation;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
     const store = this.tail.then((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      openHostPreferences(context, STORE_NAME))
       .catch((error: Error): never => {
         if (this.store === store) this.store = undefined;
         throw error;

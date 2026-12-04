@@ -3,6 +3,7 @@ import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject, ReaderCoreHostRequestEvent } from '@reader/core-harmony';
 import { ensureReaderHostDirectory, writeReaderAtomicUtf8File } from './ReaderHostJsonDocuments';
+import { replaceReaderAtomicSnapshot } from './ReaderAtomicSnapshotFile';
 
 type SnapshotEncoding = 'value' | 'valueBase64';
 
@@ -38,26 +39,7 @@ export class ReaderHostSnapshotStore {
 
   async markLegacySnapshotMigrated(): Promise<void> {
     await ensureReaderHostDirectory(this.directory);
-    const marker = new fileIo.AtomicFile(this.snapshotMigrationMarkerPath());
-    let finishing = false;
-    try {
-      const stream = marker.startWrite();
-      await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
-        stream.on('error', (): void => reject(new Error('Reader Core migration marker write failed')));
-        stream.end('sqlite-v1', 'utf-8', resolve);
-      });
-      finishing = true;
-      marker.finishWrite();
-    } catch (error) {
-      if (!finishing) {
-        try {
-          marker.failWrite();
-        } catch (_) {
-          // There may be no temporary file when startWrite itself failed.
-        }
-      }
-      throw error;
-    }
+    await replaceReaderAtomicSnapshot(this.snapshotMigrationMarkerPath(), this.directory, 'sqlite-v1');
   }
 
   async readSnapshot(event: ReaderCoreHostRequestEvent): Promise<JsonObject> {

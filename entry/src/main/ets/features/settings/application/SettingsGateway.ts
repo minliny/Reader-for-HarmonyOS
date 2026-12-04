@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import preferences from '@ohos.data.preferences';
+import type preferences from '@ohos.data.preferences';
+import { enqueueHostPreferencesOperation, openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import { common } from '@kit.AbilityKit';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -27,7 +27,6 @@ const SETTINGS_PREFERENCES_NAME = 'reader_settings_v1';
 export class SettingsGateway {
   private readonly context: common.UIAbilityContext;
   private store: preferences.Preferences | undefined;
-  private static writeTail: Promise<void> = Promise.resolve();
   private static activeWrites: number = 0;
   private static accepted: SettingsSnapshot | undefined;
   private static saved: SettingsSnapshot | undefined;
@@ -137,12 +136,8 @@ export class SettingsGateway {
     });
   }
 
-  private async withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
-    const previous = SettingsGateway.writeTail;
-    let release: (() => void) | undefined;
-    SettingsGateway.writeTail = new Promise<void>((resolve: () => void): void => { release = resolve; });
-    await previous;
-    try { return await operation(); } finally { release?.(); }
+  private withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
+    return enqueueHostPreferencesOperation(this.context.filesDir, SETTINGS_PREFERENCES_NAME, operation);
   }
   private admitted(isAdmitted?: () => boolean): boolean {
     try { return isAdmitted?.() !== false; } catch (_) { return false; }
@@ -179,7 +174,7 @@ export class SettingsGateway {
       wideNavigationRail: snapshot.wideNavigationRail };
   }
   private async ensureStore(): Promise<preferences.Preferences> {
-    if (this.store === undefined) this.store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, SETTINGS_PREFERENCES_NAME));
+    if (this.store === undefined) this.store = await openHostPreferences(this.context, SETTINGS_PREFERENCES_NAME);
     return this.store;
   }
 }

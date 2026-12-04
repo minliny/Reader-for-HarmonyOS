@@ -1,7 +1,8 @@
-import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import common from '@ohos.app.ability.common';
-import preferences from '@ohos.data.preferences';
+import type preferences from '@ohos.data.preferences';
+import { enqueueHostPreferencesOperation, openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import type { SettingsTextCleanupJournal } from './SharedDownloadStorageTypes';
@@ -10,7 +11,6 @@ import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './Sh
 /** Platform persistence for accepted complete download ranges. Core remains
  * the durable chapter queue; this file stores only Reader's user intent. */
 export class SharedDownloadIntentPreferences<TSession = unknown> implements SharedDownloadIntentPersistence<TSession> {
-  private static tail: Promise<void> = Promise.resolve();
   private readonly context: common.UIAbilityContext;
   private store?: preferences.Preferences;
 
@@ -115,13 +115,11 @@ export class SharedDownloadIntentPreferences<TSession = unknown> implements Shar
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    const result = SharedDownloadIntentPreferences.tail.then(operation);
-    SharedDownloadIntentPreferences.tail = result.then((): void => {}, (): void => {});
-    return result;
+    return enqueueHostPreferencesOperation(this.context.filesDir, 'reader_download_intents_v1', operation);
   }
 
   private async ensureStore(): Promise<preferences.Preferences> {
-    if (this.store === undefined) this.store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, 'reader_download_intents_v1'));
+    if (this.store === undefined) this.store = await openHostPreferences(this.context, 'reader_download_intents_v1');
     return this.store;
   }
 }
