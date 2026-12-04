@@ -24,7 +24,6 @@ import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvalu
 import { READER_LAYOUT_IMPORT_HINT_TEXT_ID, READER_LAYOUT_IMPORT_LABEL_TEXT_ID, READER_LAYOUT_MOUNTED_TEXT_CONTROLLER }
   from '../../../ui/layout/LayoutInvariantNativeAudit';
 import { motionAnimateParam, motionAnimateParamDelayed } from '../../../ui/foundation/MotionSpec';
-import { READER_LOCAL_IMPORT_HANDOFF_REVEAL_DELAY_MS } from './LocalImportMotion';
 import { readerMotionCurve, readerMotionDurationMs, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
@@ -53,6 +52,8 @@ import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 
 export type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
 
+/** Local import handoff sequencing; duration/curve still come from MotionSpec. */
+const READER_LOCAL_IMPORT_HANDOFF_REVEAL_DELAY_MS = 80;
 const LOCAL_IMPORT_FILE_FOCUS_ID = 'reader-local-import-file-selection';
 
 class LocalImportSelectionFocusFrame extends FrameCallback {

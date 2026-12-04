@@ -1,6 +1,6 @@
 import { FrameNode, UIContext } from '@kit.ArkUI';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { SourceVerificationOpening } from './SourceManagementVerification';
+import type { SourceVerificationOpening } from '../application/SourceVerificationContracts';
 
 const CONTENT = 'reader-source-content';
 const BACK = 'reader-source-back';

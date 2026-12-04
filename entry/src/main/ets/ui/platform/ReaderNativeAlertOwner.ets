@@ -1,5 +1,4 @@
-import { readerNativeAlertButtonCopy } from './ReaderNativeAlertButtonCopy';
-import { ReaderNativeAlertWindow } from './ReaderNativeAlertWindow';
+import { ReaderNativeAlertWindow, readerNativeAlertButtonCopy } from './ReaderNativeAlertWindow';
 /** The OS still renders AlertDialog. This adapter owns only one host's
  * presentation decision, preserving native geometry and caller business work. */
 export type ReaderNativeAlertSpecId = 'notice' | 'confirmation' | 'confirmation-cancelable' |

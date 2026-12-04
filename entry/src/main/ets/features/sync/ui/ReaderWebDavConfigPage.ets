@@ -15,7 +15,7 @@ import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibil
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
-import { WebDavSyncClient as SyncGateway } from '../../../app/services/SyncService';
+import { SyncGateway } from '../application/SyncGateway';
 
 type ConfigAction = 'test' | 'save';
 

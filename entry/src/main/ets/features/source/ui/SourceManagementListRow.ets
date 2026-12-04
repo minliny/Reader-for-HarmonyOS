@@ -35,7 +35,7 @@ import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory'
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
-import { sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions, sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor, SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState, type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation, type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView } from './SourceManagementVerification';
+import { sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions, sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor, SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState, type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation, type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView } from '../application/SourceVerificationContracts';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';

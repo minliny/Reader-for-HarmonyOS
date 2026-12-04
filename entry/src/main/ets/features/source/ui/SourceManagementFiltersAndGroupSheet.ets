@@ -1,5 +1,5 @@
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
-import type { SourceProjectionTrigger, SourceV9ListReturnView } from './SourceManagementVerification';
+import type { SourceProjectionTrigger, SourceV9ListReturnView } from '../application/SourceVerificationContracts';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';

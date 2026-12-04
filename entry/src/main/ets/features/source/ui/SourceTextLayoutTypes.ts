@@ -1,4 +1,4 @@
-import type { SourceVerificationOpening } from './SourceManagementVerification';
+import type { SourceVerificationOpening } from '../application/SourceVerificationContracts';
 
 export interface SourceTextLayoutScope {
   owner: SourceVerificationOpening;

@@ -19,7 +19,8 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
-import { WebDavSyncClient as SyncGateway, type SyncLibraryArchiveRow, type SyncLibraryBackupResult, type SyncLibraryRemovalStatus } from '../../../app/services/SyncService';
+import { SyncGateway } from '../application/SyncGateway';
+import type { SyncLibraryArchiveRow, SyncLibraryBackupResult, SyncLibraryRemovalStatus } from '../application/SyncWebDavCodec';
 import { webDavAutoBackupLabel, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
 import { formatBackupDisplayTime } from '../application/WebDavLibraryBackup';
 

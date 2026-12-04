@@ -19,7 +19,7 @@ import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResourc
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { mangaDirectoryColor } from './MangaDirectoryVisual';
+import { mangaDirectoryColor } from '../../../ui/patterns/MangaDirectoryVisual';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';

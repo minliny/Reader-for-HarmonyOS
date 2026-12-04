@@ -26,7 +26,7 @@ import { type BookSource } from '../../../common/SourceContracts';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { sourceVerificationOpening, type SourceGeometryObservation, type SourceOverlayObservation, type SourceProjectionTrigger, type SourceV9ListReturnView, type SourceV9ListTransitionObservation } from './SourceManagementVerification';
+import { sourceVerificationOpening, type SourceGeometryObservation, type SourceOverlayObservation, type SourceProjectionTrigger, type SourceV9ListReturnView, type SourceV9ListTransitionObservation } from '../application/SourceVerificationContracts';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
