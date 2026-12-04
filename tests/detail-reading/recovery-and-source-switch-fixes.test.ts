@@ -32,7 +32,7 @@ const hooks = registerHooks({
 });
 
 const { mangaUserError } =
-  await import('../../entry/src/main/ets/features/manga/presentation/MangaUserError.ts');
+  await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 const { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { ReadingProgressJournal } =

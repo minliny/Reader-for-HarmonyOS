@@ -237,9 +237,11 @@ export struct SourceSwitchPanel {
         }
         Column({ space: 4 }) {
           Text(this.author.length > 0 ? `${this.bookTitle} · ${this.author}` : this.bookTitle)
-            .fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(2).width('100%');
+            .fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%');
           Text(this.currentChapterTitle || this.latestChapterTitle).fontSize(12)
-            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1).width('100%');
+            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%');
         }.layoutWeight(1);
       }.width('100%');
       if (this.state.kind === 'candidates') {
@@ -264,9 +266,11 @@ export struct SourceSwitchPanel {
             ListItem() {
               Row() {
                 Column() {
-                  Text(source.sourceName || source.sourceId).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1);
+                  Text(source.sourceName || source.sourceId).fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
                   Text(`${sourceSwitchNovelChapter(source)} · ${sourceSwitchNovelLatency(source, this.state.kind === 'candidates' && this.state.allowCachedLatency === true)}`)
-                    .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).fontSize(11).maxLines(1);
+                    .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).fontSize(11)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1);
               }.width('100%').padding({ left: 12, right: 10 }).constraintSize({ minHeight: sourceSwitchNovelRowHeight(1) })
                 .accessibilityGroup(true).accessibilityText(source.sourceName || source.sourceId).accessibilitySelected(source.isCurrent === true)

@@ -971,7 +971,7 @@ export class MangaSessionController {
 
 export function mangaUserError(code: string): string {
   const value = code.toLowerCase();
-  if (/source_unavailable|source_not_found|source_disabled|unknown sourceid|disabled source|source missing/.test(value))
+  if (/source_unavailable|source_not_found|source_disabled|sourcedisabled|cachedsessionunavailable|unknown sourceid|disabled source|source missing|书源已停用或删除/.test(value))
     return '当前书源已停用或删除，且本机没有可读缓存，请切换书源或恢复书源后重试。';
   if (code === 'READING_IMAGE_AUTH_REQUIRED' || code === 'READING_IMAGE_ACCESS_DENIED')
     return '书源需要登录或验证。请完成登录后重试图片。';

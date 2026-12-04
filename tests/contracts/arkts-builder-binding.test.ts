@@ -508,11 +508,10 @@ test('all entry/src/main/ets ArkTS files avoid arrow-wrapped or bare global @Bui
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const etsRoot = resolve(repoRoot, 'entry/src/main/ets');
   const files = collectEtsFiles(etsRoot, etsRoot);
-  assert.ok(files.length > 300, `Expected >300 .ets files under entry/src/main/ets, got ${files.length}`);
-
   const result = auditArktsBuilderBindings(files);
-  assert.ok(result.globalBuilders.length > 100,
-    `Expected >100 global @Builder definitions, got ${result.globalBuilders.length}`);
+  for (const name of ['AppPrimaryRouteSurface', 'AppOverlayHost', 'ReaderPagedReadingPaint']) {
+    assert.ok(result.globalBuilders.some(builder => builder.name === name), `Builder scan must reach ${name}`);
+  }
   assert.deepEqual(
     result.violations,
     [],

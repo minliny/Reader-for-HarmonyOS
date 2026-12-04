@@ -13,12 +13,8 @@ function readEts(relPath: string): string {
 test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of ad-hoc chrome offsets', () => {
   for (const rel of [
     'app/navigation/MainTabShell.ets',
-    'features/source/ui/SourceManagementPage.ets',
-    'features/source/ui/SourceV9GroupsPage.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
     'features/reading/ui/ReaderFullDirectory.ets',
     'features/reading/ui/BookDirectoryPage.ets',
-    'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -37,37 +33,19 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
   );
 });
 
-test('manga wide panels and toggles do not block child hit-testing with HitTestMode.Block', () => {
-  const chrome = readEts('features/manga/ui/MangaReaderChrome.ets');
-  const drawer = readEts('features/manga/ui/MangaDirectoryDrawer.ets');
-  assert.equal(
-    /hitTestBehavior\([^)]*HitTestMode\.Block/.test(chrome),
-    false,
-    'MangaReaderChrome.ets must not swallow panel/row clicks with HitTestMode.Block',
-  );
-  assert.equal(
-    /hitTestBehavior\([^)]*HitTestMode\.Block/.test(drawer),
-    false,
-    'MangaDirectoryDrawer.ets must not swallow directory clicks with HitTestMode.Block',
-  );
-
+test('manga catalog is a sibling of the viewport and does not block child hit-testing', () => {
   const surface = readEts('features/manga/ui/MangaReadingSurface.ets');
-  const rowIndex = surface.indexOf('Row() {');
-  const overlayIndex = surface.indexOf('MangaPanelOverlay(');
-  assert.ok(rowIndex >= 0 && overlayIndex > rowIndex);
-  const sliceBetween = surface.slice(rowIndex, overlayIndex);
-  assert.match(
-    sliceBetween,
-    /\.onAreaChange\(/,
-    'MangaPanelOverlay must be hoisted outside Row() in MangaReadingSurface.ets so scrim covers tablet sidebar',
-  );
+  assert.doesNotMatch(surface, /hitTestBehavior\([^)]*HitTestMode\.Block/);
+  const build = surface.slice(surface.indexOf('  build() {'));
+  assert.match(build, /Stack\(\{ alignContent: Alignment.Top \}\)/);
+  assert.match(build, /this\.viewport\(/);
+  assert.match(build, /if \(this\.directory\)\s*(?:\{\s*)?this\.catalog\(\)/);
 });
 
 test('book cover surfaces convert logical dimensions to physical pixels via vp2px in Image.sourceSize', () => {
   for (const rel of [
     'features/reading/ui/LocalBookDetail.ets',
-    'features/bookshelf/ui/BookshelfContinueCard.ets',
-    'features/bookshelf/ui/BookshelfRowSlotHosts.ets',
+    'features/bookshelf/ui/BookshelfScene.ets',
   ]) {
     const content = readEts(rel);
     const matches = content.match(/\.sourceSize\(\{[\s\S]*?\}\)/g) ?? [];
@@ -82,12 +60,6 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
   for (const rel of [
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderDialogHost.ets',
-    'features/bookshelf/ui/LocalImportDialog.ets',
-    'features/source/ui/SourceJourneySurface.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
-    'features/source/ui/SourceV9GroupsPage.ets',
-    'features/bookshelf/ui/BookshelfPage.ets',
-    'features/bookshelf/ui/BookshelfShell.ets',
     'features/reading/ui/ReaderTtsConfigOverlay.ets',
   ]) {
     const content = readEts(rel);
@@ -104,7 +76,8 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
   }
   for (const rel of [
     'app/composition/JsonImportDialog.ets',
-    'features/bookshelf/ui/BookshelfGroupDialog.ets',
+    'features/bookshelf/ui/BookshelfDialogs.ets',
+    'features/source/ui/SourceJourneySurface.ets',
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
   ]) {
     const content = readEts(rel);
@@ -122,15 +95,17 @@ test('ReaderSurfaceMaterial wires real scrim backdropBlur policy without dead he
 test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePolicy', () => {
   const policySource = readEts('app/navigation/ReaderRouteChromePolicy.ts');
   const routeByStandardPageFile = new Map<string, string>([
-    ['features/bookshelf/ui/BookshelfSettingsPage.ets', 'bookshelfSettings'],
-    ['features/bookshelf/ui/BookshelfManagementPage.ets', 'bookshelfManagement'],
+    ['features/bookshelf/ui/BookshelfSecondary.ets', 'bookshelfSettings'],
     ['features/downloads/ui/SharedDownloadScene.ets', 'downloads'],
     ['features/settings/ui/RulesManagementPage.ets', 'rulesManagement'],
-    ['features/source/ui/SourceToolsPage.ets', 'sourceTools'],
     ['features/sync/ui/SyncPage.ets', 'sync'],
     ['features/sync/ui/ReaderWebDavConfigPage.ets', 'settings'],
     ['features/settings/ui/SettingsPage.ets', 'settings'],
   ]);
+
+  const secondary = readEts('features/bookshelf/ui/BookshelfSecondary.ets');
+  assert.match(secondary, /export struct BookshelfManagementSurface[\s\S]*?ReaderStandardPage\s*\(/);
+  assert.match(policySource, /'bookshelfManagement'/);
 
   for (const [rel, route] of routeByStandardPageFile.entries()) {
     const content = readEts(rel);
@@ -269,9 +244,7 @@ test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Downlo
   assert.ok(pageBackBarCallCount > 0, 'Expected PageBackBar call sites in ets');
 
   for (const rel of [
-    'features/source/ui/SourceManagementPage.ets',
-    'features/source/ui/SourceV9GroupsPage.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
+    'features/source/ui/SourceJourneySurface.ets',
     'features/downloads/ui/SharedDownloadScene.ets',
   ]) {
     const content = readEts(rel);
@@ -419,10 +392,10 @@ test('Batch C: structural ArkTS hygiene, dead backdrop removal, and remaining Sa
   const readingSurfaceHost = readEts('features/reading/ui/ReaderReadingSurfaceHost.ets');
   assert.match(readingSurfaceHost, /\bframeSync\s*:\s*\$\$\.actors\.controlDirectory\.syncPanelFrame\(/);
 
-  const removalHost = readEts('features/bookshelf/ui/BookRemovalDialogHost.ets');
+  const removalHost = readEts('features/bookshelf/ui/BookshelfDialogs.ets').split('export struct BookshelfGroupDialog')[0];
   assert.equal(/\bbackdropTicket\b|\bbackdropEffect\b/.test(removalHost), false,
     'BookRemovalDialogHost must not mount dead transparent backdrop animation state');
-  assert.match(removalHost, /@StorageLink\('readerAppScheme'\)/);
+  assert.match(removalHost, /ReaderDialogHost\(\{[^;]*overlayChromeOwner: 'book-removal'/);
 
   const indexSource = readEts('pages/Index.ets');
   assert.match(indexSource, /AppPrimaryRouteSurface\(\{[\s\S]*?headerTopSafeInset:\s*this\.chromePolicy\(route\)\.headerTopSafeInset/);
@@ -462,12 +435,10 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
     );
   }
 
-  const checkDialog = readEts('features/source/ui/SourceV9CheckDialog.ets');
-  assert.match(checkDialog, /ReaderBottomSheet\s*\(/, 'SourceV9CheckDialog must delegate modal sheet to ReaderBottomSheet');
 
   for (const [rel, retiredHex] of [
     ['features/reading/ui/ReaderControlPanel.ets', ['#FF222824', '#FFF7F4EE', '#2EFFFFFF', '#E6FFFFFF', '#24FFFFFF', '#161E2421']],
-    ['features/source/presentation/SourceManagementV9.ts', ['#3FA374', '#247551', '#98BA52', '#7C9C35', '#E0655B', '#C24136', '#E09F46', '#C97A22']],
+    ['features/source/ui/SourceJourneySurface.ets', ['#3FA374', '#247551', '#98BA52', '#7C9C35', '#E0655B', '#C24136', '#E09F46', '#C97A22']],
   ] as const) {
     const src = readEts(rel);
     for (const hex of retiredHex) {
@@ -475,7 +446,7 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
     }
   }
 
-  const multiSelect = readEts('features/bookshelf/ui/BookshelfMultiSelectPage.ets');
+  const multiSelect = readEts('features/bookshelf/ui/BookshelfSecondary.ets').split('export struct BookshelfManagementSurface')[0];
   assert.equal(multiSelect.includes('TOK_DOWNLOAD_DANGER'), false, 'BookshelfMultiSelectPage must use app.action.destructive instead of TOK_DOWNLOAD_DANGER');
   assert.equal(/\.length\s*\)/.test(multiSelect) && /移除书架/.test(multiSelect) && /fontSizeFp\s*\*\s*this\.fontScale\(\)\s*\*\s*'移除书架'\.length/.test(multiSelect),
     false, 'BookshelfMultiSelectPage must not compute button width by multiplying string length');
@@ -493,27 +464,15 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
     'ReaderTtsConfigOverlay scrim must expand across system and cutout safe areas');
 });
 
-test('source management menus and subpages use SRC_IN stroke SVG tinting and clean clip/shadow split', () => {
-  for (const rel of [
-    'ui/surfaces/ReaderActionMenuSurface.ets',
-    'features/source/ui/SourceManagementListRow.ets',
-    'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
-    'features/source/ui/SourceV9GroupsPage.ets',
-    'features/source/ui/SourceV9Chrome.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
-  ]) {
-    const src = readEts(rel);
-    assert.equal(src.includes('.fillColor('), false, `${rel} must not use .fillColor(...) on stroke SVGs`);
-    assert.match(src, /readerSvgTint\(/, `${rel} must tint stroke SVGs with readerSvgTint(...)`);
-  }
-
-  const filtersSheet = readEts('features/source/ui/SourceManagementFiltersAndGroupSheet.ets');
-  const moreMenuStart = filtersSheet.indexOf('export function SourceManagementMoreMenu');
-  assert.ok(moreMenuStart >= 0, 'SourceManagementMoreMenu must be defined');
-  const moreMenuBody = filtersSheet.slice(moreMenuStart, filtersSheet.indexOf('@Builder', moreMenuStart + 1));
-  assert.equal(/rotate\(\{\s*angle:\s*45\s*\}\)/.test(moreMenuBody), false,
-    'SourceManagementMoreMenu must not draw rotated diamond pointer');
-  assert.match(moreMenuBody, /\.clip\(true\)/, 'SourceManagementMoreMenu inner Column must clip content');
-  assert.match(moreMenuBody, /\.shadow\([\s\S]*\.clip\(false\)/,
-    'SourceManagementMoreMenu outer Stack must keep .clip(false) around .shadow(...)');
+test('shared action menus tint stroke SVGs and source management delegates check dialog and input chrome', () => {
+  const menu = readEts('ui/surfaces/ReaderActionMenuSurface.ets');
+  assert.doesNotMatch(menu, /\.fillColor\(/);
+  assert.match(menu, /readerSvgTint\(/);
+  const source = readEts('features/source/ui/SourceJourneySurface.ets');
+  const secondaryRoutes = readEts('pages/AppSecondaryRouteStack.ets');
+  assert.match(secondaryRoutes, /SourceJourneySurface\(\{[^;]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
+  assert.match(source, /PageBackBar\(\{/);
+  assert.match(source, /ReaderDialogHost\(\{[^;]*transitionSubject: 'source-check'[^;]*overlayChromeToken:/);
+  assert.match(source, /ReaderInlineSelect\(\{/);
+  assert.doesNotMatch(source, /\.fillColor\(|charCodeAt\(/);
 });

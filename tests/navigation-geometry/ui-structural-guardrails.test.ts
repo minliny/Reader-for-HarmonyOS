@@ -223,9 +223,11 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.match(controlTopBar, /\.enabled\(!\$\$\.owner\.isLocalBook\(\)\)/);
   assert.equal(/\.enabled\([^)]*topBarInputEnabled/.test(controlTopBar), false);
 
-  const mangaChrome = readRel('features/manga/ui/MangaReaderChrome.ets');
-  assert.equal(/(\.enabled|actionEnabled:)\s*\(?\s*host\.state\.panelPhase/.test(mangaChrome), false);
-  assert.match(mangaChrome, /actionEnabled:\s*true/);
+  const manga = readRel('features/manga/ui/MangaReadingSurface.ets');
+  const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private downloadPopup()'));
+  assert.match(mangaTools, /ReaderReadingTopBar\(\{ variant: 'manga',[\s\S]*?inputEnabled: this\.canAct\(\)/);
+  assert.match(mangaTools, /\.accessibilityText\('换源'\)\s*\.onClick\([^\n]*this\.act\([^\n]*this\.onSwitchSource\(/);
+  assert.doesNotMatch(mangaTools, /(?:\.enabled\(|actionEnabled:\s*)this\.canAct\(\)/);
 
   const fullDirectory = readRel('features/reading/ui/ReaderFullDirectory.ets');
   assert.match(fullDirectory, /\.hitTestBehavior\(this\.exitRequested\s*\?\s*HitTestMode\.None\s*:\s*HitTestMode\.Default\)/);
@@ -239,13 +241,11 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.equal(/actionEnabled:\s*this\.inputCurrent/.test(selectPanel), false);
   assert.match(selectPanel, /actionEnabled:\s*true/);
 
-  const transferPage = readRel('features/source/ui/SourceV9TransferPage.ets');
-  assert.equal(/\.enabled\(this\.inputCurrent\(\)\)/.test(transferPage), false);
-  assert.equal(/\.opacity\(this\.inputCurrent\(\)\s*\?/.test(transferPage), false);
-
-  const checkDialog = readRel('features/source/ui/SourceV9CheckDialog.ets');
-  assert.match(checkDialog, /actionEnabled:\s*true/);
-  assert.equal(/actionEnabled:\s*this\.isInputCurrent/.test(checkDialog), false);
+  const source = readRel('features/source/ui/SourceJourneySurface.ets');
+  assert.match(source, /\.hitTestBehavior\(this\.paneMoving \? HitTestMode\.None : HitTestMode\.Default\)/);
+  assert.match(source, /ReaderDialogHost\(\{ transitionSubject: 'source-check'/);
+  assert.match(source, /onAction: \(\): void => \{ if \(enabled && this\.acceptsAction\(\)\) act\(\); \}/);
+  assert.doesNotMatch(source, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
 });
 
 test('no ArkUI component modifier chain attaches both bindSheet and bindContentCover on the same host node', () => {
@@ -351,16 +351,13 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(scaffold, /\bReaderFooterHost\s*\(\s*\{/, 'ReaderPageScaffold must host footers via ReaderFooterHost');
   assert.match(scaffold, /@BuilderParam\s+subHeader\s*:\s*\(\)\s*=>\s*void/, 'ReaderPageScaffold must declare @BuilderParam subHeader');
 
-  const sourcePage = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceManagementPage.ets'), 'utf8');
-  assert.equal(/\bfooterMode\s*\([\s\S]{0,120}'solid'/.test(sourcePage), false, 'SourceManagementPage footerMode must not return solid');
-  assert.equal(/\.id\('reader-source-footer'\)[\s\S]{0,400}TOK_PAPER/.test(sourcePage), false,
-    'SourceManagementPage pageFooter must not paint opaque TOK_PAPER over ReaderFooterHost');
+  const source = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets'), 'utf8');
+  assert.match(source, /bottom: readerInteractiveSafeBottom\(ReaderWindowCoordinator\.metrics\(\)\)/);
+  assert.match(source, /\.id\('reader-source-footer'\)/);
+  assert.doesNotMatch(source, /\.id\('reader-source-footer'\)[^;]*(?:TOK_PAPER|\.backgroundEffect\()/);
 
-  const transferPage = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceV9TransferPage.ets'), 'utf8');
-  assert.equal(/\bfooterMode\s*\([\s\S]{0,120}'solid'/.test(transferPage), false, 'SourceV9TransferPage footerMode must not return solid');
-  const transferPanels = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceV9TransferPanels.ets'), 'utf8');
-  assert.equal(/export struct SourceV9ImportFooterBar[\s\S]{0,2800}\.backgroundEffect\s*\(/.test(transferPanels), false,
-    'SourceV9ImportFooterBar must not paint a duplicate backgroundEffect shell inside ReaderFooterHost');
+  const shelf = fs.readFileSync(path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfSecondary.ets'), 'utf8');
+  assert.match(shelf, /ReaderStandardPage\(\{[\s\S]*?footerMode: 'floatingActionBar'[\s\S]*?footer:\s*\(\): void => \{ this\.selectionFooter\(\); \}/);
 
   const directoryPage = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/BookDirectoryPage.ets'), 'utf8');
   assert.match(directoryPage, /\bsubHeader\s*:\s*\(\)\s*:\s*void\s*=>\s*\{/, 'BookDirectoryPage must mount mangaSubHeader via ReaderPageScaffold subHeader');
@@ -371,9 +368,6 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
 
   const footerCallers = [
     'ui/layout/ReaderStandardPage.ets',
-    'features/source/ui/SourceManagementPage.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
-    'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
     'features/reading/ui/BookDirectoryPage.ets',
     'features/reading/ui/LocalBookDetailModel.ets',
   ];
@@ -440,13 +434,11 @@ test('Index route stack wires extendsToWindowEdges from ReaderRouteChromePolicy 
 test('ReaderDialogSurface overlay callers converge on ReaderDialogHost, zIndex aligns with Back order, and group dialog respects modal mutex', () => {
   const dialogHostCallers = [
     'app/composition/JsonImportDialog.ets',
-    'features/bookshelf/ui/BookshelfGroupDialog.ets',
+    'features/bookshelf/ui/BookshelfDialogs.ets',
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
     'features/downloads/ui/SharedDownloadScene.ets',
     'features/settings/ui/RulesManagementPage.ets',
     'features/source/ui/SourceJourneySurface.ets',
-    'features/source/ui/SourceV9GroupsPage.ets',
-    'features/source/ui/SourceV9TransferPage.ets',
   ];
   for (const rel of dialogHostCallers) {
     const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');

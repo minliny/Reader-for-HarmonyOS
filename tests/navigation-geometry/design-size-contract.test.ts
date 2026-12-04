@@ -16,11 +16,8 @@ import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
-import {
-  resolveSourceManagementLayout,
-  SOURCE_FOOTER_ACTION_HEIGHT,
-  SOURCE_ROW_ICON_WIDTH,
-} from '../../entry/src/main/ets/features/source/presentation/SourceManagementLayout.ts';
+import { readerStandardPageContentFrame } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
+import { ReaderWindowMetricsSnapshot } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/ui/patterns/SourceSwitchVisual.ts';
 import { TOK_SCREEN_INSET } from '../../entry/src/main/ets/ui/foundation/ReaderLayoutTokens.ts';
 import { readerAppColor, type ReaderAppColorRole } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
@@ -40,12 +37,7 @@ interface DesignSizeContract {
     READER_CONTROL_REGULAR_DOCK_HEIGHT: number;
     READER_CONTROL_BRIGHTNESS_RAIL_WIDTH: number;
     READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT: number;
-    SOURCE_ROW_ICON_WIDTH: number;
     sourceSwitchVisual: Record<string, number>;
-    sourceManagement: {
-      rowMaxMinHeightInlineAt366: number;
-      footerHeight: number;
-    };
     directorySheet: {
       tabTrackHeight: number;
       tabFontSize: number;
@@ -87,13 +79,9 @@ test('production layout tokens and geometry constants match the single-source de
   assert.equal(new ReaderControlGeometry(true).sheetH, expected.READER_CONTROL_REGULAR_DOCK_HEIGHT);
   assert.equal(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, expected.READER_CONTROL_BRIGHTNESS_RAIL_WIDTH);
   assert.equal(READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, expected.READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT);
-  assert.equal(SOURCE_ROW_ICON_WIDTH, expected.SOURCE_ROW_ICON_WIDTH);
-
   for (const [key, value] of Object.entries(expected.sourceSwitchVisual)) {
     assert.equal(SOURCE_SWITCH_VISUAL[key as keyof typeof SOURCE_SWITCH_VISUAL], value, `SOURCE_SWITCH_VISUAL.${key}`);
   }
-
-  assert.equal(SOURCE_FOOTER_ACTION_HEIGHT, expected.sourceManagement.footerHeight);
 });
 
 test('compact directory sheet constants match the single-source design contract', () => {
@@ -116,24 +104,11 @@ test('compact directory sheet constants match the single-source design contract'
   assert.equal(sampleReaderControlBookmark(1, 316).card.height, expected.bookmarkRowHeight);
 });
 
-test('source management row stays inline and compact on narrow 365.7vp phone viewport', () => {
-  const contentWidth = contract.narrowViewportWidthVp - contract.constants.TOK_SCREEN_INSET * 2;
-  const layout = resolveSourceManagementLayout({
-    availableWidth: contentWidth,
-    fontScale: 1,
-    hasLogin: false,
-    detectWidth: 28,
-    actionWidth: 58,
-    actionHeight: 36,
-    loginHeight: 26,
-    filterHeight: 40,
-    footerHeight: contract.constants.sourceManagement.footerHeight,
-    titleLineHeight: 19,
-    metaLineHeight: 15,
-  });
-  assert.equal(layout.rowForm, 'inline');
-  assert.ok(layout.rowMinHeight <= contract.constants.sourceManagement.rowMaxMinHeightInlineAt366);
-  assert.equal(layout.footerHeight, contract.constants.sourceManagement.footerHeight);
+test('source management keeps shared insets at the narrow phone design width', () => {
+  const width = contract.narrowViewportWidthVp;
+  const frame = readerStandardPageContentFrame('sourceManagement', new ReaderWindowMetricsSnapshot(), width);
+  assert.equal(frame.left, contract.constants.TOK_SCREEN_INSET);
+  assert.equal(frame.right, contract.constants.TOK_SCREEN_INSET);
 });
 
 test('Paper & Pine 2.0 day and night surface tokens match contract and preserve elevation separation', () => {

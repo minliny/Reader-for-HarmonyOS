@@ -133,6 +133,8 @@ export struct SourceJourneySurface {
     return this.mounted && this.inputEnabled && this.isInputAllowed?.() !== false && this.host() !== undefined;
   }
 
+  private acceptsAction(): boolean { return this.current() && !this.paneMoving && !this.busy; }
+
   private snapshot(): SourceManagementSnapshot { return this.showingTools ? this.view.tools : this.view.management; }
 
   private projectRows(): void {
@@ -453,8 +455,8 @@ export struct SourceJourneySurface {
 
   @Builder
   private action(label: string, act: () => void, enabled: boolean = true, id: string = '') {
-    ReaderButton({ label, focusId: id, variant: 'tonal', scheme: this.scheme, actionEnabled: enabled && this.current() && !this.busy,
-      onAction: act });
+    ReaderButton({ label, focusId: id, variant: 'tonal', scheme: this.scheme, actionEnabled: enabled && !this.busy,
+      onAction: (): void => { if (enabled && this.acceptsAction()) act(); } });
   }
 
   @Builder
@@ -464,17 +466,21 @@ export struct SourceJourneySurface {
         if (this.batch) {
           ReaderButton({ label: source.name, focusId: 'reader-source-batch-row:' + source.sourceId, variant: 'tonal',
             layout: 'full', selectionSemantic: true, primary: this.selection.includes(source.sourceId),
-            actionEnabled: this.current() && !this.busy,
-            onAction: (): void => { if (this.current()) this.toggleSelected(source.sourceId); } });
+            actionEnabled: !this.busy,
+            onAction: (): void => { if (this.acceptsAction()) this.toggleSelected(source.sourceId); } });
         } else {
-          Text(source.name).fontSize(16).maxLines(2).fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1);
+          Text(source.name).fontSize(16).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1);
           this.action('检测', (): void => this.openCheck([source.sourceId]));
           ReaderToggle({ value: source.enabled, accessibilityLabel: source.name, inputIdentity: `${this.focus}:${source.sourceId}`,
-            actionEnabled: this.current() && !this.busy && this.snapshot().original?.blocked !== true,
-            onToggle: (value: boolean): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, [source.sourceId], value)); } });
+            actionEnabled: !this.busy && this.snapshot().original?.blocked !== true,
+            onToggle: (value: boolean): void => {
+              if (!this.acceptsAction() || this.snapshot().original?.blocked === true) return;
+              void this.run((host): Promise<void> => host.setEnabled(this.identity, [source.sourceId], value));
+            } });
         }
       }.width('100%');
-      Text(source.lastCheckSummary ?? source.group ?? source.baseUrl).maxLines(2).fontSize(12)
+      Text(source.lastCheckSummary ?? source.group ?? source.baseUrl).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(12)
         .fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%');
       if (!this.batch) {
         Row({ space: 8 }) {
@@ -624,8 +630,9 @@ export struct SourceJourneySurface {
         TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy).onChange((value: string): void => { this.url = value; });
         Row() {
           Text('保存为订阅').layoutWeight(1);
-          ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅', actionEnabled: this.current() && !this.busy,
-            onToggle: (value: boolean): void => { this.subscribeImport = value; } });
+          ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅',
+            inputIdentity: `${this.focus}:subscription:import`, actionEnabled: !this.busy,
+            onToggle: (value: boolean): void => { if (this.acceptsAction()) this.subscribeImport = value; } });
         }.width('100%');
         if (this.subscribeImport) TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
           .onChange((value: string): void => { this.name = value; });
@@ -668,8 +675,8 @@ export struct SourceJourneySurface {
   @Builder
   private origin(label: string, id: string, index: number) {
     ReaderButton({ label, focusId: `reader-source-v9-import-origin-${id}`, variant: 'tonal',
-      selectionSemantic: true, primary: this.importMode === index, actionEnabled: this.current() && !this.busy,
-      onAction: (): void => { if (this.current()) this.importMode = index; } });
+      selectionSemantic: true, primary: this.importMode === index, actionEnabled: !this.busy,
+      onAction: (): void => { if (this.acceptsAction()) this.importMode = index; } });
   }
 
   @Builder
@@ -681,11 +688,14 @@ export struct SourceJourneySurface {
       Row({ space: 8 }) {
         Text(sub.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
         ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focus}:subscription:${sub.id}`,
-          actionEnabled: this.current() && !this.busy && this.snapshot().original?.blocked !== true,
-          onToggle: (autoUpdate: boolean): void => { void this.run(async (host): Promise<void> => {
-            await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
-              customOrder: sub.customOrder, autoUpdate });
-          }); } });
+          actionEnabled: !this.busy && this.snapshot().original?.blocked !== true,
+          onToggle: (autoUpdate: boolean): void => {
+            if (!this.acceptsAction() || this.snapshot().original?.blocked === true) return;
+            void this.run(async (host): Promise<void> => {
+              await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
+                customOrder: sub.customOrder, autoUpdate });
+            });
+          } });
         this.action('查看更新', (): void => this.checkSubscriptions([sub]));
         this.action('编辑', (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; });
         this.action('删除', (): void => { void this.run((host): Promise<void> => host.deleteSubscription(this.identity, sub.id)); });
@@ -706,7 +716,8 @@ export struct SourceJourneySurface {
       options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name), selectedIndex: this.reviewIndex,
       onSelect: (index: number): void => { if (this.current() && !this.busy) this.selectReview(index); } });
     if (review.replacementDocument !== undefined) {
-      Text(review.replacementDocument).maxLines(10).textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
+      Text(review.replacementDocument).maxLines(10).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
         .fontColor(readerAppColor('TOK_INK', this.scheme));
     }
     ForEach(review.changes, (row: RuleSourceChange): void => {
@@ -838,7 +849,7 @@ export struct SourceJourneySurface {
       }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
         .padding({ left: 14, right: 14, top: this.headerTopSafeInset, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) })
         .accessibilityLevel(this.checkIds.length > 0 || this.login !== undefined ? 'no-hide-descendants' : 'auto')
-        .hitTestBehavior(this.checkIds.length > 0 || this.login !== undefined ? HitTestMode.None : HitTestMode.Default);
+        .hitTestBehavior(!this.inputEnabled || this.checkIds.length > 0 || this.login !== undefined ? HitTestMode.None : HitTestMode.Default);
       if (this.checkIds.length > 0) {
         ReaderDialogHost({ transitionSubject: 'source-check', dismissible: !this.checking,
           overlayChromeToken: `source-check:${this.identity}`, overlayChromeOwner: 'source-journey',

@@ -169,11 +169,11 @@ test('manga top bar aligns left and matches novel top bar source subtitle and tr
   assert.match(topBarSource, /if\s*\(\s*!isReadingControlTopBarVariant\(this\.variant\)\s*\)\s*return;/);
 
   const mangaChromeSource = readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReaderChrome.ets', import.meta.url),
+    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
     'utf8',
   );
   assert.equal(mangaChromeSource.includes('Blank().width(44)'), false);
-  assert.match(mangaChromeSource, /subtitleSource:\s*\$\$\.host\.topBarSourceLabel\(\)/);
+  assert.match(mangaChromeSource, /ReaderReadingTopBar\(\{\s*variant: 'manga',[\s\S]*?subtitleSource:\s*this\.sourceName,[\s\S]*?leading:[\s\S]*?this\.topBarBack\(\),?[\s\S]*?trailing:[\s\S]*?this\.topBarActions\(\)/);
   assert.match(mangaChromeSource, /app\.media\.rc_switch_horizontal/);
   assert.match(mangaChromeSource, /TYPE_READER_CONTROL_SOURCE_ACTION/);
   assert.match(mangaChromeSource, /app\.media\.rc_dots/);

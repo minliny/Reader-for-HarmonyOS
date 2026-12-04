@@ -52,7 +52,6 @@ test('segmented and filter surfaces separate backgroundColor from linearGradient
   const files = [
     'entry/src/main/ets/ui/controls/ReaderOptionGroup.ets',
     'entry/src/main/ets/ui/controls/ReaderSegmentedControl.ets',
-    'entry/src/main/ets/features/bookshelf/ui/BookshelfSectionHeader.ets',
   ];
   for (const file of files) {
     const src = readEts(file);
@@ -87,34 +86,18 @@ test('option and button text uses fp lineHeight units and avoids hard maxFontSiz
   assert.equal(directorySrc.includes('.lineHeight(TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number)'), false);
   assert.equal(directorySrc.includes('.lineHeight(`${TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp}fp`)'), true);
 
-  const shelfRowSrc = readEts('entry/src/main/ets/features/bookshelf/ui/BookshelfFilterRow.ets');
-  assert.equal(shelfRowSrc.includes('TYPE_CARD_SECTION_HEADING'), true);
-  assert.equal(shelfRowSrc.includes('twoColumnCard'), true);
-  assert.equal(shelfRowSrc.includes('singleColumnCard'), true);
-  assert.equal(shelfRowSrc.includes('TextAlign.End'), true);
-
   const optionGroupSrc = readEts('entry/src/main/ets/ui/controls/ReaderOptionGroup.ets');
   assert.equal(/\.lineHeight\([^`][^)]+\)/.test(optionGroupSrc), false);
 
-  const sourceChrome = readEts('entry/src/main/ets/features/source/ui/SourceV9Chrome.ets');
-  assert.equal(sourceChrome.includes('.maxFontSize(12)'), false);
-  assert.equal(sourceChrome.includes('ReaderOptionGroup('), true);
-
-  const sourceRow = readEts('entry/src/main/ets/features/source/ui/SourceManagementListRow.ets');
-  assert.equal(sourceRow.includes('.maxFontSize(11)'), false);
-  assert.equal(sourceRow.includes('.maxFontSize(13)'), false);
-
-  const sourceGroups = readEts('entry/src/main/ets/features/source/ui/SourceV9GroupsPage.ets');
-  assert.equal(sourceGroups.includes('.maxFontSize(size)'), false);
+  const source = readEts('entry/src/main/ets/features/source/ui/SourceJourneySurface.ets');
+  assert.doesNotMatch(source, /\.maxFontSize\(/);
+  assert.match(source, /ReaderInlineSelect\(\{/);
 });
 
 test('critical test automation IDs remain preserved across refactored controls', () => {
-  const shelfRow = readEts('entry/src/main/ets/features/bookshelf/ui/BookshelfFilterRow.ets');
-  assert.ok(shelfRow.includes('reader-bookshelf-filter-'));
-  assert.ok(shelfRow.includes('ReaderOptionGroup('));
-  assert.equal(shelfRow.includes('Blank().width(layout.groupGap)'), false);
-  assert.ok(shelfRow.includes('.width(Math.max(40, resetWidth))'));
-  assert.ok(shelfRow.includes('readerUnionTouchRegion(Math.max(40, resetWidth), this.headingRowHeight())'));
+  const shelf = readEts('entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets');
+  assert.match(shelf, /ReaderOptionGroup\(\{[^;]*idPrefix: `reader-bookshelf-filter-/);
+  assert.match(shelf, /focusId: 'reader-bookshelf-filter-toggle'/);
 
   const search = readEts('entry/src/main/ets/features/search/ui/LibrarySearchResults.ets');
   assert.match(search, /\bReaderOptionGroup\s*\(/);
@@ -127,8 +110,12 @@ test('critical test automation IDs remain preserved across refactored controls',
   const segmented = readEts('entry/src/main/ets/ui/controls/ReaderSegmentedControl.ets');
   assert.ok(segmented.includes("readerUnionTouchRegion('100%', this.trackHeight)"));
 
-  const sourceTransfer = readEts('entry/src/main/ets/features/source/ui/SourceV9TransferPage.ets');
-  assert.ok(sourceTransfer.includes('reader-source-v9-import-origin'));
-  assert.ok(sourceTransfer.includes('.layoutWeight(2)'));
-  assert.ok(sourceTransfer.includes('.layoutWeight(3)'));
+  const source = readEts('entry/src/main/ets/features/source/ui/SourceJourneySurface.ets');
+  for (const id of ['reader-source-group-trigger', 'reader-source-group-panel', 'reader-source-group-search',
+    'reader-source-v9-import-origin', 'reader-source-v9-import-parse', 'reader-source-v9-import-review',
+    'reader-source-v9-import-commit', 'reader-source-v9-import-result', 'reader-source-v9-import-return',
+    'reader-source-v9-check-run', 'reader-source-batch-delete']) {
+    assert.ok(source.includes(id), `Source journey is missing ${id}`);
+  }
+  assert.match(source, /selectionSemantic: true, primary: this.importMode === index/);
 });

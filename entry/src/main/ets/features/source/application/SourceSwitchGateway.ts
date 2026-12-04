@@ -74,6 +74,7 @@ export {
   type SourceSwitchTransactionProjection,
 };
 export class SourceSwitchGateway {
+  private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly normalizedMatchText = new Map<string, string>();
   private cachedSources: Map<string, SourceSwitchRegistryEntry> | undefined;
   private cachedNonReadableSourceIds = new Set<string>();
@@ -82,7 +83,9 @@ export class SourceSwitchGateway {
   private pageScope: string = '';
   private readonly pages = new Map<string, BookSearchPageProgress>();
 
-  constructor(private readonly runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {}
+  constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
+    this.runtimeOwner = runtimeOwner;
+  }
 
   admitsCandidate(candidate: SourceSwitchCandidate, query: SourceSwitchProbeQuery): boolean {
     return matchesCandidateBook(candidate, query, this.normalizedMatchText);

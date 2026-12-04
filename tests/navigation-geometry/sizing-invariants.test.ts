@@ -1,9 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  resolveSourceManagementLayout,
-  SOURCE_FOOTER_ACTION_HEIGHT,
-} from '../../entry/src/main/ets/features/source/presentation/SourceManagementLayout.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 import {
   TOK_CONTENT_MAX_W_PHONE,
@@ -73,30 +69,14 @@ test('scaled control helpers expand monotonically with fontScale while preservin
   assert.ok(bar2 > bar1);
 });
 
-test('source management layout scales cleanly across 1.0x, 1.5x and 2.0x fontScale at narrow 365.7vp width', () => {
+test('source management shared controls keep 44vp touch bounds at narrow-phone font scales', () => {
   const availableWidth = 365.7 - TOK_SCREEN_INSET * 2;
-  let previousMinHeight = 0;
+  let previousHeight = 0;
   for (const scale of [1, 1.5, 2]) {
-    const loginWidth = readerScaledWidth(58, scale, 96);
-    const loginHeight = readerScaledControlHeight(26, 15, scale);
-    const filterHeight = readerCompactSearchHeight(40, 18, scale);
-    const footerHeight = readerScaledControlHeight(SOURCE_FOOTER_ACTION_HEIGHT, 20, scale);
-    const layout = resolveSourceManagementLayout({
-      availableWidth,
-      fontScale: scale,
-      hasLogin: true,
-      detectWidth: 28,
-      actionWidth: loginWidth,
-      actionHeight: 36,
-      loginHeight,
-      filterHeight,
-      footerHeight,
-      titleLineHeight: 22,
-      metaLineHeight: 18,
-    });
-    assert.ok(layout.rowMinHeight >= previousMinHeight);
-    assert.ok(layout.trailingWidth <= availableWidth);
-    assert.equal(layout.filterHeight, filterHeight);
-    previousMinHeight = layout.rowMinHeight;
+    const height = readerScaledControlHeight(36, 18, scale);
+    assert.ok(height >= previousHeight);
+    assert.ok(readerExpandedVerticalTouchBounds(height).height >= 44);
+    assert.ok(readerScaledWidth(58, scale, availableWidth) <= availableWidth);
+    previousHeight = height;
   }
 });

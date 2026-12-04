@@ -67,8 +67,10 @@ export struct BookshelfMultiSelectPage {
             Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
               .accessibilityText(book.title).enabled(this.enabled()).onChange((): void => this.toggle(selectionKey(book)));
             Column({ space: TOK_SPACE_XS }) {
-              Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme)).maxLines(2);
-              if (book.author.length > 0) Text(book.author).fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1);
+              Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+              if (book.author.length > 0) Text(book.author).fontColor(readerAppColor('TOK_MUTED', this.scheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           }.width('100%').padding(TOK_SPACE_SM).accessibilityText(book.title).accessibilitySelected(this.selected.includes(selectionKey(book)))
             .backgroundColor(this.pressed === selectionKey(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)

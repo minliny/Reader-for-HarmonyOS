@@ -330,7 +330,6 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   for (const rel of [
     'features/reading/ui/ReaderControlPanel.ets',
     'features/reading/ui/ReaderSessionCapsule.ets',
-    'features/manga/ui/MangaReaderChrome.ets',
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderBoundedSurface.ets',
     'ui/surfaces/ReaderPanelFrame.ets',
@@ -338,7 +337,7 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'ui/chrome/ReaderReadingTopBar.ets',
     'ui/chrome/PageBackBar.ets',
     'ui/patterns/ReaderBottomTabBar.ets',
-    'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
+    'ui/controls/ReaderInlineSelect.ets',
   ]) {
     const content = readFileSync(join(etsRoot, rel), 'utf8');
     assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow|readerFloatingHudShadow|readerFrostedSurfaceElevation/,
@@ -357,9 +356,11 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(backBar, /this\.nativeChrome\(\)\s*\?\s*READER_NO_SHADOW\s*:[\s\S]*?this\.surfaceMaterial\(\)\?\.frosted\s*===\s*true\s*\?[\s\S]*?readerFrostedSurfaceElevation\([\s\S]*?:\s*READER_NO_SHADOW\)[\s\S]*?\.clip\(false\)/,
     'PageBackBar must keep fixed frosted bars shadowless and route raised/floating frosted bars through fill:false readerFrostedSurfaceElevation with .clip(false)');
 
-  const mangaChrome = readFileSync(join(etsRoot, 'features/manga/ui/MangaReaderChrome.ets'), 'utf8');
-  assert.match(mangaChrome, /Scroll\(\)\s*\{\s*MangaBottomControls[\s\S]*?new ReaderPanelFrame\('manga-dock'[\s\S]*?readerPanelOuterShadow\('manga-dock'/,
-    'MangaReaderChromeContent Scroll must sit inside the clipped ReaderPanelFrame container with outer shadow outside');
+  const manga = readFileSync(join(etsRoot, 'features/manga/ui/MangaReadingSurface.ets'), 'utf8');
+  const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private downloadPopup()'));
+  assert.match(mangaTools, /\.padding\(\{[^\n]*top: this\.insets\(this\.metrics\)\.top/);
+  assert.match(mangaTools, /\.backgroundColor\(this\.paper\(\)\)/);
+  assert.doesNotMatch(mangaTools, /\.backgroundEffect\(|\.shadow\(/);
 
   const panelFrame = readFileSync(join(etsRoot, 'ui/surfaces/ReaderPanelFrame.ets'), 'utf8');
   assert.equal(/\.shadow\(shadow\)/.test(panelFrame), false,

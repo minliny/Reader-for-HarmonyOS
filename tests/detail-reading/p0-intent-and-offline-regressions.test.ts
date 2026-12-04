@@ -124,8 +124,10 @@ const hooks = registerHooks({
 
 const { ReadingProgressJournal } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingProgressJournal.ts');
-const { MangaSourceSwitchIntents, MangaSwitchRecoveryError } =
-  await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchIntents.ts');
+const { MangaSourceSwitchIntents } =
+  await import('../../entry/src/main/ets/app/services/MangaSourceSwitchIntents.ts');
+const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets/app/BookRequestScheduler.ts');
+const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
 hooks.deregister();
@@ -288,6 +290,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
       throw new Error(`unexpected method ${method}`);
     },
   };
+  registerRuntimeRequestPort(() => runtime as never, candidate => candidate === runtime);
 
   const intents = new MangaSourceSwitchIntents(runtime as never);
 
@@ -295,7 +298,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   fsMock.atomicFailCount = 1;
   await assert.rejects(
     () => intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true),
-    (err: unknown) => err instanceof MangaSwitchRecoveryError && err.message.includes('本次请求未发送'),
+    (err: unknown) => err instanceof BookRequestNotDispatchedError && err.message === 'MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED',
   );
   assert.equal(commitCalls, 0);
 

@@ -46,12 +46,12 @@ export struct MangaDirectoryEntryRow {
   }
   private accessible(index: number): boolean {
     const current = this.live(index);
-    return this.interactionEnabled && current !== undefined && (this.presentation.get(index)?.group === true ?
+    return current !== undefined && (this.presentation.get(index)?.group === true ?
       this.expandable(index) : current.navigable !== false);
   }
   private downloadable(index: number): boolean {
     const entry = this.live(index);
-    return this.interactionEnabled && this.chapterDownloadEnabled && entry !== undefined &&
+    return this.chapterDownloadEnabled && entry !== undefined &&
       entry.navigable !== false && entry.downloadState !== 'unknown';
   }
   private metadata(index: number): string {
@@ -79,18 +79,19 @@ export struct MangaDirectoryEntryRow {
             .fontColor(this.color(index === this.currentChapterIndex ? 'accent' : 'ink'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           if (this.row.kind === 'row' && this.metadata(index).length > 0) {
-            Text(this.metadata(index)).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).fontColor(this.color('muted')).maxLines(1);
+            Text(this.metadata(index)).fontSize(MANGA_DIRECTORY_VISUAL.metaFontSize).fontColor(this.color('muted'))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
         }.width('100%').alignItems(HorizontalAlign.Start);
       }.layoutWeight(1).constraintSize({ minHeight: 44 }).padding({ left: 8, right: 4 })
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 4, 0, this.accessible(index), this.pressed === String(index), false))
         .enabled(this.accessible(index))
-        .onTouch((event: TouchEvent): void => this.press.observe(event, String(index), this.accessible(index)))
+        .onTouch((event: TouchEvent): void => this.press.observe(event, String(index), this.interactionEnabled && this.accessible(index)))
         .accessibilityText(this.title(index) + (index === this.currentChapterIndex ? '，正在读' : ''))
         .onClick((): void => this.activate(index, false, false));
       if (this.expandable(index)) {
         Button(this.collapsedBranches.includes(index) ? '展开' : '收起')
-          .height(44).enabled(this.interactionEnabled).onClick((): void => this.activate(index, true, false));
+          .height(44).onClick((): void => this.activate(index, true, false));
       }
       if (this.downloadable(index)) {
         Button(this.live(index)?.downloadState === 'completed' ? '已下载' : '下载')

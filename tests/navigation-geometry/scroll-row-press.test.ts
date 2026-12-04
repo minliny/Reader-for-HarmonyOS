@@ -103,21 +103,19 @@ test('ReaderRowPressMachine paints a brief release flash for quick taps and clea
 test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid immediate press regressions', () => {
   const delayedPressFiles = [
     'ui/controls/ReaderFormRow.ets',
-    'features/bookshelf/ui/BookshelfPage.ets',
-    'features/bookshelf/ui/BookshelfMultiSelectPage.ets',
+    'features/bookshelf/ui/BookshelfScene.ets',
+    'features/bookshelf/ui/BookshelfSecondary.ets',
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
     'features/reading/ui/ReaderDirectoryNavigationList.ets',
     'features/manga/ui/MangaDirectoryEntryRow.ets',
-    'features/source/ui/SourceSwitchWindow.ets',
-    'features/source/ui/SourceManagementListRow.ets',
+    'features/source/ui/SourceSwitchPanel.ets',
+    'features/source/ui/SourceJourneySurface.ets',
   ];
 
   for (const file of delayedPressFiles) {
     const source = readEntrySource(file);
     assert.match(source, /\bReaderDelayedRowPress\b/, `${file} must wire ReaderDelayedRowPress`);
-    if (file !== 'features/source/ui/SourceSwitchWindow.ets') {
-      assert.doesNotMatch(source, /\breaderPressPointer\b/, `${file} must not regress to immediate readerPressPointer`);
-    }
+    assert.doesNotMatch(source, /\breaderPressPointer\b/, `${file} must not regress to immediate readerPressPointer`);
   }
 
   for (const file of ['ReaderLibrarySearchSurface.ets', 'LibrarySearchResults.ets']) {
@@ -125,15 +123,9 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     assert.doesNotMatch(search, /\breaderPressPointer\b/, `${file} must not immediately highlight scrollable rows`);
   }
 
-  const multiSelectSource = readEntrySource('features/bookshelf/ui/BookshelfMultiSelectPage.ets');
-  assert.match(multiSelectSource, /\.onScrollStart\(/, 'BookshelfMultiSelectPage must cancel row press on List start');
-  const rowActionStart = multiSelectSource.indexOf('private selectionRowAction(');
-  const rowActionEnd = multiSelectSource.indexOf('private currentBook(', rowActionStart);
-  assert.ok(rowActionStart >= 0 && rowActionEnd > rowActionStart, 'selectionRowAction() helper not found');
-  assertEveryPressFeedbackDisablesNativePress(
-    multiSelectSource.slice(rowActionStart, rowActionEnd),
-    'BookshelfMultiSelectPage.selectionRowAction',
-  );
+  const multiSelectSource = readEntrySource('features/bookshelf/ui/BookshelfSecondary.ets');
+  assert.match(multiSelectSource, /onNativeListScrollStart:.*rowPress\.cancel\(/);
+  assert.match(multiSelectSource, /this\.rowPress\.observe\(event, selectionKey\(book\), this\.enabled\(\)\)/);
 
   for (const file of [
     'features/reading/ui/ReaderDirectoryChapterRow.ets',

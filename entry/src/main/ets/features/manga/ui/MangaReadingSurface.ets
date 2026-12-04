@@ -10,8 +10,10 @@ import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
+import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
 import { readerInteractiveSafeInsets, type ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { MangaSessionController, MangaSessionGateway, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
@@ -75,6 +77,8 @@ export struct MangaReadingSurface {
   @State private busy: boolean = false;
   @State private error: string = '';
   @State private controls: boolean = false;
+  @State private more: boolean = false;
+  @State private chapterTitle: string = '';
   @State private horizontal: boolean = false;
   @State private fit: boolean = false;
   @State private width: number = 1;
@@ -292,6 +296,7 @@ export struct MangaReadingSurface {
       return;
     }
     controller.confirmPaint();
+    this.chapterTitle = chapter.chapterTitle;
     if (this.committedChapter !== chapter.manifest.chapter.chapterId) {
       this.committedChapter = chapter.manifest.chapter.chapterId;
       this.onChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
@@ -382,6 +387,7 @@ export struct MangaReadingSurface {
       if (this.adjacent !== pending || !this.current()) return;
       this.adjacent = undefined;
       this.committedChapter = chapter.manifest.chapter.chapterId;
+      this.chapterTitle = chapter.chapterTitle;
       await pending.previous.close('chapter');
       this.onAdjacentChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
     } catch (_) {
@@ -490,7 +496,7 @@ export struct MangaReadingSurface {
           if (this.canAct() && !this.busy && this.adjacent === undefined) void this.saveVisible(false);
         }
       })
-      .onClick((): void => { if (this.canAct()) { this.controls = !this.controls; this.syncWindow(); } })
+      .onClick((): void => { if (this.canAct()) { this.controls = !this.controls; this.more = false; this.syncWindow(); } })
       .parallelGesture(GestureGroup(GestureMode.Parallel,
         PinchGesture({ fingers: 2 }).onActionUpdate((event: GestureEvent): void => {
           if (this.canAct() && event.scale > 0) this.zoom = Math.min(3, Math.max(1, event.scale));
@@ -514,17 +520,20 @@ export struct MangaReadingSurface {
 
   @Builder private tools() {
     Column({ space: 6 }) {
+      ReaderReadingTopBar({ variant: 'manga', bookTitle: this.bookTitle || this.remoteSession?.book.title || '漫画阅读',
+        subtitle: this.chapterTitle, subtitleSource: this.sourceName, scheme: this.scheme,
+        inputEnabled: this.canAct(), leading: (): void => { this.topBarBack(); }, trailing: (): void => { this.topBarActions(); },
+      });
+      if (this.more) {
+        Row({ space: 6 }) {
+          Button('详情').onClick((): void => { void this.act(this.onDetail); });
+          Button(this.inBookshelf ? '移出书架' : '加入书架').onClick((): void => { void this.act(this.onToggleShelf); });
+        }.width('100%').justifyContent(FlexAlign.End);
+      }
       Row() {
-        Button('返回').onClick((): void => { void this.exit(); });
-        Text(this.bookTitle).layoutWeight(1).fontColor(this.ink()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .accessibilityDescription(this.sourceName);
-        Button('详情').onClick((): void => { void this.act(this.onDetail); });
-        Button(this.inBookshelf ? '移出书架' : '加入书架').onClick((): void => { void this.act(this.onToggleShelf); });
-      }.width('100%');
-      Row() {
-        Button('上一页').enabled(this.canAct() && this.ordinal(this.revision) > 0).onClick((): void => { void this.turn(-1); });
+        Button('上一页').enabled(this.ordinal(this.revision) > 0).onClick((): void => { void this.turn(-1); });
         Slider({ value: this.ordinal(this.revision) + 1, min: 1, max: Math.max(2, this.count(this.revision)), step: 1 })
-          .accessibilityText('漫画页码').enabled(this.canAct() && this.count(this.revision) > 1)
+          .accessibilityText('漫画页码').enabled(this.count(this.revision) > 1)
           .layoutWeight(1).onChange((value: number, mode: SliderChangeMode): void => {
             if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
               void this.act(async (): Promise<void> => {
@@ -536,7 +545,7 @@ export struct MangaReadingSurface {
             }
           });
         Text((this.ordinal(this.revision) + 1) + ' / ' + this.count(this.revision)).fontColor(this.ink());
-        Button('下一页').enabled(this.canAct() && this.ordinal(this.revision) + 1 < this.count(this.revision))
+        Button('下一页').enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
           .onClick((): void => { void this.turn(1); });
       }.width('100%');
       Row() {
@@ -553,8 +562,6 @@ export struct MangaReadingSurface {
             await this.settingsGateway?.updateMangaFit(this.fit ? 'contain' : 'width');
           }, false);
         });
-        Button('换源').id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).enabled(this.canAct())
-          .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
         Button('刷新').enabled(!this.offline).onClick((): void => {
           void this.act(async (): Promise<void> => {
             await this.controller?.refreshChapter(this.ordinal(this.revision));
@@ -568,6 +575,37 @@ export struct MangaReadingSurface {
       }.width('100%');
     }.padding({ left: 8, right: 8, top: this.insets(this.metrics).top, bottom: 8 })
       .backgroundColor(this.paper()).width('100%');
+  }
+
+  @Builder private topBarBack() {
+    Button({ type: ButtonType.Normal }) {
+      Image(this.scheme === 'night' ? $r('app.media.book_detail_back_theme_night') : $r('app.media.book_detail_back'))
+        .width(24).height(24).accessibilityLevel('no');
+    }.width(36).height(44).padding(0).backgroundColor(Color.Transparent)
+      .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
+      .accessibilityText('退出阅读，返回上一页').onClick((): void => { void this.exit(); });
+  }
+
+  @Builder private topBarActions() {
+    Row({ space: 2 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 3 }) {
+          Image(this.scheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal'))
+            .width(14).height(14).accessibilityLevel('no');
+          Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
+            .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight).fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
+            .lineHeight(`${TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp}fp`).fontColor(this.ink());
+        }
+      }.constraintSize({ minWidth: 48 }).height(44).padding(0).backgroundColor(Color.Transparent)
+        .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).accessibilityText('换源')
+        .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
+      Button({ type: ButtonType.Normal }) {
+        Image(this.scheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'))
+          .width(20).height(20).accessibilityLevel('no');
+      }.width(36).height(44).padding(0).backgroundColor(Color.Transparent)
+        .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
+        .accessibilityText('更多').onClick((): void => { if (this.canAct()) this.more = !this.more; });
+    }
   }
 
   @Builder private downloadPopup() {

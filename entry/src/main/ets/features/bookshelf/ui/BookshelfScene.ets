@@ -285,7 +285,8 @@ export struct BookshelfScene {
       Text(book.title).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
       if (showProgress) {
-        Text(ShelfBookPresentation.listProgress(book)).fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1);
+        Text(ShelfBookPresentation.listProgress(book)).fontColor(readerAppColor('TOK_MUTED', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (!resume && (book.unreadCount ?? 0) > 0) {
           Text(ShelfBookPresentation.listUpdateBadge(book)).fontColor(readerAppColor('TOK_MUTED', this.scheme));
         }
