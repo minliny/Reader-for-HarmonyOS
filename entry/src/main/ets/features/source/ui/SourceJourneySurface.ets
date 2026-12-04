@@ -1,5 +1,6 @@
 import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { TOK_CONTENT_MAX_W_TABLET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
@@ -728,7 +729,7 @@ export struct SourceJourneySurface {
             .opacity(this.reduceMotion ? this.paneCoverage : 1)
             .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
         }
-      }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? 880 : 640 })
+      }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
         .padding({ left: 14, right: 14, top: this.headerTopSafeInset, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) })
         .accessibilityLevel(this.checkIds.length > 0 || this.login !== undefined ? 'no-hide-descendants' : 'auto')
         .hitTestBehavior(this.checkIds.length > 0 || this.login !== undefined ? HitTestMode.None : HitTestMode.Default);
