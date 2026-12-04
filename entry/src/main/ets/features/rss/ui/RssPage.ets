@@ -92,11 +92,11 @@ export struct RssPage {
   @StorageProp('readerUiConfigurationRevision') private uiConfigurationRevision: number = 0;
   @StorageProp('readerMainViewportRevision') private mainViewportRevision: number = 0;
   @StorageProp('readerWideNavigationRail') private wideNavigationRail: boolean = false;
-  @Prop presentation: RssPresentation;
+  @Prop @Watch('syncArticleDataSources') presentation: RssPresentation;
   @Prop expandedLayout: boolean;
   @Prop headerTopSafeInset: number = 0;
-  @Prop activeMode: RssMode = 'sources';
-  @Prop feedItems: RssFeedItems = { all: [], favorites: [] };
+  @Prop @Watch('syncArticleDataSources') activeMode: RssMode = 'sources';
+  @Prop @Watch('syncArticleDataSources') feedItems: RssFeedItems = { all: [], favorites: [] };
   @Prop original: RssOriginalMutationProjection | undefined = undefined;
   @Prop presentationIdentity: string = '';
   onReconcileOriginal: (expected: RssOriginalMutationIdentity) => void = (_expected: RssOriginalMutationIdentity): void => {};
@@ -115,7 +115,7 @@ export struct RssPage {
   @State private headerScrolled: boolean = false;
   @State private filterValue: string = '全部';
   @State private filterOpen: boolean = false;
-  @State private query: string = '';
+  @State @Watch('syncArticleDataSources') private query: string = '';
   @State private measuredHeaderHeight: number = 0;
   @State private viewportWidth: number = 0;
   @State private refreshPillShape: ReaderRaisedShape | undefined = undefined;
@@ -130,6 +130,7 @@ export struct RssPage {
     this.pillMounted = true;
     this.pillAppearanceRevision += 1;
     this.refreshPillShape = undefined;
+    this.syncArticleDataSources();
     registerReaderFonts(this.getUIContext().getFont());
     this.editingHost.mount({
       current: (): boolean => this.pillMounted,
@@ -468,15 +469,12 @@ export struct RssPage {
         ListItem() { Column() { this.readFeedback(); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
       }
       if (this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length > 0) {
-        LazyForEach(this.syncedArticleDataSource(
-          RssPresentationProjection.subscriptions(this.presentation),
-          this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all),
-        ), (row: RssArticleListRow): void => {
+        LazyForEach(this.unreadDataSource, (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, false); }
         }, (row: RssArticleListRow): string => row.renderKey);
       }
       if (this.visibleArchivedFavorites().length > 0) {
-        LazyForEach(this.syncedArchivedDataSource(this.visibleArchivedFavorites()), (row: RssArticleListRow): void => {
+        LazyForEach(this.archivedDataSource, (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, true); }
         }, (row: RssArticleListRow): string => row.renderKey);
       } else if (!this.feedBusy() && this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length === 0) {
@@ -505,7 +503,7 @@ export struct RssPage {
       ListItem() { Column() { this.subscriptionSection(subscriptions); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
       ListItem() { Column() { this.recentUnreadHeader(); }.width('100%').margin({ bottom: 6 }); }
       if (this.visibleItems(recentUnread()).length > 0) {
-        LazyForEach(this.syncedArticleDataSource(subscriptions(), this.visibleItems(recentUnread())), (row: RssArticleListRow): void => {
+        LazyForEach(this.unreadDataSource, (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, false); }
         }, (row: RssArticleListRow): string => row.renderKey);
       } else if (!this.feedBusy()) {
@@ -707,7 +705,18 @@ export struct RssPage {
     .onClick((): void => this.onSelectSubscription(sub().subscriptionId));
   }
 
-  private syncedArticleDataSource(subscriptions: RssSubscription[], items: RssItem[]): RssArticleListDataSource {
+  private syncArticleDataSources(): void {
+    const subscriptions = RssPresentationProjection.subscriptions(this.presentation);
+    const items = this.activeMode === 'favorites'
+      ? this.feedItems.favorites
+      : this.activeMode === 'all'
+        ? this.feedItems.all
+        : RssPresentationProjection.recentUnread(this.presentation);
+    this.syncUnreadArticleDataSource(subscriptions, this.visibleItems(items));
+    this.syncArchivedArticleDataSource(this.visibleArchivedFavorites());
+  }
+
+  private syncUnreadArticleDataSource(subscriptions: RssSubscription[], items: RssItem[]): void {
     const titleById = new Map<string, string>();
     for (const sub of subscriptions) {
       titleById.set(sub.subscriptionId, sub.title);
@@ -737,10 +746,9 @@ export struct RssPage {
       });
     }
     this.unreadDataSource.sync(rows);
-    return this.unreadDataSource;
   }
 
-  private syncedArchivedDataSource(favorites: RssFavorite[]): RssArticleListDataSource {
+  private syncArchivedArticleDataSource(favorites: RssFavorite[]): void {
     const lastIndex = favorites.length - 1;
     const rows: RssArticleListRowInput[] = [];
     for (let index = 0; index < favorites.length; index += 1) {
@@ -764,7 +772,6 @@ export struct RssPage {
       });
     }
     this.archivedDataSource.sync(rows);
-    return this.archivedDataSource;
   }
 
   @Builder

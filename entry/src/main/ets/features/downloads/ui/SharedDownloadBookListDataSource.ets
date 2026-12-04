@@ -57,6 +57,7 @@ export class DownloadBookListDataSource implements IDataSource {
         book.coverUrl ?? '',
         book.statusAction,
         book.stateLabel,
+        book.downloadError ?? '',
         book.downloadedChapters ?? -1,
         book.totalChapters ?? -1,
         book.bytes ?? -1,

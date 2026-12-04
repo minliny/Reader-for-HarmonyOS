@@ -450,6 +450,28 @@ test('R13 catches cross-zIndex painted veil occlusion and non-dock control occlu
     ],
   });
   assert.deepEqual(ancestorPaintedContainer.violations, []);
+
+  const clippedScrollCover = gate({
+    nodes: [
+      leaf('Text', 'external-label', rect(40, 200, 120, 24), { zIndex: 0 }),
+      leaf('Column', 'offscreen-scroll-cover', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+        scrollClip: true, clip: rect(0, 400, 320, 100),
+      }),
+    ],
+  });
+  assert.deepEqual(clippedScrollCover.violations, []);
+
+  const elevatedOverlayButton = gate({
+    dockBounds: [rect(0, 518, 320, 54)],
+    nodes: [
+      leaf('Stack', 'overlay-carrier', rect(0, 0, 320, 600), { parentKey: '', zIndex: 30, interactive: false }),
+      leaf('Button', 'overlay-action', rect(40, 520, 80, 44), {
+        parentKey: 'overlay-carrier', zIndex: 0, insideDock: false,
+      }),
+    ],
+  });
+  assert.deepEqual(elevatedOverlayButton.violations, []);
 });
 
 test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source and rssEntryDetail)', () => {

@@ -79,7 +79,7 @@ export struct DiscoverPage {
   onOpenBook: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
   private mounted: boolean = false;
   private lastReadFeedback: string = '';
-  @State private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
+  @State @Watch('syncBookDataSource') private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
   @State private failedCoverGeneration: number = -1;
   @State private headerScrolled: boolean = false;
   private readonly discoverScroller: Scroller = new Scroller();
@@ -94,6 +94,7 @@ export struct DiscoverPage {
     this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
     this.onGeometryInputsChanged();
     this.lastReadFeedback = this.readFeedbackIdentity();
+    this.syncBookDataSource();
     registerReaderFonts(this.getUIContext().getFont());
   }
 
@@ -127,6 +128,7 @@ export struct DiscoverPage {
   }
 
   private onPresentationChanged(): void {
+    this.syncBookDataSource();
     const identity = this.readFeedbackIdentity();
     if (!this.mounted || identity === this.lastReadFeedback) return;
     this.lastReadFeedback = identity;
@@ -193,7 +195,7 @@ export struct DiscoverPage {
             .clip(true);
         }
       } else {
-        LazyForEach(this.syncedBookDataSource(), (entry: DiscoverBookRowEntry): void => {
+        LazyForEach(this.bookDataSource, (entry: DiscoverBookRowEntry): void => {
           ListItem() { this.resultRowResolved(entry); }
         }, (entry: DiscoverBookRowEntry): string => entry.renderKey);
         ListItem() {
@@ -441,14 +443,13 @@ export struct DiscoverPage {
     }
   }
 
-  private syncedBookDataSource(): DiscoverBookDataSource {
+  private syncBookDataSource(): void {
     this.ensureIndexes();
     this.bookDataSource.sync(
       this.presentation.books,
       this.cachedFailedUrlSet,
       this.presentation.operation?.generation ?? 0,
     );
-    return this.bookDataSource;
   }
 
   private lookupCurrentBook(snapshot: DiscoverBook): DiscoverBook | undefined {
