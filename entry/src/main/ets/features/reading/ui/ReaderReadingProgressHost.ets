@@ -9,10 +9,8 @@ import type {
   ReadingContinuousProgressSample, ReadingExitFailure, ReadingExitProgressCoordinator, ReadingExitProgressSample,
   ReadingExitSpeech, ReadingProgressIdentity, ReadingVisibleProgressSample,
 } from '../application/ReadingExitProgressCoordinator';
-import type {
-  ReadingRecordController as ReadingRecordGateway,
-  ReadingSessionController as ReadingSessionFlowGateway,
-} from '../application/ReadingControllers';
+import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
 import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';

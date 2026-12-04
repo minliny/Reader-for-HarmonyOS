@@ -195,12 +195,10 @@ import { createRequestedRemoteReadingPositionContext,
 import { type LocalReadingDownloadState, type LocalReadingAnchor, type LocalReadingContentMetrics, type LocalReadingLayout,
   type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
-import {
-  ReaderControlReplaceController as ReaderControlReplaceGateway,
-  ReaderReplaceQuickControllerError as ReaderControlReplaceGatewayError,
-  ReadingRecordController as ReadingRecordGateway,
-  ReadingSessionController as ReadingSessionFlowGateway,
-} from '../application/ReadingControllers';
+import { ReaderControlReplaceGateway } from '../application/ReaderControlReplaceGateway';
+import { ReaderReplaceQuickGatewayError as ReaderControlReplaceGatewayError } from '../application/ReaderReplaceContracts';
+import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';

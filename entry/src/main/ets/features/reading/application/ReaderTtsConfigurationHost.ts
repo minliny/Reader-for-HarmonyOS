@@ -1,6 +1,6 @@
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from './ReaderOnlineTtsProfile';
+import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '@reader/foundation-contracts';
 import type { ReaderHttpTtsConfig, ReaderHttpTtsDeleteResult } from '../../../platform/tts/ReaderHttpTtsGateway';
 import type { ReaderTtsConfig, ReaderTtsConfigUpdate } from './ReaderTtsGateway';
 

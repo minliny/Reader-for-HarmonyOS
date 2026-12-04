@@ -6,7 +6,6 @@ import type {
   ReaderTtsConfigUpdate,
   ReaderTtsJsonObject,
   ReaderTtsQueueSnapshot,
-  ReaderTtsQueueState,
   ReaderTtsRuntime,
   ReaderTtsSlice,
   ReaderTtsSlicePlan,
@@ -15,6 +14,7 @@ import type {
 } from '../../../common/tts/ReaderTtsContracts';
 
 export type {
+  ReaderTtsQueueState,
   ReaderTtsCallbackResult,
   ReaderTtsChapterRef,
   ReaderTtsChapterTransition,
@@ -22,7 +22,6 @@ export type {
   ReaderTtsConfigUpdate,
   ReaderTtsJsonObject,
   ReaderTtsQueueSnapshot,
-  ReaderTtsQueueState,
   ReaderTtsRuntime,
   ReaderTtsSlice,
   ReaderTtsSlicePlan,
@@ -83,11 +82,13 @@ export class ReaderTtsGateway {
   }
 
   async play(plan: ReaderTtsSlicePlan, startSliceIndex: number): Promise<ReaderTtsQueueSnapshot> {
+    const chapter = this.encodeChapter(plan.chapter, 'tts.queue.play plan.chapter');
+    const planFields = this.requireObject(plan, 'tts.queue.play plan');
+    this.assertAllowedKeys(planFields, ['chapter', 'strategy', 'slices', 'sourceCharCount'], 'tts.queue.play plan');
     const wirePlan: ReaderTtsSlicePlan = {
-      ...plan,
-      chapter: this.encodeChapter(plan.chapter, 'tts.queue.play plan.chapter'),
+      chapter, strategy: plan.strategy, slices: plan.slices, sourceCharCount: plan.sourceCharCount,
     };
-    this.assertPlan(wirePlan, 'tts.queue.play plan');
+    this.decodePlan(wirePlan, 'tts.queue.play plan');
     this.assertNonNegativeInteger(startSliceIndex, 'tts.queue.play startSliceIndex');
     if (startSliceIndex >= plan.slices.length) {
       throw new Error('tts.queue.play startSliceIndex is outside the plan');
@@ -107,10 +108,6 @@ export class ReaderTtsGateway {
     return this.requestSnapshot('tts.queue.stop', { chapter }, chapter);
   }
 
-  async next(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.next', { chapter }, chapter);
-  }
-
   async previous(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
     return this.requestSnapshot('tts.queue.prev', { chapter }, chapter);
   }
@@ -124,10 +121,6 @@ export class ReaderTtsGateway {
     return this.requestSnapshot('tts.queue.skip', { chapter }, chapter);
   }
 
-  async status(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.status', { chapter }, chapter);
-  }
-
   async setRate(chapter: ReaderTtsChapterRef, rate: number): Promise<ReaderTtsQueueSnapshot> {
     this.assertNonNegativeInteger(rate, 'tts.queue.set-rate rate');
     const result = await this.runtime.request('tts.queue.set-rate', {
@@ -136,23 +129,7 @@ export class ReaderTtsGateway {
     if (result.data['rate'] !== rate) {
       throw new Error('tts.queue.set-rate returned a mismatched rate');
     }
-    const snapshot = this.decodeSnapshot(result.data['snapshot'], 'tts.queue.set-rate');
-    this.assertSameChapter(snapshot.chapter, chapter, 'tts.queue.set-rate');
-    return snapshot;
-  }
-
-  async reportStatus(
-    chapter: ReaderTtsChapterRef,
-    sliceIndex: number,
-    status: 'speaking' | 'done' | 'failed',
-  ): Promise<ReaderTtsQueueSnapshot> {
-    this.assertNonNegativeInteger(sliceIndex, 'tts.queue.report-status sliceIndex');
-    const result = await this.runtime.request('tts.queue.report-status', {
-      chapter: this.encodeChapter(chapter, 'tts.queue.report-status chapter'), sliceIndex, status,
-    });
-    const snapshot = this.decodeSnapshot(result.data['snapshot'], 'tts.queue.report-status');
-    this.assertSameChapter(snapshot.chapter, chapter, 'tts.queue.report-status');
-    return snapshot;
+    return this.decodeChapterSnapshot(result.data, chapter, 'tts.queue.set-rate');
   }
 
   async reportCallback(
@@ -175,8 +152,7 @@ export class ReaderTtsGateway {
       failurePolicy,
       failureLimit,
     });
-    const snapshot = this.decodeSnapshot(result.data['snapshot'], 'tts.queue.report-callback');
-    this.assertSameChapter(snapshot.chapter, chapter, 'tts.queue.report-callback');
+    const snapshot = this.decodeChapterSnapshot(result.data, chapter, 'tts.queue.report-callback');
     const disposition = result.data['callbackDisposition'];
     if (disposition !== 'applied' && disposition !== 'duplicate' && disposition !== 'stale') {
       throw new Error('tts.queue.report-callback returned invalid callbackDisposition');
@@ -220,12 +196,9 @@ export class ReaderTtsGateway {
   ): Promise<ReaderTtsQueueSnapshot> {
     const wireChapter = this.encodeChapter(chapter, `${method} chapter`);
     // queue.play owns a nested plan rather than a top-level chapter parameter.
-    const wireParams: ReaderTtsJsonObject = params['chapter'] === undefined ? params :
-      { ...params, chapter: wireChapter };
-    const result = await this.runtime.request(method, wireParams);
-    const snapshot = this.decodeSnapshot(result.data['snapshot'], method);
-    this.assertSameChapter(snapshot.chapter, chapter, method);
-    return snapshot;
+    if (params['chapter'] !== undefined) params['chapter'] = wireChapter;
+    const result = await this.runtime.request(method, params);
+    return this.decodeChapterSnapshot(result.data, chapter, method);
   }
 
   private decodePlan(value: unknown, command: string): ReaderTtsSlicePlan {
@@ -259,8 +232,10 @@ export class ReaderTtsGateway {
     return { chapter, strategy, slices, sourceCharCount };
   }
 
-  private assertPlan(plan: ReaderTtsSlicePlan, command: string): void {
-    this.decodePlan(plan, command);
+  private decodeChapterSnapshot(data: ReaderTtsJsonObject, chapter: ReaderTtsChapterRef, method: string): ReaderTtsQueueSnapshot {
+    const snapshot = this.decodeSnapshot(data['snapshot'], method);
+    this.assertSameChapter(snapshot.chapter, chapter, method);
+    return snapshot;
   }
 
   private decodeSnapshot(value: unknown, command: string): ReaderTtsQueueSnapshot {

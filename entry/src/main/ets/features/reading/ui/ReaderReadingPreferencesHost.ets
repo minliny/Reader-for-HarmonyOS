@@ -11,10 +11,8 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import {
-  ReaderAppearanceController as ReaderAppearanceGateway,
-  ReaderSettingsController as ReaderSettingsGateway,
-} from '../application/ReadingControllers';
+import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
+import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
 import {
   sameReaderAppearanceFont, setReaderAppearanceAlignment, setReaderAppearanceFont, setReaderAppearanceFontOrder,
   setReaderAppearanceIndent, stepReaderAppearanceMetric, type ReaderAppearanceAlignment, type ReaderAppearanceFont,

@@ -2,19 +2,17 @@ import {
   completeReaderFirstPage, ReaderOrdinaryFirstPagePersistence,
   type ReaderFirstPageMeasurementLease, type ReaderFirstPagePlan, type ReaderOrdinaryFirstPageReceipt,
 } from './ReaderFirstPageAdmission.ts';
-import { hydrateReadingEntryCatalog, type ReadingCatalogRequest } from './ReadingChapterCatalogAdmission.ts';
-import {
-  ReadingEntryWindowExpansion,
-  type ReadingEntryWindowLane,
-  type ReadingEntryWindowRequest,
-} from './ReadingEntryWindowExpansion.ts';
+import { completeReadingEntryWindow } from './ReadingChapterMeasurementPreparation';
 import { hasKnownReadingImageGeometry, type ReadingChapterWindow, type ReadingSessionChapter,
   type ReadingSessionImage } from './ReadingChapterWindow.ts';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap.ts';
 import { createRequestedRemoteReadingPositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration.ts';
 import type { ParagraphRange } from './ReadingMeasurementFacts';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
-import type { LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingProgressState, LocalReadingToc, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import { sameRemoteSessionEvidence } from './RemoteReadingEvidence';
 import type { ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import {
   loadInitialReading, restartPreparedReadingEntry, type InitialReadingSnapshot, type ReadingInitialChapterHost,
@@ -24,6 +22,17 @@ import type { ReaderNavigationMode, ReaderScreenDirection } from '../../../commo
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from './ReaderProgressProducerHost';
 
 export type ReadingFirstBuild = 'unavailable' | 'ready' | 'deferred' | 'failed';
+export type ReadingEntryWindowLane = 'background' | 'foreground';
+
+export interface ReadingCatalogRequest {
+  isCurrent: () => boolean;
+  load: () => Promise<LocalReadingToc>;
+}
+
+interface ReadingEntryWindowOperation {
+  chapter: ReadingSessionChapter;
+  result: Promise<void>;
+}
 
 interface ReadingEntryMount {
   readonly lifecycle: number;
@@ -175,7 +184,8 @@ export class ReadingEntryHydrationCoordinator {
   private catalogTask: Promise<void> | undefined = undefined;
   private catalogFrameQueued: boolean = false;
   private readonly persistence: ReaderOrdinaryFirstPagePersistence = new ReaderOrdinaryFirstPagePersistence();
-  private readonly expansion: ReadingEntryWindowExpansion;
+  private queuedWindow: ReadingSessionChapter | undefined;
+  private activeWindow: ReadingEntryWindowOperation | undefined;
   private readyTimer: number = -1;
   private readyGeneration: number = 0;
   private completionTimer: number = -1;
@@ -189,30 +199,6 @@ export class ReadingEntryHydrationCoordinator {
     this.host = host;
     this.diagnostics = diagnostics;
     this.deadlines = deadlines;
-    this.expansion = new ReadingEntryWindowExpansion({
-      captureSelection: (chapter: ReadingSessionChapter): (() => boolean) => {
-        const mount = this.mount;
-        const current = host.captureWindowSelection(chapter);
-        return (): boolean => this.isMounted(mount) && current();
-      },
-      captureRequest: (chapter: ReadingSessionChapter, lane: ReadingEntryWindowLane): ReadingEntryWindowRequest => {
-        const mount = this.mount;
-        const request = host.captureWindowRequest(chapter, lane);
-        return {
-          isCurrent: (): boolean => this.isMounted(mount) && request.isCurrent(),
-          complete: (isCurrent: () => boolean): Promise<ReadingSessionChapter> => request.complete(isCurrent),
-          firstPagePersistence: (): Promise<void> | undefined => this.persistence.pending(),
-          boundaryMode: (): ReadingParagraphBoundaryMode => request.boundaryMode(),
-          admit: (expanded: ReadingSessionChapter, ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap): void =>
-            request.admit(expanded, ranges, map),
-        };
-      },
-      postFrame: (run: () => void): void => {
-        const mount = this.mount;
-        host.postFrame((): void => { if (this.isMounted(mount)) run(); });
-      },
-      reportBackgroundFailure: (error: Error): void => host.reportWindowFailure(error),
-    });
   }
 
   beginMount(lifecycle: number, startupTraceId: number): void {
@@ -226,7 +212,8 @@ export class ReadingEntryHydrationCoordinator {
     this.traceDelivered = false;
     this.catalogFrameQueued = false;
     this.catalogTask = undefined;
-    this.expansion.reset();
+    this.queuedWindow = undefined;
+    this.activeWindow = undefined;
     this.cancelReadyDeadline();
     this.cancelCompletionDeadline();
     this.resetCompletionRetries();
@@ -400,13 +387,35 @@ export class ReadingEntryHydrationCoordinator {
 
   scheduleWindow(chapter: ReadingSessionChapter | undefined, navigation: ReaderNavigationMode,
     continuousPositionReady: boolean): void {
-    if (this.mount === undefined || (navigation === 'continuous' && !continuousPositionReady)) return;
-    this.expansion.schedule(chapter);
+    const mount = this.mount;
+    if (mount === undefined || chapter?.documentRange === undefined || this.activeWindow?.chapter === chapter ||
+      this.queuedWindow === chapter || (navigation === 'continuous' && !continuousPositionReady)) return;
+    this.queuedWindow = chapter;
+    const current = this.host.captureWindowSelection(chapter);
+    this.host.postFrame((): void => {
+      if (!this.isMounted(mount)) return;
+      if (this.queuedWindow === chapter) this.queuedWindow = undefined;
+      if (current()) void this.expandWindow(chapter, 'background').catch((error: Error): void =>
+        this.host.reportWindowFailure(error));
+    });
   }
 
-  expandWindow(chapter: ReadingSessionChapter): Promise<void> {
-    if (this.mount === undefined) return Promise.resolve();
-    return this.expansion.expand(chapter, 'foreground');
+  async expandWindow(chapter: ReadingSessionChapter, lane: ReadingEntryWindowLane = 'foreground'): Promise<void> {
+    const mount = this.mount;
+    if (mount === undefined || chapter.documentRange === undefined) return;
+    if (this.activeWindow?.chapter === chapter) return this.activeWindow.result;
+    const request = this.host.captureWindowRequest(chapter, lane);
+    const current = (): boolean => this.isMounted(mount) && request.isCurrent();
+    const result = completeReadingEntryWindow(request.complete(current), chapter, current, {
+      firstPagePersistence: (): Promise<void> | undefined => this.persistence.pending(),
+      boundaryMode: (): ReadingParagraphBoundaryMode => request.boundaryMode(),
+      admit: (expanded: ReadingSessionChapter, ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap): void =>
+        request.admit(expanded, ranges, map),
+    });
+    const operation: ReadingEntryWindowOperation = { chapter, result };
+    this.activeWindow = operation;
+    try { await result; }
+    finally { if (this.activeWindow === operation) this.activeWindow = undefined; }
   }
 
   catalogInFlight(): boolean {
@@ -425,31 +434,40 @@ export class ReadingEntryHydrationCoordinator {
     });
   }
 
-  hydrateCatalog(): Promise<void> {
+  async hydrateCatalog(): Promise<void> {
     const mount = this.mount;
-    if (mount === undefined) return Promise.resolve();
     const catalog = this.host.catalog;
-    return hydrateReadingEntryCatalog(this.host.chapterWindow, {
-      pending: (): boolean => catalog.pending(),
-      task: (): Promise<void> | undefined => this.catalogTask,
-      startRequest: (): ReadingCatalogRequest => {
-        const request = catalog.startRequest();
-        return { isCurrent: (): boolean => this.isMounted(mount) && request.isCurrent(), load: () => request.load() };
-      },
-      currentChapter: (): ReadingSessionChapter | undefined => catalog.currentChapter(),
-      resumeOnlyChapterIndex: (): number | undefined => catalog.resumeOnlyChapterIndex(),
-      installCatalog: (entries: LocalReadingTocEntry[], current: ReadingSessionChapter): void =>
-        catalog.installCatalog(entries, current),
-      afterAdmitted: (entries: LocalReadingTocEntry[]): void => catalog.afterAdmitted(entries),
-      track: (operation: Promise<void>): void => { this.catalogTask = operation; },
-      fail: (isCurrent: () => boolean): void => catalog.fail(isCurrent),
-      finish: (operation: Promise<void>): void => {
-        if (this.catalogTask !== operation) return;
+    if (mount === undefined || !catalog.pending()) return;
+    if (this.catalogTask !== undefined) return this.catalogTask;
+    const window = this.host.chapterWindow;
+    const request = catalog.startRequest();
+    const isCurrent = (): boolean => this.isMounted(mount) && request.isCurrent();
+    const operation = request.load().then((toc: LocalReadingToc): void => {
+      if (!isCurrent()) return;
+      const current = catalog.currentChapter();
+      if (current === undefined || !toc.entries.some((entry: LocalReadingTocEntry): boolean =>
+        entry.index === current.chapterIndex &&
+        (entry.navigable !== false || entry.index === catalog.resumeOnlyChapterIndex()))) {
+        throw new Error('READING_CATALOG_CURRENT_CHAPTER_MISSING');
+      }
+      const retained = retainedChapterBodies(window, undefined);
+      catalog.installCatalog(toc.entries, current);
+      readmitNeighbours(window, retained, current.chapterIndex);
+      catalog.afterAdmitted(toc.entries);
+    });
+    this.catalogTask = operation;
+    try { await operation; }
+    catch (error) {
+      catalog.fail(isCurrent);
+      if (error instanceof Error) throw error;
+      throw new Error(errorMessageOf(error));
+    } finally {
+      if (this.catalogTask === operation) {
         this.catalogTask = undefined;
         catalog.finish();
-      },
-      resumePaging: (): void => catalog.resumePaging(),
-    });
+      }
+    }
+    if (isCurrent()) catalog.resumePaging();
   }
 
   private isMounted(mount: ReadingEntryMount | undefined): boolean {
@@ -463,5 +481,78 @@ export class ReadingEntryHydrationCoordinator {
 
   private elapsed(): number {
     return Math.max(0, this.diagnostics.now() - this.traceStartedAt);
+  }
+}
+
+export interface ReadingCatalogProtectedWindow {
+  bodies: (ReadingSessionChapter | undefined)[];
+  discardUnprotectedPreparations(): void;
+}
+
+export interface ReadingObservedCatalogHost {
+  catalogPending(): boolean;
+  currentToc(): LocalReadingTocEntry[];
+  protectedWindow(): ReadingCatalogProtectedWindow;
+  admitSession(): boolean;
+  beginCatalogUpdate(): void;
+  installCatalog(entries: LocalReadingTocEntry[], current: ReadingSessionChapter): void;
+  afterAdmitted(): void;
+}
+
+/** An observed catalog may extend the mounted reader only if every live body keeps its address. */
+export function admitObservedReadingCatalog(
+  session: RemoteReadingSession,
+  ownerSession: RemoteReadingSession | undefined,
+  current: ReadingSessionChapter,
+  sourceId: string,
+  bookId: string,
+  window: ReadingChapterWindow,
+  host: ReadingObservedCatalogHost,
+): void {
+  const alreadyInstalled = sameRemoteSessionEvidence(ownerSession, session);
+  // Matching gateway evidence can precede the matching mounted reader TOC.
+  if (alreadyInstalled && !host.catalogPending() && host.currentToc().length === session.entries.length) return;
+  if (alreadyInstalled) {
+    if (host.currentToc().length > session.entries.length) return;
+    for (let position = 0; position < host.currentToc().length; position += 1) {
+      const before = host.currentToc()[position];
+      const after = host.catalogPending() ? session.entries.find((item): boolean => item.index === before.index) : session.entries[position];
+      if (after === undefined || before.index !== after.index || before.title !== after.title ||
+        (before.navigable !== false) !== (after.url.trim().length > 0)) return;
+    }
+  }
+  const protection = host.protectedWindow();
+  const protectedIndexes = new Set<number>();
+  for (const body of protection.bodies) {
+    if (body === undefined) continue;
+    const entry = session.entries.find((item): boolean => item.index === body.chapterIndex);
+    if (body.sourceId !== sourceId || body.bookId !== bookId || entry === undefined ||
+      entry.url.trim().length === 0 || body.chapterUrl !== entry.url ||
+      (alreadyInstalled && body.chapterTitle !== entry.title)) return;
+    protectedIndexes.add(body.chapterIndex);
+  }
+  if (!host.admitSession()) return;
+  const retained = retainedChapterBodies(window, alreadyInstalled ? protectedIndexes : undefined);
+  if (alreadyInstalled) protection.discardUnprotectedPreparations();
+  host.beginCatalogUpdate();
+  host.installCatalog(session.entries.map((item): LocalReadingTocEntry => ({ index: item.index,
+    title: item.title, displayTitle: item.displayTitle, isVip: item.isVip, isPay: item.isPay,
+    contextTitle: item.contextTitle, level: item.level,
+    navigable: item.navigable !== false && item.url.trim().length > 0, downloadState: 'unknown' })), current);
+  readmitNeighbours(window, retained, current.chapterIndex);
+  host.afterAdmitted();
+}
+
+function retainedChapterBodies(window: ReadingChapterWindow, protectedIndexes: ReadonlySet<number> | undefined):
+  (ReadingSessionChapter | undefined)[] {
+  const indexes = window.retainedChapterIndexes();
+  const retained = protectedIndexes === undefined ? indexes : indexes.filter((index: number): boolean => protectedIndexes.has(index));
+  return retained.map((index: number): ReadingSessionChapter | undefined => window.get(index));
+}
+
+function readmitNeighbours(window: ReadingChapterWindow, retained: (ReadingSessionChapter | undefined)[],
+  currentChapterIndex: number): void {
+  for (const chapter of retained) {
+    if (chapter !== undefined && chapter.chapterIndex !== currentChapterIndex) window.admitNeighbour(chapter);
   }
 }

@@ -9,7 +9,7 @@ import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingProg
   LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';

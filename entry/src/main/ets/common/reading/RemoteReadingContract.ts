@@ -1,6 +1,6 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { catalogCurrentChapterRecoveryMessage, errorMessageOf, isNetworkEnvironmentFailure } from '../ErrorMessage.ts';
-import type { LocalReadingDownloadState } from './LocalReadingFlowTypes';
+import type { LocalReadingDownloadState, LocalReadingLayout, LocalReadingResolvedLocation } from './LocalReadingFlowTypes';
 
 export const READING_CATALOG_SOURCE_SWITCH_PENDING = '正在处理换源，请在换源完成后重试打开目录。';
 
@@ -133,27 +133,6 @@ export type RemoteReadingTocDiagnostic = {
   chapterPublicationFailure?: 'SOURCE_SWITCH_POSITION_PROTECTION' | 'SQLITE_WRITE_FAILURE' | 'OTHER_STORAGE_FAILURE';
 };
 
-/** Bounded, log-safe facts. URLs, response text and continuation values never enter this record. */
-export type RemoteReadingFailureRecord = {
-  attemptId: number;
-  category: RemoteReadingFailureCategory;
-  stage?: RemoteReadingCommand;
-  returnedEntryCount?: number;
-  readableEntryCount?: number;
-  responseBytes?: number;
-  firstResponseBytes?: number;
-  responseDigest?: string;
-  firstResponseDigest?: string;
-  finalUrlDigest?: string;
-  httpStatus?: number;
-  previousCategory?: RemoteReadingFailureCategory;
-  requestId?: number;
-  elapsedMs?: number;
-  identityRef?: number;
-  ruleVersion?: string;
-  cacheDecision?: 'miss' | 'derivedCorrupt' | 'blocked' | 'refresh';
-};
-
 /**
  * A typed feature-boundary failure. UI code may classify it, but must not
  * replace a blocked transport capability with a fake remote-reading result.
@@ -207,21 +186,6 @@ function remoteReadingCategoryForCode(code: RemoteReadingErrorCode): RemoteReadi
     case 'commandFailed': case 'unsupportedHostCapability': return 'SOURCE_HTTP_FAILED';
     default: return 'SOURCE_RESPONSE_FORMAT';
   }
-}
-
-export function remoteReadingFailureRecord(error: RemoteReadingGatewayError, attemptId: number): RemoteReadingFailureRecord {
-  const record: RemoteReadingFailureRecord = { attemptId, category: error.category, stage: error.command };
-  for (const name of ['returnedEntryCount', 'readableEntryCount', 'responseBytes', 'firstResponseBytes', 'httpStatus', 'requestId'] as const) {
-    const value = error.diagnostic?.[name];
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) record[name] = value;
-  }
-  for (const name of ['responseDigest', 'firstResponseDigest', 'finalUrlDigest'] as const) {
-    const value = error.diagnostic?.[name];
-    if (typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value)) record[name] = value;
-  }
-  if (error.previousCategory !== undefined) record.previousCategory = error.previousCategory;
-  else if (error.causeValue instanceof RemoteReadingGatewayError) record.previousCategory = error.causeValue.category;
-  return record;
 }
 
 /** Select summaries only; never copy Host headers, cookie sessions or URLs to logs. */
@@ -513,4 +477,35 @@ function upsertRemoteReadingVariable(
     }
   }
   variables.push({ name: candidate.name, value: candidate.value });
+}
+
+/** The Core location resolver uses the same layout in local and online reading. */
+export function readingLocationLayoutError(layout: LocalReadingLayout): string | undefined {
+  const uint32 = (value: number, min: number): boolean => Number.isSafeInteger(value) && value >= min && value <= 0xffffffff;
+  if (!uint32(layout.viewportWidth, 1)) return 'layout.viewportWidth must be a positive uint32';
+  if (!uint32(layout.viewportHeight, 1)) return 'layout.viewportHeight must be a positive uint32';
+  if (!Number.isFinite(layout.fontScale) || layout.fontScale <= 0) return 'layout.fontScale must be a positive finite number';
+  if (layout.lineHeight !== undefined && (!Number.isFinite(layout.lineHeight) || layout.lineHeight <= 0))
+    return 'layout.lineHeight must be a positive finite number';
+  if (layout.pageCount !== undefined && !uint32(layout.pageCount, 1)) return 'layout.pageCount must be a positive uint32';
+  if (layout.pageIndex !== undefined) {
+    if (!uint32(layout.pageIndex, 0)) return 'layout.pageIndex must be a non-negative uint32';
+    if (layout.pageCount !== undefined && layout.pageIndex >= layout.pageCount)
+      return 'layout.pageIndex must be lower than layout.pageCount';
+  }
+  return undefined;
+}
+
+export function readingLocationLayoutParams(layout: LocalReadingLayout): JsonObject {
+  const params: JsonObject = { viewportWidth: layout.viewportWidth, viewportHeight: layout.viewportHeight, fontScale: layout.fontScale };
+  if (layout.lineHeight !== undefined) params['lineHeight'] = layout.lineHeight;
+  if (layout.pageIndex !== undefined) params['pageIndex'] = layout.pageIndex;
+  if (layout.pageCount !== undefined) params['pageCount'] = layout.pageCount;
+  return params;
+}
+
+export function readingLocationReflow(reflow: JsonObject): LocalReadingResolvedLocation['reflow'] | undefined {
+  if (reflow['strategy'] !== 'offsetAnchor' || reflow['primaryAnchor'] !== 'chapterOffset' ||
+    reflow['fallbackAnchor'] !== 'chapterProgress' || reflow['layoutIndependent'] !== true) return undefined;
+  return { strategy: 'offsetAnchor', primaryAnchor: 'chapterOffset', fallbackAnchor: 'chapterProgress', layoutIndependent: true };
 }

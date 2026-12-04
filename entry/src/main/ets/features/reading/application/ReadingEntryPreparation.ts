@@ -82,6 +82,7 @@ const PREPARATION_RETAINED_BYTES = 4 * 1024 * 1024;
 
 type PreparationMutationScope = { kind: 'global' } | { kind: 'source'; sourceId: string } |
   { kind: 'book'; sourceId: string; bookId: string };
+type PreparationFence = 'entry' | 'content' | 'mangaImages';
 
 class PreparationMutationState {
   sourceId: string;
@@ -291,7 +292,7 @@ export class ReadingEntryPreparation {
     if (!this.optionalMemoryEnabled) return;
     const next: Map<string, VisibleBookPreparation> = new Map();
     for (const [key, seed] of selected) {
-      if (!next.has(key)) next.set(key, this.visible.get(key) ??
+      next.set(key, this.visible.get(key) ??
         { seed, attempted: false, active: false, retainedBytes: 0 });
     }
     this.visible = next;
@@ -329,32 +330,30 @@ export class ReadingEntryPreparation {
 
   /** A shared content/position fence, independent of viewport/cache ownership. */
   captureValidity(sourceId: string, bookId: string): () => boolean {
-    const states = this.statesFor(sourceId, bookId);
-    const revisions = states.map((state: PreparationMutationState): number => state.revision);
-    const admitted = !this.closed && states.every((state: PreparationMutationState): boolean =>
-      state.mutations === 0 && state.catalogMutations === 0);
-    return (): boolean => admitted && !this.closed && states.every((state: PreparationMutationState, index: number): boolean =>
-      state.revision === revisions[index] && state.mutations === 0 && state.catalogMutations === 0);
+    return this.captureFence(sourceId, bookId, 'entry');
   }
 
   /** Pending displayed-position writes must survive their own ordinary save. */
   captureContentValidity(sourceId: string, bookId: string): () => boolean {
-    const states = this.statesFor(sourceId, bookId);
-    const revisions = states.map((state: PreparationMutationState): number => state.contentRevision);
-    const admitted = !this.closed && states.every((state: PreparationMutationState): boolean =>
-      state.contentMutations === 0 && state.catalogMutations === 0);
-    return (): boolean => admitted && !this.closed && states.every((state: PreparationMutationState, index: number): boolean =>
-      state.contentRevision === revisions[index] && state.contentMutations === 0 && state.catalogMutations === 0);
+    return this.captureFence(sourceId, bookId, 'content');
   }
 
   /** Immutable manga pixels survive catalog metadata acquisition. Destructive
    * content mutations still revoke their original epoch, including failures. */
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean {
+    return this.captureFence(sourceId, bookId, 'mangaImages');
+  }
+
+  private captureFence(sourceId: string, bookId: string, fence: PreparationFence): () => boolean {
     const states = this.statesFor(sourceId, bookId);
-    const revisions = states.map((state: PreparationMutationState): number => state.imageContentRevision);
-    const admitted = !this.closed && states.every((state: PreparationMutationState): boolean => state.imageContentMutations === 0);
+    const revision = (state: PreparationMutationState): number => fence === 'mangaImages' ? state.imageContentRevision :
+      fence === 'content' ? state.contentRevision : state.revision;
+    const idle = (state: PreparationMutationState): boolean => fence === 'mangaImages' ? state.imageContentMutations === 0 :
+      state.catalogMutations === 0 && (fence === 'content' ? state.contentMutations : state.mutations) === 0;
+    const revisions = states.map(revision);
+    const admitted = !this.closed && states.every(idle);
     return (): boolean => admitted && !this.closed && states.every((state: PreparationMutationState, index: number): boolean =>
-      state.imageContentRevision === revisions[index] && state.imageContentMutations === 0);
+      revision(state) === revisions[index] && idle(state));
   }
 
   /** A global cleanup receipt expires only matching cached preparation; it
@@ -396,39 +395,33 @@ export class ReadingEntryPreparation {
   /** Both sides of a mutation fence uncertain failures as well as successful writes. */
   beginRequest(method: string, params: JsonObject = {}): boolean {
     const effect = readerRuleMutationEffects(method, params);
-    method = effect.method;
-    params = effect.params;
-    if (method !== 'book.toc' && method !== 'book.detail' && !this.affectsSnapshot(method, params)) return false;
-    const catalog = method === 'book.toc' || method === 'book.detail';
-    const content = method !== 'reading.progress.update' || params['sourceSwitchTransactionId'] !== undefined;
-    const imageContent = this.affectsMangaImages(method, content);
-    for (const scope of this.mutationScopes(method, params)) {
-      const state = this.stateForScope(scope);
-      if (catalog) state.catalogMutations += 1;
-      else state.mutations += 1;
-      if (content) state.contentMutations += 1;
-      if (imageContent) state.imageContentMutations += 1;
-      this.invalidate(scope, catalog, content, method, imageContent);
-    }
+    if (effect.method !== 'book.toc' && effect.method !== 'book.detail' &&
+      !this.affectsSnapshot(effect.method, effect.params)) return false;
+    this.updateMutation(effect.method, effect.params, true);
     return true;
   }
 
   finishRequest(method: string, params: JsonObject = {}): void {
     const effect = readerRuleMutationEffects(method, params);
-    method = effect.method;
-    params = effect.params;
+    this.updateMutation(effect.method, effect.params, false);
+  }
+
+  private updateMutation(method: string, params: JsonObject, starting: boolean): void {
     const catalog = method === 'book.toc' || method === 'book.detail';
     const content = method !== 'reading.progress.update' || params['sourceSwitchTransactionId'] !== undefined;
     const imageContent = this.affectsMangaImages(method, content);
     const scopes = this.mutationScopes(method, params);
+    const change = starting ? 1 : -1;
     for (const scope of scopes) {
       const state = this.stateForScope(scope);
-      this.invalidate(scope, catalog, content, method, imageContent);
-      if (catalog) state.catalogMutations = Math.max(0, state.catalogMutations - 1);
-      else state.mutations = Math.max(0, state.mutations - 1);
-      if (content) state.contentMutations = Math.max(0, state.contentMutations - 1);
-      if (imageContent) state.imageContentMutations = Math.max(0, state.imageContentMutations - 1);
+      if (!starting) this.invalidate(scope, catalog, content, method, imageContent);
+      if (catalog) state.catalogMutations = Math.max(0, state.catalogMutations + change);
+      else state.mutations = Math.max(0, state.mutations + change);
+      if (content) state.contentMutations = Math.max(0, state.contentMutations + change);
+      if (imageContent) state.imageContentMutations = Math.max(0, state.imageContentMutations + change);
+      if (starting) this.invalidate(scope, catalog, content, method, imageContent);
     }
+    if (starting) return;
     this.discardRetiredStates(method, scopes, content);
     this.settleContentIdleWaiters();
     this.drain();

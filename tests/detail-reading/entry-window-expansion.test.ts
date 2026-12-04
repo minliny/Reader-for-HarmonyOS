@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { ReadingEntryWindowExpansion,
-  type ReadingEntryWindowLane } from '../../entry/src/main/ets/features/reading/application/ReadingEntryWindowExpansion.ts';
-import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
+import { ReadingEntryHydrationCoordinator,
+  type ReadingEntryHydrationHost, type ReadingEntryDeadlineHost, type ReadingEntryWindowLane
+} from '../../entry/src/main/ets/features/reading/application/ReadingEntryHydrationCoordinator.ts';
+import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { extendReadingParagraphWindow } from '../../entry/src/main/ets/features/reading/application/ReadingDocumentWindow.ts';
 import { readingChapterLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
 
@@ -23,11 +24,18 @@ function fixture() {
   const requests: { chapter: ReadingSessionChapter; lane: ReadingEntryWindowLane; completion: PromiseWithResolvers<ReadingSessionChapter> }[] = [];
   const admitted: number[] = [];
   const errors: Error[] = [];
-  const persistence = Promise.withResolvers<void>();
-  const owner = new ReadingEntryWindowExpansion({
+  const host: ReadingEntryHydrationHost = {
+    chapterWindow: new ReadingChapterWindow(),
+    isSessionActive: () => true,
+    catalog: {
+      pending: () => false, startRequest: () => assert.fail(), currentChapter: () => current,
+      resumeOnlyChapterIndex: () => undefined, installCatalog: () => assert.fail(),
+      afterAdmitted: () => assert.fail(), fail: () => assert.fail(), finish: () => assert.fail(),
+      resumePaging: () => assert.fail(), reportDeferredFailure: () => assert.fail(),
+    },
     postFrame: run => frames.push(run),
-    captureSelection: partial => () => current === partial,
-    captureRequest: (partial, lane) => ({
+    captureWindowSelection: partial => () => current === partial,
+    captureWindowRequest: (partial, lane) => ({
       isCurrent: () => current === partial,
       complete: isCurrent => {
         assert.equal(isCurrent(), true);
@@ -35,7 +43,6 @@ function fixture() {
         requests.push({ chapter: partial, lane, completion });
         return completion.promise;
       },
-      firstPagePersistence: () => persistence.promise,
       boundaryMode: () => 'lineSeparated',
       admit: (expanded, ranges, map) => {
         assert.equal(map, readingChapterLayoutMap(expanded));
@@ -44,15 +51,29 @@ function fixture() {
         current = expanded;
       },
     }),
-    reportBackgroundFailure: error => errors.push(error),
-  });
-  return { owner, frames, requests, admitted, errors, persistence,
+    reportWindowFailure: error => errors.push(error),
+  };
+  const deadlines: ReadingEntryDeadlineHost = {
+    set: () => assert.fail(), clear: () => assert.fail(), ready: () => false, visibleBody: () => false,
+    activeSelection: () => true, completing: () => false, restartMeasurement: () => assert.fail(),
+    fail: error => assert.fail(error.message),
+  };
+  const coordinator = new ReadingEntryHydrationCoordinator(host, {
+    now: () => 0, mark: () => undefined, phase: () => undefined, firstBuild: () => undefined,
+  }, deadlines);
+  coordinator.beginMount(1, 0);
+  const owner = {
+    schedule: (partial: ReadingSessionChapter) => coordinator.scheduleWindow(partial, 'paged', true),
+    expand: (partial: ReadingSessionChapter, lane: ReadingEntryWindowLane) => coordinator.expandWindow(partial, lane),
+    reset: () => coordinator.beginMount(2, 0),
+  };
+  return { owner, frames, requests, admitted, errors,
     get chapter() { return current; }, set chapter(value) { current = value; } };
 }
 
-test('window expansion coalesces frame and playback requests and joins the first-page persistence barrier', async () => {
+test('window expansion coalesces frame and playback requests', async () => {
   const fixtureState = fixture();
-  const { owner, frames, requests, admitted, persistence } = fixtureState;
+  const { owner, frames, requests, admitted } = fixtureState;
   const partial = fixtureState.chapter;
   owner.schedule(partial);
   owner.schedule(partial);
@@ -62,9 +83,6 @@ test('window expansion coalesces frame and playback requests and joins the first
   frames.shift()!();
   assert.deepEqual(requests.map(request => request.lane), ['foreground']);
   requests[0].completion.resolve(full(partial));
-  await setImmediate();
-  assert.deepEqual(admitted, []);
-  persistence.resolve();
   await foreground;
   assert.deepEqual(admitted, [1]);
   owner.schedule(fixtureState.chapter);
@@ -73,7 +91,7 @@ test('window expansion coalesces frame and playback requests and joins the first
 
 test('stale frames and old settlements leave newer window admissions intact', async () => {
   const fixtureState = fixture();
-  const { owner, frames, requests, admitted, persistence } = fixtureState;
+  const { owner, frames, requests, admitted } = fixtureState;
   owner.schedule(fixtureState.chapter);
   fixtureState.chapter = chapter(2);
   owner.schedule(fixtureState.chapter);
@@ -86,7 +104,6 @@ test('stale frames and old settlements leave newer window admissions intact', as
   fixtureState.chapter = nextChapter;
   owner.reset();
   const next = owner.expand(nextChapter, 'foreground');
-  persistence.resolve();
   requests[0].completion.resolve(full(requests[0].chapter));
   await old;
   assert.deepEqual(admitted, []);
@@ -99,7 +116,7 @@ test('stale frames and old settlements leave newer window admissions intact', as
 
 test('background failure reaches its owner and releases a later retry', async () => {
   const fixtureState = fixture();
-  const { owner, frames, requests, errors, persistence } = fixtureState;
+  const { owner, frames, requests, errors } = fixtureState;
   const partial = fixtureState.chapter;
   const failed = new Error('expansion failed');
   owner.schedule(partial);
@@ -110,7 +127,6 @@ test('background failure reaches its owner and releases a later retry', async ()
   const retry = owner.expand(partial, 'foreground');
   assert.equal(requests.length, 2);
   requests[1].completion.resolve(full(partial));
-  persistence.resolve();
   await retry;
   assert.deepEqual(fixtureState.admitted, [1]);
 });

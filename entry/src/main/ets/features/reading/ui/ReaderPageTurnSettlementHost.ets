@@ -6,7 +6,7 @@ import type { ReadingSessionChapter } from '../application/ReadingChapterWindow'
 import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import { ReadingPageTurnCoordinator, type ReaderPageTurnSlideHost } from '../application/ReadingPageTurnCoordinator';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import { type ReadingExitProgressCoordinator, type ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import { persistReaderMeasuredProgress } from '../application/ReaderFirstPageAdmission';

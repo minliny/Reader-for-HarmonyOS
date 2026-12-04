@@ -89,7 +89,6 @@ export interface ReaderTtsCoordinatorGateway {
   pause(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
   resume(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
   stop(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  next(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
   previous(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
   seek(chapter: ReaderTtsChapterRef, sliceIndex: number): Promise<ReaderTtsQueueSnapshot>;
   skip(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
@@ -99,11 +98,6 @@ export interface ReaderTtsCoordinatorGateway {
     nextChapter: ReaderTtsChapterRef | undefined,
     drainBehavior?: 'stop-on-boundary' | 'advance-to-next',
   ): Promise<ReaderTtsChapterTransition>;
-  reportStatus(
-    chapter: ReaderTtsChapterRef,
-    sliceIndex: number,
-    status: 'speaking' | 'done' | 'failed',
-  ): Promise<ReaderTtsQueueSnapshot>;
   reportCallback(
     chapter: ReaderTtsChapterRef,
     sliceIndex: number,

@@ -6,7 +6,7 @@ import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_LAY
 import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type { ReaderContentSearchPublication, ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';

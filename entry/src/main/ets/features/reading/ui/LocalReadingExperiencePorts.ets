@@ -124,10 +124,8 @@ import {
   type LocalReadingTocEntry,
 } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
-import {
-  ReadingRecordController as ReadingRecordGateway,
-  ReadingSessionController as ReadingSessionFlowGateway,
-} from '../application/ReadingControllers';
+import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';

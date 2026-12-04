@@ -17,8 +17,8 @@ import {
   type RemoteReadingSession,
 } from './RemoteReadingFlowGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
-  isRemoteReadingCacheRecoveryEligible, remoteReadingFailureRecord,
-  type RemoteReadingFailureRecord, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+  isRemoteReadingCacheRecoveryEligible,
+  type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 
 import type {
   BookAcquisitionAdmission,
@@ -96,9 +96,6 @@ export class BookAcquisitionCoordinator {
   private changedHasNonSearch: boolean = false;
   private notifyTimer: number = -1;
   private attemptClock: number = 0;
-  private failures: RemoteReadingFailureRecord[] = [];
-  private failureIdentities: Map<string, number> = new Map();
-  private identityCounter: number = 0;
   private readingPreparations: ReadingPreparationRunner;
   private preparationGeneration: number = 0;
   private preparationMutations: number = 0;
@@ -205,15 +202,6 @@ export class BookAcquisitionCoordinator {
     this.knownSources.clear();
     this.prepared.clear();
     this.attempted.clear();
-  }
-
-  recentFailures(): RemoteReadingFailureRecord[] { return this.failures.map((record) => ({ ...record })); }
-
-  recordFailure(error: RemoteReadingGatewayError, attemptId: number = this.beginAttempt(),
-    context: Partial<RemoteReadingFailureRecord> = {}): void {
-    this.failures.push({ ...remoteReadingFailureRecord(error, attemptId), ...context });
-    if (this.failures.length > 32) this.failures.shift();
-    this.changed();
   }
 
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {},
@@ -919,7 +907,6 @@ export class BookAcquisitionCoordinator {
     this.downloadListeners.clear(); this.downloadRevisions.clear(); this.downloadIdentities.clear();
     if (this.downloadNotifyTimer >= 0) clearTimeout(this.downloadNotifyTimer);
     this.downloadNotifyTimer = -1;
-    this.failureIdentities.clear();
     if (this.notifyTimer >= 0) clearTimeout(this.notifyTimer);
     this.notifyTimer = -1;
   }
@@ -933,20 +920,6 @@ export class BookAcquisitionCoordinator {
     forceRefresh: boolean): Promise<RemoteReadingSession> {
     const attemptId = this.beginAttempt();
     const started = Date.now();
-    const identityKey = acquisitionBookKey(seed.sourceId, seed.bookId);
-    let identityRef = this.failureIdentities.get(identityKey);
-    if (identityRef === undefined) {
-      identityRef = ++this.identityCounter;
-      this.failureIdentities.set(identityKey, identityRef);
-      if (this.failureIdentities.size > PREPARED_SESSION_LIMIT) {
-        const oldest = this.failureIdentities.keys().next().value;
-        if (oldest !== undefined) this.failureIdentities.delete(oldest);
-      }
-    }
-    const failureContext = (cacheDecision: RemoteReadingFailureRecord['cacheDecision']): Partial<RemoteReadingFailureRecord> => ({
-      identityRef, ruleVersion: version !== undefined && /^[a-f0-9]{64}$/i.test(version) ? version : undefined,
-      elapsedMs: Math.max(0, Date.now() - started), cacheDecision,
-    });
     const stored = await this.request('search-book.get', { origin: seed.sourceId, bookUrl: seed.bookId });
     const row = objectValue(stored.data['book']);
     if ((typeof row?.['origin'] === 'string' && row['origin'] !== seed.sourceId) ||
@@ -1008,9 +981,7 @@ export class BookAcquisitionCoordinator {
       } catch (error) {
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         const classified = classifyRemoteReadingCommandFailure('cache.book.status', error);
-        if (classified.code !== 'cachedSessionUnavailable') {
-          this.recordFailure(classified, attemptId, failureContext(classified.code === 'cacheDerivedCorrupt' ? 'derivedCorrupt' : 'blocked'));
-        }
+        if (classified.code !== 'cachedSessionUnavailable') this.changed();
         if (!isRemoteReadingCacheRecoveryEligible(classified)) throw classified;
         cacheFailure = classified;
       }
@@ -1028,7 +999,7 @@ export class BookAcquisitionCoordinator {
       const failure = cacheFailure === undefined ? classified : new RemoteReadingGatewayError(classified.code,
         classified.message, classified.command, classified.capability, classified.diagnostic, classified, classified.category,
         classified.transientTransport, cacheFailure.category);
-      this.recordFailure(failure, attemptId, failureContext('refresh'));
+      this.changed();
       if (isCurrent() && version !== undefined && !failure.transientTransport &&
         acquisitionFailureCategoryConfirmed(failure.category) && this.canTryAnotherCandidate(failure)) {
         try {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  admitObservedReadingCatalog, hydrateReadingEntryCatalog,
-  type ReadingCatalogHydrationHost, type ReadingObservedCatalogHost,
-} from '../../entry/src/main/ets/features/reading/application/ReadingChapterCatalogAdmission.ts';
+  admitObservedReadingCatalog, ReadingEntryHydrationCoordinator,
+  type ReadingEntryCatalogPort, type ReadingObservedCatalogHost,
+} from '../../entry/src/main/ets/features/reading/application/ReadingEntryHydrationCoordinator.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { LocalReadingToc, LocalReadingTocEntry } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
 import type { RemoteReadingSession } from '../../entry/src/main/ets/features/reading/application/RemoteReadingFlowGateway.ts';
@@ -37,13 +37,28 @@ function catalog(indexes: number[]): RemoteReadingSession {
   };
 }
 
+function hydration(window: ReadingChapterWindow, catalog: ReadingEntryCatalogPort): ReadingEntryHydrationCoordinator {
+  const coordinator = new ReadingEntryHydrationCoordinator({
+    chapterWindow: window, isSessionActive: () => true, catalog,
+    captureWindowSelection: () => assert.fail(), captureWindowRequest: () => assert.fail(),
+    postFrame: () => assert.fail(), reportWindowFailure: () => assert.fail(),
+  }, {
+    now: () => 0, mark: () => undefined, phase: () => undefined, firstBuild: () => undefined,
+  }, {
+    set: () => assert.fail(), clear: () => assert.fail(), visibleBody: () => false, ready: () => false,
+    activeSelection: () => true, completing: () => false, restartMeasurement: () => assert.fail(),
+    fail: error => assert.fail(error.message),
+  });
+  coordinator.beginMount(1, 0);
+  return coordinator;
+}
+
 test('simultaneous catalog hydration uses one read and reattaches bodies before paging resumes', async () => {
   const window = windowAt([1, 2], 1, [2]);
   const pending = Promise.withResolvers<LocalReadingToc>();
   const events: string[] = [];
-  let tracked: Promise<void> | undefined;
-  const host: ReadingCatalogHydrationHost = {
-    pending: () => true, task: () => tracked,
+  const owner = hydration(window, {
+    pending: () => true,
     startRequest: () => {
       events.push('start');
       return { isCurrent: () => true, load: () => { events.push('read'); return pending.promise; } };
@@ -59,17 +74,18 @@ test('simultaneous catalog hydration uses one read and reattaches bodies before 
       assert.equal(window.get(2)?.contentVersion, 'content-2');
       events.push('directory published');
     },
-    track: operation => { tracked = operation; events.push('track'); },
     fail: () => assert.fail('current full catalog failed'),
-    finish: operation => { assert.equal(operation, tracked); tracked = undefined; events.push('finish'); },
-    resumePaging: () => { assert.equal(tracked, undefined); events.push('paging'); },
-  };
-  const first = hydrateReadingEntryCatalog(window, host);
-  const second = hydrateReadingEntryCatalog(window, host);
-  assert.deepEqual(events, ['start', 'read', 'track']);
+    finish: () => { assert.equal(owner.catalogInFlight(), false); events.push('finish'); },
+    resumePaging: () => { assert.equal(owner.catalogInFlight(), false); events.push('paging'); },
+    reportDeferredFailure: () => assert.fail(),
+  });
+  const first = owner.hydrateCatalog();
+  const second = owner.hydrateCatalog();
+  assert.equal(owner.catalogInFlight(), true);
+  assert.deepEqual(events, ['start', 'read']);
   pending.resolve({ bookId, entries: rows([1, 2, 3]) });
   await Promise.all([first, second]);
-  assert.deepEqual(events, ['start', 'read', 'track', 'install', 'directory published', 'finish', 'paging']);
+  assert.deepEqual(events, ['start', 'read', 'install', 'directory published', 'finish', 'paging']);
 });
 
 test('catalog hydration preserves an allowed historical body and reports a missing current body', async () => {
@@ -77,21 +93,24 @@ test('catalog hydration preserves an allowed historical body and reports a missi
   const history: LocalReadingTocEntry = { ...rows([1])[0], navigable: false };
   for (const resumeIndex of [1, undefined]) {
     const events: string[] = [];
-    const result = hydrateReadingEntryCatalog(window, {
-      pending: () => true, task: () => undefined,
+    const owner = hydration(window, {
+      pending: () => true,
       startRequest: () => ({ isCurrent: () => true, load: async () => ({ bookId, entries: [history] }) }),
       currentChapter: () => chapter(1), resumeOnlyChapterIndex: () => resumeIndex,
       installCatalog: entries => { assert.equal(entries[0], history); events.push('install'); },
-      afterAdmitted: () => { events.push('published'); }, track: () => { events.push('track'); },
+      afterAdmitted: () => { events.push('published'); },
       fail: isCurrent => { assert.equal(isCurrent(), true); events.push('fail'); },
       finish: () => { events.push('finish'); }, resumePaging: () => { events.push('paging'); },
+      reportDeferredFailure: () => assert.fail(),
     });
+    const result = owner.hydrateCatalog();
+    assert.equal(owner.catalogInFlight(), true);
     if (resumeIndex === undefined) {
       await assert.rejects(result, { message: 'READING_CATALOG_CURRENT_CHAPTER_MISSING' });
-      assert.deepEqual(events, ['track', 'fail', 'finish']);
+      assert.deepEqual(events, ['fail', 'finish']);
     } else {
       await result;
-      assert.deepEqual(events, ['track', 'install', 'published', 'finish', 'paging']);
+      assert.deepEqual(events, ['install', 'published', 'finish', 'paging']);
     }
   }
 });
@@ -99,23 +118,24 @@ test('catalog hydration preserves an allowed historical body and reports a missi
 test('a late full catalog only releases its tracked receipt', async () => {
   let current = true;
   const pending = Promise.withResolvers<LocalReadingToc>();
-  let tracked: Promise<void> | undefined;
-  const operation = hydrateReadingEntryCatalog(windowAt([1], 1), {
-    pending: () => true, task: () => tracked,
+  const owner = hydration(windowAt([1], 1), {
+    pending: () => true,
     startRequest: () => ({ isCurrent: () => current, load: () => pending.promise }),
     currentChapter: () => assert.fail('retired response reached admission'),
     resumeOnlyChapterIndex: () => undefined,
     installCatalog: () => assert.fail('retired response installed a catalog'),
     afterAdmitted: () => assert.fail('retired response published a catalog'),
-    track: task => { tracked = task; },
     fail: () => assert.fail('success receipt reported as a failure'),
-    finish: old => { assert.equal(old, tracked); tracked = undefined; },
+    finish: () => assert.equal(owner.catalogInFlight(), false),
     resumePaging: () => assert.fail('retired response resumed paging'),
+    reportDeferredFailure: () => assert.fail(),
   });
+  const operation = owner.hydrateCatalog();
+  assert.equal(owner.catalogInFlight(), true);
   current = false;
   pending.resolve({ bookId, entries: rows([1]) });
   await operation;
-  assert.equal(tracked, undefined);
+  assert.equal(owner.catalogInFlight(), false);
 });
 
 function observedHost(overrides: Partial<ReadingObservedCatalogHost> = {}): ReadingObservedCatalogHost {

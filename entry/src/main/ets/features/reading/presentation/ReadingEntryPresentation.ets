@@ -4,7 +4,6 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderExitLease } from '../../../app/navigation/ReaderNavigation';
 import type { BookshelfCatalogSeeds } from '../../bookshelf/application/BookshelfCatalogOwner';
 import type { BookAcquisitionCandidate } from '../application/BookAcquisitionCoordinator';
-import type { BookAcquisitionDetailProjection } from '../application/BookAcquisitionProjectionGateway';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
@@ -25,7 +24,7 @@ import { readingFailureHint } from './ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
-  type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
+  type BookAcquisitionDetailProjection, type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
 import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';
 
 const DOMAIN = 0x5244;

@@ -45,7 +45,7 @@ import { READER_REDUCED_FADE_MS, READER_SHEET_CLOSE_MS } from '../../../ui/found
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
-import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '../application/ReaderOnlineTtsProfile';
+import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '@reader/foundation-contracts';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderTtsConfigChoice } from '../presentation/ReaderTtsConfigOptions';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';

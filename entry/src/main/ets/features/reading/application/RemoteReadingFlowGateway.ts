@@ -1,3 +1,4 @@
+import type { LocalReadingLayout, LocalReadingResolvedLocation } from '../../../common/reading/LocalReadingFlowTypes';
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
@@ -17,7 +18,7 @@ import {
   decodeRemoteReadingVariables,
   encodeRemoteReadingVariables,
   mergeRemoteReadingVariables,
-  readCacheBookStatus,
+  readCacheBookStatus, readingLocationLayoutError, readingLocationLayoutParams, readingLocationReflow,
   READING_CATALOG_SOURCE_SWITCH_PENDING,
   remoteReadingHttpSummary,
   RemoteReadingGatewayError,
@@ -61,30 +62,8 @@ export type {
 
 export { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 
-export type RemoteReadingLayout = {
-  viewportWidth: number;
-  viewportHeight: number;
-  fontScale: number;
-  lineHeight?: number;
-  pageIndex?: number;
-  pageCount?: number;
-};
-
-export type RemoteReadingResolvedLocation = {
-  sourceId: string;
-  bookId: string;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterProgress: number;
-  locationRevision: string;
-  resolverVersion: string;
-  reflow: {
-    strategy: 'offsetAnchor';
-    primaryAnchor: 'chapterOffset';
-    fallbackAnchor: 'chapterProgress';
-    layoutIndependent: true;
-  };
-};
+export type RemoteReadingLayout = LocalReadingLayout;
+export type RemoteReadingResolvedLocation = LocalReadingResolvedLocation & RemoteReadingIdentity;
 
 export type RemoteReadingAtomicResolution = {
   chapterTitle?: string;
@@ -758,7 +737,7 @@ export class RemoteReadingFlowGateway {
         chapterOffset: anchor.chapterOffset,
         chapterProgress: anchor.chapterProgress,
       },
-      layout: this.locationLayoutParams(layout),
+      layout: readingLocationLayoutParams(layout),
     };
     if (chapterTitle !== undefined && chapterTitle.length > 0) {
       params['chapterTitle'] = chapterTitle;
@@ -891,7 +870,7 @@ export class RemoteReadingFlowGateway {
         chapterOffset: resolution.anchor.chapterOffset,
         chapterProgress: resolution.anchor.chapterProgress,
       };
-      params['layout'] = this.locationLayoutParams(resolution.layout);
+      params['layout'] = readingLocationLayoutParams(resolution.layout);
       if (resolution.chapterTitle !== undefined && resolution.chapterTitle.length > 0) {
         params['chapterTitle'] = resolution.chapterTitle;
       }
@@ -1169,21 +1148,10 @@ export class RemoteReadingFlowGateway {
   }
 
   private requireOffsetAnchorReflow(value: unknown): RemoteReadingResolvedLocation['reflow'] {
-    const reflow = this.requireObject(value, 'reader.location.resolve reflow');
-    if (reflow['strategy'] !== 'offsetAnchor' || reflow['primaryAnchor'] !== 'chapterOffset' ||
-      reflow['fallbackAnchor'] !== 'chapterProgress' || reflow['layoutIndependent'] !== true) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reader.location.resolve returned an unsupported reflow rule',
-        'reader.location.resolve',
-      );
-    }
-    return {
-      strategy: 'offsetAnchor',
-      primaryAnchor: 'chapterOffset',
-      fallbackAnchor: 'chapterProgress',
-      layoutIndependent: true,
-    };
+    const reflow = readingLocationReflow(this.requireObject(value, 'reader.location.resolve reflow'));
+    if (reflow === undefined) throw new RemoteReadingGatewayError('invalidResponse',
+      'reader.location.resolve returned an unsupported reflow rule', 'reader.location.resolve');
+    return reflow;
   }
 
   private copyOptionalString(target: JsonObject, key: string, value: string | undefined): void {
@@ -1215,52 +1183,8 @@ export class RemoteReadingFlowGateway {
   }
 
   private assertLayout(layout: RemoteReadingLayout): void {
-    this.assertPositiveUint32(layout.viewportWidth, 'layout.viewportWidth');
-    this.assertPositiveUint32(layout.viewportHeight, 'layout.viewportHeight');
-    if (!Number.isFinite(layout.fontScale) || layout.fontScale <= 0) {
-      throw new RemoteReadingGatewayError('invalidInput', 'layout.fontScale must be positive and finite');
-    }
-    if (layout.lineHeight !== undefined && (!Number.isFinite(layout.lineHeight) || layout.lineHeight <= 0)) {
-      throw new RemoteReadingGatewayError('invalidInput', 'layout.lineHeight must be positive and finite');
-    }
-    if (layout.pageCount !== undefined) {
-      this.assertPositiveUint32(layout.pageCount, 'layout.pageCount');
-    }
-    if (layout.pageIndex !== undefined) {
-      this.assertNonNegativeUint32(layout.pageIndex, 'layout.pageIndex');
-      if (layout.pageCount !== undefined && layout.pageIndex >= layout.pageCount) {
-        throw new RemoteReadingGatewayError('invalidInput', 'layout.pageIndex must be below layout.pageCount');
-      }
-    }
+    const message = readingLocationLayoutError(layout);
+    if (message !== undefined) throw new RemoteReadingGatewayError('invalidInput', message);
   }
 
-  private locationLayoutParams(layout: RemoteReadingLayout): JsonObject {
-    const params: JsonObject = {
-      viewportWidth: layout.viewportWidth,
-      viewportHeight: layout.viewportHeight,
-      fontScale: layout.fontScale,
-    };
-    if (layout.lineHeight !== undefined) {
-      params['lineHeight'] = layout.lineHeight;
-    }
-    if (layout.pageIndex !== undefined) {
-      params['pageIndex'] = layout.pageIndex;
-    }
-    if (layout.pageCount !== undefined) {
-      params['pageCount'] = layout.pageCount;
-    }
-    return params;
-  }
-
-  private assertPositiveUint32(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value <= 0 || value > 0xffffffff) {
-      throw new RemoteReadingGatewayError('invalidInput', `${field} must be a positive uint32`);
-    }
-  }
-
-  private assertNonNegativeUint32(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) {
-      throw new RemoteReadingGatewayError('invalidInput', `${field} must be a non-negative uint32`);
-    }
-  }
 }

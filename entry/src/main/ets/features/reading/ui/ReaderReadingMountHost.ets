@@ -64,16 +64,14 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { readerFontFamilyReady, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
-import { admitObservedReadingCatalog,
-  type ReadingCatalogProtectedWindow, type ReadingCatalogRequest } from '../application/ReadingChapterCatalogAdmission';
 import { readingChapterWindowOrder, type ReadingChapterWindow, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import { ReadingEntryHydrationCoordinator, readingEntryToc, type ReadingEntryCatalogPort,
-  type ReadingEntryWindowPortRequest, type ReadingFirstBuild, type ReadingFirstFrameEntry,
+import { admitObservedReadingCatalog, ReadingEntryHydrationCoordinator, readingEntryToc,
+  type ReadingCatalogProtectedWindow, type ReadingCatalogRequest, type ReadingEntryCatalogPort,
+  type ReadingEntryWindowLane, type ReadingEntryWindowPortRequest, type ReadingFirstBuild, type ReadingFirstFrameEntry,
   type ReadingFirstFrameRead } from '../application/ReadingEntryHydrationCoordinator';
 import { readPreparedReadingEntrySnapshot, type ReadingEntryNavigation,
   type ReadingEntrySnapshot as CoreReadingEntrySnapshot } from '../application/ReadingEntrySnapshot';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
-import type { ReadingEntryWindowLane } from '../application/ReadingEntryWindowExpansion';
 import type { ReadingExitProgressCoordinator } from '../application/ReadingExitProgressCoordinator';
 import type { InitialReadingOpenRequest, InitialReadingSelection, InitialReadingSnapshot,
   ReadingInitialChapterHost } from '../application/ReadingInitialChapter';
@@ -82,10 +80,8 @@ import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMe
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
 import type { ReadingSessionSource } from '../application/ReadingSessionContracts';
-import {
-  LocalBookImportController,
-  ReadingSessionController as ReadingSessionFlowGateway,
-} from '../application/ReadingControllers';
+import { LocalBookImportGateway as LocalBookImportController } from '../../../app/services/LocalBookImportService';
+import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';

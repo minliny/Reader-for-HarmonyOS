@@ -21,7 +21,7 @@ import type { ReaderTtsChapterRef, ReaderTtsConfig } from '../../../common/tts/R
 import { ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type ReaderTtsPlaybackCoordinator,
   type ReaderTtsPlaybackPresentation, type ReaderTtsPlaybackScope, type ReaderTtsStartPage } from '../application/ReaderTtsPlaybackOwner';
 import { ReaderTtsPreferenceHost, type ReaderTtsPreferenceAdmission } from '../application/ReaderTtsPreferenceHost';
-import { ReaderTtsPreferencesController as ReaderTtsPreferencesGateway } from '../application/ReadingControllers';
+import { ReaderTtsPreferencesGateway } from '../application/ReaderTtsPreferencesGateway';
 import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import type {
   HostTtsTransportState, ReaderTtsChapterAdvanceInput, ReaderTtsChapterAdvanceRange,

@@ -12,7 +12,7 @@ import type { CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import type { ReaderPreparedNeighbourOwner, ReadingPageTurnCoordinator } from '../application/ReadingPageTurnCoordinator';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import type { ReaderPreparedPageSettlement } from '../application/ReaderPreparedPageSettlement';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';

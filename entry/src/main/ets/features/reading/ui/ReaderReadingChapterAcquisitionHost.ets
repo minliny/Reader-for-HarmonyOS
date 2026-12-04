@@ -12,7 +12,7 @@ import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparatio
 import { ReadingInteractiveChapterPreparation, type ReadingNeighbourPublication } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReaderMeasurementWindowRecovery } from '../application/ReaderMeasurementRun';
 import type { ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';

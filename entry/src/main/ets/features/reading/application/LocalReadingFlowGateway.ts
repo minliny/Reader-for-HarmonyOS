@@ -6,7 +6,7 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { appendExpectedPositionVersions, decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { readCacheBookStatus, readingLocationLayoutError, readingLocationLayoutParams, readingLocationReflow, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
@@ -609,7 +609,7 @@ export class LocalReadingFlowGateway {
         chapterOffset: anchor.chapterOffset,
         chapterProgress: anchor.chapterProgress,
       },
-      layout: this.locationLayoutParams(layout),
+      layout: readingLocationLayoutParams(layout),
     };
     // Core treats this display-only diagnostic as optional. A materialized
     // EPUB chapter may validly have no title; emitting an empty title used to
@@ -719,7 +719,7 @@ export class LocalReadingFlowGateway {
         chapterOffset: resolution.anchor.chapterOffset,
         chapterProgress: resolution.anchor.chapterProgress,
       };
-      params['layout'] = this.locationLayoutParams(resolution.layout);
+      params['layout'] = readingLocationLayoutParams(resolution.layout);
       if (resolution.chapterTitle !== undefined && resolution.chapterTitle.length > 0) {
         params['chapterTitle'] = resolution.chapterTitle;
       }
@@ -875,57 +875,14 @@ export class LocalReadingFlowGateway {
   }
 
   private assertLayout(layout: LocalReadingLayout): void {
-    this.assertPositiveUint32(layout.viewportWidth, 'layout.viewportWidth');
-    this.assertPositiveUint32(layout.viewportHeight, 'layout.viewportHeight');
-    if (!Number.isFinite(layout.fontScale) || layout.fontScale <= 0) {
-      throw new Error('layout.fontScale must be a positive finite number');
-    }
-    if (layout.lineHeight !== undefined && (!Number.isFinite(layout.lineHeight) || layout.lineHeight <= 0)) {
-      throw new Error('layout.lineHeight must be a positive finite number');
-    }
-    if (layout.pageCount !== undefined) {
-      this.assertPositiveUint32(layout.pageCount, 'layout.pageCount');
-    }
-    if (layout.pageIndex !== undefined) {
-      this.assertNonNegativeUint32(layout.pageIndex, 'layout.pageIndex');
-      if (layout.pageCount !== undefined && layout.pageIndex >= layout.pageCount) {
-        throw new Error('layout.pageIndex must be lower than layout.pageCount');
-      }
-    }
-  }
-
-  private locationLayoutParams(layout: LocalReadingLayout): JsonObject {
-    const params: JsonObject = {
-      viewportWidth: layout.viewportWidth,
-      viewportHeight: layout.viewportHeight,
-      fontScale: layout.fontScale,
-    };
-    if (layout.lineHeight !== undefined) {
-      params['lineHeight'] = layout.lineHeight;
-    }
-    if (layout.pageIndex !== undefined) {
-      params['pageIndex'] = layout.pageIndex;
-    }
-    if (layout.pageCount !== undefined) {
-      params['pageCount'] = layout.pageCount;
-    }
-    return params;
+    const message = readingLocationLayoutError(layout);
+    if (message !== undefined) throw new Error(message);
   }
 
   private requireOffsetAnchorReflow(value: unknown): LocalReadingResolvedLocation['reflow'] {
-    const reflow = this.requireObject(value, 'reader.location.resolve reflow');
-    if (reflow['strategy'] !== 'offsetAnchor' ||
-      reflow['primaryAnchor'] !== 'chapterOffset' ||
-      reflow['fallbackAnchor'] !== 'chapterProgress' ||
-      reflow['layoutIndependent'] !== true) {
-      throw new Error('reader.location.resolve returned an unsupported reflow rule');
-    }
-    return {
-      strategy: 'offsetAnchor',
-      primaryAnchor: 'chapterOffset',
-      fallbackAnchor: 'chapterProgress',
-      layoutIndependent: true,
-    };
+    const reflow = readingLocationReflow(this.requireObject(value, 'reader.location.resolve reflow'));
+    if (reflow === undefined) throw new Error('reader.location.resolve returned an unsupported reflow rule');
+    return reflow;
   }
 
   private requireChapterIndex(value: JsonObject, key: string, context: string): number {
@@ -934,18 +891,6 @@ export class LocalReadingFlowGateway {
       throw new Error(`${context} returned out-of-range ${key}`);
     }
     return candidate;
-  }
-
-  private assertPositiveUint32(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value <= 0 || value > 0xffffffff) {
-      throw new Error(`${field} must be a positive uint32`);
-    }
-  }
-
-  private assertNonNegativeUint32(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) {
-      throw new Error(`${field} must be a non-negative uint32`);
-    }
   }
 
   private assertProgress(value: number, field: string): void {

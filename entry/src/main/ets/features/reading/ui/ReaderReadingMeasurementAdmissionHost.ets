@@ -9,7 +9,7 @@ import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '.
 import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
-import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
+import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import type { ReaderChapterSelectionOwner } from '../presentation/ReaderChapterSelectionOwner';
 import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,
