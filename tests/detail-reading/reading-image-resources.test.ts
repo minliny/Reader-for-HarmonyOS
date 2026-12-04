@@ -163,6 +163,43 @@ test('continuous unknown image requests deduplicate, update chapter indexes and 
   assert.deepEqual(released, ['continuous']);
 });
 
+test('a retired continuous image cannot release the replacement chapter’s request marker at the same scalar', async () => {
+  const released: string[] = [];
+  const owner = resources(released);
+  const oldImage = requested(2, false), newImage = requested(2, false);
+  const previous = chapter([oldImage]);
+  const replacement = chapter([newImage], { chapterIndex: 2 });
+  const oldRead = Promise.withResolvers<ReadingSessionImage>(), newRead = Promise.withResolvers<ReadingSessionImage>();
+  const admitted: string[] = [];
+  let loads = 0;
+  const host = {
+    captureCurrent: () => () => true,
+    resolveGeometry: () => assert.fail('image has unknown geometry'),
+    load: (current: ReadingSessionChapter) => {
+      loads++;
+      return current === previous ? oldRead.promise : newRead.promise;
+    },
+    admit: (_requested: ReadingSessionImage, resolved: ReadingSessionImage) => admitted.push(resolved.fileUri),
+    fail: (error: Error) => assert.fail(error.message),
+  };
+  owner.indexChapter(previous);
+  owner.resolveContinuous(previous, 2, host);
+  owner.resetChapter();
+  owner.indexChapter(replacement);
+  owner.resolveContinuous(replacement, 2, host);
+  oldRead.resolve(ready(oldImage, 'retired lease'));
+  await setImmediate();
+  owner.resolveContinuous(replacement, 2, host);
+  assert.equal(loads, 2);
+  assert.deepEqual(released, ['retired lease']);
+  assert.deepEqual(admitted, []);
+  newRead.resolve(ready(newImage, 'replacement lease'));
+  await setImmediate();
+  assert.deepEqual(admitted, ['replacement lease']);
+  owner.close();
+  assert.deepEqual(released, ['retired lease', 'replacement lease']);
+});
+
 test('measurement request discards a stale unknown image before host deadline and publication hooks', async () => {
   const released: string[] = [];
   const owner = resources(released);

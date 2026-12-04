@@ -12,14 +12,15 @@ import { LocalReadingFlowGateway, LOCAL_SOURCE_ID, type LocalReadingTocEntry } f
 import { LocalBookImportGateway } from '../../../app/services/LocalBookImportService';
 import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteReadingBookSeed, type RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
-import { sameRemoteSessionEvidence, copyRemoteReadingSession, preparedRemoteChapterMatches,
+import { sameRemoteSessionEvidence, remoteReadingDirectoryRow, preparedRemoteChapterMatches,
   preparedRemoteChapterPositionMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { captureRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
-import { remoteReadingEntryKind, remoteReadingSeedForSession, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import { remoteReadingEntryKind, remoteReadingSeedForSession, remoteReadingSeedForShelf, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
@@ -224,60 +225,35 @@ export class ReadingEntryHost {
       attemptedRematerialize = true;
       return new LocalBookImportGateway(this.runtime).rematerializeRetainedLocalBook(selection.bookId, selection.title);
     };
-    const loadLocal = async (allowRematerialize: boolean): Promise<void> => {
-      const shelf = await new ReaderCoreGateway(this.runtime).loadShelfBook(LOCAL_SOURCE_ID, selection.bookId, current)
-        .catch((): undefined => undefined);
-      if (!current()) return;
-      if (shelf?.localOriginalMissing === true) {
-        if (allowRematerialize && await attemptRematerialize()) {
-          if (!current()) return;
-          await loadLocal(false);
-          return;
-        }
-        this.state = { ...this.state, loadingMessage: '待取得原书', catalogLoading: false, verdict: 'contentUnavailable' };
-        this.publish(scope, lease);
-        return;
-      }
-      const toc = await new LocalReadingFlowGateway(this.runtime).loadToc(selection.bookId);
-      if (!current()) return;
-      if (toc.entries.length === 0 && allowRematerialize && await attemptRematerialize()) {
+    const loadLocal = async (): Promise<void> => {
+      while (current()) {
+        const shelf = await new ReaderCoreGateway(this.runtime).loadShelfBook(LOCAL_SOURCE_ID, selection.bookId, current)
+          .catch((): undefined => undefined);
         if (!current()) return;
-        await loadLocal(false);
+        const missing = shelf?.localOriginalMissing === true;
+        const toc = missing ? [] : (await new LocalReadingFlowGateway(this.runtime).loadToc(selection.bookId, current)).entries;
+        if (!current()) return;
+        if (toc.length === 0 && await attemptRematerialize()) continue;
+        if (!current()) return;
+        this.state = { ...this.state, toc, catalogLoading: false, loadingMessage: missing ? '待取得原书' : '',
+          verdict: missing ? 'contentUnavailable' : 'readable' };
+        this.publish(scope, lease);
+        if (!missing) await this.projectDirectory(scope);
         return;
       }
-      this.state = { ...this.state, toc: toc.entries, loadingMessage: '', catalogLoading: false, verdict: 'readable' };
-      this.publish(scope, lease);
-      await this.projectDirectory(scope);
     };
-    try {
-      await loadLocal(true);
-    } catch (error) {
+    try { await loadLocal(); }
+    catch (error) {
       if (!current()) return;
-      const msg = errorMessageOf(error);
-      if (isLocalBookUnmaterializedError(error)) {
-        try {
-          if (await attemptRematerialize()) {
-            if (!current()) return;
-            await loadLocal(false);
-            return;
-          }
-        } catch (retryError) {
-          if (!current()) return;
-          this.diagnostic(lease, 'local-detail', retryError);
-        }
-        if (!current()) return;
-        this.state = {
-          ...this.state,
-          toc: [],
-          loadingMessage: LocalBookImportGateway.rematerializeFailureMessage(selection.bookId),
-          catalogLoading: false,
-          verdict: 'contentUnavailable',
-        };
-        this.publish(scope, lease);
-        this.diagnostic(lease, 'local-detail', error);
-        return;
+      const unavailable = isLocalBookUnmaterializedError(error);
+      if (unavailable) {
+        try { if (await attemptRematerialize()) { await loadLocal(); return; } }
+        catch (retryError) { if (current()) this.diagnostic(lease, 'local-detail', retryError); }
       }
-      this.state = { ...this.state, toc: [], loadingMessage: msg, catalogLoading: false, verdict: 'contentUnavailable' };
+      if (!current()) return;
+      this.state = { ...this.state, toc: [], loadingMessage: unavailable ?
+        LocalBookImportGateway.rematerializeFailureMessage(selection.bookId) : errorMessageOf(error),
+        catalogLoading: false, verdict: 'contentUnavailable' };
       this.publish(scope, lease);
       this.diagnostic(lease, 'local-detail', error);
     }
@@ -453,8 +429,7 @@ export class ReadingEntryHost {
     const current = (): boolean => owns() && isCurrent() && this.state.book?.sourceId === sourceId &&
       this.state.book?.bookId === bookId && (this.state.book.contentKind === undefined || this.state.book.contentKind === 'text');
     if (!current()) return undefined;
-    const state = sourceId === LOCAL_SOURCE_ID ? await new LocalReadingFlowGateway(this.runtime).loadProgress(bookId, current) :
-      await new RemoteReadingFlowGateway(this.runtime).loadProgress({ sourceId, bookId }, current);
+    const state = await new ReadingPositionGateway(this.runtime).read({ sourceId, bookId }, current);
     return current() ? (state.kind === 'restored' ? state.progress.chapterIndex : -1) : undefined;
   }
 
@@ -721,8 +696,9 @@ export class ReadingEntryHost {
       const wasReadable = this.state.verdict === 'readable';
       if (previous !== undefined && previous.catalogVersion !== undefined && previous.contextVersion !== undefined &&
         facts.catalogVersion === previous.catalogVersion && facts.contextVersion === previous.contextVersion && facts.sourceVersion === previous.sourceVersion) {
-        const merged = metadataChanged ? copyRemoteReadingSession(previous) : previous;
-        if (metadataChanged) { merged.book = this.remoteDetail(detail); merged.contentKind = detail.contentKind ?? previous.contentKind; }
+        const merged: RemoteReadingSession = metadataChanged ? {
+          ...previous, book: this.remoteDetail(detail), contentKind: detail.contentKind ?? previous.contentKind,
+        } : previous;
         this.install(merged, wasReadable && facts.schemaVersion === 2 && facts.verificationCurrent === true ? revision : undefined, row);
         this.publish(intent.scopeId, lease);
         if (wasReadable && this.state.verdict === 'verifying') await this.probe(intent.scopeId);
@@ -733,7 +709,7 @@ export class ReadingEntryHost {
         bookId: book.bookId, detailUrl: book.bookId, title: detail.title, author: detail.author, sourceVersion: facts.sourceVersion, contentKind: detail.contentKind }, current, true);
       if (!current()) return;
       if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision()) { this.projectionPending ??= intent; return; }
-      const merged = copyRemoteReadingSession(session); merged.book = this.remoteDetail(detail);
+      const merged: RemoteReadingSession = { ...session, book: this.remoteDetail(detail) };
       this.install(merged, wasReadable ? revision : undefined, row);
       this.state = { ...this.state, toc: this.catalog(merged), loadingMessage: '', catalogLoading: false }; this.publish(intent.scopeId, lease);
       void this.projectDirectory(intent.scopeId);
@@ -773,11 +749,10 @@ export class ReadingEntryHost {
   }
   prepareVisible(books: ShelfBook[], context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds): void {
     if (!this.runtimeCurrent() || !context.isCurrent() || !context.shelfVisible() || context.readingActive() || !context.foreground()) return;
-    const entries: ReadingEntrySeed[] = books.filter(book => book.contentKind === undefined || book.contentKind === 'text').map(book => book.sourceId === LOCAL_SOURCE_ID ?
-      { sourceId: book.sourceId, bookId: book.bookId, bookKind: book.kind, contentKind: book.contentKind } :
-      { sourceId: book.sourceId, bookId: book.bookId, bookKind: book.kind, contentKind: book.contentKind, remoteBookSeed: {
-        sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId, title: book.title, author: book.author,
-        coverUrl: book.coverUrl, intro: book.intro, lastChapter: book.lastChapter, contentKind: book.contentKind } });
+    const entries: ReadingEntrySeed[] = books.filter(book => book.contentKind === undefined || book.contentKind === 'text').map(book => ({
+      sourceId: book.sourceId, bookId: book.bookId, bookKind: book.kind, contentKind: book.contentKind,
+      remoteBookSeed: book.sourceId === LOCAL_SOURCE_ID ? undefined : remoteReadingSeedForShelf(book),
+    }));
     this.runtime.readingEntryPreparations().setVisibleBooks(entries); this.runtime.readingEntryPreparations().setPaused(false);
     this.preparePersisted(context, shared);
     void this.runtime.getAppearanceStore().load().catch((): void => {});
@@ -812,10 +787,8 @@ export class ReadingEntryHost {
     const revision = this.runtime.bookAcquisitions().readingProjectionRevision();
     const prepared = session.contentKind === 'manga' ? undefined : session.preparedChapter ?? (same ? previous?.preparedChapter : undefined);
     const valid = preparedRemoteChapterMatches(prepared, session, undefined, revision);
-    let installed = session;
-    if (prepared !== session.preparedChapter || (!valid && session.preparedChapter !== undefined)) {
-      installed = copyRemoteReadingSession(session); installed.preparedChapter = valid ? prepared : undefined;
-    }
+    const installed = prepared === session.preparedChapter && (valid || session.preparedChapter === undefined) ? session :
+      { ...session, preparedChapter: valid ? prepared : undefined };
     this.state = { ...this.state, session: installed };
     const facts = projection?.acquisition;
     const confirmed = session.contentKind !== 'manga' && readableRevision === revision && facts?.schemaVersion === 2 && facts.verificationCurrent === true && facts.stale !== true &&
@@ -966,9 +939,7 @@ export class ReadingEntryHost {
     return session?.identity.sourceId === book.sourceId && session.identity.bookId === book.bookId;
   }
   private catalog(session: RemoteReadingSession): LocalReadingTocEntry[] {
-    return session.entries.map(entry => ({ index: entry.index, title: entry.title, level: entry.level,
-      displayTitle: entry.displayTitle, isVip: entry.isVip, isPay: entry.isPay, contextTitle: entry.contextTitle,
-      navigable: entry.navigable !== false && entry.url.trim().length > 0, downloadState: 'unknown' }));
+    return session.entries.map(entry => remoteReadingDirectoryRow(entry));
   }
   private mangaDirectoryProjection(session: RemoteReadingSession, previous: LocalReadingTocEntry[]): LocalReadingTocEntry[] {
     const byIndex: Map<number, LocalReadingTocEntry> = new Map();

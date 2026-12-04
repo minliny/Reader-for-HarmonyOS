@@ -13,7 +13,8 @@ import type { LocalReadingProgressState, LocalReadingToc, LocalReadingTocEntry }
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { sameRemoteSessionEvidence } from './RemoteReadingEvidence';
-import type { ReadingEntrySnapshot } from './ReadingEntrySnapshot';
+import { readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
+export { readingEntryToc };
 import {
   loadInitialReading, restartPreparedReadingEntry, type InitialReadingSnapshot, type ReadingInitialChapterHost,
 } from './ReadingInitialChapter.ts';
@@ -134,14 +135,6 @@ export interface ReadingEntryDeadlineHost {
   fail(error: Error, lifecycle: number): void;
 }
 
-export function readingEntryToc(snapshot: InitialReadingSnapshot): LocalReadingTocEntry[] {
-  const navigation = snapshot.navigation;
-  if (navigation !== undefined) return [...navigation.before, navigation.current, ...navigation.after];
-  const chapter = snapshot.chapter;
-  return [{ index: chapter.chapterIndex, title: chapter.chapterTitle, downloadState: 'unknown',
-    navigable: snapshot.resumeOnly !== true }];
-}
-
 function preparedEntryUnavailable(input: ReadingFirstFrameReadiness): string {
   if (!input.appearanceReady) return 'appearanceNotReady';
   if (!input.settingsReady) return 'settingsNotReady';
@@ -174,6 +167,33 @@ function firstFrameTarget(input: ReadingFirstFrameRead): ReadingFirstFrameTarget
       anchors: [{ id: 'presented', offset: position.chapterOffset }] } };
 }
 
+/** Clearing a timer invalidates its exact callback even if the native timer already fired. */
+class ReaderEntryDeadline {
+  private readonly host: ReadingEntryDeadlineHost;
+  private pending: { handle: number } | undefined;
+
+  constructor(host: ReadingEntryDeadlineHost) { this.host = host; }
+
+  armed(): boolean { return this.pending !== undefined; }
+
+  arm(delay: number, callback: () => void): void {
+    this.cancel();
+    const next = { handle: -1 };
+    this.pending = next;
+    next.handle = this.host.set(delay, (): void => {
+      if (this.pending !== next) return;
+      this.pending = undefined;
+      callback();
+    });
+  }
+
+  cancel(): void {
+    const pending = this.pending;
+    this.pending = undefined;
+    if (pending !== undefined) this.host.clear(pending.handle);
+  }
+}
+
 /** Owns the mounted entry from the synchronous persisted attempt through
  * the first durable position and deferred body/catalog admission. The caller
  * retains native measurement and the visible page's publication. */
@@ -186,10 +206,8 @@ export class ReadingEntryHydrationCoordinator {
   private readonly persistence: ReaderOrdinaryFirstPagePersistence = new ReaderOrdinaryFirstPagePersistence();
   private queuedWindow: ReadingSessionChapter | undefined;
   private activeWindow: ReadingEntryWindowOperation | undefined;
-  private readyTimer: number = -1;
-  private readyGeneration: number = 0;
-  private completionTimer: number = -1;
-  private completionGeneration: number = 0;
+  private readonly readyDeadline: ReaderEntryDeadline;
+  private readonly completionDeadline: ReaderEntryDeadline;
   private completionRetries: number = 0;
   private readonly host: ReadingEntryHydrationHost;
   private readonly deadlines: ReadingEntryDeadlineHost;
@@ -199,6 +217,8 @@ export class ReadingEntryHydrationCoordinator {
     this.host = host;
     this.diagnostics = diagnostics;
     this.deadlines = deadlines;
+    this.readyDeadline = new ReaderEntryDeadline(deadlines);
+    this.completionDeadline = new ReaderEntryDeadline(deadlines);
   }
 
   beginMount(lifecycle: number, startupTraceId: number): void {
@@ -231,37 +251,26 @@ export class ReadingEntryHydrationCoordinator {
   }
 
   ensureReadyDeadline(lifecycle: number, selection: number): void {
-    if (!this.deadlines.visibleBody() && !this.deadlines.ready() && this.readyTimer < 0) this.armReadyDeadline(lifecycle, selection);
+    if (!this.deadlines.visibleBody() && !this.deadlines.ready() && !this.readyDeadline.armed()) this.armReadyDeadline(lifecycle, selection);
   }
 
   armReadyDeadline(lifecycle: number, selection: number): void {
     const mount = this.mount;
     if (mount?.lifecycle !== lifecycle || this.deadlines.visibleBody()) return;
-    this.cancelReadyDeadline();
-    const generation = this.readyGeneration;
-    this.readyTimer = this.deadlines.set(FIRST_PAGE_READY_TIMEOUT_MS, (): void => {
-      if (!this.isMounted(mount) || generation !== this.readyGeneration) return;
-      this.readyTimer = -1;
+    this.readyDeadline.arm(FIRST_PAGE_READY_TIMEOUT_MS, (): void => {
+      if (!this.isMounted(mount)) return;
       if (!this.deadlines.activeSelection(lifecycle, selection) || this.deadlines.ready() || this.deadlines.visibleBody()) return;
       this.deadlines.fail(new Error('PAGINATION_FIRST_PAGE_READY_TIMEOUT'), lifecycle);
     });
   }
 
-  cancelReadyDeadline(): void {
-    this.readyGeneration += 1;
-    if (this.readyTimer < 0) return;
-    this.deadlines.clear(this.readyTimer);
-    this.readyTimer = -1;
-  }
+  cancelReadyDeadline(): void { this.readyDeadline.cancel(); }
 
   armCompletionDeadline(): void {
     const mount = this.mount;
     if (mount === undefined) return;
-    this.cancelCompletionDeadline();
-    const generation = ++this.completionGeneration;
-    this.completionTimer = this.deadlines.set(FIRST_PAGE_COMPLETION_DEADLINE_MS, (): void => {
-      if (!this.isMounted(mount) || generation !== this.completionGeneration) return;
-      this.completionTimer = -1;
+    this.completionDeadline.arm(FIRST_PAGE_COMPLETION_DEADLINE_MS, (): void => {
+      if (!this.isMounted(mount)) return;
       if (!this.deadlines.completing()) return;
       if (this.completionRetries >= FIRST_PAGE_COMPLETION_MAX_RETRIES) {
         this.resetCompletionRetries();
@@ -274,12 +283,7 @@ export class ReadingEntryHydrationCoordinator {
     });
   }
 
-  cancelCompletionDeadline(): void {
-    this.completionGeneration += 1;
-    if (this.completionTimer < 0) return;
-    this.deadlines.clear(this.completionTimer);
-    this.completionTimer = -1;
-  }
+  cancelCompletionDeadline(): void { this.completionDeadline.cancel(); }
 
   resetCompletionRetries(): void { this.completionRetries = 0; }
 
@@ -428,8 +432,9 @@ export class ReadingEntryHydrationCoordinator {
     if (mount === undefined || !catalog.pending() || this.catalogInFlight() || this.catalogFrameQueued) return;
     this.catalogFrameQueued = true;
     this.host.postFrame((): void => {
+      if (!this.isMounted(mount)) return;
       this.catalogFrameQueued = false;
-      if (!this.isMounted(mount) || !this.host.isSessionActive(mount.lifecycle)) return;
+      if (!this.host.isSessionActive(mount.lifecycle)) return;
       void this.hydrateCatalog().catch((error: Error): void => catalog.reportDeferredFailure(error));
     });
   }

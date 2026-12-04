@@ -1,7 +1,8 @@
 import {
   prepareReadingChapterMeasurement, type ReadingChapterMeasurementProjection,
 } from './ReadingChapterMeasurementPreparation.ts';
-import type { ReadingChapterWindow, ReadingSessionChapter } from './ReadingChapterWindow';
+import { readingChapterMatchesDirectoryProof, type ReadingChapterWindow, type ReadingSessionChapter } from './ReadingChapterWindow';
+export { readingChapterMatchesDirectoryProof } from './ReadingChapterWindow';
 import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
@@ -41,20 +42,6 @@ export interface ReadingChapterOpeningHost {
   applyPosition: (update: ReadingChapterPositionUpdate) => void;
   admit: (chapter: ReadingSessionChapter, layout: ReadingChapterMeasurementProjection) => void;
   fail: (error: Error) => Promise<void>;
-}
-
-/** Shared cache admission for chapter acquisition and the presentation's loading policy. */
-export function readingChapterMatchesDirectoryProof(chapter: ReadingSessionChapter,
-  context: RemoteReadingPositionContext): boolean {
-  const proof = context.directoryTargetProof;
-  return proof !== undefined && chapter.catalogRevision !== undefined &&
-    chapter.catalogRevision === proof.catalogRevision && chapter.sourceId === proof.sourceId &&
-    chapter.bookId === proof.bookId && chapter.chapterIndex === proof.chapterIndex &&
-    chapter.documentRange === undefined && chapter.positionMigration === undefined &&
-    chapter.sourceCorrectionRequired !== true &&
-    (context.bodyVersion === undefined && context.processingVersion === undefined && context.anchors.length === 0 ||
-      chapter.bodyVersion === context.bodyVersion && chapter.processingVersion === context.processingVersion &&
-        context.bodyVersion !== undefined && context.processingVersion !== undefined);
 }
 
 export function findReusableReadingWindowChapter(

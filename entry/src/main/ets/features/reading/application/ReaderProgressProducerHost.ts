@@ -1,5 +1,5 @@
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
-import { observeReaderProgressOperation, reconcileReaderControlSelectionProgress } from './ReaderControlSelectionTransaction.ts';
+import { observeReaderProgressOperation, reconcileStoredReadingProgress } from './ReaderControlSelectionTransaction.ts';
 
 export interface ReaderProgressProducerGateway {
   runProgressCommitSerial: (operation: () => Promise<void>) => Promise<void>;
@@ -41,6 +41,13 @@ export interface ReaderContinuousProgressDependencies {
   readonly observationTimeoutMs?: number;
 }
 
+interface PendingContinuousProgress {
+  sourceId: string;
+  bookId: string;
+  target: LocalReadingAnchor;
+  origin?: ReaderProgressProducerReceipt;
+}
+
 /** Reading producer arbitration only. The existing session progress owner
  * remains the single durable/CAS/serial owner for all three producer families.
  * This host retains an actual continuous drain across observer timeouts and
@@ -49,10 +56,7 @@ export class ReaderProgressProducerHost {
   continuousInFlight: boolean = false;
   continuousPending: boolean = false;
   continuousPromise: Promise<void> | undefined = undefined;
-  continuousUnknownTarget: LocalReadingAnchor | undefined = undefined;
-  continuousUnknownOrigin: ReaderProgressProducerReceipt | undefined = undefined;
-  private continuousUnknownSourceId: string | undefined = undefined;
-  private continuousUnknownBookId: string | undefined = undefined;
+  private pendingReceipt: PendingContinuousProgress | undefined = undefined;
   private continuousDemand: ReaderContinuousProgressDependencies | undefined = undefined;
 
   retireContinuous(): void {
@@ -97,7 +101,7 @@ export class ReaderProgressProducerHost {
     const intent = dependencies.capture();
     if (intent === undefined || !intent.isOwner()) return;
     const anchor = intent.anchor;
-    if (this.continuousUnknownTarget !== undefined) {
+    if (this.pendingReceipt !== undefined) {
       await this.reconcileContinuous(intent);
       if (!intent.isCurrent()) return;
     }
@@ -127,10 +131,7 @@ export class ReaderProgressProducerHost {
         if (intent.isOwner()) throw error;
         return;
       }
-      this.continuousUnknownTarget = { ...anchor };
-      this.continuousUnknownOrigin = committed;
-      this.continuousUnknownSourceId = intent.sourceId;
-      this.continuousUnknownBookId = intent.bookId;
+      this.pendingReceipt = { sourceId: intent.sourceId, bookId: intent.bookId, target: { ...anchor }, origin: committed };
       if (!intent.isOwner()) return;
       const targetConfirmed = await this.reconcileContinuous(intent, intent.isOwner);
       if (intent.isCurrent() && targetConfirmed) dependencies.completed();
@@ -142,33 +143,21 @@ export class ReaderProgressProducerHost {
 
   private async reconcileContinuous(intent: ReaderProgressProducerIntent,
     isCurrent: () => boolean = intent.isCurrent): Promise<boolean> {
-    const target = this.continuousUnknownTarget;
-    if (target === undefined) return false;
-    if ((this.continuousUnknownSourceId !== undefined && this.continuousUnknownSourceId !== intent.sourceId) ||
-      (this.continuousUnknownBookId !== undefined && this.continuousUnknownBookId !== intent.bookId))
+    const pending = this.pendingReceipt;
+    if (pending === undefined) return false;
+    if (pending.sourceId !== intent.sourceId || pending.bookId !== intent.bookId)
       throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
-    const result = await reconcileReaderControlSelectionProgress({ isCurrent,
-      runSerial: (operation: () => Promise<void>): Promise<void> => intent.gateway.runProgressCommitSerial(operation),
-      readProgress: async (): Promise<LocalReadingProgress | undefined> => {
-        const state = await intent.gateway.loadProgress(intent.bookId, isCurrent);
-        return state.kind === 'restored' ? state.progress : undefined;
-      },
-    });
+    const stored = await reconcileStoredReadingProgress(intent.gateway, intent.bookId, isCurrent);
     if (!isCurrent()) return false;
-    const stored = result.progress;
-    if (result.kind !== 'verified' || stored === undefined || stored.bookId !== intent.bookId)
-      throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
-    const targetConfirmed = this.sameAnchor(stored, target);
-    const origin = this.continuousUnknownOrigin;
+    if (stored === undefined) throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
+    const targetConfirmed = this.sameAnchor(stored, pending.target);
+    const origin = pending.origin;
     const originConfirmed = origin !== undefined && stored.chapterIndex === origin.chapterIndex &&
       stored.chapterOffset === origin.chapterOffset && stored.updatedAt === origin.updatedAt &&
       stored.locationRevision === origin.locationRevision;
     if (!targetConfirmed && !originConfirmed) throw new Error('READING_CONTINUOUS_PROGRESS_FOREIGN');
-    this.continuousUnknownTarget = undefined;
-    this.continuousUnknownOrigin = undefined;
-    this.continuousUnknownSourceId = undefined;
-    this.continuousUnknownBookId = undefined;
-    if (targetConfirmed) intent.publish(stored as LocalReadingProgress);
+    this.pendingReceipt = undefined;
+    if (targetConfirmed) intent.publish(stored);
     return targetConfirmed;
   }
 
@@ -207,9 +196,9 @@ export class ReaderProgressProducerHost {
     if (stored.bookId !== intent.bookId || !this.sameAnchor(stored, intent.anchor)) throw new Error(code);
   }
 
-  private sameAnchor(stored: LocalReadingProgress | ReaderProgressProducerReceipt, anchor: LocalReadingAnchor): boolean {
+  private sameAnchor(stored: LocalReadingProgress, anchor: LocalReadingAnchor): boolean {
     return stored.chapterIndex === anchor.chapterIndex && stored.chapterOffset === anchor.chapterOffset &&
-      (anchor.bodyVersion === undefined || (stored as LocalReadingProgress).bodyVersion === anchor.bodyVersion) &&
-      (anchor.processingVersion === undefined || (stored as LocalReadingProgress).processingVersion === anchor.processingVersion);
+      (anchor.bodyVersion === undefined || stored.bodyVersion === anchor.bodyVersion) &&
+      (anchor.processingVersion === undefined || stored.processingVersion === anchor.processingVersion);
   }
 }

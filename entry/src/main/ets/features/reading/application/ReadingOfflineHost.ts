@@ -10,16 +10,11 @@ import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownlo
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
 import type { ReadingDownloadCoordinatorPort } from '../../../common/reading/ReadingFlowTypes';
 
-interface MangaDownloadIntent {
-  session: RemoteReadingSession;
-  generation: number;
-  valid: boolean;
-  excludedChapters: Set<number>;
-  continuations: Set<Promise<void>>;
-  evidence: ReaderWriteEvidence;
-  failure?: Error;
+interface MangaChapterUpdate {
+  identity: RemoteReadingIdentity;
+  chapterIndex: number;
+  current: boolean;
   settled: Promise<void>;
-  finish: () => void;
 }
 
 export interface ReadingOfflineOperation {
@@ -93,7 +88,7 @@ export class ReadingOfflineHost {
   private recoveryAttempt: number = 0;
   private readGeneration: number = 0;
   private operation: ReadingOfflineOperation | undefined;
-  private mangaIntent: MangaDownloadIntent | undefined;
+  private mangaUpdate: MangaChapterUpdate | undefined;
   private mangaActionActive: boolean = false;
 
   constructor(dependencies: ReadingOfflineDependencies) { this.dependencies = dependencies; }
@@ -154,166 +149,57 @@ export class ReadingOfflineHost {
     } finally { if (this.generation === generation) this.active = false; this.drainPendingRead(); }
   }
 
-  async downloadChapter(chapterIndex: number, binding: ReadingOfflineBinding, update: boolean = false): Promise<void> {
-    if (!Number.isSafeInteger(chapterIndex) || !binding.session.entries.some(entry => entry.index === chapterIndex &&
-      entry.navigable !== false && entry.url.trim().length > 0)) return;
-    if (!update && this.dependencies.coordinator !== undefined) {
-      await this.submitAcceptedDownload(binding, [chapterIndex]); return;
-    }
-    await this.write('chapter', binding, chapterIndex, undefined, update);
-  }
-
-  async downloadBook(binding: ReadingOfflineBinding, onlyIndexes?: number[]): Promise<void> {
-    if (!binding.session.entries.some(entry => entry.navigable !== false && entry.url.trim().length > 0)) return;
-    if (this.dependencies.coordinator !== undefined) {
-      await this.submitAcceptedDownload(binding, onlyIndexes); return;
-    }
-    await this.write('book', binding, undefined, onlyIndexes);
-  }
-
   async clearBook(binding: ReadingOfflineBinding): Promise<void> {
     if (binding.session.contentKind === 'manga') await this.prepareMangaMutation(binding);
     await this.write('clear', binding);
   }
 
-  /** Stop only this explicit download consumer. Shared reading/cache work and
-   * retained bytes remain with their existing coordinator/platform owners. */
   async prepareMangaMutation(binding: ReadingOfflineBinding, chapterIndex?: number): Promise<void> {
-    const intent = this.mangaIntent;
-    if (intent === undefined || !this.sameMangaBook(intent, binding.session)) return;
-    if (chapterIndex !== undefined) {
-      intent.excludedChapters.add(chapterIndex);
-      await this.dependencies.gateway.waitForMangaChapter(chapterIndex);
-    } else {
-      intent.valid = false;
-      await intent.settled;
-    }
+    const update = this.mangaUpdate, identity = binding.session.identity;
+    if (update === undefined || update.identity.sourceId !== identity.sourceId || update.identity.bookId !== identity.bookId ||
+      (chapterIndex !== undefined && update.chapterIndex !== chapterIndex)) return;
+    update.current = false;
+    await update.settled;
   }
 
-  /** Finite chapter/book commands over the existing durable queue adapter.
-   * Resume supplements only the chapters continued by the user, including a
-   * chapter already passed by the original bounded whole-book loop. */
+  /** Manual queue controls act on the same process-owned download as the Download page. */
   async operateManga(action: MangaDownloadActionId, chapterIndex: number | undefined,
     binding: ReadingOfflineBinding): Promise<MangaDownloadDeleteOutcome | undefined> {
     if (binding.session.contentKind !== 'manga' || !this.admitted(binding)) return undefined;
-    if (action === 'downloadChapter') { if (chapterIndex !== undefined) await this.downloadChapter(chapterIndex, binding); return undefined; }
-    if (action === 'downloadBook') { await this.downloadBook(binding); return undefined; }
-    if (action === 'clearCache') { await this.clearBook(binding); return undefined; }
-    if (this.dependencies.coordinator !== undefined &&
-      (action === 'pause' || action === 'resume' || action === 'cancel' || action === 'deleteDownloads')) {
+    // The directory admits submissions and clear confirmation before entering this control path.
+    if (action === 'downloadChapter' || action === 'downloadBook' || action === 'clearCache') return undefined;
+    if (action === 'updateChapter' || action === 'releaseRetention') {
+      if (this.mangaActionActive) return undefined;
+      const gateway = this.dependencies.mangaActions;
+      if (gateway === undefined) throw new Error('MANGA_DOWNLOAD_ACTIONS_HOST_REQUIRED');
+      if (action === 'updateChapter' && (chapterIndex === undefined || !binding.session.entries.some(entry =>
+        entry.index === chapterIndex && entry.navigable !== false && entry.url.trim().length > 0))) return undefined;
+      this.mangaActionActive = true;
+      const current = (): boolean => this.admitted(binding);
+      try {
+        await this.prepareMangaMutation(binding, chapterIndex);
+        if (!current()) return undefined;
+        if (action === 'releaseRetention') {
+          await gateway.releaseRetention(binding.session, chapterIndex, current);
+          const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
+          if (current()) this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
+        }
+      } finally { this.mangaActionActive = false; }
+      if (action === 'updateChapter' && chapterIndex !== undefined && current()) void this.write('chapter', binding, chapterIndex);
+    } else {
+      const coordinator = this.dependencies.coordinator;
+      if (coordinator === undefined) throw new Error('READING_DOWNLOAD_COORDINATOR_REQUIRED');
       const entry = chapterIndex === undefined ? undefined : binding.session.entries.find(row => row.index === chapterIndex);
       if (chapterIndex !== undefined && (entry === undefined || entry.navigable === false || !entry.url.trim()))
         throw new Error('目录已变化，目标章节操作已停止，请重新读取目录');
-      await this.dependencies.coordinator.operate(action === 'deleteDownloads' ? 'delete' : action, {
+      await coordinator.operate(action === 'deleteDownloads' ? 'delete' : action, {
         book: { ...binding.session.book, ...binding.session.identity, contentKind: binding.session.contentKind, addedAt: Date.now() },
         chapterIndexes: chapterIndex === undefined ? undefined : [chapterIndex],
         expectedChapters: entry === undefined ? undefined : [{ chapterIndex: entry.index, chapterId: entry.url }],
       });
       if (this.admitted(binding)) await this.load(binding);
-      return undefined;
     }
-    if (this.mangaActionActive) return undefined;
-    const gateway = this.dependencies.mangaActions;
-    if (gateway === undefined) throw new Error('MANGA_DOWNLOAD_ACTIONS_HOST_REQUIRED');
-    this.mangaActionActive = true;
-    const session = binding.session, intent = this.mangaIntent;
-    const current = (): boolean => this.admitted(binding);
-    let resumeIndexes: number[] = [], resume = false, update = false;
-    let deletion: MangaDownloadDeleteOutcome | undefined;
-    try {
-      if (action === 'pause' || action === 'cancel' || action === 'deleteDownloads') {
-        const operation = action === 'pause' ? 'pause' : 'cancel';
-        await gateway.operate(session, operation, chapterIndex, current);
-        await this.prepareMangaMutation(binding, chapterIndex);
-        if (!current()) return undefined;
-        // Cover a final native claim accepted while the first RPC was pending.
-        await gateway.operate(session, operation, chapterIndex, current);
-      }
-      if (action === 'updateChapter') {
-        if (chapterIndex === undefined || !session.entries.some(entry => entry.index === chapterIndex &&
-          entry.navigable !== false && entry.url.trim().length > 0)) return undefined;
-        await this.prepareMangaMutation(binding, chapterIndex);
-        if (!current()) return undefined;
-        update = true;
-      } else if (action === 'resume') {
-        const before = await gateway.snapshot(session, current);
-        resumeIndexes = before.chapters.filter(chapter => chapter.state === 'paused' &&
-          (chapterIndex === undefined || chapter.chapterIndex === chapterIndex)).map(chapter => chapter.chapterIndex);
-        await gateway.operate(session, 'resume', chapterIndex, current);
-        resume = true;
-      } else if (action === 'releaseRetention') {
-        await this.prepareMangaMutation(binding, chapterIndex);
-        if (!current()) return undefined;
-        await gateway.releaseRetention(session, chapterIndex, current);
-      } else if (action === 'deleteDownloads') {
-        deletion = await gateway.deleteDownloads(session, chapterIndex, current);
-      }
-      const entries = await this.dependencies.gateway.loadProjection(session, current);
-      if (current()) this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
-    } finally { this.mangaActionActive = false; }
-    if (update && current() && chapterIndex !== undefined) {
-      if (!this.continueMangaIntent(intent, binding, chapterIndex, [], true)) void this.downloadChapter(chapterIndex, binding, true);
-    } else if (resume && current() && resumeIndexes.length > 0) {
-      if (!this.continueMangaIntent(intent, binding, chapterIndex, resumeIndexes)) {
-        // The accepted download has its own materialization lifetime. Returning
-        // its queue action releases the controls so pause/cancel remain usable.
-        if (chapterIndex === undefined) void this.downloadBook(binding, resumeIndexes);
-        else void this.downloadChapter(chapterIndex, binding);
-      }
-    }
-    return deletion;
-  }
-
-  private sameMangaBook(intent: MangaDownloadIntent, session: RemoteReadingSession): boolean {
-    return session.contentKind === 'manga' && intent.session.identity.sourceId === session.identity.sourceId &&
-      intent.session.identity.bookId === session.identity.bookId;
-  }
-
-  private continueMangaIntent(intent: MangaDownloadIntent | undefined, binding: ReadingOfflineBinding,
-    chapterIndex: number | undefined, resumedIndexes: number[], update: boolean = false): boolean {
-    if (intent === undefined || this.mangaIntent !== intent || !intent.valid || intent.generation !== this.generation ||
-      !this.sameMangaBook(intent, binding.session) || !this.admitted(binding)) return false;
-    for (const index of resumedIndexes) intent.excludedChapters.delete(index);
-    if (update && chapterIndex !== undefined) intent.excludedChapters.delete(chapterIndex);
-    const current = (): boolean => intent.valid && this.mangaIntent === intent && intent.generation === this.generation && this.admitted(binding);
-    const chapterCurrent = (index: number): boolean => current() && !intent.excludedChapters.has(index);
-    const evidence = intent.evidence;
-    const preparation = chapterIndex === undefined ? this.dependencies.gateway.prefetchBook(intent.session, current,
-      (progress): void => { if (current()) this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), progress.entries))); },
-      evidence, (index: number): boolean => chapterCurrent(index) && resumedIndexes.includes(index)) :
-      update ? this.dependencies.gateway.updateMangaChapter(intent.session, chapterIndex, (): boolean => chapterCurrent(chapterIndex), evidence) :
-        this.dependencies.gateway.prefetchChapter(intent.session, chapterIndex, (): boolean => chapterCurrent(chapterIndex), evidence);
-    const work = preparation.then((entries): void => {
-      if (!current()) return;
-      this.updateReceipt(evidence, 'succeeded', undefined, entries); this.publish(binding);
-      this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
-    }).catch((error): void => {
-      if (current() && (chapterIndex === undefined || chapterCurrent(chapterIndex))) {
-        intent.failure = error as Error;
-        this.updateReceipt(evidence, 'failed', (error as Error).message); this.publish(binding);
-        this.deliver(binding, (): void => binding.failed?.(error as Error));
-      }
-    }).finally((): void => { intent.continuations.delete(work); });
-    intent.continuations.add(work);
-    return true;
-  }
-
-  private async drainMangaContinuations(intent: MangaDownloadIntent): Promise<void> {
-    while (intent.continuations.size > 0) await Promise.all(Array.from(intent.continuations));
-  }
-
-  private async submitAcceptedDownload(binding: ReadingOfflineBinding, indexes?: number[]): Promise<void> {
-    if (!this.admitted(binding)) return;
-    try {
-      await this.dependencies.coordinator!.submit(binding.session, indexes);
-      const selected = indexes === undefined ? undefined : new Set(indexes);
-      this.deliver(binding, (): void => binding.emitEntries(binding.currentEntries().map(entry =>
-        entry.navigable === false || entry.downloadState === 'completed' || entry.downloadState === 'cached' ||
-          (selected !== undefined && !selected.has(entry.index)) ? entry : { ...entry, downloadState: 'queued' })));
-    } catch (error) {
-      this.deliver(binding, (): void => binding.failed?.(error as Error));
-      throw error;
-    }
+    return undefined;
   }
 
   /** Exact receipt reads may settle metadata; availability reads never dispatch
@@ -444,8 +330,7 @@ export class ReadingOfflineHost {
     } finally { this.active = false; }
   }
 
-  private async write(action: ReadingOfflineOperation['action'], binding: ReadingOfflineBinding,
-    chapterIndex?: number, onlyIndexes?: number[], update: boolean = false): Promise<void> {
+  private async write(action: 'clear' | 'chapter', binding: ReadingOfflineBinding, chapterIndex?: number): Promise<void> {
     if (this.active || this.mangaActionActive || !this.admitted(binding)) return;
     // An unknown clear could still delete a later new download. A list/status
     // read is not a transaction receipt and cannot silently lift this barrier.
@@ -468,49 +353,26 @@ export class ReadingOfflineHost {
       book: { ...binding.session.book }, entries: binding.session.entries.map(entry => ({ ...entry })) };
     const evidence = new ReaderWriteEvidence();
     let finish = (): void => {};
-    const intent: MangaDownloadIntent | undefined = captured.contentKind === 'manga' && action !== 'clear' ? {
-      session: captured, generation, valid: true,
-      excludedChapters: new Set(onlyIndexes === undefined ? [] : captured.entries.filter(entry => !onlyIndexes.includes(entry.index)).map(entry => entry.index)),
-      continuations: new Set(), evidence,
-      settled: new Promise<void>(resolve => { finish = resolve; }), finish: (): void => finish(),
+    const update: MangaChapterUpdate | undefined = action === 'chapter' && chapterIndex !== undefined ? {
+      identity: captured.identity, chapterIndex, current: true, settled: new Promise<void>(resolve => { finish = resolve; }),
     } : undefined;
-    if (intent !== undefined) this.mangaIntent = intent;
-    const current = (): boolean => generation === this.generation && this.active && this.admitted(binding) && intent?.valid !== false;
-    const chapterCurrent = (index: number): boolean => current() && intent?.excludedChapters.has(index) !== true;
+    this.mangaUpdate = update;
+    const current = (): boolean => generation === this.generation && this.active && this.admitted(binding) && update?.current !== false;
     this.operation = { action, sourceId: captured.identity.sourceId, bookId: captured.identity.bookId,
       chapterIndex, generation, materialization: 'running', projection: projectPersistedReceipt({
         confirmation: 'undispatched', readback: 'idle', generation }) };
     this.publish(binding);
-    if (action !== 'clear') this.deliver(binding, (): void => binding.emitEntries(binding.currentEntries().map(entry =>
-      entry.navigable === false || entry.downloadState === 'completed' ||
-        intent?.excludedChapters.has(entry.index) === true ||
-        (action === 'chapter' && entry.index !== chapterIndex) ? entry : { ...entry, downloadState: 'queued' })));
+    if (update !== undefined) this.deliver(binding, (): void => binding.emitEntries(binding.currentEntries().map(entry =>
+      entry.index !== update.chapterIndex || entry.navigable === false || entry.downloadState === 'completed' ?
+        entry : { ...entry, downloadState: 'queued' })));
     try {
       let entries: LocalReadingTocEntry[];
-      if (action === 'clear') {
+      if (update !== undefined) {
+        entries = await this.dependencies.gateway.updateMangaChapter(captured, update.chapterIndex, current, evidence);
+      } else {
         await this.dependencies.gateway.clearBook(captured, current, evidence);
         entries = captured.contentKind === 'manga' ? await this.dependencies.gateway.loadProjection(captured, current) :
           binding.currentEntries().map(entry => ({ ...entry, downloadState: 'missing' }));
-      } else if (action === 'chapter') {
-        entries = update && captured.contentKind === 'manga' ?
-          await this.dependencies.gateway.updateMangaChapter(captured, chapterIndex!, (): boolean => chapterCurrent(chapterIndex!), evidence) :
-          await this.dependencies.gateway.prefetchChapter(captured, chapterIndex!, (): boolean => chapterCurrent(chapterIndex!), evidence);
-      } else {
-        entries = await this.dependencies.gateway.prefetchBook(captured, current, (progress): void => {
-          // Gateway progress has passed actual Core/Host qualification. Store
-          // it before the UI guard so retirement cannot erase partial facts.
-          if (this.operation?.generation !== generation) return;
-          this.operation.progress = progress;
-          this.updateReceipt(evidence, 'reading');
-          this.publish(binding);
-          this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), progress.entries)));
-          this.deliver(binding, (): void => binding.onProgress?.(progress, false));
-        }, evidence, intent === undefined ? undefined : chapterCurrent);
-      }
-      if (intent !== undefined) {
-        await this.drainMangaContinuations(intent);
-        if (intent.failure !== undefined) throw intent.failure;
-        if (current()) entries = await this.dependencies.gateway.loadProjection(captured, current);
       }
       if (this.operation?.generation !== generation) return;
       this.operation.materialization = current() ? 'succeeded' : 'retired';
@@ -535,12 +397,10 @@ export class ReadingOfflineHost {
       // results; never flatten the whole requested range to failed/missing.
       if (current()) await this.read(binding, current);
     } finally {
-      try { if (intent !== undefined) await this.drainMangaContinuations(intent); }
-      finally {
-        if (this.mangaIntent === intent) this.mangaIntent = undefined;
-        if (generation === this.generation) this.active = false;
-        intent?.finish(); this.drainPendingRead();
-      }
+      if (this.mangaUpdate === update) this.mangaUpdate = undefined;
+      if (generation === this.generation) this.active = false;
+      finish();
+      this.drainPendingRead();
     }
   }
 

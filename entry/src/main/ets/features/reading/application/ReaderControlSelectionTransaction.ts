@@ -1,3 +1,5 @@
+import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
+
 /** Control selection UI effects are admitted only by a real committed page. */
 export interface ReaderControlSelectionTicket {
   sourceId: string;
@@ -95,16 +97,16 @@ export interface ReaderControlSelectionDisplayAnchor {
   processingVersion?: string;
 }
 
-export interface ReaderControlSelectionReconciliation {
+export interface ReaderControlSelectionReconciliation<Progress extends ReaderControlSelectionStoredProgress = ReaderControlSelectionStoredProgress> {
   kind: 'obsolete' | 'verified' | 'unavailable';
-  progress?: ReaderControlSelectionStoredProgress;
+  progress?: Progress;
   errorCode: string;
 }
 
-export interface ReaderControlSelectionReconciliationDependencies {
+export interface ReaderControlSelectionReconciliationDependencies<Progress extends ReaderControlSelectionStoredProgress = ReaderControlSelectionStoredProgress> {
   isCurrent: () => boolean;
   runSerial: (operation: () => Promise<void>) => Promise<void>;
-  readProgress: () => Promise<ReaderControlSelectionStoredProgress | undefined>;
+  readProgress: () => Promise<Progress | undefined>;
   observationTimeoutMs?: number;
 }
 
@@ -129,10 +131,10 @@ export async function observeReaderProgressOperation(operation: Promise<void>,
  * Read the actual stored row after the same serialized lane, then recheck the
  * selection owner. This production orchestration is runnable with a fake lane.
  */
-export async function reconcileReaderControlSelectionProgress(
-  dependencies: ReaderControlSelectionReconciliationDependencies,
-): Promise<ReaderControlSelectionReconciliation> {
-  let result: ReaderControlSelectionReconciliation = { kind: 'obsolete', errorCode: '' };
+export async function reconcileReaderControlSelectionProgress<Progress extends ReaderControlSelectionStoredProgress>(
+  dependencies: ReaderControlSelectionReconciliationDependencies<Progress>,
+): Promise<ReaderControlSelectionReconciliation<Progress>> {
+  let result: ReaderControlSelectionReconciliation<Progress> = { kind: 'obsolete', errorCode: '' };
   let observing = true;
   try {
     const operation = dependencies.runSerial(async (): Promise<void> => {
@@ -159,6 +161,24 @@ export async function reconcileReaderControlSelectionProgress(
   observing = false;
   if (!dependencies.isCurrent()) return { kind: 'obsolete', errorCode: '' };
   return result;
+}
+
+interface StoredReadingProgressGateway {
+  runProgressCommitSerial(operation: () => Promise<void>): Promise<void>;
+  loadProgress(bookId: string, isCurrent: () => boolean): Promise<LocalReadingProgressState>;
+}
+
+/** Resolve an unknown projection with the exact book's confirmed serialized row. */
+export async function reconcileStoredReadingProgress(gateway: StoredReadingProgressGateway,
+  bookId: string, isCurrent: () => boolean): Promise<LocalReadingProgress | undefined> {
+  const result = await reconcileReaderControlSelectionProgress({ isCurrent,
+    runSerial: (operation: () => Promise<void>): Promise<void> => gateway.runProgressCommitSerial(operation),
+    readProgress: async (): Promise<LocalReadingProgress | undefined> => {
+      const state = await gateway.loadProgress(bookId, isCurrent);
+      return state.kind === 'restored' ? state.progress : undefined;
+    },
+  });
+  return result.kind === 'verified' && result.progress?.bookId === bookId ? result.progress : undefined;
 }
 
 function displayCanShowStored(anchor: ReaderControlSelectionDisplayAnchor | undefined,

@@ -15,6 +15,9 @@ import type {
   LocalReadingProgressState,
 } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
+import { LocalReadingFlowGateway } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import { RemoteReadingFlowGateway } from '../../entry/src/main/ets/features/reading/application/RemoteReadingFlowGateway.ts';
+import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 
 function createMemoryStorage(initialRaw = ''): ReadingProgressJournalStorage & { raw(): string } {
   let raw = initialRaw;
@@ -45,6 +48,52 @@ function createFakeRuntime(journal: ReadingProgressJournal): {
   };
   return { runtime, serialize, get notifications() { return state.notifications; } };
 }
+
+test('local and online position writes read the same canonical fields while online rejects a different anchor receipt', async () => {
+  const anchor = { chapterIndex: 4, chapterOffset: 17, chapterProgress: 0.25 };
+  const receiptParams: Array<Record<string, unknown>> = [];
+  const runtime = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      assert.equal(method, 'reading.progress.update');
+      receiptParams.push(params);
+      return { data: { stored: true, sourceId: params['sourceId'], bookId: params['bookId'],
+        chapterIndex: 4, chapterOffset: 17, chapterProgress: 0.25000000000000006,
+        updatedAt: 10, progressRevision: 'progress-2', locationRevision: 'location-2' } };
+    },
+  } as unknown as ReadingGatewayRuntime;
+  const local = new LocalReadingFlowGateway(runtime);
+  const online = new RemoteReadingFlowGateway(runtime);
+  const layout = { viewportWidth: 360, viewportHeight: 780, fontScale: 1 };
+  const stored = await local.updateProgress('book', anchor, undefined, { anchor, layout, chapterTitle: '' });
+  assert.equal(stored.chapterOffset, 17);
+  assert.equal(stored.progressRevision, 'progress-2');
+  assert.equal('chapterTitle' in receiptParams[0], false);
+  await assert.rejects(online.updateProgress({ sourceId: 'online', bookId: 'book' }, anchor, undefined, undefined,
+    { anchor, layout }), (failure: unknown) => failure instanceof RemoteReadingGatewayError && failure.code === 'identityMismatch');
+  assert.deepEqual(receiptParams.map(row => row['sourceId']), ['local', 'online']);
+});
+
+test('source-switch progress admits only the matching finalized transaction with an exact revision', async () => {
+  const identity = { sourceId: 'online', bookId: 'book' };
+  const anchor = { chapterIndex: 4, chapterOffset: 17, chapterProgress: 0.25, locationRevision: 'location-2' };
+  let revision: string | undefined;
+  let transactionId = 'other';
+  const runtime = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      assert.equal(method, 'reading.progress.update');
+      assert.equal(params['transactionId'], 'source-change');
+      return { data: { stored: true, ...identity, ...anchor, updatedAt: 10, progressRevision: revision,
+        transactionId, sourceSwitchFinalized: true } };
+    },
+  } as unknown as ReadingGatewayRuntime;
+  const online = new RemoteReadingFlowGateway(runtime);
+  const finalize = () => online.updateProgress(identity, anchor, () => true, 'source-change', undefined, { canDispatch: () => true });
+  await assert.rejects(finalize(), /did not atomically finalize the source switch/);
+  transactionId = 'source-change';
+  await assert.rejects(finalize(), /has no exact progress revision/);
+  revision = 'progress-2';
+  assert.equal((await finalize()).progressRevision, 'progress-2');
+});
 
 test('Window 1 (unsent exit target): cold startup submits persisted tail once via CAS and clears journal', async () => {
   const preSeeded = JSON.stringify({

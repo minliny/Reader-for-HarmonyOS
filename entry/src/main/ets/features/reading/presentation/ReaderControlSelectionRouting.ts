@@ -57,31 +57,13 @@ export function resolveReaderControlCatalogSelection(
   target: ReaderControlCatalogTarget,
   readingToc: LocalReadingTocEntry[],
 ): ReaderControlCatalogSelectionSpec | undefined {
-  if (target.kind === 'head') {
-    return {
-      chapterIndex: target.chapterIndex,
-      chapterOffset: 0,
-      requireChapterStart: true,
-      requestedProgress: undefined,
-      closeControlOnCommit: false,
-    };
-  }
-  if (target.kind === 'exact') {
-    return {
-      chapterIndex: target.chapterIndex,
-      chapterOffset: target.chapterOffset,
-      requireChapterStart: false,
-      requestedProgress: undefined,
-      closeControlOnCommit: false,
-    };
-  }
-  const entry = readingToc[target.position];
-  if (entry === undefined) return undefined;
+  const chapterIndex = target.kind === 'approximate' ? readingToc[target.position]?.index : target.chapterIndex;
+  if (chapterIndex === undefined) return undefined;
   return {
-    chapterIndex: entry.index,
-    chapterOffset: 0,
-    requireChapterStart: false,
-    requestedProgress: target.chapterProgress,
+    chapterIndex,
+    chapterOffset: target.kind === 'exact' ? target.chapterOffset : 0,
+    requireChapterStart: target.kind === 'head',
+    requestedProgress: target.kind === 'approximate' ? target.chapterProgress : undefined,
     closeControlOnCommit: false,
   };
 }
@@ -140,17 +122,11 @@ export function reduceReaderControlProgressSlider(
       inputActivity: true,
     };
   }
-  if (state.previewPercent < 0 && state.clickCommittedPercent === clamped) {
-    return {
-      state: { previewPercent: -1, clickCommittedPercent: -1 },
-      commitPercent: undefined,
-      inputActivity: false,
-    };
-  }
+  const duplicateEnd = state.previewPercent < 0 && state.clickCommittedPercent === clamped;
   return {
-    state: { previewPercent: -1, clickCommittedPercent: -1 },
-    commitPercent: clamped,
-    inputActivity: true,
+    state: createReaderControlProgressSliderState(),
+    commitPercent: duplicateEnd ? undefined : clamped,
+    inputActivity: !duplicateEnd,
   };
 }
 
@@ -421,20 +397,11 @@ export interface ReaderControlDirectorySelection {
   readEpoch(): number;
 }
 
-interface ReaderQuickSearchObservation {
+type SelectionObservation = {
   ticket: ReaderControlSelectionTicket;
   readingId: string;
-  scope: number;
-  ordinal: number;
-  epoch: number;
-  targetOffset: number;
-}
-
-interface ReaderDirectoryObservation {
-  ticket: ReaderControlSelectionTicket;
-  readingId: string;
-  facts: ReaderDirectorySelectionFacts;
-}
+  committed: (commit: ReaderControlObservedCommit, matching: boolean) => void;
+};
 
 export interface ReaderControlObservedCommit {
   phaseReady: boolean;
@@ -458,73 +425,60 @@ export interface ReaderControlSelectionObservationHost {
 
 /** A real dispatch ticket can report admission and at most one committed observation. */
 export class ReaderControlSelectionObservations {
-  private quick: ReaderQuickSearchObservation | undefined = undefined;
-  private directory: ReaderDirectoryObservation | undefined = undefined;
+  private observation: SelectionObservation | undefined = undefined;
   private readonly host: ReaderControlSelectionObservationHost;
 
   constructor(host: ReaderControlSelectionObservationHost) { this.host = host; }
 
-  reset(): void { this.quick = undefined; this.directory = undefined; }
+  reset(): void { this.observation = undefined; }
 
   observeQuick(input: ReaderControlQuickSearchSelection, dispatch: () => void): void {
-    const previousToken = this.host.selectionToken();
-    dispatch();
-    const ticket = this.host.ticket();
-    if (input.readingId.length === 0 || this.host.readingIdentity() !== input.readingId ||
-      ticket === undefined || ticket.selectionToken === previousToken || ticket.targetChapterIndex !== input.target.chapterIndex ||
-      !readerControlSelectionOwnsReading(ticket, this.host.owner())) return;
-    this.quick = { ticket, readingId: input.readingId, scope: input.scope, ordinal: input.ordinal,
-      epoch: input.epoch, targetOffset: input.target.chapterOffset };
-    this.host.publishQuick('selection-admitted', { scope: input.scope, ordinal: input.ordinal, form: 'quick', epoch: input.epoch });
+    const ticket = this.admit(input.readingId, input.target.chapterIndex, dispatch, false);
+    if (ticket === undefined) return;
+    const offset = input.target.chapterOffset;
+    const facts: ReaderQuickSearchSelectionFacts = { scope: input.scope, ordinal: input.ordinal, form: 'quick', epoch: input.epoch };
+    this.observation = { ticket, readingId: input.readingId,
+      committed: (commit, matchingChapter): void => this.host.publishQuick('selection-committed', {
+        ...facts, matchingChapter, containsTarget: matchingChapter && commit.storedChapterOffset === commit.pageStartScalar &&
+          commit.pageStartScalar <= offset && offset < commit.pageEndScalar,
+      }) };
+    this.host.publishQuick('selection-admitted', facts);
   }
 
   observeDirectory(input: ReaderControlDirectorySelection, dispatch: () => void): void {
-    const previousToken = this.host.selectionToken();
-    dispatch();
-    const ticket = this.host.ticket();
-    if (input.readingId.length === 0 || this.host.readingIdentity() !== input.readingId ||
-      input.fromChapterIndex < 0 || input.fromChapterIndex === input.chapterIndex || ticket === undefined ||
-      ticket.selectionToken <= previousToken || ticket.targetChapterIndex !== input.chapterIndex ||
-      !readerControlSelectionOwnsReading(ticket, this.host.owner())) return;
+    const ticket = this.admit(input.readingId, input.chapterIndex, dispatch, true);
+    if (ticket === undefined || input.fromChapterIndex < 0 || input.fromChapterIndex === input.chapterIndex) return;
     const facts: ReaderDirectorySelectionFacts = { fromChapterIndex: input.fromChapterIndex,
       chapterIndex: input.chapterIndex, selectionToken: ticket.selectionToken, openRevision: ticket.controlOpenRevision,
       epoch: input.readEpoch() };
-    this.directory = { ticket, readingId: input.readingId, facts };
+    this.observation = { ticket, readingId: input.readingId,
+      committed: (commit, matchingChapter): void => this.host.publishDirectory('selection-committed', {
+        ...facts, matchingChapter, chapterStart: matchingChapter && commit.pageStartScalar === 0 && commit.storedChapterOffset === 0,
+      }) };
     this.host.publishDirectory('selection-admitted', facts);
   }
 
   complete(ticket: ReaderControlSelectionTicket, owner: ReaderControlSelectionOwner,
     readCommit: () => ReaderControlObservedCommit): void {
-    const quick = this.quick;
-    if (quick?.ticket === ticket) {
-      this.quick = undefined;
-      if (readerControlSelectionOwnsReading(ticket, owner) && this.host.readingIdentity() === quick.readingId) {
-        const commit = readCommit();
-        const matchingChapter = this.matchesChapter(ticket, commit);
-        this.host.publishQuick('selection-committed', { scope: quick.scope, ordinal: quick.ordinal, form: 'quick',
-          epoch: quick.epoch, matchingChapter, containsTarget: matchingChapter &&
-            commit.storedChapterOffset === commit.pageStartScalar && commit.pageStartScalar <= quick.targetOffset &&
-            quick.targetOffset < commit.pageEndScalar });
-      }
-    }
-    const directory = this.directory;
-    if (directory?.ticket === ticket) {
-      this.directory = undefined;
-      if (readerControlSelectionOwnsReading(ticket, owner) && this.host.readingIdentity() === directory.readingId) {
-        const commit = readCommit();
-        const matchingChapter = this.matchesChapter(ticket, commit);
-        const facts = directory.facts;
-        this.host.publishDirectory('selection-committed', { fromChapterIndex: facts.fromChapterIndex,
-          chapterIndex: facts.chapterIndex, selectionToken: facts.selectionToken, openRevision: facts.openRevision,
-          epoch: facts.epoch, matchingChapter,
-          chapterStart: matchingChapter && commit.pageStartScalar === 0 && commit.storedChapterOffset === 0 });
-      }
-    }
-  }
-
-  private matchesChapter(ticket: ReaderControlSelectionTicket, commit: ReaderControlObservedCommit): boolean {
-    return commit.phaseReady && commit.materializedSelectionToken === ticket.selectionToken &&
+    const observation = this.observation;
+    if (observation?.ticket !== ticket) return;
+    this.observation = undefined;
+    if (!readerControlSelectionOwnsReading(ticket, owner) || this.host.readingIdentity() !== observation.readingId) return;
+    const commit = readCommit();
+    const matching = commit.phaseReady && commit.materializedSelectionToken === ticket.selectionToken &&
       commit.visibleSelectionToken === ticket.selectionToken && commit.visibleChapterIndex === ticket.targetChapterIndex &&
       commit.storedChapterIndex === ticket.targetChapterIndex;
+    observation.committed(commit, matching);
+  }
+
+  private admit(readingId: string, chapterIndex: number, dispatch: () => void,
+    increasing: boolean): ReaderControlSelectionTicket | undefined {
+    const before = this.host.selectionToken();
+    dispatch();
+    const ticket = this.host.ticket();
+    if (ticket === undefined || readingId.length === 0 || this.host.readingIdentity() !== readingId ||
+      (increasing ? ticket.selectionToken <= before : ticket.selectionToken === before) || ticket.targetChapterIndex !== chapterIndex ||
+      !readerControlSelectionOwnsReading(ticket, this.host.owner())) return undefined;
+    return ticket;
   }
 }

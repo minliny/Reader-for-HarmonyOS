@@ -4,7 +4,7 @@ import { completeReadingParagraphWindow, type ReadingParagraphBoundaryMode } fro
 import { readingChapterLayoutMap, sliceReadingChapterText, type ReadingDocumentRange } from './ReadingSurfaceLayoutMap';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 import type { LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentProjection';
+import { materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentWindow';
 import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import { classifyRemoteReadingCommandFailure } from '../../../common/reading/RemoteReadingContract';
 
@@ -21,6 +21,13 @@ export type ReadingEntrySnapshot = {
   requestedScalar?: number;
   isCurrent: () => boolean;
 };
+
+export function readingEntryToc(snapshot: ReadingEntrySnapshot): LocalReadingTocEntry[] {
+  const navigation = snapshot.navigation;
+  if (navigation !== undefined) return [...navigation.before, navigation.current, ...navigation.after];
+  return [{ index: snapshot.chapter.chapterIndex, title: snapshot.chapter.chapterTitle, downloadState: 'unknown',
+    navigable: snapshot.resumeOnly !== true }];
+}
 
 /** Decode one Core-owned offline entry, without constructing an acquisition session. */
 export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
@@ -68,7 +75,7 @@ export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, s
     return decodeEntrySnapshot(data, sourceId, bookId, chapterIndex, context,
       windowRequested, windowScalarLimit, current);
   }
-  const document = await materializeReadingDocument(data, sourceId, string(data, 'baseUrl') || undefined, runtime, current,
+  const document = await materializeReadingDocument(data, sourceId, string(data, 'baseUrl') || undefined, current,
     range === undefined ? 0 : integer(range, 'startScalar'), version);
   return decodeEntrySnapshot(data, sourceId, bookId, chapterIndex, context, windowRequested, windowScalarLimit, current, document);
 }

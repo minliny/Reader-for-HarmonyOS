@@ -130,6 +130,8 @@ const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
+const { ReaderDirectoryOperations } =
+  await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 hooks.deregister();
 
 function makeCheckpoint(sequence: number, chapterIndex: number) {
@@ -415,4 +417,34 @@ test('P0-4: selected download keeps its confirmed text body when inline images f
   assert.equal(okResult.completedChapters, 1);
   assert.equal(okResult.entries[0].downloadState, 'completed');
   assert.equal(bookStatusCalls, 0);
+});
+
+test('directory downloads open progress only after shared queue acceptance', async () => {
+  const identity = { sourceId: 'source', bookId: 'book' };
+  const session = { identity, contentKind: 'text',
+    entries: [{ index: 0, title: '正文', url: 'https://example.test/0', navigable: true }] };
+  const admission = Promise.withResolvers<{ accepted: boolean; key: string }>();
+  const opened: string[] = [];
+  let submits = 0;
+  const owner = {
+    getDownloadCoordinator: () => ({
+      submit: async (selected: unknown, indexes?: number[]) => {
+        assert.equal(selected, session);
+        assert.equal(indexes, undefined);
+        submits++;
+        return admission.promise;
+      },
+    }),
+    request: async () => assert.fail('the reader cannot dispatch a second queue mutation'),
+  };
+  const scene = { owner, session, book: identity, directoryVisible: true, retired: false,
+    mount: 1, navigation: 1, sessionGeneration: 1, presentation: 1, foreground: true, acceptsProjection: true };
+  const operations = new ReaderDirectoryOperations({ scene: () => scene, ownsRuntime: () => true,
+    openDownloadProgress: (key: string) => opened.push(key), diagnostic: assert.fail } as never);
+  operations.downloadBook();
+  assert.equal(submits, 1);
+  assert.deepEqual(opened, []);
+  admission.resolve({ accepted: true, key: 'accepted-download' });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, ['accepted-download']);
 });

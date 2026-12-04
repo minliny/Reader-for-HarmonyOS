@@ -64,7 +64,7 @@ function matchingOwners(chapter: ReadingSessionChapter, candidates: (ReadingSess
 export class ReaderReadingImageResources {
   private readonly retained: ReadingSessionImage[] = [];
   private readonly geometryRequests: Map<string, DeferredReadingImagePixels> = new Map();
-  private readonly continuousResolutions: Set<number> = new Set();
+  private readonly continuousResolutions: Map<number, () => boolean> = new Map();
   private readonly byStartScalar: Map<number, ReadingSessionImage> = new Map();
   private readonly positionByKey: Map<string, number> = new Map();
   private failedReleaseCount: number = 0;
@@ -126,25 +126,27 @@ export class ReaderReadingImageResources {
       host.resolveGeometry(chapter, requested);
       return;
     }
-    const isCurrent = host.captureCurrent(chapter);
-    this.continuousResolutions.add(startScalar);
-    void this.resolvePending(chapter, requested, isCurrent, host).finally((): void => {
-      this.continuousResolutions.delete(startScalar);
+    const admitted = host.captureCurrent(chapter);
+    const current = (): boolean => this.continuousResolutions.get(startScalar) === current && admitted();
+    this.continuousResolutions.set(startScalar, current);
+    void this.resolvePending(chapter, requested, current, host).finally((): void => {
+      if (this.continuousResolutions.get(startScalar) === current) this.continuousResolutions.delete(startScalar);
     });
   }
 
-  resolvePending(chapter: ReadingSessionChapter, requested: ReadingSessionImage, isCurrent: () => boolean,
+  async resolvePending(chapter: ReadingSessionChapter, requested: ReadingSessionImage, isCurrent: () => boolean,
     host: ReaderImageResolution): Promise<void> {
-    return host.load(chapter, requested, isCurrent).then((resolved: ReadingSessionImage): void => {
+    try {
+      const resolved = await host.load(chapter, requested, isCurrent);
       if (!isCurrent()) {
         this.releaseUnadmitted(resolved);
         return;
       }
       this.adopt(resolved);
       host.admit(requested, resolved);
-    }).catch((error: Error): void => {
-      if (isCurrent()) host.fail(error);
-    });
+    } catch (error) {
+      if (isCurrent()) host.fail(error as Error);
+    }
   }
 
   /** A geometry-known image is decoded once and waits for the UI's admitted publication frame. */
@@ -237,6 +239,7 @@ export class ReaderReadingImageResources {
   }
 
   close(): void {
+    this.resetChapter();
     for (const pending of this.geometryRequests.values()) {
       if (pending.resolved !== undefined) this.releaseUnadmitted(pending.resolved);
     }

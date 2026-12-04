@@ -53,42 +53,27 @@ export class ReaderPageOrdinal {
 }
 
 export function formatReaderPageProgress(percent: number): string {
-  return `${Math.round(clampPercent(percent))}%`;
+  return `${Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0}%`;
 }
 
 export function formatReaderPageBottomProgress(
   ordinal: ReaderPageOrdinal | undefined,
   progressText: string,
 ): string {
-  if (ordinal === undefined || !Number.isSafeInteger(ordinal.pageIndex) || ordinal.pageIndex < 0) {
-    return progressText;
-  }
-  const current = ordinal.pageIndex + 1;
-  const pagePart = ordinal.pageCount !== undefined && Number.isSafeInteger(ordinal.pageCount) &&
-    ordinal.pageCount >= current ? `${current}/${ordinal.pageCount}` : `${current}`;
-  if (progressText.length > 0 && progressText !== '—') {
-    return `${pagePart} · ${progressText}`;
-  }
-  return pagePart;
+  const page = pageLabel(ordinal, '/');
+  if (page.length === 0) return progressText;
+  return progressText.length > 0 && progressText !== '—' ? `${page} · ${progressText}` : page;
 }
 
 export function formatReaderPageOrdinal(ordinal: ReaderPageOrdinal | undefined): string {
-  if (ordinal === undefined || !Number.isSafeInteger(ordinal.pageIndex) || ordinal.pageIndex < 0) {
-    return '';
-  }
-  const current = ordinal.pageIndex + 1;
-  if (ordinal.pageCount !== undefined && Number.isSafeInteger(ordinal.pageCount) &&
-    ordinal.pageCount >= current) {
-    return `第 ${current} / ${ordinal.pageCount} 页`;
-  }
-  return `第 ${current} 页`;
+  const page = pageLabel(ordinal, ' / ');
+  return page.length > 0 ? `第 ${page} 页` : '';
 }
 
-function clampPercent(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.max(0, Math.min(100, value));
+function pageLabel(ordinal: ReaderPageOrdinal | undefined, separator: string): string {
+  if (ordinal === undefined || !Number.isSafeInteger(ordinal.pageIndex) || ordinal.pageIndex < 0) return '';
+  const current = ordinal.pageIndex + 1, total = ordinal.pageCount;
+  return total !== undefined && Number.isSafeInteger(total) && total >= current ? `${current}${separator}${total}` : `${current}`;
 }
 
 export function readerPageSurfaceIdentity(

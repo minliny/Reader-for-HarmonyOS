@@ -48,3 +48,32 @@ test('source checks share the background limit and retain separate terminal and 
     coordinator.close();
   }
 });
+
+test('search publication and download changes retain independent identities and revision clocks', async () => {
+  const coordinator = new BookAcquisitionCoordinator(async (method) => ({
+    protocolVersion: 1, requestId: 1, type: 'result',
+    data: method === 'book.search' ? { books: [{ bookId: 'result' }] } : {},
+  }));
+  try {
+    type Change = Parameters<Parameters<typeof coordinator.subscribe>[0]>[0];
+    const catalog = Promise.withResolvers<Change>();
+    const download = Promise.withResolvers<Change>();
+    coordinator.subscribe(catalog.resolve);
+    coordinator.subscribeDownloadStatus(download.resolve);
+
+    await coordinator.request('book.search', { sourceId: 'search' });
+    assert.deepEqual(await catalog.promise, {
+      reset: false, identities: [{ sourceId: 'search', bookId: 'result' }], searchEcho: true,
+    });
+    assert.equal(coordinator.downloadStatusRevision('search', 'result'), 0);
+
+    const projectionBefore = coordinator.readingProjectionRevision();
+    await coordinator.request('cache.book.prefetch', { sourceId: 'library', bookId: 'book' });
+    assert.deepEqual(await download.promise, { reset: false, identities: [{ sourceId: 'library', bookId: 'book' }] });
+    assert.ok(coordinator.downloadStatusRevision('library', 'book') > 0);
+    assert.equal(coordinator.downloadStatusRevision('search', 'result'), 0);
+    assert.equal(coordinator.readingProjectionRevision(), projectionBefore);
+  } finally {
+    coordinator.close();
+  }
+});

@@ -7,6 +7,27 @@ import {
 } from '../../entry/src/main/ets/features/reading/application/ReadingMeasuredLineTraversal.ts';
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
 
+test('synchronous and cooperative layout maps keep absolute offsets when a surrogate crosses a scan boundary', async () => {
+  const content = 'a'.repeat(8191) + '😀b😀';
+  const startScalar = 20;
+  const range = { startScalar, endScalar: startScalar + 8194, totalScalars: 9600 };
+  const maps = [new ReadingSurfaceLayoutMap(content, range),
+    await ReadingSurfaceLayoutMap.prepare(content, range, () => true)];
+  for (const map of maps) {
+    const emoji = startScalar + 8191;
+    assert.equal(map.utf16ForScalar(emoji), 8191);
+    assert.equal(map.utf16ForScalar(emoji + 1), 8193);
+    assert.equal(map.scalarForUtf16(8193), emoji + 1);
+    assert.throws(() => map.scalarForUtf16(8192), /splits a Unicode scalar/);
+    const crossing = map.slice(emoji - 1, emoji + 2);
+    assert.equal(crossing.residentStart(), emoji - 1);
+    assert.equal(crossing.scalarForUtf16(3), emoji + 1);
+    assert.equal(crossing.sliceByScalar(emoji - 1, emoji + 2), 'a😀b');
+    assert.equal(map.slice(startScalar, emoji).utf16ForScalar(emoji), 8191);
+    assert.equal(map.slice(emoji + 1, range.endScalar).utf16ForScalar(range.endScalar), 3);
+  }
+});
+
 function metric(startIndex: number, endIndex: number, height = 10): ReadingSurfaceLineMetric {
   return { startIndex, endIndex, height, topHeight: 0, width: 10, baseline: 1 };
 }

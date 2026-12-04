@@ -2,9 +2,9 @@ import type { LocalReadingLayout, LocalReadingResolvedLocation } from '../../../
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
-import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { readBookAuthorIdentity, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
-import { appendReadingSelectionContext, appendExpectedPositionVersions, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { appendReadingSelectionContext, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import type {
   JsonObject,
   ReaderCoreResultEvent,
@@ -18,7 +18,7 @@ import {
   decodeRemoteReadingVariables,
   encodeRemoteReadingVariables,
   mergeRemoteReadingVariables,
-  readCacheBookStatus, readingLocationLayoutError, readingLocationLayoutParams, readingLocationReflow,
+  readCacheBookStatus,
   READING_CATALOG_SOURCE_SWITCH_PENDING,
   remoteReadingHttpSummary,
   RemoteReadingGatewayError,
@@ -29,14 +29,11 @@ import {
   type RemoteReadingVariable,
 } from '../../../common/reading/RemoteReadingContract';
 import { type ReadingSessionChapter } from './ReadingChapterWindow';
-import { materializeReadingDocument } from './ReadingDocumentProjection';
+import { materializeReadingDocument } from './ReadingDocumentWindow';
 import { classifyChapterBody, RemoteReadingSourceError } from './RemoteContentAdmission';
-import type {
-  ChapterBodyRejectedVerdict,
-  ChapterBodyVerdict,
-} from './RemoteContentAdmission';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import type { RemoteReadingPreparedChapter } from './RemoteReadingEvidence';
+import { ReadingPositionGateway } from './ReadingPositionGateway';
+import { sameRemoteReadingDirectory, type RemoteReadingPreparedChapter } from './RemoteReadingEvidence';
 import type {
   RemoteReadingAnchor,
   RemoteReadingBookDetail,
@@ -78,15 +75,14 @@ export type RemoteReadingAtomicResolution = {
  * the same ReadingSessionChapter shape consumed by local pagination.
  */
 export class RemoteReadingFlowGateway {
-  // Keep ordering within one admitted reader while allowing a newly opened
-  // session to proceed independently from stale work owned by an old reader.
-  private progressCommitTail: Promise<void> = Promise.resolve();
+  private readonly position: ReadingPositionGateway;
   private readonly runtimeOwner: ReadingGatewayRuntime;
   private indexedEntries: RemoteReadingTocEntry[] | undefined = undefined;
   private chapterByIndex: Map<number, RemoteReadingTocEntry> = new Map();
 
   constructor(runtimeOwner: ReadingGatewayRuntime) {
     this.runtimeOwner = runtimeOwner;
+    this.position = new ReadingPositionGateway(runtimeOwner);
   }
 
   async openSession(
@@ -135,8 +131,8 @@ export class RemoteReadingFlowGateway {
     this.assertTextContentKind(detailResult.data['contentKind'], 'book.detail', options.allowMangaCatalog === true);
     const book = this.decodeBookDetail(rawBook);
     if (detailResult.data['contentKind'] === 'text') book.contentKind = 'text';
-    book.authorIdentity = readBookAuthorIdentity(rawBook['authorIdentity'], book.author,
-      this.optionalString(detailResult.data, 'sourceVersion', 'book.detail') ?? seed.sourceVersion);
+    const detailVersion = this.optionalString(detailResult.data, 'sourceVersion', 'book.detail') ?? seed.sourceVersion;
+    book.authorIdentity = readBookAuthorIdentity(rawBook['authorIdentity'], book.author, detailVersion);
     const tocUrl = this.optionalString(detailResult.data, 'tocUrl', 'book.detail');
     if (tocUrl === undefined || tocUrl.trim().length === 0) {
       throw new RemoteReadingGatewayError(
@@ -159,7 +155,6 @@ export class RemoteReadingFlowGateway {
       variables: encodeRemoteReadingVariables(continuationVariables),
     }, options.isCurrent);
     this.assertIdentity(tocResult.data, identity, 'book.toc');
-    const detailVersion = this.optionalString(detailResult.data, 'sourceVersion', 'book.detail') ?? seed.sourceVersion;
     const tocVersion = this.optionalString(tocResult.data, 'sourceVersion', 'book.toc');
     if (tocVersion !== undefined && detailVersion !== undefined && tocVersion !== detailVersion) {
       throw new RemoteReadingGatewayError('sourceVersionChanged', '详情与目录的书源版本不一致', 'book.toc');
@@ -253,20 +248,8 @@ export class RemoteReadingFlowGateway {
       typeof data[field] !== 'string' || (data[field] as string).trim().length === 0)) {
       throw new RemoteReadingGatewayError('sourceVersionChanged', '目录展示缺少当前来源证明', 'cache.book.status');
     }
-    if (data['tocAvailable'] !== true) {
-      throw new RemoteReadingGatewayError(
-        'cachedSessionUnavailable',
-        'REMOTE_TOC_NOT_DOWNLOADED',
-        'cache.book.status',
-      );
-    }
-    if (chapters.length === 0) {
-      throw new RemoteReadingGatewayError(
-        'cachedSessionUnavailable',
-        'REMOTE_TOC_NOT_DOWNLOADED',
-        'cache.book.status',
-      );
-    }
+    if (data['tocAvailable'] !== true || chapters.length === 0)
+      throw new RemoteReadingGatewayError('cachedSessionUnavailable', 'REMOTE_TOC_NOT_DOWNLOADED', 'cache.book.status');
     const entries: RemoteReadingTocEntry[] = [];
     let invalidVariables = false;
     const cachedVariables = (value: unknown): RemoteReadingVariable[] => {
@@ -381,7 +364,7 @@ export class RemoteReadingFlowGateway {
       if ((session.sourceVersion !== undefined && session.sourceVersion.trim().length > 0 && cached.sourceVersion !== session.sourceVersion) ||
         (session.catalogVersion !== undefined && session.catalogVersion.trim().length > 0 && cached.catalogVersion !== session.catalogVersion) ||
         (session.contextVersion !== undefined && session.contextVersion.trim().length > 0 && cached.contextVersion !== session.contextVersion) ||
-        cached.requiresContextRefresh === true || !this.sameCanonicalDirectory(session, cached)) {
+        cached.requiresContextRefresh === true || !sameRemoteReadingDirectory(session, cached)) {
         throw new RemoteReadingGatewayError('sourceVersionChanged', '目录展示绑定已更新', 'cache.book.status');
       }
       // All proof values come from this new Core response, including fields a
@@ -399,26 +382,13 @@ export class RemoteReadingFlowGateway {
       if (refreshed.contentKind !== 'manga' || refreshed.identity.sourceId !== session.identity.sourceId ||
         refreshed.identity.bookId !== session.identity.bookId ||
         [refreshed.sourceVersion, refreshed.catalogVersion, refreshed.contextVersion].some((value: string | undefined): boolean =>
-          value === undefined || value.trim().length === 0) || !this.sameCanonicalDirectory(session, refreshed)) {
+          value === undefined || value.trim().length === 0) || !sameRemoteReadingDirectory(session, refreshed)) {
         throw new RemoteReadingGatewayError('sourceVersionChanged', '目录展示未能保留原章节快照', 'book.toc');
       }
       // The new binding belongs to the new Core response; never mutate an old
       // TOC to pretend it was produced by the current source version.
       return { ...refreshed, book: session.book, detailUrl: session.detailUrl };
     }
-  }
-
-  private sameCanonicalDirectory(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
-    if (previous.entries.length !== next.entries.length) return false;
-    for (let position = 0; position < previous.entries.length; position++) {
-      const before = previous.entries[position], after = next.entries[position];
-      if (before.index !== after.index || before.title !== after.title || before.url !== after.url) return false;
-      const oldVariables = mergeRemoteReadingVariables(previous.continuationVariables, before.variables ?? []);
-      const newVariables = mergeRemoteReadingVariables(next.continuationVariables, after.variables ?? []);
-      if (oldVariables.length !== newVariables.length || oldVariables.some((value, index): boolean =>
-        value.name !== newVariables[index].name || value.value !== newVariables[index].value)) return false;
-    }
-    return true;
   }
 
   /**
@@ -494,14 +464,8 @@ export class RemoteReadingFlowGateway {
       throw new RemoteReadingGatewayError('cachedSessionUnavailable',
         '书源已停用或删除，无法刷新；已保留本机正文', 'chapter.content');
     }
-    if (forceRefresh && session.requiresContextRefresh === true) {
-      const fresh = await this.openSession({ ...session.book, ...identity, detailUrl: session.detailUrl,
-        sourceVersion: session.sourceVersion, searchVariables: [] }, { forceRefresh: true, isCurrent });
-      const refreshedEntry = fresh.entries.find((entry): boolean => entry.index === selected.index && entry.url === selected.url);
-      if (refreshedEntry === undefined) throw new RemoteReadingGatewayError('sourceVersionChanged',
-        '目录已更新，已保留当前阅读位置，请重新打开本书', 'book.toc');
-      return this.loadChapter(fresh, chapterIndex, isCurrent, true, positionContext);
-    }
+    if (forceRefresh && session.requiresContextRefresh === true)
+      return this.reloadChapterWithCurrentSource(session, selected, true, positionContext, isCurrent);
     if (forceRefresh) assertRemoteReadingHostRequirements(['httpExecute']);
     if (session.acquisitionMode === 'online' && coordinator !== undefined) {
       const currentVersion = await coordinator.currentSourceVersion(identity.sourceId);
@@ -538,15 +502,7 @@ export class RemoteReadingFlowGateway {
     } catch (error) {
       if (!offline || !(error instanceof RemoteReadingGatewayError) ||
         error.code !== 'chapterNotDownloaded' || session.requiresContextRefresh !== true) throw error;
-      // Rule/context refresh is an existing explicit acquisition transition;
-      // the cache-only request itself never invokes the source.
-      const fresh = await this.openSession({ ...session.book, ...identity, detailUrl: session.detailUrl,
-        sourceVersion: session.sourceVersion, searchVariables: [] }, { forceRefresh: true, isCurrent });
-      const refreshedEntry = fresh.entries.find((entry): boolean => entry.index === selected.index && entry.url === selected.url);
-      if (refreshedEntry === undefined) {
-        throw new RemoteReadingGatewayError('sourceVersionChanged', '目录已更新，请重新打开本书以恢复阅读位置', 'book.toc');
-      }
-      return this.loadChapter(fresh, chapterIndex, isCurrent, false, positionContext);
+      return this.reloadChapterWithCurrentSource(session, selected, false, positionContext, isCurrent);
     }
     this.assertIdentity(result.data, identity, 'chapter.content');
     const bodyVersion = this.optionalString(result.data, 'bodyVersion', 'chapter.content');
@@ -575,40 +531,23 @@ export class RemoteReadingFlowGateway {
       result.data,
       identity.sourceId,
       this.chapterResponseBaseUrl(result.data) ?? selected.url,
-      this.runtimeOwner,
       isCurrent,
     );
     // The projected body must be real chapter text: paywall placeholders,
     // login pages, captcha interstitials and blank bodies are typed source
     // failures so the UI can offer a user-confirmed source switch. Image
     // chapters may omit text, but an image cannot bypass an access notice.
-    const bodyVerdict: ChapterBodyVerdict = classifyChapterBody(document.content, document.images.length > 0);
-    if (bodyVerdict.kind !== 'readable') {
-      const rejected: ChapterBodyRejectedVerdict = bodyVerdict;
-      if (via === 'cache') {
-        // A cached rejection says nothing about the source's current health.
-        // Do not report a source verdict or automatically substitute a source.
-        throw new RemoteChapterCacheRefreshError(session, chapterIndex, refreshContext,
-          positionMigration?.status === 'preserved');
-      }
-      if (coordinator !== undefined) {
-        void coordinator.reportVerdict(session, selected.index, selected.url, document.contentVersion,
-          this.optionalString(result.data, 'bodyVersion', 'chapter.content'),
-          this.optionalString(result.data, 'processingVersion', 'chapter.content'),
-          rejected.reason, attemptAt).catch((): void => {});
-      }
-      throw new RemoteReadingSourceError(
-        rejected.kind,
-        `chapter ${chapterIndex} body was rejected: ${rejected.reason}`,
-        'chapter.content',
-      );
-    }
-    if (coordinator !== undefined && !cacheRefreshRequired) {
+    const bodyVerdict = classifyChapterBody(document.content, document.images.length > 0);
+    const rejected = bodyVerdict.kind === 'readable' ? undefined : bodyVerdict;
+    // A cached rejection does not qualify a source verdict or open a replacement source.
+    if (rejected !== undefined && via === 'cache')
+      throw new RemoteChapterCacheRefreshError(session, chapterIndex, refreshContext, positionMigration?.status === 'preserved');
+    if (coordinator !== undefined && (rejected !== undefined || !cacheRefreshRequired)) {
       void coordinator.reportVerdict(session, selected.index, selected.url, document.contentVersion,
-        this.optionalString(result.data, 'bodyVersion', 'chapter.content'),
-        this.optionalString(result.data, 'processingVersion', 'chapter.content'),
-        undefined, attemptAt).catch((): void => {});
+        bodyVersion, processingVersion, rejected?.reason, attemptAt).catch((): void => {});
     }
+    if (rejected !== undefined)
+      throw new RemoteReadingSourceError(rejected.kind, `chapter ${chapterIndex} body was rejected: ${rejected.reason}`, 'chapter.content');
     return {
       sourceId: identity.sourceId,
       bookId: identity.bookId,
@@ -623,6 +562,17 @@ export class RemoteReadingFlowGateway {
       sourceCorrectionRequired: result.data['sourceCorrectionRequired'] === true,
       extractionVia: via === 'cache' ? 'rule' : via,
     };
+  }
+
+  private async reloadChapterWithCurrentSource(session: RemoteReadingSession, selected: RemoteReadingTocEntry,
+    force: boolean, position?: RemoteReadingPositionContext, current?: () => boolean): Promise<ReadingSessionChapter> {
+    const fresh = await this.openSession({ ...session.book, ...session.identity, detailUrl: session.detailUrl,
+      sourceVersion: session.sourceVersion, searchVariables: [] }, { forceRefresh: true, isCurrent: current });
+    if (!fresh.entries.some(entry => entry.index === selected.index && entry.url === selected.url)) {
+      const message = force ? '目录已更新，已保留当前阅读位置，请重新打开本书' : '目录已更新，请重新打开本书以恢复阅读位置';
+      throw new RemoteReadingGatewayError('sourceVersionChanged', message, 'book.toc');
+    }
+    return this.loadChapter(fresh, selected.index, current, force, position);
   }
 
   private chapterEntry(
@@ -676,271 +626,29 @@ export class RemoteReadingFlowGateway {
     return this.optionalString(http as JsonObject, 'finalUrl', 'chapter.content http');
   }
 
-  async loadProgress(
-    identityValue: RemoteReadingIdentity,
-    isCurrent?: () => boolean,
-  ): Promise<RemoteReadingProgressState> {
+  async loadProgress(identityValue: RemoteReadingIdentity, isCurrent?: () => boolean): Promise<RemoteReadingProgressState> {
     const identity = createRemoteReadingIdentity(identityValue.sourceId, identityValue.bookId);
-    const result = await this.request('reading.progress.get', {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-    }, isCurrent);
-    const found = result.data['found'];
-    const progressRevision = this.optionalString(result.data, 'progressRevision', 'reading.progress.get');
-    if (this.runtimeOwner.supportsCoreCapability?.('reading.progress.compareAndSet.v1') === true && !progressRevision)
-      throw new Error('READING_PROGRESS_REVISION_MISSING');
-    if (typeof found !== 'boolean') {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reading.progress.get returned invalid found',
-        'reading.progress.get',
-      );
-    }
-    if (!found) {
-      if (result.data['progress'] !== null) {
-        throw new RemoteReadingGatewayError(
-          'invalidResponse',
-          'reading.progress.get returned progress for a missing current row',
-          'reading.progress.get',
-        );
-      }
-      return { kind: 'missing', ...(progressRevision === undefined ? {} : { progressRevision }) };
-    }
-    return {
-      kind: 'restored',
-      ...(progressRevision === undefined ? {} : { progressRevision }),
-      progress: { ...this.decodeProgress(result.data['progress'], identity, 'reading.progress.get'),
-        ...(progressRevision === undefined ? {} : { progressRevision }) },
-    };
+    const state = await this.position.read(identity, isCurrent);
+    if (state.kind === 'missing') return state;
+    return { ...state, progress: { sourceId: identity.sourceId, ...state.progress } };
   }
 
-  async resolveLocation(
-    identityValue: RemoteReadingIdentity,
-    chapterTitle: string | undefined,
-    anchor: RemoteReadingAnchor,
-    layout: RemoteReadingLayout,
-    isCurrent?: () => boolean,
-  ): Promise<RemoteReadingResolvedLocation> {
+  async resolveLocation(identityValue: RemoteReadingIdentity, chapterTitle: string | undefined, anchor: RemoteReadingAnchor,
+    layout: RemoteReadingLayout, isCurrent?: () => boolean): Promise<RemoteReadingResolvedLocation> {
     const identity = createRemoteReadingIdentity(identityValue.sourceId, identityValue.bookId);
-    if (chapterTitle !== undefined && typeof chapterTitle !== 'string') {
-      throw new RemoteReadingGatewayError('invalidInput', 'chapterTitle must be a string when provided');
-    }
-    this.assertChapterIndex(anchor.chapterIndex, 'anchor.chapterIndex');
-    this.assertNonNegativeInteger(anchor.chapterOffset, 'anchor.chapterOffset');
-    this.assertProgress(anchor.chapterProgress, 'anchor.chapterProgress');
-    this.assertLayout(layout);
-    const params: JsonObject = {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex: anchor.chapterIndex,
-      anchor: {
-        chapterOffset: anchor.chapterOffset,
-        chapterProgress: anchor.chapterProgress,
-      },
-      layout: readingLocationLayoutParams(layout),
-    };
-    if (chapterTitle !== undefined && chapterTitle.length > 0) {
-      params['chapterTitle'] = chapterTitle;
-    }
-    const result = await this.request('reader.location.resolve', params, isCurrent);
-    if (result.data['resolved'] !== true) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reader.location.resolve did not confirm resolution',
-        'reader.location.resolve',
-      );
-    }
-    const canonical = this.requireObject(
-      result.data['canonicalLocation'],
-      'reader.location.resolve canonicalLocation',
-    );
-    if (this.requireNonBlankString(canonical, 'bookId', 'reader.location.resolve canonicalLocation') !==
-      identity.bookId) {
-      throw new RemoteReadingGatewayError(
-        'identityMismatch',
-        'reader.location.resolve returned a mismatched bookId',
-        'reader.location.resolve',
-      );
-    }
-    const chapterIndex = this.requireChapterIndex(
-      canonical,
-      'chapterIndex',
-      'reader.location.resolve canonicalLocation',
-    );
-    const chapterOffset = this.requireNonNegativeInteger(
-      canonical,
-      'chapterOffset',
-      'reader.location.resolve canonicalLocation',
-    );
-    const chapterProgress = this.requireProgress(
-      canonical,
-      'chapterProgress',
-      'reader.location.resolve canonicalLocation',
-    );
-    if (chapterIndex !== anchor.chapterIndex || chapterOffset !== anchor.chapterOffset) {
-      throw new RemoteReadingGatewayError(
-        'identityMismatch',
-        'reader.location.resolve returned a different primary anchor',
-        'reader.location.resolve',
-      );
-    }
-    // Core owns the canonical location. Keep the layout-independent chapter
-    // index and Unicode-scalar offset exact, but consume Core's bounded
-    // progress fallback: an f64 JSON round trip may legitimately move its
-    // final decimal digit even when the primary anchor is unchanged.
-    return {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex,
-      chapterOffset,
-      chapterProgress,
-      locationRevision: this.requireNonBlankString(
-        canonical,
-        'locationRevision',
-        'reader.location.resolve canonicalLocation',
-      ),
-      resolverVersion: this.requireNonBlankString(result.data, 'resolverVersion', 'reader.location.resolve'),
-      reflow: this.requireOffsetAnchorReflow(result.data['reflow']),
-    };
+    return { sourceId: identity.sourceId, ...await this.position.resolve(identity, chapterTitle, anchor, layout, isCurrent) };
   }
 
-  async updateProgress(
-    identityValue: RemoteReadingIdentity,
-    update: RemoteReadingProgressUpdate,
-    isCurrent?: () => boolean,
-    sourceSwitchTransactionId?: string,
-    resolution?: RemoteReadingAtomicResolution,
-    dispatch?: BookRequestOptions,
-  ): Promise<RemoteReadingProgress> {
+  async updateProgress(identityValue: RemoteReadingIdentity, update: RemoteReadingProgressUpdate, isCurrent?: () => boolean,
+    sourceSwitchTransactionId?: string, resolution?: RemoteReadingAtomicResolution,
+    dispatch?: BookRequestOptions): Promise<RemoteReadingProgress> {
     const identity = createRemoteReadingIdentity(identityValue.sourceId, identityValue.bookId);
-    this.assertChapterIndex(update.chapterIndex, 'update.chapterIndex');
-    this.assertNonNegativeInteger(update.chapterOffset, 'update.chapterOffset');
-    this.assertProgress(update.chapterProgress, 'update.chapterProgress');
-    if (update.locationRevision !== undefined) {
-      assertRemoteReadingNonBlankString(update.locationRevision, 'update.locationRevision');
-    }
-    if (resolution !== undefined) {
-      this.assertChapterIndex(resolution.anchor.chapterIndex, 'resolution.anchor.chapterIndex');
-      this.assertNonNegativeInteger(resolution.anchor.chapterOffset, 'resolution.anchor.chapterOffset');
-      this.assertProgress(resolution.anchor.chapterProgress, 'resolution.anchor.chapterProgress');
-      this.assertLayout(resolution.layout);
-      if (resolution.anchor.chapterIndex !== update.chapterIndex ||
-        resolution.anchor.chapterOffset !== update.chapterOffset ||
-        resolution.anchor.chapterProgress !== update.chapterProgress) {
-        throw new RemoteReadingGatewayError(
-          'invalidInput',
-          'atomic progress resolution must match the progress update anchor',
-          'reading.progress.update',
-        );
-      }
-    }
-    if (sourceSwitchTransactionId !== undefined) {
-      assertRemoteReadingNonBlankString(sourceSwitchTransactionId, 'sourceSwitchTransactionId');
-      if (update.locationRevision === undefined && resolution === undefined) {
-        throw new RemoteReadingGatewayError(
-          'invalidResponse',
-          'source switch finalization requires canonical locationRevision',
-          'reading.progress.update',
-        );
-      }
-    }
-    const params: JsonObject = {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex: update.chapterIndex,
-      chapterOffset: update.chapterOffset,
-      chapterProgress: update.chapterProgress,
-    };
-    if (update.deviceId !== undefined) {
-      assertRemoteReadingNonBlankString(update.deviceId, 'deviceId');
-      params['deviceId'] = update.deviceId;
-    }
-    if (update.directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(update.directoryTargetProof);
-    appendExpectedPositionVersions(params, update.expectedBodyVersion ?? resolution?.anchor.bodyVersion,
-      update.expectedProcessingVersion ?? resolution?.anchor.processingVersion);
-    if (update.expectedProgressRevision !== undefined) {
-      assertRemoteReadingNonBlankString(update.expectedProgressRevision, 'expectedProgressRevision');
-      params['expectedProgressRevision'] = update.expectedProgressRevision;
-    }
-    if (update.locationRevision !== undefined) {
-      params['locationRevision'] = update.locationRevision;
-    }
-    if (resolution !== undefined) {
-      params['anchor'] = {
-        chapterOffset: resolution.anchor.chapterOffset,
-        chapterProgress: resolution.anchor.chapterProgress,
-      };
-      params['layout'] = readingLocationLayoutParams(resolution.layout);
-      if (resolution.chapterTitle !== undefined && resolution.chapterTitle.length > 0) {
-        params['chapterTitle'] = resolution.chapterTitle;
-      }
-    }
-    if (sourceSwitchTransactionId !== undefined) {
-      params['transactionId'] = sourceSwitchTransactionId;
-    }
-    let result: ReaderCoreResultEvent;
-    try {
-      // Actual Runtime admission follows its startup barrier. After dispatch,
-      // presentation retirement must not cancel an accepted durable write.
-      if (isCurrent?.() === false || dispatch?.canDispatch?.() === false)
-        throw new BookRequestNotDispatchedError('reading progress owner retired before dispatch');
-      result = await this.runtimeOwner.request('reading.progress.update', params,
-        { ...dispatch, canContinue: isCurrent, canDispatch: dispatch?.canDispatch ?? isCurrent });
-    } catch (error) { throw classifyRemoteReadingCommandFailure('reading.progress.update', error); }
-    if (result.data['stored'] !== true) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reading.progress.update did not confirm storage',
-        'reading.progress.update',
-      );
-    }
-    const stored = this.decodeProgress(result.data, identity, 'reading.progress.update');
-    if (resolution !== undefined && stored.locationRevision === undefined) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reading.progress.update did not resolve a canonical location',
-        'reading.progress.update',
-      );
-    }
-    if ((params['expectedBodyVersion'] !== undefined && stored.bodyVersion !== params['expectedBodyVersion']) ||
-      (params['expectedProcessingVersion'] !== undefined && stored.processingVersion !== params['expectedProcessingVersion']) ||
-      stored.chapterIndex !== update.chapterIndex || stored.chapterOffset !== update.chapterOffset ||
-      stored.chapterProgress !== update.chapterProgress ||
-      (update.locationRevision !== undefined && stored.locationRevision !== update.locationRevision)) {
-      throw new RemoteReadingGatewayError(
-        'identityMismatch',
-        'reading.progress.update retained a different current progress row',
-        'reading.progress.update',
-      );
-    }
-    if (sourceSwitchTransactionId !== undefined &&
-      (result.data['transactionId'] !== sourceSwitchTransactionId ||
-        result.data['sourceSwitchFinalized'] !== true)) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'reading.progress.update did not atomically finalize the source switch',
-        'reading.progress.update',
-      );
-    }
-    if (dispatch !== undefined && sourceSwitchTransactionId !== undefined &&
-      (stored.progressRevision === undefined || stored.progressRevision.trim().length === 0)) {
-      throw new RemoteReadingGatewayError('invalidResponse', 'source canonical ACK has no exact progress revision', 'reading.progress.update');
-    }
-    return stored;
+    const stored = await this.position.write(identity, update, isCurrent, resolution, dispatch, sourceSwitchTransactionId);
+    return { sourceId: identity.sourceId, ...stored };
   }
 
-  async runProgressCommitSerial(operation: () => Promise<void>): Promise<void> {
-    const predecessor = this.progressCommitTail;
-    let release: () => void = (): void => {};
-    this.progressCommitTail = new Promise<void>((resolve: () => void): void => {
-      release = resolve;
-    });
-    try {
-      await predecessor;
-      await operation();
-    } finally {
-      release();
-    }
+  runProgressCommitSerial(operation: () => Promise<void>): Promise<void> {
+    return this.position.runSerial(operation);
   }
 
   private async request(
@@ -1038,35 +746,6 @@ export class RemoteReadingFlowGateway {
     return entries;
   }
 
-  private decodeProgress(
-    value: unknown,
-    identity: RemoteReadingIdentity,
-    command: 'reading.progress.get' | 'reading.progress.update',
-  ): RemoteReadingProgress {
-    const progress = this.requireObject(value, `${command} progress`);
-    this.assertIdentity(progress, identity, command);
-    const decoded: RemoteReadingProgress = {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex: this.requireChapterIndex(progress, 'chapterIndex', command),
-      chapterOffset: this.requireNonNegativeInteger(progress, 'chapterOffset', command),
-      chapterProgress: this.requireProgress(progress, 'chapterProgress', command),
-      updatedAt: this.requireNonNegativeInteger(progress, 'updatedAt', command),
-    };
-    const bodyVersion = this.optionalString(progress, 'bodyVersion', command);
-    const processingVersion = this.optionalString(progress, 'processingVersion', command);
-    appendExpectedPositionVersions({}, bodyVersion, processingVersion);
-    if (bodyVersion !== undefined) decoded.bodyVersion = bodyVersion;
-    if (processingVersion !== undefined) decoded.processingVersion = processingVersion;
-    const progressRevision = this.optionalString(progress, 'progressRevision', command);
-    if (progressRevision !== undefined) decoded.progressRevision = progressRevision;
-    const revision = this.optionalString(progress, 'locationRevision', command);
-    if (revision !== undefined) {
-      decoded.locationRevision = revision;
-    }
-    return decoded;
-  }
-
   private assertIdentity(value: JsonObject, identity: RemoteReadingIdentity, command: RemoteReadingCommand): void {
     if (value['sourceId'] !== identity.sourceId || value['bookId'] !== identity.bookId) {
       throw new RemoteReadingGatewayError(
@@ -1139,21 +818,6 @@ export class RemoteReadingFlowGateway {
     return candidate;
   }
 
-  private requireProgress(value: JsonObject, key: string, context: string): number {
-    const candidate = value[key];
-    if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < 0 || candidate > 1) {
-      throw new RemoteReadingGatewayError('invalidResponse', `${context} returned invalid ${key}`);
-    }
-    return candidate;
-  }
-
-  private requireOffsetAnchorReflow(value: unknown): RemoteReadingResolvedLocation['reflow'] {
-    const reflow = readingLocationReflow(this.requireObject(value, 'reader.location.resolve reflow'));
-    if (reflow === undefined) throw new RemoteReadingGatewayError('invalidResponse',
-      'reader.location.resolve returned an unsupported reflow rule', 'reader.location.resolve');
-    return reflow;
-  }
-
   private copyOptionalString(target: JsonObject, key: string, value: string | undefined): void {
     if (value === undefined) {
       return;
@@ -1168,23 +832,6 @@ export class RemoteReadingFlowGateway {
     if (!Number.isSafeInteger(value) || value < 0 || value > 0x7fffffff) {
       throw new RemoteReadingGatewayError('invalidInput', `${field} must be a non-negative int32`);
     }
-  }
-
-  private assertNonNegativeInteger(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new RemoteReadingGatewayError('invalidInput', `${field} must be a non-negative safe integer`);
-    }
-  }
-
-  private assertProgress(value: number, field: string): void {
-    if (!Number.isFinite(value) || value < 0 || value > 1) {
-      throw new RemoteReadingGatewayError('invalidInput', `${field} must be between 0 and 1`);
-    }
-  }
-
-  private assertLayout(layout: RemoteReadingLayout): void {
-    const message = readingLocationLayoutError(layout);
-    if (message !== undefined) throw new RemoteReadingGatewayError('invalidInput', message);
   }
 
 }

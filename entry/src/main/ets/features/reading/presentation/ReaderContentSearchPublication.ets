@@ -10,11 +10,7 @@ interface ReaderQuickSearchLoadingState {
   keyword: string;
 }
 
-export interface ReaderQuickSearchResultsState {
-  kind: 'results';
-  keyword: string;
-  cacheScope?: ReadingContentSearchCacheScope;
-  results: ReadingContentSearchResult[];
+interface SearchContinuation {
   /** Number of matches consumed from Core's stable result stream. */
   offset?: number;
   /** Core observed another match beyond this bounded page. */
@@ -26,6 +22,13 @@ export interface ReaderQuickSearchResultsState {
   loadMoreError?: string;
   /** Retry permission is separate from the last successful Core continuation fact. */
   continuationRetryable?: boolean;
+}
+
+export interface ReaderQuickSearchResultsState extends SearchContinuation {
+  kind: 'results';
+  keyword: string;
+  cacheScope?: ReadingContentSearchCacheScope;
+  results: ReadingContentSearchResult[];
 }
 
 interface ReaderQuickSearchEmptyState {
@@ -73,6 +76,13 @@ export class ReaderContentSearchPublication {
     this.state = state;
   }
   stateAt(_revision: number): ReaderQuickSearchState { return this.state; }
+
+  private continueResults(before: ReaderQuickSearchResultsState, next: SearchContinuation): void {
+    this.publish({ kind: 'results', keyword: before.keyword, results: before.results, cacheScope: before.cacheScope,
+      offset: next.offset ?? before.offset, hasMore: next.hasMore ?? before.hasMore, loadingMore: next.loadingMore ?? false,
+      paginationRetired: next.paginationRetired, loadMoreError: next.loadMoreError,
+      continuationRetryable: next.continuationRetryable });
+  }
 
   attachResultScroll(): number { return ++this.resultScrollVisit; }
 
@@ -123,9 +133,7 @@ export class ReaderContentSearchPublication {
     if (previous.kind !== 'results' || (previous.hasMore !== true && previous.loadingMore !== true)) return false;
     // Keep admitted anchors selectable. The released cursor cannot append a
     // later snapshot to these rows, even when the query text is unchanged.
-    this.publish({ kind: 'results', keyword: previous.keyword, results: previous.results,
-      cacheScope: previous.cacheScope,
-      offset: previous.offset, hasMore: previous.hasMore, loadingMore: false, paginationRetired: true });
+    this.continueResults(previous, { paginationRetired: true });
     return true;
   }
 
@@ -168,32 +176,29 @@ export class ReaderContentSearchPublication {
       (before.loadMoreError !== undefined && before.continuationRetryable !== true)) return;
     const generation = this.generation;
     const current = (): boolean => this.generation === generation && active();
-    const offset = before.offset === undefined ? before.results.length : before.offset;
+    const offset = before.offset ?? before.results.length;
     if (!Number.isSafeInteger(offset) || offset < 0) return;
     const cursor = this.cursor;
-    this.publish({ kind: 'results', keyword: before.keyword, results: before.results,
-      cacheScope: before.cacheScope,
-      offset: before.offset, hasMore: before.hasMore, loadingMore: true, loadMoreError: undefined });
+    this.continueResults(before, { loadingMore: true });
     changed();
     void gateway.searchContentPage(bookId, before.keyword, limit, offset, current, cursor).then((page): void => {
       if (!current() || this.state.kind !== 'results') { this.releasePage(gateway, page); return; }
       // A single in-flight continuation plus stable identities prevents retry append duplication.
       const latest = this.state;
-      const merged = latest.results;
-      let appended = 0;
+      const rows = latest.results;
+      const totalBefore = rows.length;
       for (const result of page.results) {
         const key = this.key(result);
         if (this.resultKeys.has(key)) continue;
         this.resultKeys.add(key);
-        merged.push(result);
-        appended += 1;
+        rows.push(result);
       }
-      if (page.hasMore && appended === 0) {
+      const consumed = offset + page.results.length;
+      if (page.hasMore && rows.length === totalBefore) {
         this.releasePage(gateway, page);
         if (cursor !== undefined) this.release(gateway, cursor);
         this.cursor = undefined;
-        this.publish({ kind: 'results', keyword: before.keyword, results: merged, cacheScope: before.cacheScope,
-          offset: offset + page.results.length, hasMore: page.hasMore, loadingMore: false,
+        this.continueResults(latest, { offset: consumed, hasMore: true,
           paginationRetired: true, continuationRetryable: false, loadMoreError: '后续结果未能继续，请重新搜索' });
         changed();
         return;
@@ -202,8 +207,7 @@ export class ReaderContentSearchPublication {
       // A final receipt may remain retryable in Core; proactively release its session.
       if (!page.hasMore && cursor !== undefined) this.release(gateway, cursor);
       // Exact cursor append preserves the existing prefix and its scroll anchor.
-      this.state = { kind: 'results', keyword: before.keyword, results: merged, cacheScope: before.cacheScope,
-        offset: offset + page.results.length, hasMore: page.hasMore, loadingMore: false };
+      this.continueResults(latest, { offset: consumed, hasMore: page.hasMore });
       changed();
     }).catch((error: Error): void => {
       if (!current() || this.state.kind !== 'results') return;
@@ -211,14 +215,11 @@ export class ReaderContentSearchPublication {
       // token after a transient/unknown failure, including a lost response;
       // never fall back to offset or merge a newly acquired snapshot. A stale
       // or expired snapshot explicitly requires a new search instead.
-      const latest = this.state;
-      if (latest.kind !== 'results') return;
       const failure = error as RemoteReadingGatewayError;
       const retryable = cursor !== undefined && failure.code !== 'positionContextStale' &&
         failure.code !== 'sourceVersionChanged' && failure.code !== 'invalidInput';
-      this.publish({ kind: 'results', keyword: latest.keyword, results: latest.results, cacheScope: latest.cacheScope,
-        offset: latest.offset, hasMore: latest.hasMore, continuationRetryable: retryable,
-        paginationRetired: !retryable, loadingMore: false, loadMoreError: error.message });
+      this.continueResults(this.state, { continuationRetryable: retryable,
+        paginationRetired: !retryable, loadMoreError: error.message });
       if (!retryable) {
         if (cursor !== undefined) this.release(gateway, cursor);
         this.cursor = undefined;
@@ -233,8 +234,7 @@ export class ReaderContentSearchPublication {
     if (state.kind !== 'results' || state.loadMoreError !== undefined || state.paginationRetired === true ||
       state.loadingMore === true || state.hasMore !== true) return;
     if (this.cursor === undefined) {
-      this.publish({ kind: 'results', keyword: state.keyword, results: state.results, cacheScope: state.cacheScope, offset: state.offset,
-        hasMore: state.hasMore, loadingMore: false, paginationRetired: true, continuationRetryable: false });
+      this.continueResults(state, { paginationRetired: true, continuationRetryable: false });
       changed();
       return;
     }
