@@ -2,12 +2,17 @@ import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import type { ReaderNavigation, ReaderRoute } from '../app/navigation/ReaderNavigation';
 import type { ReaderLibraryAcquisitionBinding } from '../app/composition/ReaderLibraryAcquisitionBinding';
 import type { ReaderLibraryHeaderActions, ReaderLibraryJourney } from '../app/composition/ReaderLibraryJourney';
-import { BookshelfScene, type BookshelfScenePorts } from '../features/bookshelf/ui/BookshelfScene';
-import { BookshelfDetailScene, type BookshelfDetailScenePorts } from '../features/bookshelf/ui/BookshelfDetailScene';
-import type { BookshelfReadPresentation } from '../features/bookshelf/presentation/BookshelfReadPresentation';
-import type { BookshelfCatalogPresentation } from '../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfDetailPresentation } from '../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfMutationPresentation } from '../features/bookshelf/presentation/BookshelfMutationPresentation';
+import {
+  BookshelfScene,
+  type BookshelfScenePorts,
+  BookshelfDetailScene,
+  type BookshelfDetailScenePorts,
+} from '../features/bookshelf/ui/BookshelfScene';
+import type {
+  BookshelfReadPresentation,
+  BookshelfDetailPresentation,
+  BookshelfMutationPresentation,
+} from '../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderDirectoryJourney } from '../app/composition/ReaderDirectoryJourney';
 import type { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
 import { LibrarySearchResults } from '../features/search/ui/LibrarySearchResults';
@@ -32,7 +37,6 @@ export interface AppPrimaryScope {
 export interface AppPrimaryPresentations {
   readonly read: BookshelfReadPresentation;
   readonly mutations: BookshelfMutationPresentation;
-  readonly catalog: BookshelfCatalogPresentation;
   readonly search: LibrarySearchPresentation;
   readonly entry: ReadingEntryPresentation;
   readonly detail: BookshelfDetailPresentation;
@@ -160,7 +164,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
   if ($$.paint === 'bookshelf') {
     ForEach([$$.scope.mounting], (mounting: number): void => {
       BookshelfScene({
-        read: $$.presentations.read, mutations: $$.presentations.mutations, catalog: $$.presentations.catalog,
+        read: $$.presentations.read, mutations: $$.presentations.mutations,
         navigation: $$.scope.navigation,
         feedbackEnabled: $$.scope.route === 'bookshelf' && !$$.presentations.entry.sessionActive && !$$.actions.shelfPreparing,
         continueCardSuppressed: $$.scope.route === 'search' &&
@@ -177,7 +181,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
     AppPrimarySearchHeader($$, $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host));
   } else if ($$.paint === 'detail') {
     BookshelfDetailScene({
-      entry: $$.presentations.entry, detail: $$.presentations.detail, mutations: $$.presentations.mutations,
+      entry: $$.presentations.entry, detail: $$.presentations.detail,
       identity: $$.presentations.detail.identity(), foreground: $$.actions.detailIsForeground,
       directoryRetained: $$.actions.detailDirectoryActive || $$.navigationOwner.retainsDetailDirectory(),
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,

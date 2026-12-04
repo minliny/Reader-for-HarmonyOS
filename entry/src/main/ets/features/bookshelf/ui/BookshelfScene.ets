@@ -5,7 +5,7 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { bookshelfFileDropTypes, readBookshelfFileDrop, type BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
 import {
-  BookshelfCatalogPresentation, BookshelfDetailPresentation, BookshelfMutationPresentation,
+  BookshelfMutationPresentation,
   BookshelfReadPresentation, type BookshelfDetailReturnFocus,
 } from '../presentation/BookshelfPresentations';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
@@ -66,13 +66,14 @@ export interface BookshelfScenePorts {
   openBookInfo: (book: ShelfBook, focus?: BookshelfDetailReturnFocus) => void;
   takeDetailReturnFocus: (navigation: number) => BookshelfDetailReturnFocus | undefined;
   openGroup: (book: ShelfBook, focusTarget?: string) => void;
+  checkCatalog: (books: ShelfBook[], automatic: boolean) => void;
+  reconcileCatalog: (generation: number) => void;
 }
 
 @Component
 export struct BookshelfScene {
   @ObjectLink @Watch('updateRows') read: BookshelfReadPresentation;
   @ObjectLink mutations: BookshelfMutationPresentation;
-  @ObjectLink catalog: BookshelfCatalogPresentation;
   @Prop @Watch('bindNavigation') navigation: number = 0;
   @Prop feedbackEnabled: boolean = true;
   @Prop continueCardSuppressed: boolean = false;
@@ -92,17 +93,16 @@ export struct BookshelfScene {
   @State private activeBook?: ShelfBook = undefined;
   @State private footerHeight: number = 0;
   @State private coverFailures: string[] = [];
-  @State private modeStatus: BookshelfViewModeSnapshot = { canonical: undefined };
   private readonly books = new ReaderArrayDataSource<ShelfBook>();
   private readonly scroller = new Scroller();
-  private readonly modes = BookshelfViewModeHost.instance;
   private mounted = false;
-  private lease = '';
-  private boundNavigation = 0;
+  private readonly instance = ++nextShelfPresentation;
+  private boundNavigation = -1;
   private rows: ShelfBook[] | undefined;
   private afterMenu?: () => void = undefined;
   private appliedScrollTop = 0;
   private restoredAnchor = false;
+  private returnFocus?: BookshelfDetailReturnFocus = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -118,11 +118,17 @@ export struct BookshelfScene {
     this.releaseNavigation();
   }
 
+  private lease(navigation: number): string { return `bookshelf-back:${this.instance}:${navigation}`; }
+
   private releaseNavigation(): void {
-    if (this.lease.length === 0) return;
-    this.ports?.registerMore(undefined, this.lease, this.boundNavigation);
-    this.ports?.registerBack(undefined, this.lease, this.boundNavigation);
-    this.lease = '';
+    const navigation = this.boundNavigation;
+    if (navigation >= 0) {
+      const identity = this.lease(navigation);
+      this.ports?.registerMore(undefined, identity, navigation);
+      this.ports?.registerBack(undefined, identity, navigation);
+    }
+    this.boundNavigation = -1;
+    this.returnFocus = undefined;
     this.menuOpen = false;
     this.afterMenu = undefined;
   }
@@ -130,18 +136,14 @@ export struct BookshelfScene {
   private bindNavigation(): void {
     if (!this.mounted) return;
     this.releaseNavigation();
-    const lease = `bookshelf-back:${++nextShelfPresentation}`, navigation = this.navigation;
-    this.lease = lease;
+    const navigation = this.navigation, identity = this.lease(navigation);
     this.boundNavigation = navigation;
-    this.ports?.registerMore((): void => {
-      if (this.lease === lease) this.openMenu(navigation);
-    }, lease, navigation);
+    this.ports?.registerMore((): void => this.openMenu(navigation), identity, navigation);
     this.ports?.registerBack((): boolean => {
-      if (this.lease !== lease || !this.menuOpen) return false;
+      if (this.boundNavigation !== navigation || !this.menuOpen) return false;
       this.menuOpen = false;
       return true;
-    }, lease, navigation);
-    this.projectMode(this.modes.load((): boolean => this.lease === lease && this.current(navigation)), navigation);
+    }, identity, navigation);
   }
 
   private current(navigation: number): boolean {
@@ -150,34 +152,27 @@ export struct BookshelfScene {
   private interactive(navigation: number): boolean {
     return this.current(navigation) && this.feedbackEnabled && this.ports?.isInteractive(navigation) === true;
   }
-  private projectMode(request: Promise<BookshelfViewModeSnapshot | undefined>, navigation: number): void {
-    void request.then((status: BookshelfViewModeSnapshot | undefined): void => {
-      if (status === undefined || !this.current(navigation)) return;
-      this.modeStatus = status;
-      if (status.canonical !== undefined) this.mode = status.canonical;
-    }).catch((): void => { /* The mode host owns failures and recovery. */ });
-  }
 
   private updateRows(): void {
     if (!this.mounted) return;
-    if (this.rows !== this.read.snapshot.books) {
-      this.rows = this.read.snapshot.books;
-      this.books.replaceRows(this.rows);
-    }
-    const navigation = this.navigation;
+    const books = this.read.snapshot.books, navigation = this.navigation;
+    if (this.rows !== books) { this.rows = books; this.books.replaceRows(books); }
+    if (!this.current(navigation)) return;
     if (this.appliedScrollTop !== this.read.scrollTopToken) {
       this.appliedScrollTop = this.read.scrollTopToken;
       this.restoreScroll(0, navigation);
       return;
     }
-    const focus = this.ports?.takeDetailReturnFocus(navigation);
-    const anchor = focus === undefined ? this.read.viewState.anchorKey : bookIdentity(focus);
-    const index = this.read.snapshot.books.findIndex((book: ShelfBook): boolean => bookIdentity(book) === anchor);
+    this.returnFocus ??= this.ports?.takeDetailReturnFocus(navigation);
+    const focus = this.returnFocus;
+    const anchor = focus === undefined ? this.read.anchorKey : bookIdentity(focus);
+    const index = books.findIndex((book: ShelfBook): boolean => bookIdentity(book) === anchor);
     if (index < 0 || focus === undefined && this.restoredAnchor) return;
     this.restoredAnchor = true;
-    this.restoreScroll(index, navigation, focus === undefined ?
-      undefined : rowId(this.read.snapshot.books[index], navigation, focus.listMore));
+    this.returnFocus = undefined;
+    this.restoreScroll(index, navigation, focus === undefined ? undefined : rowId(books[index], navigation, focus.listMore));
   }
+
   private restoreScroll(index: number, navigation: number, focus?: string): void {
     try {
       const ui = this.getUIContext();
@@ -194,51 +189,48 @@ export struct BookshelfScene {
     if (!this.current(navigation)) return;
     const book = this.read.snapshot.books[first];
     this.read.headerScrolled = first > 0;
-    if (book !== undefined) {
-      this.read.viewState.anchorKey = bookIdentity(book);
-      this.read.viewState.anchorOffset = this.scroller.currentOffset().yOffset;
-      this.read.viewState.anchorCaptured = true;
-    }
+    if (book !== undefined) this.read.anchorKey = bookIdentity(book);
     this.ports?.prepareVisibleBooks(this.read.snapshot.books.slice(first, last + 1));
   }
   private openMenu(navigation: number, book?: ShelfBook): void {
-    if (!this.interactive(navigation)) return;
+    if (!this.interactive(navigation) || this.afterMenu !== undefined) return;
     this.activeBook = book;
     this.menuOpen = true;
   }
-  private shelfMenuItems(): ReaderMenuActionView[] {
+  private shelfMenuItems(navigation: number): ReaderMenuActionView[] {
+    const prefix = this.lease(navigation) + '::';
     if (this.activeBook !== undefined) return [
-      new ReaderMenuActionView(this.lease + '::book-info', '书籍详情'),
-      new ReaderMenuActionView(this.lease + '::edit-group', '设置分组'),
-      new ReaderMenuActionView(this.lease + '::multi-select', '批量管理'),
-      new ReaderMenuActionView(this.lease + '::remove', '移出书架', true, undefined, '移出书架', '', '', '', 'danger'),
+      new ReaderMenuActionView(prefix + 'book-info', '书籍详情'),
+      new ReaderMenuActionView(prefix + 'edit-group', '设置分组'),
+      new ReaderMenuActionView(prefix + 'multi-select', '批量管理'),
+      new ReaderMenuActionView(prefix + 'remove', '移出书架', true, undefined, '移出书架', '', '', '', 'danger'),
     ];
     return [
-      new ReaderMenuActionView(this.lease + '::selection', '批量管理', this.read.snapshot.books.length > 0),
-      new ReaderMenuActionView(this.lease + '::import', '本地导入'),
-      new ReaderMenuActionView(this.lease + '::refresh', this.catalog.snapshot.manualRunning ?
-        `检查更新 ${this.catalog.snapshot.done}/${this.catalog.snapshot.total}` : '检查更新',
-        this.read.canCheckUpdates() && !this.catalog.snapshot.manualRunning),
-      new ReaderMenuActionView(this.lease + '::downloads', '下载管理'),
-      new ReaderMenuActionView(this.lease + '::bookshelfSettings', '书架设置'),
-      new ReaderMenuActionView(this.lease + '::bookshelfManagement', '书架数据管理'),
+      new ReaderMenuActionView(prefix + 'selection', '批量管理', this.read.snapshot.books.length > 0),
+      new ReaderMenuActionView(prefix + 'import', '本地导入'),
+      new ReaderMenuActionView(prefix + 'refresh', this.read.catalogSnapshot.manualRunning ?
+        `检查更新 ${this.read.catalogSnapshot.done}/${this.read.catalogSnapshot.total}` : '检查更新',
+        this.read.canCheckUpdates() && !this.read.catalogSnapshot.manualRunning),
+      new ReaderMenuActionView(prefix + 'downloads', '下载管理'),
+      new ReaderMenuActionView(prefix + 'bookshelfSettings', '书架设置'),
+      new ReaderMenuActionView(prefix + 'bookshelfManagement', '书架数据管理'),
     ];
   }
   private chooseShelfAction(action: string, navigation: number): void {
-    const lease = this.lease;
-    if (!this.interactive(navigation) || !this.menuOpen || !action.startsWith(lease + '::')) return;
-    action = action.slice(lease.length + 2);
+    const prefix = this.lease(navigation) + '::';
+    if (!this.interactive(navigation) || !this.menuOpen || !action.startsWith(prefix)) return;
+    action = action.slice(prefix.length);
     const book = this.activeBook;
     this.menuOpen = false;
     this.afterMenu = (): void => {
-      if (lease !== this.lease || !this.interactive(navigation)) return;
+      if (navigation !== this.boundNavigation || !this.interactive(navigation)) return;
       if (action === 'selection' || action === 'multi-select') this.ports?.openSelection(book);
       else if (action === 'book-info' && book !== undefined)
         this.ports?.openBookInfo(book, { sourceId: book.sourceId, bookId: book.bookId, listMore: this.mode !== 'cover' });
       else if (action === 'edit-group' && book !== undefined) this.ports?.openGroup(book);
       else if (action === 'remove' && book !== undefined) this.mutations.requestSingleRemoval(book);
       else if (action === 'import') this.mutations.openImport();
-      else if (action === 'refresh') this.catalog.manual(this.read.snapshot.books);
+      else if (action === 'refresh') this.ports?.checkCatalog(this.read.snapshot.books, false);
       else if (action === 'bookshelfSettings' || action === 'bookshelfManagement' || action === 'downloads')
         this.ports?.openDestination(action);
     };
@@ -328,36 +320,15 @@ export struct BookshelfScene {
         Row({ space: TOK_SPACE_XS }) {
           ReaderButton({ specId: 'source-action', label: '筛选', scheme: this.scheme, focusId: 'reader-bookshelf-filter-toggle',
             primary: this.filters, onAction: (): void => { if (this.interactive(navigation)) this.filters = !this.filters; } });
-          ReaderOptionGroup({ choices: MODE_OPTIONS, idPrefix: 'reader-bookshelf-view-', selectedId: this.mode,
-            groupAccessibilityLabel: '书架视图', onSelect: (value: string): void => {
-              if (this.interactive(navigation) && (value === 'cover' || value === 'list'))
-                this.projectMode(this.modes.save(value, (): boolean => this.interactive(navigation)), navigation);
-            } });
+          BookshelfModeControls({ navigation, idPrefix: 'reader-bookshelf-view-',
+            allowed: (generation: number): boolean => this.interactive(generation) });
         }.width('100%');
       }
       if (this.read.snapshot.visualAdmitted && this.filters) {
         this.filter(SOURCE_FILTERS, this.sourceFilter, 'source', '书籍来源', navigation);
         this.filter(CONTENT_FILTERS, this.contentFilter, 'content', '书籍类型', navigation);
       }
-      ReaderRecoveryNotice({ view: this.mutations.recovery(), busy: this.mutations.snapshot.reconcileBusy,
-        secondaryActionLabel: this.mutations.canContinueRemoval() ?
-          (this.mutations.snapshot.removalMutation?.confirmation === 'confirmed' ? '完成原删除清理' : '继续原删除操作') : '',
-        onSecondaryAction: (generation: number): void => {
-          if (this.interactive(navigation)) void this.mutations.continueRemoval(generation);
-        },
-        onReconcile: (generation: number): void => {
-          if (!this.interactive(navigation)) return;
-          if (generation < 0) void this.catalog.reconcile(generation);
-          else void this.mutations.reconcile(generation);
-        } });
-      if (this.read.recovery().visible) {
-        ReaderRecoveryNotice({ view: this.read.recovery(), actionLabel: '重试',
-          onReconcile: (generation: number): void => { if (this.interactive(navigation)) this.read.retry(generation); } });
-      }
-      ReaderRecoveryNotice({ view: readerRecoveryView(this.modeStatus.receipt, this.modeStatus.readFacts), actionLabel: '核对',
-        onReconcile: (generation: number): void => {
-          this.projectMode(this.modes.reconcile(generation, (): boolean => this.interactive(navigation)), navigation);
-        } });
+      this.recovery(navigation);
       List({ scroller: this.scroller, space: TOK_SPACE_XS }) {
         if (this.read.snapshot.books.length > 0) {
           LazyForEach(this.books, (book: ShelfBook): void => {
@@ -394,6 +365,27 @@ export struct BookshelfScene {
       .accessibilityLevel(this.feedbackEnabled ? 'auto' : 'no-hide-descendants')
       .allowDrop(this.feedbackEnabled ? bookshelfFileDropTypes() : null)
       .onDrop((event: DragEvent): void => this.handleDrop(event, navigation));
+  }
+
+  @Builder
+  private recovery(navigation: number) {
+    ReaderRecoveryNotice({ view: this.mutations.recovery(), busy: this.mutations.snapshot.reconcileBusy,
+      secondaryActionLabel: !this.mutations.canContinueRemoval() ? '' :
+        this.mutations.snapshot.removalMutation?.confirmation === 'confirmed' ? '完成原删除清理' : '继续原删除操作',
+      onSecondaryAction: (generation: number): void => {
+        if (this.interactive(navigation)) void this.mutations.continueRemoval(generation);
+      },
+      onReconcile: (generation: number): void => {
+        if (this.interactive(navigation)) void this.mutations.reconcile(generation);
+      } });
+    if (this.feedbackEnabled && this.read.catalogSnapshot.facts?.canRetry === true) {
+      ReaderRecoveryNotice({ view: readerRecoveryView(undefined, this.read.catalogSnapshot.facts), actionLabel: '刷新书架',
+        onReconcile: (generation: number): void => {
+          if (this.interactive(navigation)) this.ports?.reconcileCatalog(generation);
+        } });
+    }
+    ReaderRecoveryNotice({ view: this.read.recovery(), actionLabel: '重试',
+      onReconcile: (generation: number): void => { if (this.interactive(navigation)) this.read.retry(generation); } });
   }
 
   @Builder
@@ -445,12 +437,53 @@ export struct BookshelfScene {
           action?.();
         },
         content: (): void => {
-          ReaderActionMenuSurface({ variant: 'bookshelf', actions: this.shelfMenuItems(),
+          ReaderActionMenuSurface({ variant: 'bookshelf', actions: this.shelfMenuItems(this.boundNavigation),
             actionIdPrefix: this.activeBook === undefined ? 'reader-bookshelf-more-action-' : 'reader-bookshelf-book-action-',
             onAction: (action: string): void => this.chooseShelfAction(action, this.boundNavigation) });
         } });
     }.width('100%').height('100%');
   }
+}
+
+@Component
+export struct BookshelfModeControls {
+  @Prop @Watch('load') navigation: number = 0;
+  @Prop idPrefix: string = '';
+  @StorageLink('readerBookshelfViewMode') private mode: string = 'list';
+  @State private status: BookshelfViewModeSnapshot = { canonical: undefined };
+  allowed: (generation: number) => boolean = (_generation: number): boolean => false;
+  private mounted = false;
+  private readonly modes = BookshelfViewModeHost.instance;
+
+  aboutToAppear(): void { this.mounted = true; this.load(); }
+  aboutToDisappear(): void { this.mounted = false; }
+  private current(generation: number): boolean { return this.mounted && generation === this.navigation; }
+  private load(): void {
+    const generation = this.navigation;
+    if (this.current(generation)) this.project(this.modes.load((): boolean => this.current(generation)), generation);
+  }
+  private project(request: Promise<BookshelfViewModeSnapshot | undefined>, generation: number): void {
+    void request.then((result: BookshelfViewModeSnapshot | undefined): void => {
+      if (!this.current(generation) || result === undefined) return;
+      this.status = result;
+      if (result.canonical !== undefined) this.mode = result.canonical;
+    }).catch((): void => { /* The mode operation retains its own receipt. */ });
+  }
+
+  @Builder
+  private controls(generation: number) {
+    ReaderOptionGroup({ choices: MODE_OPTIONS, idPrefix: this.idPrefix, selectedId: this.mode, groupAccessibilityLabel: '书架视图',
+      onSelect: (value: string): void => {
+        const current = (): boolean => this.current(generation) && this.allowed(generation);
+        if (current() && (value === 'cover' || value === 'list')) this.project(this.modes.save(value, current), generation);
+      } });
+    ReaderRecoveryNotice({ view: readerRecoveryView(this.status.receipt, this.status.readFacts), actionLabel: '核对',
+      onReconcile: (expected: number): void => {
+        this.project(this.modes.reconcile(expected, (): boolean => this.current(generation) && this.allowed(generation)), generation);
+      } });
+  }
+
+  build() { Column() { this.controls(this.navigation); } }
 }
 
 export interface BookshelfDetailScenePorts {
@@ -471,8 +504,7 @@ export interface BookshelfDetailScenePorts {
 @Component
 export struct BookshelfDetailScene {
   @ObjectLink @Watch('onEntryChanged') entry: ReadingEntryPresentation;
-  @ObjectLink detail: BookshelfDetailPresentation;
-  @ObjectLink mutations: BookshelfMutationPresentation;
+  @ObjectLink detail: BookshelfMutationPresentation;
   @Prop identity: string = '';
   @Prop foreground: boolean = false;
   @Prop directoryRetained: boolean = false;
@@ -519,25 +551,20 @@ export struct BookshelfDetailScene {
   }
 
   build() {
-    if (this.bodyBook !== undefined) {
-      ForEach([bookIdentity(this.bodyBook)], (key: string): void => {
-        this.detailSurface((): boolean => this.detailInputCurrent(key));
-      }, (key: string): string => key);
-    }
+    if (this.bodyBook !== undefined) this.detailSurface(this.bodyBook);
   }
 
-  @Builder
-  private detailSurface(current: () => boolean) {
-    if (this.bodyBook !== undefined) {
+  @Builder private detailSurface(book: ReadingBookDetail) {
+    ForEach([bookIdentity(book)], (key: string): void => {
       LocalBookDetail({
-        book: this.bodyBook,
+        book: book,
         directoryFocusContext: this.foreground ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
-        currentChapterIndex: this.bodyBook.contentKind === 'manga' ?
-          this.bodyBook.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
+        currentChapterIndex: book.contentKind === 'manga' ?
+          book.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
         groupEnabled: this.entry.inBookshelf && this.ports?.openGroup !== undefined,
         downloadsEnabled: this.ports?.openDownloads !== undefined,
-        sourceSwitchEnabled: this.detail.sourceSwitchEnabled(this.bodyBook),
+        sourceSwitchEnabled: this.detail.sourceSwitchEnabled(book),
         headerTopSafeInset: this.headerTopSafeInset,
         readingEnabled: this.entry.verdict === 'readable',
         readingBlockedReason: remoteContentVerdictLabel(this.entry.verdict),
@@ -545,38 +572,34 @@ export struct BookshelfDetailScene {
         loadingMessage: this.entry.loadingMessage,
         catalogBusy: this.entry.catalogBusy,
         removalEnabled: this.mutationEnabled,
-        removing: this.mutations.snapshot.removalKey.length > 0,
-        adding: this.detail.admission(this.bodyBook).adding,
-        cancellingAdd: this.detail.admission(this.bodyBook).cancelling,
-        shelfMessage: this.detail.message(this.bodyBook),
-        isDetailActionCurrent: current,
-        captureDocumentSave: (): (() => boolean) => this.ports?.captureDocumentSave?.(this.identity) ?? current,
+        removing: this.detail.removing(),
+        adding: this.detail.admission(book).adding,
+        cancellingAdd: this.detail.admission(book).cancelling,
+        shelfMessage: this.detail.message(book),
+        isDetailActionCurrent: (): boolean => this.detailInputCurrent(key),
+        captureDocumentSave: (): (() => boolean) => this.ports?.captureDocumentSave?.(this.identity) ?? (() => this.detailInputCurrent(key)),
         retainedShareFile: this.ports?.retainedShareFile,
-        onContinue: (): void => { if (current()) this.ports?.openReading(); },
-        onSelectChapter: (chapterIndex: number): void => { if (current()) this.ports?.openReading(chapterIndex); },
-        onOpenDirectory: (): void => { if (current()) this.ports?.openDirectory(); },
-        onRetryCatalog: (): void => { if (current()) this.ports?.retryCatalog(); },
-        onOpenDownloads: (): void => { if (current()) this.ports?.openDownloads?.(); },
-        onOpenGroup: (focusId: string): void => { if (current()) this.ports?.openGroup?.(this.identity, focusId); },
+        onContinue: this.ports?.openReading ?? (() => {}),
+        onSelectChapter: (chapterIndex: number): void => { if (this.detailInputCurrent(key)) this.ports?.openReading(chapterIndex); },
+        onOpenDirectory: this.ports?.openDirectory ?? (() => {}),
+        onRetryCatalog: this.ports?.retryCatalog ?? (() => {}),
+        onOpenDownloads: this.ports?.openDownloads ?? (() => {}),
+        onOpenGroup: (focusId: string): void => this.ports?.openGroup?.(this.identity, focusId),
         onMoreBack: (handler: (() => boolean) | undefined, lease: string): void => {
-          if (handler === undefined || current()) this.ports?.registerMoreBack?.(handler, lease);
+          if (handler === undefined || this.detailInputCurrent(key)) this.ports?.registerMoreBack?.(handler, lease);
         },
-        onSwitchSource: (focusId?: string): void => { if (current()) this.ports?.openSourceSwitch(focusId); },
+        onSwitchSource: this.ports?.openSourceSwitch ?? (() => {}),
         admissionIdentity: this.identity,
-        onRemove: (requestedIdentity?: string): void => {
-          if (requestedIdentity === this.identity && current()) this.detail.request(this.identity);
-        },
-        onCancelAdd: (requestedIdentity?: string): void => {
-          if (requestedIdentity === this.identity && current()) this.detail.cancel(this.identity);
-        },
-        onBack: (): void => { if (current()) this.ports?.back(); },
+        onRemove: (identity?: string): void => this.detail.request(identity),
+        onCancelAdd: (identity?: string): void => this.detail.cancel(identity),
+        onBack: (): void => { if (this.detailInputCurrent(key)) this.ports?.back(); },
       })
         .width('100%').height('100%')
         .focusable(this.foreground)
         .hitTestBehavior(this.foreground ? HitTestMode.Default : HitTestMode.None)
         .customProperty('readerLayoutDebugExcluded', !this.foreground)
         .accessibilityLevel(this.foreground ? 'auto' : 'no-hide-descendants');
-    }
+    }, (key: string): string => key);
   }
 }
 
@@ -585,7 +608,7 @@ export struct BookshelfDetailNotice {
   @Prop grouped: boolean = false;
   @Prop follows: boolean = false;
   @Prop layoutWidthVp: number = -1;
-  @ObjectLink presentation: BookshelfDetailPresentation;
+  @ObjectLink presentation: BookshelfMutationPresentation;
   canInteract: () => boolean = (): boolean => false;
 
   build() {
@@ -601,7 +624,7 @@ export struct BookshelfDetailNotice {
             onReconcile: (): void => {
               const identity = this.presentation.identity(), generation = this.presentation.operationGeneration();
               if (this.canInteract() && key === JSON.stringify([identity, generation])) {
-                void this.presentation.reconcile(generation, identity);
+                void this.presentation.reconcileDetail(generation, identity);
               }
             } });
         }, (key: string): string => key);

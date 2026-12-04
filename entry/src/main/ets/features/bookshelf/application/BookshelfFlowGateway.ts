@@ -64,12 +64,15 @@ export class BookshelfFlowGateway {
   private static readonly metricRevisions = new WeakMap<ReaderRuntimeOwner, Map<string, string>>();
   private readonly owner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
+  private readonly filter: BookshelfFilter;
+  private readonly background: boolean;
   readonly localImport: LocalBookImportGateway;
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
-    private readonly filter: BookshelfFilter = { readingState: 'all', sourceKind: 'all' },
-    private readonly background: boolean = false) {
+    filter: BookshelfFilter = { readingState: 'all', sourceKind: 'all' }, background: boolean = false) {
     this.owner = runtimeOwner;
+    this.filter = filter;
+    this.background = background;
     this.bookshelf = new ReaderCoreGateway(runtimeOwner);
     this.localImport = new LocalBookImportGateway(runtimeOwner);
   }
@@ -282,21 +285,30 @@ export class BookshelfFlowGateway {
   }
 }
 
-export interface BookshelfProjectionSnapshot {
-  generation: number;
-  filter: BookshelfFilter;
-  booksFilter: BookshelfFilter;
-  books: ShelfBook[];
-  revision: string;
-  matchedTotal: number;
-  offset: number;
-  hasOnlineBooks: boolean;
-  continueReading?: ShelfBook;
-  value?: BookshelfDataState;
-  facts?: OperationFacts<BookshelfDataState>;
-  pageLoading: boolean;
-  visualAdmitted: boolean;
-  coreEmpty: boolean;
+export class BookshelfProjectionSnapshot {
+  readonly generation: number;
+  readonly filter: BookshelfFilter;
+  readonly pageLoading: boolean;
+  readonly value?: BookshelfDataState;
+  readonly facts?: OperationFacts<BookshelfDataState>;
+  readonly books: ShelfBook[];
+  constructor(generation: number, filter: BookshelfFilter, pageLoading: boolean,
+    value?: BookshelfDataState, facts?: OperationFacts<BookshelfDataState>, books: ShelfBook[] = value?.shelf.books ?? []) {
+    this.generation = generation;
+    this.filter = filter;
+    this.pageLoading = pageLoading;
+    this.value = value;
+    this.facts = facts;
+    this.books = books;
+  }
+
+  get revision(): string { return this.value?.shelf.projectionRevision ?? ''; }
+  get matchedTotal(): number { return this.value?.shelf.total ?? 0; }
+  get offset(): number { return this.value?.shelf.offset ?? 0; }
+  get hasOnlineBooks(): boolean { return (this.value?.shelf.unfilteredOnlineTotal ?? 0) > 0; }
+  get continueReading(): ShelfBook | undefined { return this.value?.continueReading; }
+  get visualAdmitted(): boolean { return this.value?.kind === 'populated'; }
+  get coreEmpty(): boolean { return this.value?.kind === 'empty'; }
 }
 export interface BookshelfCatalogProgress {
   total: number;
@@ -344,9 +356,17 @@ export class BookshelfCatalogOwner {
   private readonly failed = new Map<string, number>();
   private readonly view: BookshelfCatalogSnapshot = { generation: 0, manualRunning: false,
     automaticRunning: false, done: 0, total: 0, readbackFailed: false };
-  constructor(private readonly owner: ReaderRuntimeOwner, private readonly ownsRuntime: () => boolean,
-    private readonly gateway: (filter: BookshelfFilter, background: boolean) => BookshelfFlowGateway,
-    private readonly now: () => number = Date.now) {}
+  private readonly owner: ReaderRuntimeOwner;
+  private readonly ownsRuntime: () => boolean;
+  private readonly gateway: (filter: BookshelfFilter, background: boolean) => BookshelfFlowGateway;
+  private readonly now: () => number;
+  constructor(owner: ReaderRuntimeOwner, ownsRuntime: () => boolean,
+    gateway: (filter: BookshelfFilter, background: boolean) => BookshelfFlowGateway, now: () => number = Date.now) {
+    this.owner = owner;
+    this.ownsRuntime = ownsRuntime;
+    this.gateway = gateway;
+    this.now = now;
+  }
 
   attach(binding: BookshelfCatalogBinding): boolean {
     if (!this.ownsRuntime() || !binding.current()) return false;
@@ -511,12 +531,17 @@ let nextOperationGeneration: number = 0;
 
 export class BookshelfOperationOwner {
   private state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
+  private pendingRecovery?: () => Promise<void>;
   private presentationCurrent: () => boolean = (): boolean => false;
   private mayOpenPicker: () => boolean = (): boolean => false;
   private instance = 0;
   private readonly listeners = new Set<(snapshot: BookshelfOperationSnapshot) => void>();
+  private readonly owner: ReaderRuntimeOwner;
   private readonly ledger: BookshelfManagementIntentStore;
-  constructor(private readonly owner: ReaderRuntimeOwner) { this.ledger = BookshelfManagementIntentStore.forRuntime(owner); }
+  constructor(owner: ReaderRuntimeOwner) {
+    this.owner = owner;
+    this.ledger = BookshelfManagementIntentStore.forRuntime(owner);
+  }
 
   subscribe(listener: (snapshot: BookshelfOperationSnapshot) => void): () => void {
     this.listeners.add(listener);
@@ -624,6 +649,12 @@ export class BookshelfOperationOwner {
       this.inspect(filter, admitted, false) : Promise.resolve(undefined);
   }
   async recoverRemoval(filter: BookshelfFilter, admitted: () => boolean): Promise<void> {
+    if (this.state.busy || this.state.reconcileBusy) {
+      if (this.active(admitted)) {
+        this.pendingRecovery = (): Promise<void> => this.recoverRemoval(filter, admitted);
+      }
+      return;
+    }
     await this.inspect(filter, admitted, true);
   }
   continueRemoval(generation: number, filter: BookshelfFilter, admitted: () => boolean):
@@ -668,7 +699,7 @@ export class BookshelfOperationOwner {
       s.receipt = read;
       if (s.action === 'import') s.importFailureMessage = read.refreshError ?? '';
       return read;
-    } finally { s.reconcileBusy = false; this.publish(); }
+    } finally { s.reconcileBusy = false; this.publish(); this.resumeRecovery(); }
   }
 
   private begin(action: 'import' | 'remove', filter: BookshelfFilter): void {
@@ -684,6 +715,12 @@ export class BookshelfOperationOwner {
     this.state.batchRemovalBusy = false;
     this.state.removalKey = '';
     this.publish();
+    this.resumeRecovery();
+  }
+  private resumeRecovery(): void {
+    const next = this.pendingRecovery;
+    this.pendingRecovery = undefined;
+    void next?.().catch((): void => { /* The current opening owns receipt feedback. */ });
   }
   private showImport(state: LocalImportDialogState, message?: string, batch?: LocalImportBatch): void {
     this.state.importPresentation = { state, batch: state === 'result' ? batch : undefined };
@@ -724,7 +761,11 @@ export class BookshelfReadableAdmissionOwner {
   private readonly subscribers = new Set<(snapshots: BookshelfReadableAdmissionSnapshot[]) => void>();
   private readonly gateway: ReaderCoreGateway;
   private generation = 0;
-  constructor(private readonly owner: ReaderRuntimeOwner) { this.gateway = new ReaderCoreGateway(owner); }
+  private readonly owner: ReaderRuntimeOwner;
+  constructor(owner: ReaderRuntimeOwner) {
+    this.owner = owner;
+    this.gateway = new ReaderCoreGateway(owner);
+  }
   owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
   current(): BookshelfReadableAdmissionSnapshot[] {
     return Array.from(this.tasks.values(), (task: ReadableAdmissionTask): BookshelfReadableAdmissionSnapshot => this.view(task));
@@ -820,8 +861,13 @@ export class BookshelfViewModeHost {
   private snapshot: BookshelfViewModeSnapshot = { canonical: undefined };
   private generation = 0;
   private resetGeneration = 0;
-  constructor(private readonly store: WebDavCredentialStore = WebDavCredentialStore.instance,
-    private readonly prepare: () => Promise<void> = (): Promise<void> => ReaderThemeHost.prepareUserChange()) {}
+  private readonly store: WebDavCredentialStore;
+  private readonly prepare: () => Promise<void>;
+  constructor(store: WebDavCredentialStore = WebDavCredentialStore.instance,
+    prepare: () => Promise<void> = (): Promise<void> => ReaderThemeHost.prepareUserChange()) {
+    this.store = store;
+    this.prepare = prepare;
+  }
 
   async resetDefaults(owner: ReaderRuntimeOwner): Promise<void> {
     const context = this.store.bookshelfModeContextGeneration();

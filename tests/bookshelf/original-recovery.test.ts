@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
 import type { BookshelfManagementIntent } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 
@@ -17,7 +18,15 @@ const shim = new Map([
   ['@ohos.util', `import { randomUUID } from 'node:crypto'; export default { generateRandomUUID: randomUUID };`],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }'],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
-  ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway {}'],
+  ['../../../app/ReaderCoreGateway', `export class ReaderCoreGateway {
+    async loadBookshelf() { return { books: [], total: 0, projectionRevision: 'projected' }; }
+  }`],
+  ['../../../app/services/SourceService', 'export class SourceGateway {}'],
+  ['../../../app/services/WebDavCredentialStore', 'export class WebDavCredentialStore {}'],
+  ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
+  ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],
+  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
+  ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';
     export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`],
@@ -39,6 +48,8 @@ const hooks = registerHooks({
 });
 const { BookshelfManagementIntentStore } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts');
+const { BookshelfOperationOwner } =
+  await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts');
 hooks.deregister();
 
 const name = 'reader-bookshelf-management-intent-v1.json';
@@ -52,6 +63,46 @@ function receiptFor(original: BookshelfManagementIntent, data: Record<string, un
     method, outcome, data, ackFingerprint: SHA(JSON.stringify([method, outcome, data])),
   };
 }
+
+test('a reopening queues exact receipt lookup behind an interrupted cold bookshelf lookup', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-reopen-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const original: BookshelfManagementIntent = {
+    version: 1, operationId: '00000000-0000-4000-8000-000000000001/1', sequence: 1,
+    mutation: { method: 'bookshelf.remove', params: { sourceId: 'local', bookId: 'removed' } },
+  };
+  original.recordFingerprint = SHA(JSON.stringify(original));
+  await writeFile(join(dir, name), JSON.stringify(original));
+  const { promise: started, resolve: queryStarted } = Promise.withResolvers<void>();
+  const { promise: waiting, resolve: releaseQuery } = Promise.withResolvers<void>();
+  let queries = 0, firstCurrent = true;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: dir }), supportsCoreCapability: () => true,
+    async request(method: string, params: { operationId: string; expected: BookshelfManagementIntent }) {
+      assert.equal(method, 'bookshelf.management.mutation.query');
+      assert.equal(params.operationId, original.operationId);
+      assert.deepEqual(params.expected.mutation, original.mutation);
+      if (++queries === 1) {
+        queryStarted();
+        await waiting;
+      }
+      return { data: { head: null, receipt: null, canApplySameOriginal: true } };
+    },
+  } as unknown as ReaderRuntimeOwner;
+  const operation = new BookshelfOperationOwner(runtime);
+  const filter = { readingState: 'all', sourceKind: 'all' };
+  const cold = operation.recoverRemoval(filter, () => firstCurrent);
+  await started;
+  firstCurrent = false;
+  await operation.recoverRemoval(filter, current);
+  releaseQuery();
+  await cold;
+  for (let check = 0; check < 100 && operation.current().reconcileBusy; check++) await setImmediate();
+  assert.equal(queries, 2);
+  assert.equal(operation.current().removalMutation?.operationId, original.operationId);
+  assert.equal(operation.current().removalMutation?.canContinueOriginal, true);
+  assert.notEqual(await readFile(join(dir, name), 'utf8'), '');
+});
 
 test('the Host reserves one durable original before dispatch and reconciles a lost ACK on a new runtime', async context => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-original-'));

@@ -52,6 +52,7 @@ export struct ReaderStandardPage {
   private viewportOriginX: number = 0;
   private mounted: boolean = false;
   onViewportChange: (width: number, height: number) => void = (_width: number, _height: number): void => {};
+  onNativeListScrollStart: () => void = (): void => {};
   scroller: Scroller = new Scroller();
   editingHost: ReaderEditingVisibility | undefined = undefined;
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
@@ -250,6 +251,7 @@ export struct ReaderStandardPage {
           (): number => this.geometry.content.startInset))
         .onDisAppear((): void => this.editingScroll.unmount())
         .onAreaChange((): void => this.editingHost?.refresh())
+        .onScrollStart((): void => this.onNativeListScrollStart())
         .onDidScroll((): void => {
           try {
             const offset = this.scroller.currentOffset()?.yOffset;

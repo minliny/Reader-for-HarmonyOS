@@ -9,11 +9,14 @@ import {
   type ReaderNativeAlertOptions,
   type ReaderNativeAlertSpecId,
 } from '../../ui/platform/ReaderNativeAlertOwner';
-import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
-import type { BookRemovalDialogPresentation } from '../../features/bookshelf/presentation/BookRemovalDialogPresentation';
-import type { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
-import type { BookshelfReadPresentation } from '../../features/bookshelf/presentation/BookshelfReadPresentation';
+import { ReaderCoreGateway } from '../ReaderCoreGateway';
+import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
+import type {
+  BookRemovalDialogPresentation,
+  BookshelfDetailPresentation,
+  BookshelfGroupPresentation,
+  BookshelfReadPresentation,
+} from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { ReaderRoute } from '../navigation/ReaderNavigation';
 
@@ -36,7 +39,6 @@ export interface AppRouteOverlayDialogHost {
   readonly currentReaderPresentationIdentity: () => string;
   readonly transientFeedback: ReaderTransientFeedback;
   readonly nativeAlertOwner: ReaderNativeAlertOwner;
-  readonly bookshelfHost: BookshelfHost;
   readonly detailShelf: BookshelfDetailPresentation;
   readonly shelfRead: BookshelfReadPresentation;
   readonly shelfGroupPresentation: BookshelfGroupPresentation;
@@ -118,74 +120,43 @@ export function openAppBookRemovalDialog(
     mounting === host.mounting() && route === host.route() &&
     host.mountedOwner() === owner && host.isCurrentRuntime(owner) &&
     host.foreground() && !host.webCapturesInput();
-  host.bookRemovalConfirmation.open(message, current, action, (phase: 'open' | 'close', error: Object): void => {
-    hilog.warn(DOMAIN, 'Reader', 'Book removal dialog %{public}s failed: %{private}s', phase, errorMessageOf(error));
-  });
+  host.bookRemovalConfirmation.open(message, current, action);
 }
 
-export async function openAppCurrentDetailGroup(
-  host: AppRouteOverlayDialogHost,
-  identity: string,
-  focusId?: string,
-): Promise<void> {
-  const owner = host.mountedOwner();
-  const book = host.readingEntry.book;
-  if (owner === undefined || book === undefined || !host.readingEntry.inBookshelf ||
-    host.groupBlocked?.() === true ||
-    !(host.detailContentIsForeground() && host.isCurrentRuntime(owner) && host.detailShelf.isCurrent(identity))) return;
-  const mounting = host.mounting();
-  const navigation = host.navigationGeneration();
-  const current = (): boolean => host.route() === 'detail' && host.mountedOwner() === owner &&
-    host.isCurrentRuntime(owner) && host.mounting() === mounting && host.navigationGeneration() === navigation &&
-    host.detailShelf.isCurrent(identity) && host.readingEntry.inBookshelf &&
-    host.groupBlocked?.() !== true &&
+export async function openAppCurrentDetailGroup(host: AppRouteOverlayDialogHost, identity: string, focusId?: string): Promise<void> {
+  const owner = host.mountedOwner(), book = host.readingEntry.book;
+  if (owner === undefined || book === undefined) return;
+  const active = (): boolean => host.mountedOwner() === owner && host.isCurrentRuntime(owner) && host.detailShelf.isCurrent(identity);
+  await openAppShelfGroup(host, owner, book, identity, 'detail', active, host.detailContentIsForeground, focusId);
+}
+
+export async function openAppCurrentReaderGroup(host: AppRouteOverlayDialogHost, focusId?: string): Promise<void> {
+  const owner = host.currentReadingRuntime(), book = host.readingEntry.book, identity = host.currentReaderPresentationIdentity();
+  if (owner === undefined || book === undefined) return;
+  const active = (): boolean => host.currentReadingRuntime() === owner && host.readingEntry.sessionActive &&
+    host.currentReaderPresentationIdentity() === identity;
+  await openAppShelfGroup(host, owner, book, identity, 'reading', active, () => host.readerContentInputCurrent(identity), focusId);
+}
+
+async function openAppShelfGroup(host: AppRouteOverlayDialogHost, owner: ReaderRuntimeOwner, book: ReadingBookDetail,
+  identity: string, route: ReaderRoute, active: () => boolean, foreground: () => boolean, focusId?: string): Promise<void> {
+  const mounting = host.mounting(), navigation = host.navigationGeneration();
+  const current = (): boolean => host.route() === route && active() && host.mounting() === mounting &&
+    host.navigationGeneration() === navigation && host.readingEntry.inBookshelf && host.groupBlocked?.() !== true &&
     host.readingEntry.book?.sourceId === book.sourceId && host.readingEntry.book?.bookId === book.bookId;
+  if (!foreground() || !current()) return;
   try {
-    const shelfBook = await host.bookshelfHost.loadShelfBook(book.sourceId, book.bookId);
-    if (!current() || !host.detailContentIsForeground() || host.groupBlocked?.() === true || shelfBook === undefined ||
-      shelfBook.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
-    host.shelfGroupPresentation.open(owner, shelfBook, identity, current, (): void => {
+    const shelfBook = await new ReaderCoreGateway(owner).loadShelfBook(book.sourceId, book.bookId, current);
+    if (!current() || !foreground() || shelfBook?.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
+    host.shelfGroupPresentation.openGroup(owner, shelfBook, identity, current, (): void => {
       host.shelfRead.invalidate();
       host.refreshBookshelf();
     }, (message: string, admitted: () => boolean): void => {
       host.transientFeedback.show(() => host.ui(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
         (): boolean => host.foreground() && current() && admitted());
-    }, focusId, (): boolean => host.detailContentIsForeground() && current());
+    }, focusId, foreground);
   } catch (error) {
-    if (current()) hilog.warn(DOMAIN, 'Reader', 'Detail shelf group lookup: %{private}s', errorMessageOf(error));
-  }
-}
-
-export async function openAppCurrentReaderGroup(
-  host: AppRouteOverlayDialogHost,
-  focusId?: string,
-): Promise<void> {
-  const owner = host.currentReadingRuntime();
-  const book = host.readingEntry.book;
-  const identity = host.currentReaderPresentationIdentity();
-  if (owner === undefined || book === undefined || !host.readingEntry.sessionActive ||
-    !host.readingEntry.inBookshelf || host.groupBlocked?.() === true || !host.readerContentInputCurrent(identity)) return;
-  const mounting = host.mounting();
-  const navigation = host.navigationGeneration();
-  const current = (): boolean => host.route() === 'reading' && host.readingEntry.sessionActive &&
-    host.currentReadingRuntime() === owner && host.mounting() === mounting &&
-    host.navigationGeneration() === navigation && host.currentReaderPresentationIdentity() === identity &&
-    host.readingEntry.inBookshelf && host.groupBlocked?.() !== true &&
-    host.readingEntry.book?.sourceId === book.sourceId &&
-    host.readingEntry.book?.bookId === book.bookId;
-  try {
-    const shelfBook = await host.bookshelfHost.loadShelfBook(book.sourceId, book.bookId);
-    if (!current() || !host.readerContentInputCurrent(identity) || host.groupBlocked?.() === true || shelfBook === undefined ||
-      shelfBook.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
-    host.shelfGroupPresentation.open(owner, shelfBook, identity, current, (): void => {
-      host.shelfRead.invalidate();
-      host.refreshBookshelf();
-    }, (message: string, admitted: () => boolean): void => {
-      host.transientFeedback.show(() => host.ui(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
-        (): boolean => host.foreground() && current() && admitted());
-    }, focusId, (): boolean => host.readerContentInputCurrent(identity) && current());
-  } catch (error) {
-    if (current()) hilog.warn(DOMAIN, 'Reader', 'Reader shelf group lookup: %{private}s', errorMessageOf(error));
+    if (current()) hilog.warn(DOMAIN, 'Reader', 'Shelf group lookup: %{private}s', errorMessageOf(error));
   }
 }
 

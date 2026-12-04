@@ -2,13 +2,12 @@ import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBoo
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
 import type { BookGroup } from '../application/BookshelfManagementIntentStore';
-import { type BookRemovalDialogPresentation, type BookRemovalDialogHandle, BookshelfGroupPresentation,
+import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
 export type { LocalImportDialogState } from '../application/BookshelfFlowGateway';
@@ -16,63 +15,51 @@ export type { LocalImportDialogState } from '../application/BookshelfFlowGateway
 @Component
 export struct BookRemovalDialogHost {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  presentation?: BookRemovalDialogPresentation = undefined;
-  @State private id = 0;
-  @State private message = '';
-  private detach?: () => void = undefined;
+  @ObjectLink presentation: BookRemovalDialogPresentation;
 
-  aboutToAppear(): void {
-    this.detach = this.presentation?.attach((message: string, id: number): BookRemovalDialogHandle => {
-      const handle: BookRemovalDialogHandle = {
-        open: (): void => { this.id = id; this.message = message; },
-        close: (): boolean => {
-          if (this.id === id) this.id = 0;
-          return true;
-        },
-      };
-      return handle;
-    });
-  }
-  aboutToDisappear(): void { this.detach?.(); this.detach = undefined; }
   @Builder
-  private dialog(id: number) {
-    ReaderDialogHost({ scheme: this.scheme, overlayChromeToken: `book-removal:${id}`, overlayChromeOwner: 'book-removal',
-      overlayChromeMountId: id.toString(), overlayChromeAccepts: (): boolean => this.id === id,
-      onDismiss: (): void => { this.presentation?.dismiss(id); },
+  private dialog(opening: BookRemovalOpening) {
+    ReaderDialogHost({ scheme: this.scheme, overlayChromeToken: `book-removal:${opening.id}`, overlayChromeOwner: 'book-removal',
+      overlayChromeMountId: String(opening.id), overlayChromeAccepts: (): boolean => this.presentation.opening?.id === opening.id,
+      onDismiss: (): void => { this.presentation.dismiss(opening.id); },
       content: (width: number, _height: number): void => {
         ReaderDialogSurface({ specId: 'book-removal', containerWidthVp: width, title: '移出书架',
-          actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-            new DialogActionView('confirm', '移除', 'danger')],
+          actions: [new DialogActionView('cancel', '取消', 'default', true, true), new DialogActionView('confirm', '移除', 'danger')],
           onAction: (action: string): void => {
-            if (action === 'confirm') this.presentation?.confirm(id);
-            else this.presentation?.dismiss(id);
-          }, body: (): void => { Text(this.message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme)); } });
-      },
-    }).onDisAppear((): void => this.presentation?.nativeDismissed(id));
+            if (action === 'confirm') this.presentation.confirm(opening.id);
+            else this.presentation.dismiss(opening.id);
+          }, body: (): void => { Text(opening.message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme)); } });
+      } }).onDisAppear((): void => { this.presentation.dismiss(opening.id); });
   }
 
   build() {
-    if (this.id !== 0) {
-      ForEach([this.id], (id: number): void => { this.dialog(id); }, (id: number): string => id.toString());
+    if (this.presentation.opening !== undefined) {
+      ForEach([this.presentation.opening], (opening: BookRemovalOpening): void => this.dialog(opening),
+        (opening: BookRemovalOpening): string => String(opening.id));
     }
   }
 }
 
 @Component
 export struct BookshelfGroupDialog {
-  @ObjectLink presentation: BookshelfGroupPresentation;
+  @ObjectLink presentation: BookshelfManagementPresentation;
   @Prop recoveryTop: number = 0;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerAppForeground') private foreground: boolean = true;
   isInputAllowed?: () => boolean = undefined;
 
   private current(identity: string): boolean {
-    return this.foreground && this.presentation.identity === identity && (this.isInputAllowed?.() ?? true);
+    return this.foreground && this.presentation.groupIdentity === identity && (this.isInputAllowed?.() ?? true);
   }
-  private assign(identity: string, name: string): void {
-    if (this.current(identity) && !this.presentation.assigning && !this.presentation.snapshot.busy &&
-      this.presentation.snapshot.mutationBlocked !== true) void this.presentation.assignGroup(identity, name);
+  @Builder private choice(identity: string, name: string) {
+    ReaderButton({ label: name === '' ? '默认' : name, layout: 'full', scheme: this.scheme,
+      selectionSemantic: true, focusId: name === '' ? `reader-shelf-group:${identity}:default` : '',
+      primary: this.presentation.currentGroup() === name,
+      actionEnabled: this.current(identity) && !this.presentation.assigning &&
+        !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
+      onAction: (): void => { if (this.current(identity)) void this.presentation.assignGroup(identity, name); } });
   }
+
   @Builder
   private choices(identity: string, expected: number) {
     Column({ space: TOK_SPACE_SM }) {
@@ -84,23 +71,18 @@ export struct BookshelfGroupDialog {
         }, onSecondaryAction: (generation: number): void => {
           if (this.current(identity)) this.presentation.reconcile(identity, generation, true);
         } });
-      ReaderButton({ label: '默认', layout: 'full', scheme: this.scheme, selectionSemantic: true,
-        focusId: `reader-shelf-group:${identity}:default`, primary: this.presentation.currentGroup() === '',
-        actionEnabled: !this.presentation.assigning && !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
-        onAction: (): void => this.assign(identity, '') });
+      this.choice(identity, '');
       ForEach(this.presentation.snapshot.data.groups, (group: BookGroup): void => {
-        ReaderButton({ label: group.groupName, layout: 'full', scheme: this.scheme, primary: this.presentation.currentGroup() === group.groupName,
-          actionEnabled: !this.presentation.assigning && !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
-          onAction: (): void => this.assign(identity, group.groupName) });
-      }, (group: BookGroup): string => group.groupId.toString());
+        this.choice(identity, group.groupName);
+      }, (group: BookGroup): string => String(group.groupId));
     }.width('100%');
   }
   build() {
-    if (this.presentation.identity.length > 0) {
-      ForEach([this.presentation.identity], (identity: string): void => {
+    if (this.presentation.groupIdentity.length > 0) {
+      ForEach([this.presentation.groupIdentity], (identity: string): void => {
         ReaderDialogHost({ scheme: this.scheme, overlayChromeToken: `bookshelf-group:${identity}`,
           overlayChromeOwner: 'bookshelf-group', overlayChromeMountId: identity,
-          overlayChromeAccepts: (): boolean => this.presentation.identity === identity,
+          overlayChromeAccepts: (): boolean => this.presentation.groupIdentity === identity,
           onDismiss: (): void => { if (this.current(identity)) this.presentation.dismiss(identity); },
           content: (width: number, _height: number): void => {
             ReaderDialogSurface({ specId: 'shelf-group', containerWidthVp: width, title: '编辑分组', showCloseButton: true,
@@ -114,109 +96,79 @@ export struct BookshelfGroupDialog {
 }
 
 @Component
-export struct LocalImportDialog {
+export struct BookshelfImportScene {
+  @ObjectLink presentation: BookshelfMutationPresentation;
+  @Prop navigation: number = 0;
+  @Prop reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerAppForeground') private foreground: boolean = true;
-  @Prop state: LocalImportDialogState;
-  @Prop batch?: LocalImportBatch = undefined;
-  @Prop reduceMotion: boolean = false;
-  @Prop failureMessage: string = '';
-  @Prop selectionEnabled: boolean = true;
-  @Prop embeddedPreview: boolean = false;
-  @Prop selectionBlockedMessage: string = '';
-  @Prop originalPending: boolean = false;
-  @Prop recovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
-  onReconcile: (generation: number) => void = (_generation: number): void => {};
-  onSelectFiles: (mayOpenPicker: () => boolean) => void = (_mayOpenPicker: () => boolean): void => {};
-  onClose: () => void = (): void => {};
-  private mounted = false;
-  private selected = false;
+  canRestoreFocus: () => boolean = (): boolean => false;
 
-  aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
-  private canClose(): boolean { return this.state === 'fileSelection' || this.state === 'result'; }
-  private actions(): DialogActionView[] {
-    if (this.state === 'fileSelection') return [new DialogActionView('close', '取消'), new DialogActionView('choose', '选择文件', 'primary',
-      this.selectionEnabled && this.foreground, true, 'reader-local-import-file-selection')];
-    if (this.state === 'result') return [new DialogActionView('close', '完成', 'primary', true, true)];
-    return [];
+  private closeable(): boolean {
+    const state = this.presentation.snapshot.importPresentation?.state;
+    return state === 'fileSelection' || state === 'result';
   }
-  private action(id: string): void {
-    if (!this.mounted || !this.foreground) return;
-    if (id === 'close' && this.canClose()) this.onClose();
-    if (id !== 'choose' || this.state !== 'fileSelection' || !this.selectionEnabled || this.selected) return;
-    this.selected = true;
-    try {
-      this.onSelectFiles((): boolean => this.mounted && this.foreground && this.selectionEnabled &&
-        (this.state === 'fileSelection' || this.state === 'pickerOpening'));
-    } finally { this.selected = false; }
+
+  private actions(state: LocalImportDialogState): DialogActionView[] {
+    if (state === 'fileSelection') return [new DialogActionView('close', '取消'),
+      new DialogActionView('choose', '选择文件', 'primary', this.foreground && this.presentation.importBlockMessage() === '',
+        true, 'reader-local-import-file-selection')];
+    return state === 'result' ? [new DialogActionView('close', '完成', 'primary', true, true)] : [];
   }
 
   @Builder
-  private message() {
+  private message(identity: number, navigation: number, state: LocalImportDialogState, batch?: LocalImportBatch) {
     Column({ space: TOK_SPACE_SM }) {
-      if (this.state === 'pickerOpening' || this.state === 'importing') {
+      if (state === 'pickerOpening' || state === 'importing') {
         ReaderPageState({ variant: 'inline', padded: false, loading: true,
-          message: this.state === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
-      } else if (this.state === 'result' && this.batch !== undefined) {
-        Text(`已导入 ${this.batch.imported} 本 · 未导入 ${this.batch.failed} 本`).fontColor(readerAppColor('TOK_INK', this.scheme));
-        ForEach(this.batch.items, (item: LocalImportItem): void => {
+          message: state === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
+      } else if (state === 'result' && batch !== undefined) {
+        Text(`已导入 ${batch.imported} 本 · 未导入 ${batch.failed} 本`).fontColor(readerAppColor('TOK_INK', this.scheme));
+        ForEach(batch.items, (item: LocalImportItem): void => {
           Column() {
             Text(item.fileName).fontColor(readerAppColor('TOK_MUTED', this.scheme));
             Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
           }.width('100%').alignItems(HorizontalAlign.Start);
         });
-      } else Text('选择 TXT 或 EPUB 文件，每次最多 50 个。').fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      if (this.failureMessage.length > 0 || this.selectionBlockedMessage.length > 0) {
-        ReaderPageState({ variant: 'inline', padded: false,
-          message: this.failureMessage.length > 0 ? this.failureMessage : this.selectionBlockedMessage });
+      } else {
+        Text('选择 TXT 或 EPUB 文件，每次最多 50 个。').fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
-      ReaderRecoveryNotice({ view: this.recovery, actionLabel: '核对导入', onReconcile: this.onReconcile });
+      if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
+        ReaderPageState({ variant: 'inline', padded: false,
+          message: this.presentation.snapshot.importFailureMessage || this.presentation.importBlockMessage() });
+      }
+      ReaderRecoveryNotice({ view: this.presentation.importRecovery(), actionLabel: '核对导入',
+        onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, identity, navigation); } });
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
   @Builder
-  private card(width: number) {
-    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: width, title: this.state === 'result' ? '导入完成' : '导入本地书籍',
-      closeNativeId: 'reader-local-import-close',
-      actions: this.actions(), showCloseButton: this.canClose(), onClose: this.onClose,
-      onAction: (id: string): void => this.action(id), body: (): void => { this.message(); } });
+  private card(width: number, identity: number, navigation: number, state: LocalImportDialogState) {
+    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: width, title: state === 'result' ? '导入完成' : '导入本地书籍',
+      closeNativeId: 'reader-local-import-close', actions: this.actions(state), showCloseButton: this.closeable(),
+      onClose: (): void => this.presentation.dismissImport(identity, navigation),
+      onAction: (action: string): void => {
+        if (!this.foreground || this.presentation.snapshot.importIdentity !== identity) return;
+        if (action === 'close' && this.closeable()) this.presentation.dismissImport(identity, navigation);
+        else if (action === 'choose' && this.presentation.snapshot.importPresentation?.state === 'fileSelection')
+          void this.presentation.selectImport(identity, navigation, (): boolean => this.foreground &&
+            this.presentation.importBlockMessage() === '' && this.presentation.snapshot.importIdentity === identity);
+      }, body: (): void => { this.message(identity, navigation, state, this.presentation.snapshot.importPresentation?.batch); } });
   }
-  build() {
-    if (this.embeddedPreview) this.card(360);
-    else {
-      ReaderDialogHost({ scheme: this.scheme, dismissible: this.canClose(), overlayChromeToken: 'local-import',
-        overlayChromeOwner: 'local-import', overlayChromeMountId: 'local-import', overlayChromeAccepts: (): boolean => this.mounted,
-        onDismiss: (): void => { if (this.canClose()) this.onClose(); },
-        content: (width: number, _height: number): void => { this.card(width); } });
-    }
-  }
-}
-
-@Component
-export struct BookshelfImportScene {
-  @ObjectLink presentation: BookshelfMutationPresentation;
-  @Prop navigation: number = 0;
-  @Prop reduceMotion: boolean = false;
-  canRestoreFocus: () => boolean = (): boolean => false;
 
   build() {
     if (this.presentation.snapshot.importPresentation !== undefined) {
       ForEach([this.presentation.snapshot.importIdentity], (identity: number): void => {
-        this.dialog(identity, this.navigation);
-      }, (identity: number): string => identity.toString());
+        ReaderDialogHost({ scheme: this.scheme, dismissible: this.closeable(),
+          overlayChromeToken: `local-import:${identity}`,
+          overlayChromeOwner: 'local-import', overlayChromeMountId: String(identity),
+          overlayChromeAccepts: (): boolean => this.presentation.snapshot.importIdentity === identity,
+          onDismiss: (): void => { if (this.closeable()) this.presentation.dismissImport(identity, this.navigation); },
+          content: (width: number, _height: number): void => {
+            this.card(width, identity, this.navigation, this.presentation.snapshot.importPresentation?.state ?? 'fileSelection');
+          } });
+      }, (identity: number): string => String(identity));
     }
-  }
-  @Builder
-  private dialog(identity: number, navigation: number) {
-    LocalImportDialog({ state: this.presentation.snapshot.importPresentation?.state ?? 'fileSelection',
-      batch: this.presentation.snapshot.importPresentation?.batch, reduceMotion: this.reduceMotion,
-      failureMessage: this.presentation.snapshot.importFailureMessage, selectionEnabled: this.presentation.importBlockMessage() === '',
-      selectionBlockedMessage: this.presentation.importBlockMessage(), recovery: this.presentation.importRecovery(),
-      originalPending: this.presentation.snapshot.action === 'import' && this.presentation.hasUnknownWrite(),
-      onReconcile: (generation: number): void => { void this.presentation.reconcile(generation, identity, navigation); },
-      onSelectFiles: (mayOpenPicker: () => boolean): void => { void this.presentation.selectImport(identity, navigation, mayOpenPicker); },
-      onClose: (): void => this.presentation.dismissImport(identity, navigation) });
   }
 }

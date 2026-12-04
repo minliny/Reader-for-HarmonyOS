@@ -2,8 +2,8 @@ import { readerKeyboardHostBottom } from '../../ui/layout/ReaderKeyboardGeometry
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
-import { BookshelfDetailNotice } from '../../features/bookshelf/ui/BookshelfDetailNotice';
-import { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
+import { BookshelfDetailNotice } from '../../features/bookshelf/ui/BookshelfScene';
+import { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import { ReaderRecoveryGroup } from '../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../ui/feedback/ReaderRecoveryNotice';

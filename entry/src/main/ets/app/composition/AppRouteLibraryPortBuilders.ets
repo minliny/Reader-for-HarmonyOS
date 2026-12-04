@@ -1,20 +1,11 @@
 import { FrameCallback } from '@kit.ArkUI';
+import type { BookshelfDetailPresentation, BookshelfManagementPresentation, BookshelfMutationPresentation, BookshelfMutationScope, BookshelfProjectionScene, BookshelfReadPorts, BookshelfReadPresentation, BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ShelfBook, BookshelfState } from '../ReaderCoreGatewayTypes';
-import type { BookshelfDataState, BookshelfFilter } from '../../features/bookshelf/application/BookshelfFlowGateway';
-import type { BookshelfCatalogOwner } from '../../features/bookshelf/application/BookshelfCatalogOwner';
+import type { BookshelfDataState, BookshelfFilter, BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
-import type { BookshelfProjectionOwner, BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfProjectionOwner';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
-import type { BookshelfCatalogPorts, BookshelfCatalogPresentation } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfDetailPresentation, BookshelfDetailScope } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
-import type { BookshelfManagementPresentation } from '../../features/bookshelf/presentation/BookshelfManagementPresentation';
-import type { BookshelfMutationPresentation, BookshelfMutationScope } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
-import type { BookshelfProjectionScene, BookshelfReadPorts, BookshelfReadPresentation } from '../../features/bookshelf/presentation/BookshelfReadPresentation';
-import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfViewState';
-import type { BookshelfDetailScenePorts } from '../../features/bookshelf/ui/BookshelfDetailScene';
-import type { BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
+import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
@@ -74,9 +65,9 @@ export interface AppRouteLibraryPortHost {
   readonly bookshelfHost: () => BookshelfHost;
   readonly shelfRead: () => BookshelfReadPresentation;
   readonly shelfMutations: () => BookshelfMutationPresentation;
-  readonly shelfCatalog: () => BookshelfCatalogPresentation;
+  readonly checkBookshelfCatalog: (books: ShelfBook[], automatic: boolean) => void;
+  readonly reconcileBookshelfCatalog: (generation: number) => void;
   readonly shelfManagement: () => BookshelfManagementPresentation;
-  readonly shelfGroupPresentation: () => BookshelfGroupPresentation;
   readonly detailShelf: () => BookshelfDetailPresentation;
   readonly readingEntry: () => ReadingEntryPresentation;
   readonly readingEntryActions: () => ReaderReadingEntryActions;
@@ -132,7 +123,6 @@ export interface AppRouteLibraryPortHost {
 export function buildShelfReadPorts(host: AppRouteLibraryPortHost): BookshelfReadPorts {
   return {
     scene: (): BookshelfProjectionScene | undefined => host.bookshelfProjectionScene(),
-    projection: (owner: ReaderRuntimeOwner): BookshelfProjectionOwner | undefined => host.bookshelfHost().projection(owner),
     sources: (): BookshelfNamedSource[][] => [
       host.librarySearch().host.sources(),
       host.sourceJourney().snapshot().sources,
@@ -165,6 +155,15 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
     readSelection: (): Promise<BookshelfState | undefined> => host.shelfRead().selection(),
     shelfProjection: (): BookshelfProjectionSnapshot => host.shelfRead().snapshot,
     readingActive: (): boolean => host.readingEntry().sessionActive,
+    detailBook: (): ReadingBookDetail | undefined => host.readingEntry().book,
+    detailSession: (): RemoteReadingSession | undefined => host.readingEntry().session,
+    inBookshelf: (): boolean => host.readingEntry().inBookshelf,
+    detailBlocked: (book: ReadingBookDetail): boolean => host.readingEntry().sessionActive ||
+      host.sourceSwitchPresentation().pending !== undefined || host.sourceSwitchPresentation().host()?.blocksExit(book) === true ||
+      host.readingEntry().offlineOperationActive,
+    setMembership: (membership: boolean): void => { host.readingEntry().inBookshelf = membership; },
+    refreshSearchMembership: (): void => host.refreshSearchShelfMembership(),
+    showFailure: (title: string, message: string): void => host.showReadingFailure(title, message),
     selectionMatches: (selection: BookshelfState, current: () => boolean, filter?: BookshelfFilter): Promise<boolean | undefined> =>
       host.shelfRead().selectionMatches(selection, current, filter),
     confirmRemoval: (message: string, action: () => void): void => host.openBookRemovalDialog(message, action),
@@ -174,55 +173,6 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
       host.transientFeedback.show(() => host.ui(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
         (): boolean => host.foreground() && current());
     },
-  };
-}
-
-export function buildShelfCatalogPorts(host: AppRouteLibraryPortHost): BookshelfCatalogPorts {
-  return {
-    scene: (): BookshelfProjectionScene | undefined => host.bookshelfProjectionScene(),
-    catalog: (owner: ReaderRuntimeOwner): BookshelfCatalogOwner | undefined => host.bookshelfHost().catalog(owner),
-    automaticAllowed: (): boolean => host.settingsPresentation().autoCheckUpdateEnabled() &&
-      !host.readingEntry().sessionActive && host.foreground(),
-    revision: (): string => host.shelfRead().snapshot.revision,
-    filter: (): BookshelfFilter => host.shelfRead().filter(),
-    project: (state: BookshelfDataState): void => {
-      host.shelfRead().invalidate();
-      host.shelfRead().accept(state, true);
-    },
-    prefetch: (session: RemoteReadingSession, current: () => boolean, owner: ReaderRuntimeOwner): Promise<void> =>
-      host.readingCommits().prefetch(session, undefined, current, owner),
-    feedback: (message: string, current: () => boolean): void => {
-      host.transientFeedback.show(() => host.ui(),
-        { message, duration: READER_FEEDBACK_EXTENDED_MS }, (): boolean => host.foreground() && current());
-    },
-  };
-}
-
-export function buildDetailShelfScope(host: AppRouteLibraryPortHost): BookshelfDetailScope {
-  return {
-    owner: (): ReaderRuntimeOwner | undefined => host.mountedOwner(),
-    isCurrentOwner: (owner: ReaderRuntimeOwner | undefined): boolean => host.isCurrentRuntime(owner),
-    retired: (): boolean => host.retired(),
-    route: (): string => host.route(),
-    generation: (): number => host.navigationGeneration(),
-    mounting: (): number => host.mounting(),
-    book: (): ReadingBookDetail | undefined => host.readingEntry().book,
-    session: (): RemoteReadingSession | undefined => host.readingEntry().session,
-    inBookshelf: (): boolean => host.readingEntry().inBookshelf,
-    blocked: (book: ReadingBookDetail): boolean => host.readingEntry().sessionActive ||
-      host.sourceSwitchPresentation().pending !== undefined || host.sourceSwitchPresentation().host()?.blocksExit(book) === true ||
-      host.readingEntry().offlineOperationActive,
-    host: (): BookshelfHost => host.bookshelfHost(),
-    mutations: (): BookshelfMutationPresentation => host.shelfMutations(),
-    filter: (): BookshelfFilter => host.shelfRead().filter(),
-    setMembership: (membership: boolean): void => { host.readingEntry().inBookshelf = membership; },
-    refreshBookshelf: (): void => host.refreshBookshelf(),
-    refreshSearchMembership: (): void => host.refreshSearchShelfMembership(),
-    invalidateProjection: (): void => host.invalidateBookshelfProjection(),
-    applyProjection: (shelf: BookshelfDataState): void => host.applyBookshelfState(shelf),
-    confirm: (message: string, action: () => void): void => host.openBookRemovalDialog(message, action),
-    showFailure: (title: string, message: string): void => host.showReadingFailure(title, message),
-    postFrame: (action: () => void): void => host.ui().postFrameCallback(new ReaderNavigationBackfillFrame(action)),
   };
 }
 
@@ -238,9 +188,8 @@ export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderL
     ownsRuntime: (owner: ReaderRuntimeOwner): boolean => host.isCurrentRuntime(owner),
     shelfHost: (): BookshelfHost => host.bookshelfHost(),
     management: (): BookshelfManagementPresentation => host.shelfManagement(),
-    group: (): BookshelfGroupPresentation => host.shelfGroupPresentation(),
     read: (): BookshelfReadPresentation => host.shelfRead(),
-    catalog: (): BookshelfCatalogPresentation => host.shelfCatalog(),
+    checkCatalog: host.checkBookshelfCatalog,
     preparePersistedShelf: (): void => host.preparePersistedShelfBooks(),
     emptyShelfReady: (): void => host.traceStartupStage('shelf.empty-model-ready', 'ready'),
     mutations: (): BookshelfMutationPresentation => host.shelfMutations(),
@@ -256,7 +205,6 @@ export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderL
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     refreshMembership: (): void => host.refreshSearchShelfMembership(),
     refreshShelf: (): void => host.refreshBookshelf(),
-    readbackOnBookshelf: (): void => host.detailShelf().readbackOnBookshelf(),
     showDiscover: (): void => host.openDiscover(true),
     feedback: (message: string, current: () => boolean): void => {
       host.transientFeedback.show(() => host.ui(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
@@ -370,6 +318,8 @@ export function buildBookshelfScenePorts(
     takeDetailReturnFocus: (navigation: number): BookshelfDetailReturnFocus | undefined =>
       host.navigationOwner.takeReturnedBookshelfFocus(navigation),
     openGroup: (book: ShelfBook, focusTarget?: string): void => host.libraryJourney().openShelfGroup(book, focusTarget),
+    checkCatalog: host.checkBookshelfCatalog,
+    reconcileCatalog: host.reconcileBookshelfCatalog,
   };
 }
 

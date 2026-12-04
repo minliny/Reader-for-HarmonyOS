@@ -6,13 +6,17 @@ import { ReaderJourneyRecoveryNotices } from '../app/composition/ReaderJourneyRe
 import { ReaderLayoutDebugOverlay } from '../app/composition/ReaderLayoutDebugOverlay';
 import type { ReaderSourceSwitchActions } from '../app/composition/ReaderSourceSwitchActions';
 import { ReaderSourceSwitchSurfaces } from '../app/composition/ReaderSourceSwitchSurfaces';
-import { BookRemovalDialogHost } from '../features/bookshelf/ui/BookRemovalDialogHost';
-import { BookshelfGroupDialog } from '../features/bookshelf/ui/BookshelfGroupDialog';
-import { BookshelfImportScene } from '../features/bookshelf/ui/BookshelfImportScene';
-import type { BookRemovalDialogPresentation } from '../features/bookshelf/presentation/BookRemovalDialogPresentation';
-import type { BookshelfDetailPresentation } from '../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfGroupPresentation } from '../features/bookshelf/presentation/BookshelfGroupPresentation';
-import type { BookshelfMutationPresentation } from '../features/bookshelf/presentation/BookshelfMutationPresentation';
+import {
+  BookRemovalDialogHost,
+  BookshelfGroupDialog,
+  BookshelfImportScene,
+} from '../features/bookshelf/ui/BookshelfDialogs';
+import type {
+  BookRemovalDialogPresentation,
+  BookshelfDetailPresentation,
+  BookshelfGroupPresentation,
+  BookshelfMutationPresentation,
+} from '../features/bookshelf/presentation/BookshelfPresentations';
 import type { MangaSourceSwitchPresentation } from '../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { ReadingEntryPresentation } from '../features/reading/presentation/ReadingEntryPresentation';
 import type { SourceSwitchPresentation } from '../features/source/presentation/SourceSwitchPresentation';

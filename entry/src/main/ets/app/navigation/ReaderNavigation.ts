@@ -1,6 +1,6 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfViewState';
+import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { SharedDownloadOpeningIntent, SharedDownloadReturnState } from '../../features/downloads/presentation/SharedDownloadUiContract';
 import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
 import type { SettingsPane } from '../../features/settings/presentation/SettingsNavigationItems.ts';
