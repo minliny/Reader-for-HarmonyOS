@@ -947,7 +947,7 @@ export const journeys = {
     const more = { ...enabled(/^source-back:\d+:tools:header$/u), clickable: 'true' };
     const sourceName = text(/^ReaderNovel[AB]$/u);
     await ui.tap('进入书源管理，核对公开书源', enabled('reader-settings-source-management'), {
-      route: 'source', all: [source, sourceName, more], requiredRules: ['R8', 'R12', 'R13'],
+      route: 'source', all: [source, sourceName, more], requiredRules: ['R8', 'R12', 'R13'], screenCapture: true,
     });
     await ui.tap('展开书源分组选择器', enabled('reader-source-group-trigger'), {
       route: 'source', all: [id('reader-source-group-panel'), id('reader-source-group-search')],
@@ -1028,7 +1028,7 @@ export const journeys = {
     const item = enabled('reader-source-batch-row:https://v9-import.reader-journeys.invalid');
     const remove = id('reader-source-batch-delete');
     const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true' };
-    await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [item, remove] });
+    await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [item, remove], screenCapture: true });
     await ui.tap('选定独立样本', item, { route: 'source', all: [selected(item), enabled(remove.id)] });
     await ui.tap('打开删除确认，要求只有一个公开样本', enabled(remove.id), {
       route: 'source', all: [text(/^确定删除所选 1 个书源/u), action('删除')], requiredRules: ['R9', 'R10'],

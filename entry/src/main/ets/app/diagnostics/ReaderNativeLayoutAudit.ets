@@ -342,7 +342,7 @@ export class ReaderNativeLayoutAudit {
         nativeBooleanProperty(node, READER_LAYOUT_CLOSE_CONTROL)),
       paintedLeaf: leaf && (PAINT_LEAF_TYPES.includes(type) || mayPaint(attrs?.backgroundColor) ||
         linearGradientMayPaint(attrs?.linearGradient)),
-      paintedCover: !interactive && behavior === 'none' && opacity >= 0.5 &&
+      paintedCover: leaf && !interactive && behavior === 'none' && opacity >= 0.5 &&
         (mayPaint(attrs?.backgroundColor) || linearGradientMayPaint(attrs?.linearGradient)),
       surfaceHint,
       nativePopupBounds: surfaceHint?.nativePopupBubble === true ? nativePopupBubbleBounds(context, node, bounds) : undefined,
@@ -586,9 +586,13 @@ export class ReaderNativeLayoutAudit {
     const readingPaletteChecks = evaluateReaderIslandContrast(readerIslandContrastPalette(appScheme),
       paper === undefined ? [] : [paper]);
     const compactViewport = metrics.windowRect.width > 0 && metrics.windowRect.width < 600;
+    const sourceContent = this.byId.get('reader-source-content');
+    const sourceManagementVisible = route === 'source' &&
+      sourceContent !== undefined && sourceContent.opacity >= .1 && hasArea(sourceContent.bounds);
     const expectDock = route === 'detail' ||
       route === 'bookshelfMultiSelect' ||
-      route === 'sourceManagement' ||
+      route === 'rssEntryDetail' ||
+      sourceManagementVisible ||
       (compactViewport && (route === 'bookshelf' || route === 'discover' || route === 'rss' || route === 'settings'));
     return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
       readingPaletteChecks, readingPaletteSource: paper === undefined ? appScheme : `${appScheme}/${paper.id}`,

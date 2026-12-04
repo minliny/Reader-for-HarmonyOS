@@ -431,7 +431,52 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
   }
 }
 
+function higherZIndexSubtree(
+  cover: LayoutInvariantNativeNode,
+  target: LayoutInvariantNativeNode,
+  byKey: Map<string, LayoutInvariantNativeNode>,
+): boolean {
+  if (cover.key === target.key) return false;
+  if (cover.parentKey.length > 0 && cover.parentKey === target.parentKey) {
+    return (cover.zIndex ?? 0) > (target.zIndex ?? 0);
+  }
+  const targetAncestors = new Set<string>();
+  const targetChildOf = new Map<string, LayoutInvariantNativeNode>();
+  const visitedTarget = new Set<string>();
+  let cur: LayoutInvariantNativeNode | undefined = target;
+  let steps = 0;
+  while (cur !== undefined && steps < 128 && !visitedTarget.has(cur.key)) {
+    visitedTarget.add(cur.key);
+    if (cur.parentKey.length === 0) break;
+    targetAncestors.add(cur.parentKey);
+    targetChildOf.set(cur.parentKey, cur);
+    cur = byKey.get(cur.parentKey);
+    steps += 1;
+  }
+  if (targetAncestors.has(cover.key)) return false;
+
+  const visitedCover = new Set<string>();
+  let node: LayoutInvariantNativeNode | undefined = cover;
+  steps = 0;
+  while (node !== undefined && steps < 128 && !visitedCover.has(node.key)) {
+    visitedCover.add(node.key);
+    if (node.key === target.key) return false;
+    if (node.parentKey.length > 0 && targetChildOf.has(node.parentKey)) {
+      const targetBranch = targetChildOf.get(node.parentKey);
+      if (targetBranch !== undefined && targetBranch.key !== node.key) {
+        return (node.zIndex ?? 0) > (targetBranch.zIndex ?? 0);
+      }
+      return false;
+    }
+    node = node.parentKey.length > 0 ? byKey.get(node.parentKey) : undefined;
+    steps += 1;
+  }
+  return false;
+}
+
 function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+  const byKey = new Map<string, LayoutInvariantNativeNode>();
+  for (const node of sample.nodes) byKey.set(node.key, node);
   const siblings = new Map<string, LayoutInvariantNativeNode[]>();
   const paintedCovers: LayoutInvariantNativeNode[] = [];
   const crossLayerTargets: LayoutInvariantNativeNode[] = [];
@@ -513,8 +558,7 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
   for (const target of crossLayerTargets) {
     const rect = target.bounds as LayoutInvariantRect;
     for (const cover of paintedCovers) {
-      if (cover.key === target.key || cover.parentKey !== target.parentKey || cover.parentKey.length === 0) continue;
-      if ((cover.zIndex ?? 0) <= (target.zIndex ?? 0)) continue;
+      if (!higherZIndexSubtree(cover, target, byKey)) continue;
       if (cover.bounds !== undefined && overlaps(cover.bounds, rect, 4)) {
         add(result.violations, 'R13', target.id, `occluded by higher-zIndex painted cover ${cover.id}`);
       }

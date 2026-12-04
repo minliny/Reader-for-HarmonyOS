@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { layoutReceiptProblem } from '../../scripts/lib/vm-journey-evidence.mjs';
 import { evaluateLayoutInvariants, type LayoutInvariantRect } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_LABEL_TEXT_ID,
@@ -423,4 +426,38 @@ test('R13 catches cross-zIndex painted veil occlusion and non-dock control occlu
     ],
   });
   assert.deepEqual(occludedAction.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'list-row-action']]);
+
+  const nestedVeiled = gate({
+    nodes: [
+      leaf('Stack', 'scaffold', rect(0, 0, 320, 600), { parentKey: '', interactive: false }),
+      leaf('Stack', 'content-host', rect(0, 0, 320, 600), { parentKey: 'scaffold', zIndex: 0, interactive: false }),
+      leaf('Text', 'nested-label', rect(40, 540, 120, 24), { parentKey: 'content-host' }),
+      leaf('Column', 'footer-carrier', rect(0, 518, 320, 82), { parentKey: 'scaffold', zIndex: 20, interactive: false }),
+      leaf('Stack', 'veil-wrapper', rect(0, 518, 320, 82), { parentKey: 'footer-carrier', interactive: false }),
+      leaf('Column', 'nested-veil', rect(0, 518, 320, 82), {
+        parentKey: 'veil-wrapper', interactive: false, hitTest: 'none', paintedCover: true,
+      }),
+    ],
+  });
+  assert.deepEqual(nestedVeiled.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'nested-label']]);
+
+  const ancestorPaintedContainer = gate({
+    nodes: [
+      leaf('Column', 'card-container', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+      }),
+      leaf('Text', 'card-title', rect(40, 200, 120, 24), { parentKey: 'card-container', zIndex: 0 }),
+    ],
+  });
+  assert.deepEqual(ancestorPaintedContainer.violations, []);
+});
+
+test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source and rssEntryDetail)', () => {
+  const auditPath = fileURLToPath(new URL('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets', import.meta.url));
+  const source = fs.readFileSync(auditPath, 'utf8');
+  assert.equal(source.includes("route === 'sourceManagement'"), false);
+  assert.match(source, /route === 'source'/);
+  assert.match(source, /reader-source-content/);
+  assert.match(source, /route === 'rssEntryDetail'/);
+  assert.match(source, /paintedCover:\s*leaf\s*&&/);
 });
