@@ -11,8 +11,9 @@ import {
 } from './ReaderControlDirectoryHost';
 import { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
-import { type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
-import { type ReaderPageTurnDeferredEffects } from './ReaderPageTurnSettlementHost';
+import {
+  type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost, type ReaderPageTurnDeferredEffects,
+} from './ReaderPageTurnRuntimeHost';
 import {
   type ReaderChapterAcquisitionScope, ReaderReadingChapterAcquisitionHost,
 } from './ReaderReadingChapterAcquisitionHost';

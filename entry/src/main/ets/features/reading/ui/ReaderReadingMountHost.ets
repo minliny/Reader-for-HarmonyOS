@@ -8,7 +8,9 @@ import type {
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
-import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
+import type {
+  ReaderPageTurnInputHost, ReaderPageTurnSettlementHost, ReaderPageTurnPreparationHost,
+} from './ReaderPageTurnRuntimeHost';
 import type {
   ReaderReadingMountHostPort,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
@@ -39,8 +41,6 @@ import type { ReaderControlVerificationSession } from './ReaderControlVerificati
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
@@ -627,7 +627,7 @@ export class ReaderReadingMountHost implements ReaderReadingMountHostPort<Readin
       snapshot.appearanceKey !== JSON.stringify(layout.appearance) ||
       snapshot.settingsKey !== JSON.stringify(layout.settings) ||
       snapshot.densityPixels !== ReaderWindowCoordinator.metrics().densityPixels ||
-      snapshot.layoutKey !== this.layoutSignature()) return false;
+      snapshot.layoutKey !== this.scene.layoutSignature()) return false;
     const retainedDraft = snapshot.context.paginationDraft;
     const retainedKey: ReadingPaginationKey = {
       sourceId: route.sourceId, bookId: route.bookId, chapterIndex: snapshot.context.chapter.chapterIndex,
@@ -709,7 +709,7 @@ export class ReaderReadingMountHost implements ReaderReadingMountHostPort<Readin
       capture.paragraphCount, (): ReaderMaterializedChapterContext => capture.captureContext(),
       (key: ReadingPaginationKey): boolean => capture.matchesCurrentPagination(key),
       (): string => JSON.stringify(this.layout().appearance), (): string => JSON.stringify(this.layout().settings),
-      (): string => this.layoutSignature(), (): number => ReaderWindowCoordinator.metrics().densityPixels,
+      (): string => this.scene.layoutSignature(), (): number => ReaderWindowCoordinator.metrics().densityPixels,
       this.navigation, this.catalogPending,
     ));
   }

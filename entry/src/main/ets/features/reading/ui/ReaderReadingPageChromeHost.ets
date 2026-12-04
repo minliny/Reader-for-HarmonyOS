@@ -22,7 +22,7 @@ import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
-import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
+import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnRuntimeHost';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReadingChromeRenderSnapshot, ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';
 import type { ReaderRetainedChapterFrame } from './ReaderReadingHostContracts';

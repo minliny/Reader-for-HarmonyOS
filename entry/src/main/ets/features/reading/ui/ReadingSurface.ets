@@ -163,7 +163,7 @@ export struct ReadingSurface {
                 Blank().height(this.appearance.paragraphSpacing);
               }
               if (readerReadingImageSource(this.currentFragment(fragment)) !== undefined) {
-                Image(readerReadingImageSource(this.currentFragment(fragment)))
+                Image(readerReadingImageSource(this.currentFragment(fragment))!)
                   .syncLoad(this.snapshotSynchronousImages)
                   .width(`${this.currentFragment(fragment).imageWidthBasisPoints / 100}%`)
                   .height(this.currentFragment(fragment).imageHeight)

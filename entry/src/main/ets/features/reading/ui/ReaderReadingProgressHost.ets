@@ -21,8 +21,7 @@ import type { ReaderControlSessionState } from './ReaderControlSessionState';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import { cancelReaderPagePan } from './ReaderPageGestureState';
-import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
+import type { ReaderPageTurnInputHost, ReaderPageTurnSettlementHost } from './ReaderPageTurnRuntimeHost';
 import type {
   ReaderReadingMountHostPort,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,

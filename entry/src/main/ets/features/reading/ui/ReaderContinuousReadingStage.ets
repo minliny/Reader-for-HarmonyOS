@@ -222,7 +222,7 @@ export struct ReaderContinuousReadingStage {
                 Blank().height(this.appearance.paragraphSpacing);
               }
               if (readerReadingImageSource(fragment) !== undefined) {
-                Image(readerReadingImageSource(fragment))
+                Image(readerReadingImageSource(fragment)!)
                   .width(`${fragment.imageWidthBasisPoints / 100}%`)
                   .height(fragment.imageHeight)
                   .objectFit(ImageFit.Contain)

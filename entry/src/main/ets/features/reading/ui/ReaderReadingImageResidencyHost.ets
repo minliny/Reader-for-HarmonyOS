@@ -10,7 +10,7 @@ import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentat
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
+import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnRuntimeHost';
 import type {
   ReaderReadingMountHostPort as ReaderReadingMountHost,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
