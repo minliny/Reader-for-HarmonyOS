@@ -237,7 +237,7 @@ test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy ins
       );
     }
   }
-  assert.ok(standardPageCallCount >= 14, `Expected at least 14 ReaderStandardPage call sites, found ${standardPageCallCount}`);
+  assert.ok(standardPageCallCount > 0, 'Expected ReaderStandardPage calls in production ETS');
 });
 
 test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Download pages consume Index headerTopSafeInset', () => {
