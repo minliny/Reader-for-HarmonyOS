@@ -12,9 +12,8 @@ import type { BookshelfMutationPresentation } from '../../features/bookshelf/pre
 import type {
   LibrarySearchBackConsumer, LibrarySearchMode, LibrarySearchPresentation,
 } from '../../features/search/presentation/LibrarySearchPresentation';
-import type { SearchWriteLease } from '../../features/search/application/SearchOrchestrator';
+import type { SearchHost, SearchWriteLease } from '../../features/search/application/SearchHost';
 import type { SearchBook } from '../../features/search/application/SearchGateway';
-import type { SearchHost } from '../../features/search/application/SearchHost';
 import type { RemoteReadingEntryInput } from '../../features/reading/application/ReadingEntryHost';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';

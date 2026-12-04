@@ -1,74 +1,32 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
+import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { errorMessageOf } from '../../../common/ErrorMessage';
-import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
-import { readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
-import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
-import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
-import type { RemoteReadingEntryInput } from '../../reading/application/ReadingEntryHost';
+import type { ReaderUIVerificationChannel } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { readingEntryInputForShelfSnapshot } from '../../../app/services/ReadingEntryDto';
 import { readingFailureHint } from '../../../app/services/ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
-import type { RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
-import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
+import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { BookAcquisitionChange, RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
-import { ReaderLibrarySearchModel } from './ReaderLibrarySearchModel';
-import { SearchHost } from '../application/SearchHost';
-import type { SearchContinuationPageObservation, SearchOnlineAttemptObservation, SearchSourceRetryObservation } from '../application/SearchOrchestrator';
-import { searchCandidateRank } from './SearchResultProjection';
-import type { SearchBook, SearchWorkCompletion } from '../application/SearchGateway';
-import type { SearchPresentation } from './SearchPresentation';
+import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
+import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
+import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
+import type { RemoteReadingEntryInput } from '../../reading/application/ReadingEntryHost';
+import { SearchHost, type SearchFacts } from '../application/SearchHost';
+import type { SearchBook, SearchCore } from '../application/SearchGateway';
+import { searchBookKey, searchCandidateRank, searchWorkKey } from './SearchResults';
 
 export type LibrarySearchMode = 'idle' | 'input' | 'results';
 export type LibrarySearchBackConsumer = 'keyboard' | 'temporary' | 'route';
 
-interface LibraryShelfMoreLease {
-  identity: string;
-  navigation: number;
-  mounting: number;
-  open: () => void;
+interface SearchVerification {
+  enabled: () => boolean;
+  emit: (kind: string, channel: ReaderUIVerificationChannel, payload: Object) => void;
 }
-
-interface LibraryContinueCardSample {
-  navigation: number;
-  mounting: number;
-  bookKey: string;
-  rect: ReaderSurfaceRect;
-}
-
-interface LibraryContinueCardCoverage {
-  identity: number;
-  navigation: number;
-  mounting: number;
-}
-
-interface ObsoleteSearchWork {
-  completion: SearchWorkCompletion;
-  generation: number;
-  session: number;
-  currentGeneration: number;
-  currentSession: number;
-  queryRevision: number;
-}
-
-interface SearchContinuationEvidence extends SearchContinuationPageObservation {
-  capability: string;
-  owner: number;
-  page: number;
-  queryRevision: number;
-}
-
-interface SearchOnlineAttemptEvidence extends SearchOnlineAttemptObservation {
-  queryRevision: number;
-}
-
-interface SearchSourceRetryEvidence extends SearchSourceRetryObservation {
-  owner: number;
-  page: number;
-  queryRevision: number;
-  publicationRevision: number;
-}
+interface ShelfMore { id: string; navigation: number; mounting: number; open: () => void; }
+interface ContinueCard { key: string; navigation: number; mounting: number; rect: ReaderSurfaceRect; }
+interface CardCoverage { identity: number; navigation: number; mounting: number; }
 
 export interface LibrarySearchSelectionPorts {
   beginShelfRead: () => (() => boolean);
@@ -80,241 +38,147 @@ export interface LibrarySearchSelectionPorts {
   remote: (input: RemoteReadingEntryInput) => boolean;
 }
 
-/** Owns the retained library search presentation. SearchHost still owns the
- * query/publication, and BookAcquisitionCoordinator still owns preparation. */
+class LibrarySearchInput {
+  verification: SearchVerification | undefined = undefined;
+  keyboardBack: (() => boolean) | undefined = undefined;
+  temporaryBack: (() => boolean) | undefined = undefined;
+  private owner: number = 0;
+
+  claim(): number { return ++this.owner; }
+  currentOwner(): number { return this.owner; }
+}
+
 @Observed
 export class LibrarySearchPresentation {
-  readonly model: ReaderLibrarySearchModel = new ReaderLibrarySearchModel();
+  readonly model: LibrarySearchInput = new LibrarySearchInput();
   readonly host: SearchHost;
   mode: LibrarySearchMode = 'idle';
   identity: number = 0;
   headerBottom: number = readerPageInitialHeaderHeight('bookshelf');
   animateOnAppear: boolean = false;
   publicationRevision: number = 0;
-  private shelfMore: LibraryShelfMoreLease | undefined = undefined;
-  private cardSample: LibraryContinueCardSample | undefined = undefined;
-  private cardCoverage: LibraryContinueCardCoverage | undefined = undefined;
+  private shelfMore: ShelfMore | undefined;
+  private card: ContinueCard | undefined;
+  private coverage: CardCoverage | undefined;
   private detailCandidates: SearchBook[] = [];
-  private readonly isDetailJourneyCurrent: () => boolean;
-  private onPublication: () => void = (): void => {};
+  private selection = 0;
+  private mounted = false;
+  private acquisitionRelease: (() => void) | undefined;
 
-  constructor(isVisible: () => boolean, isDetailJourneyCurrent: () => boolean) {
-    this.isDetailJourneyCurrent = isDetailJourneyCurrent;
-    this.host = new SearchHost((): void => this.onPublication(), isVisible,
-      (generation: number, session: number, completion: SearchWorkCompletion): void =>
-        this.observeObsoleteSearchWork(generation, session, completion), {
-        enabled: (): boolean => this.model.verification?.enabled() === true,
-        observe: (observation: SearchContinuationPageObservation): void => this.observeSearchContinuationPage(observation),
-        observeAttempt: (observation: SearchOnlineAttemptObservation): void => this.observeSearchOnlineAttempt(observation),
-      }, (observation: SearchSourceRetryObservation): void => this.observeSourceRetry(observation));
+  constructor(private readonly visible: () => boolean, private readonly detailCurrent: () => boolean) {
+    this.host = new SearchHost((): SearchCore => ReaderRuntimeOwner.current(), this.visible,
+      (): void => this.publish(), (event: string, facts: SearchFacts): void => this.observe(event, facts),
+      (): boolean => this.model.verification?.enabled() === true);
   }
 
-  private observeObsoleteSearchWork(generation: number, session: number, completion: SearchWorkCompletion): void {
+  private observe(event: string, facts: SearchFacts): void {
     const probe = this.model.verification;
     if (probe?.enabled() !== true) return;
-    const current = this.host.observeWriteLease();
-    if (current === undefined) return;
-    const facts: ObsoleteSearchWork = { completion: completion, generation: generation, session: session, currentGeneration: current.generation,
-      currentSession: current.session, queryRevision: this.host.viewState.revision };
-    probe.emit('search-obsolete-work-discarded', 'business', facts);
+    facts.queryRevision = this.host.viewState.revision;
+    facts.page = this.host.viewState.pageRevision;
+    facts.owner = this.model.currentOwner();
+    facts.publicationRevision = this.publicationRevision;
+    probe.emit(event, 'business', facts);
   }
 
-  private observeSearchContinuationPage(observation: SearchContinuationPageObservation): void {
-    const probe = this.model.verification;
-    if (probe?.enabled() !== true || this.mode !== 'results' || !this.model.interactive) return;
-    const lease = this.host.observeWriteLease();
-    const owner = this.model.currentOwner();
-    if (owner === 0 || lease?.active !== true || lease.generation !== observation.generation ||
-      lease.session !== observation.session) return;
-    const view = this.host.viewState;
-    const facts: SearchContinuationEvidence = {
-      stage: observation.stage, trigger: observation.trigger, generation: observation.generation,
-      session: observation.session, sourceOrdinal: observation.sourceOrdinal,
-      requestedPage: observation.requestedPage, previousPage: observation.previousPage,
-      outcome: observation.outcome, addedResultCount: observation.addedResultCount,
-      receiptState: observation.receiptState, progressState: observation.progressState,
-      nextPage: observation.nextPage, capability: 'book.search.page-receipt.v1', owner,
-      page: view.pageRevision, queryRevision: view.revision,
-    };
-    probe.emit('search-continuation-page', 'business', facts);
+  private publish(): void {
+    if (!this.mounted) return;
+    this.publicationRevision += 1;
+    const anchor = this.detailCandidates[0];
+    if (anchor === undefined || !this.detailCurrent()) return;
+    const group = searchWorkKey(anchor), candidates = new Map<string, SearchBook>();
+    for (const book of this.detailCandidates) candidates.set(searchBookKey(book), book);
+    for (const book of this.host.presentation().results) {
+      if (searchWorkKey(book) === group) candidates.set(searchBookKey(book), book);
+    }
+    this.detailCandidates = Array.from(candidates.values());
   }
 
-  private observeSearchOnlineAttempt(observation: SearchOnlineAttemptObservation): void {
-    const probe = this.model.verification;
-    const lease = this.host.observeWriteLease();
-    if (probe?.enabled() !== true || this.mode !== 'results' || lease?.active !== true ||
-      lease.generation !== observation.generation || lease.session !== observation.session) return;
-    const facts: SearchOnlineAttemptEvidence = {
-      stage: observation.stage, trigger: observation.trigger, generation: observation.generation,
-      session: observation.session, sourceCount: observation.sourceCount, sourceOrdinal: observation.sourceOrdinal,
-      requestedPage: observation.requestedPage, sameFailedSource: observation.sameFailedSource,
-      outcome: observation.outcome, httpStatus: observation.httpStatus, capability: observation.capability,
-      receiptState: observation.receiptState, receiptReason: observation.receiptReason,
-      progressState: observation.progressState, nextPage: observation.nextPage,
-      addedResultCount: observation.addedResultCount, queryRevision: this.host.viewState.revision,
-    };
-    probe.emit('search-online-attempt', 'business', facts);
-  }
-
-  private observeSourceRetry(observation: SearchSourceRetryObservation): void {
-    const probe = this.model.verification;
-    const owner = this.model.currentOwner();
-    if (probe?.enabled() !== true || this.mode !== 'input' || !this.model.interactive || owner === 0 ||
-      this.host.observeWriteLease()?.session !== observation.session) return;
-    const view = this.host.viewState;
-    const facts: SearchSourceRetryEvidence = {
-      phase: observation.phase, session: observation.session, attempt: observation.attempt,
-      outcome: observation.outcome, sourceCount: observation.sourceCount, owner, page: view.pageRevision,
-      queryRevision: view.revision, publicationRevision: this.publicationRevision,
-    };
-    probe.emit('search-source-list-retry', 'business', facts);
-  }
-
-  mount(): void {
-    // Bind through the observed instance used by the mounted root.
-    this.onPublication = (): void => {
-      this.publicationRevision += 1;
-      this.mergeDetailCandidates(this.host.presentation());
-    };
-  }
-
-  dispose(): void {
-    this.close();
-    this.shelfMore = undefined;
-    this.cardSample = undefined;
-    this.host.clearShelfMembership();
-    this.onPublication = (): void => {};
-  }
-
-  prepareEntry(): void {
-    this.identity += 1;
-    this.cardCoverage = undefined;
-    this.animateOnAppear = true;
-    this.host.prepareEntry();
-  }
-
+  mount(): void { this.mounted = true; }
+  dispose(): void { this.close(); this.shelfMore = undefined; this.card = undefined; this.mounted = false; this.host.clearShelfMembership(); }
+  prepareEntry(): void { this.identity += 1; this.coverage = undefined; this.animateOnAppear = true; this.host.prepareEntry(); }
   open(refreshMembership: () => void): void {
     this.mode = 'input';
     refreshMembership();
+    this.acquisitionRelease?.();
     this.host.open();
+    this.acquisitionRelease = ReaderRuntimeOwner.current().bookAcquisitions().subscribe(
+      (change: BookAcquisitionChange): void => this.host.refreshCandidates(change));
   }
 
-  search(keyword: string, scopeSourceIds?: string[]): void {
-    const query = keyword.trim();
-    if (query.length === 0) return;
-    this.model.suspend();
-    this.host.search(query, scopeSourceIds);
+  search(keyword: string, scope?: string[]): void {
+    if (keyword.trim().length === 0) return;
+    this.selection += 1;
     this.mode = 'results';
+    this.host.search(keyword, scope);
   }
-
-  sourceManagementKeyword(): string {
-    const draft = this.host.viewState.keywordDraft.trim();
-    if (this.mode !== 'results') return draft;
-    const query = this.host.presentation();
-    return query.kind === 'loading' || query.kind === 'results' || query.kind === 'empty' || query.kind === 'error' ?
-      query.keyword : draft;
-  }
-
+  sourceManagementKeyword(): string { return this.host.viewState.keywordDraft.trim(); }
   returnFromSourceManagement(searchAgain?: string): void {
-    if (searchAgain !== undefined && searchAgain.trim().length > 0) {
-      // A new search checks the current enabled sources. The retained host
-      // still owns the entry and does not need to be opened again.
-      this.search(searchAgain);
-      return;
-    }
-    this.host.refreshSources();
-    this.host.resume();
+    if (searchAgain !== undefined && searchAgain.trim().length > 0) { this.host.refreshSources(); this.search(searchAgain); }
+    else { this.host.refreshSources(); this.host.resume(); }
   }
+  prepareReturnFromDetail(): void { this.animateOnAppear = false; this.host.viewState.returnFromDetail(); }
+  resumeAfterDetail(): void { this.host.resume(); }
 
-  prepareReturnFromDetail(): void {
-    this.animateOnAppear = false;
-    this.host.viewState.returnFromDetail();
-  }
-
-  resumeAfterDetail(): void {
-    // Keep the original query, result order and queue, including sources
-    // that completed while the results were hidden.
-    this.host.resume();
-  }
-
-  /** Returns whether the caller should leave the search route immediately. */
   back(observe?: (consumer: LibrarySearchBackConsumer) => void): boolean {
-    if (this.model.consumeInputBack()) { observe?.('keyboard'); return false; }
-    if (this.model.consumeTemporaryBack(this.model.currentOwner())) { observe?.('temporary'); return false; }
+    if (this.model.keyboardBack?.() === true) { observe?.('keyboard'); return false; }
+    if (this.model.temporaryBack?.() === true) { observe?.('temporary'); return false; }
     observe?.('route');
     if (this.mode === 'idle') return true;
-    this.model.suspend();
     this.mode = 'idle';
     return false;
   }
 
   edit(): void {
     if (this.mode !== 'results') return;
+    this.selection += 1;
     this.host.stop();
-    this.host.refreshHistory();
     this.mode = 'input';
+    this.host.refreshHistory();
   }
 
   close(): void {
+    this.selection += 1;
     this.mode = 'idle';
     this.animateOnAppear = false;
-    this.cardCoverage = undefined;
+    this.coverage = undefined;
     this.detailCandidates = [];
+    this.acquisitionRelease?.();
+    this.acquisitionRelease = undefined;
     this.host.close();
   }
 
   candidates(): SearchBook[] { return this.detailCandidates; }
-
-  bindShelfMore(identity: string, navigation: number, mounting: number, open?: () => void): void {
-    if (identity.length === 0) return;
-    if (open !== undefined) {
-      this.shelfMore = { identity, navigation, mounting, open };
-    } else if (identity === this.shelfMoreIdentity(navigation, mounting)) {
-      this.shelfMore = undefined;
-    }
+  bindShelfMore(id: string, navigation: number, mounting: number, open?: () => void): void {
+    if (id.length === 0) return;
+    if (open !== undefined) this.shelfMore = { id, navigation, mounting, open };
+    else if (this.shelfMoreIdentity(navigation, mounting) === id) this.shelfMore = undefined;
   }
-
   shelfMoreIdentity(navigation: number, mounting: number): string {
-    const lease = this.shelfMore;
-    return lease !== undefined && lease.navigation === navigation && lease.mounting === mounting ? lease.identity : '';
+    const binding = this.shelfMore;
+    return binding?.navigation === navigation && binding.mounting === mounting ? binding.id : '';
+  }
+  openShelfMore(id: string, navigation: number, mounting: number): void {
+    if (id.length > 0 && id === this.shelfMoreIdentity(navigation, mounting)) this.shelfMore?.open();
   }
 
-  openShelfMore(identity: string, navigation: number, mounting: number): void {
-    if (identity.length > 0 && identity === this.shelfMoreIdentity(navigation, mounting)) this.shelfMore?.open();
-  }
-
-  measureContinueCard(rect: ReaderSurfaceRect | undefined, navigation: number, mounting: number, bookKey: string,
+  measureContinueCard(rect: ReaderSurfaceRect | undefined, navigation: number, mounting: number, key: string,
     book: ShelfBook | undefined): void {
-    if (bookKey !== this.continueCardBookKey(book) || (rect !== undefined && !readerSurfaceRectValid(rect))) return;
-    if (rect === undefined) {
-      this.cardSample = undefined;
-      return;
-    }
-    const previous = this.continueCardRect(navigation, mounting, book);
-    if (previous === undefined || Math.abs(previous.x - rect.x) > .1 || Math.abs(previous.y - rect.y) > .1 ||
-      Math.abs(previous.width - rect.width) > .1 || Math.abs(previous.height - rect.height) > .1) {
-      this.cardSample = { navigation, mounting, bookKey, rect };
-    }
+    if (key !== this.cardKey(book) || (rect !== undefined && !readerSurfaceRectValid(rect))) return;
+    this.card = rect === undefined ? undefined : { key, navigation, mounting, rect };
   }
-
   continueCardRect(navigation: number, mounting: number, book: ShelfBook | undefined): ReaderSurfaceRect | undefined {
-    const sample = this.cardSample;
-    return sample !== undefined && sample.navigation === navigation && sample.mounting === mounting &&
-      sample.bookKey === this.continueCardBookKey(book) ? sample.rect : undefined;
+    const card = this.card;
+    return card?.navigation === navigation && card.mounting === mounting && card.key === this.cardKey(book) ? card.rect : undefined;
   }
-
   setContinueCardCoverage(suppressed: boolean, identity: number, navigation: number, mounting: number): void {
-    if (identity !== this.identity) return;
-    this.cardCoverage = suppressed ? { identity, navigation, mounting } : undefined;
+    if (identity === this.identity) this.coverage = suppressed ? { identity, navigation, mounting } : undefined;
   }
-
   continueCardSuppressed(navigation: number, mounting: number): boolean {
-    const coverage = this.cardCoverage;
-    return coverage !== undefined && coverage.identity === this.identity &&
-      coverage.navigation === navigation && coverage.mounting === mounting;
+    const coverage = this.coverage;
+    return coverage?.identity === this.identity && coverage.navigation === navigation && coverage.mounting === mounting;
   }
-
-  private continueCardBookKey(book: ShelfBook | undefined): string {
+  private cardKey(book: ShelfBook | undefined): string {
     return book === undefined ? '' : JSON.stringify([book.sourceId, book.bookId]);
   }
 
@@ -325,138 +189,79 @@ export class LibrarySearchPresentation {
       .map((book: SearchBook): BookAcquisitionCandidate => this.acquisitionCandidate(book))));
   }
 
-  /** Merge late search publications into the selected same-book candidate set. */
-  private mergeDetailCandidates(presentation: SearchPresentation): void {
-    if (presentation.kind !== 'results' || this.detailCandidates.length === 0) return;
-    if (!this.isDetailJourneyCurrent()) return;
-    const anchor = this.detailCandidates[0];
-    if (anchor === undefined) return;
-    const sameGroup = (candidate: SearchBook): boolean =>
-      (anchor.groupKey !== undefined && candidate.groupKey === anchor.groupKey) ||
-      (candidate.title === anchor.title && candidate.author === anchor.author);
-    const latest = new Map<string, SearchBook>();
-    for (const candidate of presentation.results) {
-      if (sameGroup(candidate)) latest.set(`${candidate.sourceId}\u0000${candidate.bookId}`, candidate);
+  admissionCandidates(seed: RemoteReadingBookSeed, fallbacks: RemoteReadingBookSeed[]): BookAcquisitionCandidate[] {
+    const result: BookAcquisitionCandidate[] = [];
+    for (const input of [seed, ...fallbacks]) {
+      const book = this.detailCandidates.find((candidate: SearchBook): boolean =>
+        candidate.sourceId === input.sourceId && candidate.bookId === input.bookId);
+      if (book !== undefined) result.push(this.acquisitionCandidate(book));
     }
-    if (latest.size === 0) return;
-    const merged: SearchBook[] = [];
-    const seen = new Set<string>();
-    for (const previous of this.detailCandidates) {
-      const key = `${previous.sourceId}\u0000${previous.bookId}`;
-      const next = latest.get(key) ?? previous;
-      if (!seen.has(key)) { merged.push(next); seen.add(key); }
-    }
-    latest.forEach((candidate: SearchBook, key: string): void => {
-      if (!seen.has(key)) { merged.push(candidate); seen.add(key); }
-    });
-    const changed = merged.length !== this.detailCandidates.length ||
-      merged.some((candidate: SearchBook, index: number): boolean => candidate !== this.detailCandidates[index]);
-    if (changed) this.detailCandidates = merged;
-  }
-
-  admissionCandidates(seed: RemoteReadingBookSeed, fallbackSeeds: RemoteReadingBookSeed[]): BookAcquisitionCandidate[] {
-    const candidates: BookAcquisitionCandidate[] = [];
-    for (const candidate of [seed, ...fallbackSeeds]) {
-      const row = this.detailCandidates.find((book: SearchBook): boolean =>
-        book.sourceId === candidate.sourceId && book.bookId === candidate.bookId);
-      if (row !== undefined) candidates.push(this.acquisitionCandidate(row));
-    }
-    return candidates;
+    return result;
   }
 
   private acquisitionCandidate(book: SearchBook): BookAcquisitionCandidate {
     const rank = searchCandidateRank(book);
-    return { seed: this.remoteSeedForSearchBook(book), catalogReady: rank < 2, failed: rank === 3 };
+    return { seed: this.remoteSeed(book), catalogReady: rank < 2, failed: rank === 3 };
   }
-
-  private remoteSeedForSearchBook(candidate: SearchBook): RemoteReadingBookSeed {
-    return {
-      contentKind: candidate.category === 'comic' ? 'manga' : 'text',
-      sourceId: candidate.sourceId,
-      sourceVersion: candidate.sourceRuleVersion,
-      bookId: candidate.bookId,
-      detailUrl: candidate.detailUrl,
-      title: candidate.title,
-      author: candidate.author,
-      authorIdentity: candidate.authorIdentity,
-      coverUrl: candidate.coverUrl,
-      intro: candidate.intro,
-      kind: candidate.kind,
-      lastChapter: candidate.latestChapterTitle,
-      searchVariables: candidate.variables.map((variable): RemoteReadingVariable => ({
-        name: variable.name,
-        value: variable.value,
-      })),
-    };
+  private remoteSeed(book: SearchBook): RemoteReadingBookSeed {
+    return { contentKind: book.category === 'comic' ? 'manga' : 'text', sourceId: book.sourceId,
+      sourceVersion: book.sourceRuleVersion, bookId: book.bookId, detailUrl: book.detailUrl, title: book.title,
+      author: book.author, authorIdentity: book.authorIdentity, coverUrl: book.coverUrl, intro: book.intro,
+      kind: book.kind, lastChapter: book.latestChapterTitle, searchVariables: book.variables };
   }
-
 
   selectResult(book: SearchBook, variants: SearchBook[], shelf: ShelfBook[], ports: LibrarySearchSelectionPorts,
     displayCoverUrl?: string, focusKey?: string): void {
     if (this.mode !== 'results') return;
-    const view = this.host.viewState;
-    const revision = view.revision, category = view.category, contentType = view.contentType;
-    const sameSelection = (): boolean => this.mode === 'results' && view.revision === revision &&
-      view.category === category && view.contentType === contentType;
-    const openDetail = (open: () => boolean): void => {
-      if (sameSelection() && open() && focusKey !== undefined) view.rememberDetailResult(focusKey);
+    const selection = ++this.selection, view = this.host.viewState, category = view.category, type = view.contentType;
+    const group = searchWorkKey(book);
+    this.detailCandidates = [book];
+    const keys = new Set<string>([searchBookKey(book)]);
+    for (const candidate of variants) {
+      const key = searchBookKey(candidate);
+      if (searchWorkKey(candidate) !== group || keys.has(key)) continue;
+      keys.add(key);
+      this.detailCandidates.push(candidate);
+    }
+    const valid = (): boolean => this.selection === selection && this.mode === 'results' && view.category === category && view.contentType === type;
+    const accept = (open: () => boolean): void => {
+      if (valid() && open() && focusKey !== undefined) view.rememberDetailResult(focusKey);
     };
-    this.detailCandidates = [book, ...variants.filter((candidate: SearchBook): boolean =>
-      candidate.category === book.category &&
-      (candidate.sourceId !== book.sourceId || candidate.bookId !== book.bookId) &&
-      (book.groupKey !== undefined && candidate.groupKey === book.groupKey ||
-        candidate.title === book.title && candidate.author === book.author))];
-    // A completed membership read, including an empty one, supersedes the
-    // retained filtered shelf window. That window may predate a removal.
+    const remote = (match: BookshelfBookMatch): void => {
+      accept((): boolean => this.openRemote(book, match, ports, displayCoverUrl));
+    };
     const membership = this.host.shelfMembership() ?? shelf;
-    const beginShelfRead = (): (() => boolean) => {
-      const routeCurrent = ports.beginShelfRead();
-      const candidates = this.detailCandidates;
-      return (): boolean => routeCurrent() && this.detailCandidates === candidates && sameSelection();
-    };
     if (book.sourceId === 'local') {
-      const stillOnShelf = membership.some((item: ShelfBook): boolean => item.sourceId === 'local' && item.bookId === book.bookId);
-      const visibleBook = stillOnShelf ? shelf.find((item: ShelfBook): boolean =>
-        item.sourceId === 'local' && item.bookId === book.bookId) : undefined;
-      if (visibleBook !== undefined) { openDetail((): boolean => ports.local(visibleBook)); return; }
-      const current = beginShelfRead();
-      void ports.loadShelfBook(book.sourceId, book.bookId).then((stored: ShelfBook | undefined): void => {
-        if (!current()) return;
-        if (stored === undefined) {
-          ports.refreshMembership();
-          ports.failure('本地书籍已移除', '这本书已不在书架中，请重新搜索。');
-        } else openDetail((): boolean => ports.local(stored));
+      const present = membership.some((item: ShelfBook): boolean => item.sourceId === 'local' && item.bookId === book.bookId);
+      const cached = present ? shelf.find((item: ShelfBook): boolean => item.sourceId === 'local' && item.bookId === book.bookId) : undefined;
+      if (cached !== undefined) { accept((): boolean => ports.local(cached)); return; }
+      const route = ports.beginShelfRead();
+      void ports.loadShelfBook('local', book.bookId).then((stored: ShelfBook | undefined): void => {
+        if (!route() || !valid()) return;
+        if (stored !== undefined) accept((): boolean => ports.local(stored));
+        else { ports.refreshMembership(); ports.failure('本地书籍已移除', '这本书已不在书架中，请重新搜索。'); }
       }).catch((error: Error): void => {
-        if (current()) {
-          ports.failure('打开本地书籍失败',
-            readingFailureHint(diagnosticCodeOf(errorMessageOf(error)), remoteReadingFailureKindOf(error)));
-        }
+        if (route() && valid()) ports.failure('打开本地书籍失败',
+          readingFailureHint(diagnosticCodeOf(errorMessageOf(error)), remoteReadingFailureKindOf(error)));
       });
       return;
     }
-    // The search badge describes a saved work, not just this source URL. Keep
-    // its exact durable identity so changing source owns the existing row.
-    const shelfMatch = resolveBookshelfBook(book, variants, membership);
-    const open = (match: BookshelfBookMatch): void => {
-      openDetail((): boolean => this.openRemoteResult(book, match, ports, displayCoverUrl));
-    };
-    if (shelfMatch.kind === 'matched' && shelfMatch.book.contentKind === undefined) {
-      const current = beginShelfRead();
-      void this.confirmSearchShelfMatch(book, variants, membership, shelf, shelfMatch, ports, current)
-        .then((match: BookshelfBookMatch | undefined): void => {
-          if (match !== undefined && current()) open(match);
-        }).catch((_error: Error): void => {
-          if (current()) ports.failure('读取书架信息失败', '请重试读取书架信息。');
-        });
-    } else open(shelfMatch);
+    const match = resolveBookshelfBook(book, variants, membership);
+    if (match.kind !== 'matched' || match.book.contentKind !== undefined) { remote(match); return; }
+    const route = ports.beginShelfRead();
+    void this.confirmMatch(book, variants, shelf, match, ports, (): boolean => route() && valid())
+      .then((confirmed: BookshelfBookMatch | undefined): void => {
+        if (confirmed !== undefined && route() && valid()) remote(confirmed);
+      }).catch((): void => {
+        if (route() && valid()) ports.failure('读取书架信息失败', '请重试读取书架信息。');
+      });
   }
 
-  private async confirmSearchShelfMatch(book: SearchBook, variants: SearchBook[], membership: ShelfBook[], visible: ShelfBook[],
-    match: BookshelfBookMatch, ports: LibrarySearchSelectionPorts, current: () => boolean): Promise<BookshelfBookMatch | undefined> {
-    let rows = membership;
-    let published = membership;
+  private async confirmMatch(book: SearchBook, variants: SearchBook[], shelf: ShelfBook[], match: BookshelfBookMatch,
+    ports: LibrarySearchSelectionPorts, current: () => boolean): Promise<BookshelfBookMatch | undefined> {
+    const exact = new Map<string, ShelfBook | undefined>();
     while (match.kind === 'matched' && match.book.contentKind === undefined) {
-      const saved = match.book;
+      const saved = match.book, key = JSON.stringify([saved.sourceId, saved.bookId]);
       const confirmed = await ports.loadShelfBook(saved.sourceId, saved.bookId);
       if (!current()) return undefined;
       if (confirmed !== undefined && confirmed.contentKind === undefined) {
@@ -464,58 +269,35 @@ export class LibrarySearchPresentation {
         return undefined;
       }
       if (confirmed === undefined) ports.refreshMembership();
-      const latest = this.host.shelfMembership() ?? visible;
-      if (published !== latest) { rows = latest; published = latest; }
-      // Use current membership and replace only this provisional identity. A
-      // confirmed manga cannot satisfy a cross-source novel alias.
-      const remaining = rows.filter((row: ShelfBook): boolean => row.sourceId !== saved.sourceId || row.bookId !== saved.bookId);
-      if (remaining.length < rows.length && confirmed !== undefined) remaining.push(confirmed);
-      rows = remaining;
+      exact.set(key, confirmed);
+      const rows: ShelfBook[] = [];
+      for (const row of this.host.shelfMembership() ?? shelf) {
+        const identity = JSON.stringify([row.sourceId, row.bookId]);
+        const resolved = exact.has(identity) ? exact.get(identity) : row;
+        if (resolved !== undefined) rows.push(resolved);
+      }
       match = resolveBookshelfBook(book, variants, rows);
     }
     return match;
   }
 
-  private openRemoteResult(book: SearchBook, shelfMatch: BookshelfBookMatch, ports: LibrarySearchSelectionPorts,
-    displayCoverUrl?: string): boolean {
-    if (shelfMatch.kind === 'ambiguous') {
+  private openRemote(book: SearchBook, match: BookshelfBookMatch, ports: LibrarySearchSelectionPorts, displayCoverUrl?: string): boolean {
+    if (match.kind === 'ambiguous') {
       ports.failure('书架中有多个版本', '请从书架选择要阅读或换源的版本，已有书籍不会自动合并。');
       return false;
     }
-    if (shelfMatch.kind === 'matched') {
-      const saved = shelfMatch.book;
-      const seed: RemoteReadingBookSeed = { sourceId: saved.sourceId, bookId: saved.bookId,
-        contentKind: saved.contentKind,
-        detailUrl: saved.bookId, title: saved.title, author: saved.author, coverUrl: saved.coverUrl,
-        intro: saved.intro, kind: saved.kind, lastChapter: saved.lastChapter };
-      const namedCandidate = this.detailCandidates.find((candidate: SearchBook): boolean => candidate.sourceId === saved.sourceId &&
-        readableBookshelfSourceName(saved.sourceId, candidate.sourceName.trim()));
-      const sourceName = namedCandidate?.sourceName ?? ports.sourceName(saved.sourceId);
-      return ports.remote(readingEntryInputForShelfSnapshot({
-        seed, sourceName, fallbackSeeds: [], fallbackSourceNames: [], displayCoverUrl,
-      }, saved));
+    if (match.kind === 'matched') {
+      const saved = match.book;
+      const seed: RemoteReadingBookSeed = { sourceId: saved.sourceId, bookId: saved.bookId, contentKind: saved.contentKind,
+        detailUrl: saved.bookId, title: saved.title, author: saved.author, coverUrl: saved.coverUrl, intro: saved.intro,
+        kind: saved.kind, lastChapter: saved.lastChapter };
+      const sourceName = this.detailCandidates.find((candidate: SearchBook): boolean =>
+        candidate.sourceId === saved.sourceId && candidate.sourceName.trim().length > 0)?.sourceName ?? ports.sourceName(saved.sourceId);
+      return ports.remote(readingEntryInputForShelfSnapshot({ seed, sourceName, fallbackSeeds: [], fallbackSourceNames: [], displayCoverUrl }, saved));
     }
-    // Unsaved works retain every source candidate. The shared scheduler bounds concurrency.
-    const ordered: SearchBook[] = [book];
-    for (const candidate of this.detailCandidates) {
-      if (candidate.sourceId === book.sourceId && candidate.bookId === book.bookId) {
-        continue;
-      }
-      ordered.push(candidate);
-    }
-    const seeds: RemoteReadingBookSeed[] = [];
-    const sourceNames: string[] = [];
-    for (const candidate of ordered) {
-      const duplicate = seeds.some((admitted: RemoteReadingBookSeed): boolean =>
-        admitted.sourceId === candidate.sourceId && admitted.bookId === candidate.bookId);
-      if (duplicate) {
-        continue;
-      }
-      const seed = this.remoteSeedForSearchBook(candidate);
-      seeds.push(seed);
-      sourceNames.push(candidate.sourceName);
-    }
-    return ports.remote({ seed: seeds[0], sourceName: sourceNames[0],
-      fallbackSeeds: seeds.slice(1), fallbackSourceNames: sourceNames.slice(1), displayCoverUrl });
+    const fallbacks = this.detailCandidates.slice(1);
+    return ports.remote({ seed: this.remoteSeed(book), sourceName: book.sourceName, displayCoverUrl,
+      fallbackSeeds: fallbacks.map((candidate: SearchBook): RemoteReadingBookSeed => this.remoteSeed(candidate)),
+      fallbackSourceNames: fallbacks.map((candidate: SearchBook): string => candidate.sourceName) });
   }
 }
