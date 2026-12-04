@@ -13,6 +13,19 @@ const HEX_ALPHABET = '0123456789abcdef';
 
 const cachedMasterKeys = new Map<string, string>();
 const pendingMasterKeys = new Map<string, Promise<string>>();
+let testCookieMasterKeyProvider: ((scope: ReaderPublicFixtureId | null | undefined) => Promise<string> | string) | undefined;
+
+/**
+ * Test-only seam for host unit tests without native `@ohos.security.asset`.
+ * Never enabled in production runtime paths.
+ */
+export function setTestCookieMasterKeyProvider(
+  provider?: (scope: ReaderPublicFixtureId | null | undefined) => Promise<string> | string,
+): void {
+  testCookieMasterKeyProvider = provider;
+  cachedMasterKeys.clear();
+  pendingMasterKeys.clear();
+}
 
 function scopeKey(scope: ReaderPublicFixtureId | null | undefined): string {
   return scope === undefined || scope === null ? '__default__' : scope;
@@ -107,9 +120,12 @@ async function queryAssetMasterKey(aliasBytes: Uint8Array): Promise<string | und
 }
 
 async function resolveMasterKeyHex(scope: ReaderPublicFixtureId | null | undefined): Promise<string> {
+  if (testCookieMasterKeyProvider !== undefined) {
+    return await testCookieMasterKeyProvider(scope);
+  }
   const aliasBytes = scopedAliasBytes(scope);
   // Non-NOT_FOUND errors from queryAssetMasterKey must propagate so we never
-  // fall back to an ephemeral key when an existing persisted key is unreadable.
+  // fall back or open persistent cookie storage with an unpersisted key.
   const existing = await queryAssetMasterKey(aliasBytes);
   if (existing !== undefined) {
     return existing;
@@ -124,23 +140,20 @@ async function resolveMasterKeyHex(scope: ReaderPublicFixtureId | null | undefin
     await asset.add(attrs);
     return bytesToHex(generatedBytes);
   } catch (addError) {
-    // Handle concurrent first-run creation by re-querying; only fall back to
-    // an ephemeral in-memory key when the key is NOT_FOUND and initial
-    // creation persistence is unavailable (e.g. unit tests without AssetStore).
+    // Handle concurrent first-run creation by re-querying; if persistence still
+    // failed and no key is stored, fail closed rather than returning an
+    // unpersisted ephemeral random key to persistent device_aux.db startup.
     try {
       const raced = await queryAssetMasterKey(aliasBytes);
       if (raced !== undefined) {
         return raced;
       }
     } catch (requeryError) {
-      if (assetErrorCode(addError) === asset.ErrorCode.DUPLICATED) {
-        throw requeryError as Error;
-      }
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key persistence unavailable; using ephemeral in-memory key: %{private}s', errorMessageOf(requeryError));
-      return bytesToHex(generatedBytes);
+      hilog.error(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key re-query failed: %{private}s', errorMessageOf(requeryError));
+      throw requeryError as Error;
     }
-    hilog.warn(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key persistence unavailable; using ephemeral in-memory key: %{private}s', errorMessageOf(addError));
-    return bytesToHex(generatedBytes);
+    hilog.error(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key add failed: %{private}s', errorMessageOf(addError));
+    throw addError as Error;
   }
 }
 

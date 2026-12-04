@@ -87,6 +87,19 @@ type PendingAuxIndexOp =
     cacheKey: string;
   };
 
+interface PendingUnlinkRecord {
+  relPath: string;
+  size?: number;
+  mtime?: string;
+}
+
+interface PendingUnlinkTarget {
+  relPath: string;
+  expectedByteSize?: number;
+}
+
+const PENDING_UNLINKS_CHUNK_BYTES = 32 * 1024;
+
 interface VerifiedBackfillOwner {
   sourceId: string;
   bookId: string;
@@ -98,6 +111,11 @@ interface VerifiedBackfillOwner {
 function parentDirectoryOf(path: string): string {
   const slash = path.lastIndexOf('/');
   return slash > 0 ? path.substring(0, slash) : path;
+}
+
+function basenameOf(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return slash >= 0 ? path.substring(slash + 1) : path;
 }
 
 function defaultMarkerPath(rootDirectory: string): string {
@@ -129,11 +147,30 @@ export class ReadingImageAuxStorage {
   private backfillPromise: Promise<void> | undefined = undefined;
   private backfillBackend: ImageCacheAuxBackend | undefined = undefined;
   private nextTempId: number = 0;
-  private readonly pendingUnlinks = new Set<string>();
+  private readonly pendingUnlinks = new Map<string, PendingUnlinkRecord>();
   private pendingUnlinksLoaded: boolean = false;
   private pendingUnlinkTail: Promise<void> = Promise.resolve();
+  private readonly pathGuards = new Map<string, Promise<void>>();
   private readonly pendingIndexOps = new Map<string, PendingAuxIndexOp>();
   private indexSyncTail: Promise<void> = Promise.resolve();
+
+  runWithPathGuard<T>(relPath: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.pathGuards.get(relPath) ?? Promise.resolve();
+    const task = previous.catch((): void => {
+      // Earlier error on this path must not stall subsequent guarded operations.
+    }).then(work);
+    const settled = task.then((): void => {}, (): void => {});
+    this.pathGuards.set(relPath, settled);
+    return task.finally((): void => {
+      if (this.pathGuards.get(relPath) === settled) {
+        this.pathGuards.delete(relPath);
+      }
+    });
+  }
+
+  retirePendingUnlink(relPath: string): void {
+    this.pendingUnlinks.delete(relPath);
+  }
 
   isAttached(): boolean {
     return this.backend !== undefined;
@@ -161,13 +198,14 @@ export class ReadingImageAuxStorage {
     readLegacyPolicy: () => Promise<LegacyPolicySnapshot | undefined>,
     defaultMaxBytes: number,
     unlinkBlob?: (absPath: string) => Promise<void>,
+    canUnlink?: (relativeBlobPath: string) => boolean,
   ): Promise<void> {
     const backend = this.backend;
     if (backend === undefined || !isOpen()) {
       return;
     }
     if (unlinkBlob !== undefined) {
-      await this.drainPendingUnlinks(rootDirectory, unlinkBlob);
+      await this.drainPendingUnlinks(rootDirectory, unlinkBlob, canUnlink);
     }
     if (this.backfillPromise !== undefined && this.backfillBackend === backend) {
       return this.backfillPromise;
@@ -332,7 +370,8 @@ export class ReadingImageAuxStorage {
     const result = await backend.request('aux.imageCache.delete', params);
     const parsed = this.parseEvictionResult(result.data);
     if (unlinkBlob !== undefined) {
-      await this.recordAndDrainUnlinks(parsed.evictedBlobPaths, rootDirectory, unlinkBlob, canUnlink);
+      const targets = this.extractPendingTargets(result.data, parsed.evictedBlobPaths);
+      await this.recordAndDrainUnlinks(targets, rootDirectory, unlinkBlob, canUnlink);
     }
     return parsed;
   }
@@ -355,7 +394,8 @@ export class ReadingImageAuxStorage {
     if (params.maxAgeMs !== undefined) payload['maxAgeMs'] = params.maxAgeMs;
     const result = await backend.request('aux.imageCache.evict', payload);
     const parsed = this.parseEvictionResult(result.data);
-    await this.recordAndDrainUnlinks(parsed.evictedBlobPaths, rootDirectory, unlinkBlob, canUnlink);
+    const targets = this.extractPendingTargets(result.data, parsed.evictedBlobPaths);
+    await this.recordAndDrainUnlinks(targets, rootDirectory, unlinkBlob, canUnlink);
     return parsed;
   }
 
@@ -438,7 +478,7 @@ export class ReadingImageAuxStorage {
     const result = await backend.request('aux.imageCache.put', params);
     const replaced = result.data['replacedBlobPath'];
     if (typeof replaced === 'string' && replaced !== input.relativeBlobPath) {
-      await this.recordAndDrainUnlinks([replaced], rootDirectory, unlinkBlob);
+      await this.recordAndDrainUnlinks([{ relPath: replaced }], rootDirectory, unlinkBlob);
     }
   }
 
@@ -485,8 +525,30 @@ export class ReadingImageAuxStorage {
     return work;
   }
 
+  private extractPendingTargets(data: JsonObject, fallbackPaths: readonly string[]): PendingUnlinkTarget[] {
+    const sizesByPath = new Map<string, number>();
+    const rawEntries = data['evictedEntries'];
+    if (Array.isArray(rawEntries)) {
+      for (const item of rawEntries) {
+        if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+          const obj = item as Record<string, unknown>;
+          const rel = obj['relativeBlobPath'];
+          const byteSize = obj['byteSize'];
+          if (typeof rel === 'string' && rel.trim().length > 0 && typeof byteSize === 'number' && Number.isSafeInteger(byteSize) && byteSize >= 0) {
+            sizesByPath.set(rel, byteSize);
+          }
+        }
+      }
+    }
+    const out: PendingUnlinkTarget[] = [];
+    for (const relPath of fallbackPaths) {
+      out.push({ relPath, expectedByteSize: sizesByPath.get(relPath) });
+    }
+    return out;
+  }
+
   private recordAndDrainUnlinks(
-    relPaths: readonly string[],
+    targets: readonly PendingUnlinkTarget[],
     rootDirectory: string,
     unlinkBlob: (absPath: string) => Promise<void>,
     canUnlink?: (relativeBlobPath: string) => boolean,
@@ -497,11 +559,29 @@ export class ReadingImageAuxStorage {
       const journalPath = this.backend?.pendingUnlinksPath ?? defaultPendingUnlinksPath(rootDirectory);
       await this.loadPendingUnlinksIfNeeded(journalPath);
       let added = false;
-      for (const rel of relPaths) {
-        if (resolveRelativeBlobPath(rootDirectory, rel) !== undefined && !this.pendingUnlinks.has(rel)) {
-          this.pendingUnlinks.add(rel);
-          added = true;
+      for (const target of targets) {
+        const rel = target.relPath;
+        const abs = resolveRelativeBlobPath(rootDirectory, rel);
+        if (abs === undefined) {
+          continue;
         }
+        await this.runWithPathGuard(rel, async (): Promise<void> => {
+          const stat = await statIfPresent(abs);
+          if (stat === undefined || !stat.isFile()) {
+            return;
+          }
+          if (target.expectedByteSize !== undefined && stat.size !== target.expectedByteSize) {
+            // Blob on disk already belongs to a newer write with a different size.
+            return;
+          }
+          const rec: PendingUnlinkRecord = {
+            relPath: rel,
+            size: stat.size,
+            mtime: typeof stat.mtimeNs === 'bigint' ? stat.mtimeNs.toString() : undefined,
+          };
+          this.pendingUnlinks.set(rel, rec);
+          added = true;
+        });
       }
       if (added) {
         await this.persistPendingUnlinks(journalPath);
@@ -535,7 +615,9 @@ export class ReadingImageAuxStorage {
       return;
     }
     let changed = false;
-    for (const rel of Array.from(this.pendingUnlinks)) {
+    for (const entry of Array.from(this.pendingUnlinks.entries())) {
+      const rel = entry[0];
+      const rec = entry[1];
       if (canUnlink !== undefined && !canUnlink(rel)) {
         continue;
       }
@@ -545,17 +627,60 @@ export class ReadingImageAuxStorage {
         changed = true;
         continue;
       }
-      try {
-        await unlinkBlob(abs);
-        await unlinkBlob(`${abs}.sha256`);
-        this.pendingUnlinks.delete(rel);
-        changed = true;
-      } catch (error) {
-        console.warn('[ReadingImageAuxStorage] aux blob unlink deferred for retry:', errorMessageOf(error));
-      }
+      await this.runWithPathGuard(rel, async (): Promise<void> => {
+        if (this.pendingUnlinks.get(rel) !== rec) {
+          return;
+        }
+        if (canUnlink !== undefined && !canUnlink(rel)) {
+          return;
+        }
+        const currentStat = await statIfPresent(abs);
+        if (currentStat === undefined || !currentStat.isFile()) {
+          this.pendingUnlinks.delete(rel);
+          changed = true;
+          return;
+        }
+        const currentMtime = typeof currentStat.mtimeNs === 'bigint' ? currentStat.mtimeNs.toString() : undefined;
+        if ((rec.size !== undefined && currentStat.size !== rec.size) ||
+          (rec.mtime !== undefined && currentMtime !== undefined && currentMtime !== rec.mtime)) {
+          // A newer version now occupies this path; retire the stale pending unlink.
+          this.pendingUnlinks.delete(rel);
+          changed = true;
+          return;
+        }
+        try {
+          await unlinkBlob(abs);
+          await unlinkBlob(`${abs}.sha256`);
+          this.pendingUnlinks.delete(rel);
+          changed = true;
+        } catch (error) {
+          console.warn('[ReadingImageAuxStorage] aux blob unlink deferred for retry:', errorMessageOf(error));
+        }
+      });
     }
     if (changed) {
       await this.persistPendingUnlinks(journalPath);
+    }
+  }
+
+  private addDecodedPendingRecord(item: unknown): void {
+    if (typeof item === 'string' && item.trim().length > 0) {
+      this.pendingUnlinks.set(item, { relPath: item });
+      return;
+    }
+    if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+      const obj = item as Record<string, unknown>;
+      const relPath = obj['relPath'];
+      if (typeof relPath === 'string' && relPath.trim().length > 0) {
+        const rec: PendingUnlinkRecord = { relPath };
+        if (typeof obj['size'] === 'number' && Number.isSafeInteger(obj['size']) && obj['size'] >= 0) {
+          rec.size = obj['size'];
+        }
+        if (typeof obj['mtime'] === 'string' && obj['mtime'].length > 0) {
+          rec.mtime = obj['mtime'];
+        }
+        this.pendingUnlinks.set(relPath, rec);
+      }
     }
   }
 
@@ -576,8 +701,28 @@ export class ReadingImageAuxStorage {
       const parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(raw)) as unknown;
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
-          if (typeof item === 'string' && item.trim().length > 0) {
-            this.pendingUnlinks.add(item);
+          this.addDecodedPendingRecord(item);
+        }
+        return;
+      }
+      if (parsed !== null && typeof parsed === 'object') {
+        const manifest = parsed as Record<string, unknown>;
+        const generation = manifest['generation'];
+        const chunkCount = manifest['chunkCount'];
+        if (manifest['formatVersion'] === 1 && typeof generation === 'string' && generation.length > 0 &&
+          typeof chunkCount === 'number' && Number.isSafeInteger(chunkCount) && chunkCount > 0) {
+          for (let i = 0; i < chunkCount; i += 1) {
+            const chunkPath = `${journalPath}.chunk-${generation}-${i}`;
+            if (!(await fileIo.access(chunkPath))) {
+              continue;
+            }
+            const chunkBytes = await readMangaMetadataBytes(chunkPath, MANGA_IDENTITY_METADATA_BYTES, (): boolean => true);
+            const chunkParsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(chunkBytes)) as unknown;
+            if (Array.isArray(chunkParsed)) {
+              for (const item of chunkParsed) {
+                this.addDecodedPendingRecord(item);
+              }
+            }
           }
         }
       }
@@ -585,6 +730,27 @@ export class ReadingImageAuxStorage {
       if (!isNotFoundError(error) && !isCorruptMetadataError(error)) {
         this.pendingUnlinksLoaded = false;
         throw error as Error;
+      }
+    }
+  }
+
+  private async cleanupStalePendingChunks(journalPath: string, activeGeneration?: string): Promise<void> {
+    const dir = parentDirectoryOf(journalPath);
+    const chunkPrefix = `${basenameOf(journalPath)}.chunk-`;
+    const activePrefix = activeGeneration === undefined ? undefined : `${chunkPrefix}${activeGeneration}-`;
+    for (const name of await listFileIfPresent(dir)) {
+      if (!name.startsWith(chunkPrefix)) {
+        continue;
+      }
+      if (activePrefix !== undefined && name.startsWith(activePrefix)) {
+        continue;
+      }
+      try {
+        await fileIo.unlink(`${dir}/${name}`);
+      } catch (error) {
+        if (!isNotFoundError(error)) {
+          throw error;
+        }
       }
     }
   }
@@ -598,18 +764,42 @@ export class ReadingImageAuxStorage {
           throw error;
         }
       }
+      await this.cleanupStalePendingChunks(journalPath);
       return;
     }
     const dir = parentDirectoryOf(journalPath);
     if (dir !== journalPath && !(await fileIo.access(dir))) {
       await fileIo.mkdir(dir, true);
     }
+    const encoder = new util.TextEncoder();
+    const chunks: Uint8Array[] = [];
+    let currentChunk: PendingUnlinkRecord[] = [];
+    for (const rec of this.pendingUnlinks.values()) {
+      currentChunk.push(rec);
+      const encoded = encoder.encodeInto(JSON.stringify(currentChunk));
+      if (encoded.byteLength > PENDING_UNLINKS_CHUNK_BYTES && currentChunk.length > 1) {
+        currentChunk.pop();
+        chunks.push(encoder.encodeInto(JSON.stringify(currentChunk)));
+        currentChunk = [rec];
+      }
+    }
+    if (currentChunk.length > 0) {
+      chunks.push(encoder.encodeInto(JSON.stringify(currentChunk)));
+    }
+    this.nextTempId += 1;
+    const generation = `${Date.now()}-${this.nextTempId}`;
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkPath = `${journalPath}.chunk-${generation}-${i}`;
+      this.nextTempId += 1;
+      await performAtomicFileWrite(chunkPath, `${chunkPath}.tmp-${this.nextTempId}`, chunks[i]);
+    }
     this.nextTempId += 1;
     await performAtomicFileWrite(
       journalPath,
       `${journalPath}.tmp-${this.nextTempId}`,
-      new util.TextEncoder().encodeInto(JSON.stringify(Array.from(this.pendingUnlinks))),
+      encoder.encodeInto(JSON.stringify({ formatVersion: 1, generation, chunkCount: chunks.length })),
     );
+    await this.cleanupStalePendingChunks(journalPath, generation);
   }
 
   private parseEvictionResult(data: JsonObject): AuxImageCacheEvictionResult {
@@ -681,7 +871,7 @@ export class ReadingImageAuxStorage {
         const manifestFile = profile === undefined ? 'manifest.json' : `manifest-${profile}.json`;
         if (!nameSet.has(manifestFile)) continue;
         const manifest = await readDiskManifestIdentityAnyVersion(
-          directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isOpen, profile, true, true,
+          directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isOpen, profile, true, true, true,
         );
         if (manifest !== undefined && manifest.manga === true &&
           (mangaOwner === undefined || (
@@ -699,8 +889,10 @@ export class ReadingImageAuxStorage {
               chapterId: manifest.chapterId,
               contentVersion: manifest.contentVersion,
             };
-            for (const hash of manifest.resourceHashes) {
-              if (/^[0-9a-f]{64}$/.test(hash)) hashes.add(hash);
+            if (Array.isArray(manifest.resourceHashes)) {
+              for (const hash of manifest.resourceHashes) {
+                if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) hashes.add(hash);
+              }
             }
           }
         }
@@ -724,6 +916,42 @@ export class ReadingImageAuxStorage {
         manga: true,
         hashes,
       };
+    }
+
+    // Sequential-layout manga (`images-v2/<bookHash>/<chapterIndex>/<versionHash>`)
+    // is still read by loadResource and must remain pinned on backfill.
+    let seqMangaOwner: VerifiedBackfillOwner | undefined;
+    for (const profile of [undefined, MANGA_SCRIPT_CACHE_PROFILE]) {
+      const manifestFile = profile === undefined ? 'manifest.json' : `manifest-${profile}.json`;
+      if (!nameSet.has(manifestFile)) continue;
+      const manifest = await readDiskManifestIdentityAnyVersion(
+        directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isOpen, profile, true, true, true,
+      );
+      if (manifest === undefined || manifest.manga !== true || !Array.isArray(manifest.resourceHashes)) {
+        continue;
+      }
+      const expected = `${rootDirectory}/${await bookHash(manifest.sourceId, manifest.bookId)}/${manifest.chapterIndex}/${await sha256Text(manifest.contentVersion)}`;
+      if (directory !== expected) {
+        continue;
+      }
+      if (seqMangaOwner === undefined) {
+        seqMangaOwner = {
+          sourceId: manifest.sourceId,
+          bookId: manifest.bookId,
+          chapterIndex: manifest.chapterIndex,
+          manga: true,
+          hashes: new Set<string>(),
+        };
+      }
+      if (seqMangaOwner.sourceId === manifest.sourceId && seqMangaOwner.bookId === manifest.bookId &&
+        seqMangaOwner.chapterIndex === manifest.chapterIndex) {
+        for (const hash of manifest.resourceHashes) {
+          if (typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash)) seqMangaOwner.hashes.add(hash);
+        }
+      }
+    }
+    if (seqMangaOwner !== undefined) {
+      return seqMangaOwner;
     }
 
     let textOwner: VerifiedBackfillOwner | undefined;

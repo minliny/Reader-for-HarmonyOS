@@ -95,7 +95,7 @@ function installCookieTestEnvironment(
   });
 }
 
-test('CookieMasterKeyStore generates once in AssetStore, reuses existing key, and falls back gracefully when AssetStore fails', async () => {
+test('CookieMasterKeyStore generates once in AssetStore, fails closed without ephemeral fallback, and supports explicit test provider', async () => {
   const records: AssetRecordMap = new Map();
   const hooks = installCookieTestEnvironment(records);
   try {
@@ -127,13 +127,19 @@ test('CookieMasterKeyStore generates once in AssetStore, reuses existing key, an
 
   const addErrorHooks = installCookieTestEnvironment(new Map(), { addThrows: true });
   try {
-    const { loadOrCreateCookieMasterKeyHex } = await import(
-      `../../entry/src/main/ets/platform/network/CookieMasterKeyStore.ts?fallback=${Date.now()}`
+    const { loadOrCreateCookieMasterKeyHex, setTestCookieMasterKeyProvider } = await import(
+      `../../entry/src/main/ets/platform/network/CookieMasterKeyStore.ts?addfail=${Date.now()}`
     );
-    const fallback1 = await loadOrCreateCookieMasterKeyHex(null);
-    const fallback2 = await loadOrCreateCookieMasterKeyHex(null);
-    assert.match(fallback1, /^[0-9a-f]{64}$/);
-    assert.equal(fallback2, fallback1);
+    await assert.rejects(
+      () => loadOrCreateCookieMasterKeyHex(null),
+      /asset unavailable/,
+      'AssetStore add failure must fail closed in production without silent ephemeral fallback',
+    );
+    const explicitKey = 'ab'.repeat(32);
+    setTestCookieMasterKeyProvider(() => explicitKey);
+    assert.equal(await loadOrCreateCookieMasterKeyHex(null), explicitKey);
+    setTestCookieMasterKeyProvider(undefined);
+    await assert.rejects(() => loadOrCreateCookieMasterKeyHex(null), /asset unavailable/);
   } finally {
     addErrorHooks.deregister();
   }
@@ -465,6 +471,120 @@ test('Cookie aux store preserves data across AssetStore errors, aux failures, an
     failUpsert = false;
     assert.equal(await store.cookieHeader('src-fb', 'https://fb.example.com/'), 'tok=fallback-value');
     assert.equal(auxTable.get('src-fb|fb.example.com|/|tok')?.['value'], 'fallback-value');
+  } finally {
+    hooks.deregister();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Cookie aux fallback enforces quotas, overrides script visibility on HttpOnly pending replacement, and isolates clearSession from in-flight flushes', async () => {
+  const hooks = installCookieTestEnvironment(new Map());
+  const tempDir = mkdtempSync(join(tmpdir(), 'reader-cookie-edge-test-'));
+  const markerPath = join(tempDir, '.aux-cookies-migrated.v1');
+  try {
+    const { CookieSessionStore } = await import(
+      `../../entry/src/main/ets/platform/network/CookieSessionStore.ts?edge=${Date.now()}`
+    );
+    const auxTable = new Map<string, Record<string, unknown>>();
+    const cookieKey = (c: Record<string, unknown>): string =>
+      `${String(c['scope'])}|${String(c['domain'])}|${String(c['path'])}|${String(c['name'])}`;
+
+    let failUpsert = false;
+    let releaseFirstDelete: (() => void) | undefined;
+    let firstDeleteBlocked = false;
+
+    const store = new CookieSessionStore();
+    store.attachAuxBackend({
+      hasMigrationMarker: async () => existsSync(markerPath),
+      writeMigrationMarker: async () => { writeFileSync(markerPath, 'migrated-v1\n'); },
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === 'aux.cookie.delete') {
+          if (firstDeleteBlocked) {
+            firstDeleteBlocked = false;
+            await new Promise<void>((resolve) => { releaseFirstDelete = resolve; });
+          }
+          return { data: { deleted: auxTable.delete(cookieKey(params)) } };
+        }
+        if (method === 'aux.cookie.upsertBatch') {
+          if (failUpsert) {
+            throw new Error('aux busy');
+          }
+          for (const item of (params['cookies'] as Array<Record<string, unknown>>)) {
+            auxTable.set(cookieKey(item), item);
+          }
+          return { data: { upsertedCount: (params['cookies'] as unknown[]).length } };
+        }
+        if (method === 'aux.cookie.query') {
+          const out = Array.from(auxTable.values()).filter((r) => r['scope'] === params['scope']);
+          return { data: { cookies: out } };
+        }
+        if (method === 'aux.cookie.clear') {
+          for (const [k, v] of Array.from(auxTable.entries())) {
+            if (v['scope'] === params['scope']) {
+              auxTable.delete(k);
+            }
+          }
+          return { data: { removedCount: 0 } };
+        }
+        throw new Error(`Unexpected ${method}`);
+      },
+    });
+    await store.ensureAuxReady();
+
+    // Finding #4: Pending HttpOnly replacement hides older script-visible DB cookie in getCapability.
+    await store.storeResponseCookies('src-vis', 'https://vis.example.com/', [
+      'vis=public-db; Path=/; Max-Age=3600',
+    ]);
+    const capBefore = await store.getCapability({ sessionId: 'src-vis', url: 'https://vis.example.com/' });
+    assert.equal((capBefore['cookies'] as unknown[]).length, 1);
+
+    failUpsert = true;
+    await store.storeResponseCookies('src-vis', 'https://vis.example.com/', [
+      'vis=secret-pending; Path=/; Max-Age=3600; HttpOnly',
+    ]);
+    const capDuringPending = await store.getCapability({ sessionId: 'src-vis', url: 'https://vis.example.com/' });
+    assert.equal(
+      (capDuringPending['cookies'] as unknown[]).length,
+      0,
+      'pending HttpOnly cookie must hide older script-visible DB cookie',
+    );
+    assert.equal(await store.cookieHeader('src-vis', 'https://vis.example.com/'), 'vis=secret-pending');
+    failUpsert = false;
+
+    // Finding #2: Quota enforcement on pendingAuxUpserts caps entries at 256 per session & excludes overflow from observed.
+    failUpsert = true;
+    const headers: string[] = [];
+    for (let i = 0; i < 260; i += 1) {
+      headers.push(`c${i}=v${i}; Path=/; Max-Age=3600`);
+    }
+    const observedQuota = await store.storeResponseCookies('src-quota', 'https://quota.example.com/', headers);
+    assert.equal(observedQuota.length, 256, 'overflow cookies beyond per-session cap must NOT be accepted or observed');
+    // Same-key replacement still succeeds when at 256 entries.
+    const replacedQuota = await store.storeResponseCookies('src-quota', 'https://quota.example.com/', [
+      'c0=updated; Path=/; Max-Age=3600',
+    ]);
+    assert.equal(replacedQuota.length, 1);
+    failUpsert = false;
+    await store.flush();
+
+    // Finding #3: clearSession concurrent with in-flight flush must not wipe a post-clear login cookie.
+    firstDeleteBlocked = true;
+    const oldDeletePromise = store.storeResponseCookies('src-race', 'https://race.example.com/', [
+      'stale=; Path=/; Max-Age=0',
+    ]);
+    // Yield once so aux.cookie.delete enters flight and blocks on releaseFirstDelete.
+    await new Promise((r) => setTimeout(r, 10));
+    const clearPromise = store.clearSession('src-race');
+    const newLoginPromise = store.storeResponseCookies('src-race', 'https://race.example.com/', [
+      'fresh=login-token; Path=/; Max-Age=3600',
+    ]);
+    releaseFirstDelete?.();
+    await Promise.all([oldDeletePromise, clearPromise, newLoginPromise]);
+    assert.equal(
+      auxTable.get('src-race|race.example.com|/|fresh')?.['value'],
+      'login-token',
+      'post-clearSession login cookie must survive older in-flight flush and aux.cookie.clear',
+    );
   } finally {
     hooks.deregister();
     rmSync(tempDir, { recursive: true, force: true });

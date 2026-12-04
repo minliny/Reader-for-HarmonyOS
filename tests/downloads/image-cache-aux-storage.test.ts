@@ -107,7 +107,9 @@ const { ReadingImageDiskCache } = await import(
   '../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts'
 );
 const {
+  clearMangaRebuildableCacheOps,
   loadStoragePolicyOps,
+  maintainMangaStorageOps,
   persistStoragePolicyOps,
 } = await import(
   '../../entry/src/main/ets/platform/reading-resources/ReadingImageStoragePolicyOps.ts'
@@ -693,6 +695,288 @@ test('removeMangaGrantOps reports removed=true when physical files delete cleanl
     assert.equal(afterFailedPersist.limitMb, 512, 'storage-policy.json must stay unchanged when aux.setPolicy fails');
     assert.equal(afterFailedPersist.cleanupAfterDays, 7);
   } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Chunked pending unlinks survive >64 KiB, version mismatch protects newer blobs, sequential manga pins on backfill, and partial evictions clean aux', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'reader-img-aux-deep-'));
+  const posixFilesDir = tempDir.replaceAll('\\', '/');
+  const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
+  const failReadPaths = new Set<string>();
+  (globalThis as Record<string, unknown>)['__testFailReadPaths'] = failReadPaths;
+
+  try {
+    const imagesV2Root = `${posixFilesDir}/reader-offline/images-v2`;
+    const aux = new ReadingImageAuxStorage();
+    const indexed = new Map<string, Record<string, unknown>>();
+    const markerPath = `${posixFilesDir}/reader-core/.aux-image-cache-backfilled.v1`;
+    const pendingUnlinksPath = `${posixFilesDir}/reader-core/.aux-image-pending-unlinks.json`;
+
+    // Finding #7 + #9: Sequential-layout manga directory + corrupt resourceHashes:null manifest + transient EIO manifest.
+    const seqChapter = { sourceId: 'src-seq', bookId: 'book-seq', chapterIndex: 3, contentVersion: 'sv1' };
+    const seqBookHash = sha256(JSON.stringify([seqChapter.sourceId, seqChapter.bookId]));
+    const seqVerHash = sha256(seqChapter.contentVersion);
+    const seqDir = `${imagesV2Root}/${seqBookHash}/${seqChapter.chapterIndex}/${seqVerHash}`;
+    const seqPageHash = sha256('seq-page-0');
+    mkdirSync(seqDir, { recursive: true });
+    writeFileSync(`${seqDir}/${seqPageHash}.bin`, Uint8Array.from([1, 2, 3, 4, 5]));
+    const seqManifestPath = `${seqDir}/manifest.json`;
+    writeFileSync(
+      seqManifestPath,
+      JSON.stringify({
+        formatVersion: 2,
+        manga: true,
+        sourceId: seqChapter.sourceId,
+        bookId: seqChapter.bookId,
+        chapterIndex: seqChapter.chapterIndex,
+        contentVersion: seqChapter.contentVersion,
+        resourceHashes: [seqPageHash],
+        completedAt: 100,
+      }),
+    );
+
+    const nullHashesDir = `${imagesV2Root}/${sha256(JSON.stringify(['src-bad', 'book-bad']))}/.manga/${sha256('c0')}/${sha256('v0')}`;
+    mkdirSync(nullHashesDir, { recursive: true });
+    writeFileSync(
+      `${nullHashesDir}/manifest.json`,
+      JSON.stringify({
+        formatVersion: 2,
+        manga: true,
+        sourceId: 'src-bad',
+        bookId: 'book-bad',
+        chapterId: 'c0',
+        chapterIndex: 0,
+        contentVersion: 'v0',
+        resourceHashes: null,
+        completedAt: 100,
+      }),
+    );
+
+    // Findings #5 & #6: Create >420 pending-unlink blobs (>80 KiB serialized paths) + 1 version-replaced blob.
+    const bulkRelPaths: string[] = [];
+    const bulkDir = `${imagesV2Root}/bulk-evict`;
+    mkdirSync(bulkDir, { recursive: true });
+    for (let i = 0; i < 420; i += 1) {
+      const name = `blob-${String(i).padStart(4, '0')}-${'a'.repeat(120)}.bin`;
+      const rel = `bulk-evict/${name}`;
+      writeFileSync(`${imagesV2Root}/${rel}`, Uint8Array.from([i & 0xff, 1, 2]));
+      bulkRelPaths.push(rel);
+    }
+    const replacedRel = bulkRelPaths[0];
+    const replacedAbs = `${imagesV2Root}/${replacedRel}`;
+
+    let failAllUnlinks = true;
+    aux.attach({
+      migrationMarkerPath: markerPath,
+      pendingUnlinksPath,
+      async request(method: string, params: Record<string, unknown>) {
+        if (method === 'aux.imageCache.policy.get') {
+          return { data: { maxBytes: 512 * 1024 * 1024, updatedAtMs: 0 } };
+        }
+        if (method === 'aux.imageCache.get') {
+          return { data: { entry: indexed.get(String(params['cacheKey'])) ?? null } };
+        }
+        if (method === 'aux.imageCache.put') {
+          indexed.set(String(params['cacheKey']), params);
+          return { data: { entry: params } };
+        }
+        if (method === 'aux.imageCache.evict') {
+          return {
+            data: {
+              removedCount: bulkRelPaths.length,
+              freedBytes: bulkRelPaths.length * 3,
+              evictedEntries: bulkRelPaths.map((rel) => ({ cacheKey: rel, relativeBlobPath: rel, byteSize: 3 })),
+              evictedBlobPaths: bulkRelPaths,
+              remainingBytes: 0,
+              remainingEntries: 0,
+            },
+          };
+        }
+        throw new Error(`Unexpected ${method}`);
+      },
+    });
+
+    // Finding #8: Transient EIO on sequential-layout manifest.json aborts backfill WITHOUT marking marker.
+    failReadPaths.add(seqManifestPath);
+    await assert.rejects(
+      () => aux.ensureBackfilled(imagesV2Root, () => true, async () => undefined, 512 * 1024 * 1024),
+      /EIO/,
+    );
+    assert.equal(existsSync(markerPath), false, 'EIO on manifest.json must abort backfill without writing marker');
+    failReadPaths.delete(seqManifestPath);
+
+    // Retry backfill: sequential manga is indexed as pinned:true; resourceHashes:null is skipped cleanly!
+    await aux.ensureBackfilled(imagesV2Root, () => true, async () => undefined, 512 * 1024 * 1024);
+    const seqRel = `${seqBookHash}/${seqChapter.chapterIndex}/${seqVerHash}/${seqPageHash}.bin`;
+    assert.equal(indexed.get(seqRel)?.['pinned'], true, 'sequential-layout manga must backfill as pinned: true');
+
+    // Finding #6: Fail unlinks for >420 paths (>64 KiB total) -> chunked journal survives restart.
+    await aux.evictEntries(
+      { maxBytes: 1 },
+      imagesV2Root,
+      async (absPath: string) => {
+        if (failAllUnlinks) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        rmSync(absPath, { force: true });
+      },
+    );
+    assert.equal(existsSync(pendingUnlinksPath), true);
+
+    // Finding #5: Replace bulkRelPaths[0] with a newer version (different size/mtime) before restart drain!
+    writeFileSync(replacedAbs, Uint8Array.from([9, 9, 9, 9, 9, 9, 9, 9]));
+    failAllUnlinks = false;
+    const auxRestarted = new ReadingImageAuxStorage();
+    auxRestarted.attach({
+      migrationMarkerPath: markerPath,
+      pendingUnlinksPath,
+      async request() { return { data: {} }; },
+    });
+    await auxRestarted.drainPendingUnlinks(
+      imagesV2Root,
+      async (absPath: string) => { rmSync(absPath, { force: true }); },
+    );
+    assert.equal(existsSync(replacedAbs), true, 'newer file version at same path must NOT be deleted by stale pending unlink');
+    assert.equal(existsSync(`${imagesV2Root}/${bulkRelPaths[419]}`), false, 'all >420 unchanged pending unlinks must drain across restart chunks');
+    assert.equal(existsSync(pendingUnlinksPath), false);
+
+    // Finding #13: Partial removeMangaGrantOps failure (2nd blob EBUSY) STILL syncs 1st unlinked blob to aux!
+    const mgHash = sha256(JSON.stringify(['src-pmg', 'book-pmg']));
+    const pmgDir = `${imagesV2Root}/${mgHash}/.manga/${sha256('ch-p')}/${sha256('mv1')}`;
+    mkdirSync(pmgDir, { recursive: true });
+    const f1 = `${pmgDir}/${sha256('p1')}.bin`;
+    const f2 = `${pmgDir}/${sha256('p2')}.bin`;
+    writeFileSync(f1, Uint8Array.from([1]));
+    writeFileSync(f2, Uint8Array.from([2]));
+    writeFileSync(
+      `${pmgDir}/manga-identity.json`,
+      JSON.stringify({
+        formatVersion: 2,
+        cacheOwner: 'reading-manga-image',
+        sourceId: 'src-pmg',
+        bookId: 'book-pmg',
+        chapterId: 'ch-p',
+        contentVersion: 'mv1',
+        storageClass: 'original',
+        pages: [
+          { pageIndex: 0, fileHash: sha256('p1'), byteSize: 1 },
+          { pageIndex: 1, fileHash: sha256('p2'), byteSize: 1 },
+        ],
+        updatedAt: 1,
+      }),
+    );
+    const auxDeletedPaths: string[] = [];
+    const physicallyUnlinked: string[] = [];
+    let pmgCompleted: boolean | undefined;
+    const pmgRemoved = await removeMangaGrantOps(
+      {
+        filesDir: () => posixFilesDir,
+        rootDirectory: () => imagesV2Root,
+        legacyRootDirectory: () => `${posixFilesDir}/reader-offline/images-v1`,
+        state: {
+          closed: false, configuredCacheLimitBytes: undefined, configuredCleanupTtlSeconds: undefined,
+          storagePolicyReady: undefined, mangaExpiryTask: undefined, mangaExpiryTaskTtlSeconds: undefined,
+          mangaExpiryTaskScope: '', mangaLastForegroundCheck: 0, mangaStorageEpoch: 0,
+          mangaInventoryRevision: 0, mangaRestoreRequests: 0, mangaRestoreBlocked: false,
+          mangaReservedBytes: 0, mangaOrdinaryReservedBytes: 0, mangaOriginalReservedBytes: 0, mangaDerivedReservedBytes: 0,
+        },
+        mangaAuthority: () => ({
+          async complete(_g: unknown, ok: boolean) { pmgCompleted = ok; },
+          async pending() { return []; },
+        } as never),
+        mangaExternal: () => undefined,
+        mangaPhysicalKey: (s) => `${String(s.ino)}`,
+        mangaStorageCapacity: async () => ({ freeBytes: 1e9, totalBytes: 4e9, systemReserveBytes: 1e8, cacheBudgetBytes: 5e8 }),
+        enqueueMangaPolicy: async (op) => op(),
+        enqueueBookMutation: async (_k, work) => work(),
+        hasInFlightWrite: () => false,
+        hasBookMutationTail: () => false,
+        hasMangaBusy: () => false,
+        hasMangaEvicting: () => true,
+        getMangaEvicting: () => ({ sourceId: 'src-pmg', bookId: 'book-pmg', chapterId: 'ch-p', contentVersion: 'mv1', grantToken: 'g-p' } as never),
+        setMangaEvicting: () => {},
+        deleteMangaEvicting: () => {},
+        snapshotMangaEvicting: () => [],
+        hasMangaClaiming: () => false,
+        addMangaClaiming: () => {},
+        deleteMangaClaiming: () => {},
+        removeVerifiedDigest: () => {},
+        unlinkIfPresent: async (p) => {
+          if (physicallyUnlinked.length === 1) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+          rmSync(p, { force: true });
+          physicallyUnlinked.push(p);
+        },
+        deleteAuxCachePaths: async (paths) => { auxDeletedPaths.push(...paths); },
+      },
+      { sourceId: 'src-pmg', bookId: 'book-pmg', chapterId: 'ch-p', contentVersion: 'mv1', grantToken: 'g-p' } as never,
+    );
+    assert.equal(pmgRemoved, false);
+    assert.equal(pmgCompleted, false);
+    assert.equal(physicallyUnlinked.length, 1);
+    assert.equal(auxDeletedPaths.includes(physicallyUnlinked[0]), true, 'already-unlinked blob must still be cleaned from aux on partial failure');
+
+    // Findings #14 & #15: Scoped maintenance does NOT call global aux evict; clearMangaRebuildableCacheOps preserves skipped active-write paths!
+    const policyCalls: string[] = [];
+    const activeRel = 'active-book/0/v/active.bin';
+    mkdirSync(`${imagesV2Root}/active-book/0/v`, { recursive: true });
+    writeFileSync(`${imagesV2Root}/${activeRel}`, Uint8Array.from([42]));
+    const policyAux = new ReadingImageAuxStorage();
+    policyAux.attach({
+      migrationMarkerPath: markerPath,
+      pendingUnlinksPath: `${posixFilesDir}/reader-core/.aux-image-pending-unlinks-2.json`,
+      async request(method: string) {
+        policyCalls.push(method);
+        if (method === 'aux.imageCache.delete') {
+          return {
+            data: {
+              removedCount: 1,
+              freedBytes: 1,
+              evictedEntries: [{ cacheKey: activeRel, relativeBlobPath: activeRel, byteSize: 1 }],
+              evictedBlobPaths: [activeRel],
+              remainingBytes: 0,
+              remainingEntries: 0,
+            },
+          };
+        }
+        return { data: {} };
+      },
+    });
+    const scopedCtx = {
+      filesDir: () => posixFilesDir,
+      rootDirectory: () => imagesV2Root,
+      state: {
+        closed: false, configuredCacheLimitBytes: undefined, configuredCleanupTtlSeconds: undefined,
+        storagePolicyReady: Promise.resolve(), mangaExpiryTask: undefined, mangaExpiryTaskTtlSeconds: undefined,
+        mangaExpiryTaskScope: '', mangaLastForegroundCheck: 0, mangaStorageEpoch: 0,
+        mangaInventoryRevision: 0, mangaRestoreRequests: 0, mangaRestoreBlocked: false,
+        mangaReservedBytes: 0, mangaOrdinaryReservedBytes: 0, mangaOriginalReservedBytes: 0, mangaDerivedReservedBytes: 0,
+      },
+      mangaAuthority: () => undefined,
+      loadMangaStorageAuthority: async () => {},
+      enqueueMangaPolicy: async <T>(op: () => Promise<T>) => op(),
+      evictMangaCandidates: async () => {},
+      mangaInventory: async () => [],
+      mangaStorageCapacity: async () => ({ freeBytes: 1e9, totalBytes: 4e9, systemReserveBytes: 1e8, cacheBudgetBytes: 5e8 }),
+      auxStorage: () => policyAux,
+      unlinkIfPresent: async (p: string) => { rmSync(p, { force: true }); },
+      hasInFlightWrite: (p: string) => p === `${imagesV2Root}/${activeRel}`,
+    } as never;
+
+    await maintainMangaStorageOps(scopedCtx, 'clear', { sourceId: 'src-a', bookId: 'book-a' });
+    assert.equal(
+      policyCalls.includes('aux.imageCache.evict'),
+      false,
+      'scoped maintainMangaStorageOps must NEVER trigger unscoped global aux.imageCache.evict',
+    );
+
+    await clearMangaRebuildableCacheOps(scopedCtx, { sourceId: 'src-a', bookId: 'book-a' });
+    assert.equal(existsSync(`${imagesV2Root}/${activeRel}`), true, 'in-flight file must not be unlinked');
+    assert.equal(
+      existsSync(`${posixFilesDir}/reader-core/.aux-image-pending-unlinks-2.json`),
+      true,
+      'skipped in-flight write file must remain tracked in pending-unlinks journal rather than being dropped',
+    );
+  } finally {
+    delete (globalThis as Record<string, unknown>)['__testFailReadPaths'];
     rmSync(tempDir, { recursive: true, force: true });
   }
 });

@@ -234,6 +234,7 @@ export async function readDiskManifestIdentityAnyVersion(
   profile?: string,
   manga: boolean = false,
   skipAccessCheck: boolean = false,
+  retryIoErrors: boolean = false,
 ): Promise<ReadingImageChapterManifest | undefined> {
   const path = manifestPathForDirectory(directory, profile);
   if (!skipAccessCheck) {
@@ -243,11 +244,20 @@ export async function readDiskManifestIdentityAnyVersion(
       throw error as Error;
     }
   }
+  let bytes: Uint8Array | undefined;
   try {
-    const bytes = manga || directory.includes('/.manga/') || profile !== undefined ?
+    bytes = manga || directory.includes('/.manga/') || profile !== undefined ?
       await readMangaMetadataBytes(path, MANGA_MANIFEST_METADATA_BYTES, isCurrent) :
       await readTextAtomicMetadataBytes(path, isCurrent);
-    if (bytes === undefined) return undefined;
+  } catch (error) {
+    if (retryIoErrors && !isNotFoundError(error) &&
+      !(error instanceof Error && error.message === 'MANGA_ATOMIC_PAYLOAD_BUDGET')) {
+      throw error as Error;
+    }
+    return undefined;
+  }
+  if (bytes === undefined) return undefined;
+  try {
     const raw = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     const value = JSON.parse(raw) as ReadingImageChapterManifest;
     if (value.mangaCacheProfile !== profile || !formatVersions.includes(value.formatVersion) || typeof value.sourceId !== 'string' ||

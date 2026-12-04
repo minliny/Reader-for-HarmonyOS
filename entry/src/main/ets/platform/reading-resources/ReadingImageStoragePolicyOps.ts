@@ -338,7 +338,9 @@ export async function maintainMangaStorageOps(
       ctx.clearMangaClaiming(); s.mangaRestoreBlocked = false;
     }
     await ctx.evictMangaCandidates(reason, scope);
-    await evictAuxImageCacheOps(ctx, reason);
+    if (scope === undefined) {
+      await evictAuxImageCacheOps(ctx, reason);
+    }
   });
 }
 
@@ -423,7 +425,9 @@ async function runMangaExpiryOps(
   });
   if (!ready || ttlSeconds !== (s.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS)) return;
   await ctx.evictMangaCandidates('expiry', scope, undefined, true);
-  await evictAuxImageCacheOps(ctx, 'expiry');
+  if (scope === undefined) {
+    await evictAuxImageCacheOps(ctx, 'expiry');
+  }
   if (scope === undefined && !s.closed && epoch === s.mangaStorageEpoch && s.mangaRestoreRequests === 0 &&
     ttlSeconds === (s.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS)) {
     s.mangaLastForegroundCheck = Date.now();
@@ -457,12 +461,12 @@ export async function clearMangaRebuildableCacheOps(
         },
         rootDir,
         async (absPath: string): Promise<void> => {
-          if (ctx.hasInFlightWrite?.(absPath) === true) return;
           if (await fileIo.access(absPath)) {
             await unlink(absPath);
             auxDeletedFiles += 1;
           }
         },
+        (relPath: string): boolean => ctx.hasInFlightWrite?.(`${rootDir}/${relPath}`) !== true,
       );
       auxDeletedBytes = auxResult.freedBytes;
     }
