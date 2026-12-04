@@ -58,6 +58,48 @@ export struct BookshelfMultiSelectPage {
     this.selected = this.selected.includes(key) ? this.selected.filter((item: string): boolean => item !== key) : this.selected.concat(key);
   }
 
+  @Builder
+  private selectionList() {
+    if (!this.ready || this.books.length === 0) {
+      ListItem() { ReaderPageState({ title: this.ready ? '没有可管理的书籍' : '', loading: !this.ready }); }
+    } else {
+      LazyForEach(this.rows, (book: ShelfBook): void => {
+        ListItem() {
+          Row({ space: TOK_SPACE_SM }) {
+            Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
+              .accessibilityText(book.title).enabled(this.enabled()).onChange((): void => this.toggle(selectionKey(book)));
+            Column({ space: TOK_SPACE_XS }) {
+              Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme)).maxLines(2);
+              if (book.author.length > 0) Text(book.author).fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1);
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+          }.width('100%').padding(TOK_SPACE_SM).accessibilityText(book.title).accessibilitySelected(this.selected.includes(selectionKey(book)))
+            .backgroundColor(this.pressed === selectionKey(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
+            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.enabled()); })
+            .onClick((): void => this.toggle(selectionKey(book)));
+        }
+      }, selectionKey);
+    }
+  }
+
+  @Builder
+  private selectionFooter() {
+    Row({ space: TOK_SPACE_SM }) {
+      ReaderButton({ specId: 'source-action', scheme: this.scheme,
+        label: this.selected.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选',
+        actionEnabled: this.enabled() && this.books.length > 0, onAction: (): void => {
+          if (!this.enabled()) return;
+          this.waitingForInitial = false;
+          this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
+        } });
+      ReaderButton({ specId: 'source-action', scheme: this.scheme, label: '分组',
+        actionEnabled: this.enabled() && this.selected.length > 0,
+        onAction: (): void => { if (this.enabled()) this.onGroupSelected(this.selected.slice()); } });
+      ReaderButton({ specId: 'source-action', scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
+        actionEnabled: this.enabled() && this.selected.length > 0,
+        onAction: (): void => { if (this.enabled()) this.onRemoveSelected(this.selected.slice()); } });
+    }.width('100%').justifyContent(FlexAlign.Center).padding(TOK_SPACE_SM);
+  }
+
   build() {
     ReaderStandardPage({ variant: 'management', floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset,
       footerMode: 'floatingActionBar', scrollOwner: 'native-list',
@@ -66,44 +108,8 @@ export struct BookshelfMultiSelectPage {
         PageBackBar({ floating: true, centered: true, title: '已选择 ' + this.selected.length.toString() + ' 本',
           onBack: (): void => { if (this.isInputAllowed?.() ?? true) this.onCancel(); } });
       },
-      nativeListItems: (): void => {
-        if (!this.ready || this.books.length === 0) {
-          ListItem() { ReaderPageState({ title: this.ready ? '没有可管理的书籍' : '', loading: !this.ready }); }
-        } else {
-          LazyForEach(this.rows, (book: ShelfBook): void => {
-            ListItem() {
-              Row({ space: TOK_SPACE_SM }) {
-                Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
-                  .accessibilityText(book.title).enabled(this.enabled()).onChange((): void => this.toggle(selectionKey(book)));
-                Column({ space: TOK_SPACE_XS }) {
-                  Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme)).maxLines(2);
-                  if (book.author.length > 0) Text(book.author).fontColor(readerAppColor('TOK_MUTED', this.scheme)).maxLines(1);
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-              }.width('100%').padding(TOK_SPACE_SM).accessibilityText(book.title).accessibilitySelected(this.selected.includes(selectionKey(book)))
-                .backgroundColor(this.pressed === selectionKey(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
-                .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.enabled()); })
-                .onClick((): void => this.toggle(selectionKey(book)));
-            }
-          }, selectionKey);
-        }
-      },
-      footer: (): void => {
-        Row({ space: TOK_SPACE_SM }) {
-          ReaderButton({ specId: 'source-action', scheme: this.scheme,
-            label: this.selected.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选',
-            actionEnabled: this.enabled() && this.books.length > 0, onAction: (): void => {
-              if (!this.enabled()) return;
-              this.waitingForInitial = false;
-              this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
-            } });
-          ReaderButton({ specId: 'source-action', scheme: this.scheme, label: '分组',
-            actionEnabled: this.enabled() && this.selected.length > 0,
-            onAction: (): void => { if (this.enabled()) this.onGroupSelected(this.selected.slice()); } });
-          ReaderButton({ specId: 'source-action', scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
-            actionEnabled: this.enabled() && this.selected.length > 0,
-            onAction: (): void => { if (this.enabled()) this.onRemoveSelected(this.selected.slice()); } });
-        }.width('100%').justifyContent(FlexAlign.Center).padding(TOK_SPACE_SM);
-      },
+      nativeListItems: (): void => { this.selectionList(); },
+      footer: (): void => { this.selectionFooter(); },
     });
   }
 }
