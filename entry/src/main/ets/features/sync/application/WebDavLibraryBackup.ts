@@ -1,5 +1,4 @@
 import fileIo from '@ohos.file.fs';
-import util from '@ohos.util';
 import url from '@ohos.url';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -9,12 +8,10 @@ import {
   zipOriginalSize,
 } from '../../../platform/backup/LocalRecoveryFile';
 import { HttpExecuteHost, type HttpBytesResponse } from '../../../platform/network/HttpExecuteHost';
-import type { LocalRecoveryArchiveProof } from '../../../app/services/LocalRecoveryService';
 export { formatWebDavBackupDisplayTime as formatBackupDisplayTime } from './WebDavAutoBackupPolicy';
 
 export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;
-export const WEB_DAV_ARCHIVE_READ_WINDOW = 30 * 60 * 1000;
 
 const META_FILE_PATTERN = /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?\.zip$/;
 const BOOK_MANIFEST_FORMAT = 'reader.webdav.book';
@@ -30,7 +27,9 @@ export type WebDavLibraryBackupFailure = 'authentication' | 'readOnly' | 'missin
   'tooLarge';
 
 export class WebDavLibraryBackupError extends Error {
-  constructor(readonly reason: WebDavLibraryBackupFailure) { super(reason); }
+  readonly reason: WebDavLibraryBackupFailure;
+
+  constructor(reason: WebDavLibraryBackupFailure) { super(reason); this.reason = reason; }
 }
 
 export interface WebDavBackupEndpoint {
@@ -57,28 +56,6 @@ export interface WebDavArchiveRow {
   canDelete: boolean;
   library: 'same' | 'other' | 'unknown';
   fileName: string;
-}
-
-export interface WebDavReplacementProof {
-  libraryId: string;
-  createdAt: number;
-  manifestSha256: string;
-  manifestEtag: string;
-}
-
-export interface WebDavArchiveRemoval {
-  sha256: string;
-  manifestSha256: string;
-  manifestEtag: string;
-  replacementSha256: string;
-  bytes: number;
-  parts: string[];
-  replacementProof?: WebDavReplacementProof;
-}
-
-export interface WebDavArchiveVerification {
-  path: string;
-  inspect: (path: string) => Promise<LocalRecoveryArchiveProof>;
 }
 
 export interface WebDavBookChunkEntry {
@@ -279,7 +256,7 @@ export class WebDavLibraryBackup {
       const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
       if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
         await recoveryDigest(probe.bytes) === lastChunk.sha256 &&
-        await this.matchesBookPassword(bookDirRel, existingManifest, backupPassword, workDir)) {
+        await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
         return;
       }
       replaceExisting = true;
@@ -354,38 +331,38 @@ export class WebDavLibraryBackup {
     }
   }
 
-  private async matchesBookPassword(bookDirRel: string, manifest: WebDavBookChunkManifest,
-    backupPassword: string, workDir: string): Promise<boolean> {
-    const encPath = `${workDir}/probe-${manifest.bookSha256.slice(0, 12)}.enc`;
-    const decPath = `${workDir}/probe-${manifest.bookSha256.slice(0, 12)}.dec`;
-    try {
-      await recoveryOutput(encPath, async (emit): Promise<void> => {
-        for (const chunk of manifest.chunks) {
-          const remote = await this.getBinary(`${bookDirRel}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-          if (remote === undefined || remote.bytes.length !== chunk.bytes ||
-            await recoveryDigest(remote.bytes) !== chunk.sha256) {
-            throw new WebDavLibraryBackupError('corrupt');
-          }
-          await emit(remote.bytes);
-        }
-      });
-      if (await recoveryVisitFile(encPath, async (): Promise<void> => {}, (): boolean => !this.isCancelled(),
-        manifest.encryptedBytes) !== manifest.encryptedSha256) {
-        return false;
+  private async decryptBook(manifest: WebDavBookChunkManifest, encrypted: string, plain: string,
+    backupPassword: string): Promise<void> {
+    const directory = `${BOOKS_DIR}/${manifest.bookSha256}`;
+    await recoveryOutput(encrypted, async (emit): Promise<void> => {
+      for (const chunk of manifest.chunks) {
+        const remote = await this.getBinary(`${directory}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
+        if (remote === undefined || remote.bytes.length !== chunk.bytes ||
+          await recoveryDigest(remote.bytes) !== chunk.sha256) throw new WebDavLibraryBackupError('corrupt');
+        await emit(remote.bytes);
       }
-      await openRecoveryFile(encPath, decPath, backupPassword, (): boolean => !this.isCancelled());
+    });
+    if (await recoveryVisitFile(encrypted, async (): Promise<void> => {}, (): boolean => !this.isCancelled(),
+      manifest.encryptedBytes) !== manifest.encryptedSha256) throw new WebDavLibraryBackupError('corrupt');
+    await openRecoveryFile(encrypted, plain, backupPassword, (): boolean => !this.isCancelled());
+  }
+
+  private async matchesBookPassword(manifest: WebDavBookChunkManifest, backupPassword: string, workDir: string): Promise<boolean> {
+    const path = `${workDir}/probe-${manifest.bookSha256.slice(0, 12)}`;
+    try {
+      await this.decryptBook(manifest, path + '.enc', path + '.dec', backupPassword);
       return true;
     } catch (_) {
       if (this.isCancelled()) throw new WebDavLibraryBackupError('failed');
       return false;
     } finally {
-      await this.unlinkQuietly(encPath);
-      await this.unlinkQuietly(decPath);
+      await this.unlinkQuietly(path + '.enc');
+      await this.unlinkQuietly(path + '.dec');
     }
   }
 
   /** List available compressed metadata backups under `backups/`. */
-  async listArchives(_identity: WebDavLibraryIdentity): Promise<WebDavArchiveRow[]> {
+  async listArchives(): Promise<WebDavArchiveRow[]> {
     const relDir = `${this.subCollectionPath(BACKUPS_DIR)}`;
     const response = await this.listResponse(relDir);
     if (response['status'] === 404) {
@@ -415,7 +392,7 @@ export class WebDavLibraryBackup {
     if (selectedFileName !== undefined && !META_FILE_PATTERN.test(selectedFileName)) {
       throw new WebDavLibraryBackupError('corrupt');
     }
-    const archives = await this.listArchives({});
+    const archives = await this.listArchives();
     const target = selectedFileName === undefined ? archives[0] :
       archives.find((row: WebDavArchiveRow): boolean => row.fileName === selectedFileName);
     if (target === undefined) {
@@ -451,21 +428,7 @@ export class WebDavLibraryBackup {
     const unzipDir = `${workDir}/unzip-${bookSha256.slice(0, 12)}`;
     try {
       await recoveryReserve(workDir, manifest.encryptedBytes + expectedOriginalBytes);
-      await recoveryOutput(encPath, async (emit): Promise<void> => {
-        for (const chunk of manifest.chunks) {
-          const remote = await this.getBinary(`${BOOKS_DIR}/${bookSha256}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-          if (remote === undefined || remote.bytes.length !== chunk.bytes ||
-            await recoveryDigest(remote.bytes) !== chunk.sha256) {
-            throw new WebDavLibraryBackupError('corrupt');
-          }
-          await emit(remote.bytes);
-        }
-      });
-      if (await recoveryVisitFile(encPath, async (): Promise<void> => {}, (): boolean => !this.isCancelled(),
-        manifest.encryptedBytes) !== manifest.encryptedSha256) {
-        throw new WebDavLibraryBackupError('corrupt');
-      }
-      await openRecoveryFile(encPath, decPath, backupPassword, (): boolean => !this.isCancelled());
+      await this.decryptBook(manifest, encPath, decPath, backupPassword);
 
       let verifiedPath = decPath;
       if (manifest.compressed) {
@@ -500,7 +463,7 @@ export class WebDavLibraryBackup {
   /** Delete an older metadata archive from `backups/` without touching shared `books/`. */
   async deleteBackupArchive(fileName: string): Promise<void> {
     if (!META_FILE_PATTERN.test(fileName)) throw new WebDavLibraryBackupError('cleanupFailed');
-    const archives = await this.listArchives({});
+    const archives = await this.listArchives();
     const target = archives.find((row: WebDavArchiveRow): boolean => row.fileName === fileName);
     if (target === undefined) throw new WebDavLibraryBackupError('missing');
     if (target.latest) throw new WebDavLibraryBackupError('conflict');
@@ -551,10 +514,7 @@ export class WebDavLibraryBackup {
     const probe = await this.listResponse(targetSub);
     if (probe['status'] === 207) return;
     if (probe['status'] !== 404) throw new WebDavLibraryBackupError('readOnly');
-    const segments = [
-      ...this.directory.split('/').filter((s: string): boolean => s.length > 0),
-      ...(subDir === undefined ? [] : subDir.split('/').filter((s: string): boolean => s.length > 0)),
-    ];
+    const segments = targetSub.split('/').filter((segment: string): boolean => segment.length > 0);
     let currentDir = '';
     for (const segment of segments) {
       currentDir += `/${segment}`;
@@ -639,7 +599,8 @@ export class WebDavLibraryBackup {
       checkedUrl(targetUrl).toString().replace(/\/+$/, '') !== checkedUrl(normalizedCollection).toString().replace(/\/+$/, '')) {
       throw new WebDavLibraryBackupError('failed');
     }
-    const response = await this.request({ ...req, url: `${normalizedCollection}/` }, MAX_LIST_BYTES);
+    req['url'] = `${normalizedCollection}/`;
+    const response = await this.request(req, MAX_LIST_BYTES);
     return {
       status: response.status,
       body: response.status === 207 ? recoveryText(response.bytes) : '',
@@ -705,12 +666,19 @@ export class WebDavLibraryBackup {
   private async request(descriptor: JsonObject, limit: number, binaryBody?: Uint8Array): Promise<HttpBytesResponse> {
     await this.assertCurrent();
     const source = descriptor['headers'];
-    const headers: JsonObject = source === undefined ? {} : { ...object(source) };
+    const headers: JsonObject = {};
+    if (source !== undefined) {
+      const original = object(source);
+      for (const key of Object.keys(original)) headers[key] = original[key];
+    }
     if (this.authorization !== undefined) headers['Authorization'] = this.authorization;
+    const outgoing: JsonObject = {};
+    for (const key of Object.keys(descriptor)) outgoing[key] = descriptor[key];
+    outgoing['headers'] = headers;
     let response: HttpBytesResponse;
     try {
       response = await HttpExecuteHost.instance.executeWebDav(
-        this.baseUrl, { ...descriptor, headers }, limit, this.isCancelled, this.allowInsecureTls, binaryBody);
+        this.baseUrl, outgoing, limit, this.isCancelled, this.allowInsecureTls, binaryBody);
     } catch (error) {
       await this.assertCurrent();
       const bodyless = error instanceof Error ?

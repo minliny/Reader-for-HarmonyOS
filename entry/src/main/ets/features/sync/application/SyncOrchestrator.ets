@@ -7,7 +7,7 @@ import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProj
 interface SyncSnapshotPatch {
   history?: SyncHistoryEntry[]; statusMessage?: string;
   restoreConflict?: SyncRestoreConflict; clearRestoreConflict?: boolean;
-  facts?: SyncPresentationFacts; redactSecrets?: boolean;
+  facts?: SyncPresentationFacts;
 }
 
 let syncProjectionGeneration: number = 0;
@@ -458,7 +458,7 @@ export class SyncOrchestrator {
     const facts: SyncPresentationFacts = { read: this.readFacts, operation, request: this.requestFacts, busy: this.operationInFlight,
       canMutate: noPendingOperationLock && this.lastSnapshot !== undefined,
       canConfigure: noPendingOperationLock && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
-    this.emit(this.patchedSnapshot(source, { redactSecrets: true, facts }));
+    this.emit(this.patchedSnapshot(source, { facts }));
   }
   private patchedSnapshot(source: SyncSnapshot, patch: SyncSnapshotPatch): SyncSnapshot {
     return {
@@ -466,9 +466,7 @@ export class SyncOrchestrator {
       configSaveHeadMatchesOriginal: source.configSaveHeadMatchesOriginal, canContinueConfigSave: source.canContinueConfigSave,
       configSavePayloadAvailable: source.configSavePayloadAvailable, backupReceipt: source.backupReceipt,
       webdavUrl: source.webdavUrl, webdavUser: source.webdavUser,
-      webdavPass: patch.redactSecrets ? '' : source.webdavPass, backupPass: patch.redactSecrets ? '' : source.backupPass,
-      webdavPath: source.webdavPath, saveLocation: source.saveLocation,
-      backupFrequency: source.backupFrequency, backupScope: source.backupScope,
+      webdavPath: source.webdavPath,
       history: patch.history ?? source.history, statusMessage: patch.statusMessage ?? source.statusMessage,
       restoreConflict: patch.clearRestoreConflict ? undefined : patch.restoreConflict ?? source.restoreConflict,
       facts: patch.facts ?? source.facts,

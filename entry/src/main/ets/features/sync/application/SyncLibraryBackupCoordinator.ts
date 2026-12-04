@@ -106,13 +106,8 @@ export class SyncLibraryBackupCoordinator {
         configured: identity !== undefined && !backupPasswordMissing,
         backupPasswordMissing,
         providerIdentity: identity,
-        pendingPublication: false,
-        publicationUnavailable: false,
-        cleanupReceipt: undefined,
         pendingConfigId: pendingConfig?.operationId,
         configNeedsOriginal,
-        removal: undefined,
-        retirementUnavailable: false,
       };
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{public}s', syncFailureMessage(error));
@@ -249,7 +244,7 @@ export class SyncLibraryBackupCoordinator {
           if (published.state === 'exported') {
             await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256).catch((): void => {});
             try {
-              const rows = await provider.transport.listArchives({});
+              const rows = await provider.transport.listArchives();
               const pruneTargets = selectWebDavAutoBackupPruneTargets(
                 rows.map((item: WebDavArchiveRow): string => item.fileName), WEBDAV_AUTO_BACKUP_RETENTION_LIMIT);
               for (const name of pruneTargets) {
@@ -343,8 +338,7 @@ export class SyncLibraryBackupCoordinator {
 
   async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
-      const identity = await this.runtimeOwner.readLibraryBackupIdentity();
-      const remote = await provider.transport.listArchives(identity ?? {});
+      const remote = await provider.transport.listArchives();
       const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow => ({
         sha256: row.sha256,
         manifestSha256: row.manifestSha256,

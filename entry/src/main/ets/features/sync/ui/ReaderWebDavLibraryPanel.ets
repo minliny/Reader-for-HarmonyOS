@@ -1,7 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { resolveReaderButtonMatrixPaint } from '../../../ui/controls/ReaderControlSpecs';
-import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -9,8 +8,7 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL,
+import { TYPE_APP_ROW_DETAIL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -20,12 +18,13 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { SyncGateway } from '../application/SyncGateway';
-import type { SyncLibraryArchiveRow, SyncLibraryBackupResult, SyncLibraryRemovalStatus } from '../application/SyncWebDavCodec';
+import { WebDavConfigurationForm } from './ReaderWebDavConfigPage';
+import type { SyncLibraryArchiveRow, SyncLibraryBackupResult } from '../application/SyncWebDavCodec';
 import { webDavAutoBackupLabel, type WebDavAutoBackupFrequency } from '../application/WebDavAutoBackupPolicy';
 import { formatBackupDisplayTime } from '../application/WebDavLibraryBackup';
 
-type LibraryAction = 'test' | 'saveConfig' | 'export' | 'cleanup' | 'list' | 'inspect' | 'apply' | 'remove' | 'retireParts' |
-  'leaveRetirement';
+type LibraryAction = 'export' | 'list' | 'inspect' | 'apply' | 'remove';
+type LibrarySheet = 'archives' | 'schedule';
 
 @Component
 export struct ReaderWebDavLibraryPanel {
@@ -42,34 +41,23 @@ export struct ReaderWebDavLibraryPanel {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private url: string = '';
-  @State private user: string = '';
-  @State private password: string = '';
-  @State private backupPassword: string = '';
-  @State private directory: string = '';
-  @State private allowInsecureTls: boolean = false;
   @State private autoBackupFrequency: WebDavAutoBackupFrequency = 'off';
   @State private configured: boolean = false;
   @State @Watch('publishBusy') private editing: boolean = false;
-  @State @Watch('publishBusy') private archiveSheetVisible: boolean = false;
-  @State @Watch('publishBusy') private autoBackupSheetVisible: boolean = false;
+  @State @Watch('publishBusy') private sheet: LibrarySheet | undefined;
   @State private includeOriginals: boolean = false;
   @State private backupPasswordMissing: boolean = false;
   @State private includeOriginalsSaving: boolean = false;
-  @State private pending: boolean = false;
-  @State private publicationUnavailable: boolean = false;
-  @State private retirementUnavailable: boolean = false;
   @State private localCleanupPending: boolean = false;
-  @State private cleanupReceipt: string = '';
   @State private pendingConfigId: string = '';
   @State private configNeedsOriginal: boolean = false;
-  @State private removal: SyncLibraryRemovalStatus | undefined = undefined;
   @State private archives: SyncLibraryArchiveRow[] | undefined = undefined;
   private providerIdentity: string | undefined;
   @State private readOnly: boolean = false;
   @State private deletionUnavailable: boolean = false;
   @State @Watch('publishBusy') private loading: boolean = true;
   @State private loadError: boolean = false;
-  @State @Watch('publishBusy') private active: LibraryAction | undefined = undefined;
+  @State @Watch('publishBusy') private active: LibraryAction | 'continueConfig' | undefined = undefined;
   @State @Watch('publishBusy') private preview: SyncLibraryBackupResult | undefined = undefined;
   @State private previewTimeLabel: string = '';
   private mounted: boolean = false;
@@ -95,23 +83,19 @@ export struct ReaderWebDavLibraryPanel {
     this.preview = undefined;
     this.previewTimeLabel = '';
     this.editing = false;
-    this.archiveSheetVisible = false;
-    this.autoBackupSheetVisible = false;
+    this.sheet = undefined;
     this.readOnly = false;
     this.deletionUnavailable = false;
     this.localCleanupPending = false;
     this.backupPasswordMissing = false;
     this.includeOriginalsSaving = false;
     this.archives = undefined;
-    this.password = '';
-    this.backupPassword = '';
     this.gateway.cancelLibraryPreview(this.recovery);
     this.publishBusy();
   }
 
   private publishBusy(): void {
-    const busy = this.mounted && (this.editing || this.archiveSheetVisible ||
-      this.autoBackupSheetVisible || this.active !== undefined || this.preview !== undefined || this.confirmationOpen);
+    const busy = this.mounted && (this.editing || this.sheet !== undefined || this.active !== undefined || this.preview !== undefined || this.confirmationOpen);
     if (busy === this.reportedBusy) return;
     this.reportedBusy = busy;
     this.onBusyChange(busy);
@@ -138,21 +122,16 @@ export struct ReaderWebDavLibraryPanel {
     else this.editing = true;
   }
 
-  private openAutoBackupSheet(): void {
+  private openSheet(sheet: LibrarySheet): void {
     if (!this.canAct() || this.editing || this.pendingConfigId.length > 0) return;
     if (!this.configured) { this.promptConfigRequired(); return; }
-    this.autoBackupSheetVisible = true;
-    this.publishBusy();
-  }
-
-  private closeAutoBackupSheet(): void {
-    if (!this.autoBackupSheetVisible) return;
-    this.autoBackupSheetVisible = false;
-    this.publishBusy();
+    this.sheet = sheet;
+    if (sheet === 'archives') void this.run('list');
   }
 
   private async chooseAutoBackupFrequency(frequency: WebDavAutoBackupFrequency): Promise<void> {
-    this.closeAutoBackupSheet();
+    if (!this.canAct()) return;
+    this.sheet = undefined;
     const revision = this.revision;
     const ok = await this.gateway.setLibraryAutoBackupFrequency(frequency);
     if (!this.current(revision)) return;
@@ -180,20 +159,6 @@ export struct ReaderWebDavLibraryPanel {
     }
   }
 
-  private openArchiveSheet(): void {
-    if (!this.canAct() || this.editing || this.pendingConfigId.length > 0) return;
-    if (!this.configured) { this.promptConfigRequired(); return; }
-    this.archiveSheetVisible = true;
-    this.publishBusy();
-    void this.run('list');
-  }
-
-  private closeArchiveSheet(): void {
-    if (!this.archiveSheetVisible) return;
-    this.archiveSheetVisible = false;
-    this.publishBusy();
-  }
-
   private refreshOpening(): void {
     if (!this.mounted) return;
     this.retireOpening();
@@ -207,18 +172,13 @@ export struct ReaderWebDavLibraryPanel {
       this.active === undefined && !this.confirmationOpen;
   }
 
-  private async readConfiguration(revision: number, preserveDraft: boolean = false): Promise<void> {
+  private async readConfiguration(revision: number): Promise<void> {
     this.loading = true;
     this.loadError = false;
     try {
       const state = await this.gateway.libraryBackupConfiguration();
       if (!this.current(revision)) return;
-      if (!preserveDraft) {
-        this.url = state.url;
-        this.user = state.user;
-        this.directory = state.directory;
-        this.allowInsecureTls = state.allowInsecureTls;
-      }
+      this.url = state.url;
       this.autoBackupFrequency = state.autoBackupFrequency;
       this.includeOriginals = state.includeOriginals;
       this.configured = state.configured;
@@ -229,13 +189,8 @@ export struct ReaderWebDavLibraryPanel {
         this.localCleanupPending = false;
       }
       this.providerIdentity = state.providerIdentity;
-      this.pending = state.pendingPublication;
-      this.publicationUnavailable = state.publicationUnavailable === true;
-      this.retirementUnavailable = state.retirementUnavailable === true;
-      this.cleanupReceipt = state.cleanupReceipt ?? '';
       this.pendingConfigId = state.pendingConfigId ?? '';
       this.configNeedsOriginal = state.configNeedsOriginal === true;
-      this.removal = state.removal;
     } catch (_) {
       hilog.warn(0x5244, 'Reader', 'WebDAV library panel load failed');
       if (this.current(revision)) this.loadError = true;
@@ -261,55 +216,16 @@ export struct ReaderWebDavLibraryPanel {
 
   private async run(action: LibraryAction, row?: SyncLibraryArchiveRow): Promise<void> {
     if (!this.canAct() || (action === 'apply') !== (this.preview !== undefined)) return;
-    if (action === 'test' && (!this.editing || this.url.trim().length === 0)) return;
-    if (action === 'saveConfig' && (!this.editing || this.url.trim().length === 0) &&
-      (this.pendingConfigId.length === 0 || this.configNeedsOriginal)) return;
-    if (action !== 'saveConfig' && action !== 'test' && (!this.configured || this.editing || this.pendingConfigId.length > 0)) return;
-    if ((action === 'export' || action === 'cleanup') && this.publicationUnavailable) return;
-    if (action === 'cleanup' && this.cleanupReceipt.length === 0) return;
-    if (action === 'remove' && (row === undefined || this.removal !== undefined || this.readOnly || this.deletionUnavailable ||
-      this.retirementUnavailable)) return;
-    if ((action === 'retireParts' || action === 'leaveRetirement') &&
-      (this.removal === undefined || this.retirementUnavailable)) return;
+    if (!this.configured || this.editing || this.pendingConfigId.length > 0) return;
+    if (action === 'remove' && (row === undefined || this.readOnly || this.deletionUnavailable)) return;
     const revision = ++this.revision;
     const current = (): boolean => this.current(revision) && this.isInputAllowed();
     this.active = action;
     this.feedback.reset();
-    let configurationChanged = false;
     let outcome: SyncLibraryBackupResult = { state: 'failed' };
     try {
-      if (action === 'test') {
-        const tested = await this.gateway.testConnection(this.url.trim(), this.user.trim(), this.password,
-          this.directory.trim(), current, this.allowInsecureTls);
-        if (!this.current(revision)) return;
-        this.active = undefined;
-        this.showMessage(tested.ok ? (tested.note ?? 'WebDAV 连接成功') :
-          (tested.error ?? 'WebDAV 连接测试失败，请核对地址、账号与密码'), current);
-        return;
-      } else if (action === 'saveConfig') {
-        const recovering = this.pendingConfigId.length > 0;
-        const saved = recovering ?
-          await this.gateway.resumeLibraryConfiguration(this.pendingConfigId, current,
-            this.url, this.user, this.password, this.backupPassword, this.directory) :
-          (await this.gateway.saveConfig(this.url, this.user, this.password, this.backupPassword, this.directory,
-            undefined, current, this.allowInsecureTls)).ok;
-        if (this.current(revision) && saved) {
-          configurationChanged = true;
-          this.editing = false;
-          this.readOnly = false;
-          this.deletionUnavailable = false;
-          this.archives = undefined;
-        }
-        if (this.current(revision)) {
-          this.password = '';
-          this.backupPassword = '';
-          this.showMessage(saved ? 'WebDAV 配置已保存' :
-            recovering ? '原配置尚未恢复，请核对原 HTTPS 地址、账号和密码' :
-              'WebDAV 配置未保存，请核对 HTTPS 地址、账号及备份密码', current);
-        }
-      } else if (action === 'export' || action === 'cleanup') {
-        outcome = await this.gateway.backupLibrary(this.recovery, this.includeOriginals, current,
-          action === 'cleanup' ? this.cleanupReceipt : undefined);
+      if (action === 'export') {
+        outcome = await this.gateway.backupLibrary(this.recovery, this.includeOriginals, current);
       } else if (action === 'list') outcome = await this.gateway.listLibraryArchives(current);
       else if (action === 'inspect') {
         outcome = await this.gateway.previewLibraryBackup(this.recovery, current, row);
@@ -318,11 +234,7 @@ export struct ReaderWebDavLibraryPanel {
         }
       }
       else if (action === 'remove' && row !== undefined) outcome = await this.gateway.removeLibraryArchive(row, current);
-      else if (action === 'retireParts' && this.removal !== undefined) {
-        outcome = await this.gateway.resumeLibraryRetirement(this.removal.receipt, current);
-      } else if (action === 'leaveRetirement' && this.removal !== undefined) {
-        outcome = await this.gateway.leaveLibraryRetirement(this.removal.receipt, current);
-      } else if (action === 'apply') outcome = await this.gateway.restoreLibraryBackup(this.recovery, current);
+      else if (action === 'apply') outcome = await this.gateway.restoreLibraryBackup(this.recovery, current);
     } catch (_) { /* Outcome stays failed for the current owner. */ }
     if (!this.current(revision)) return;
     this.active = undefined;
@@ -332,26 +244,23 @@ export struct ReaderWebDavLibraryPanel {
     }
     if (action === 'list' && outcome.archives !== undefined) this.archives = outcome.archives;
     this.preview = undefined;
-    const removal = action === 'remove' || action === 'retireParts';
+    const removal = action === 'remove';
     if (outcome.state === 'deletionUnavailable') this.deletionUnavailable = true;
     if (outcome.state === 'readOnly') {
       if (removal) this.deletionUnavailable = true;
       else this.readOnly = true;
     }
     if (action === 'apply' || outcome.state === 'interrupted') this.onRestoreStateChanged();
-    if (action !== 'saveConfig' && outcome.state !== 'listed') {
-      this.showMessage(action === 'cleanup' && outcome.state === 'exported' ? '本机暂存已清理' :
-        removal && outcome.state === 'conflict' ? '所选旧包或替代备份已变化，清理未继续' :
-          removal && outcome.state === 'readOnly' ? '服务端不支持安全删除，现有备份仍可读取和恢复' : this.outcomeMessage(outcome), current);
+    if (outcome.state !== 'listed') {
+      this.showMessage(this.outcomeMessage(outcome), current);
     }
-    if (action === 'export' || action === 'cleanup' || action === 'saveConfig' || removal || action === 'leaveRetirement') {
-      if (!this.editing || action === 'saveConfig') await this.readConfiguration(revision, this.editing);
+    if (action === 'export' || removal) {
+      if (!this.editing) await this.readConfiguration(revision);
       if (removal) {
         const refreshed = await this.gateway.listLibraryArchives(current);
         if (this.current(revision) && refreshed.archives !== undefined) this.archives = refreshed.archives;
       } else if (action === 'export' && outcome.state === 'exported' && this.current(revision)) this.archives = undefined;
     }
-    if (configurationChanged && current()) this.onConfigurationChanged();
   }
 
   private outcomeMessage(outcome: SyncLibraryBackupResult): string {
@@ -393,127 +302,59 @@ export struct ReaderWebDavLibraryPanel {
     this.preview = undefined;
   }
 
-  private requestRestore(): void {
-    if (!this.canAct() || this.preview === undefined) return;
-    const revision = this.revision;
-    const current = (): boolean => this.current(revision) && this.isInputAllowed() && this.preview !== undefined;
-    this.confirmationOpen = true;
-    this.publishBusy();
-    try {
-      const paint = resolveReaderButtonMatrixPaint('primary', true);
-      const decision = this.alert.present((options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
-        'confirmation-cancelable', {
-          title: '从 WebDAV 恢复阅读库',
-          message: '已校验的备份将替换当前阅读库。导入的联网书源和自动更新需重新启用。',
-          primaryButton: { value: '取消', action: (): void => {} },
-          secondaryButton: { value: '替换并恢复', style: DialogButtonStyle.HIGHLIGHT,
-            backgroundColor: readerAppColor(paint.surface, this.scheme), fontColor: readerAppColor(paint.ink, this.scheme),
-            action: (): void => {
-              this.confirmationOpen = false;
-              if (current()) void this.run('apply');
-              this.publishBusy();
-            } },
-        }, current);
-      void decision.decision.then((result): void => {
-        if (!current()) return;
-        this.confirmationOpen = false;
-        this.publishBusy();
-        if (result === 'native-failure') this.showMessage('暂时无法确认恢复，请重试', current);
-      });
-    } catch (_) {
-      this.confirmationOpen = false;
-      this.publishBusy();
-      if (current()) this.showMessage('暂时无法确认恢复，请重试', current);
-    }
-  }
-
-  private requestArchiveRemoval(row: SyncLibraryArchiveRow): void {
-    if (!this.canAct() || this.preview !== undefined || this.removal !== undefined ||
-      this.readOnly || this.deletionUnavailable || this.retirementUnavailable || !row.canDelete) return;
+  private confirm(action: 'apply' | 'remove', row?: SyncLibraryArchiveRow): void {
+    if (!this.canAct() || (action === 'apply') !== (this.preview !== undefined)) return;
+    if (action === 'remove' && (row?.canDelete !== true || this.readOnly || this.deletionUnavailable)) return;
     const revision = this.revision;
     const current = (): boolean => this.current(revision) && this.isInputAllowed() &&
-      this.removal === undefined && !this.retirementUnavailable &&
-      this.archives?.some((candidate: SyncLibraryArchiveRow): boolean => candidate.fileName === row.fileName &&
-        candidate.providerIdentity === row.providerIdentity &&
-        candidate.canDelete) === true;
+      (action === 'apply' ? this.preview !== undefined :
+        this.archives?.some((candidate: SyncLibraryArchiveRow): boolean =>
+          candidate.fileName === row?.fileName && candidate.providerIdentity === row?.providerIdentity && candidate.canDelete) === true);
     this.confirmationOpen = true;
     this.publishBusy();
+    const failed = (): void => {
+      if (!current()) return;
+      this.confirmationOpen = false;
+      this.publishBusy();
+      this.showMessage('暂时无法确认操作，请重试', current);
+    };
     try {
-      const paint = resolveReaderButtonMatrixPaint('danger', true);
+      const paint = resolveReaderButtonMatrixPaint(action === 'apply' ? 'primary' : 'danger', true);
       const decision = this.alert.present((options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
         'confirmation-cancelable', {
-          title: '删除此备份？',
-          message: formatBackupDisplayTime(row.fileName),
+          title: action === 'apply' ? '从 WebDAV 恢复阅读库' : '删除此备份？',
+          message: row === undefined ? '已校验的备份将替换当前阅读库。导入的联网书源和自动更新需重新启用。' :
+            formatBackupDisplayTime(row.fileName),
           primaryButton: { value: '取消', action: (): void => {} },
-          secondaryButton: { value: '删除', style: DialogButtonStyle.HIGHLIGHT,
+          secondaryButton: { value: action === 'apply' ? '替换并恢复' : '删除', style: DialogButtonStyle.HIGHLIGHT,
             backgroundColor: readerAppColor(paint.surface, this.scheme), fontColor: readerAppColor(paint.ink, this.scheme),
             action: (): void => {
               this.confirmationOpen = false;
-              if (current()) void this.run('remove', row);
+              if (current()) void this.run(action, row);
               this.publishBusy();
             } },
         }, current);
       void decision.decision.then((result): void => {
+        if (result === 'native-failure') { failed(); return; }
         if (!current()) return;
         this.confirmationOpen = false;
         this.publishBusy();
-        if (result === 'native-failure') this.showMessage('暂时无法确认远端清理，请重试', current);
       });
-    } catch (_) {
-      this.confirmationOpen = false;
-      this.publishBusy();
-      if (current()) this.showMessage('暂时无法确认远端清理，请重试', current);
-    }
+    } catch (_) { failed(); }
   }
 
-  private archiveDate(row: SyncLibraryArchiveRow): string {
-    return formatBackupDisplayTime(row.fileName);
-  }
-
-  private archiveSize(row: SyncLibraryArchiveRow): string {
-    return row.bytes >= 1024 * 1024 ? `${(row.bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(row.bytes / 1024)} KB`;
-  }
-
-  private archiveLibrary(row: SyncLibraryArchiveRow): string {
-    return row.library === 'same' ? '本库备份' : row.library === 'other' ? '其他书库' : '书库未知';
-  }
-
-  @Builder
-  private field(label: string, text: string, secret: boolean, change: (value: string) => void, showTopDivider: boolean = true) {
-    ReaderFormRow({ kind: 'standard', label, showTopDivider, contentMinWidth: 156 }) {
-      ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', text, password: secret,
-        editingHost: this.editingHost,
-        fieldAccessibilityLabel: label, isEditable: this.active === undefined, onTextChange: change });
-    }
-  }
-
-  @Builder
-  private configuration() {
-    this.field('服务器地址', this.url, false, (value: string): void => { if (this.canAct()) this.url = value; }, false);
-    this.field('账号', this.user, false, (value: string): void => { if (this.canAct()) this.user = value; });
-    this.field('密码', this.password, true, (value: string): void => { if (this.canAct()) this.password = value; });
-    this.field('备份密码', this.backupPassword, true, (value: string): void => { if (this.canAct()) this.backupPassword = value; });
-    this.field('备份目录', this.directory, false, (value: string): void => { if (this.canAct()) this.directory = value; });
-    ReaderFormRow({ label: '信任自签证书',
-      actionEnabled: this.canAct(),
-      onLabelAction: (): void => { if (this.canAct()) this.allowInsecureTls = !this.allowInsecureTls; } }) {
-      ReaderToggle({ value: this.allowInsecureTls, specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
-        actionEnabled: this.canAct(), onToggle: (value: boolean): void => {
-          if (this.canAct()) this.allowInsecureTls = value;
-        } });
-    }
-    Column({ space: TOK_SPACE_SM }) {
-      ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '测试连接', layout: 'full',
-        actionEnabled: this.canAct() && this.url.trim().length > 0,
-        onAction: (): void => { void this.run('test'); } });
-      Row({ space: TOK_SPACE_SM }) {
-        ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
-          onAction: (): void => { if (this.canAct()) this.refreshOpening(); } });
-        ReaderButton({ scheme: this.scheme, variant: 'primary',
-          label: this.pendingConfigId.length > 0 ? '续办原配置' : '保存', layout: 'equal',
-          onAction: (): void => { void this.run('saveConfig'); } });
-      }.width('100%');
-    }.width('100%').padding(TOK_SPACE_SM);
+  private async continueStoredConfiguration(): Promise<void> {
+    const revision = ++this.revision;
+    const current = (): boolean => this.current(revision) && this.isInputAllowed();
+    this.active = 'continueConfig';
+    const saved = await this.gateway.resumeLibraryConfiguration(this.pendingConfigId, current);
+    if (!this.current(revision)) return;
+    this.active = undefined;
+    if (!current()) return;
+    if (saved) {
+      await this.readConfiguration(revision);
+      if (current()) this.onConfigurationChanged();
+    } else this.showMessage('原配置尚未恢复，请核对原服务器信息', current);
   }
 
   @Builder
@@ -524,36 +365,7 @@ export struct ReaderWebDavLibraryPanel {
       onReconcile: (expected: number): void => {
         if (!this.current(expected) || !this.canAct()) return;
         if (this.configNeedsOriginal) this.editing = true;
-        else void this.run('saveConfig');
-      } });
-  }
-
-  @Builder
-  private retirementNotice() {
-    ReaderRecoveryNotice({ tag: '远端旧包清理待续办',
-      actionLabel: this.removal?.phase === 'manifest' ? '核对所选旧备份' : '继续清理分片',
-      secondaryActionLabel: this.removal?.phase === 'manifest' ? '放弃本次清理' : '退出本次清理',
-      view: { visible: true, canRetry: true, generation: this.revision,
-        message: this.removal?.phase === 'waiting' ? `为已开始的读取保留分片，预计还需 ${this.removal?.waitMinutes ?? 0} 分钟。` :
-          '只续办已确认的旧备份，不重新上传。' },
-      onReconcile: (expected: number): void => { if (this.current(expected)) void this.run('retireParts'); },
-      onSecondaryAction: (expected: number): void => { if (this.current(expected)) void this.run('leaveRetirement'); } });
-  }
-
-  @Builder
-  private deletionUnavailableNotice() {
-    ReaderRecoveryNotice({ tag: '服务端不支持安全删除',
-      view: { visible: true, canRetry: false, generation: this.revision, message: '现有备份仍可读取和恢复。' } });
-  }
-
-  @Builder
-  private localJournalNotice() {
-    ReaderRecoveryNotice({ tag: '本机操作日志待核对', actionLabel: '重新核对日志',
-      view: { visible: true, canRetry: true, generation: this.revision,
-        message: this.publicationUnavailable && this.retirementUnavailable ? '备份和删除日志暂不可读，远端备份仍可读取。' :
-          this.publicationUnavailable ? '备份日志暂不可读，远端备份仍可读取。' : '删除日志暂不可读，远端备份仍可读取。' },
-      onReconcile: (expected: number): void => {
-        if (this.current(expected) && this.canAct()) void this.readConfiguration(expected);
+        else void this.continueStoredConfiguration();
       } });
   }
 
@@ -567,94 +379,53 @@ export struct ReaderWebDavLibraryPanel {
       } });
   }
 
+  private sheetMaxHeight(): number {
+    this.metricsRevision;
+    const height = readerWindowMetrics().windowRect.height;
+    return Math.round((height > 0 ? height : 780) * 0.8);
+  }
+
   @Builder
-  private archiveSheetContent() {
+  private sheetContent() {
     Column({ space: TOK_SPACE_SM }) {
-      Row()
-        .width(36).height(4).borderRadius(2)
-        .backgroundColor(readerAppColor('TOK_READ_HANDLE', this.scheme));
       Row() {
-        Text('恢复备份')
-          .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(17).lineHeight('22fp')
-          .fontColor(readerAppColor('TOK_INK', this.scheme));
+        Text(this.sheet === 'archives' ? '恢复备份' : '自动备份').fontColor(readerAppColor('TOK_INK', this.scheme));
         Blank();
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '关闭',
-          onAction: (): void => { this.closeArchiveSheet(); } });
-      }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM });
+          onAction: (): void => { this.sheet = undefined; } });
+      }.width('100%').padding(TOK_SPACE_MD);
       if (this.active === 'list') {
-        Column() {
-          ReaderPageState({ variant: 'inline', padded: false, loading: true, title: '正在读取…' });
-        }.width('100%').padding(TOK_SPACE_MD);
-      } else if ((this.archives?.length ?? 0) === 0) {
-        ReaderFormRow({ label: '暂无备份', showTopDivider: false });
+        ReaderPageState({ variant: 'inline', padded: true, loading: true, title: '正在读取备份…' });
       } else {
         Scroll() {
           Column() {
-            ForEach(this.archives ?? [], (row: SyncLibraryArchiveRow, index: number): void => {
-              Row({ space: TOK_SPACE_SM }) {
-                Button({ type: ButtonType.Normal, stateEffect: false }) {
-                  Text(this.archiveDate(row))
-                    .width('100%').textAlign(TextAlign.Start)
-                    .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-                    .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_LABEL.lineHeightFp ?? 21}fp`)
-                    .fontFeature('"tnum" on')
-                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .fontColor(readerAppColor('TOK_INK', this.scheme));
-                }
-                  .layoutWeight(1).constraintSize({ minHeight: 52 }).padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM, top: 6, bottom: 6 })
-                  .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
-                  .onClick((): void => {
-                    this.closeArchiveSheet();
-                    void this.run('inspect', row);
-                  });
-                if (row.canDelete && this.removal === undefined && !this.readOnly && !this.deletionUnavailable && !this.retirementUnavailable) {
-                  Button('删除', { type: ButtonType.Normal, stateEffect: false })
-                    .constraintSize({ minHeight: 52 }).padding({ left: TOK_SPACE_SM, right: TOK_SPACE_MD })
-                    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
-                    .fontSize(14).fontColor(readerAppColor('TOK_DANGER', this.scheme))
-                    .onClick((): void => { this.requestArchiveRemoval(row); });
-                }
-              }
-                .width('100%')
-                .border({ width: { top: index === 0 ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) });
-            }, (row: SyncLibraryArchiveRow): string => row.fileName);
+            if (this.sheet === 'archives') {
+              if ((this.archives?.length ?? 0) === 0) { ReaderFormRow({ label: '暂无备份' }); }
+              ForEach(this.archives ?? [], (row: SyncLibraryArchiveRow): void => {
+                Row({ space: TOK_SPACE_SM }) {
+                  ReaderButton({ scheme: this.scheme, variant: 'subtle', label: formatBackupDisplayTime(row.fileName),
+                    layout: 'equal', actionEnabled: this.canAct(), onAction: (): void => {
+                      this.sheet = undefined;
+                      void this.run('inspect', row);
+                    } });
+                  if (row.canDelete && !this.readOnly && !this.deletionUnavailable) {
+                    ReaderButton({ scheme: this.scheme, variant: 'danger', label: '删除',
+                      actionEnabled: this.canAct(), onAction: (): void => this.confirm('remove', row) });
+                  }
+                }.width('100%').padding(TOK_SPACE_SM);
+              }, (row: SyncLibraryArchiveRow): string => row.fileName);
+            } else {
+              ForEach(['off', 'daily', 'onBackground'] as WebDavAutoBackupFrequency[],
+                (option: WebDavAutoBackupFrequency): void => {
+                  ReaderFormRow({ label: webDavAutoBackupLabel(option),
+                    secondaryText: this.autoBackupFrequency === option ? '已选择' : '',
+                    actionEnabled: this.canAct(), onAction: (): void => { void this.chooseAutoBackupFrequency(option); } });
+                }, (option: WebDavAutoBackupFrequency): string => option);
+            }
           }.width('100%');
-        }.width('100%').constraintSize({ maxHeight: this.sheetListMaxHeight() }).scrollBar(BarState.Auto);
+        }.width('100%').constraintSize({ maxHeight: Math.max(140, Math.min(360, this.sheetMaxHeight() - 128)) });
       }
-    }.width('100%').padding({ top: TOK_SPACE_SM });
-  }
-
-  private sheetMaxHeight(): number {
-    this.metricsRevision;
-    const h = readerWindowMetrics().windowRect.height;
-    return Math.round((h > 0 ? h : 780) * 0.8);
-  }
-
-  private sheetListMaxHeight(): number {
-    return Math.max(140, Math.min(360, this.sheetMaxHeight() - 128));
-  }
-
-  @Builder
-  private pendingNotice() {
-    ReaderRecoveryNotice({ tag: this.cleanupReceipt.length > 0 ? '本机暂存待清理' : '备份待核对',
-      actionLabel: this.cleanupReceipt.length > 0 ? '清理本机暂存' : '核对此次备份',
-      view: { visible: true, canRetry: true, generation: this.revision,
-        message: this.cleanupReceipt.length > 0 ? '远端备份已校验确认。' : '将核对原备份，有缺失时继续上传同一份加密内容。' },
-      onReconcile: (expected: number): void => {
-        if (this.current(expected)) void this.run(this.cleanupReceipt.length > 0 ? 'cleanup' : 'export');
-      } });
-  }
-
-  @Builder
-  private processing() {
-    ReaderPageState({ variant: 'inline', padded: false, loading: true,
-      title: this.loading ? '正在读取…' : this.active === 'test' ? '正在测试连接…' :
-        this.active === 'saveConfig' ? '正在保存…' :
-        this.active === 'export' ? '正在备份…' : this.active === 'cleanup' ? '正在清理暂存…' :
-          this.active === 'list' ? '正在读取备份…' : this.active === 'remove' || this.active === 'retireParts' ?
-            '正在删除备份…' : this.active === 'leaveRetirement' ? '正在取消清理…' :
-              this.active === 'inspect' ? '正在读取备份…' : '正在恢复阅读库…' });
+    }.width('100%');
   }
 
   @Builder
@@ -671,50 +442,6 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   @Builder
-  private autoBackupSheetContent() {
-    Column({ space: TOK_SPACE_SM }) {
-      Row()
-        .width(36).height(4).borderRadius(2)
-        .backgroundColor(readerAppColor('TOK_READ_HANDLE', this.scheme));
-      Row() {
-        Text('自动备份')
-          .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(FontWeight.Medium)
-          .fontSize(17).lineHeight('22fp')
-          .fontColor(readerAppColor('TOK_INK', this.scheme));
-        Blank();
-        ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '关闭',
-          onAction: (): void => { this.closeAutoBackupSheet(); } });
-      }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_SM });
-      Scroll() {
-        Column() {
-          ForEach(['off', 'daily', 'onBackground'] as WebDavAutoBackupFrequency[],
-            (option: WebDavAutoBackupFrequency, index: number): void => {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Row() {
-                  Text(webDavAutoBackupLabel(option))
-                    .layoutWeight(1).textAlign(TextAlign.Start)
-                    .fontFamily(TYPE_APP_ROW_LABEL.fontFamily).fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-                    .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp).lineHeight(`${TYPE_APP_ROW_LABEL.lineHeightFp ?? 21}fp`)
-                    .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .fontColor(readerAppColor('TOK_INK', this.scheme));
-                  if (this.autoBackupFrequency === option) {
-                    Text('✓')
-                      .fontSize(16).fontWeight(FontWeight.Medium)
-                      .fontColor(readerAppColor('app.action.fill', this.scheme));
-                  }
-                }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, top: 6, bottom: 6 });
-              }
-                .width('100%').constraintSize({ minHeight: 52 })
-                .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 0, 0, true))
-                .border({ width: { top: index === 0 ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) })
-                .onClick((): void => { void this.chooseAutoBackupFrequency(option); });
-            }, (option: WebDavAutoBackupFrequency): string => option);
-        }.width('100%');
-      }.width('100%').constraintSize({ maxHeight: this.sheetListMaxHeight() }).scrollBar(BarState.Auto);
-    }.width('100%').padding({ top: TOK_SPACE_SM });
-  }
-
-  @Builder
   private actions() {
     if (this.preview !== undefined) {
       ReaderFormRow({ kind: 'standard', showTopDivider: false,
@@ -724,7 +451,7 @@ export struct ReaderWebDavLibraryPanel {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
           onAction: (): void => this.cancelPreview() });
         ReaderButton({ scheme: this.scheme, variant: 'primary', label: '恢复…', layout: 'equal',
-          onAction: (): void => this.requestRestore() });
+          onAction: (): void => this.confirm('apply') });
       }.width('100%').padding(TOK_SPACE_SM);
     } else {
       ReaderFormRow({ label: '服务器配置', disclosure: true, showTopDivider: false,
@@ -746,26 +473,16 @@ export struct ReaderWebDavLibraryPanel {
             } });
         }.width('100%').padding(TOK_SPACE_SM);
       }
-      if (this.configured) {
-        if (this.publicationUnavailable || this.retirementUnavailable) {
-          Column() { this.localJournalNotice(); }.width('100%').padding(TOK_SPACE_SM);
-        }
-        if (this.localCleanupPending) {
-          Column() { this.localCleanupNotice(); }.width('100%').padding(TOK_SPACE_SM);
-        }
-        if (this.removal !== undefined && !this.retirementUnavailable) {
-          Column() { this.retirementNotice(); }.width('100%').padding(TOK_SPACE_SM);
-        }
-        if (this.deletionUnavailable) {
-          Column() { this.deletionUnavailableNotice(); }.width('100%').padding(TOK_SPACE_SM);
-        }
-        if (!this.publicationUnavailable && (this.cleanupReceipt.length > 0 || (this.pending && !this.readOnly))) {
-          Column() { this.pendingNotice(); }.width('100%').padding(TOK_SPACE_SM);
-        }
+      if (this.localCleanupPending) {
+        Column() { this.localCleanupNotice(); }.width('100%').padding(TOK_SPACE_SM);
+      }
+      if (this.deletionUnavailable) {
+        ReaderRecoveryNotice({ tag: '服务端不支持安全删除',
+          view: { visible: true, canRetry: false, generation: this.revision, message: '现有备份仍可读取和恢复。' } });
       }
       ReaderFormRow({ label: '自动备份', disclosure: true,
         actionEnabled: !this.externalBusy && this.canAct(),
-        onAction: (): void => { this.openAutoBackupSheet(); } }) {
+        onAction: (): void => { this.openSheet('schedule'); } }) {
         Text(webDavAutoBackupLabel(this.autoBackupFrequency))
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
           .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp).lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
@@ -782,8 +499,8 @@ export struct ReaderWebDavLibraryPanel {
       }
       ReaderFormRow({ label: '恢复备份', disclosure: true,
         actionEnabled: !this.externalBusy && this.canAct(),
-        onAction: (): void => { this.openArchiveSheet(); } });
-      if (!this.pending && this.cleanupReceipt.length === 0 && !this.publicationUnavailable) {
+        onAction: (): void => { this.openSheet('archives'); } });
+      if (!this.readOnly) {
         Column() {
           ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'large', label: '立即备份', layout: 'full',
             actionEnabled: !this.externalBusy && this.canAct(),
@@ -803,9 +520,12 @@ export struct ReaderWebDavLibraryPanel {
     Stack() {
       CategorySection({ title: 'WebDAV 备份' }) {
         if (this.loading || (this.active !== undefined && this.active !== 'list')) {
-          Column() { this.processing(); }.width('100%').padding(TOK_SPACE_SM);
+          ReaderPageState({ variant: 'inline', padded: true, loading: true,
+            title: this.loading ? '正在读取…' : '正在处理 WebDAV 操作…' });
         } else if (this.editing) {
-          this.configuration();
+          WebDavConfigurationForm({ inline: true, enabled: this.isInputAllowed() && !this.externalBusy,
+            editingHost: this.editingHost, onCancel: (): void => this.refreshOpening(),
+            onSaved: (): void => { this.refreshOpening(); this.onConfigurationChanged(); } });
         } else if (this.loadError) {
           Column() { this.statusReadFailed(); }.width('100%').padding(TOK_SPACE_SM);
         } else if (this.pendingConfigId.length > 0) {
@@ -815,30 +535,15 @@ export struct ReaderWebDavLibraryPanel {
         }
       }
       ReaderBottomSheet({
-        visible: this.archiveSheetVisible,
+        visible: this.sheet !== undefined,
         specId: 'bookshelf-book-action',
-        surfaceWidth: Math.min(420, readerWindowMetrics().windowRect.width > 0 ? readerWindowMetrics().windowRect.width : 390),
-        scheme: this.scheme,
-        reduceMotion: this.reduceMotion,
-        scrollable: false,
+        surfaceWidth: Math.min(420, readerWindowMetrics().windowRect.width || 390),
+        scheme: this.scheme, reduceMotion: this.reduceMotion, scrollable: false,
         maxSurfaceHeight: this.sheetMaxHeight(),
-        nativeId: 'reader-webdav-archive-sheet',
+        nativeId: this.sheet === 'schedule' ? 'reader-webdav-auto-backup-sheet' : 'reader-webdav-archive-sheet',
         drainPendingClose: true,
-        content: (): void => { this.archiveSheetContent(); },
-        onRequestClose: (): void => { this.closeArchiveSheet(); },
-      });
-      ReaderBottomSheet({
-        visible: this.autoBackupSheetVisible,
-        specId: 'bookshelf-book-action',
-        surfaceWidth: Math.min(420, readerWindowMetrics().windowRect.width > 0 ? readerWindowMetrics().windowRect.width : 390),
-        scheme: this.scheme,
-        reduceMotion: this.reduceMotion,
-        scrollable: false,
-        maxSurfaceHeight: this.sheetMaxHeight(),
-        nativeId: 'reader-webdav-auto-backup-sheet',
-        drainPendingClose: true,
-        content: (): void => { this.autoBackupSheetContent(); },
-        onRequestClose: (): void => { this.closeAutoBackupSheet(); },
+        content: (): void => { this.sheetContent(); },
+        onRequestClose: (): void => { this.sheet = undefined; },
       });
     }.width('100%');
   }

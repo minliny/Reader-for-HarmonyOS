@@ -98,7 +98,7 @@ test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePol
     ['features/bookshelf/ui/BookshelfSecondary.ets', 'bookshelfSettings'],
     ['features/downloads/ui/SharedDownloadScene.ets', 'downloads'],
     ['features/settings/ui/RulesManagementPage.ets', 'rulesManagement'],
-    ['features/sync/ui/SyncPage.ets', 'sync'],
+    ['features/sync/ui/SyncSurface.ets', 'sync'],
     ['features/sync/ui/ReaderWebDavConfigPage.ets', 'settings'],
     ['features/settings/ui/SettingsPage.ets', 'settings'],
   ]);

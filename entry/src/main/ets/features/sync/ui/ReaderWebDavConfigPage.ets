@@ -1,4 +1,3 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -6,270 +5,190 @@ import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import { TYPE_APP_ROW_LABEL,
-  readerLineHeightFp,
-} from '../../../ui/foundation/ReaderTypography';
-import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { SyncGateway } from '../application/SyncGateway';
 
-type ConfigAction = 'test' | 'save';
-
 @Component
 export struct ReaderWebDavConfigPage {
-  @Prop @Watch('onCurrentChanged') current: boolean = false;
+  @Prop current: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
-  editingHost: ReaderEditingVisibility | undefined = undefined;
+  editingHost: ReaderEditingVisibility | undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
-  @StorageLink('readerAppScheme') private scheme: string = 'day';
+  @State private busy: boolean = false;
+  @State private paneOriginX: number = -1;
+  @State private paneWidthVp: number = -1;
+
+  @Builder
+  private header() {
+    PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: true, title: 'WebDAV 配置',
+      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
+      onBack: (): void => { if (this.current && !this.busy) this.onBack(); } });
+  }
+
+  @Builder
+  private content() {
+    CategorySection({ title: '' }) {
+      WebDavConfigurationForm({ enabled: this.current, editingHost: this.editingHost,
+        onBusy: (busy: boolean): void => { this.busy = busy; },
+        onSaved: (): void => { if (this.current) this.onSaved(); } });
+    }
+  }
+
+  build() {
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost, variant: 'settingsGeneral',
+      header: (): void => { this.header(); }, content: (): void => { this.content(); },
+    }).onAreaChange((_old: Area, next: Area): void => {
+      this.paneOriginX = readerPageAreaLength(next.globalPosition.x);
+      this.paneWidthVp = readerPageAreaLength(next.width);
+    });
+  }
+}
+
+@Component
+export struct WebDavConfigurationForm {
+  @Prop @Watch('retire') enabled: boolean = true;
+  @Prop inline: boolean = false;
+  editingHost: ReaderEditingVisibility | undefined;
+  onSaved: () => void = (): void => {};
+  onCancel: () => void = (): void => {};
+  onBusy: (busy: boolean) => void = (_busy: boolean): void => {};
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @State private url: string = '';
   @State private user: string = '';
   @State private password: string = '';
   @State private backupPassword: string = '';
   @State private directory: string = '';
   @State private allowInsecureTls: boolean = false;
-  @State private pendingConfigId: string = '';
+  @State private pendingId: string = '';
+  @State private originalRequired: boolean = false;
   @State private loading: boolean = true;
-  @State private active: ConfigAction | undefined = undefined;
-  @State private paneOriginX: number = -1;
-  @State private paneWidthVp: number = -1;
+  @State private action: 'test' | 'save' | undefined = undefined;
   private mounted: boolean = false;
   private revision: number = 0;
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
-  aboutToAppear(): void {
-    this.mounted = true;
-    void this.loadCurrentConfig(++this.revision);
-  }
+  aboutToAppear(): void { this.mounted = true; if (this.enabled) void this.load(++this.revision); }
+  aboutToDisappear(): void { this.mounted = false; this.retire(); }
 
-  aboutToDisappear(): void {
-    this.mounted = false;
-    this.revision += 1;
-    this.feedback.reset();
+  private retire(): void {
+    if (this.mounted && this.enabled) { void this.load(++this.revision); return; }
+    this.revision++;
+    this.action = undefined;
     this.password = '';
     this.backupPassword = '';
+    this.feedback.reset();
+    this.onBusy(false);
   }
 
-  private onCurrentChanged(): void {
-    if (!this.current) {
-      this.feedback.reset();
-    }
-  }
+  private current(revision: number): boolean { return this.mounted && this.enabled && this.revision === revision; }
 
-  private isCurrent(revision: number): boolean {
-    return this.mounted && this.current && this.revision === revision;
-  }
-
-  private canEdit(): boolean {
-    return this.mounted && this.current && !this.loading && this.active === undefined;
-  }
-
-  private async loadCurrentConfig(revision: number): Promise<void> {
+  private async load(revision: number): Promise<void> {
     this.loading = true;
     try {
-      const state = await this.gateway.libraryBackupConfiguration();
-      if (!this.mounted || this.revision !== revision) return;
-      this.url = state.url;
-      this.user = state.user;
-      this.directory = state.directory;
-      this.allowInsecureTls = state.allowInsecureTls;
-      this.pendingConfigId = state.pendingConfigId ?? '';
+      const config = await this.gateway.libraryBackupConfiguration();
+      if (this.current(revision)) {
+        this.url = config.url;
+        this.user = config.user;
+        this.directory = config.directory;
+        this.allowInsecureTls = config.allowInsecureTls;
+        this.pendingId = config.pendingConfigId ?? '';
+        this.originalRequired = config.configNeedsOriginal === true;
+      }
     } catch (_) {
-      // Keep default editable empty fields if config store cannot be read yet.
-      hilog.warn(0x5244, 'Reader', 'WebDAV config page load failed; starting with editable form');
+      // Empty credentials remain editable when the configured values cannot be read.
     } finally {
-      if (this.mounted && this.revision === revision) this.loading = false;
+      if (this.current(revision)) this.loading = false;
     }
   }
 
-  private showMessage(message: string, current: () => boolean): void {
-    this.feedback.show(() => this.getUIContext(), { message }, current);
-  }
+  private ready(): boolean { return this.current(this.revision) && !this.loading && this.action === undefined; }
 
-  private handleBack(): void {
-    if (this.active !== undefined) return;
-    this.onBack();
-  }
-
-  private async runAction(action: ConfigAction): Promise<void> {
-    if (!this.canEdit() || this.url.trim().length === 0) return;
+  private async submit(action: 'test' | 'save'): Promise<void> {
+    if (!this.ready() || (this.url.trim().length === 0 &&
+      (action === 'test' || this.pendingId.length === 0 || this.originalRequired))) return;
     const revision = ++this.revision;
-    const current = (): boolean => this.isCurrent(revision);
-    this.active = action;
+    const current = (): boolean => this.current(revision);
+    this.action = action;
+    this.onBusy(true);
     this.feedback.reset();
+    let saved = false;
+    let message = '操作未完成，请重试';
     try {
       if (action === 'test') {
-        const tested = await this.gateway.testConnection(
-          this.url.trim(), this.user.trim(), this.password, this.directory.trim(), current, this.allowInsecureTls);
-        if (!current()) return;
-        this.active = undefined;
-        this.showMessage(tested.ok ? (tested.note ?? 'WebDAV 连接成功') :
-          (tested.error ?? 'WebDAV 连接测试失败，请核对地址、账号与密码'), current);
-        return;
-      }
-      const recovering = this.pendingConfigId.length > 0;
-      let saved = false;
-      let saveError: string | undefined = undefined;
-      if (recovering) {
-        saved = await this.gateway.resumeLibraryConfiguration(
-          this.pendingConfigId, current, this.url, this.user, this.password, this.backupPassword, this.directory);
+        const result = await this.gateway.testConnection(this.url, this.user, this.password, this.directory,
+          current, this.allowInsecureTls);
+        message = result.note ?? result.error ?? message;
+      } else if (this.pendingId.length > 0) {
+        saved = await this.gateway.resumeLibraryConfiguration(this.pendingId, current, this.url, this.user,
+          this.password, this.backupPassword, this.directory, this.allowInsecureTls);
+        message = '原配置尚未恢复，请核对原服务器信息';
       } else {
-        const result = await this.gateway.saveConfig(
-          this.url, this.user, this.password, this.backupPassword, this.directory,
-          undefined, current, this.allowInsecureTls);
+        const result = await this.gateway.saveConfig(this.url, this.user, this.password, this.backupPassword,
+          this.directory, undefined, current, this.allowInsecureTls);
         saved = result.ok;
-        saveError = result.error;
-      }
-      if (!current()) return;
-      this.active = undefined;
-      if (saved) {
-        this.password = '';
-        this.backupPassword = '';
-        this.pendingConfigId = '';
-        this.onSaved();
-      } else {
-        this.showMessage(recovering ? '原配置尚未恢复，请核对原服务器信息' : (saveError ?? '保存失败，请核对服务器信息与备份密码'), current);
+        message = result.error ?? message;
       }
     } catch (_) {
-      if (current()) {
-        this.active = undefined;
-        this.showMessage('操作未完成，请重试', current);
-      }
+      // Only the current form is allowed to report this result.
     }
+    if (!current()) return;
+    this.action = undefined;
+    this.onBusy(false);
+    if (saved) {
+      this.password = '';
+      this.backupPassword = '';
+      this.pendingId = '';
+      this.onSaved();
+    } else this.feedback.show(() => this.getUIContext(), { message }, current);
   }
 
   @Builder
-  private pageHeader() {
-    PageBackBar({
-      floating: true,
-      centered: true,
-      elevation: 'floating',
-      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
-      paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
-      showBack: true,
-      title: 'WebDAV 配置',
-      onBack: (): void => this.handleBack(),
-    });
-  }
-
-  @Builder
-  private stackedField(label: string, text: string, placeholder: string, secret: boolean,
-    first: boolean, onChange: (value: string) => void) {
-    Column({ space: 6 }) {
-      Text(label)
-        .width('100%')
-        .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
-        .fontWeight(TYPE_APP_ROW_LABEL.fontWeight)
-        .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
-        .fontColor(readerAppColor('TOK_INK', this.scheme));
-      ReaderFormField({
-        scheme: this.scheme,
-        specId: 'sync-credential',
-        text,
-        placeholder,
-        password: secret,
-        editingHost: this.editingHost,
-        fieldAccessibilityLabel: label,
-        isEditable: this.canEdit(),
-        onTextChange: onChange,
-      });
+  private field(label: string, value: string, secret: boolean, change: (value: string) => void) {
+    ReaderFormRow({ label, contentMinWidth: 156 }) {
+      ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', editingHost: this.editingHost,
+        text: value, password: secret, fieldAccessibilityLabel: label, isEditable: this.ready(),
+        onTextChange: (text: string): void => { if (this.ready()) change(text); } });
     }
-      .width('100%')
-      .padding({ top: TOK_SPACE_SM, bottom: TOK_SPACE_SM, left: TOK_SPACE_MD, right: TOK_SPACE_MD })
-      .alignItems(HorizontalAlign.Start)
-      .border({ width: { top: first ? 0 : TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) });
-  }
-
-  @Builder
-  private loadingState() {
-    ReaderPageState({
-      variant: 'inline',
-      padded: false,
-      loading: true,
-      title: '正在读取…',
-    });
-  }
-
-  @Builder
-  private pageContent() {
-    Column({ space: TOK_SPACE_MD }) {
-      CategorySection({ title: '' }) {
-        if (this.loading) {
-          Column() { this.loadingState(); }.width('100%').padding(TOK_SPACE_MD);
-        } else {
-          this.stackedField('服务器地址', this.url, 'https://dav.example.com/dav', false, true,
-            (value: string): void => { if (this.canEdit()) this.url = value; });
-          this.stackedField('账号', this.user, 'name@example.com', false, false,
-            (value: string): void => { if (this.canEdit()) this.user = value; });
-          this.stackedField('密码', this.password, '应用密码或登录密码', true, false,
-            (value: string): void => { if (this.canEdit()) this.password = value; });
-          this.stackedField('备份密码', this.backupPassword, '用于加密书库与原书', true, false,
-            (value: string): void => { if (this.canEdit()) this.backupPassword = value; });
-          this.stackedField('备份目录', this.directory, '/Reader', false, false,
-            (value: string): void => { if (this.canEdit()) this.directory = value; });
-          ReaderFormRow({
-            label: '信任自签证书',
-            actionEnabled: this.canEdit(),
-            onLabelAction: (): void => { if (this.canEdit()) this.allowInsecureTls = !this.allowInsecureTls; },
-          }) {
-            ReaderToggle({
-              value: this.allowInsecureTls,
-              specId: 'standard-toggle',
-              accessibilityLabel: '信任自签证书',
-              actionEnabled: this.canEdit(),
-              onToggle: (value: boolean): void => {
-                if (this.canEdit()) this.allowInsecureTls = value;
-              },
-            });
-          }
-          Row({ space: TOK_SPACE_XS }) {
-            ReaderButton({
-              scheme: this.scheme,
-              variant: 'tonal',
-              label: this.active === 'test' ? '测试中…' : '测试连接',
-              layout: 'equal',
-              actionEnabled: this.canEdit() && this.url.trim().length > 0,
-              onAction: (): void => { void this.runAction('test'); },
-            });
-            ReaderButton({
-              scheme: this.scheme,
-              variant: 'primary',
-              label: this.active === 'save' ? '保存中…' : '保存',
-              layout: 'equal',
-              actionEnabled: this.canEdit() && this.url.trim().length > 0,
-              onAction: (): void => { void this.runAction('save'); },
-            });
-          }
-            .width('100%')
-            .padding(TOK_SPACE_MD)
-            .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_ROW_DIVIDER', this.scheme) });
-        }
-      }
-    }.width('100%');
   }
 
   build() {
-    ReaderStandardPage({
-      floatingHeader: true,
-      embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      editingHost: this.editingHost,
-      variant: 'settingsGeneral',
-      header: (): void => { this.pageHeader(); },
-      content: (): void => { this.pageContent(); },
-    }).onAreaChange((_old: Area, next: Area): void => {
-      const originX = readerPageAreaLength(next.globalPosition.x);
-      const width = readerPageAreaLength(next.width);
-      if (Number.isFinite(originX)) this.paneOriginX = originX;
-      if (Number.isFinite(width) && width > 0) this.paneWidthVp = width;
-    });
+    Column() {
+      if (this.loading) {
+        ReaderPageState({ variant: 'inline', loading: true, padded: true, title: '正在读取安全配置…' });
+      } else {
+        this.field('服务器地址', this.url, false, (value: string): void => { this.url = value; });
+        this.field('账号', this.user, false, (value: string): void => { this.user = value; });
+        this.field('密码', this.password, true, (value: string): void => { this.password = value; });
+        this.field('备份密码', this.backupPassword, true, (value: string): void => { this.backupPassword = value; });
+        this.field('备份目录', this.directory, false, (value: string): void => { this.directory = value; });
+        ReaderFormRow({ label: '信任自签证书', actionEnabled: this.ready(),
+          onLabelAction: (): void => { if (this.ready()) this.allowInsecureTls = !this.allowInsecureTls; } }) {
+          ReaderToggle({ value: this.allowInsecureTls, specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
+            actionEnabled: this.ready(), onToggle: (value: boolean): void => { if (this.ready()) this.allowInsecureTls = value; } });
+        }
+        Row({ space: TOK_SPACE_SM }) {
+          if (this.inline) {
+            ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', actionEnabled: this.ready(),
+              onAction: this.onCancel });
+          }
+          ReaderButton({ scheme: this.scheme, variant: 'tonal', layout: 'equal',
+            label: this.action === 'test' ? '测试中…' : '测试连接', actionEnabled: this.ready() && this.url.trim().length > 0,
+            onAction: (): void => { void this.submit('test'); } });
+          ReaderButton({ scheme: this.scheme, variant: 'primary', layout: 'equal',
+            label: this.action === 'save' ? '保存中…' : this.pendingId.length > 0 ? '续办原配置' : '保存',
+            actionEnabled: this.ready() && (this.url.trim().length > 0 || (this.pendingId.length > 0 && !this.originalRequired)),
+            onAction: (): void => { void this.submit('save'); } });
+        }.width('100%').padding(TOK_SPACE_MD);
+      }
+    }.width('100%');
   }
 }

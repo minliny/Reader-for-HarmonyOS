@@ -6,6 +6,7 @@ import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFi
 import preferences from '@ohos.data.preferences';
 import { WebDavCredentialStore, WebDavAssetFormatError, type WebDavAssetEnvelope, webDavUtf8 } from './WebDavCredentialStore';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
 import {
@@ -16,7 +17,6 @@ import {
   RESTORE_ANCHOR_PREFERENCES_KEY,
   writePreferencesRestoreAnchor,
   type WebDavRestoreAnchor,
-  type WebDavRestorePreferencesStore,
 } from './WebDavRestoreAnchor';
 import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
@@ -91,11 +91,11 @@ export class WebDavConfiguration {
   });
 
   private assetScope: ReaderPublicFixtureId | null | undefined;
-  private writeTail: Promise<void> = Promise.resolve();
+  private readonly configLane: AsyncSerialLane = new AsyncSerialLane();
   private warmIntent: WebDavConfigIntent | undefined;
   private warmPath: string = '';
   private activeConfig: boolean = false;
-  private localModeWriteTail: Promise<void> = Promise.resolve();
+  private readonly localLane: AsyncSerialLane = new AsyncSerialLane();
   private context: common.UIAbilityContext | undefined;
   private localPreferences: preferences.Preferences | undefined;
   private localPreferencesNeedsReload: boolean = false;
@@ -173,20 +173,18 @@ export class WebDavConfiguration {
 
   loadBookshelfViewMode(allowMigration: boolean = true): Promise<'cover' | 'list'> {
     const generation = this.contextGeneration;
-    const next = this.localModeWriteTail.then(async (): Promise<'cover' | 'list'> => {
+    return this.localLane.enqueue(async (): Promise<'cover' | 'list'> => {
       try {
         if (generation !== this.contextGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
         const mode = await this.readOrMigrateViewMode(allowMigration);
         if (generation !== this.contextGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-        if (generation === this.contextGeneration) this.confirmedBookshelfMode = mode;
+        this.confirmedBookshelfMode = mode;
         return mode;
       } catch (error) {
         if (generation === this.contextGeneration) this.confirmedBookshelfMode = undefined;
         throw error;
       }
     });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
   }
 
   /** One serialized non-secret authority; credential edits never mirror mode. */
@@ -194,16 +192,12 @@ export class WebDavConfiguration {
     observation?: ReaderWriteEvidence, isCurrent: () => boolean = (): boolean => true): Promise<void> {
     const generation = this.contextGeneration;
     this.pendingBookshelfModeWrites += 1;
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
+    return this.localLane.enqueue(async (): Promise<void> => {
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       await this.readOrMigrateViewMode();
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       const store = await this.ensureLocalPreferences();
-      const journal = await readPreferencesRestoreAnchor(
-        this.restorePreferencesAdapter(store),
-        (detail: string): void => { this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail); },
-        (): void => { this.localPreferencesNeedsReload = true; },
-      );
+      const journal = await this.readRestoreAnchor(store);
       if (journal !== undefined && journal.operationId !== restoreOperationId) {
         throw new Error('BOOKSHELF_RESTORE_PENDING');
       }
@@ -216,8 +210,6 @@ export class WebDavConfiguration {
     }).finally((): void => {
       this.pendingBookshelfModeWrites -= 1;
     });
-    this.localModeWriteTail = next.catch((): void => {});
-    return next;
   }
 
   private async readOrMigrateViewMode(allowMigration: boolean = true): Promise<'cover' | 'list'> {
@@ -266,162 +258,112 @@ export class WebDavConfiguration {
     }
   }
 
-  private async quarantineLocalJournal<T>(
-    store: preferences.Preferences,
-    key: string,
-    raw: preferences.ValueType,
-    validate: (value: T) => void,
-  ): Promise<T | undefined> {
-    if (raw === '') return undefined;
-    try {
-      if (typeof raw !== 'string' || raw.length > 1024) {
-        throw new Error(`Invalid local journal payload for ${key}`);
-      }
-      const value = JSON.parse(raw) as T;
-      validate(value);
-      return value;
-    } catch (error) {
-      const detail = this.errorMessage(error);
-      hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt %{public}s: %{public}s', key, detail);
-      this.logLoadFailure('corrupt_journal_' + key, detail);
-      try {
-        await store.delete(key);
-        await store.flush();
-      } catch (flushError) {
-        this.localPreferencesNeedsReload = true;
-        throw flushError as Error;
-      }
-      return undefined;
-    }
+  loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
+    return this.localLane.enqueue(async (): Promise<WebDavRestoreJournal | undefined> =>
+      this.readRestoreAnchor(await this.ensureLocalPreferences()));
   }
 
-  loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
-    const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
-      const store = await this.ensureLocalPreferences();
-      return await readPreferencesRestoreAnchor(
-        this.restorePreferencesAdapter(store),
-        (detail: string): void => { this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail); },
-        (): void => { this.localPreferencesNeedsReload = true; },
-      );
-    });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
+  saveRestoreJournal(anchor: WebDavRestoreJournal): Promise<void> {
+    return this.localLane.enqueue(async (): Promise<void> =>
+      writePreferencesRestoreAnchor(await this.ensureLocalPreferences(), anchor, this.preferencesUnconfirmed));
+  }
+
+  clearRestoreJournal(operationId: string): Promise<void> {
+    return this.localLane.enqueue(async (): Promise<void> =>
+      clearPreferencesRestoreAnchor(await this.ensureLocalPreferences(), operationId, this.preferencesUnconfirmed));
+  }
+
+  loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreJournal | undefined> {
+    return this.localLane.enqueue((): Promise<WebDavRestoreJournal | undefined> =>
+      readLegacyFileRestoreAnchor(this.filesDirectory()));
+  }
+
+  retireLegacyFileRestoreAnchor(): Promise<void> {
+    return this.localLane.enqueue((): Promise<void> => retireLegacyFileRestoreAnchor(this.filesDirectory()));
+  }
+
+  private readRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreJournal | undefined> {
+    return readPreferencesRestoreAnchor(store,
+      (detail: string): void => this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail),
+      this.preferencesUnconfirmed);
   }
 
   loadBackupJournal(): Promise<WebDavBackupJournal | undefined> {
     const generation = this.contextGeneration;
-    const next = this.localModeWriteTail.then(async (): Promise<WebDavBackupJournal | undefined> => {
+    return this.localLane.enqueue(async (): Promise<WebDavBackupJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
-      return await this.quarantineLocalJournal<WebDavBackupJournal>(
-        store,
-        LOCAL_BACKUP_JOURNAL_KEY,
-        raw,
-        (value: WebDavBackupJournal): void => { this.validateBackupJournal(value); },
-      );
+      this.assertBackupOwner(generation);
+      try {
+        return this.decodeBackupJournal(raw);
+      } catch (error) {
+        this.logLoadFailure('corrupt_journal_' + LOCAL_BACKUP_JOURNAL_KEY, errorMessageOf(error));
+        await this.writeBackupJournal(store);
+        return undefined;
+      }
     });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
   }
 
   saveBackupJournal(value: WebDavBackupJournal): Promise<void> {
     this.validateBackupJournal(value);
     const generation = this.contextGeneration;
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
+    return this.localLane.enqueue(async (): Promise<void> => {
       const store = await this.ensureLocalPreferences();
-      const prior = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
-      if (prior !== '') {
-        if (typeof prior !== 'string' || prior.length > 1024) throw new Error('备份记录无效');
-        const previous = JSON.parse(prior) as WebDavBackupJournal;
-        this.validateBackupJournal(previous);
-        if (previous.operationId !== value.operationId || previous.phase === 'mayDispatch' && value.phase !== 'mayDispatch' ||
-          previous.configSaveOperationId !== value.configSaveOperationId) throw new Error('上一次备份尚未核定');
-      }
-      try { await store.put(LOCAL_BACKUP_JOURNAL_KEY, JSON.stringify(value)); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      const prior = this.decodeBackupJournal(await store.get(LOCAL_BACKUP_JOURNAL_KEY, ''));
+      this.assertBackupOwner(generation);
+      if (prior !== undefined && (prior.operationId !== value.operationId ||
+        (prior.phase === 'mayDispatch' && value.phase !== 'mayDispatch') ||
+        prior.configSaveOperationId !== value.configSaveOperationId)) throw new Error('上一次备份尚未核定');
+      await this.writeBackupJournal(store, value);
     });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
   }
 
   clearBackupJournal(operationId: string): Promise<void> {
     const generation = this.contextGeneration;
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
+    return this.localLane.enqueue(async (): Promise<void> => {
       const store = await this.ensureLocalPreferences();
-      const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
-      if (raw === '') return;
-      if (typeof raw !== 'string' || raw.length > 1024) throw new Error('备份记录无效');
-      const prior = JSON.parse(raw) as WebDavBackupJournal; this.validateBackupJournal(prior);
+      const prior = this.decodeBackupJournal(await store.get(LOCAL_BACKUP_JOURNAL_KEY, ''));
+      this.assertBackupOwner(generation);
+      if (prior === undefined) return;
       if (prior.operationId !== operationId) throw new Error('备份记录已被替换');
-      try { await store.delete(LOCAL_BACKUP_JOURNAL_KEY); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      await this.writeBackupJournal(store);
     });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
+  }
+
+  private decodeBackupJournal(raw: preferences.ValueType): WebDavBackupJournal | undefined {
+    if (raw === '') return undefined;
+    if (typeof raw !== 'string' || raw.length > 1024) throw new Error('备份记录无效');
+    const value = JSON.parse(raw) as WebDavBackupJournal;
+    this.validateBackupJournal(value);
+    return value;
   }
 
   private validateBackupJournal(value: WebDavBackupJournal): void {
-    if (value.version !== 1 || typeof value.operationId !== 'string' || !/^webdav-[0-9a-f]{32}$/.test(value.operationId) ||
-      !['prepared', 'mayDispatch'].includes(value.phase)) throw new Error('备份记录无效');
+    if (value?.version !== 1 || typeof value.operationId !== 'string' || !/^webdav-[0-9a-f]{32}$/.test(value.operationId) ||
+      (value.phase !== 'prepared' && value.phase !== 'mayDispatch')) throw new Error('备份记录无效');
     if (value.configSaveOperationId !== undefined) this.validateSaveOperationId(value.configSaveOperationId);
   }
 
-  saveRestoreJournal(value: WebDavRestoreJournal): Promise<void> {
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      const store = await this.ensureLocalPreferences();
-      await writePreferencesRestoreAnchor(
-        this.restorePreferencesAdapter(store),
-        value,
-        (): void => { this.localPreferencesNeedsReload = true; },
-      );
-    });
-    this.localModeWriteTail = next.catch((): void => {});
-    return next;
+  private async writeBackupJournal(store: preferences.Preferences, value?: WebDavBackupJournal): Promise<void> {
+    try {
+      if (value === undefined) await store.delete(LOCAL_BACKUP_JOURNAL_KEY);
+      else await store.put(LOCAL_BACKUP_JOURNAL_KEY, JSON.stringify(value));
+      await store.flush();
+    } catch (error) {
+      this.preferencesUnconfirmed();
+      throw error;
+    }
   }
 
-  clearRestoreJournal(operationId: string): Promise<void> {
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      const store = await this.ensureLocalPreferences();
-      await clearPreferencesRestoreAnchor(
-        this.restorePreferencesAdapter(store),
-        operationId,
-        (): void => { this.localPreferencesNeedsReload = true; },
-      );
-    });
-    this.localModeWriteTail = next.catch((): void => {});
-    return next;
+  private assertBackupOwner(generation: number): void {
+    if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
   }
 
-  loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreJournal | undefined> {
-    const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
-      const context = this.context;
-      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
-      return await readLegacyFileRestoreAnchor(context.filesDir);
-    });
-    this.localModeWriteTail = next.then((): void => {}, (): void => {});
-    return next;
-  }
+  private readonly preferencesUnconfirmed = (): void => { this.localPreferencesNeedsReload = true; };
 
-  retireLegacyFileRestoreAnchor(): Promise<void> {
-    const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      const context = this.context;
-      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
-      await retireLegacyFileRestoreAnchor(context.filesDir);
-    });
-    this.localModeWriteTail = next.catch((): void => {});
-    return next;
-  }
-
-  private restorePreferencesAdapter(store: preferences.Preferences): WebDavRestorePreferencesStore {
-    return {
-      get: async (key: string, defaultValue: string): Promise<unknown> => await store.get(key, defaultValue),
-      put: async (key: string, value: string): Promise<void> => { await store.put(key, value); },
-      delete: async (key: string): Promise<void> => { await store.delete(key); },
-      flush: async (): Promise<void> => { await store.flush(); },
-    };
+  private filesDirectory(): string {
+    if (this.context === undefined) throw new Error('本机配置尚未就绪，请重试');
+    return this.context.filesDir;
   }
 
   private async ensureLocalPreferences(): Promise<preferences.Preferences> {
@@ -442,19 +384,14 @@ export class WebDavConfiguration {
     return this.localPreferences;
   }
 
-  /** Serialized read-back; never replays a save or guesses a lost ACK. */
-  loadSerialized(): Promise<StoredWebDavConfig | null> {
-    const path = this.intentPath(), generation = this.contextGeneration;
-    return this.writeTail.then(async (): Promise<StoredWebDavConfig | null> => {
-      const state = await this.loadState(undefined, path);
-      this.assertAdmission((): boolean => generation === this.contextGeneration); return state.config;
-    });
+  async loadSerialized(): Promise<StoredWebDavConfig | null> {
+    return (await this.loadSerializedState()).config;
   }
 
   /** One atomic read of config plus its qualified commit identity. */
   loadSerializedState(): Promise<StoredWebDavState> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return this.writeTail.then(async (): Promise<StoredWebDavState> => {
+    return this.configLane.enqueue(async (): Promise<StoredWebDavState> => {
       const state = await this.loadState(undefined, path);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return state;
     });
@@ -465,7 +402,7 @@ export class WebDavConfiguration {
   hasSaveReceipt(operationId: string): Promise<boolean> {
     this.validateSaveOperationId(operationId);
     const path = this.intentPath(), generation = this.contextGeneration;
-    return this.writeTail.then(async (): Promise<boolean> => {
+    return this.configLane.enqueue(async (): Promise<boolean> => {
       if (await this.readConfigIntent(path) !== undefined) return false;
       const state = await this.loadState(undefined, path);
       this.assertAdmission((): boolean => generation === this.contextGeneration);
@@ -480,7 +417,7 @@ export class WebDavConfiguration {
     this.validateSaveOperationId(identity);
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = this.writeTail.then(async (): Promise<void> => {
+    return this.configLane.enqueue(async (): Promise<void> => {
       this.assertAdmission(current);
       await this.loadBookshelfViewMode();
       this.assertAdmission(current);
@@ -529,8 +466,6 @@ export class WebDavConfiguration {
         await this.finishConfigIntent(intent, evidence, path, current);
       } finally { this.activeConfig = false; }
     });
-    this.writeTail = next.catch((): void => {});
-    return next;
   }
 
   /** Only exact current secure receipt qualifies cleanup. Old or absent
@@ -538,7 +473,7 @@ export class WebDavConfiguration {
   reconcileConfigIntent(admitted?: () => boolean): Promise<WebDavConfigIntent | undefined> {
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = this.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
+    return this.configLane.enqueue(async (): Promise<WebDavConfigIntent | undefined> => {
       this.assertAdmission(current);
       const intent = await this.readConfigIntent(path);
       if (intent === undefined) return undefined;
@@ -546,8 +481,6 @@ export class WebDavConfiguration {
       if (this.matchesConfigIntent(currentState, intent)) { await this.finishConfigIntent(intent, undefined, path, current); return undefined; }
       return this.intentPhase(intent, intent.phase);
     });
-    this.writeTail = next.then((): void => {}, (): void => {});
-    return next;
   }
 
   /** Explicit continuation only creates/qualifies the immutable original UUID
@@ -557,7 +490,7 @@ export class WebDavConfiguration {
     this.validateSaveOperationId(operationId);
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = this.writeTail.then(async (): Promise<void> => {
+    return this.configLane.enqueue(async (): Promise<void> => {
       this.assertAdmission(current);
       const intent = await this.readConfigIntent(path);
       if (intent === undefined || intent.operationId !== operationId) throw new Error('WebDAV original configuration identity unavailable');
@@ -585,13 +518,11 @@ export class WebDavConfiguration {
         await this.finishConfigIntent(intent, evidence, path, current);
       } finally { this.activeConfig = false; }
     });
-    this.writeTail = next.catch((): void => {});
-    return next;
   }
 
   loadConfigIntent(): Promise<WebDavConfigIntent | undefined> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return this.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
+    return this.configLane.enqueue(async (): Promise<WebDavConfigIntent | undefined> => {
       const intent = await this.readConfigIntent(path);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return intent === undefined ? undefined : this.intentPhase(intent, intent.phase);
     });
@@ -599,7 +530,7 @@ export class WebDavConfiguration {
 
   canContinueConfigIntent(operationId: string): Promise<boolean> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return this.writeTail.then(async (): Promise<boolean> => {
+    return this.configLane.enqueue(async (): Promise<boolean> => {
       const intent = await this.readConfigIntent(path);
       const qualified = intent?.operationId === operationId && this.matchesConfigIntent(await this.loadState(this.configRecordAlias(intent.operationId), path), intent);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return qualified;
@@ -791,7 +722,7 @@ export class WebDavConfiguration {
   }
 
   clear(evidence?: ReaderWriteEvidence, admitted?: () => boolean): Promise<void> {
-    const next = this.writeTail.catch((): void => {}).then(async (): Promise<void> => {
+    return this.configLane.enqueue(async (): Promise<void> => {
       if (admitted !== undefined && !admitted()) throw new Error('WebDAV configuration owner retired before dispatch');
       await this.loadBookshelfViewMode();
       if (admitted !== undefined && !admitted()) throw new Error('WebDAV configuration owner retired before dispatch');
@@ -809,8 +740,6 @@ export class WebDavConfiguration {
         }
       } else await this.remove(evidence);
     });
-    this.writeTail = next.catch((): void => {});
-    return next;
   }
 
   private persist(config: StoredWebDavConfig, evidence: ReaderWriteEvidence | undefined, operationId: string,

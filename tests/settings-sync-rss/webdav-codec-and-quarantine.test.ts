@@ -274,7 +274,7 @@ test('a restarted WebDAV save requires the original configuration and resumes ve
   const id = 'aaaabbbb-0000-4000-8000-000000000001';
   const alias = `reader.webdav.config-save.${id}`;
   const password = '密'.repeat(570);
-  const config = { url: 'https://backup.invalid', user: 'reader', password, backupPassword: 'independent', directory: '/backup' };
+  const config = { url: 'https://backup.invalid', user: 'reader', password, backupPassword: 'independent', directory: '/backup', allowInsecureTls: true };
   interruptedAlias = `${alias}.chunk.1`;
   await assert.rejects(() => initial.save(config, undefined, undefined, id), /cannot be written/);
   assert.equal(secrets.has(`${alias}.chunk.0`), true);
@@ -286,7 +286,7 @@ test('a restarted WebDAV save requires the original configuration and resumes ve
   assert.equal((await restarted.reconcileConfigIntent())?.operationId, id);
   await assert.rejects(() => restarted.continueConfigIntent(id, undefined, undefined,
     { url: config.url, user: config.user, password: 'changed', backupPassword: config.backupPassword,
-      directory: config.directory }), /original configuration input differs/);
+      directory: config.directory, allowInsecureTls: true }), /original configuration input differs/);
   await restarted.continueConfigIntent(id, undefined, undefined, config);
   assert.deepEqual(await restarted.load(), { ...config, bookshelfViewMode: undefined });
   assert.equal(await restarted.hasSaveReceipt(id), true);

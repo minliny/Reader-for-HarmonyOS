@@ -112,13 +112,7 @@ export interface SyncSnapshot {
   restoreRecoveryOperationId?: string;
   webdavUrl: string;
   webdavUser: string;
-  /** Persisted secrets are never emitted back into ArkUI state. */
-  webdavPass: string;
-  backupPass: string;
   webdavPath: string;
-  saveLocation: string;
-  backupFrequency: string;
-  backupScope: string;
   history: SyncHistoryEntry[];
   statusMessage: string;
   restoreConflict?: SyncRestoreConflict;
@@ -213,12 +207,6 @@ export interface SyncLibraryArchiveRow extends WebDavArchiveRow {
   providerIdentity: string;
 }
 
-export interface SyncLibraryRemovalStatus {
-  receipt: string;
-  phase: 'manifest' | 'waiting' | 'parts';
-  waitMinutes: number;
-}
-
 export interface SyncLibraryBackupConfiguration {
   url: string;
   user: string;
@@ -229,13 +217,8 @@ export interface SyncLibraryBackupConfiguration {
   configured: boolean;
   backupPasswordMissing?: boolean;
   providerIdentity?: string;
-  pendingPublication: boolean;
-  publicationUnavailable?: boolean;
-  cleanupReceipt?: string;
   pendingConfigId?: string;
   configNeedsOriginal?: boolean;
-  removal?: SyncLibraryRemovalStatus;
-  retirementUnavailable?: boolean;
 }
 
 export type SyncLibrarySweepStatus = 'done' | 'pending' | 'cancelled';
@@ -266,12 +249,7 @@ export interface CoreWebDavTransaction {
 export const DEFAULT_SYNC_SNAPSHOT: SyncSnapshot = {
   webdavUrl: '',
   webdavUser: '',
-  webdavPass: '',
-  backupPass: '',
   webdavPath: DEFAULT_WEBDAV_DIRECTORY,
-  saveLocation: 'WebDAV',
-  backupFrequency: '手动',
-  backupScope: '配置数据（不含离线书籍和正文，AES 加密）',
   history: [],
   statusMessage: '',
 };
@@ -566,12 +544,7 @@ export function copySyncSnapshot(snapshot: SyncSnapshot): SyncSnapshot {
   return {
     webdavUrl: snapshot.webdavUrl,
     webdavUser: snapshot.webdavUser,
-    webdavPass: '',
-    backupPass: '',
     webdavPath: snapshot.webdavPath,
-    saveLocation: snapshot.saveLocation,
-    backupFrequency: snapshot.backupFrequency,
-    backupScope: snapshot.backupScope,
     history: snapshot.history.slice(),
     statusMessage: snapshot.statusMessage,
     restoreConflict: snapshot.restoreConflict,
