@@ -5,7 +5,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import {
   ReaderDelayedRowPress,
   readerAnimatePress,
@@ -116,13 +116,12 @@ export interface ReaderDirectoryPositionPlan {
   startAtCatalogTop?: boolean;
 }
 
-export class ReaderDirectoryNavigationDataSource implements IDataSource {
+export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<ReaderDirectoryNavigationItem> {
   private view: ReaderDirectoryNavigationReady | undefined = undefined;
   private pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
   private pending: Set<number> = new Set<number>();
   /** Cache ownership and native publication are separate during motion. */
   private admittedPages: Set<number> = new Set<number>();
-  private listeners: DataChangeListener[] = [];
   private itemsById: Map<string, ReaderDirectoryNavigationItem> = new Map();
   private deferredChanges: Map<number, number[]> = new Map();
   private viewportFirst: number = 0;
@@ -130,7 +129,10 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
   private viewportNoticeQueued: boolean = false;
   private load: (offset: number) => void;
 
-  constructor(load: (offset: number) => void) { this.load = load; }
+  constructor(load: (offset: number) => void) {
+    super();
+    this.load = load;
+  }
 
   /** Quick changes the containing chrome, never the authoritative Core view. */
   totalCount(): number { return this.view?.visibleTotal ?? 0; }
@@ -152,9 +154,7 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
   private notifyCoreChanged(index: number): void {
     const displayIndex = this.displayIndex(index);
     if (displayIndex === undefined) return;
-    for (const listener of this.listeners) {
-      listener.onDatasetChange([{ type: DataOperationType.CHANGE, index: displayIndex }]);
-    }
+    this.notifyDiff([{ type: 'change', index: displayIndex }]);
   }
 
   currentView(): ReaderDirectoryNavigationReady | undefined { return this.view; }
@@ -231,12 +231,6 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
     return { key: node?.nodeId ?? `loading:${coreIndex}`, node, index: coreIndex };
   }
 
-  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.push(listener); }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
-
   private residentOrderedNodes(): ReaderDirectoryResidentNodes | undefined {
     const total = this.totalCount();
     if (total <= 0) return undefined;
@@ -295,10 +289,10 @@ export class ReaderDirectoryNavigationDataSource implements IDataSource {
         }
       }
       const ops = diffKeyedList(previousResident.keys, nextResident.keys, changedKeys);
-      notifyKeyedListDiff(this.listeners, ops);
+      this.notifyDiff(ops);
       return;
     }
-    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.RELOAD }]);
+    this.notifyReload();
   }
 
   admit(offset: number, page: ReaderDirectoryNavigationPage): void {

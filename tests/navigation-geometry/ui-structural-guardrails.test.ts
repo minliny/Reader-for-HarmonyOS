@@ -296,7 +296,7 @@ test('all IDataSource implementations use onDatasetChange/notifyKeyedListDiff wi
     if (!file.endsWith('.ets')) continue;
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
     const content = fs.readFileSync(file, 'utf8');
-    if (!/\bimplements\s+IDataSource\b/.test(content)) continue;
+    if (!/\bimplements\s+IDataSource\b|\bextends\s+Reader(?:Base|Array)DataSource\b/.test(content)) continue;
     if (legacyListenerCall.test(content)) {
       const legacyMatch = legacyListenerCall.exec(content);
       const line = legacyMatch ? lineNumberAt(content, legacyMatch.index) : 1;
@@ -304,8 +304,8 @@ test('all IDataSource implementations use onDatasetChange/notifyKeyedListDiff wi
         `${rel}:${line} uses legacy DataChangeListener API ${legacyMatch?.[1] ?? ''} on an IDataSource`,
       );
     }
-    const usesBatchDataset = /\.(onDatasetChange)\s*\(|\bnotifyKeyedListDiff\s*\(/.test(content);
-    assert.ok(usesBatchDataset, `${rel} implements IDataSource and must notify via onDatasetChange/notifyKeyedListDiff`);
+    const usesBatchDataset = /\.(onDatasetChange)\s*\(|\b(?:notifyKeyedListDiff|this\.notifyDiff|this\.notifyReload)\s*\(/.test(content);
+    assert.ok(usesBatchDataset, `${rel} implements IDataSource and must notify via onDatasetChange/notifyKeyedListDiff/notifyDiff`);
   }
 });
 

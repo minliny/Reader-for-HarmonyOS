@@ -1,6 +1,6 @@
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 
 export type ReaderContentSearchDataChange = 'same' | 'append' | 'replace';
 
@@ -10,19 +10,10 @@ export function readerContentSearchResultKey(row: ReadingContentSearchResult): s
 
 /** Native LazyForEach owns virtualization. This adapter only publishes the
  * admitted query and canonical row identities; it never slices a viewport. */
-export class ReaderContentSearchDataSource implements IDataSource {
-  private rows: ReadingContentSearchResult[] = [];
+export class ReaderContentSearchDataSource extends ReaderArrayDataSource<ReadingContentSearchResult> {
   private keys: string[] = [];
   private publishedCount: number = 0;
   private query: string = '';
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): ReadingContentSearchResult { return this.rows[index]; }
-  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.push(listener); }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
-  }
 
   publish(query: string, rows: ReadingContentSearchResult[]): ReaderContentSearchDataChange {
     if (query === this.query && rows === this.rows && rows.length >= this.publishedCount) {
@@ -35,7 +26,7 @@ export class ReaderContentSearchDataSource implements IDataSource {
         addedKeys.push(key);
       }
       if (addedKeys.length > 0) {
-        notifyKeyedListDiff(this.listeners, [{
+        this.notifyDiff([{
           type: 'add',
           index: start,
           count: addedKeys.length,
@@ -53,7 +44,7 @@ export class ReaderContentSearchDataSource implements IDataSource {
     this.keys = keys;
     this.publishedCount = rows.length;
     if (!prefix) {
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
       return 'replace';
     }
     // Stable-prefix pagination preserves the native anchor. Reloading the
@@ -70,7 +61,7 @@ export class ReaderContentSearchDataSource implements IDataSource {
         keys: keys.slice(previous.length),
       });
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
     return rows.length > previous.length ? 'append' : 'same';
   }
 }

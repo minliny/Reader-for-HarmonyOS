@@ -2,6 +2,7 @@ import { FrameCallback, type UIContext } from '@kit.ArkUI';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import {
   bookshelfBookIdentityKey,
   bookshelfBookRenderKey,
@@ -88,23 +89,15 @@ export class BookshelfRowSlot implements BookshelfRowSlotLike<BookshelfBookSlot>
   }
 }
 
-export class BookshelfRowDataSource implements IDataSource {
-  private rows: BookshelfRowSlot[] = [];
-  private listeners: DataChangeListener[] = [];
+export class BookshelfRowDataSource extends ReaderArrayDataSource<BookshelfRowSlot> {
   private readonly renderKey: (row: ShelfBook[]) => string;
-  constructor(renderKey: (row: ShelfBook[]) => string) { this.renderKey = renderKey; }
+  constructor(renderKey: (row: ShelfBook[]) => string) {
+    super();
+    this.renderKey = renderKey;
+  }
 
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): BookshelfRowSlot { return this.rows[index]; }
   booksAt(index: number): ShelfBook[] {
     return index >= 0 && index < this.rows.length ? this.rows[index].books : [];
-  }
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
-  }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) this.listeners.splice(index, 1);
   }
   replace(items: ShelfBook[][]): void {
     void this.renderKey;
@@ -117,13 +110,10 @@ export class BookshelfRowDataSource implements IDataSource {
         new BookshelfRowSlot(rowIndex, books, slots, signature),
     );
     if (delta.kind === 'none') return;
-    for (const listener of this.listeners) {
-      if (delta.kind === 'add') listener.onDatasetChange([{
-        type: DataOperationType.ADD, index: delta.index, count: delta.count, key: delta.addedKeys,
-      }]);
-      else listener.onDatasetChange([{
-        type: DataOperationType.DELETE, index: delta.index, count: delta.count,
-      }]);
+    if (delta.kind === 'add') {
+      this.notifyDiff([{ type: 'add', index: delta.index, count: delta.count, keys: delta.addedKeys }]);
+    } else {
+      this.notifyDiff([{ type: 'delete', index: delta.index, count: delta.count }]);
     }
   }
 }

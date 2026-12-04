@@ -19,3 +19,43 @@ export function notifyKeyedListDiff(listeners: readonly DataChangeListener[], op
     listener.onDatasetChange(operations);
   }
 }
+
+export abstract class ReaderBaseDataSource<T> implements IDataSource {
+  private listeners: DataChangeListener[] = [];
+
+  abstract totalCount(): number;
+  abstract getData(index: number): T;
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  protected notifyDiff(ops: readonly KeyedListDiffOp[]): void {
+    notifyKeyedListDiff(this.listeners, ops);
+  }
+
+  protected notifyReload(): void {
+    this.notifyDiff([{ type: 'reload' }]);
+  }
+}
+
+export class ReaderArrayDataSource<T> extends ReaderBaseDataSource<T> {
+  protected rows: T[] = [];
+
+  totalCount(): number {
+    return this.rows.length;
+  }
+
+  getData(index: number): T {
+    return this.rows[index];
+  }
+}

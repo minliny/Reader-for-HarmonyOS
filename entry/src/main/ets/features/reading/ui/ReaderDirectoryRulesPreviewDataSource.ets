@@ -1,6 +1,6 @@
 import { ReaderDirectoryPageWindow } from './ReaderDirectoryNavigationList';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { ReaderDirectoryNavigationNode } from '../application/ReaderDirectoryNavigation';
 import type { ReaderDirectoryRulesPreview } from '../application/ReaderDirectoryRulesContracts';
 
@@ -8,20 +8,22 @@ export interface ReaderDirectoryRulesPreviewItem { key: string; index: number; n
 
 /** Preview ranges share the existing platform directory page LRU. No target
  * resolver or formal navigation identity is supplied to these read-only rows. */
-export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
+export class ReaderDirectoryRulesPreviewDataSource extends ReaderBaseDataSource<ReaderDirectoryRulesPreviewItem> {
   private preview: ReaderDirectoryRulesPreview | undefined = undefined;
   private readonly pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
   private readonly pending: Set<number> = new Set();
   private readonly failed: Set<number> = new Set();
-  private listeners: DataChangeListener[] = [];
   private readonly load: (offset: number) => void;
-  constructor(load: (offset: number) => void) {this.load=load;}
+  constructor(load: (offset: number) => void) {
+    super();
+    this.load = load;
+  }
   totalCount(): number { return this.preview?.nodeCount ?? 0; }
   currentId(): string { return this.preview?.proof.previewId ?? ''; }
   firstFailure(): number | undefined { for(const offset of this.failed) return offset; return undefined; }
   clear(): void {
     this.preview=undefined;this.pages.clear();this.pending.clear();this.failed.clear();
-    notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+    this.notifyReload();
   }
   replace(preview: ReaderDirectoryRulesPreview): void {
     this.clear();this.preview=preview;
@@ -29,7 +31,7 @@ export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
       identity:{sourceId:'local',bookId:preview.bookId,catalogRevision:preview.proof.inputRevision,structureRevision:preview.proof.navigationRevision},
       visibleTotal:preview.nodeCount,nodes:[]});
     this.pages.put(0,preview.nodes);preview.nodes=[];
-    notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+    this.notifyReload();
   }
   getData(index: number): ReaderDirectoryRulesPreviewItem {
     const offset=Math.floor(index/256)*256,page=this.pages.get(offset),node=page?.[index-offset];
@@ -48,10 +50,8 @@ export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
     for (let i = 0; i < page.nodes.length; i += 1) {
       ops.push({ type: 'change', index: page.offset + i });
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
   reject(offset: number): void { this.pending.delete(offset);this.failed.add(offset); }
   retry(): void { const offset=this.firstFailure();if(offset!==undefined){this.failed.delete(offset);this.request(offset);} }
-  registerDataChangeListener(listener: DataChangeListener): void {this.listeners.push(listener);}
-  unregisterDataChangeListener(listener: DataChangeListener): void {this.listeners=this.listeners.filter((value: DataChangeListener): boolean=>value!==listener);}
 }

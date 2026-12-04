@@ -3,22 +3,14 @@ import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } fr
 import { sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../common/reading/ReaderDirectoryDataSnapshot';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import type { KeyedListDiffOp } from '../foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
 
-class DirectoryListDataSource implements IDataSource {
-  private entries: LocalReadingTocEntry[] = [];
+class DirectoryListDataSource extends ReaderArrayDataSource<LocalReadingTocEntry> {
   private admittedSnapshot: LocalReadingTocEntry[] = [];
   private rowRevisions: Map<number, number> = new Map<number, number>();
   private rowRevision: number = 0;
-  private listeners: DataChangeListener[] = [];
-  totalCount(): number { return this.entries.length; }
-  getData(index: number): LocalReadingTocEntry { return this.entries[index]; }
   rowKey(entry: LocalReadingTocEntry): string {
     return `reader-directory-row-${entry.index}-${this.rowRevisions.get(entry.index) ?? 0}`;
-  }
-  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.push(listener); }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
   }
   replace(entries: LocalReadingTocEntry[]): void {
     const previous = new Map<number, LocalReadingTocEntry>();
@@ -43,11 +35,11 @@ class DirectoryListDataSource implements IDataSource {
     if (!reload && changed.length === 0) return;
     this.rowRevisions = revisions;
     this.admittedSnapshot = snapshots;
-    this.entries = entries.slice();
+    this.rows = entries.slice();
     const ops: KeyedListDiffOp[] = reload
       ? [{ type: 'reload' }]
       : changed.map((index: number): KeyedListDiffOp => ({ type: 'change', index }));
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 

@@ -2,6 +2,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { bookTitleAuthorKey } from '../../../app/library/BookAuthorMetadata';
 import { diffKeyedList, type KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { SearchBook } from '../../../common/SearchContracts';
 import type { SearchEntrySourceReadObservation, SearchHistoryStatus } from '../presentation/SearchPresentation';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
@@ -148,28 +149,14 @@ export class SearchBookGroup {
   }
 }
 
-export class SearchResultDataSource implements IDataSource {
-  private items: SearchBookGroup[] = [];
+export class SearchResultDataSource extends ReaderArrayDataSource<SearchBookGroup> {
   private keys: string[] = [];
-  private listeners: DataChangeListener[] = [];
   private input: SearchBookGroup[] | undefined = undefined;
   private positions: Map<string, number> = new Map();
 
-  totalCount(): number { return this.items.length; }
-  getData(index: number): SearchBookGroup { return this.items[index]; }
-
   updateShelfMembership(key: string, inBookshelf: boolean): void {
     const index = this.positions.get(key);
-    if (index !== undefined) this.items[index].inBookshelf = inBookshelf;
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) this.listeners.splice(index, 1);
+    if (index !== undefined) this.rows[index].inBookshelf = inBookshelf;
   }
 
   private key(group: SearchBookGroup): string {
@@ -217,11 +204,11 @@ export class SearchResultDataSource implements IDataSource {
     if (this.input === items && changedKeys !== undefined) {
       for (const key of changedKeys) {
         const index = this.positions.get(key);
-        if (index !== undefined) this.update(this.items[index], items[index]);
+        if (index !== undefined) this.update(this.rows[index], items[index]);
       }
       return false;
     }
-    const oldItems = this.items;
+    const oldItems = this.rows;
     const oldKeys = this.keys;
     const previous = new Map<string, SearchBookGroup>();
     for (let index = 0; index < oldKeys.length; index++) previous.set(oldKeys[index], oldItems[index]);
@@ -241,23 +228,12 @@ export class SearchResultDataSource implements IDataSource {
     }
     const diffOps: KeyedListDiffOp[] = diffKeyedList(oldKeys, nextKeys);
     const reordered = diffOps.some((op: KeyedListDiffOp): boolean => op.type === 'move' || op.type === 'reload');
-    const operations: DataOperation[] = diffOps.map((op: KeyedListDiffOp): DataOperation => {
-      if (op.type === 'reload') return { type: DataOperationType.RELOAD };
-      if (op.type === 'delete') return { type: DataOperationType.DELETE, index: op.index, count: op.count };
-      if (op.type === 'move') return { type: DataOperationType.MOVE, index: { from: op.from, to: op.to } };
-      if (op.type === 'add') return { type: DataOperationType.ADD, index: op.index, count: op.count, key: op.keys };
-      return { type: DataOperationType.CHANGE, index: op.index };
-    });
-    this.items = nextItems;
+    this.rows = nextItems;
     this.keys = nextKeys;
     this.input = items;
     this.positions = new Map();
     for (let index = 0; index < nextKeys.length; index++) this.positions.set(nextKeys[index], index);
-    if (operations.length > 0) {
-      for (const listener of this.listeners) {
-        listener.onDatasetChange(operations);
-      }
-    }
+    this.notifyDiff(diffOps);
     return reordered;
   }
 }

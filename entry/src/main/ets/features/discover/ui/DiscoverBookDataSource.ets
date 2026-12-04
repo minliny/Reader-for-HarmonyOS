@@ -1,5 +1,5 @@
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { DiscoverBook } from '../application/DiscoverContracts';
 
 export interface DiscoverBookRowEntry {
@@ -13,22 +13,8 @@ export interface DiscoverBookRowEntry {
 }
 
 /** Virtualized keyed DataSource for DiscoverPage book rows using batch onDatasetChange diffs. */
-export class DiscoverBookDataSource implements IDataSource {
-  private rows: DiscoverBookRowEntry[] = [];
-  private listeners: DataChangeListener[] = [];
+export class DiscoverBookDataSource extends ReaderArrayDataSource<DiscoverBookRowEntry> {
   private revisions: Map<string, number> = new Map<string, number>();
-
-  totalCount(): number { return this.rows.length; }
-
-  getData(index: number): DiscoverBookRowEntry { return this.rows[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
 
   sync(books: readonly DiscoverBook[], failedCovers: ReadonlySet<string>, generation: number): void {
     const prevByKey = new Map<string, DiscoverBookRowEntry>();
@@ -79,6 +65,6 @@ export class DiscoverBookDataSource implements IDataSource {
     if (ops.length === 0) return;
     this.revisions = nextRevisions;
     this.rows = next;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }

@@ -1,7 +1,7 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
 import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 import { FrameCallback } from '@kit.ArkUI';
@@ -65,37 +65,23 @@ interface ReaderSelectOptionItem {
   readonly showDivider: boolean;
 }
 
-class ReaderSelectOptionDataSource implements IDataSource {
-  private items: ReaderSelectOptionItem[] = [];
-  private listeners: DataChangeListener[] = [];
+class ReaderSelectOptionDataSource extends ReaderArrayDataSource<ReaderSelectOptionItem> {
   private revisions: Map<string, number> = new Map<string, number>();
-
-  totalCount(): number { return this.items.length; }
-  getData(index: number): ReaderSelectOptionItem { return this.items[index]; }
 
   renderKeyFor(item: ReaderSelectOptionItem): string {
     return `${item.key}#${this.revisions.get(item.key) ?? 0}`;
   }
 
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const idx = this.listeners.indexOf(listener);
-    if (idx >= 0) this.listeners.splice(idx, 1);
-  }
-
   replace(next: ReaderSelectOptionItem[]): void {
-    if (this.items.length === next.length &&
-      this.items.every((item: ReaderSelectOptionItem, i: number): boolean =>
+    if (this.rows.length === next.length &&
+      this.rows.every((item: ReaderSelectOptionItem, i: number): boolean =>
         item.key === next[i].key && item.option === next[i].option &&
         item.index === next[i].index && item.showDivider === next[i].showDivider)) {
       return;
     }
     const prevByKey = new Map<string, ReaderSelectOptionItem>();
     const oldKeys: string[] = [];
-    for (const item of this.items) {
+    for (const item of this.rows) {
       prevByKey.set(item.key, item);
       oldKeys.push(item.key);
     }
@@ -116,8 +102,8 @@ class ReaderSelectOptionDataSource implements IDataSource {
     const ops = diffKeyedList(oldKeys, newKeys, changedKeys, renderKeys);
     if (ops.length === 0) return;
     this.revisions = nextRevisions;
-    this.items = next;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.rows = next;
+    this.notifyDiff(ops);
   }
 }
 

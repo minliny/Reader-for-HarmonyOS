@@ -1,6 +1,6 @@
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import { MangaStripProjection, MangaStripRow } from './MangaStripProjection';
 
@@ -12,9 +12,8 @@ export interface MangaRowRetryVisit {
 
 export class MangaLayoutFrame extends ReaderPostLayoutFrame {}
 
-export class MangaStripDataSource implements IDataSource {
+export class MangaStripDataSource extends ReaderBaseDataSource<MangaStripRow> {
   readonly projection: MangaStripProjection = new MangaStripProjection();
-  private listeners: DataChangeListener[] = [];
 
   totalCount(): number {
     return this.projection.totalCount();
@@ -24,17 +23,9 @@ export class MangaStripDataSource implements IDataSource {
     return this.projection.row(index);
   }
 
-  registerDataChangeListener(listener: DataChangeListener): void {
-    this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
-
   notify(structure: boolean, first: number, last: number): void {
     if (structure) {
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
       return;
     }
     const ops: KeyedListDiffOp[] = [];
@@ -42,7 +33,7 @@ export class MangaStripDataSource implements IDataSource {
     for (let index = first; index <= upper; index++) {
       ops.push({ type: 'change', index });
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 
