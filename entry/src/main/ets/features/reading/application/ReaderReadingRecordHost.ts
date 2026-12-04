@@ -1,4 +1,4 @@
-import { ReadingRecordIntent } from './ReaderReadingRecordState';
+import type { ReadingRecordIntent } from './ReadingRecordGateway';
 
 export interface ReaderReadingRecordDriver {
   createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent;
@@ -66,7 +66,6 @@ export class ReaderReadingRecordHost {
   }
 
   flush(): Promise<void> { this.handoff(); return Promise.resolve(); }
-  flushForExit(): Promise<void> { return this.flush(); }
 
   private diagnose(error: Error): void { try { this.log(error); } catch (_diagnosticError) { /* Diagnostic logger failure must not affect reading-record handoff. */ } }
 }

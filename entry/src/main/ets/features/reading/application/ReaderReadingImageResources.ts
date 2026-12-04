@@ -67,7 +67,6 @@ export class ReaderReadingImageResources {
   private readonly continuousResolutions: Map<number, () => boolean> = new Map();
   private readonly byStartScalar: Map<number, ReadingSessionImage> = new Map();
   private readonly positionByKey: Map<string, number> = new Map();
-  private failedReleaseCount: number = 0;
 
   private readonly allocator: ReaderReadingImageAllocator;
   private readonly onReleaseError: (error: Error) => void;
@@ -79,10 +78,6 @@ export class ReaderReadingImageResources {
   }
 
   get length(): number { return this.retained.length; }
-
-  /** A thrown allocator release has no atomic receipt. Do not blindly replay
-   * a possibly partial decrement; native Ability teardown remains the fallback. */
-  releaseFailures(): number { return this.failedReleaseCount; }
 
   resetChapter(): void {
     this.continuousResolutions.clear();
@@ -224,8 +219,8 @@ export class ReaderReadingImageResources {
     try {
       this.allocator.releaseReadingImage(resource.fileUri, resource.pixelMap);
     } catch (error) {
-      this.failedReleaseCount += 1;
-      try { this.onReleaseError(error as Error); } catch (_diagnosticError) { /* Diagnostic emitter failure must not mask the counted release failure. */ }
+      // A release without an atomic receipt may already have decremented its reference.
+      try { this.onReleaseError(error as Error); } catch (_diagnosticError) { /* Continue pruning other references. */ }
     }
   }
 

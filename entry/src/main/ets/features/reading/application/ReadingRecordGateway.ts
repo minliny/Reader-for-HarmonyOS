@@ -6,12 +6,42 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
-import { ReadingRecordIntent, ReadingRecordRecoveryError, type ReadingRecord, type ReadingRecordReceipt, type ReadingRecordRecoveryState } from './ReaderReadingRecordState';
+
+export type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
+type ReadingRecordReceipt = { operationId: string; sequence: number; deviceId: string; bookName: string;
+  author: string; elapsedMillis: number; readAt: number; record: ReadingRecord };
+/** Fixed UI-accepted delta. Native identity is assigned once, after the current
+ * Core watermark is observed; it is never reassigned after native dispatch. */
+export class ReadingRecordIntent {
+  readonly acceptanceId: string;
+  readonly bookName: string;
+  readonly elapsedMillis: number;
+  readonly readAt: number;
+  operationId: string | undefined = undefined;
+  sequence: number | undefined = undefined;
+  deviceId: string | undefined = undefined;
+  constructor(acceptanceId: string, bookName: string, elapsedMillis: number, readAt: number) {
+    this.acceptanceId = acceptanceId; this.bookName = bookName;
+    this.elapsedMillis = elapsedMillis; this.readAt = readAt;
+  }
+}
+class ReadingRecordRecoveryError extends Error {
+  readonly kind: 'pending' | 'blocked';
+  readonly diagnostic: string;
+  constructor(kind: 'pending' | 'blocked', message: string, diagnostic: string = '') {
+    super(message); this.kind = kind; this.diagnostic = diagnostic;
+  }
+}
+
+/** Diagnostics distinguish memory handoff, durable staging and actual Core
+ * confirmation. None of these states requires a modal user decision. */
+type ReadingRecordRecoveryState = {
+  pendingBooks: number; pendingMillis: number; memoryOnlyBooks: number;
+  durable: boolean; recovering: boolean; lastError: string; lastConfirmedReadAt: number;
+};
 
 const READING_RECORD_PREFERENCES_NAME = 'reader_read_record_host_v1';
 const READING_RECORD_DEVICE_ID_KEY = 'device-id';
-
-export type { ReadingRecord } from './ReaderReadingRecordState';
 
 const READING_RECORD_JOURNAL_KEY = 'delta-journal-v1';
 const READING_RECORD_OUTBOX_KEY = 'delta-outbox-v2';
