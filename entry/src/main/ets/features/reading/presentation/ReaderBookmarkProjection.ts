@@ -234,20 +234,19 @@ export class ReaderControlBookmarkRead {
 
   isPending(): boolean { return this.pending; }
 
-  open(capture: (ownsGeneration: () => boolean) => ReaderControlBookmarkReadIntent, clearFailure: () => void): void {
+  read(kind: 'opening' | 'refresh', capture: (ownsGeneration: () => boolean) => ReaderControlBookmarkReadIntent,
+    clearFailure: () => void): void {
     const generation = ++this.generation;
     const intent = capture((): boolean => generation === this.generation);
+    if (kind === 'refresh') this.pending = true;
     clearFailure();
     this.pending = true;
-    this.queue(intent, generation);
-  }
-
-  refresh(capture: (ownsGeneration: () => boolean) => ReaderControlBookmarkReadIntent, clearFailure: () => void): void {
-    const generation = ++this.generation;
-    const intent = capture((): boolean => generation === this.generation);
-    this.pending = true;
-    clearFailure();
-    this.queue(intent, generation);
+    const current = (): boolean => intent.isCurrent();
+    void Promise.resolve().then((): Promise<void> => current() ? intent.load(current) : Promise.resolve()).catch((error: Error): void => {
+      if (current()) intent.failed(error);
+    }).finally((): void => {
+      if (generation === this.generation) this.pending = false;
+    });
   }
 
   clearNotice(): void { this.noticeKey = ''; }
@@ -256,18 +255,6 @@ export class ReaderControlBookmarkRead {
     if (this.noticeKey === key) return false;
     this.noticeKey = key;
     return true;
-  }
-
-  private queue(intent: ReaderControlBookmarkReadIntent, generation: number): void {
-    const isCurrent = (): boolean => intent.isCurrent();
-    void Promise.resolve().then((): Promise<void> => {
-      if (!isCurrent()) return Promise.resolve();
-      return intent.load(isCurrent);
-    }).catch((error: Error): void => {
-      if (isCurrent()) intent.failed(error);
-    }).finally((): void => {
-      if (generation === this.generation) this.pending = false;
-    });
   }
 }
 

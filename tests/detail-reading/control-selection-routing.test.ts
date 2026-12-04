@@ -209,11 +209,11 @@ test('bookmark panel and chapter refresh share one generation while preserving s
   const open = (owns: () => boolean): ReaderControlBookmarkReadIntent => ({ isCurrent: owns,
     load: current => { listCurrent = current; calls.push('list'); return list.promise; },
     failed: () => assert.fail('old panel request cannot report failure') });
-  host.open(open, () => calls.push(`reset:${host.isPending()}`));
+  host.read('opening', open, () => calls.push(`reset:${host.isPending()}`));
   assert.deepEqual(calls, ['reset:false']);
   await setImmediate();
   assert.equal(listCurrent?.(), true);
-  host.refresh(owns => ({ isCurrent: owns, load: () => { calls.push('refresh'); return refresh.promise; },
+  host.read('refresh', owns => ({ isCurrent: owns, load: () => { calls.push('refresh'); return refresh.promise; },
     failed: error => calls.push(error.message) }), () => calls.push(`reset:${host.isPending()}`));
   assert.equal(listCurrent?.(), false);
   list.reject(new Error('old list'));

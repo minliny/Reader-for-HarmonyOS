@@ -55,8 +55,8 @@ export function readerControlDirectoryMinimumFacts(input: ReaderDirectoryMinimum
     input.snapshot.catalogState === 'loading' ? '正在加载完整目录' : '目录尚未加载完整' : '';
   const action = incomplete && input.snapshot.catalogState !== 'loading' ?
     input.snapshot.catalogState === 'failed' ? '重试加载目录' : '加载完整目录' : '';
-  return { readViewSnapshot: (): ReaderControlDirectorySnapshot => snapshot, viewCatalogComplete: input.catalogComplete,
-    viewBookmarkLoadFailed: input.bookmarkLoadFailed, viewBookmarkLoadMessage: input.bookmarkLoadMessage, tab: input.tab, title: representative?.chapter?.title ?? representative?.bookmark?.chapterTitle ?? '',
+  return { readViewSnapshot: (): ReaderControlDirectorySnapshot => snapshot,
+    tab: input.tab, title: representative?.chapter?.title ?? representative?.bookmark?.chapterTitle ?? '',
     excerpt: representative?.bookmark?.excerpt ?? '', currentTitle: input.snapshot.currentTitle,
     currentPosition: input.snapshot.currentPosition, hasRows: input.snapshot.rows.length > 0,
     loading: input.snapshot.loading || incomplete && input.snapshot.catalogState === 'loading',
@@ -71,9 +71,6 @@ export function readerControlDirectoryMinimumFacts(input: ReaderDirectoryMinimum
 }
 export interface ReaderDirectoryMinimumFacts {
   readViewSnapshot: () => ReaderControlDirectorySnapshot;
-  viewCatalogComplete: boolean;
-  viewBookmarkLoadFailed: boolean;
-  viewBookmarkLoadMessage: string;
   tab: string;
   title: string;
   excerpt: string;
