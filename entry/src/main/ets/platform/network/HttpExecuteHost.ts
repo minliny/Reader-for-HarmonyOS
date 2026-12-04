@@ -2,7 +2,12 @@ import http from '@ohos.net.http';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import url from '@ohos.url';
 import connection from '@ohos.net.connection';
-import { prepareNetworkTarget, NetworkEnvironmentError, type NetworkTarget } from './NetworkRoutePolicy';
+import {
+  NetworkEnvironmentError,
+  prepareNetworkTarget,
+  registerNetworkMetadataInvalidatedListener,
+  type NetworkTarget,
+} from './NetworkRoutePolicy';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { type JsonObject, type ReaderCoreAssetBridge } from '@reader/core-harmony';
 import { CookieSessionStore } from './CookieSessionStore';
@@ -108,6 +113,14 @@ export { type HttpAssetSink, type HttpBytesResponse, type SourceHttpDiagnosticRe
  * upload form). A fresh HttpRequest is created/destroyed per hop; every
  * failure throws so the SDK routes `host.error`.
  */
+type RcpSessionEntry = {
+  session: rcp.Session;
+  generation: number;
+  inFlight: number;
+  retired: boolean;
+  closed: boolean;
+};
+
 export class HttpExecuteHost {
   private static readonly dnsPins = new HttpDnsPinOwnership();
   private static readonly dnsHops = new HttpDnsHopQueue<NetworkTarget, HopResponse>({
@@ -121,7 +134,10 @@ export class HttpExecuteHost {
     }),
   });
   private static reportedDiagnostics: Set<string> = new Set();
-  private static rcpSession: rcp.Session | null | undefined = undefined;
+  private static rcpSessionEntry: RcpSessionEntry | undefined = undefined;
+  private static rcpSessionGeneration: number = 0;
+  private static rcpCapabilityUnavailable: boolean = false;
+  private static rcpInvalidationRegistered: boolean = false;
   static readonly instance: HttpExecuteHost = new HttpExecuteHost();
   private readonly activeByRequestId = new HttpActiveRequests<DeadlineState>();
   private readonly sourceDiagnosticsByRequestId = new Map<number, SourceHttpDiagnosticRecord[]>();
@@ -518,7 +534,8 @@ export class HttpExecuteHost {
       return error.retryable;
     }
     if (error instanceof NetworkEnvironmentError) {
-      return false;
+      return error.retryable && error.details.phase === 'route' &&
+        error.details.operation === 'networkSwitch';
     }
     const message = errorMessageOf(error).toLowerCase();
     return !(
@@ -689,29 +706,106 @@ export class HttpExecuteHost {
     }
   }
 
-  private static getRcpSession(): rcp.Session | null {
-    if (HttpExecuteHost.rcpSession !== undefined) {
-      return HttpExecuteHost.rcpSession;
+  static resetRcpSession(): void {
+    HttpExecuteHost.retireRcpSession();
+    HttpExecuteHost.rcpCapabilityUnavailable = false;
+  }
+
+  private static canUseRcp(): boolean {
+    if (HttpExecuteHost.rcpCapabilityUnavailable) {
+      return false;
+    }
+    if (typeof canIUse === 'function' && !canIUse('SystemCapability.Collaboration.RemoteCommunication')) {
+      HttpExecuteHost.rcpCapabilityUnavailable = true;
+      return false;
+    }
+    if (typeof rcp?.createSession !== 'function') {
+      HttpExecuteHost.rcpCapabilityUnavailable = true;
+      return false;
+    }
+    return true;
+  }
+
+  private static acquireRcpSession(): RcpSessionEntry | null {
+    if (!HttpExecuteHost.canUseRcp()) {
+      return null;
+    }
+    if (!HttpExecuteHost.rcpInvalidationRegistered) {
+      HttpExecuteHost.rcpInvalidationRegistered = true;
+      registerNetworkMetadataInvalidatedListener((): void => {
+        HttpExecuteHost.retireRcpSession();
+      });
+    }
+    const existing = HttpExecuteHost.rcpSessionEntry;
+    if (existing !== undefined && !existing.retired) {
+      existing.inFlight += 1;
+      return existing;
     }
     try {
-      if (typeof canIUse === 'function' && !canIUse('SystemCapability.Collaboration.RemoteCommunication')) {
-        HttpExecuteHost.rcpSession = null;
-        return null;
-      }
-      if (typeof rcp?.createSession !== 'function') {
-        HttpExecuteHost.rcpSession = null;
-        return null;
-      }
-      HttpExecuteHost.rcpSession = rcp.createSession({
+      const session = rcp.createSession({
         connectionConfiguration: {
           maxConnectionsPerHost: 6,
           maxTotalConnections: 64,
         },
       });
-    } catch (_) {
-      HttpExecuteHost.rcpSession = null;
+      const entry: RcpSessionEntry = {
+        session,
+        generation: ++HttpExecuteHost.rcpSessionGeneration,
+        inFlight: 1,
+        retired: false,
+        closed: false,
+      };
+      HttpExecuteHost.rcpSessionEntry = entry;
+      return entry;
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'rcp.createSession failed, falling back to @ohos.net.http: %{private}s',
+        errorMessageOf(error));
+      return null;
     }
-    return HttpExecuteHost.rcpSession;
+  }
+
+  private static retireRcpSession(target?: RcpSessionEntry): void {
+    const entry = target ?? HttpExecuteHost.rcpSessionEntry;
+    if (entry === undefined) {
+      return;
+    }
+    entry.retired = true;
+    if (HttpExecuteHost.rcpSessionEntry === entry) {
+      HttpExecuteHost.rcpSessionEntry = undefined;
+    }
+    if (entry.inFlight <= 0) {
+      HttpExecuteHost.closeRcpSessionSafely(entry);
+    }
+  }
+
+  private static releaseRcpSession(entry: RcpSessionEntry, shouldRetire: boolean): void {
+    entry.inFlight = Math.max(0, entry.inFlight - 1);
+    if (shouldRetire) {
+      HttpExecuteHost.retireRcpSession(entry);
+    } else if (entry.retired && entry.inFlight === 0) {
+      HttpExecuteHost.closeRcpSessionSafely(entry);
+    }
+  }
+
+  private static closeRcpSessionSafely(entry: RcpSessionEntry): void {
+    if (entry.closed) {
+      return;
+    }
+    entry.closed = true;
+    try {
+      entry.session.close();
+    } catch (_) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'rcp.Session close failed');
+    }
+  }
+
+  private isRcpSessionInvalidatingError(error: unknown, platformCode: number | undefined): boolean {
+    if (platformCode === 1007900999 || error instanceof TypeError) {
+      return true;
+    }
+    const message = errorMessageOf(error).toLowerCase();
+    return message.includes('session') &&
+      (message.includes('closed') || message.includes('destroy') || message.includes('invalid') || message.includes('reset'));
   }
 
   private async singleHop(
@@ -732,21 +826,23 @@ export class HttpExecuteHost {
     const rcpEligible = !webDavOrigin && method.customVerb === undefined &&
       deadline.responseMaxBytes === undefined && deadline.binarySink === undefined &&
       method.wireMethod !== 'CONNECT' && method.wireMethod !== 'TRACE';
-    const rcpSession = rcpEligible && (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname)) ?
-      HttpExecuteHost.getRcpSession() : null;
-    if (rcpSession !== null) {
+    if (rcpEligible && (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname)) && HttpExecuteHost.canUseRcp()) {
       const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, false), deadline);
       this.assertWithinDeadline(deadline);
-      if (target.route !== 'systemProxy' && target.addresses.length > 0) {
-        return this.singleHopRcp(
-          rcpSession, requestUrl, method, headers, body, requestCharset, deadline, target, isNumericHost,
-        );
+      if (target.route !== 'systemProxy' && target.addresses.length > 0 &&
+        (isNumericHost || !HttpExecuteHost.dnsPins.owns(hostname))) {
+        const sessionEntry = HttpExecuteHost.acquireRcpSession();
+        if (sessionEntry !== null) {
+          return this.singleHopRcp(
+            sessionEntry, requestUrl, method, headers, body, requestCharset, deadline, target, isNumericHost,
+          );
+        }
       }
       if (isNumericHost) {
         return this.singleHopTransport(requestUrl, method, headers, body, requestCharset, deadline, target.route, target.systemProxy);
       }
-      // Proxy routes on hostnames fall through to dnsHops / @ohos.net.http so
-      // proxy admission and system-proxy auth remain on the existing boundary.
+      // Proxy routes or hosts with an active custom DNS pin fall through to
+      // dnsHops / @ohos.net.http so pin ownership and system-proxy auth stay serial.
     }
     if (isNumericHost) {
       const target = await this.raceDeadline(prepareNetworkTarget(requestUrl, webDavOrigin), deadline);
@@ -774,7 +870,7 @@ export class HttpExecuteHost {
   }
 
   private async singleHopRcp(
-    session: rcp.Session,
+    sessionEntry: RcpSessionEntry,
     requestUrl: string,
     method: ParsedMethod,
     headers: Record<string, string>,
@@ -784,8 +880,10 @@ export class HttpExecuteHost {
     target: NetworkTarget,
     isNumericHost: boolean,
   ): Promise<HopResponse> {
+    const session = sessionEntry.session;
     let stage = 'request.payload';
     let rcpRequest: rcp.Request | undefined;
+    let retireSession = false;
     try {
       this.assertWithinDeadline(deadline);
       const effectiveHeaders = copyHeaders(headers);
@@ -834,11 +932,14 @@ export class HttpExecuteHost {
         const platformCode = this.platformErrorCode(error);
         this.reportPlatformError(platformCode);
         this.reportTypeError(error, stage);
+        if (this.isRcpSessionInvalidatingError(error, platformCode)) {
+          retireSession = true;
+        }
         if (target.route !== 'direct' && isProxyTransportFailureCode(platformCode)) {
           throw NetworkEnvironmentError.fromPlatform('transport', '当前代理连接未能完成请求，请检查代理后重试',
             'request.dispatch', error);
         }
-        throw new SourceHttpTransportError(errorMessageOf(error), platformCode);
+        throw new SourceHttpTransportError(errorMessageOf(error), platformCode, retireSession ? true : undefined);
       }
       stage = 'response.headers';
       return this.finalizeHopResponse(
@@ -855,6 +956,7 @@ export class HttpExecuteHost {
       throw error;
     } finally {
       deadline.activeRcpCancel = null;
+      HttpExecuteHost.releaseRcpSession(sessionEntry, retireSession);
     }
   }
 

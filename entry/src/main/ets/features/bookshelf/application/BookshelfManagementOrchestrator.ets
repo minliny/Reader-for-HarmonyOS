@@ -104,7 +104,7 @@ export class BookshelfManagementOrchestrator {
   private readonly owner: ReaderRuntimeOwner;
   private hasRead: boolean = false;
   private presentationIdentity: string | undefined;
-  private writeReserved: boolean = false;
+  private writeReservations: number = 0;
   private readReservations: number = 0;
   private latestReceipt: PersistedReceiptProjection<BookshelfManagementData> | undefined;
 
@@ -139,7 +139,7 @@ export class BookshelfManagementOrchestrator {
     return identity === this.presentationIdentity && this.isCurrentSession(this.session);
   }
   private canWrite(identity?: string): boolean {
-    return this.admit(identity) && !this.writeReserved && !this.snapshot.busy &&
+    return this.admit(identity) && this.writeReservations === 0 && !this.snapshot.busy &&
       this.latestReceipt?.receipt.confirmation !== 'unknown' && !this.gateway.mutationSnapshot().blocked;
   }
 
@@ -179,7 +179,7 @@ export class BookshelfManagementOrchestrator {
   }
 
   continueOriginal(generation: number, identity?: string): void {
-    if (!this.admit(identity) || this.writeReserved || this.snapshot.busy ||
+    if (!this.admit(identity) || this.writeReservations > 0 || this.snapshot.busy ||
       this.latestReceipt?.facts.generation !== generation || !this.gateway.mutationSnapshot().canContinueOriginal ||
       this.gateway.mutationSnapshot().method === 'bookshelf.remove' || this.gateway.mutationSnapshot().method === 'bookshelf.removeBatch') return;
     const session = this.session;
@@ -192,10 +192,12 @@ export class BookshelfManagementOrchestrator {
   private async recoverOriginal(session: number, continueOriginal: boolean = false): Promise<void> {
     try {
       const state = await this.gateway.recoverWrites((): boolean => this.isCurrentSession(session), continueOriginal);
+      if (!this.isCurrentSession(session)) return;
       const removal = state.method === 'bookshelf.remove' || state.method === 'bookshelf.removeBatch';
       this.publish({ managementMutation: this.managementMutationProjection(state) });
       if (!removal && state.operationId !== undefined) this.publishReceipt(session, state.confirmation, 'reading', state.message || undefined);
     } catch (error) {
+      if (!this.isCurrentSession(session)) return;
       const state = this.gateway.mutationSnapshot();
       const removal = state.method === 'bookshelf.remove' || state.method === 'bookshelf.removeBatch';
       this.publish({ managementMutation: this.managementMutationProjection(state) });
@@ -319,7 +321,7 @@ export class BookshelfManagementOrchestrator {
     if (!this.canWrite(identity)) return Promise.resolve(this.currentSnapshot());
     const session = this.session;
     return this.enqueueWrite(session, async (): Promise<void> => {
-      this.publish({ busy: true, statusMessage: '正在设置书籍分组…' });
+      this.publishIfCurrent(session, { busy: true, statusMessage: '正在设置书籍分组…' });
       await this.performWrite(session, async (): Promise<void> => { await this.gateway.assignGroup(book, group); },
         group.trim().length === 0 ? '已清除书籍分组' : `已分配到：${group.trim()}`);
     }).then((): BookshelfManagementSnapshot => this.currentSnapshot());
@@ -331,14 +333,16 @@ export class BookshelfManagementOrchestrator {
     if (uniqueBooks.length === 0) return Promise.resolve(this.currentSnapshot());
     const session = this.session;
     return this.enqueueWrite(session, async (): Promise<void> => {
-      this.publish({ busy: true, statusMessage: `正在为 ${uniqueBooks.length} 本书设置分组…`, batchGroupResults: [] });
+      this.publishIfCurrent(session, { busy: true, statusMessage: `正在为 ${uniqueBooks.length} 本书设置分组…`, batchGroupResults: [] });
       const confirmedTitles: string[] = [];
       const failedTitles: string[] = [];
       const results: BookshelfBatchGroupResult[] = [];
       for (const book of uniqueBooks) {
+        if (!this.isCurrentSession(session)) return;
         const write = await this.performWrite(session, async (): Promise<void> => {
           await this.gateway.assignGroup(book, group);
         }, `已更新：${book.title}`);
+        if (!this.isCurrentSession(session)) return;
         results.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title,
           confirmation: write.confirmation, readback: write.readback });
         if (write.confirmed) confirmedTitles.push(book.title);
@@ -368,14 +372,18 @@ export class BookshelfManagementOrchestrator {
   }
 
   private enqueueWrite(session: number, operation: () => Promise<void>, continuation: boolean = false): Promise<void> {
-    this.writeReserved = true;
+    this.writeReservations += 1;
+    this.publishIfCurrent(session, { busy: true });
     const accepted = this.operationTail.then(async (): Promise<void> => {
       if (!this.isCurrentSession(session) || (!continuation && (this.latestReceipt?.receipt.confirmation === 'unknown' || this.gateway.mutationSnapshot().blocked))) return;
       await operation();
     });
     this.operationTail = accepted.catch((error: Error): void => {
       try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) { /* hilog itself failing must not break the write queue tail. */ }
-    }).finally((): void => { this.writeReserved = false; this.publish({ busy: false }); });
+    }).finally((): void => {
+      this.writeReservations = Math.max(0, this.writeReservations - 1);
+      this.publish({ busy: false });
+    });
     return this.operationTail;
   }
 
@@ -385,16 +393,17 @@ export class BookshelfManagementOrchestrator {
     this.gateway.observeWrites(evidence, (): boolean => this.isCurrentSession(session));
     try { await operation(); }
     catch (error) {
+      if (!this.isCurrentSession(session)) return { confirmed: false, confirmation: evidence.confirmation(), readback: 'failed' };
       const state = this.gateway.mutationSnapshot(); this.publish({ managementMutation: state });
       const confirmation = state.blocked ? state.confirmation : evidence.confirmation();
       this.publishReceipt(session, confirmation, 'failed', (error as Error).message);
       return { confirmed: false, confirmation, readback: 'failed' };
     }
     finally { this.gateway.observeWrites(undefined); }
-    this.publish({ managementMutation: this.gateway.mutationSnapshot() });
     const confirmation = evidence.confirmation();
-    this.publishReceipt(session, confirmation, this.isCurrentSession(session) ? 'reading' : 'failed');
     if (!this.isCurrentSession(session)) return { confirmed: false, confirmation, readback: 'failed' };
+    this.publish({ managementMutation: this.gateway.mutationSnapshot() });
+    this.publishReceipt(session, confirmation, 'reading');
     const reloaded = await this.reload(session, status);
     if (reloaded && clearDraft) {
       this.publishIfCurrent(session, { selectedGroupId: 0, groupNameDraft: '', groupOrderDraft: '0' });
@@ -418,6 +427,7 @@ export class BookshelfManagementOrchestrator {
       }
       return true;
     } catch (error) {
+      if (!this.isCurrentSession(session)) return false;
       const receipt = this.latestReceipt;
       if (receipt !== undefined) this.publishReceipt(session, receipt.receipt.confirmation, 'failed', (error as Error).message);
       this.publishIfCurrent(session, { busy: false,
@@ -430,6 +440,7 @@ export class BookshelfManagementOrchestrator {
 
   private publishReceipt(session: number, confirmation: 'confirmed' | 'unknown' | 'undispatched',
     readback: 'reading' | 'failed' | 'succeeded', error?: string): void {
+    if (!this.isCurrentSession(session)) return;
     this.latestReceipt = projectPersistedReceipt({ confirmation, readback,
       value: this.hasRead ? this.snapshot.data : undefined, refreshError: error,
       canRetry: confirmation !== 'undispatched' && readback !== 'reading' && (readback === 'failed' || confirmation === 'unknown'),
@@ -451,7 +462,10 @@ export class BookshelfManagementOrchestrator {
   }
 
   private enqueue(operation: () => Promise<void>): void {
-    if (!this.isCurrentSession(this.session)) return;
+    if (!this.isCurrentSession(this.session)) {
+      this.publish({ busy: false });
+      return;
+    }
     this.readReservations += 1;
     this.operationTail = this.operationTail.then(async (): Promise<void> => {
       if (!ReaderRuntimeOwner.isCurrent(this.owner)) return;
@@ -459,7 +473,8 @@ export class BookshelfManagementOrchestrator {
     }).catch((error: Error): void => {
       try { hilog.error(DOMAIN, 'Reader', 'Bookshelf management operation failed: %{private}s', error.message); } catch (_) { /* hilog itself failing must not break the read queue tail. */ }
     }).finally((): void => {
-      this.readReservations -= 1; this.publish({ busy: false });
+      this.readReservations = Math.max(0, this.readReservations - 1);
+      this.publish({ busy: false });
     });
   }
 
@@ -472,7 +487,7 @@ export class BookshelfManagementOrchestrator {
       selectedSourceId: patch.selectedSourceId ?? this.snapshot.selectedSourceId,
       selectedBookId: patch.selectedBookId ?? this.snapshot.selectedBookId,
       assignmentGroupDraft: patch.assignmentGroupDraft ?? this.snapshot.assignmentGroupDraft,
-      busy: this.writeReserved || this.readReservations > 0 || (patch.busy ?? this.snapshot.busy),
+      busy: this.writeReservations > 0 || this.readReservations > 0 || (patch.busy ?? this.snapshot.busy),
       statusMessage: patch.statusMessage ?? this.snapshot.statusMessage,
       receipt: patch.receipt ?? this.snapshot.receipt,
       readFacts: patch.readFacts ?? this.snapshot.readFacts,

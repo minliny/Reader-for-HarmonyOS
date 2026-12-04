@@ -206,3 +206,38 @@ test('WebDavCredentialStore quarantines corrupt config intent files while preser
   await assert.rejects(() => store.clear(), /WebDAV original configuration intent remains unresolved/);
   assert.equal(fsFiles.get(validPath), validIntent);
 });
+
+test('WebDavCredentialStore rejects stale restoreJournal load/save/clear after contextGeneration changes', async () => {
+  const store = WebDavCredentialStore.instance;
+  const ctx1 = { filesDir: '/tmp/webdav-ctx-1' } as never;
+  const ctx2 = { filesDir: '/tmp/webdav-ctx-2' } as never;
+  store.attachContext(ctx1);
+  prefData.clear();
+
+  // Queue a slow localModeWriteTail operation on ctx1 so a restoreJournal call waits behind it.
+  const slowLoad = store.loadBookshelfViewMode();
+  const staleSave = store.saveRestoreJournal({
+    version: 1,
+    operationId: 'stale-restore-save',
+    checksum: 'e'.repeat(64),
+  });
+  const staleLoad = store.loadRestoreJournal();
+  const staleClear = store.clearRestoreJournal('restore-in-ctx2');
+
+  // Switch context while those restoreJournal operations are queued!
+  store.attachContext(ctx2);
+  const ctx2Journal = JSON.stringify({
+    version: 1,
+    operationId: 'restore-in-ctx2',
+    checksum: 'f'.repeat(64),
+  });
+  prefData.set('webdavRestoreJournal', ctx2Journal);
+
+  await assert.rejects(() => slowLoad, /BOOKSHELF_VIEW_MODE_RETIRED/);
+  await assert.rejects(() => staleSave, /恢复记录所属窗口已变化/);
+  await assert.rejects(() => staleLoad, /恢复记录所属窗口已变化/);
+  await assert.rejects(() => staleClear, /恢复记录所属窗口已变化/);
+
+  // ctx2's restore journal must remain completely intact!
+  assert.equal(prefData.get('webdavRestoreJournal'), ctx2Journal);
+});
