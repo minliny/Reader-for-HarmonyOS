@@ -8,9 +8,12 @@ import {
 } from '../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderNativeAlertWindow } from '../../ui/platform/ReaderNativeAlertWindow';
 import { ReaderDocumentPickerActivity } from '../../platform/ReaderDocumentPickerActivity';
-import { MangaPositionHydrator, type MangaPositionCandidate } from '../../features/manga/presentation/MangaPositionHydrator';
-import { MangaSourceLogin } from '../../features/manga/presentation/MangaSourceLogin';
-import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
+import {
+  MangaPositionHydrator,
+  MangaSourceLogin,
+  MangaSourceSwitchPresentation,
+  type MangaPositionCandidate,
+} from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import {
   type BookshelfGroupPresentation,
   type BookshelfDetailPresentation,

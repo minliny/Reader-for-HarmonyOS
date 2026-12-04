@@ -10,9 +10,16 @@ import type { RemoteChapterCacheRefreshError, RemoteReadingBookSeed, RemoteReadi
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingCommitPorts, ReadingCommitScene } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { CachedChapterRecoveryPorts, ReaderExitRequest, ReadingDirectoryNavigationPorts, ReadingEntryPorts, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
-import type { MangaPositionCandidate, MangaPositionHydrator, MangaPositionScene } from '../../features/manga/presentation/MangaPositionHydrator';
-import type { MangaSourceLogin, MangaSourceLoginScene } from '../../features/manga/presentation/MangaSourceLogin';
-import type { MangaSourceSwitchPresentation, MangaSourceSwitchPorts, MangaSourceSwitchScene } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
+import type {
+  MangaPositionCandidate,
+  MangaPositionHydrator,
+  MangaPositionScene,
+  MangaSourceLogin,
+  MangaSourceLoginScene,
+  MangaSourceSwitchPresentation,
+  MangaSourceSwitchPorts,
+  MangaSourceSwitchScene,
+} from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
 import type {
   BookshelfMutationPresentation,
