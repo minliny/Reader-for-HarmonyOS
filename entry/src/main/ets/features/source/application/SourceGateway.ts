@@ -424,6 +424,11 @@ export class SourceGateway {
 
   /** Same original admission, without side effects; subscription freezes these
    * exact DTOs before accepting its first durable operation. */
+  sameSubscriptionProvider(left: string, right: string): boolean {
+    try { return url.URL.parseURL(left.trim()).toString() === url.URL.parseURL(right.trim()).toString(); }
+    catch (_) { return false; }
+  }
+
   prepareSubscriptionDocument(text: string): SourceSubscriptionDocument {
     return parseSubscriptionDocument(text);
   }

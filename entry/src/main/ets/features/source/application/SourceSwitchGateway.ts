@@ -7,7 +7,7 @@ import { runBookSourceWorkers, type BookRequestOptions } from '../../../app/Book
 import { errorMessageOf, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
 import { decodeBookSearchResult, type SearchSource } from '../../../app/services/SearchService';
 import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
-import { decodeSwitchCommitReceipt, decodeSwitchRollbackReceipt, decodeMatchedChapter, decodeShelfBook } from './SourceWire';
+import { decodeSwitchCommitReceipt, decodeSwitchRollbackReceipt, decodeMatchedChapter, decodeShelfBook, optionalString, requireObject } from './SourceWire';
 import { acquisitionAttemptFailureCurrent, acquisitionBookFailureCurrent, acquisitionCandidateRank,
   acquisitionReadableCurrent } from '../../../app/library/BookAcquisitionPresentation';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -832,17 +832,6 @@ export function durableRequestOptions(runtimeOwner: ReaderRuntimeOwner, isCurren
   return { canContinue: admitted, canDispatch: admitted, onDispatch: (): void => evidence.dispatched() };
 }
 
-export function optionalString(value: JsonObject, key: string): string | undefined {
-  const candidate = value[key];
-  if (candidate === undefined || candidate === null) {
-    return undefined;
-  }
-  if (typeof candidate !== 'string') {
-    throw new Error(`source.switch protocol returned invalid ${key}`);
-  }
-  return candidate;
-}
-
 export function optionalNumber(value: JsonObject, key: string): number | undefined {
   const candidate = value[key];
   if (candidate === undefined || candidate === null) {
@@ -860,13 +849,6 @@ export function requireString(value: JsonObject, key: string, command: string): 
     throw new Error(`${command} returned an invalid ${key}`);
   }
   return candidate;
-}
-
-export function requireObject(value: unknown, context: string): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error(`${context} returned a non-object value`);
-  }
-  return value as JsonObject;
 }
 
 export function matchesCandidateBook(

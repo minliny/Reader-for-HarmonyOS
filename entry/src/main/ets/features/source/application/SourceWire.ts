@@ -895,71 +895,44 @@ export function prepareImportCandidate(
   return { index, sourceId, bookSource, name: name.length > 0 ? name : sourceId, category, supported };
 }
 
-export function prepareGroupedSourceDocument(
-  text: string,
-  parseUrl: (rawUrl: string) => SourceParsedUrl,
-): SourceGroupedImportPreview {
-  const raw = parseBookSourceDocument(text);
-  const items: SourceImportCandidate[] = [];
-  const failures: SourceImportFailure[] = [];
-  let filteredUnsupportedCount = 0;
-  for (let index = 0; index < raw.length; index += 1) {
-    try {
-      const item = prepareImportCandidate(raw[index], index, parseUrl);
-      items.push(item);
-      if (!item.supported) filteredUnsupportedCount += 1;
-    } catch (error) {
-      failures.push({ index, sourceId: '', message: errorMessageOf(error) });
-    }
-  }
-  return { items, failures, filteredUnsupportedCount };
-}
+interface SourceDocumentRows<T> { items: T[]; failures: SourceImportFailure[]; }
 
-export function prepareSubscriptionDocument(text: string): SourceSubscriptionDocument {
-  const rawSources = parseBookSourceDocument(text);
-  const items: SourceSubscriptionItem[] = [];
-  const failures: SourceImportFailure[] = [];
-  for (let index = 0; index < rawSources.length; index++) {
-    try {
-      const bookSource = requireBookSourceObject(rawSources[index], index);
-      const sourceId = requireBookSourceUrl(bookSource, index);
-      items.push({ index, sourceId, bookSource });
-    } catch (error) {
-      failures.push({ index, sourceId: '', message: errorMessageOf(error) });
-    }
+function readSourceDocument<T>(text: string, read: (value: unknown, index: number) => T): SourceDocumentRows<T> {
+  const document = parseBookSourceDocument(text), items: T[] = [], failures: SourceImportFailure[] = [];
+  for (let index = 0; index < document.length; index++) {
+    try { items.push(read(document[index], index)); }
+    catch (error) { failures.push({ index, sourceId: '', message: errorMessageOf(error) }); }
   }
   return { items, failures };
 }
+
+export function prepareGroupedSourceDocument(text: string, parseUrl: (rawUrl: string) => SourceParsedUrl): SourceGroupedImportPreview {
+  const rows = readSourceDocument(text, (value: unknown, index: number): SourceImportCandidate => prepareImportCandidate(value, index, parseUrl));
+  return { items: rows.items, failures: rows.failures,
+    filteredUnsupportedCount: rows.items.filter((row: SourceImportCandidate): boolean => !row.supported).length };
+}
+
+export function prepareSubscriptionDocument(text: string): SourceSubscriptionDocument {
+  return readSourceDocument(text, (value: unknown, index: number): SourceSubscriptionItem => {
+    const bookSource = requireBookSourceObject(value, index);
+    return { index, sourceId: requireBookSourceUrl(bookSource, index), bookSource };
+  });
+}
+
 export function decodeShelfBook(value: unknown): ShelfBook {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error('source.switch returned a non-object book');
-  }
-  const book = value as JsonObject;
-  const decoded: ShelfBook = {
+  const book = requireObject(value, 'source.switch book');
+  return {
     sourceId: requiredString(book, 'sourceId'),
     bookId: requiredString(book, 'bookId'),
     title: requiredString(book, 'title'),
-    // BookshelfEntryData requires a string, but an unknown author is empty.
+    // Core permits an empty author when it has no metadata.
     author: requiredString(book, 'author', true),
     addedAt: requiredNumber(book, 'addedAt'),
+    coverUrl: optionalString(book, 'coverUrl'),
+    intro: optionalString(book, 'intro'),
+    lastChapter: optionalString(book, 'lastChapter'),
+    lastReadAt: typeof book['lastReadAt'] === 'number' ? book['lastReadAt'] as number : undefined,
   };
-  const coverUrl = optionalString(book, 'coverUrl');
-  const intro = optionalString(book, 'intro');
-  const lastChapter = optionalString(book, 'lastChapter');
-  const lastReadAt = typeof book['lastReadAt'] === 'number' ? book['lastReadAt'] as number : undefined;
-  if (coverUrl !== undefined) {
-    decoded.coverUrl = coverUrl;
-  }
-  if (intro !== undefined) {
-    decoded.intro = intro;
-  }
-  if (lastChapter !== undefined) {
-    decoded.lastChapter = lastChapter;
-  }
-  if (lastReadAt !== undefined) {
-    decoded.lastReadAt = lastReadAt;
-  }
-  return decoded;
 }
 
 export function requiredString(value: JsonObject, key: string, allowEmpty: boolean = false): string {

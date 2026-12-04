@@ -205,11 +205,11 @@ export class SourceOrchestrator {
     }, true);
   }
 
-  async editGroup(identity: string, input: SourceGroupMutateParams): Promise<void> {
-    await this.mutate(identity, async (current: () => boolean): Promise<string> => {
+  async editGroup(identity: string, input: SourceGroupMutateParams): Promise<boolean> {
+    return (await this.mutate(identity, async (current: () => boolean): Promise<string> => {
       await this.gateway.mutateSourceGroup(input, current);
       return '分组已保存';
-    }, true);
+    }, true)) !== undefined;
   }
 
   async exportSources(identity: string, sourceIds?: string[]): Promise<void> {
@@ -332,15 +332,28 @@ export class SourceOrchestrator {
     } catch (error) { if (current()) this.publish('error', errorMessageOf(error)); }
   }
 
-  async saveSubscription(identity: string, draft: RuleSubscriptionDraft): Promise<boolean> {
+  async saveSubscription(identity: string, draft: RuleSubscriptionDraft, imported?: SourceImportCandidate[]): Promise<boolean> {
     const saved = await this.mutate(identity, async (current: () => boolean): Promise<string> => {
       this.rules.observeWrites(undefined, current);
-      const existing = (await this.rules.listRuleSubscriptions(current)).find(
-        (row: ManagedRuleSubscription): boolean => row.id === draft.id);
+      const rows = await this.rules.listRuleSubscriptions(current);
+      const existing = rows.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
       if (draft.id !== undefined && existing === undefined) throw new Error('订阅已变化，请重新读取');
       if (existing?.url === draft.url && existing.type === draft.type) draft.update = existing.update;
-      await this.rules.saveRuleSubscription(draft);
-      return '订阅已保存';
+      if (imported === undefined) { await this.rules.saveRuleSubscription(draft); return '订阅已保存'; }
+      const duplicate = (sub: ManagedRuleSubscription): boolean =>
+        sub.type === 0 && this.gateway.sameSubscriptionProvider(sub.url, draft.url);
+      if (rows.some(duplicate)) return '已保留已有书源订阅';
+      const subscription = await this.rules.saveRuleSubscription(draft, async (): Promise<void> => {
+        if ((await this.rules.listRuleSubscriptions(current)).some(duplicate)) throw new Error('该链接已添加为订阅');
+      });
+      try {
+        const expected = await this.rules.captureSourceSubscription(subscription, current);
+        const document = JSON.stringify(imported.map((row: SourceImportCandidate): JsonObject => row.bookSource));
+        const plan = await this.rules.previewSourceSubscription(subscription.id, document, expected, current);
+        const unchanged = plan.changes.filter((row: RuleSourceChange): boolean => row.kind === 'unchanged').length;
+        if (unchanged > 0) await this.rules.applySourceSubscription(plan, [], current);
+        return unchanged === imported.length ? '已保存为书源订阅' : '订阅已保存，部分已导入书源的订阅基线未确认';
+      } catch (_) { return '订阅已保存，已导入书源的订阅基线待核对'; }
     });
     await this.loadSubscriptions(identity);
     return saved !== undefined;

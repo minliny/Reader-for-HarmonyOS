@@ -56,6 +56,7 @@ export struct SourceJourneySurface {
   @State private statusIndex: number = 0;
   @State private typeIndex: number = 0;
   @State private group: string = '';
+  @State private addingGroupMembers: boolean = false;
   @State private selection: string[] = [];
   @State private groupPanel: boolean = false;
   @State private more: boolean = false;
@@ -72,6 +73,8 @@ export struct SourceJourneySurface {
   @State private candidates: SourceImportCandidate[] = [];
   @State private includedRows: number[] = [];
   @State private importMode: number = 0;
+  @State private subscribeImport: boolean = false;
+  private importedUrl: string = '';
   @State private importStrategy: number = 0;
   @State private importGroup: string = '';
   @State private name: string = '';
@@ -141,7 +144,7 @@ export struct SourceJourneySurface {
       (this.statusIndex === 0 || this.statusIndex === 1 && row.enabled || this.statusIndex === 2 && !row.enabled ||
         this.statusIndex === 3 && row.checkState === 'failed' || this.statusIndex === 4 && (row.checkState ?? 'unchecked') === 'unchecked') &&
       (this.typeIndex === 0 || this.typeIndex === 1 && row.category === 'novel' || this.typeIndex === 2 && row.category === 'comic') &&
-      (this.group === '' || this.group === 'ungrouped' &&
+      (this.addingGroupMembers ? !groupIds.has(row.sourceId) : this.group === '' || this.group === 'ungrouped' &&
         state.catalog?.memberships.some((member): boolean => member.sourceId === row.sourceId && member.groupId.length > 0) !== true ||
         groupIds.has(row.sourceId)));
     const accepted = new Set(visible.map((row: BookSource): string => row.sourceId));
@@ -188,6 +191,7 @@ export struct SourceJourneySurface {
   private setPane(next: SourcePane): void {
     if (this.pane === 'import' && next !== 'import') this.clearImport();
     if (this.pane === 'groups' && next !== 'groups') this.editingGroup = undefined;
+    if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
     if (this.pane === 'review' && next !== 'review') this.reviews = [];
     this.pane = next;
     this.publishBack();
@@ -210,6 +214,7 @@ export struct SourceJourneySurface {
     }
     if (this.busy || this.paneMoving) return true;
     if (this.editingGroup !== undefined) { this.editingGroup = undefined; return true; }
+    if (this.addingGroupMembers) { this.editGroupMembers(false); return true; }
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
       return true;
@@ -342,21 +347,40 @@ export struct SourceJourneySurface {
     }
   }
 
-  private groupMutation(action: SourceGroupMutateParams['action'], groupId?: string): void {
+  private editGroupMembers(adding: boolean): void {
+    this.addingGroupMembers = adding;
+    this.batch = adding;
+    this.selection = [];
+    this.projectRows();
+  }
+
+  private moveGroupMembers(sourceIds: string[]): void {
+    if (!this.current() || this.busy) return;
+    this.selection = sourceIds;
+    this.open('groups');
+  }
+
+  private groupMutation(action: SourceGroupMutateParams['action'], groupId?: string, sourceIds: string[] = this.ids()): void {
     const catalog = this.snapshot().catalog;
     if (catalog === undefined) return;
     const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
       groupId: action === 'rename' || action === 'delete' ? groupId : undefined,
       name: action === 'create' || action === 'rename' ? this.groupDraft.trim() : undefined,
-      targetGroupId: action === 'assign' ? groupId : undefined, sourceIds: action === 'assign' ? this.ids() : undefined };
-    void this.run((host): Promise<void> => host.editGroup(this.identity, input));
+      targetGroupId: action === 'assign' ? groupId : undefined, sourceIds: action === 'assign' ? sourceIds : undefined };
+    void this.run(async (host): Promise<void> => {
+      if (await host.editGroup(this.identity, input) && this.host() === host && action === 'assign') {
+        if (this.addingGroupMembers) this.editGroupMembers(false);
+        else this.selection = [];
+      }
+    });
   }
 
   private async previewImport(host: SourceOrchestrator): Promise<void> {
-    const text = this.importMode === 0 ? await host.fetchDocument(this.identity, '') :
-      this.importMode === 1 ? await host.fetchDocument(this.identity, this.url) : this.draft;
+    const provider = this.importMode === 1 ? this.url.trim() : '';
+    const text = this.importMode === 2 ? this.draft : await host.fetchDocument(this.identity, provider);
     if (text === undefined || host !== this.host()) return;
     this.candidates = host.sourceDocument(text);
+    this.importedUrl = provider;
     this.includedRows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported)
       .map((row: SourceImportCandidate): number => row.index);
   }
@@ -373,9 +397,17 @@ export struct SourceJourneySurface {
     if (result === undefined || host !== this.host()) return;
     this.importResult = result;
     this.presentation.offerSearchAction(this.identity, result.sourceIds.length > 0 ? search : undefined);
+    if (this.subscribeImport && this.importedUrl !== '' && result.sourceIds.length > 0 &&
+      !await host.saveSubscription(this.identity, { name: this.name.trim() || '在线书源订阅',
+        url: this.importedUrl, type: 0, autoUpdate: true, customOrder: 0 },
+        rows.filter((row: SourceImportCandidate): boolean => result.sourceIds.includes(row.sourceId))) && this.host() === host)
+      this.error = '书源已导入，订阅保存未确认';
   }
 
   private clearImport(): void {
+    this.subscribeImport = false;
+    this.importedUrl = '';
+    this.name = '';
     this.candidates = [];
     this.includedRows = [];
     this.importResult = undefined;
@@ -446,6 +478,12 @@ export struct SourceJourneySurface {
         .fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%');
       if (!this.batch) {
         Row({ space: 8 }) {
+          if (this.pane === 'group-detail') {
+            this.action(this.group === 'ungrouped' ? '归组' : '移动', (): void => this.moveGroupMembers([source.sourceId]),
+              true, `reader-source-v9-group-source-move-${source.sourceId}`);
+            if (this.group !== 'ungrouped') this.action('移出', (): void => this.groupMutation('assign', '', [source.sourceId]),
+              true, `reader-source-v9-group-source-remove-${source.sourceId}`);
+          }
           this.action('编辑', (): void => this.openEditor(source));
           if (source.loginUrl !== undefined) this.action('登录', (): void => this.loginSource(source));
           this.action('删除', (): void => this.deleteSources([source.sourceId]));
@@ -469,20 +507,23 @@ export struct SourceJourneySurface {
           onSelect: (index: number): void => { this.statusIndex = index; this.projectRows(); } });
         ReaderInlineSelect({ options: ['全部类型', '小说', '漫画'], selectedIndex: this.typeIndex,
           onSelect: (index: number): void => { this.typeIndex = index; this.projectRows(); } });
-        this.action('分组', (): void => { this.groupPanel = !this.groupPanel; this.publishBack(); }, true, 'reader-source-group-trigger');
+        if (this.pane !== 'group-detail') this.action('分组', (): void => { this.groupPanel = !this.groupPanel; this.publishBack(); }, true, 'reader-source-group-trigger');
+        else if (this.group !== 'ungrouped') this.action(this.addingGroupMembers ? '取消添加' : '添加',
+          (): void => this.editGroupMembers(!this.addingGroupMembers), true, 'reader-source-v9-group-add');
       }.width('100%');
       Row({ space: 8 }) {
         this.action('导入', (): void => { this.url = ''; this.importMode = 0; this.clearImport(); this.open('import'); }, true, `${this.focus}:import:footer`);
         this.action('导出', (): void => { void this.run((host): Promise<void> => host.exportSources(this.identity, this.batch ? this.ids() : undefined)); },
           !this.batch || this.selection.length > 0);
         this.action('订阅', (): void => { this.url = ''; this.open('subscriptions'); });
-        this.action(this.batch ? '取消选择' : '批量', (): void => { this.batch = !this.batch; this.selection = []; this.publishBack(); },
-          true, `${this.focus}:tools:footer`);
+        if (!this.addingGroupMembers) this.action(this.batch ? '取消选择' : this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : '批量',
+          (): void => { this.batch = !this.batch; this.selection = []; this.publishBack(); }, true,
+          this.pane === 'group-detail' && this.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : `${this.focus}:tools:footer`);
         this.action('更多', (): void => { this.more = !this.more; this.publishBack(); }, true, `${this.focus}:tools:header`);
       }.id('reader-source-header-tools').width('100%');
       if (this.more) this.action('分组管理', (): void => this.open('groups'), true, 'reader-source-v9-open-groups');
       if (this.groupPanel) this.groupSelector();
-      if (this.group.length > 0) this.action('清除分组筛选', (): void => { this.group = ''; this.projectRows(); });
+      if (this.pane !== 'group-detail' && this.group.length > 0) this.action('清除分组筛选', (): void => { this.group = ''; this.projectRows(); });
       if (this.batch) {
         Row({ space: 8 }) {
           this.action(`全选 ${this.visibleCount}`, (): void => {
@@ -490,10 +531,16 @@ export struct SourceJourneySurface {
             for (let index = 0; index < this.rows.totalCount(); index++) ids.push(this.rows.getData(index).sourceId);
             this.selection = ids;
           });
-          this.action('启用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), true)); }, this.selection.length > 0);
-          this.action('停用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), false)); }, this.selection.length > 0);
-          this.action('检测', (): void => this.openCheck(this.ids()), this.selection.length > 0);
-          this.action('删除', (): void => this.deleteSources(this.ids()), this.selection.length > 0, 'reader-source-batch-delete');
+          if (this.addingGroupMembers) this.action('添加所选', (): void => this.groupMutation('assign', this.group), this.selection.length > 0);
+          else if (this.pane === 'group-detail') {
+            this.action('归组所选', (): void => this.moveGroupMembers(this.ids()), this.selection.length > 0);
+            if (this.group !== 'ungrouped') this.action('移出所选', (): void => this.groupMutation('assign', ''), this.selection.length > 0);
+          } else {
+            this.action('启用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), true)); }, this.selection.length > 0);
+            this.action('停用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), false)); }, this.selection.length > 0);
+            this.action('检测', (): void => this.openCheck(this.ids()), this.selection.length > 0);
+            this.action('删除', (): void => this.deleteSources(this.ids()), this.selection.length > 0, 'reader-source-batch-delete');
+          }
         }.id('reader-source-footer').width('100%');
       }
       if (this.visibleCount > 0) {
@@ -574,7 +621,14 @@ export struct SourceJourneySurface {
         this.origin('粘贴 JSON', 'paste', 2);
       }.width('100%');
       if (this.importMode === 1) {
-        TextInput({ text: this.url, placeholder: 'https://…' }).onChange((value: string): void => { this.url = value; });
+        TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy).onChange((value: string): void => { this.url = value; });
+        Row() {
+          Text('保存为订阅').layoutWeight(1);
+          ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅', actionEnabled: this.current() && !this.busy,
+            onToggle: (value: boolean): void => { this.subscribeImport = value; } });
+        }.width('100%');
+        if (this.subscribeImport) TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
+          .onChange((value: string): void => { this.name = value; });
       } else if (this.importMode === 2) {
         TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180).onChange((value: string): void => { this.draft = value; });
       }
