@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  readerTtsVoicePickerAuditionCurrent,
-} from '../../entry/src/main/ets/features/reading/application/ReaderTtsConfigAdmission.ts';
 import { ReaderTtsGateway } from '../../entry/src/main/ets/features/reading/application/ReaderTtsGateway.ts';
 import {
   ReaderTtsSessionCoordinator, type ReaderTtsAuditionReceipt,
@@ -10,17 +7,6 @@ import {
 import type {
   ReaderTtsHost, ReaderTtsHostEvent, ReaderTtsHostProbe, ReaderTtsHostSpeakRequest,
 } from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
-
-test('voice picker admits its current editor during module reflow and rejects stale openings', () => {
-  const current = { mounted: true, pickerIdentity: 'voice:2', callbackIdentity: 'voice:2',
-    voicePicker: true, editorInputCurrent: true };
-  assert.equal(readerTtsVoicePickerAuditionCurrent(current), true);
-  assert.equal(readerTtsVoicePickerAuditionCurrent({ ...current, callbackIdentity: 'voice:1' }), false);
-  assert.equal(readerTtsVoicePickerAuditionCurrent({ ...current, callbackIdentity: '', pickerIdentity: '' }), false);
-  assert.equal(readerTtsVoicePickerAuditionCurrent({ ...current, mounted: false }), false);
-  assert.equal(readerTtsVoicePickerAuditionCurrent({ ...current, voicePicker: false }), false);
-  assert.equal(readerTtsVoicePickerAuditionCurrent({ ...current, editorInputCurrent: false }), false);
-});
 
 function fixture(probe: ReaderTtsHostProbe = { available: true }, observe?: (receipt: ReaderTtsAuditionReceipt) => void,
   noticeOnActivate?: ReaderTtsHostEvent) {

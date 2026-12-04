@@ -1,3 +1,4 @@
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '@reader/foundation-contracts';
@@ -78,7 +79,7 @@ export class ReaderTtsConfigurationHost {
   private metadataGeneration: number = 0;
   private retired: boolean = false;
   private mutationsStarted: boolean = false;
-  private tail: Promise<void> = Promise.resolve();
+  private readonly lane = new AsyncSerialLane();
   private pendingHttp: PendingHttpWrite | undefined;
   private pendingConfig: ReaderTtsConfigurationReceipt | undefined;
   private durable: PersistedReceiptProjection<ReaderTtsConfigurationReceipt> =
@@ -115,25 +116,42 @@ export class ReaderTtsConfigurationHost {
   }
 
   async refreshMetadata(): Promise<void> {
-    const generation = this.generation;
-    const metadataGeneration = ++this.metadataGeneration;
-    if (!this.current(generation)) return;
-    this.metadata = projectOperationFacts({ phase: 'loading', value: this.metadataKnown ? this.engines : undefined,
-      generation, canRetry: true });
-    this.publish(generation);
+    await this.readList(this.generation);
+  }
+
+  private async readList(generation: number, receipt?: ReaderTtsConfigurationReceipt): Promise<boolean> {
+    const revision = ++this.metadataGeneration;
+    const current = (): boolean => this.current(generation) && revision === this.metadataGeneration;
+    if (!current()) return false;
+    if (receipt === undefined) {
+      this.metadata = projectOperationFacts({ phase: 'loading', value: this.metadataKnown ? this.engines : undefined,
+        generation, canRetry: true });
+      this.publish(generation);
+    }
     try {
       const engines = await this.deps.http.list();
-      if (!this.current(generation) || metadataGeneration !== this.metadataGeneration) return;
+      if (!current()) return false;
       this.engines = engines;
       this.metadataKnown = true;
       this.metadata = projectOperationFacts({ phase: 'succeeded', value: engines, generation });
+      if (receipt !== undefined) this.durable = projectPersistedReceipt({
+        confirmation: 'confirmed', readback: 'succeeded', value: receipt, generation });
+      this.publish(generation);
+      return true;
     } catch (error) {
-      if (!this.current(generation) || metadataGeneration !== this.metadataGeneration) return;
-      this.metadata = projectOperationFacts({ phase: 'failed', value: this.metadataKnown ? this.engines : undefined, generation,
-        canRetry: true, message: this.message(error) });
-      this.deps.log(`TTS configuration metadata refresh deferred: ${this.message(error)}`);
+      if (!current()) return false;
+      const message = this.message(error);
+      if (receipt !== undefined) {
+        this.notice = receipt.kind === 'http-delete' ? '配置已删除，列表刷新失败，可关闭后重新打开重试' :
+          '配置已保存，列表刷新失败，可关闭后重新打开重试';
+        this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'failed', value: receipt,
+          generation, refreshError: message, canRetry: true });
+      } else this.deps.log('TTS configuration metadata refresh deferred: ' + message);
+      this.metadata = projectOperationFacts({ phase: 'failed', value: this.metadataKnown ? this.engines : undefined,
+        generation, canRetry: true, message: this.notice ?? message });
+      this.publish(generation);
+      return false;
     }
-    this.publish(generation);
   }
 
   changeEngine(engine: string): Promise<void> {
@@ -181,18 +199,10 @@ export class ReaderTtsConfigurationHost {
         if (createdRef !== undefined) await this.removeCredential(createdRef);
         this.requireCurrent(generation);
       }
-      const merged: ReaderHttpTtsConfig = {
+      const merged: ReaderHttpTtsConfig = { ...existing,
         id: draft.id, name: draft.name, url: draft.url, lastUpdateTime: draft.lastUpdateTime,
         readerProfile: JSON.stringify(profile),
       };
-      if (existing?.contentType !== undefined) merged.contentType = existing.contentType;
-      if (existing?.concurrentRate !== undefined) merged.concurrentRate = existing.concurrentRate;
-      if (existing?.loginUrl !== undefined) merged.loginUrl = existing.loginUrl;
-      if (existing?.loginUi !== undefined) merged.loginUi = existing.loginUi;
-      if (existing?.header !== undefined) merged.header = existing.header;
-      if (existing?.jsLib !== undefined) merged.jsLib = existing.jsLib;
-      if (existing?.enabledCookieJar !== undefined) merged.enabledCookieJar = existing.enabledCookieJar;
-      if (existing?.loginCheckJs !== undefined) merged.loginCheckJs = existing.loginCheckJs;
       let saved: ReaderHttpTtsConfig;
       let dispatched = false;
       try {
@@ -219,7 +229,7 @@ export class ReaderTtsConfigurationHost {
       // Successful writes may settle after retirement; they may not dispatch
       // cleanup/metadata/activation from that retired UI owner.
       if (!this.current(generation)) return;
-      const refreshed = await this.refreshAfterWrite(receipt, generation);
+      const refreshed = await this.readList(generation, receipt);
       if (!this.current(generation)) return;
       if (refreshed && oldRef !== undefined && oldRef !== profile.credentialRef && !this.usesCredential(oldRef)) {
         await this.removeCredential(oldRef);
@@ -276,7 +286,7 @@ export class ReaderTtsConfigurationHost {
       this.metadataKnown = true;
       this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'reading', value: receipt, generation });
       if (!this.current(generation)) return;
-      const refreshed = await this.refreshAfterWrite(receipt, generation);
+      const refreshed = await this.readList(generation, receipt);
       if (!this.current(generation)) return;
       if (refreshed && existing?.readerProfile !== undefined) {
         try {
@@ -295,14 +305,12 @@ export class ReaderTtsConfigurationHost {
     const generation = ++this.generation;
     this.metadataGeneration += 1;
     this.mutationsStarted = true;
-    const operation = this.tail.then(async (): Promise<void> => {
+    return this.lane.enqueue(async (): Promise<void> => {
       this.requireCurrent(generation);
       this.notice = undefined;
       this.activation = projectOperationFacts({ phase: 'idle', generation });
       await action(generation);
     });
-    this.tail = operation.catch((): void => {});
-    return operation;
   }
 
   private async selectEngine(engine: string, generation: number, probe: boolean = true): Promise<void> {
@@ -381,28 +389,6 @@ export class ReaderTtsConfigurationHost {
       this.activation = projectOperationFacts({ phase: 'failed', generation, canRetry: true, message: this.notice });
     }
     this.publish(generation);
-  }
-
-  private async refreshAfterWrite(receipt: ReaderTtsConfigurationReceipt, generation: number): Promise<boolean> {
-    try {
-      const engines = await this.deps.http.list();
-      if (!this.current(generation)) return false;
-      this.engines = engines;
-      this.metadataKnown = true;
-      this.metadata = projectOperationFacts({ phase: 'succeeded', value: engines, generation });
-      this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'succeeded', value: receipt, generation });
-      this.publish(generation);
-      return true;
-    } catch (error) {
-      if (!this.current(generation)) return false;
-      this.notice = receipt.kind === 'http-delete' ? '配置已删除，列表刷新失败，可关闭后重新打开重试' :
-        '配置已保存，列表刷新失败，可关闭后重新打开重试';
-      this.metadata = projectOperationFacts({ phase: 'failed', value: this.engines, generation, canRetry: true, message: this.message(error) });
-      this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'failed', value: receipt,
-        generation, refreshError: this.message(error), canRetry: true });
-      this.publish(generation);
-      return false;
-    }
   }
 
   private async reconcileHttp(pending: PendingHttpWrite, generation: number): Promise<void> {

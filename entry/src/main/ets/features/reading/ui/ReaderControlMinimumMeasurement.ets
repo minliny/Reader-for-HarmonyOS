@@ -176,8 +176,8 @@ export function measureReaderControlModuleMinimum(context: UIContext, widths: Re
     return data === undefined ? undefined : { minimum: data.minimum, moduleData: { module: module, appearance: data.profile } };
   }
   if (module === 'tts' && facts.tts !== undefined) {
-    const data = measureReaderTtsMinimum(context, widths, facts.tts);
-    return data === undefined ? undefined : { minimum: data.minimum, moduleData: { module: module, tts: data } };
+    const data = measureReaderTtsMinimum(widths);
+    return { minimum: data.minimum, moduleData: { module: module, tts: data } };
   }
   if (module === 'autoPage' && facts.autoPage !== undefined) {
     const data = measureReaderControlAutoPageMinimum(context, widths, facts.autoPage.status, facts.autoPage.timerSummary);
@@ -389,10 +389,7 @@ export function readerControlModuleFactsGeometryKey(facts: ReaderControlModuleFa
       directory.catalogStatus, directory.catalogAction],
     search === undefined ? undefined : [search.query, search.title, search.snippet, search.message,
       search.hasResults, search.resultsMode, search.loading, search.loadMoreLabel, search.loadMoreMessage],
-    tts === undefined ? undefined : [tts.playbackLabel, tts.status, tts.voice, tts.timerCaption,
-      tts.timerSummary, tts.minutes, tts.seconds, tts.rate, tts.error, tts.seek, tts.online,
-      tts.serviceDescription, tts.manageLabel, tts.manageBorderWidth, tts.engineValue, tts.languageValue,
-      tts.sessionValue, tts.failureValue],
+    tts === undefined ? undefined : [tts.error, tts.seek],
     appearance === undefined ? undefined : [appearance.themes, appearance.themeSummary, appearance.themeActions,
       appearance.fonts.map((font: ReaderControlAppearanceFontMinimumInput): string[] => [font.label, font.family]), appearance.indentValue, appearance.languageValue,
       appearance.indentOptions, appearance.languageOptions, appearance.metricLabels, appearance.metricValues],

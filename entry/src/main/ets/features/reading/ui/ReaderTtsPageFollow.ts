@@ -97,7 +97,7 @@ export class ReaderTtsPageFollow {
   aligned(target: ReaderTtsFollowTarget): void {
     if (this.latest !== target) return;
     this.latest = undefined;
-    this.observed = withoutBackward(target);
+    this.observed = { ...target, allowBackward: false };
     this.failedAttempts = 0;
   }
 
@@ -107,17 +107,13 @@ export class ReaderTtsPageFollow {
     this.latest = undefined;
     this.failedAttempts = 0;
     this.suppressed = this.target(scope, state, state.chapterKey ?? '', state.chapterIndex ?? -1, state.charStart ?? -1, false);
-    if (this.observed !== undefined) this.observed = withoutBackward(this.observed);
+    if (this.observed !== undefined) this.observed = { ...this.observed, allowBackward: false };
   }
 
   private target(scope: ReaderTtsFollowScope, state: ReaderTtsState, chapterKey: string, chapterIndex: number,
     scalar: number, allowBackward: boolean): ReaderTtsFollowTarget {
-    return {
-      sourceId: scope.sourceId, bookId: scope.bookId, lifecycleToken: scope.lifecycleToken,
-      generation: this.generation, sessionGeneration: state.sessionGeneration, positionGeneration: state.positionGeneration ?? 0,
-      chapterKey, chapterIndex, scalar, contentVersion: state.contentVersion,
-      utteranceGeneration: state.utteranceGeneration, allowBackward,
-    };
+    return { ...this.lease(scope, state), chapterKey, chapterIndex, scalar, contentVersion: state.contentVersion,
+      utteranceGeneration: state.utteranceGeneration, allowBackward };
   }
 }
 
@@ -162,13 +158,4 @@ export function planReaderTtsFollowPage(
 function sameScope(left: ReaderTtsFollowScope, right: ReaderTtsFollowScope): boolean {
   return left.sourceId === right.sourceId && left.bookId === right.bookId &&
     left.lifecycleToken === right.lifecycleToken;
-}
-
-function withoutBackward(target: ReaderTtsFollowTarget): ReaderTtsFollowTarget {
-  return {
-    sourceId: target.sourceId, bookId: target.bookId, lifecycleToken: target.lifecycleToken,
-    generation: target.generation, sessionGeneration: target.sessionGeneration, positionGeneration: target.positionGeneration,
-    chapterKey: target.chapterKey, chapterIndex: target.chapterIndex, scalar: target.scalar, contentVersion: target.contentVersion,
-    utteranceGeneration: target.utteranceGeneration, allowBackward: false,
-  };
 }

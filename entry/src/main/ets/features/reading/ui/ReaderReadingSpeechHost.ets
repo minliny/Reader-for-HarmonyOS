@@ -555,25 +555,18 @@ export class ReaderReadingSpeechHost {
     if (this.ttsState.chapterKey !== undefined) this.ttsTransport.coordinator?.setTimer(undefined);
   }
 
-  previousTtsUtterance(): void {
-    const coordinator = this.ttsTransport.coordinator;
-    if (coordinator !== undefined) {
-      void coordinator.previous().catch((error: Error): void => this.logTtsFailure('previous', error));
-    }
-  }
-
-  nextTtsUtterance(): void {
-    const coordinator = this.ttsTransport.coordinator;
-    if (coordinator !== undefined) {
-      void coordinator.next().catch((error: Error): void => this.logTtsFailure('next', error));
-    }
-  }
+  previousTtsUtterance(): void { this.runSpeech('previous', (owner: ReaderTtsSessionCoordinator): Promise<void> => owner.previous()); }
+  nextTtsUtterance(): void { this.runSpeech('next', (owner: ReaderTtsSessionCoordinator): Promise<void> => owner.next()); }
 
   seekTtsUtterance(sliceIndex: number): void {
+    this.runSpeech('seek', (owner: ReaderTtsSessionCoordinator): Promise<void> => owner.seek(sliceIndex));
+  }
+
+  private runSpeech(operation: string, action: (owner: ReaderTtsSessionCoordinator) => Promise<void>): void {
     const coordinator = this.ttsTransport.coordinator;
-    if (coordinator !== undefined) {
-      void coordinator.seek(sliceIndex).catch((error: Error): void => this.logTtsFailure('seek', error));
-    }
+    if (coordinator !== undefined) void action(coordinator).catch((error: Error): void => {
+      if (this.ttsTransport.coordinator === coordinator) this.logTtsFailure(operation, error);
+    });
   }
 
   changeTtsRate(rate: number, onDeclined?: () => void): void {
@@ -904,38 +897,12 @@ export class ReaderReadingSpeechHost {
 
   logTtsFailure(operation: string, error: Error): void {
     hilog.error(0x5244, 'Reader', '%{private}s', `Reader TTS ${operation} failed: ${error.message}`);
-    const current = this.ttsState;
-    this.ttsState = {
-      status: current.status,
-      sessionGeneration: current.sessionGeneration,
-      utteranceGeneration: current.utteranceGeneration,
-      positionGeneration: current.positionGeneration,
-      audioStarted: current.audioStarted,
-      contentVersion: current.contentVersion,
-      chapterKey: current.chapterKey,
-      chapterIndex: current.chapterIndex,
-      sliceIndex: current.sliceIndex,
-      totalSlices: current.totalSlices,
-      charStart: current.charStart,
-      charEnd: current.charEnd,
-      requestId: current.requestId,
-      rate: current.rate,
-      consecutiveFailures: current.consecutiveFailures,
-      timerDeadlineMs: current.timerDeadlineMs,
-      pauseReason: current.pauseReason,
-      stopReason: current.stopReason,
-      errorMessage: error.message.length > 0 ? error.message : `TTS ${operation} failed`,
-    };
+    this.ttsState = { ...this.ttsState, errorMessage: error.message || ('TTS ' + operation + ' failed') };
     this.publishPresentation();
   }
 
   stopTtsOnScreenOff(): void {
-    const coordinator = this.ttsTransport.coordinator;
-    if (coordinator === undefined) {
-      return;
-    }
-    void coordinator.stop('screenOff')
-      .catch((error: Error): void => this.logTtsFailure('screen-off stop', error));
+    this.runSpeech('screen-off stop', (owner: ReaderTtsSessionCoordinator): Promise<void> => owner.stop('screenOff'));
   }
 
   ttsWindowAwakeRequested(): boolean {

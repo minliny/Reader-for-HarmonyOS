@@ -204,11 +204,10 @@ export class ReaderControlPanelMinimumHost {
     if (module === 'settings') return { module: module, settings: readerControlSettingsMinimumFacts() };
     if (module === 'appearance') return { module: module, appearance: readerControlAppearanceMinimumFacts({
       snapshot: this.view.facts().preferences.appearance, chineseConversionMode: this.view.facts().preferences.conversion.mode }) };
-    if (module === 'tts') return { module: module, tts: readerControlTtsMinimumFacts({ state: this.view.facts().playback.speech.state,
-      timerMode: this.view.facts().playback.speech.timerMode, timerMinutes: this.view.facts().playback.speech.timerMinutes, timerSeconds: this.view.facts().playback.speech.timerSeconds,
-      failurePolicy: this.view.facts().playback.speech.failurePolicy, allowMixing: this.view.facts().playback.speech.allowMixing, engine: this.view.facts().playback.speech.engine,
-      httpEngines: this.view.facts().playback.speech.httpEngines, voiceOptions: this.view.facts().playback.speech.voiceOptions, language: this.view.facts().playback.speech.language,
-      person: this.view.facts().playback.speech.person, ratePreview: -1, serviceTab: '' }) };
+    if (module === 'tts') {
+      const speech = this.view.facts().playback.speech;
+      return { module, tts: readerControlTtsMinimumFacts(speech.state, speech.timerMode, speech.timerMinutes, speech.timerSeconds, -1) };
+    }
     if (module === 'autoPage') return { module: module, autoPage: readerControlAutoPageMinimumFacts({
       status: this.view.facts().playback.automatic.status, timerSummary: this.view.facts().playback.automatic.timerSummary }) };
     if (module === 'replace') return { module: module, replace: readerControlReplaceMinimumFacts({

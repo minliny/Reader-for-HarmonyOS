@@ -15,6 +15,8 @@ import { type ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 export const READER_ISLAND_C1_STRIP_HEIGHT = 76;
 export const READER_ISLAND_REFINED_ROW_HEIGHT = 50;
 
+type IslandPlaybackAction = 'previous' | 'toggle' | 'stop' | 'next';
+
 /**
  * 76vp warm ceramic C1 playback strip shared by AutoPage and TTS quick island views.
  * Preserves exact 76vp height for 380ms capsule launch source measurement.
@@ -69,20 +71,48 @@ export struct ReaderIslandC1PlaybackStrip {
     return night ? 'reader_c1_autopage_theme_night' : 'reader_c1_autopage';
   }
 
-  private prevIconName(): string {
-    return this.scheme === 'night' ? 'reader_tts_make_previous_quick_theme_night' : 'reader_tts_make_previous_quick';
-  }
-
-  private nextIconName(): string {
-    return this.scheme === 'night' ? 'reader_tts_make_next_quick_theme_night' : 'reader_tts_make_next_quick';
-  }
-
-  private playOrbIconName(): string {
+  private icon(kind: IslandPlaybackAction): Resource {
     const night = this.scheme === 'night';
-    if (this.playing) {
-      return night ? 'reader_c1_pause_theme_night' : 'reader_c1_pause';
-    }
-    return night ? 'reader_c1_play_theme_night' : 'reader_c1_play';
+    if (kind === 'previous') return night ? $r('app.media.reader_tts_make_previous_quick_theme_night') :
+      $r('app.media.reader_tts_make_previous_quick');
+    if (kind === 'next') return night ? $r('app.media.reader_tts_make_next_quick_theme_night') :
+      $r('app.media.reader_tts_make_next_quick');
+    if (this.playing) return night ? $r('app.media.reader_c1_pause_theme_night') : $r('app.media.reader_c1_pause');
+    return night ? $r('app.media.reader_c1_play_theme_night') : $r('app.media.reader_c1_play');
+  }
+
+  @Builder
+  private control(kind: IslandPlaybackAction, id: string, label: string, available: boolean, onAction: () => void) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (kind === 'stop') {
+          Row().width(9).height(9).borderRadius(2.5)
+            .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme)).accessibilityLevel('no');
+        } else {
+          Image(this.icon(kind)).width(kind === 'toggle' ? 17.5 : 14.5).height(kind === 'toggle' ? 17.5 : 14.5)
+            .attributeModifier(readerSvgTint(readerAppColor(kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_MUTED', this.scheme)))
+            .accessibilityLevel('no');
+        }
+      }.width(this.controlSize(kind)).height(this.controlSize(kind)).borderRadius(this.controlSize(kind) / 2)
+        .backgroundColor(kind === 'stop' ? readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent)
+        .linearGradient(kind === 'toggle' ? { angle: 155, colors: [[readerAppColor('TOK_READ_PLAY_START', this.scheme), 0],
+          [readerAppColor('TOK_READ_PLAY_END', this.scheme), 1]] } : undefined)
+        .border({ width: kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
+        .shadow(kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
+        .scale(readerPressScale(this.pressedKey === kind, this.reduceMotion))
+        .opacity(this.controlOpacity(kind, available) * readerPressOpacity(this.pressedKey === kind, this.reduceMotion));
+    }.id(id).width(this.controlSize(kind)).height(this.controlSize(kind)).padding(0).backgroundColor(Color.Transparent)
+      .responseRegion({ x: (this.controlSize(kind) - 44) / 2, y: (this.controlSize(kind) - 44) / 2, width: 44, height: 44 })
+      .enabled(this.actionEnabled && available).accessibilityText(label)
+      .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, kind, this.actionEnabled && available))
+      .onClick((): void => { if (this.actionEnabled && available) onAction(); });
+  }
+
+  private controlSize(kind: IslandPlaybackAction): number { return kind === 'toggle' ? 42 : kind === 'stop' ? 28 : 26; }
+
+  private controlOpacity(kind: IslandPlaybackAction, available: boolean): number {
+    if (kind === 'stop') return this.idle ? 0.55 : 1;
+    return available ? 1 : kind === 'toggle' ? 0.45 : 0.36;
   }
 
   private observeButtonTouch(event: TouchEvent, key: string, ready: boolean): void {
@@ -191,129 +221,15 @@ export struct ReaderIslandC1PlaybackStrip {
         .layoutWeight(1)
         .alignItems(VerticalAlign.Center);
 
-        // Right: transport controls
         Row({ space: 4 }) {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Image($r(`app.media.${this.prevIconName()}`))
-                .width(14.5)
-                .height(14.5)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_MUTED', this.scheme)))
-                .accessibilityLevel('no');
-            }
-            .width(26)
-            .height(26)
-            .borderRadius(13)
-            .scale(readerPressScale(this.pressedKey === 'prev', this.reduceMotion))
-            .opacity((this.previousAvailable ? 1 : 0.36) * readerPressOpacity(this.pressedKey === 'prev', this.reduceMotion));
-          }
-          .id(this.previousId)
-          .width(26)
-          .height(26)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .responseRegion({ x: -9, y: -9, width: 44, height: 44 })
-          .enabled(this.actionEnabled && this.previousAvailable)
-          .accessibilityText(this.previousAccessibleLabel || (this.mode === 'tts' ? '上一句' : '上一章'))
-          .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, 'prev', this.actionEnabled && this.previousAvailable))
-          .onClick((): void => {
-            if (this.actionEnabled && this.previousAvailable) this.onPrevious();
-          });
-
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Image($r(`app.media.${this.playOrbIconName()}`))
-                .width(17.5)
-                .height(17.5)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
-                .accessibilityLevel('no');
-            }
-            .width(42)
-            .height(42)
-            .borderRadius(21)
-            .linearGradient({
-              angle: 155,
-              colors: [
-                [readerAppColor('TOK_READ_PLAY_START', this.scheme), 0],
-                [readerAppColor('TOK_READ_PLAY_END', this.scheme), 1],
-              ],
-            })
-            .border({ width: 0.5, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
-            .shadow(readerSurfaceElevation('popover', this.scheme))
-            .scale(readerPressScale(this.pressedKey === 'toggle', this.reduceMotion))
-            .opacity((this.toggleAvailable ? 1 : 0.45) * readerPressOpacity(this.pressedKey === 'toggle', this.reduceMotion));
-          }
-          .id(this.toggleId)
-          .width(42)
-          .height(42)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .responseRegion({ x: -1, y: -1, width: 44, height: 44 })
-          .enabled(this.actionEnabled && this.toggleAvailable)
-          .accessibilityText(this.toggleAccessibleLabel || (this.playing ? '暂停' : '播放'))
-          .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, 'toggle', this.actionEnabled && this.toggleAvailable))
-          .onClick((): void => {
-            if (this.actionEnabled && this.toggleAvailable) this.onToggle();
-          });
-
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Row()
-                .width(9)
-                .height(9)
-                .borderRadius(2.5)
-                .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme))
-                .accessibilityLevel('no');
-            }
-            .width(28)
-            .height(28)
-            .borderRadius(14)
-            .backgroundColor(readerAppColor('TOK_READ_CLAY_DOT', this.scheme))
-            .scale(readerPressScale(this.pressedKey === 'stop', this.reduceMotion))
-            .opacity((this.idle ? 0.55 : 1) * readerPressOpacity(this.pressedKey === 'stop', this.reduceMotion));
-          }
-          .id(this.stopId)
-          .width(28)
-          .height(28)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
-          .enabled(this.actionEnabled && this.stopAvailable)
-          .accessibilityText(this.stopAccessibleLabel)
-          .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, 'stop', this.actionEnabled && this.stopAvailable))
-          .onClick((): void => {
-            if (this.actionEnabled && this.stopAvailable) this.onStop();
-          });
-
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Image($r(`app.media.${this.nextIconName()}`))
-                .width(14.5)
-                .height(14.5)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_MUTED', this.scheme)))
-                .accessibilityLevel('no');
-            }
-            .width(26)
-            .height(26)
-            .borderRadius(13)
-            .scale(readerPressScale(this.pressedKey === 'next', this.reduceMotion))
-            .opacity((this.nextAvailable ? 1 : 0.36) * readerPressOpacity(this.pressedKey === 'next', this.reduceMotion));
-          }
-          .id(this.nextId)
-          .width(26)
-          .height(26)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .responseRegion({ x: -9, y: -9, width: 44, height: 44 })
-          .enabled(this.actionEnabled && this.nextAvailable)
-          .accessibilityText(this.nextAccessibleLabel || (this.mode === 'tts' ? '下一句' : '下一章'))
-          .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, 'next', this.actionEnabled && this.nextAvailable))
-          .onClick((): void => {
-            if (this.actionEnabled && this.nextAvailable) this.onNext();
-          });
-        }
-        .alignItems(VerticalAlign.Center)
-        .flexShrink(0);
+          this.control('previous', this.previousId, this.previousAccessibleLabel || (this.mode === 'tts' ? '上一句' : '上一章'),
+            this.previousAvailable, this.onPrevious);
+          this.control('toggle', this.toggleId, this.toggleAccessibleLabel || (this.playing ? '暂停' : '播放'),
+            this.toggleAvailable, this.onToggle);
+          this.control('stop', this.stopId, this.stopAccessibleLabel, this.stopAvailable, this.onStop);
+          this.control('next', this.nextId, this.nextAccessibleLabel || (this.mode === 'tts' ? '下一句' : '下一章'),
+            this.nextAvailable, this.onNext);
+        }.alignItems(VerticalAlign.Center).flexShrink(0);
       }
       .width('100%')
       .height('100%')
