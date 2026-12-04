@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { readerAppColor } from '../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { svgAssetRecipes } from './svg-provenance.config.mjs';
-import { renderSvgSource, svgThemeColorRole, syncThemeSvgAssets } from './sync-svg-assets.mjs';
+import { renderSvgSource, svgBuildColor, svgThemeColorRole, syncThemeSvgAssets } from './sync-svg-assets.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const media = path.join(root, 'entry/src/main/resources/base/media');
@@ -78,8 +77,8 @@ for (const name of [...names].sort()) {
   const source = await renderSvgSource(base);
   const needsNight = manifest.has(name) || [...source.content.matchAll(/#[0-9a-f]{6}\b/gi)].some(([color]) => {
     const role = svgThemeColorRole(name, color);
-    const night = readerAppColor(role, 'night');
-    return night !== undefined && night !== readerAppColor(role, 'day');
+    const night = svgBuildColor(role, 'night');
+    return night !== undefined && night !== svgBuildColor(role, 'day');
   });
   if (needsNight) manifest.add(name);
 }

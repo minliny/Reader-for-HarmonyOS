@@ -76,7 +76,7 @@ export struct ReaderControlTtsModuleHeader {
       Row({ space: 5 }) {
         if (this.kind === 'playback') {
           Row().width(5).height(5).borderRadius(2.5)
-            .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.B4A697', this.appScheme));
+            .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.tts.idleIndicator', this.appScheme));
         } else if (this.kind === 'timer') {
           Image($r(this.appScheme === 'night' ? 'app.media.reader_tts_clock_theme_night' : 'app.media.reader_tts_clock')).width(13).height(13);
         }
@@ -95,7 +95,7 @@ export struct ReaderControlTtsModuleHeader {
         .padding({ left: this.kind === 'playback' ? 8 : 0, right: this.kind === 'playback' ? 8 : 0 })
         .borderRadius(this.metaRadius())
         .backgroundColor(this.kind === 'playback' ?
-          (this.activelySpeaking ? readerAppColor('app.control.paint.1A2F6373', this.appScheme) : readerAppColor('TOK_TTS_FIELD', this.appScheme)) : Color.Transparent)
+          (this.activelySpeaking ? readerAppColor('app.tts.badgeActiveSurface', this.appScheme) : readerAppColor('TOK_TTS_FIELD', this.appScheme)) : Color.Transparent)
         .constraintSize({ maxWidth: this.headerWidth * 0.45 });
     }.width(this.headerWidth).height(this.headerHeight).padding({ left: 3, right: 3 }).alignItems(VerticalAlign.Center);
   }
@@ -146,7 +146,7 @@ export struct ReaderControlTtsQuickLabel {
         if (this.kind === 'playback') {
           Row({ space: 4 }) {
             Row().width(5).height(5).borderRadius(3)
-              .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.B4A697', this.appScheme));
+              .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.tts.idleIndicator', this.appScheme));
             Text(this.playbackLabelText)
               .fontFamily(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontFamily)
               .fontWeight(TYPE_READER_TTS_RETAINED_QUICK_LABEL_VALUE.fontWeight)
@@ -175,7 +175,7 @@ export struct ReaderControlTtsSectionSurface {
       Row().width('100%').height('100%').backgroundColor(this.frostedInner ?
         readerFrostedInnerSurfaceColor('card', this.appScheme) : readerAppColor('TOK_TTS_CARD', this.appScheme))
         .opacity(this.p).hitTestBehavior(HitTestMode.None);
-      Row().width('100%').height(1).backgroundColor(readerAppColor('app.control.paint.99FFFFFF', this.appScheme))
+      Row().width('100%').height(1).backgroundColor(readerAppColor('app.tts.cardTopHighlight', this.appScheme))
         .position({ x: 0, y: 0 }).opacity(this.p).hitTestBehavior(HitTestMode.None);
     }.width('100%').height('100%');
   }
@@ -304,7 +304,7 @@ export struct ReaderControlTtsPlaybackSection {
       Stack({ alignContent: Alignment.TopStart }) {
         if (this.sourceOnly !== 'full' || this.p !== 1) {
           Row().width(3).height(42).borderRadius(2)
-            .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.B4A697', this.appScheme))
+            .backgroundColor(this.activelySpeaking ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.tts.idleIndicator', this.appScheme))
             .position({ x: 0, y: 12 }).opacity(1 - this.p).hitTestBehavior(HitTestMode.None);
         }
         ReaderControlTtsModuleHeader({
@@ -359,7 +359,7 @@ export struct ReaderControlTtsPlaybackSection {
             .fontWeight(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontWeight)
             .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.lineHeightFp, TYPE_READER_TTS_RETAINED_PLAYBACK_LABEL.fontSizeFp))
             .halfLeading(true)
-            .fontColor(readerAppColor('app.control.paint.5B5046', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+            .fontColor(readerAppColor('TOK_TTS_MUTED', this.appScheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
         }.width(this.frame.voice.width).height(this.frame.voice.height).alignItems(VerticalAlign.Center)
           .position({ x: this.frame.voice.x, y: this.frame.voice.y })
           .opacity(this.frame.voice.opacity).hitTestBehavior(HitTestMode.None);
@@ -592,7 +592,7 @@ export struct ReaderControlTtsSpeedSection {
           .position({ x: this.frame.speedTrack.x, y: this.frame.speedTrack.y });
         Row().width(18).height(18).border({ width: 1.5, color: readerAppColor('TOK_TTS_TEAL', this.appScheme) }).borderRadius(9)
           .backgroundColor(readerAppColor('TOK_TTS_PAPER', this.appScheme))
-          .shadow(readerTtsShadow(2, 1, readerAppColor('app.control.paint.382F2314', this.appScheme)))
+          .shadow(readerTtsShadow(2, 1, readerAppColor('app.tts.thumbShadow', this.appScheme)))
           .position({ x: this.frame.speedThumb.x, y: this.frame.speedThumb.y });
         Text(READER_TTS_RATE_MIN.toFixed(2) + 'x')
           .fontFamily(TYPE_READER_TTS_RETAINED_SPEED_VALUE_SECONDARY.fontFamily as string)

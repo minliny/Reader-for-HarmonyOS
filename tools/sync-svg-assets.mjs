@@ -1,4 +1,4 @@
-import { readerAppColor } from '../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,7 @@ import {
   svgTtsSelectedCRecipes,
 } from './svg-provenance.config.mjs';
 
+import { readerAppColor } from '../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MEDIA_DIR = path.join(ROOT, 'entry/src/main/resources/base/media');
 const ICON_SOURCE_DIR = path.join(ROOT, 'docs/ui-design/svg-provenance/figma-icons');
@@ -80,12 +81,26 @@ function renderPaperPrimitive(recipe) {
   return `<svg viewBox="0 0 ${recipe.width} ${recipe.height}" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"><rect x="0" y="0" height="100%" width="100%" fill="url(#grad)" opacity="1"/><defs><radialGradient id="grad" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="10" gradientTransform="${recipe.gradientTransform}">${stops}</radialGradient></defs></svg>\n`;
 }
 
+const SVG_BUILD_COLORS_PATH = path.resolve(ROOT, '../Reader-UI/theme/svg-build-colors.json');
+const SVG_BUILD_ICON_ROLES = JSON.parse(readFileSync(SVG_BUILD_COLORS_PATH, 'utf8')).iconRoles ?? {};
+
+function svgArgb(c) {
+  const bytes = [Math.round(c.a * 255), c.r, c.g, c.b];
+  return '#' + bytes.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+export function svgBuildColor(role, scheme) {
+  const iconEntry = SVG_BUILD_ICON_ROLES[role];
+  if (iconEntry?.[scheme] !== undefined) return svgArgb(iconEntry[scheme]);
+  return readerAppColor(role, scheme);
+}
+
 export function svgThemeColorRole(file, color) {
   return readerThemeColorRoles.get(file) ?? `app.icon.${file}.${color.slice(1).toUpperCase()}`;
 }
 
 function themePaint(role, scheme) {
-  const target = readerAppColor(role, scheme);
+  const target = svgBuildColor(role, scheme);
   if (target === undefined) return undefined;
   assert.match(target, /^#FF[0-9A-F]{6}$/i, `${role}: SVG adapter preserves original opacity`);
   return `#${target.slice(3)}`;
@@ -165,7 +180,7 @@ export async function renderSvgSource(recipe) {
     assert.equal(sha256(receiptRaw), SVG_TTS_SELECTED_C.receiptSha256, 'selected TTS C receipt changed');
     const receipt = JSON.parse(receiptRaw);
     assert.equal(receipt.selectionId, recipe.selectionId);
-    const color = readerAppColor(recipe.colorRole, 'day');
+    const color = svgBuildColor(recipe.colorRole, 'day');
     assert.match(color, /^#FF[0-9A-F]{6}$/i, 'selected TTS C adapter preserves original opaque role');
     let content = source.replace('width="26" height="26"', `width="${recipe.size}" height="${recipe.size}"`)
       .replace('stroke="currentColor"', `stroke="#${color.slice(3)}"`);

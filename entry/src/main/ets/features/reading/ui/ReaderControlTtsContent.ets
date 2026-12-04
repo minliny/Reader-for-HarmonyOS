@@ -755,8 +755,8 @@ export struct ReaderControlTtsContent {
   @Builder
   private quickBackdrop() {
     Row().width(this.availableWidth).height(this.availableHeight)
-      .linearGradient({ angle: 155, colors: [[readerAppColor('app.control.paint.FFFAF4', this.appScheme), 0], [readerAppColor('app.control.paint.F6ECDD', this.appScheme), 1]] })
-      .border({ width: 0.5, color: readerAppColor('app.control.paint.66B4A697', this.appScheme) }).borderRadius(8)
+      .linearGradient({ angle: 155, colors: [[readerAppColor('app.tts.backdropStart', this.appScheme), 0], [readerAppColor('app.tts.backdropEnd', this.appScheme), 1]] })
+      .border({ width: 0.5, color: readerAppColor('app.tts.cardBorder', this.appScheme) }).borderRadius(8)
       .opacity(1 - this.p()).hitTestBehavior(HitTestMode.None);
   }
 

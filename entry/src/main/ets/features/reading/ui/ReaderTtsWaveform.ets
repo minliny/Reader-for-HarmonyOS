@@ -80,7 +80,7 @@ export struct ReaderTtsWaveform {
   private barColor(): number {
     const progress = this.sample().colorProgress;
     if (this.colorProgress === progress && this.colorScheme === this.appThemeScheme) return this.colorValue;
-    const idle = readerHighlightColor(readerAppColor('app.control.paint.B4A697', this.appThemeScheme));
+    const idle = readerHighlightColor(readerAppColor('app.tts.idleIndicator', this.appThemeScheme));
     const active = readerHighlightColor(readerAppColor('TOK_TTS_TEAL', this.appThemeScheme));
     // Make's rgba(...,.42) becomes the same application role at 42% alpha.
     const a0 = idle[3] * .42 * (1 - progress), a1 = active[3] * progress, alpha = a0 + a1;

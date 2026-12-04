@@ -249,7 +249,7 @@ export struct ReaderControlAutoPageControlSection {
       .fontWeight(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontWeight)
       .fontSize(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp)
       .lineHeight(readerLineHeightFp(TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.lineHeightFp, TYPE_READER_AUTO_PAGE_RETAINED_STOP_BUTTON_LABEL.fontSizeFp))
-      .fontColor(readerAppColor('app.control.paint.8C3D36', this.appScheme)).textAlign(TextAlign.Center)
+      .fontColor(readerAppColor('app.autoPage.stopInk', this.appScheme)).textAlign(TextAlign.Center)
       .position({ x: this.frameData.stopLabel.x, y: this.frameData.stopLabel.y }).hitTestBehavior(HitTestMode.None);
   }
 }

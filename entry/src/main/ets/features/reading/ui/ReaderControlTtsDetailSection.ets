@@ -208,7 +208,7 @@ export struct ReaderControlTtsConfigSection {
         .fontColor(readerAppColor('TOK_TTS_INK', this.appScheme));
       this.ttsSelectValueField(kind);
     }.width('100%').constraintSize({ minHeight: this.textMinimum?.configRow ?? 48 }).padding({ left: 14, right: 14 })
-      .alignItems(VerticalAlign.Center).border({ width: { top: 0.5 }, color: readerAppColor('app.control.paint.2E9B8466', this.appScheme) });
+      .alignItems(VerticalAlign.Center).border({ width: { top: 0.5 }, color: readerAppColor('app.tts.rowDivider', this.appScheme) });
   }
 
   @Builder
@@ -222,14 +222,14 @@ export struct ReaderControlTtsConfigSection {
             .fontWeight(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE.fontWeight)
             .fontSize(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE.fontSizeFp)
             .fontColor(readerAppColor('TOK_TTS_TEAL', this.appScheme))
-            .backgroundColor(readerAppColor('app.control.paint.212F6373', this.appScheme))
+            .backgroundColor(readerAppColor('app.tts.voiceBadgeSurface', this.appScheme))
             .borderRadius(Math.min(this.textMinimum?.voiceBadgeWidth ?? 24, this.textMinimum?.voiceBadge ?? 24) / 2).flexShrink(0);
         }
         Text(this.fieldValue(kind)).layoutWeight(1).fontFamily(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontFamily)
           .fontWeight(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontWeight)
           .fontSize(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontSizeFp)
           .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.lineHeightFp, TYPE_READER_TTS_RETAINED_TTS_SELECT_VALUE_FIELD_VALUE_SECONDARY.fontSizeFp)).halfLeading(true)
-          .fontColor(kind === 'voice' ? readerAppColor('TOK_TTS_INK', this.appScheme) : readerAppColor('app.control.paint.5B5046', this.appScheme))
+          .fontColor(kind === 'voice' ? readerAppColor('TOK_TTS_INK', this.appScheme) : readerAppColor('TOK_TTS_MUTED', this.appScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End);
         Image($r(this.appScheme === 'night' ? 'app.media.reader_appearance_make_chevron_theme_night' : 'app.media.reader_appearance_make_chevron'))
           .width(12).height(12).flexShrink(0);
@@ -269,14 +269,14 @@ export struct ReaderControlTtsConfigSection {
           actionEnabled: true,
           inputIdentity: `tts-detail:${kind}`,
           checkedColor: readerAppColor('TOK_TTS_TEAL', this.appScheme),
-          uncheckedColor: readerAppColor('app.control.paint.C6BFB2', this.appScheme),
+          uncheckedColor: readerAppColor('app.tts.toggleOffTrack', this.appScheme),
           thumbColor: readerAppColor('app.toggle.thumb', this.appScheme),
         }).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.width('100%').height('100%').padding({ left: 14, right: 15 }).alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.width('100%').height(Math.max(44, this.textMinimum?.toggleRow ?? 48)).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 0, 0, this.fullInputEnabled))
-      .border({ width: { top: 0.5 }, color: readerAppColor('app.control.paint.2E9B8466', this.appScheme) })
+      .border({ width: { top: 0.5 }, color: readerAppColor('app.tts.rowDivider', this.appScheme) })
       .accessibilityRole(AccessibilityRoleType.SWITCH).accessibilitySelected(this.toggleValue(kind))
       .accessibilityText(`${ttsToggleLabel(kind)}，${this.toggleValue(kind) ? '已开启' : '已关闭'}`)
       .onClick((): void => { if (this.fullInputEnabled) this.onToggleChange(kind, !this.toggleValue(kind)); });
@@ -307,11 +307,11 @@ export struct ReaderControlTtsConfigSection {
       }.width('100%').constraintSize({ minHeight: this.textMinimum?.serviceTab ?? 87 }).padding(12).alignItems(HorizontalAlign.Start)
         .border({
           width: this.isTtsServiceTabSelected(http) ? 1.5 : 0.5,
-          color: this.isTtsServiceTabSelected(http) ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.66B4A697', this.appScheme),
+          color: this.isTtsServiceTabSelected(http) ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.tts.cardBorder', this.appScheme),
         }).borderRadius(10).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.layoutWeight(1).padding(0).opacity(1)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.isTtsServiceTabSelected(http) ?
-        'app.control.paint.172F6373' : 'app.control.paint.99FFF8EF', this.appScheme), this.appScheme, 10, 10,
+        'app.tts.tabSelectedSurface' : 'app.tts.tabSurface', this.appScheme), this.appScheme, 10, 10,
         this.fullInputEnabled && !this.serviceBusy))
       .enabled(!this.serviceBusy)
       .accessibilitySelected(this.isTtsServiceTabSelected(http))
@@ -333,23 +333,23 @@ export struct ReaderControlTtsConfigSection {
             .fontWeight(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontWeight)
             .fontSize(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontSizeFp)
             .lineHeight(readerLineHeightFp(TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.lineHeightFp, TYPE_READER_TTS_RETAINED_ONLINE_SERVICE_INFO_ROW_VALUE.fontSizeFp)).halfLeading(true)
-            .fontColor(this.manageConfigured() ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.control.paint.FFFAF4', this.appScheme));
+            .fontColor(this.manageConfigured() ? readerAppColor('TOK_TTS_TEAL', this.appScheme) : readerAppColor('app.tts.backdropStart', this.appScheme));
           Image(!this.manageConfigured() ?
             (this.appScheme === 'night' ? $r('app.media.reader_tts_configure_chevron_theme_night') : $r('app.media.reader_tts_configure_chevron')) :
             (this.appScheme === 'night' ? $r('app.media.reader_appearance_make_chevron_theme_night') : $r('app.media.reader_appearance_make_chevron'))).width(12).height(12);
         }.width('100%').alignItems(VerticalAlign.Center).accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.width(this.textMinimum?.manageButtonWidth ?? 130).height(this.textMinimum?.manageButton ?? 44).flexShrink(0)
         .padding({ left: 11, right: 9, top: 0, bottom: 0 }).opacity(1)
-        .attributeModifier(new ReaderPressFeedback(readerAppColor(this.manageConfigured() ? 'app.control.paint.1A2F6373' :
+        .attributeModifier(new ReaderPressFeedback(readerAppColor(this.manageConfigured() ? 'app.tts.badgeActiveSurface' :
           'TOK_TTS_TEAL', this.appScheme), this.appScheme, 999, 999, this.fullInputEnabled && !this.serviceBusy))
-        .border({ width: this.displayedFacts?.manageBorderWidth ?? (this.manageConfigured() ? .5 : 0), color: readerAppColor('app.control.paint.4D2F6373', this.appScheme) })
-        .shadow(readerTtsShadow(7, 2, this.manageConfigured() ? Color.Transparent : readerAppColor('app.control.paint.472F6373', this.appScheme)))
+        .border({ width: this.displayedFacts?.manageBorderWidth ?? (this.manageConfigured() ? .5 : 0), color: readerAppColor('app.tts.manageBorder', this.appScheme) })
+        .shadow(readerTtsShadow(7, 2, this.manageConfigured() ? Color.Transparent : readerAppColor('app.tts.actionShadow', this.appScheme)))
         .enabled(!this.serviceBusy)
         .id(`${this.configFocusId}:manage`)
         .accessibilityText(this.manageConfigured() ? '已配置在线 TTS，编辑服务信息' : '立即配置在线 TTS')
         .onClick((): void => this.onOpenConfiguration('manage'));
     }.width('100%').height(this.textMinimum?.configRow ?? 48).padding({ left: 14, right: 14 }).alignItems(VerticalAlign.Center)
-      .border({ width: { top: 1 }, color: readerAppColor('app.control.paint.299B8466', this.appScheme) });
+      .border({ width: { top: 1 }, color: readerAppColor('app.tts.sectionDividerStrong', this.appScheme) });
   }
 
   build() {

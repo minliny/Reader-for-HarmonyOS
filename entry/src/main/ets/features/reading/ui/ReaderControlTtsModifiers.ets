@@ -36,7 +36,7 @@ export class ReaderTtsConfigurationFocusFrame extends FrameCallback {
 }
 
 export function readerTtsPresetLabelColor(selected: boolean, scheme: string): ResourceColor {
-  return readerAppColor(selected ? 'TOK_TTS_PAPER' : 'app.control.paint.5B5046', scheme);
+  return readerAppColor(selected ? 'TOK_TTS_PAPER' : 'TOK_TTS_MUTED', scheme);
 }
 
 export function readerTtsShadow(radiusVp: number, offsetYVp: number, color: ResourceColor): ShadowOptions {
@@ -61,7 +61,7 @@ export class ReaderTtsPresetModifier implements AttributeModifier<CommonAttribut
   applyNormalAttribute(instance: CommonAttribute): void {
     this.feedback.applyNormalAttribute(instance);
     instance.border({ width: this.selected ? 0 : 0.5, color: readerAppColor('TOK_TTS_LINE', this.scheme) })
-      .shadow(readerTtsShadow(7, 2, this.selected ? readerAppColor('app.control.paint.472F6373', this.scheme) : Color.Transparent));
+      .shadow(readerTtsShadow(7, 2, this.selected ? readerAppColor('app.tts.actionShadow', this.scheme) : Color.Transparent));
   }
 
   applyPressedAttribute(instance: CommonAttribute): void { this.feedback.applyPressedAttribute(instance); }
@@ -92,8 +92,8 @@ export class ReaderTtsTransportModifier implements AttributeModifier<CommonAttri
       instance.borderRadius(this.radius).linearGradient({ angle: 155, colors: [
         [pressed ? new ReaderPressFeedback(start, this.scheme).pressedSurface() : start, 0],
         [pressed ? new ReaderPressFeedback(end, this.scheme).pressedSurface() : end, 1],
-      ] }).border({ width: { top: 0.5 }, color: readerAppColor('app.control.paint.33FFFFFF', this.scheme) })
-        .shadow(readerTtsShadow(6 + 2 * this.progress, 4, readerAppColor('app.control.paint.5C2F6373', this.scheme)));
+      ] }).border({ width: { top: 0.5 }, color: readerAppColor('app.tts.transportHighlight', this.scheme) })
+        .shadow(readerTtsShadow(6 + 2 * this.progress, 4, readerAppColor('app.tts.transportShadow', this.scheme)));
       return;
     }
     const stop = this.kind === 'stop';

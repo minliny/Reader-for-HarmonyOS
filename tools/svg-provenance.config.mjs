@@ -542,7 +542,7 @@ export const svgControlForegroundRecipes = [
     semanticRole: 'reader replace add night foreground on the light primary control surface' },
   ...['day', 'night'].map(scheme => ({
     file: `reader_tts_configure_chevron${scheme === 'night' ? '_theme_night' : ''}`,
-    baseFile: 'reader_appearance_make_chevron', scheme, paletteRole: 'app.control.paint.FFFAF4',
+    baseFile: 'reader_appearance_make_chevron', scheme, paletteRole: 'app.tts.backdropStart',
     semanticRole: `reader TTS unconfigured service action chevron ${scheme} on primary control surface`,
   })),
   ...['day', 'night'].map(scheme => ({
