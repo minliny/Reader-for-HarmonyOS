@@ -1,175 +1,118 @@
-import { createDefaultSettingsSnapshot, type SettingsSnapshot, type GeneralSettingsKey } from '../application/SettingsGateway';
-import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
-import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import type { CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
-import type { SettingsOperationProjection } from '../application/SettingsOrchestrator';
-import type { SettingsCacheCleanupSnapshot } from '../application/SettingsCacheCleanupOwner';
-import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import { readerAppColor, type ReaderAppThemeMode } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../../../app/navigation/ReaderRouteStackSurface';
+import util from '@ohos.util';
+import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings, type ReaderSmartTapAction } from '@reader/foundation-contracts';
 import type { SettingsSection } from '../../../app/navigation/ReaderNavigation';
-import type { SettingsPane } from '../presentation/SettingsNavigationItems';
+import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../../../app/navigation/ReaderRouteStackSurface';
+import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
-import { setReaderSystemMigrationIncludesOriginals } from '../../../app/ReaderSystemMigrationPreferences';
-import { readerControlAlignment } from '../../../common/reading/ReaderControlPlacement';
-import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass';
-import { ReaderAppearanceSaveUnconfirmedError, type ReaderAppearanceSaveState } from '../../../app/services/ReaderAppearanceStore';
-import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
-import { PageBackBar } from '../../../ui/chrome/PageBackBar';
-import { ReaderMessagePreviewPage } from './ReaderMessagePreviewPage';
-import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
-import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
-import { CategorySection } from '../../../ui/patterns/CategorySection';
-import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
-import type { ReaderNavigationPreferenceChange, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNavigationAppearancePreferences';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
+import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
+import { setReaderSystemMigrationIncludesOriginals } from '../../../app/ReaderSystemMigrationPreferences';
+import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
+import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
+import type { CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import { LocalRecoveryPanel } from '../../../app/composition/LocalRecoveryPanelBridge';
 import { ReaderWebDavConfigPage } from '../../../app/composition/ReaderWebDavConfigPageBridge';
 import { ReaderWebDavLibraryPanel } from '../../../app/composition/ReaderWebDavLibraryPanelBridge';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferenceChange,
+  type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
+import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
+import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
+import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
+import { readerAppColor, type ReaderAppThemeMode } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
-import type { SettingsSelectField } from './SettingsSelectOverlay';
-import { ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { SettingsLicensesPage } from './SettingsLicensesPage';
-import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
-import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
-import {
-  copyReaderBuildIdentity,
-  emptyReaderAppBuildInfo,
-  readReaderAppBuildInfo,
-  readerAppBuildCopy,
-  readerAppBuildDisplay,
-  type ReaderAppBuildInfo,
-} from '../application/SettingsHost';
-import {
-  SettingsAboutPage,
-  SettingsDeveloperPage,
-  SettingsResetDialogLayer,
-  type SettingsAboutDisplayInfo,
-} from './SettingsAboutAndDeveloperPages';
-import {
-  SettingsOperationFeedback,
-  SettingsPendingFeedbackGroup,
-  type SettingsToggleKey,
-} from './SettingsGeneralSection';
-import { SettingsMainShellHost, type SettingsMainShellState } from './SettingsMainShellHost';
-import {
-  settingsBuildPendingFeedbackProps,
-  settingsCacheActionLabel,
-  settingsCacheFeedbackIdentity,
-  settingsHasPendingCleanup,
-  settingsHasPendingSettings,
-  settingsOperationFeedbackIdentity,
-  settingsRecoveryActionGeneration,
-  settingsRecoveryActionIdentities,
-  settingsRecoveryActionKind,
-} from './SettingsRecoveryHelpers';
+import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { createDefaultSettingsSnapshot, type GeneralSettingsKey, type SettingsSnapshot, type SettingsOperationProjection,
+  type SettingsCacheCleanupSnapshot } from '../application/SettingsGateway';
+import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem, type SettingsPane } from '../presentation/SettingsNavigationItems';
+import { copyReaderBuildIdentity, emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildCopy,
+  readerAppBuildDisplay, type ReaderAppBuildInfo } from '../presentation/SettingsPresentation';
 
-let settingsSelectionGeneration: number = 0;
+interface LicenseDocument { label: string; path: string; }
+const LICENSES: LicenseDocument[] = [
+  { label: '第三方组件声明', path: 'licenses/oss-reuse-NOTICE.txt' },
+  { label: '字体来源', path: 'FONT-SOURCES.txt' },
+  { label: 'Inter 字体许可', path: 'Inter-OFL.txt' },
+  { label: '霞鹜文楷 GB Lite 字体许可', path: 'LXGWWenKaiGBLite-OFL.txt' },
+  { label: '霞鹜文楷 Lite 字体许可', path: 'LXGWWenKaiLite-OFL.txt' },
+  { label: 'Noto 字体许可', path: 'Noto-OFL.txt' },
+  { label: '更纱黑体字体许可', path: 'SarasaGothic-OFL.txt' },
+  { label: '朱雀仿宋字体许可', path: 'ZhuqueFangsong-OFL.txt' },
+  { label: 'AOSP 亮度组件许可', path: 'licenses/aosp-brightness/LICENSE.txt' },
+  { label: 'AOSP 亮度组件声明', path: 'licenses/aosp-brightness/NOTICE.txt' },
+  { label: 'OpenHarmony NetStack 许可', path: 'licenses/openharmony-netstack/LICENSE.txt' },
+  { label: 'OpenHarmony NetStack 声明', path: 'licenses/openharmony-netstack/NOTICE.txt' },
+  { label: 'libmobi 声明', path: 'licenses/libmobi-NOTICE.txt' },
+  { label: 'libmobi LGPL 3.0', path: 'licenses/libmobi-LGPL-3.0.txt' },
+  { label: 'libmobi GPL 3.0', path: 'licenses/libmobi-GPL-3.0.txt' },
+  { label: '漫画编解码组件声明', path: 'licenses/manga-codec-headers-NOTICE.txt' },
+  { label: '漫画 EXIF 组件声明', path: 'licenses/manga-exif-NOTICE.txt' },
+];
+const ALIGNMENTS: ReaderControlAlignment[] = ['left', 'center', 'right'];
+const THEMES: ReaderAppThemeMode[] = ['system', 'day', 'night'];
+const GESTURES: ReaderSmartTapAction[] = ['next', 'toggleControls'];
+type SettingsSubpage = 'root' | 'webdav' | 'licenses' | 'license';
 
 @Component
 export struct SettingsPage {
   @Prop embeddedWide: boolean = false;
-  @Prop headerTopSafeInset: number = 0;
+  @Prop expandedLayout: boolean = false;
   @Prop wideWindow: boolean = false;
-  private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerAppForeground') private appForeground: boolean = true;
-  @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
-  @StorageProp('readerSystemReduceMotion') private systemReduceMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageProp('readerNavigationAppearanceSavePending') private navigationSavePending: boolean = false;
-  @StorageLink('readerDeveloperToolsUnlocked') private developerToolsUnlocked: boolean = false;
-  @StorageProp('readerTtsHideLockScreenTitle') private ttsHideLockScreenTitle: boolean = false;
-  @State private navigationSaving: boolean = false;
-  @State private ttsPrivacySaving: boolean = false;
-  @State private backupBusy: boolean = false;
-  @State private webdavBackupBusy: boolean = false;
-  @State private backupRestoreRevision: number = 0;
-  @StorageProp('readerSystemMigrationOriginals') private systemMigrationOriginals: boolean = false;
-  @StorageProp('readerSystemMigrationState') private systemMigrationState: string = 'none';
-  @State private systemMigrationSaving: boolean = false;
-
-  @Prop @Watch('onActiveSectionChanged') activeSection: SettingsSection = 'home';
-  @Prop @Watch('onAppearanceSaveHostChanged') navigationGeneration: number = 0;
-  onSectionChange: (section: SettingsSection) => void = (_section: SettingsSection): void => {};
+  @Prop headerTopSafeInset: number = 0;
+  @Prop sharedBottomNavigationHeight: number = -1;
+  @Prop homeScrollY: number = 0;
+  @Prop @Watch('scrollHome') homeScrollTopRequest: number = 0;
+  @Prop @Watch('sectionChanged') activeSection: SettingsSection = 'home';
+  @Prop navigationGeneration: number = 0;
+  @Prop snapshot: SettingsSnapshot = createDefaultSettingsSnapshot();
+  @Prop operation: SettingsOperationProjection = { action: 'load' };
+  @Prop cacheCleanup: SettingsCacheCleanupSnapshot | undefined = undefined;
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @StorageProp('readerAppThemeMode') private theme: string = 'system';
+  @StorageProp('readerSystemReduceMotion') private systemMotion: boolean = false;
+  @StorageProp('readerControlAlignment') private alignment: string = 'center';
+  @StorageProp('readerControlPlacementPendingGeneration') private controlPending: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences') private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @StorageProp('readerNavigationAppearanceSavePending') private navigationPending: boolean = false;
+  @StorageProp('readerTtsHideLockScreenTitle') private hiddenTitle: boolean = false;
+  @StorageProp('readerSmartGestureSettings') private gestures: ReaderSmartGestureSettings = DEFAULT_READER_SMART_GESTURES;
+  @StorageProp('readerSystemMigrationOriginals') private migrationOriginals: boolean = false;
+  @StorageProp('readerSystemMigrationState') private migrationState: string = 'none';
+  @State private subpage: SettingsSubpage = 'root';
+  @State private saving: boolean = false;
+  @State private localBusy: boolean = false;
+  @State private remoteBusy: boolean = false;
+  @State private configRevision: number = 0;
+  @State private restoreRevision: number = 0;
+  @State private license: LicenseDocument | undefined = undefined;
+  @State private licenseText: string = '';
+  @State private licenseLoading: boolean = false;
+  @State private buildInfo: ReaderAppBuildInfo = emptyReaderAppBuildInfo();
+  @State private paneWidth: number = 0;
+  @State private paneX: number = -1;
+  private readonly homeScroller: Scroller = new Scroller();
+  private readonly pageScroller: Scroller = new Scroller();
+  private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
+  private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
+  private licenseRequest: number = 0;
+  private mounted: boolean = false;
+  private bridge: string = '';
   isOpeningCurrent: () => boolean = (): boolean => false;
   isInputAllowed: (() => boolean) | undefined = undefined;
-  onSelectAppTheme: (mode: ReaderAppThemeMode) => Promise<void> = (_mode: ReaderAppThemeMode): Promise<void> => Promise.resolve();
-
-  @Prop @Watch('onSnapshotChanged') snapshot: SettingsSnapshot = createDefaultSettingsSnapshot();
-  @Prop expandedLayout: boolean;
-  @Prop @Watch('onOperationChanged') operation: SettingsOperationProjection = { action: 'load' };
-  @Prop @Watch('onCacheCleanupChanged') cacheCleanup: SettingsCacheCleanupSnapshot | undefined = undefined;
-  onReconcile: (generation: number) => void = (_generation: number): void => {};
-  onRetryAccepted: (generation: number) => void = (_generation: number): void => {};
-  onReconcileCache: (generation: number) => void = (_generation: number): void => {};
-  onContinueCache: (generation: number) => void = (_generation: number): void => {};
-  @StorageProp('readerControlAlignment') private controlAlignment: string = 'center';
-  @StorageProp('readerControlPlacementPendingGeneration') private controlPlacementPending: number = 0;
-  @State private controlPlacementSaving: boolean = false;
-  @State private tapBottomScrollTopValue: boolean = true;
-  @State private crashLogValue: boolean = true;
-  @State private developerModeValue: boolean = false;
-  @State private wideNavigationRailValue: boolean = false;
-  @State private resetInFlight: boolean = false;
-  @State private resetDialogTicket: number = 0;
-  @State private resetCoverVisible: boolean = false;
-  @State private resetFrameVisible: boolean = false;
-  private resetDialogSerial: number = 0;
-  private resetDialogWanted: boolean = false;
-  private resetFrameAttached: boolean = false;
-  private readonly nativeAlertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
-  private mounted: boolean = false;
-  private readonly resetLayoutOverlay = ReaderLayoutOverlayRoot.diagnostic('settings-reset');
-  private readonly resetDialogChromeLeases: Map<number, ReaderOverlayChromeLease> = new Map<number, ReaderOverlayChromeLease>();
-  private themeOwner: ReaderRuntimeOwner | undefined = undefined;
-  @State private appearanceSaveRecovery: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
-  @State private appearanceSaveRecoveryBusy: boolean = false;
-  private appearanceSaveRevision: number = 0;
-  private appearanceSaveRecoveryIdentity: string = '';
-  private appearanceSaveUnsubscribe: (() => void) | undefined = undefined;
-  @State private temporaryBackIdentity: string = '';
-  @State private appThemeControlGeneration: number = 0;
-  @State private aboutPageId: string = '';
-  @State private aboutInfo: ReaderAppBuildInfo = emptyReaderAppBuildInfo();
-  @State private developerPageId: string = '';
-  @State private messagePreviewId: string = '';
-  @State private licensesPageId: string = '';
-  private retainedLicensesId: string = '';
-  private licensesBackHandler: (() => boolean) | undefined = undefined;
-  @State private webdavConfigPageId: string = '';
-  @State private webdavConfigRevision: number = 0;
-  private retainedWebdavConfigId: string = '';
-  private readonly backupEditingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private retainedAboutId: string = '';
-  private retainedDeveloperId: string = '';
-  private retainedMessagePreviewId: string = '';
-  private messagePreviewBackHandler: (() => boolean) | undefined = undefined;
-  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
-    (_handler: (() => boolean) | undefined, _identity: string): void => {};
-  private resetRevision: number = 0;
-  private resetSectionRevision: number = 0;
-  private lastOperationFeedback: string = '';
-  private lastOperationToast: string = '';
-  private lastCacheFeedback: string = '';
-  @State private openSelect: SettingsSelectField | '' = '';
-  @State private selectionId: string = '';
-  @State private selectionField: SettingsSelectField | '' = '';
-  @State private paneWidth: number = 0;
-  @State private paneOriginX: number = -1;
-  @Prop homeScrollY: number = 0;
-  @Prop sharedBottomNavigationHeight: number = -1;
-  @Prop homeScrollTopRequest: number = 0;
-  private readonly homeScroller: Scroller = new Scroller();
-  private readonly backupScroller: Scroller = new Scroller();
+  onSectionChange: (section: SettingsSection) => void = (_section: SettingsSection): void => {};
   onBack: () => void = (): void => {};
   onHomeScrollDeparture: (y: number) => void = (_y: number): void => {};
   onOpenSourceManagement: () => void = (): void => {};
@@ -178,1012 +121,361 @@ export struct SettingsPage {
   onOpenDownloads: () => void = (): void => {};
   onOpenSync: () => void = (): void => {};
   onDiscoverRequested: () => void = (): void => {};
+  onToggle: (key: GeneralSettingsKey, value: boolean) => void = (_key: GeneralSettingsKey, _value: boolean): void => {};
+  onSelectAppTheme: (mode: ReaderAppThemeMode) => Promise<void> = (_mode: ReaderAppThemeMode): Promise<void> => Promise.resolve();
   onClearCache: () => Promise<void> = (): Promise<void> => Promise.resolve();
-  onRestoreDefaults: () => Promise<CommitReadbackSummary | undefined> =
-    async (): Promise<CommitReadbackSummary | undefined> => undefined;
-  onToggle: (key: GeneralSettingsKey, value: boolean) => void =
-    (_key: string, _value: boolean): void => {};
+  onRestoreDefaults: () => Promise<CommitReadbackSummary | undefined> = (): Promise<CommitReadbackSummary | undefined> => Promise.resolve(undefined);
+  onReconcile: (generation: number) => void = (_generation: number): void => {};
+  onRetryAccepted: (generation: number) => void = (_generation: number): void => {};
+  onReconcileCache: (generation: number) => void = (_generation: number): void => {};
+  onContinueCache: (generation: number) => void = (_generation: number): void => {};
+  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
+    (_handler: (() => boolean) | undefined, _identity: string): void => {};
 
-  aboutToAppear(): void {
-    this.mounted = true;
-    try { this.themeOwner = ReaderRuntimeOwner.current(); }
-    catch (_unavailable) { this.themeOwner = undefined; }
-    registerReaderFonts(this.getUIContext().getFont());
-    this.aboutInfo = readReaderAppBuildInfo();
-    this.syncSnapshotValues();
-    this.prepareAboutSection();
-    this.lastOperationFeedback = settingsOperationFeedbackIdentity(this.operation);
-    this.lastCacheFeedback = settingsCacheFeedbackIdentity(this.cacheCleanup);
-    const identity = `settings-back:${++settingsSelectionGeneration}`;
-    this.temporaryBackIdentity = identity;
-    this.onTemporaryBackBridge((): boolean => this.consumeTemporaryBack(identity), identity,
-      (): boolean => this.mounted && identity === this.temporaryBackIdentity && (this.resetDialogTicket > 0 || this.anyBackupBusy()));
-    const owner = this.themeOwner;
-    this.appearanceSaveUnsubscribe?.();
-    if (owner !== undefined) this.appearanceSaveUnsubscribe = owner.getAppearanceStore().subscribeSaveState(
-      (state: ReaderAppearanceSaveState): void => this.updateAppearanceSaveRecovery(owner, state));
-  }
-
+  aboutToAppear(): void { this.mounted = true; this.sectionChanged(); }
   aboutToDisappear(): void {
-    this.transientFeedback.reset();
-    this.appearanceSaveUnsubscribe?.();
-    this.appearanceSaveUnsubscribe = undefined;
-    this.appearanceSaveRecoveryIdentity = '';
-    this.appearanceSaveRecovery = { message: '', visible: false, canRetry: false,
-      generation: this.appearanceSaveRecovery.generation + 1 };
-    this.appearanceSaveRecoveryBusy = false;
-    this.aboutPageId = '';
-    this.closeLicensesPage();
-    this.closeWebDavConfigPage();
-    this.retireDeveloperPages();
-    const identity = this.temporaryBackIdentity;
     this.mounted = false;
-    this.themeOwner = undefined;
-    this.temporaryBackIdentity = '';
-    this.nativeAlertOwner.retire();
-    this.retireResetDialog();
-    this.resetRevision += 1;
-    this.retireSelection(true);
-    this.onTemporaryBackBridge(undefined, identity);
+    this.licenseRequest += 1;
+    this.alerts.retire();
+    this.onTemporaryBackBridge(undefined, this.bridge);
   }
-
-  private consumeTemporaryBack(identity: string): boolean {
-    if (!this.mounted || identity !== this.temporaryBackIdentity) return false;
-    if (this.activeSection === 'backup' && this.anyBackupBusy()) return true;
-    if (this.resetDialogTicket > 0) {
-      this.closeResetDialog(this.resetDialogTicket);
-      return true;
-    }
-    if (this.messagePreviewCurrent(this.messagePreviewId)) {
-      if (this.messagePreviewBackHandler?.() !== true) this.closeMessagePreview(this.messagePreviewId);
-      return true;
-    }
-    if (this.developerPageCurrent(this.developerPageId)) {
-      this.retireDeveloperPages();
-      return true;
-    }
-    if (this.licensesPageCurrent(this.licensesPageId)) {
-      if (this.licensesBackHandler?.() !== true) this.closeLicensesPage();
-      return true;
-    }
-    if (this.webdavConfigPageCurrent(this.webdavConfigPageId)) {
-      this.closeWebDavConfigPage();
-      return true;
-    }
-    if (!this.ownsSelection(this.selectionId)) return false;
-    this.retireSelection();
-    return true;
-  }
-
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack({ alignContent: Alignment.TopStart }) { this.pageSurface(); }
-        .width('100%').height('100%')
-        .hitTestBehavior(this.resetDialogTicket === 0 ? HitTestMode.Default : HitTestMode.None)
-        .accessibilityLevel(this.resetDialogTicket === 0 ? 'auto' : 'no-hide-descendants');
-      Column().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-        .bindContentCover(this.resetCoverVisible, this.resetDialogCover,
-          this.resetCoverOptions(this.resetDialogTicket, this.temporaryBackIdentity));
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
-      .onAreaChange((_old: Area, next: Area): void => {
-        const width = readerPageAreaLength(next.width);
-        const originX = readerPageAreaLength(next.globalPosition.x);
-        if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.5) this.paneOriginX = originX;
-        if (width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
-      });
-  }
-
-  @Builder
-  private pageSurface() {
-    ReaderRouteStackSurface({
-      route: this.settingsSubroute(), initialRoot: this.embeddedWide ? undefined : 'settings-home', routeMotion: 'push',
-      surfaceId: this.settingsStackSurfaceId(),
-      extendsToWindowEdges: !this.embeddedWide,
-      viewportWidth: this.paneWidth, reduceMotion: this.appReduceMotion,
-      backGestureEnabled: this.settingsInputIsCurrent() && !this.anyBackupBusy() && this.resetDialogTicket === 0 && this.openSelect === '',
-      content: (route: ReaderRouteSurfaceKey): void => { this.settingsPageContent(route); },
-      onBack: (): boolean => this.settingsRouteBack(),
-    });
-  }
-
-  private settingsStackSurfaceId(): string {
-    return this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack';
-  }
-
-  private settingsSubroute(): ReaderRouteSurfaceKey {
-    if (this.messagePreviewId.length > 0) return 'settings-message-preview';
-    if (this.developerPageId.length > 0) return 'settings-developer';
-    if (this.licensesPageId.length > 0) return 'settings-licenses';
-    if (this.webdavConfigPageId.length > 0 && this.activeSection === 'backup') return 'settings-webdav-config';
-    if (this.activeSection === 'about') return 'settings-about';
-    if (this.activeSection === 'backup') return 'settings-backup';
-    return this.activeSection === 'home' ? 'settings-home' : 'settings-general';
-  }
-
-  private settingsRouteBack(): boolean {
-    if (!this.settingsInputIsCurrent()) return false;
-    if (this.consumeTemporaryBack(this.temporaryBackIdentity)) return true;
-    if (this.embeddedWide) { this.onBack(); return true; }
-    if (this.activeSection === 'home') return false;
-    this.onSectionChange('home');
-    return true;
-  }
-
-  @Builder
-  private settingsPageContent(route: ReaderRouteSurfaceKey) {
-    if (route === 'settings-about') {
-      ForEach([this.retainedAboutId], (identity: string): void => {
-        SettingsAboutPage({
-          embeddedWide: this.embeddedWide,
-          headerTopSafeInset: this.headerTopSafeInset,
-          identity,
-          aboutInfo: this.aboutDisplayInfo(),
-          developerModeValue: this.developerModeValue,
-          canUnlockDeveloper: this.settingsSubroute() === 'settings-about',
-          boundedOverlayVisible: this.pendingFeedbackVisible(),
-          isPageCurrent: (id: string): boolean => this.aboutPageCurrent(id),
-          isInputAllowed: (): boolean => this.settingsInputIsCurrent(),
-          onBack: (id: string): void => this.closeAboutPage(id),
-          onCopyBuild: (id: string): void => this.copyAboutBuild(id),
-          onOpenLicenses: (id: string): void => this.openLicensesPage(id),
-          onOpenDeveloper: (id: string): void => this.openDeveloperPage(id),
-          boundedOverlayContent: (): void => { this.pendingFeedback(); },
-        });
-      }, (identity: string): string => identity);
-    } else if (route === 'settings-message-preview') {
-      ForEach([this.retainedMessagePreviewId], (identity: string): void => {
-        ReaderMessagePreviewPage({
-          embeddedWide: this.embeddedWide,
-          headerTopSafeInset: this.headerTopSafeInset,
-          previewEnabled: this.messagePreviewCurrent(identity),
-          onBack: (): void => this.closeMessagePreview(identity),
-          onBackHandlerChange: (handler: (() => boolean) | undefined): void => {
-            if (this.messagePreviewCurrent(identity)) this.messagePreviewBackHandler = handler;
-          },
-        });
-      }, (identity: string): string => identity);
-    } else if (route === 'settings-developer') {
-      ForEach([this.retainedDeveloperId], (identity: string): void => {
-        SettingsDeveloperPage({
-          embeddedWide: this.embeddedWide,
-          headerTopSafeInset: this.headerTopSafeInset,
-          identity,
-          developerModeValue: this.developerModeValue,
-          actionEnabled: this.settingBusinessCanToggle(),
-          toggleBusy: this.settingToggleBusy(),
-          boundedOverlayVisible: this.pendingFeedbackVisible(),
-          isInputAllowed: (): boolean => this.settingsInputIsCurrent(),
-          onBack: (id: string): void => {
-            if (this.developerPageCurrent(id)) this.retireDeveloperPages();
-          },
-          onOpenMessagePreview: (id: string): void => this.openMessagePreview(id),
-          onToggleDeveloperBoundary: (next: boolean, id: string): void => this.toggleDeveloperBoundary(next, id),
-          onHideDeveloperTools: (id: string): void => this.hideDeveloperTools(id),
-          operationFeedbackContent: (): void => { this.operationFeedback(); },
-          boundedOverlayContent: (): void => { this.pendingFeedback(); },
-        });
-      }, (identity: string): string => identity);
-    } else if (route === 'settings-licenses') {
-      ForEach([this.retainedLicensesId], (identity: string): void => {
-        SettingsLicensesPage({
-          current: this.licensesPageCurrent(identity),
-          embeddedWide: this.embeddedWide,
-          headerTopSafeInset: this.headerTopSafeInset,
-          onBack: (): void => {
-            if (this.licensesPageCurrent(identity)) this.closeLicensesPage();
-          },
-          onBackHandlerChange: (handler: (() => boolean) | undefined): void => {
-            if (this.licensesPageCurrent(identity)) this.licensesBackHandler = handler;
-          },
-        });
-      }, (identity: string): string => identity);
-    } else if (route === 'settings-webdav-config') {
-      ForEach([this.retainedWebdavConfigId], (identity: string): void => {
-        ReaderWebDavConfigPage({
-          current: this.webdavConfigPageCurrent(identity),
-          embeddedWide: this.embeddedWide,
-          headerTopSafeInset: this.headerTopSafeInset,
-          editingHost: this.backupEditingHost,
-          onBack: (): void => {
-            if (this.webdavConfigPageCurrent(identity)) this.closeWebDavConfigPage();
-          },
-          onSaved: (): void => {
-            if (this.webdavConfigPageCurrent(identity)) {
-              this.webdavConfigRevision += 1;
-              this.closeWebDavConfigPage();
-              this.showFeedbackToast('WebDAV 配置已保存', 'backup', this.navigationGeneration);
-            }
-          },
-        });
-      }, (identity: string): string => identity);
-    } else if (route === 'settings-backup') {
-      this.backupPage();
-    } else {
-      SettingsMainShellHost({
-        shellState: this.buildMainShellState(route),
-        homeScroller: this.homeScroller,
-        isInputAllowed: (): boolean => this.settingsInputIsCurrent(),
-        isGeneralInputCurrent: (): boolean => this.activeSection === 'general' && this.settingsInputIsCurrent(),
-        onSectionChange: (section: 'home' | 'general'): void => {
-          if (route !== this.settingsSubroute() || !this.settingsInputIsCurrent()) return;
-          if (section === 'home' && this.consumeTemporaryBack(this.temporaryBackIdentity)) return;
-          this.onSectionChange(section);
-        },
-        onBack: this.onBack,
-        onOpenSourceManagement: this.onOpenSourceManagement,
-        onOpenSync: this.onOpenSync,
-        onDiscoverRequested: this.onDiscoverRequested,
-        onPaneWidthChange: (width: number): void => { this.paneWidth = width; },
-        onDispatchRecovery: (identity: string): void => this.dispatchRecoveryAction(identity),
-        onOpenDestination: (pane: SettingsPane): void => this.openHomeDestination(pane),
-        onSelectAppTheme: (index: number, identity: string): void => this.selectAppTheme(index, identity),
-        onApplyNavigationPreference: (change: ReaderNavigationPreferenceChange, generation: number): void => {
-          void this.applyNavigationPreference(generation, change);
-        },
-        onToggleSetting: (key: SettingsToggleKey, value: boolean, identity: string): void =>
-          this.toggleSetting(key, value, identity),
-        onToggleTtsPrivacy: (hidden: boolean, identity: string): void => {
-          void this.saveTtsPrivacy(hidden, identity);
-        },
-        onShowSmartGestureFailure: (): void => this.showFeedbackToast('智慧手势偏好保存失败，请重试'),
-        onRequestClearTextCache: (identity: string): void => this.requestClearTextCache(identity),
-        onOpenDownloads: this.onOpenDownloads,
-        onRequestRestoreDefaults: (): void => this.requestRestoreDefaults(),
-        canOpenRenderMode: (generation: number): boolean => this.navigationPreferenceActionCurrent(generation),
-        canOpenControlPlacement: (identity: string): boolean =>
-          this.controlPlacementCurrent(identity) && !this.controlPlacementSaving && this.controlPlacementPending === 0,
-        ownsSelection: (identity: string | undefined): boolean => this.ownsSelection(identity),
-        onToggleSelection: (field: SettingsSelectField): void => this.toggleSelection(field),
-        onRetireSelection: (): void => this.retireSelection(),
-        onFinishSelectionClose: (identity: string): void => this.finishSelectionClose(identity),
-        onSelectControlPlacement: (index: number, identity: string): void => this.selectControlPlacement(index, identity),
-        boundedOverlayContent: (): void => { this.pendingFeedback(); },
-      });
-    }
-  }
-
-  @Builder
-  private backupPage() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset, variant: 'settingsGeneral',
-      scroller: this.backupScroller,
-      editingHost: this.backupEditingHost,
-      header: (): void => { this.backupPageHeader(); },
-      content: (): void => { this.backupPageContent(); },
-    });
-  }
-
-  @Builder
-  private backupPageHeader() {
-    PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
-      paneOriginX: this.embeddedWide ? this.paneOriginX : -1, paneWidthVp: this.embeddedWide && this.paneWidth > 0 ? this.paneWidth : -1,
-      title: '备份与恢复', onBack: (): void => { this.settingsRouteBack(); } });
-  }
-
-  @Builder
-  private backupPageContent() {
-    LocalRecoveryPanel({ navigationGeneration: this.navigationGeneration, showHeading: true, editingHost: this.backupEditingHost,
-      externalRestoreRevision: this.backupRestoreRevision,
-      externalBusy: this.webdavBackupBusy || this.systemMigrationSaving,
-      isOpeningCurrent: (): boolean => this.activeSection === 'backup' && this.isOpeningCurrent(),
-      isInputAllowed: (): boolean => this.backupInputIsCurrent() && !this.webdavBackupBusy && !this.systemMigrationSaving,
-      onBusyChange: (busy: boolean): void => {
-        if (this.activeSection === 'backup') this.backupBusy = busy;
-      } });
-    ReaderWebDavLibraryPanel({
-      navigationGeneration: this.navigationGeneration,
-      configurationId: String(this.webdavConfigRevision),
-      editingHost: this.backupEditingHost,
-      externalBusy: this.backupBusy || this.systemMigrationSaving,
-      isInputAllowed: (): boolean => this.backupInputIsCurrent() && !this.backupBusy && !this.systemMigrationSaving,
-      onOpenConfig: (): void => this.openWebDavConfigPage(),
-      onBusyChange: (busy: boolean): void => {
-        if (this.activeSection === 'backup') this.webdavBackupBusy = busy;
-      },
-      onRestoreStateChanged: (): void => {
-        if (this.activeSection === 'backup' && this.isOpeningCurrent()) this.backupRestoreRevision += 1;
-      },
-    });
-    this.systemMigrationCard();
-  }
-
-  @Builder
-  private systemMigrationCard() {
-    CategorySection({ title: '系统迁移' }) {
-      ReaderFormRow({ label: '包含本地原书', showTopDivider: false,
-        secondaryText: this.systemMigrationState === 'interrupted' ? '迁移待完成' : '',
-        actionEnabled: !this.anyBackupBusy() && !this.systemMigrationSaving,
-        onLabelAction: (): void => { void this.setSystemMigrationOriginals(!this.systemMigrationOriginals); } }) {
-        ReaderToggle({ value: this.systemMigrationOriginals, accessibilityLabel: '包含本地原书',
-          actionEnabled: !this.anyBackupBusy() && !this.systemMigrationSaving,
-          onToggle: (enabled: boolean): void => { void this.setSystemMigrationOriginals(enabled); } });
-      }
-    }
-  }
-
-  private anyBackupBusy(): boolean {
-    return this.backupBusy || this.webdavBackupBusy;
-  }
-
-  private async setSystemMigrationOriginals(enabled: boolean): Promise<void> {
-    if (this.systemMigrationSaving || this.anyBackupBusy() || !this.backupInputIsCurrent()) return;
+  private sectionChanged(): void {
+    if (!this.mounted) return;
+    this.licenseRequest += 1;
+    this.subpage = 'root';
+    this.alerts.retire();
+    if (this.activeSection === 'about') this.buildInfo = readReaderAppBuildInfo();
+    if (this.bridge.length > 0) this.onTemporaryBackBridge(undefined, this.bridge);
     const generation = this.navigationGeneration;
-    this.systemMigrationSaving = true;
-    try {
-      const application = ReaderRuntimeOwner.current().getUIAbilityContext().getApplicationContext();
-      await setReaderSystemMigrationIncludesOriginals(application, enabled);
-    } catch (_) {
-      this.showFeedbackToast('系统备份偏好保存失败，请重试', 'backup', generation);
-    } finally {
-      this.systemMigrationSaving = false;
-    }
+    const section = this.activeSection;
+    this.bridge = `settings:${generation}:${section}`;
+    this.onTemporaryBackBridge((): boolean => this.current(generation, section) && this.popSubpage(), this.bridge,
+      (): boolean => this.subpage !== 'root' || this.saving || this.localBusy || this.remoteBusy);
   }
-
-  private backupInputIsCurrent(): boolean {
-    return this.activeSection === 'backup' && this.settingsInputIsCurrent();
+  private current(generation: number = this.navigationGeneration, section: SettingsSection = this.activeSection): boolean {
+    return this.mounted && generation === this.navigationGeneration && section === this.activeSection &&
+      this.isOpeningCurrent() && this.isInputAllowed?.() !== false;
   }
-
-  private aboutDisplayInfo(): SettingsAboutDisplayInfo {
-    return {
-      statusAvailable: this.aboutInfo.status === 'available',
-      versionName: this.aboutInfo.versionName,
-      versionDisplay: readerAppBuildDisplay(this.aboutInfo),
-      versionCode: `${this.aboutInfo.versionCode}`,
-      appBuildId: this.aboutInfo.appBuildId,
-      appContentHash: this.aboutInfo.appContentHash,
-    };
+  private saveHome(): void { this.onHomeScrollDeparture(this.homeScroller.currentOffset().yOffset); }
+  private scrollHome(): void { if (this.mounted && this.activeSection === 'home') this.homeScroller.scrollEdge(Edge.Top); }
+  private popSubpage(): boolean {
+    if (this.subpage === 'root' || this.saving) return false;
+    this.licenseRequest += 1;
+    this.subpage = this.subpage === 'license' ? 'licenses' : 'root';
+    this.license = undefined;
+    return true;
   }
-
-  private aboutPageCurrent(identity: string): boolean {
-    return identity.length > 0 && identity === this.aboutPageId && this.mounted && this.activeSection === 'about' &&
-      this.isOpeningCurrent() && ReaderRuntimeOwner.isCurrent(this.themeOwner);
+  private back(): void {
+    if (!this.current() || this.saving || this.popSubpage()) return;
+    this.onBack();
   }
-
-  private prepareAboutSection(): void {
-    if (this.activeSection !== 'about') return;
-    this.retainedAboutId = `about:${++settingsSelectionGeneration}`;
-    this.aboutPageId = this.retainedAboutId;
-  }
-
-  private closeAboutPage(identity: string): void {
-    if (!this.aboutPageCurrent(identity) || !this.settingsInputIsCurrent()) return;
-    this.onSectionChange('home');
-  }
-
-  private showAboutFeedback(message: string, identity: string): void {
-    this.transientFeedback.show(() => this.getUIContext(), { message },
-      (): boolean => this.aboutPageCurrent(identity) && this.settingsInputIsCurrent());
-  }
-
-  private copyAboutBuild(identity: string): void {
-    if (!this.aboutPageCurrent(identity) || !this.settingsInputIsCurrent()) return;
-    const value = readerAppBuildCopy(this.aboutInfo);
-    if (!value) return;
-    try { copyReaderBuildIdentity(value); this.showAboutFeedback('已复制完整构建信息', identity); }
-    catch (_) { if (this.aboutPageCurrent(identity)) this.showAboutFeedback('复制失败，请重试', identity); }
-  }
-
-  private licensesPageCurrent(identity: string): boolean {
-    return identity !== '' && identity === this.licensesPageId && this.aboutPageCurrent(this.aboutPageId) &&
-      this.settingsInputIsCurrent();
-  }
-
-  private openLicensesPage(identity: string): void {
-    if (!this.aboutPageCurrent(identity) || !this.settingsInputIsCurrent() || this.settingsSubroute() !== 'settings-about') return;
-    this.retainedLicensesId = `licenses:${++settingsSelectionGeneration}`;
-    this.licensesPageId = this.retainedLicensesId;
-  }
-
-  private closeLicensesPage(): void {
-    this.licensesPageId = '';
-    this.licensesBackHandler = undefined;
-  }
-
-  private webdavConfigPageCurrent(identity: string): boolean {
-    return identity !== '' && identity === this.webdavConfigPageId && this.activeSection === 'backup' &&
-      this.settingsInputIsCurrent();
-  }
-
-  private openWebDavConfigPage(): void {
-    if (!this.backupInputIsCurrent() || this.anyBackupBusy()) return;
-    this.retainedWebdavConfigId = `webdav-config:${++settingsSelectionGeneration}`;
-    this.webdavConfigPageId = this.retainedWebdavConfigId;
-  }
-
-  private closeWebDavConfigPage(): void {
-    this.webdavConfigPageId = '';
-  }
-
-  private settingsNavigationCurrent(): boolean {
-    return this.mounted && this.activeSection === 'general' && !this.resetInFlight &&
-      ReaderRuntimeOwner.isCurrent(this.themeOwner);
-  }
-
-  private settingsInputIsCurrent(identity: string = this.temporaryBackIdentity): boolean {
-    return this.appForeground && this.mounted && identity === this.temporaryBackIdentity && this.isOpeningCurrent() &&
-      (this.isInputAllowed?.() ?? true);
-  }
-
-  private generalConfirmationCurrent(identity: string): boolean {
-    return identity === this.temporaryBackIdentity && this.settingsNavigationCurrent() && this.developerPageId === '';
-  }
-
-  private developerPageCurrent(identity: string): boolean {
-    return identity.length > 0 && identity === this.developerPageId && this.aboutPageCurrent(this.aboutPageId);
-  }
-
-  private messagePreviewCurrent(identity: string): boolean {
-    return identity.length > 0 && identity === this.messagePreviewId && this.developerPageCurrent(this.developerPageId);
-  }
-
-  private openDeveloperPage(identity: string): void {
-    if (!this.aboutPageCurrent(identity) || !this.settingsInputIsCurrent() || this.settingsSubroute() !== 'settings-about' ||
-      (!this.developerToolsUnlocked && !this.developerModeValue)) return;
-    this.nativeAlertOwner.retire();
-    this.retireSelection(true);
-    this.appThemeControlGeneration += 1;
-    this.retainedDeveloperId = `developer:${++settingsSelectionGeneration}`;
-    this.developerPageId = this.retainedDeveloperId;
-  }
-
-  private openMessagePreview(identity: string): void {
-    if (!this.developerPageCurrent(identity) || this.messagePreviewId !== '') return;
-    this.messagePreviewBackHandler = undefined;
-    this.retainedMessagePreviewId = `message-preview:${++settingsSelectionGeneration}`;
-    this.messagePreviewId = this.retainedMessagePreviewId;
-  }
-
-  private closeMessagePreview(identity: string): void {
-    if (identity.length === 0 || identity !== this.messagePreviewId) return;
-    this.messagePreviewId = '';
-    this.messagePreviewBackHandler = undefined;
-  }
-
-  private retireDeveloperPages(): void {
-    this.closeMessagePreview(this.messagePreviewId);
-    this.developerPageId = '';
-  }
-
-  private onActiveSectionChanged(): void {
-    this.backupBusy = false;
-    this.webdavBackupBusy = false;
-    if (this.activeSection === 'backup') {
-      try { this.backupScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Backup Scroll may not be bound yet when the section switches. */ }
-    }
-    this.onAppearanceSaveHostChanged();
-    this.appThemeControlGeneration += 1;
-    this.resetSectionRevision += 1;
-    if (this.aboutPageId.length > 0) this.transientFeedback.reset();
-    this.aboutPageId = '';
-    this.closeLicensesPage();
-    this.closeWebDavConfigPage();
-    this.nativeAlertOwner.retire();
-    this.retireResetDialog();
-    this.retireSelection(true);
-    this.retireDeveloperPages();
-    if (this.mounted) this.prepareAboutSection();
-  }
-
-  private toggleDeveloperBoundary(value: boolean, identity: string): void {
-    if (!this.developerPageCurrent(identity) || this.messagePreviewId !== '') return;
-    this.toggleSetting('developerMode', value);
-  }
-
-  private hideDeveloperTools(identity: string): void {
-    if (!this.developerPageCurrent(identity) || this.messagePreviewId !== '' || !this.settingCanToggle(this.temporaryBackIdentity)) return;
-    this.developerToolsUnlocked = false;
-    if (this.developerModeValue) this.toggleSetting('developerMode', false);
-    this.retireDeveloperPages();
-  }
-
-  private openHomeDestination(pane: SettingsPane): void {
-    // Read before the destination retires this opening and detaches its Scroll.
-    try { this.onHomeScrollDeparture(this.homeScroller.currentOffset().yOffset); }
-    catch (_detached) { /* Home Scroll may already be detached; departure offset is optional. */ }
+  private open(pane: SettingsPane): void {
+    if (!this.current() || this.activeSection !== 'home') return;
+    this.saveHome();
     switch (pane) {
-      case 'general':
-      case 'backup':
-      case 'about': this.onSectionChange(pane); break;
+      case 'general': this.onSectionChange('general'); break;
+      case 'backup': this.onSectionChange('backup'); break;
+      case 'about': this.onSectionChange('about'); break;
       case 'source': this.onOpenSourceManagement(); break;
       case 'rulesManagement': this.onOpenRulesManagement(); break;
-      case 'sync': this.onOpenSync(); break;
       case 'bookshelfSettings': this.onOpenBookshelfSettings(); break;
       case 'downloads': this.onOpenDownloads(); break;
+      case 'sync': this.onOpenSync(); break;
     }
   }
-
-  private recovery(): ReaderRecoveryView { return readerRecoveryView(this.operation.receipt, this.operation.readFacts); }
-
-  private recoveryActionIdentities(): string[] {
-    return settingsRecoveryActionIdentities(this.temporaryBackIdentity, this.recovery(), this.operation, this.cacheCleanup);
+  private title(route: ReaderRouteSurfaceKey): string {
+    if (route === 'settings-licenses') return this.license?.label ?? '开源许可与声明';
+    if (route === 'settings-general') return '通用设置';
+    if (route === 'settings-backup') return '备份与恢复';
+    if (route === 'settings-about') return '关于 Reader';
+    return '设置';
   }
-
-  private showReadRecovery(): boolean {
-    return !settingsHasPendingSettings(this.operation) && this.recovery().canRetry;
+  private rootRoute(): ReaderRouteSurfaceKey {
+    if (this.activeSection === 'general') return 'settings-general';
+    if (this.activeSection === 'backup') return 'settings-backup';
+    if (this.activeSection === 'about') return 'settings-about';
+    return 'settings-home';
   }
-
-  private readRecoveryIdentities(): string[] {
-    return this.recoveryActionIdentities().filter((identity: string): boolean => settingsRecoveryActionKind(identity) === 'read');
+  private route(): ReaderRouteSurfaceKey {
+    if (this.subpage === 'webdav' && this.activeSection === 'backup') return 'settings-webdav-config';
+    if (this.activeSection === 'about' && (this.subpage === 'license' || this.subpage === 'licenses')) return 'settings-licenses';
+    return this.rootRoute();
   }
-
-  private recoveryActionCurrent(identity: string): boolean {
-    return this.mounted && ReaderRuntimeOwner.isCurrent(this.themeOwner) && this.recoveryActionIdentities().includes(identity);
+  private routeBack(): boolean {
+    if (!this.current() || this.saving || this.localBusy || this.remoteBusy) return false;
+    if (this.popSubpage()) return true;
+    if (this.activeSection === 'home') return false;
+    if (this.embeddedWide) this.onBack();
+    else this.onSectionChange('home');
+    return true;
   }
-
-  private dispatchRecoveryAction(identity: string): void {
-    if (!this.settingsInputIsCurrent() || this.openSelect !== '' || this.resetInFlight || !this.recoveryActionCurrent(identity)) return;
-    const generation = settingsRecoveryActionGeneration(identity);
-    const kind = settingsRecoveryActionKind(identity);
-    if (kind === 'read') this.onReconcile(generation);
-    else if (kind === 'accepted') this.onRetryAccepted(generation);
-    else if (kind === 'cache-read') this.onReconcileCache(generation);
-    else if (kind === 'cache-continue') this.onContinueCache(generation);
-  }
-
-  @Builder
-  private operationFeedback() {
-    SettingsOperationFeedback({
-      resetInFlight: this.resetInFlight,
-      cacheBusy: this.cacheCleanup?.busy === true,
-      cacheMessage: this.cacheCleanup?.operation.message ?? '',
-      showReadRecovery: this.showReadRecovery(),
-      readRecoveryIdentities: this.readRecoveryIdentities(),
-      onDispatchRecovery: (identity: string): void => this.dispatchRecoveryAction(identity),
-    });
-  }
-
-  private onAppearanceSaveHostChanged(): void {
-    const owner = this.themeOwner;
-    if (this.mounted && owner !== undefined && ReaderRuntimeOwner.isCurrent(owner))
-      this.updateAppearanceSaveRecovery(owner, owner.getAppearanceStore().saveState());
-  }
-
-  private updateAppearanceSaveRecovery(owner: ReaderRuntimeOwner, state: ReaderAppearanceSaveState): void {
-    if (!this.mounted || owner !== this.themeOwner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-    const identity = JSON.stringify([this.temporaryBackIdentity, this.navigationGeneration, this.activeSection, state.revision]);
-    const generation = identity === this.appearanceSaveRecoveryIdentity ? this.appearanceSaveRecovery.generation :
-      this.appearanceSaveRecovery.generation + 1;
-    this.appearanceSaveRecoveryIdentity = identity;
-    this.appearanceSaveRevision = state.revision;
-    this.appearanceSaveRecoveryBusy = state.retrying;
-    this.appearanceSaveRecovery = { visible: state.unconfirmed,
-      message: state.unconfirmed ? '外观设置保存尚未确认，当前选择已保留。' : '',
-      canRetry: state.canRetry, generation };
-  }
-
-  private retryAppearanceSave(identity: string, generation: number): void {
-    if (!this.settingsInputIsCurrent() || this.openSelect !== '' || this.resetInFlight ||
-      identity !== this.appearanceSaveRecoveryIdentity || generation !== this.appearanceSaveRecovery.generation ||
-      identity !== JSON.stringify([this.temporaryBackIdentity, this.navigationGeneration, this.activeSection, this.appearanceSaveRevision])) return;
-    const owner = this.themeOwner;
-    if (owner === undefined || !ReaderRuntimeOwner.isCurrent(owner)) return;
-    const store = owner.getAppearanceStore();
-    const state = store.saveState();
-    if (!state.canRetry || state.revision !== this.appearanceSaveRevision) return;
-    void store.retrySave(state.revision).catch((_error: Error): void => { /* The original Store retains and republishes recovery. */ });
-  }
-
-  private pendingFeedbackVisible(): boolean {
-    return this.settingsInputIsCurrent() && !this.resetInFlight && this.openSelect === '' &&
-      (settingsHasPendingSettings(this.operation) || settingsHasPendingCleanup(this.cacheCleanup) ||
-        this.appearanceSaveRecovery.visible || this.hasPendingControlPlacement() || this.hasPendingNavigationAppearance());
-  }
-
-  private hasPendingNavigationAppearance(): boolean {
-    return this.activeSection === 'general' && this.navigationSavePending;
-  }
-
-  private navigationPreferenceActionCurrent(generation: number): boolean {
-    return generation === this.navigationGeneration && this.settingsInputIsCurrent() &&
-      this.settingsNavigationCurrent() && this.openSelect === '' && this.resetDialogTicket === 0 && !this.navigationSaving;
-  }
-
-  private async applyNavigationPreference(generation: number, change?: ReaderNavigationPreferenceChange): Promise<void> {
-    if (!this.navigationPreferenceActionCurrent(generation) || this.navigationSavePending !== (change === undefined)) return;
-    this.navigationSaving = true;
-    try {
-      if (change === undefined) await ReaderNavigationAppearancePreferences.retry();
-      else await ReaderNavigationAppearancePreferences.save(change);
-    } catch (_) { /* The preference owner retains the original write for retry. */ }
-    finally { this.navigationSaving = false; }
-  }
-
-  @Builder
-  private pendingFeedback() {
-    SettingsPendingFeedbackGroup({
-      props: settingsBuildPendingFeedbackProps({
-        temporaryBackIdentity: this.temporaryBackIdentity,
-        navigationGeneration: this.navigationGeneration,
-        operation: this.operation,
-        cacheCleanup: this.cacheCleanup,
-        recoveryView: this.recovery(),
-        appearanceView: this.appearanceSaveRecovery,
-        appearanceIdentity: this.appearanceSaveRecoveryIdentity,
-        appearanceBusy: this.appearanceSaveRecoveryBusy,
-        hasPendingNavigationAppearance: this.hasPendingNavigationAppearance(),
-        navigationSaving: this.navigationSaving,
-        hasPendingControlPlacement: this.hasPendingControlPlacement(),
-        controlPlacementHostIdentity: this.controlPlacementHostIdentity(),
-        controlPlacementPending: this.controlPlacementPending,
-        controlPlacementSaving: this.controlPlacementSaving,
-      }),
-      onDispatchRecovery: (identity: string): void => this.dispatchRecoveryAction(identity),
-      onRetryAppearance: (identity: string, generation: number): void => this.retryAppearanceSave(identity, generation),
-      onRetryNavigationAppearance: (generation: number): void => { void this.applyNavigationPreference(generation); },
-      onRetryControlPlacement: (ticket: string, generation: number): void => this.retryControlPlacement(ticket, generation),
-    });
-  }
-
-  private buildMainShellState(route: ReaderRouteSurfaceKey): SettingsMainShellState {
-    return {
-      activeSection: route === 'settings-home' ? 'home' : 'general',
-      routeCurrent: route === this.settingsSubroute(),
-      embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      homeScrollY: this.homeScrollY,
-      navigationGeneration: this.navigationGeneration,
-      sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
-      homeScrollTopRequest: this.homeScrollTopRequest,
-      hostPaneWidth: this.paneWidth,
-      expandedLayout: this.expandedLayout,
-      wideWindow: this.wideWindow,
-      temporaryBackIdentity: this.temporaryBackIdentity,
-      appThemeControlIdentity: this.appThemeControlIdentity(),
-      controlPlacementHostIdentity: this.controlPlacementHostIdentity(),
-      tapBottomScrollTopValue: this.tapBottomScrollTopValue,
-      crashLogValue: this.crashLogValue,
-      wideNavigationRailValue: this.wideNavigationRailValue,
-      controlPlacementPending: this.controlPlacementPending,
-      controlPlacementSaving: this.controlPlacementSaving,
-      toggleBusy: this.settingToggleBusy(),
-      tapBottomCanToggle: this.settingBusinessCanToggle('tapBottomScrollTop'),
-      reduceMotionCanToggle: this.settingBusinessCanToggle('reduceMotion'),
-      wideRailCanToggle: this.settingBusinessCanToggle('wideNavigationRail'),
-      crashLogCanToggle: this.settingBusinessCanToggle('crashLog'),
-      resetInFlight: this.resetInFlight,
-      resetTriggerId: this.resetTriggerId(this.temporaryBackIdentity),
-      showReadRecovery: this.showReadRecovery(),
-      readRecoveryIdentities: this.readRecoveryIdentities(),
-      ttsHideLockScreenTitle: this.ttsHideLockScreenTitle,
-      ttsPrivacySaving: this.ttsPrivacySaving,
-      boundedOverlayVisible: route === this.settingsSubroute() && this.pendingFeedbackVisible(),
-      openSelect: this.openSelect,
-      selectionField: this.selectionField,
-      selectionId: this.selectionId,
-      controlAlignment: this.controlAlignment,
-      operation: this.operation,
-      cacheCleanup: this.cacheCleanup,
-    };
-  }
-
-  private onOperationChanged(): void {
-    const identity = settingsOperationFeedbackIdentity(this.operation);
-    if (!this.mounted || identity === this.lastOperationFeedback) return;
-    this.lastOperationFeedback = identity;
-    if (this.operation.action === 'reset' && (this.activeSection !== 'general' || !this.isOpeningCurrent())) return;
-    if (this.operation.receipt?.facts.fact === 'refreshing' || this.operation.readFacts?.fact === 'refreshing') {
-      this.lastOperationToast = '';
-      return;
-    }
-    const writeNotDispatched = this.operation.action !== 'reset' &&
-      this.operation.receipt?.receipt.fact === 'notDispatched';
-    if (!settingsHasPendingSettings(this.operation) && this.recovery().visible && (writeNotDispatched ||
-      this.operation.readFacts?.fact === 'refreshFailed' || this.operation.receipt?.receipt.fact === 'confirmedRefreshFailed')) {
-      const message = writeNotDispatched ? '当前设置未保存，请重试' : this.recovery().message;
-      if (message !== this.lastOperationToast) { this.lastOperationToast = message; this.showFeedbackToast(message); }
-    }
-  }
-
-  private showFeedbackToast(message: string, section: SettingsSection = 'general',
-    generation: number = this.navigationGeneration): void {
-    const identity = this.temporaryBackIdentity;
-    const current = (): boolean => this.activeSection === section && this.navigationGeneration === generation &&
-      this.settingsInputIsCurrent(identity);
-    if (message.length === 0 || !current()) return;
-    try { this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS }, current); } catch (_) { /* Feedback toast is best-effort; the page may have lost its UI context. */ }
-  }
-  private selectControlPlacement(index: number, identity: string): void {
-    const current = (): boolean => this.controlPlacementCurrent(identity);
-    if (!current() || this.controlPlacementSaving || this.controlPlacementPending !== 0 ||
-      !Number.isInteger(index) || index < 0 || index > 2) return;
-    this.controlPlacementSaving = true;
-    void ReaderControlPlacementPreferences.select(readerControlAlignment(['left', 'center', 'right'][index]), current)
-      .then((result): void => {
-        if (result === 'notDispatched' && current()) this.showFeedbackToast('控制栏位置未保存，请重试');
-      }).finally((): void => { this.controlPlacementSaving = false; });
-  }
-
-  private hasPendingControlPlacement(): boolean {
-    return this.controlPlacementPending > 0 && this.controlPlacementCurrent(this.controlPlacementHostIdentity());
-  }
-
-  private retryControlPlacement(ticket: string, generation: number): void {
-    const identity = (JSON.parse(ticket) as string[])[0];
-    const current = (): boolean => this.controlPlacementCurrent(identity) && this.controlPlacementPending === generation;
-    if (this.controlPlacementSaving || generation <= 0 || generation !== Number((JSON.parse(ticket) as string[])[1]) || !current()) return;
-    this.controlPlacementSaving = true;
-    void ReaderControlPlacementPreferences.retry(generation, current)
-      .finally((): void => { this.controlPlacementSaving = false; });
-  }
-
-  private controlPlacementHostIdentity(): string {
-    return JSON.stringify([this.temporaryBackIdentity, this.navigationGeneration]);
-  }
-
-  private controlPlacementCurrent(identity: string): boolean {
-    return identity === this.controlPlacementHostIdentity() && this.settingsInputIsCurrent() && this.settingsNavigationCurrent() &&
-      this.developerPageId === '' && this.openSelect === '';
-  }
-
-  private async saveTtsPrivacy(hidden: boolean, identity: string): Promise<void> {
-    const current = (): boolean => this.activeSection === 'general' && this.settingsInputIsCurrent(identity);
-    if (!current() || this.ttsPrivacySaving) return;
-    this.ttsPrivacySaving = true;
-    try {
-      await ReaderTtsPrivacyPreferences.setHidden(hidden, current);
-    } catch (_) {
-      if (current()) this.showFeedbackToast('锁屏隐私偏好保存失败，请重试');
-    } finally {
-      this.ttsPrivacySaving = false;
-    }
-  }
-  private onSnapshotChanged(): void {
-    this.syncSnapshotValues();
-  }
-
-  private syncSnapshotValues(): void {
-    this.tapBottomScrollTopValue = this.snapshot.tapBottomScrollTop;
-    this.crashLogValue = this.snapshot.crashLog;
-    this.developerModeValue = this.snapshot.developerMode;
-    this.wideNavigationRailValue = this.snapshot.wideNavigationRail;
-  }
-
-  private settingToggleBusy(): boolean {
-    return this.operation.receipt?.facts.fact === 'refreshing';
-  }
-
-  private settingBusinessCanToggle(key?: GeneralSettingsKey): boolean {
-    return (key !== 'reduceMotion' || !this.systemReduceMotion) &&
-      !this.resetInFlight && !this.settingToggleBusy() && this.operation.receipt?.receipt.confirmation !== 'unknown';
-  }
-
-  private settingCanToggle(identity: string, key?: GeneralSettingsKey): boolean {
-    return this.settingsInputIsCurrent(identity) && ReaderRuntimeOwner.isCurrent(this.themeOwner) &&
-      this.settingBusinessCanToggle(key);
-  }
-
-  private toggleSetting(
-    key: GeneralSettingsKey | SettingsToggleKey,
-    value: boolean,
-    identity: string = this.temporaryBackIdentity,
-  ): void {
-    if (!this.settingCanToggle(identity, key)) return;
-    if (key === 'wideNavigationRail' && !isReaderProductSurfaceEnabled('wideNavigationRail')) return;
-    // The Settings owner publishes the accepted snapshot before/after its
-    // actual IO. The page never paints an unaccepted optimistic mirror.
-    this.lastOperationToast = '';
-    this.onToggle(key, value);
-  }
-
-  private appThemeControlIdentity(): string {
-    return `${this.temporaryBackIdentity}:theme:${this.appThemeControlGeneration}`;
-  }
-
-  private appThemeControlIsCurrent(identity: string): boolean {
-    return identity === this.appThemeControlIdentity() && this.settingsNavigationCurrent() &&
-      this.developerPageId === '' && this.isOpeningCurrent();
-  }
-
-  private selectAppTheme(index: number, identity: string): void {
-    const current = (): boolean => this.appThemeControlIsCurrent(identity);
-    if (!this.settingsInputIsCurrent() || !current() || (index !== 0 && index !== 1 && index !== 2)) return;
-    void this.onSelectAppTheme(index === 0 ? 'system' : index === 1 ? 'day' : 'night')
-      .catch((error: Error): void => {
-        if (!current() || error instanceof ReaderAppearanceSaveUnconfirmedError) return;
-        try { this.transientFeedback.show(() => this.getUIContext(), {
-          message: '主题暂时无法修改，请重试',
-        }, (): boolean => current()); } catch (_notice) { /* Feedback cannot rewrite the accepted choice. */ }
+  build() {
+    ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: 'push',
+      surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
+      extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
+      backGestureEnabled: this.isOpeningCurrent() && !this.saving && !this.localBusy && !this.remoteBusy,
+      content: (route: ReaderRouteSurfaceKey): void => { this.scene(route); }, onBack: (): boolean => this.routeBack() })
+      .onAreaChange((_old: Area, next: Area): void => {
+        this.paneWidth = readerPageAreaLength(next.width);
+        this.paneX = readerPageAreaLength(next.globalPosition.x);
       });
   }
-
-  private requestClearTextCache(identity: string): void {
-    const current = (): boolean => this.canClearTextCache(identity);
+  @Builder private scene(route: ReaderRouteSurfaceKey) {
+    if (route === 'settings-webdav-config') {
+      ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editing, onBack: (): void => this.back(),
+        onSaved: (): void => {
+          if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
+        } });
+    } else {
+      Column() {
+        ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,
+          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
+          scroller: route === 'settings-home' ? this.homeScroller : this.pageScroller,
+          initialScrollY: route === 'settings-home' ? this.homeScrollY : 0, editingHost: this.editing,
+          boundedOverlayVisible: route === 'settings-general' && this.activeSection === 'general' && !this.saving && this.hasRecovery(),
+          boundedOverlayContent: (): void => { this.recovery(); },
+          header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
+        if (!this.embeddedWide && route === 'settings-home' && this.sharedBottomNavigationHeight >= 0) {
+          Row().height(this.sharedBottomNavigationHeight).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+        }
+      }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+    }
+  }
+  @Builder private header(route: ReaderRouteSurfaceKey) {
+    PageBackBar({ title: this.title(route), floating: true, centered: true, elevation: 'floating',
+      showBack: route === 'settings-licenses' || !this.embeddedWide && route !== 'settings-home',
+      paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
+      onBack: (): void => { if (this.route() === route) this.routeBack(); } });
+  }
+  @Builder private content(route: ReaderRouteSurfaceKey) {
+    if (route === 'settings-licenses') { this.licenses(); }
+    else if (route === 'settings-home') {
+      ForEach(settingsNavigationGroups(), (group: SettingsNavigationGroup): void => {
+        CategorySection({ title: group.label }) {
+          ForEach(group.items, (row: SettingsNavigationItem): void => {
+            ReaderFormRow({ label: row.label, disclosure: true, actionId: row.actionId ?? '',
+              icon: $r(`app.media.${row.icon}${this.scheme === 'night' ? '_theme_night' : ''}`),
+              onAction: (): void => this.open(row.id) });
+          }, (row: SettingsNavigationItem): string => row.id);
+        }
+      }, (group: SettingsNavigationGroup): string => group.id);
+    } else if (route === 'settings-general') { this.general(); }
+    else if (route === 'settings-backup') { this.backup(); }
+    else { this.about(); }
+  }
+  @Builder private general() {
+    CategorySection({ title: '外观与显示' }) {
+      ReaderFormRow({ label: 'App 主题', showTopDivider: false }) {
+        ReaderSegmentedControl({ options: ['跟随系统', '浅色', '深色'], selectedIndex: this.theme === 'day' ? 1 : this.theme === 'night' ? 2 : 0,
+          accessibilityLabel: 'App 主题', onSelect: (index: number): void => {
+            const generation = this.navigationGeneration;
+            void this.change(generation, (): Promise<void> => this.onSelectAppTheme(THEMES[index]), '主题暂时无法修改');
+          } });
+      }
+      this.switchRow('系统原生外观', isReaderNativeChromeStyle(this.navigation), this.saving || this.navigationPending, (enabled: boolean): void => {
+        const change: ReaderNavigationPreferenceChange = { override: enabled ? 'systemNative' : 'unset' };
+        void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '原生外观暂未保存');
+      });
+      ReaderFormRow({ label: '渲染模式' }) {
+        ReaderSegmentedControl({ options: ['效果优先', '性能优先'], selectedIndex: this.navigation.renderMode === 'performance' ? 1 : 0,
+          actionEnabled: !this.saving && !this.navigationPending, accessibilityLabel: '渲染模式', onSelect: (index: number): void => {
+            const change: ReaderNavigationPreferenceChange = { renderMode: index === 1 ? 'performance' : 'quality' };
+            void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '渲染模式暂未保存');
+          } });
+      }
+      this.switchRow('减少动态效果', this.systemMotion || this.snapshot.reduceMotion, this.saving || this.systemMotion,
+        (value: boolean): void => this.onToggle('reduceMotion', value));
+      if (this.navigationPending) {
+        ReaderFormRow({ label: '继续保存导航外观', onAction: (): void => {
+          void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.retry(), '导航外观暂未保存');
+        } });
+      }
+    }
+    CategorySection({ title: '交互与布局' }) {
+      this.switchRow('点击当前底栏回顶部', this.snapshot.tapBottomScrollTop, this.saving,
+        (value: boolean): void => this.onToggle('tapBottomScrollTop', value));
+      if (this.wideWindow && isReaderProductSurfaceEnabled('wideNavigationRail')) {
+        this.switchRow('宽屏使用侧边导航', this.snapshot.wideNavigationRail, this.saving,
+          (value: boolean): void => this.onToggle('wideNavigationRail', value));
+      }
+      if (this.wideWindow) {
+        ReaderFormRow({ label: '宽屏控制栏默认位置' }) {
+          ReaderSegmentedControl({ options: ['左侧', '居中', '右侧'], selectedIndex: this.alignment === 'left' ? 0 : this.alignment === 'right' ? 2 : 1,
+            accessibilityLabel: '宽屏控制栏默认位置', actionEnabled: !this.saving && this.controlPending === 0,
+            onSelect: (index: number): void => {
+              const generation = this.navigationGeneration;
+              void this.change(generation, async (): Promise<void> => {
+                await ReaderControlPlacementPreferences.select(ALIGNMENTS[index], (): boolean => this.current(generation, 'general'));
+              }, '控制栏位置暂未保存');
+            } });
+        }
+        if (this.controlPending > 0) {
+          ReaderFormRow({ label: '继续保存控制栏位置', onAction: (): void => {
+            const generation = this.navigationGeneration;
+            const pending = this.controlPending;
+            void this.change(generation, async (): Promise<void> => {
+              await ReaderControlPlacementPreferences.retry(pending, (): boolean => this.current(generation, 'general'));
+            }, '控制栏位置暂未保存');
+          } });
+        }
+      }
+      if (readerHarmonyCapabilities().api26) {
+        this.switchRow('智慧手势', this.gestures.enabled, this.saving, (enabled: boolean): void => this.saveGesture(enabled, this.gestures.tapAction));
+        if (this.gestures.enabled) {
+          ReaderFormRow({ label: '敲一敲' }) {
+            ReaderSegmentedControl({ options: ['下一页', '控制栏'], selectedIndex: this.gestures.tapAction === 'next' ? 0 : 1,
+              actionEnabled: !this.saving, accessibilityLabel: '敲一敲',
+              onSelect: (index: number): void => this.saveGesture(true, GESTURES[index]) });
+          }
+        }
+      }
+      this.switchRow('锁屏隐藏朗读书名', this.hiddenTitle, this.saving, (hidden: boolean): void => {
+        const generation = this.navigationGeneration;
+        void this.change(generation, (): Promise<void> => ReaderTtsPrivacyPreferences.setHidden(hidden,
+          (): boolean => this.current(generation, 'general')), '朗读隐私暂未保存');
+      });
+    }
+    CategorySection({ title: '存储与维护' }) {
+      ReaderFormRow({ label: '清理阅读缓存', secondaryText: this.cacheCleanup?.operation.message ?? '',
+        actionEnabled: !this.saving && this.cacheCleanup?.busy !== true && this.cacheCleanup?.confirmation !== 'unknown',
+        onAction: (): void => this.requestClearTextCache() });
+      ReaderFormRow({ label: '下载管理', disclosure: true, onAction: (): void => { if (this.current()) this.onOpenDownloads(); } });
+      ReaderFormRow({ label: '恢复默认设置', actionId: 'reader-settings-restore-defaults',
+        actionEnabled: !this.saving, onAction: (): void => this.requestRestoreDefaults() });
+    }
+  }
+  @Builder private switchRow(label: string, value: boolean, blocked: boolean, change: (value: boolean) => void) {
+    ReaderFormRow({ label, actionEnabled: !blocked, onLabelAction: (): void => { if (this.current() && !blocked) change(!value); } }) {
+      ReaderToggle({ value, accessibilityLabel: label, inputIdentity: `${this.navigationGeneration}:${label}`,
+        actionEnabled: !blocked, onToggle: (next: boolean): void => { if (this.current() && !blocked) change(next); } });
+    }
+  }
+  private hasRecovery(): boolean {
+    return readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible || this.cacheCleanup?.operation.canRetry === true;
+  }
+  @Builder private recovery() {
+    if (readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible) {
+      ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对设置',
+        secondaryActionLabel: this.operation.canRetryAccepted ? '继续保存' : '',
+        onReconcile: (generation: number): void => { if (this.current()) this.onReconcile(generation); },
+        onSecondaryAction: (generation: number): void => { if (this.current()) this.onRetryAccepted(generation); } });
+    }
+    if (this.cacheCleanup?.operation.canRetry === true) {
+      ReaderRecoveryNotice({ view: this.cacheRecovery(), actionLabel: '核对原清理',
+        onReconcile: (generation: number): void => { if (this.current()) this.onReconcileCache(generation); } });
+    }
+  }
+  private cacheRecovery(): ReaderRecoveryView {
+    const operation = this.cacheCleanup?.operation;
+    return { visible: true, canRetry: operation?.canRetry === true, message: operation?.message ?? '', generation: operation?.generation ?? 0 };
+  }
+  @Builder private backup() {
+    LocalRecoveryPanel({ navigationGeneration: this.navigationGeneration, showHeading: true, editingHost: this.editing,
+      externalRestoreRevision: this.restoreRevision, externalBusy: this.remoteBusy || this.saving,
+      isOpeningCurrent: (): boolean => this.isOpeningCurrent() && this.activeSection === 'backup',
+      isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.remoteBusy && !this.saving,
+      onBusyChange: (busy: boolean): void => { this.localBusy = busy; } });
+    ReaderWebDavLibraryPanel({ navigationGeneration: this.navigationGeneration, configurationId: String(this.configRevision),
+      editingHost: this.editing, externalBusy: this.localBusy || this.saving,
+      isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
+      onOpenConfig: (): void => { if (this.current() && !this.localBusy && !this.remoteBusy) this.subpage = 'webdav'; },
+      onBusyChange: (busy: boolean): void => { this.remoteBusy = busy; },
+      onRestoreStateChanged: (): void => { if (this.current()) this.restoreRevision += 1; } });
+    CategorySection({ title: this.migrationState === 'interrupted' ? '系统迁移待完成' : '系统迁移' }) {
+      this.switchRow('包含本地原书', this.migrationOriginals, this.saving || this.localBusy || this.remoteBusy, (enabled: boolean): void => {
+        void this.change(this.navigationGeneration, async (): Promise<void> => {
+          const app = ReaderRuntimeOwner.current().getUIAbilityContext().getApplicationContext();
+          await setReaderSystemMigrationIncludesOriginals(app, enabled);
+        }, '系统迁移偏好暂未保存');
+      });
+    }
+  }
+  @Builder private about() {
+    CategorySection({ title: 'Reader' }) {
+      ReaderFormRow({ label: '版本', secondaryText: readerAppBuildDisplay(this.buildInfo), showTopDivider: false,
+        onAction: (): void => this.copyBuild() });
+      ReaderFormRow({ label: '查看开源许可与声明', disclosure: true, onAction: (): void => {
+        if (this.current()) this.subpage = 'licenses';
+      } });
+    }
+  }
+  @Builder private licenses() {
+    if (this.subpage === 'licenses') {
+      CategorySection({ title: '许可文件' }) {
+        ForEach(LICENSES, (document: LicenseDocument): void => {
+          ReaderFormRow({ label: document.label, disclosure: true, onAction: (): void => { void this.openLicense(document); } });
+        }, (document: LicenseDocument): string => document.path);
+      }
+    } else if (this.licenseLoading || this.licenseText.length === 0) {
+      ReaderPageState({ loading: this.licenseLoading, message: this.licenseLoading ? '正在读取许可文件' : '许可文件暂时无法读取',
+        actionLabel: this.licenseLoading ? '' : '重试', onAction: (): void => {
+          if (this.license !== undefined) void this.openLicense(this.license);
+        } });
+    } else {
+      Text(this.licenseText).width('100%').padding(12).wordBreak(WordBreak.BREAK_WORD).fontColor(readerAppColor('TOK_INK', this.scheme));
+    }
+  }
+  private async openLicense(document: LicenseDocument): Promise<void> {
+    if (!this.current()) return;
+    const ticket = ++this.licenseRequest;
+    this.license = document;
+    this.subpage = 'license';
+    this.licenseLoading = true;
+    this.licenseText = '';
+    try {
+      const data = await this.getUIContext().getHostContext()?.resourceManager.getRawFileContent(document.path);
+      if (data !== undefined && ticket === this.licenseRequest) this.licenseText = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(data);
+    } catch (_) { /* The shared page state offers retry. */ }
+    finally { if (ticket === this.licenseRequest) this.licenseLoading = false; }
+  }
+  private copyBuild(): void {
+    const text = readerAppBuildCopy(this.buildInfo);
+    if (!this.current() || text.length === 0) return;
+    try { copyReaderBuildIdentity(text); this.notice('已复制构建信息'); }
+    catch (_) { this.notice('暂时无法复制构建信息'); }
+  }
+  private saveGesture(enabled: boolean, tapAction: ReaderSmartTapAction): void {
+    const generation = this.navigationGeneration;
+    const value: ReaderSmartGestureSettings = { enabled, tapAction };
+    void this.change(generation, (): Promise<void> => ReaderSmartGesturePreferences.select(value,
+      (): boolean => this.current(generation, 'general')), '智慧手势暂未保存');
+  }
+  private async change(generation: number, action: () => Promise<void>, failure: string): Promise<void> {
+    const section = this.activeSection;
+    if (this.saving || !this.current(generation, section)) return;
+    this.saving = true;
+    try { await action(); }
+    catch (_) { if (this.current(generation, section)) this.notice(failure); }
+    finally { this.saving = false; }
+  }
+  private requestClearTextCache(): void {
+    this.confirm('清理文字缓存', '清理可重新获取的文字正文与正文图片。保留下载、书籍、阅读进度和书签。', '清理',
+      (): void => { if (this.cacheCleanup?.busy !== true && this.cacheCleanup?.confirmation !== 'unknown') void this.onClearCache(); });
+  }
+  private requestRestoreDefaults(): void {
+    this.confirm('恢复默认设置', '恢复应用、阅读、书架和朗读的默认配置。', '恢复', (): void => {
+      void this.change(this.navigationGeneration, async (): Promise<void> => {
+        const receipt = await this.onRestoreDefaults();
+        if (receipt?.confirmation === 'confirmed') this.notice('已恢复默认设置');
+      }, '默认设置尚未全部恢复');
+    });
+  }
+  private confirm(title: string, message: string, label: string, action: () => void): void {
+    const generation = this.navigationGeneration;
+    const section = this.activeSection;
+    const current = (): boolean => this.current(generation, section) && !this.saving;
     if (!current()) return;
     try {
-      this.nativeAlertOwner.present((native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native), 'confirmation', {
-        title: '清理文字缓存',
-        message: '清理可重新获取的文字正文与正文图片。保留下载任务、受保护内容、书籍、阅读进度和书签。',
-        primaryButton: { value: '取消', action: (): void => {} },
-        secondaryButton: { value: settingsCacheActionLabel(this.cacheCleanup), fontColor: readerAppColor('TOK_MESSAGE_DANGER', this.appThemeScheme),
-          action: (): void => this.clearTextCache(identity) },
+      this.alerts.present((options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options), 'confirmation', {
+        title, message, primaryButton: { value: '取消', action: (): void => {} }, secondaryButton: { value: label, action },
       }, current);
-    } catch (_error) { /* Detached UIContext or native alert failure must not crash click handler. */ }
+    } catch (_) { /* UIContext may have been retired. */ }
   }
-
-  private canClearTextCacheBusiness(): boolean {
-    return this.cacheCleanup?.busy !== true && !settingsHasPendingCleanup(this.cacheCleanup);
-  }
-
-  private canClearTextCache(identity: string): boolean {
-    return this.settingsInputIsCurrent(identity) && this.generalConfirmationCurrent(identity) && this.isOpeningCurrent() &&
-      this.canClearTextCacheBusiness();
-  }
-
-  private clearTextCache(identity: string): void {
-    if (!this.canClearTextCache(identity)) return;
-    void this.onClearCache().catch((): void => {
-      if (this.generalConfirmationCurrent(identity) && this.isOpeningCurrent())
-        this.showFeedbackToast('清理状态暂不可用，请稍后重试');
-    });
-  }
-
-  private onCacheCleanupChanged(): void {
-    const identity = settingsCacheFeedbackIdentity(this.cacheCleanup);
-    if (!this.mounted || !this.isOpeningCurrent() || identity === this.lastCacheFeedback) return;
-    this.lastCacheFeedback = identity;
-    if (this.cacheCleanup !== undefined && !this.cacheCleanup.busy && !settingsHasPendingCleanup(this.cacheCleanup))
-      this.showFeedbackToast(this.cacheCleanup.operation.message ?? '');
-  }
-
-  // 展开面板: SettingsShell 根 Stack 即全高 overlay 宿主, 面板相对位置 = 触发条全局坐标
-  // - 宿主原点。面板落在宿主 bounds 内 → 所有选项可点。
-  private toggleSelection(field: SettingsSelectField): void {
-    if (this.openSelect === field) { this.retireSelection(); return; }
-    this.openSelect = field;
-    this.selectionField = field;
-    this.selectionId = `${field}:${++settingsSelectionGeneration}`;
-  }
-
-  private retireSelection(immediate: boolean = false): void {
-    this.openSelect = '';
-    if (immediate) this.finishSelectionClose(this.selectionId);
-  }
-
-  private finishSelectionClose(identity: string): void {
-    if (this.openSelect !== '' || identity !== this.selectionId) return;
-    this.selectionField = '';
-    this.selectionId = '';
-  }
-
-  private ownsSelection(identity: string | undefined): boolean {
-    return this.mounted && identity !== undefined && identity.length > 0 && identity === this.selectionId &&
-      this.selectionField !== '' && this.selectionField === this.openSelect;
-  }
-
-  private requestRestoreDefaults(): void {
-    const identity = this.temporaryBackIdentity;
-    if (!this.settingsInputIsCurrent(identity) || !this.generalConfirmationCurrent(identity) ||
-      this.resetDialogTicket > 0 || this.openSelect.length > 0) return;
-    this.resetDialogTicket = ++this.resetDialogSerial;
-    this.resetDialogWanted = true;
-    this.resetCoverVisible = true;
-  }
-
-  private resetCoverOptions(ticket: number, identity: string): ContentCoverOptions {
-    return {
-      modalTransition: ModalTransition.NONE, backgroundColor: Color.Transparent,
-      onAppear: (): void => {
-        if (!this.mounted || identity !== this.temporaryBackIdentity || ticket !== this.resetDialogTicket) return;
-        if (this.resetDialogWanted) this.resetFrameVisible = true;
-        else this.resetCoverVisible = false;
-      },
-      onWillDismiss: (_action: DismissContentCoverAction): void => this.closeResetDialog(ticket),
-      onDisappear: (): void => {
-        if (ticket <= 0 || ticket !== this.resetDialogTicket) return;
-        this.retireResetDialog();
-        this.restoreResetFocus(identity);
-      },
-    };
-  }
-
-  private resetTriggerId(identity: string): string { return `${identity}:restore-defaults`; }
-
-  private restoreResetFocus(identity: string): void {
-    try {
-      const context = this.getUIContext();
-      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
-        if (!this.settingsInputIsCurrent(identity) || this.activeSection !== 'general' ||
-          this.resetDialogTicket > 0 || this.resetInFlight) return;
-        try { context.getFocusController().requestFocus(this.resetTriggerId(identity)); } catch (_) { /* Reset trigger may be gone after the dialog closes; focus is best-effort. */ }
-      }));
-    } catch (_) { /* Page may be unmounted before the post-layout frame can be scheduled. */ }
-  }
-
-  private closeResetDialog(ticket: number): void {
-    if (ticket <= 0 || ticket !== this.resetDialogTicket || !this.resetDialogWanted) return;
-    this.resetDialogWanted = false;
-    this.resetFrameVisible = false;
-    if (!this.resetFrameAttached) this.resetCoverVisible = false;
-  }
-
-  private retireResetDialog(): void {
-    for (const lease of this.resetDialogChromeLeases.values()) lease.release();
-    this.resetDialogChromeLeases.clear();
-    this.resetDialogTicket = 0;
-    this.resetDialogWanted = false;
-    this.resetFrameAttached = false;
-    this.resetFrameVisible = false;
-    this.resetCoverVisible = false;
-  }
-
-  private acquireResetDialogChrome(ticket: number, identity: string): void {
-    if (ticket !== this.resetDialogTicket) return;
-    this.resetFrameAttached = true;
-    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`settings-reset-dialog:${ticket}`,
-      readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.warmModal', this.appThemeScheme)), {
-        owner: 'settings-reset-dialog',
-        routeGeneration: this.navigationGeneration,
-        mountId: identity,
-        accepts: (): boolean => this.mounted && ticket === this.resetDialogTicket && identity === this.temporaryBackIdentity,
-      });
-    const previousLease = this.resetDialogChromeLeases.get(ticket);
-    this.resetDialogChromeLeases.set(ticket, nextLease);
-    previousLease?.release();
-  }
-
-  private releaseResetDialogChrome(ticket: number): void {
-    const lease = this.resetDialogChromeLeases.get(ticket);
-    if (lease !== undefined) {
-      this.resetDialogChromeLeases.delete(ticket);
-      lease.release();
-    }
-  }
-
-  @Builder
-  private resetDialogCover() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      if (this.resetFrameVisible) {
-        ForEach([this.resetDialogTicket], (ticket: number): void => {
-          SettingsResetDialogLayer({
-            ticket,
-            identity: this.temporaryBackIdentity,
-            onClose: (dialogTicket: number): void => this.closeResetDialog(dialogTicket),
-            onAction: (dialogTicket: number, identity: string, action: string): void =>
-              this.chooseResetDialog(dialogTicket, identity, action),
-            onAppearDialog: (dialogTicket: number, identity: string): void =>
-              this.acquireResetDialogChrome(dialogTicket, identity),
-            onDisappearDialog: (dialogTicket: number): void => this.releaseResetDialogChrome(dialogTicket),
-            onTransitionEnd: (entering: boolean, dialogTicket: number): void => {
-              if (!entering && dialogTicket === this.resetDialogTicket && !this.resetDialogWanted) this.resetCoverVisible = false;
-            },
-          });
-        }, (ticket: number): string => ticket.toString());
-      }
-    }.id(this.resetLayoutOverlay?.id()).width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
-      .onAppear((): void => this.resetLayoutOverlay?.mount(this.getUIContext()))
-      .onDisAppear((): void => this.resetLayoutOverlay?.unmount())
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL]);
-  }
-
-  private chooseResetDialog(ticket: number, identity: string, action: string): void {
-    if (!this.resetDialogWanted || ticket !== this.resetDialogTicket ||
-      !this.settingsInputIsCurrent(identity) || !this.generalConfirmationCurrent(identity)) return;
-    if (action !== 'cancel' && action !== 'confirm') return;
-    this.closeResetDialog(ticket);
-    if (action === 'confirm') void this.performRestoreDefaults(identity);
-  }
-
-  private async performRestoreDefaults(identity: string): Promise<void> {
-    if (!this.settingsInputIsCurrent(identity) || !this.generalConfirmationCurrent(identity) || !this.isOpeningCurrent()) return;
-    this.resetInFlight = true;
-    const revision = ++this.resetRevision;
-    const sectionRevision = this.resetSectionRevision;
-    let message = '';
-    let result: CommitReadbackSummary | undefined;
-    try {
-      result = await this.onRestoreDefaults();
-    } catch (_) { /* A missing reply supplies no reset receipt. */ }
-    if (!this.mounted || identity !== this.temporaryBackIdentity || revision !== this.resetRevision) return;
-    this.resetInFlight = false;
-    if (!this.generalConfirmationCurrent(identity) || !this.isOpeningCurrent() || sectionRevision !== this.resetSectionRevision) return;
-    if (result?.fact === 'confirmedCurrent') {
-      this.developerToolsUnlocked = false;
-      message = '已恢复界面与阅读设置';
-    } else if (result === undefined || result.fact === 'notDispatched') {
-      message = '恢复未完成，请重试';
-    }
-    // Pending writes and failed readback already use the owner's recovery projection.
-    this.showFeedbackToast(message);
-    if (this.resetDialogTicket === 0) this.restoreResetFocus(identity);
+  private notice(message: string): void {
+    const generation = this.navigationGeneration;
+    const section = this.activeSection;
+    try { this.feedback.show(() => this.getUIContext(), { message }, (): boolean => this.current(generation, section)); }
+    catch (_) { /* An expired page does not show transient feedback. */ }
   }
 }

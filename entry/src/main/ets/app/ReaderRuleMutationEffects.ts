@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { RULES_MUTATION_METHODS } from '../features/settings/application/RulesMutationContract';
+import { RULES_MUTATION_METHODS } from '../features/settings/presentation/SettingsNavigationItems';
 
 export interface ReaderRuleMutationEffectRequest { method: string; params: JsonObject; }
 

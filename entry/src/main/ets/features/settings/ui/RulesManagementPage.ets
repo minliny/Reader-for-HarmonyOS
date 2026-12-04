@@ -1,924 +1,404 @@
-import { LengthMetrics } from '@kit.ArkUI';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import type { JsonImportFocusTargets } from '../../../app/composition/JsonImportPresentation';
+import { parseRulesIntegerDraft, type DictRuleDraft, type ManagedDictRule, type ManagedReplaceRule, type ManagedRuleSubscription,
+  type ManagedTxtTocRule, type ReplaceRuleDraft, type RuleSourceChange, type RuleSourceSubscriptionPreview, type RuleSubscriptionDraft,
+  type RuleSubscriptionType, type TxtTocRuleDraft } from '../../../common/RulesManagementContracts';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
-import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
-import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
+import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
+import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
+import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { READER_FEEDBACK_BRIEF_MS, READER_FEEDBACK_EXTENDED_MS, ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
-import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import {
-  TYPE_RULES_MANAGEMENT_HEADING,
-  readerLineHeightFp,
-} from '../../../ui/foundation/ReaderTypography';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
-import {
-  isReplaceRuleDraftChanged,
-  parseRulesIntegerDraft,
-  type DictRuleDraft,
-  type ManagedDictRule,
-  type ManagedReplaceRule,
-  type ManagedRuleSubscription,
-  type ManagedTxtTocRule,
-  type ReplaceRuleDraft,
-  type RuleSubscriptionDraft,
-  type TxtTocRuleDraft,
-} from '../../../common/RulesManagementContracts';
-import {
-  EMPTY_RULES_MANAGEMENT_SNAPSHOT,
-  type RulesManagementSnapshot,
-} from '../application/RulesManagementOrchestrator';
-import {
-  filterDictRules,
-  filterReplaceRules,
-  filterRuleSubscriptions,
-  filterTxtTocRules,
-  isDictRuleDraftChanged,
-  isRuleSubscriptionDraftChanged,
-  isTxtTocRuleDraftChanged,
-  summarizeSubscriptionPreview,
-  type RulesTabKind,
-} from '../presentation/RulesManagementViewModel';
-import {
-  RulesDictRow,
-  RulesListDataSource,
-  RulesReplaceRow,
-  RulesSmallActionButton,
-  RulesSubscriptionRow,
-  RulesTxtRow,
-} from './RulesManagementListRows';
-import {
-  EMPTY_RULES_EDITOR_SEED,
-  RulesManagementEditorSheet,
-  type RulesEditorDictFormState,
-  type RulesEditorReplaceFormState,
-  type RulesEditorSeed,
-  type RulesEditorSubscriptionFormState,
-  type RulesEditorTxtFormState,
-} from './RulesManagementEditorSheet';
-import { RulesManagementSubscriptionPreviewSheet } from './RulesManagementSubscriptionPreviewSheet';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
+import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
+import { RulesManagementPresentation, type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
+import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
-let nextRulesDraftOpening: number = 0;
-let nextRulesOverlayChromeSeq: number = 0;
+type RulesTab = 'replace' | 'txt' | 'dict' | 'subscription';
+const TABS: RulesTab[] = ['replace', 'txt', 'dict', 'subscription'];
+const LABELS: string[] = ['替换', '目录', '词典', '订阅'];
+interface RuleRow {
+  key: string;
+  name: string;
+  detail: string;
+  replace?: ManagedReplaceRule;
+  txt?: ManagedTxtTocRule;
+  dict?: ManagedDictRule;
+  sub?: ManagedRuleSubscription;
+}
+
+export function rulesManagementImportFocus(identity: string, embeddedWide: boolean = false): JsonImportFocusTargets {
+  return { preferred: `reader-rules-import:${identity}`,
+    fallback: embeddedWide ? RULES_MANAGEMENT_SETTINGS_ACTION_ID : `reader-rules-back:${identity}` };
+}
+
+@Component
+export struct RulesManagementSurface {
+  @ObjectLink presentation: RulesManagementPresentation;
+  @Prop inputEnabled: boolean = true;
+  @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
+  @Prop identity: string = '';
+  onBack: () => void = (): void => {};
+  onImport: () => void = (): void => {};
+  build() {
+    RulesManagementPage({ snapshot: this.presentation.snapshot, identity: this.identity, embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset, inputEnabled: this.inputEnabled,
+      actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(this.identity), onBack: this.onBack, onImport: this.onImport });
+  }
+}
 
 @Component
 export struct RulesManagementPage {
-  private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private readonly dialogEditingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private readonly dialogScrollBinding: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
-  private readonly pageScroller: Scroller = new Scroller();
-  private readonly dialogScroller: Scroller = new Scroller();
-  private readonly replaceDataSource = new RulesListDataSource<ManagedReplaceRule>(
-    (rule: ManagedReplaceRule): string => `managed-replace-${rule.id}`);
-  private readonly txtDataSource = new RulesListDataSource<ManagedTxtTocRule>(
-    (rule: ManagedTxtTocRule): string => `managed-txt-${rule.id}`);
-  private readonly dictDataSource = new RulesListDataSource<ManagedDictRule>(
-    (rule: ManagedDictRule): string => `managed-dict-${rule.name}`);
-  private readonly subscriptionDataSource = new RulesListDataSource<ManagedRuleSubscription>(
-    (rule: ManagedRuleSubscription): string => `managed-sub-${rule.id}`);
-  private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  private readonly nativeAlertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
-  private readonly overlayChromeToken: string = `rules-management:${++nextRulesOverlayChromeSeq}`;
-  private overlayChromeLease: ReaderOverlayChromeLease | undefined = undefined;
-
-  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
-  @StorageLink('readerAppForeground') private appForeground: boolean = true;
-
+  @Prop @Watch('onSnapshot') snapshot: RulesManagementSnapshot;
+  @Prop identity: string = '';
+  @Prop embeddedWide: boolean = false;
   @Prop inputEnabled: boolean = true;
-  @Prop @Watch('syncOverlayChrome') embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
-  @Prop presentationIdentity: string = '';
-  @Prop importFocusId: string = '';
-  @Prop backFocusId: string = '';
-  inputCurrent: (() => boolean) | undefined = undefined;
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @State private tab: RulesTab = 'replace';
+  @State private query: string = '';
+  @State private rowCount: number = 0;
+  @State private editor: boolean = false;
+  @State private draftTicket: number = 0;
+  @State private draftError: string = '';
+  @State private name: string = '';
+  @State private detail: string = '';
+  @State private output: string = '';
+  @State private order: string = '0';
+  @State private group: string = '';
+  @State private scope: string = '';
+  @State private exclude: string = '';
+  @State private timeout: string = '3000';
+  @State private enabled: boolean = true;
+  @State private regex: boolean = false;
+  @State private titleScope: boolean = false;
+  @State private sourceScope: boolean = false;
+  @State private chapterScope: boolean = true;
+  @State private subType: RuleSubscriptionType = 0;
+  @State private selected: string[] = [];
+  @State private widthVp: number = 0;
+  @State private heightVp: number = 0;
+  @State private originX: number = -1;
+  @State private originY: number = -1;
   private mounted: boolean = false;
-
-  @State private draftOpening: number = 0;
-  @State @Watch('onActiveTabOrSearchChanged') private activeTab: RulesTabKind = 'replace';
-  @State @Watch('onActiveTabOrSearchChanged') private searchQuery: string = '';
-  @State @Watch('syncOverlayChrome') private editorOpen: boolean = false;
-  @State private editorKind: RulesTabKind = 'replace';
-  @State private editorSeed: RulesEditorSeed = EMPTY_RULES_EDITOR_SEED;
-  @State private editingReplaceId: number = -1;
-  @State private editingTxtId: number = -1;
-  @State private editingDictOriginalName: string = '';
-  @State private editingSubId: number = -1;
-  private editorSeedSerial: number = 0;
-  @State private previewPlanId: string = '';
-  @State private selectedPreviewIds: string[] = [];
-
-  @State private paneOriginX: number = 0;
-  @State private paneOriginY: number = 0;
-  @State private paneWidth: number = 0;
-  @State private paneHeight: number = 0;
-
-  @Prop @Watch('onSnapshotChanged') snapshot: RulesManagementSnapshot = EMPTY_RULES_MANAGEMENT_SNAPSHOT;
-  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
-    (_handler: (() => boolean) | undefined, _identity: string): void => {};
-  onReconcile: (generation: number) => void = (_generation: number): void => {};
+  private original: RuleRow | undefined;
+  private previewPlan: string = '';
+  private readonly rows: ReaderArrayDataSource<RuleRow> = new ReaderArrayDataSource<RuleRow>();
+  private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
+  private readonly listScroller: Scroller = new Scroller();
+  private readonly editorScroller: Scroller = new Scroller();
+  private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
+  actions: () => RulesManagementPresentation | undefined = (): RulesManagementPresentation | undefined => undefined;
   onBack: () => void = (): void => {};
-  onSaveReplace: (draft: ReplaceRuleDraft) => void = (_draft: ReplaceRuleDraft): void => {};
-  onDeleteReplace: (id: number) => void = (_id: number): void => {};
-  onSaveTxtToc: (draft: TxtTocRuleDraft) => void = (_draft: TxtTocRuleDraft): void => {};
-  onDeleteTxtToc: (id: number) => void = (_id: number): void => {};
-  onSaveDict: (draft: DictRuleDraft) => void = (_draft: DictRuleDraft): void => {};
-  onDeleteDict: (name: string) => void = (_name: string): void => {};
-  onSaveSubscription: (draft: RuleSubscriptionDraft) => void = (_draft: RuleSubscriptionDraft): void => {};
-  onDeleteSubscription: (id: number) => void = (_id: number): void => {};
-  onRefreshSubscription: (subscription: ManagedRuleSubscription) => void =
-    (_subscription: ManagedRuleSubscription): void => {};
-  onApplySubscriptionPreview: (selectedSourceIds: string[]) => void = (_ids: string[]): void => {};
-  onDismissSubscriptionPreview: () => void = (): void => {};
-  onExportBundle: () => void = (): void => {};
-  onImportBundle: () => void = (): void => {};
+  onImport: () => void = (): void => {};
 
-  private lastFeedbackRevision: number = 0;
-  private lastCompletedMutationRevision: number = 0;
-
-  aboutToAppear(): void {
-    this.mounted = true;
-    this.draftOpening = ++nextRulesDraftOpening;
-    this.lastFeedbackRevision = this.snapshot.feedback?.revision ?? 0;
-    this.lastCompletedMutationRevision = this.snapshot.completedMutation?.revision ?? 0;
-    this.syncPreviewSelection();
-    this.syncOverlayChrome();
-    this.syncRuleDataSources();
-    if (this.presentationIdentity.length > 0) {
-      this.onTemporaryBackBridge((): boolean => this.consumeModalBack(), this.presentationIdentity,
-        (): boolean => this.modalVisible());
-    }
-    registerReaderFonts(this.getUIContext().getFont());
+  aboutToAppear(): void { this.mounted = true; this.onSnapshot(); }
+  aboutToDisappear(): void { this.mounted = false; this.alerts.retire(); }
+  private current(writing: boolean = false): boolean {
+    return this.mounted && this.inputEnabled && this.actions() !== undefined &&
+      (!writing || !this.snapshot.busy && this.snapshot.mutation?.blocked !== true);
   }
-
-  aboutToDisappear(): void {
-    this.mounted = false;
-    this.transientFeedback.reset();
-    this.nativeAlertOwner.retire();
-    this.releaseOverlayLease();
-    if (this.presentationIdentity.length > 0) {
-      this.onTemporaryBackBridge(undefined, this.presentationIdentity);
-    }
-  }
-
-  private releaseOverlayLease(): void {
-    const lease = this.overlayChromeLease;
-    this.overlayChromeLease = undefined;
-    lease?.release();
-  }
-
-  private syncOverlayChrome(): void {
-    if (this.mounted && this.modalVisible() && !this.embeddedWide) {
-      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.overlayChromeToken,
-        readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
-          owner: 'rules-management',
-          mountId: this.overlayChromeToken,
-          accepts: (): boolean => this.mounted && this.modalVisible() && !this.embeddedWide,
-        });
-      const previousLease = this.overlayChromeLease;
-      this.overlayChromeLease = nextLease;
-      previousLease?.release();
-    } else {
-      this.releaseOverlayLease();
-    }
-  }
-
-  private consumeModalBack(): boolean {
-    if (!this.mounted || !this.modalVisible()) return false;
-    if (!this.inputAllowed() || this.snapshot.busy) return true;
-    if (this.editorOpen) {
-      this.closeEditor();
-      return true;
-    }
-    if (this.snapshot.subscriptionPreview !== undefined) {
-      this.onDismissSubscriptionPreview();
-      return true;
-    }
-    return false;
-  }
-
-  private syncPreviewSelection(): void {
-    const preview = this.snapshot.subscriptionPreview?.preview;
-    if (preview === undefined) {
-      if (this.previewPlanId.length > 0) {
-        this.previewPlanId = '';
-        this.selectedPreviewIds = [];
-      }
-      return;
-    }
-    if (preview.planId !== this.previewPlanId) {
-      this.previewPlanId = preview.planId;
-      this.selectedPreviewIds = summarizeSubscriptionPreview(preview).applicableIds.slice();
-    }
-  }
-
-  private syncRuleDataSources(): void {
-    this.replaceDataSource.replace(this.filteredReplaceRules());
-    this.txtDataSource.replace(this.filteredTxtRules());
-    this.dictDataSource.replace(this.filteredDictRules());
-    this.subscriptionDataSource.replace(this.filteredSubscriptions());
-  }
-
-  private onActiveTabOrSearchChanged(): void {
+  private onSnapshot(): void {
     if (!this.mounted) return;
-    this.syncRuleDataSources();
-  }
-
-  private onSnapshotChanged(): void {
-    if (!this.mounted) return;
-    this.syncPreviewSelection();
-    this.syncOverlayChrome();
-    this.syncRuleDataSources();
-    const feedback = this.snapshot.feedback;
-    if (feedback !== undefined && feedback.revision !== this.lastFeedbackRevision) {
-      this.lastFeedbackRevision = feedback.revision;
-      this.showFeedback(feedback.message, feedback.kind === 'error');
-    }
-    const completed = this.snapshot.completedMutation;
-    if (completed !== undefined && completed.revision !== this.lastCompletedMutationRevision) {
-      this.lastCompletedMutationRevision = completed.revision;
-      if (this.editorOpen && this.editorKind === completed.kind) {
-        this.closeEditor();
-      }
-    }
-    if (this.editorOpen && (this.snapshot.readFacts?.fact === 'current' || this.snapshot.readFacts?.fact === 'empty')) {
-      if (this.editorKind === 'replace' && this.editingReplaceId >= 0 && this.currentReplace(this.editingReplaceId) === undefined) {
-        this.closeEditor();
-      } else if (this.editorKind === 'txt' && this.editingTxtId >= 0 && this.currentTxt(this.editingTxtId) === undefined) {
-        this.closeEditor();
-      } else if (this.editorKind === 'dict' && this.editingDictOriginalName.length > 0 &&
-        this.currentDict(this.editingDictOriginalName) === undefined) {
-        this.closeEditor();
-      } else if (this.editorKind === 'subscription' && this.editingSubId >= 0 &&
-        this.currentSubscription(this.editingSubId) === undefined) {
-        this.closeEditor();
-      }
+    this.refreshRows();
+    const preview = this.snapshot.preview;
+    if (preview !== undefined && preview.planId !== this.previewPlan) {
+      this.previewPlan = preview.planId;
+      this.selected = preview.changes.filter((change: RuleSourceChange): boolean => change.kind === 'added' || change.kind === 'update')
+        .map((change: RuleSourceChange): string => change.sourceId);
     }
   }
-
-  private showFeedback(message: string, extended: boolean = false): void {
-    if (message.length === 0) return;
-    try {
-      this.transientFeedback.show(
-        () => this.getUIContext(),
-        { message, duration: extended ? READER_FEEDBACK_EXTENDED_MS : READER_FEEDBACK_BRIEF_MS },
-        (): boolean => this.inputAllowed(),
-      );
-    } catch (_unavailable) { /* Rules feedback toast is best-effort; UI context may be gone. */ }
+  private refreshRows(): void {
+    let rows: RuleRow[] = [];
+    if (this.tab === 'replace') rows = this.snapshot.replaceRules.map((rule: ManagedReplaceRule): RuleRow =>
+      ({ key: `replace:${rule.id}`, name: rule.name, detail: rule.pattern, replace: rule }));
+    else if (this.tab === 'txt') rows = this.snapshot.txtTocRules.map((rule: ManagedTxtTocRule): RuleRow =>
+      ({ key: `txt:${rule.id}`, name: rule.name, detail: rule.rule, txt: rule }));
+    else if (this.tab === 'dict') rows = this.snapshot.dictRules.map((rule: ManagedDictRule): RuleRow =>
+      ({ key: `dict:${rule.name}`, name: rule.name, detail: rule.urlRule, dict: rule }));
+    else rows = this.snapshot.subscriptions.map((sub: ManagedRuleSubscription): RuleRow =>
+      ({ key: `sub:${sub.id}`, name: sub.name, detail: sub.url, sub }));
+    const query = this.query.trim().toLowerCase();
+    if (query.length > 0) rows = rows.filter((row: RuleRow): boolean =>
+      `${row.name} ${row.detail} ${row.replace?.group ?? ''} ${row.txt?.example ?? ''}`.toLowerCase().includes(query));
+    this.rowCount = rows.length;
+    this.rows.replaceRows(rows);
   }
-
-  private modalVisible(): boolean {
-    return this.editorOpen || this.snapshot.subscriptionPreview !== undefined;
-  }
-
-  private hasDialogHost(): boolean {
-    return this.paneWidth > 0 && this.paneHeight > 0;
-  }
-
-  private contentAvailableWidth(): number {
-    const outerWidth = this.paneWidth > 0 ? this.paneWidth : 365.7;
-    return Math.min(TOK_CONTENT_MAX_W_TABLET, Math.max(0, outerWidth - TOK_SCREEN_INSET * 2));
-  }
-
-  private modalBodyMaxHeight(): number {
-    const height = this.paneHeight > 0 ? this.paneHeight : readerWindowMetrics().windowRect.height;
-    return Math.max(180, height * 0.55);
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      ReaderStandardPage({
-        floatingHeader: true,
-        editingHost: this.editingHost,
-        scroller: this.pageScroller,
-        variant: 'management',
-        embeddedWide: this.embeddedWide,
-        headerTopSafeInset: this.headerTopSafeInset,
-        scrollOwner: 'native-list',
-        boundedOverlayVisible: this.shouldShowRecovery() && this.recovery().visible && !this.modalVisible(),
+      ReaderStandardPage({ variant: 'management', floatingHeader: true, embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset, scrollOwner: 'native-list', scroller: this.listScroller,
+        boundedOverlayVisible: !this.editor && this.snapshot.preview === undefined && this.hasRecovery(),
         boundedOverlayContent: (): void => { this.recoveryNotice(); },
-        header: (): void => { this.pageHeader(); },
-        nativeListItems: (): void => { this.pageListItems(); },
-      })
-        .hitTestBehavior(this.inputAllowed() && !this.modalVisible() ? HitTestMode.Default : HitTestMode.None)
-        .accessibilityLevel(this.inputAllowed() && !this.modalVisible() ? 'auto' : 'no-hide-descendants');
-
-      if (this.editorOpen) {
-        RulesManagementEditorSheet({
-          editorSeed: this.editorSeed,
-          draftKeyPrefix: `rules-draft:${this.draftOpening}`,
-          busy: this.snapshot.busy,
-          saveEnabled: this.actionBusinessAllowed(true),
-          nonMutationEnabled: this.actionBusinessAllowed(false),
-          inputAllowedFlag: this.inputAllowed(),
-          modalMaxHeight: this.modalBodyMaxHeight(),
-          hasDialogHost: this.hasDialogHost(),
-          paneOriginX: this.paneOriginX,
-          paneOriginY: this.paneOriginY,
-          paneWidth: this.paneWidth,
-          paneHeight: this.paneHeight,
-          dialogEditingHost: this.dialogEditingHost,
-          dialogScrollBinding: this.dialogScrollBinding,
-          dialogScroller: this.dialogScroller,
-          isInputAllowed: (): boolean => this.inputAllowed(),
-          isActionAllowed: (mutation: boolean): boolean => this.actionAllowed(mutation),
-          onClose: (): void => this.closeEditor(),
-          onSubmitReplace: (form: RulesEditorReplaceFormState): string => this.submitReplaceForm(form),
-          onSubmitTxt: (form: RulesEditorTxtFormState): string => this.submitTxtForm(form),
-          onSubmitDict: (form: RulesEditorDictFormState): string => this.submitDictForm(form),
-          onSubmitSubscription: (form: RulesEditorSubscriptionFormState): string => this.submitSubscriptionForm(form),
-        });
-      } else if (this.snapshot.subscriptionPreview !== undefined) {
-        RulesManagementSubscriptionPreviewSheet({
-          previewState: this.snapshot.subscriptionPreview,
-          selectedPreviewIds: this.selectedPreviewIds,
-          busy: this.snapshot.busy,
-          applyEnabled: this.actionBusinessAllowed(true),
-          nonMutationEnabled: this.actionBusinessAllowed(false),
-          modalMaxHeight: this.modalBodyMaxHeight(),
-          hasDialogHost: this.hasDialogHost(),
-          paneOriginX: this.paneOriginX,
-          paneOriginY: this.paneOriginY,
-          paneWidth: this.paneWidth,
-          paneHeight: this.paneHeight,
-          isInputAllowed: (): boolean => this.inputAllowed(),
-          isActionAllowed: (mutation: boolean): boolean => this.actionAllowed(mutation),
-          onDismiss: (): void => this.onDismissSubscriptionPreview(),
-          onApply: (selectedIds: string[]): void => this.onApplySubscriptionPreview(selectedIds),
-          onToggleId: (sourceId: string, checked: boolean): void => {
-            if (checked && !this.selectedPreviewIds.includes(sourceId)) {
-              this.selectedPreviewIds = this.selectedPreviewIds.concat([sourceId]);
-            } else if (!checked && this.selectedPreviewIds.includes(sourceId)) {
-              this.selectedPreviewIds = this.selectedPreviewIds.filter((id: string): boolean => id !== sourceId);
-            }
-          },
-          onToggleSelectAll: (allIds: string[]): void => {
-            this.selectedPreviewIds = this.selectedPreviewIds.length === allIds.length ? [] : allIds.slice();
-          },
-        });
+        header: (): void => { this.pageHeader(); }, nativeListItems: (): void => { this.pageListItems(); } })
+        .hitTestBehavior(this.editor || this.snapshot.preview !== undefined ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.editor || this.snapshot.preview !== undefined ? 'no-hide-descendants' : 'auto');
+      if (this.editor || this.snapshot.preview !== undefined) {
+        ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.editorScroller,
+          viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
+          onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
+          onScrollDisappeared: (): void => this.editorScroll.unmount(), onScrollChanged: (): void => this.editing.refresh(),
+          content: (width: number, _height: number): void => { this.dialog(width); } });
       }
-    }
-    .width('100%')
-    .height('100%')
-    .onAreaChange((_old: Area, next: Area): void => {
-      const width = readerPageAreaLength(next.width);
-      const height = readerPageAreaLength(next.height);
-      const originX = readerPageAreaLength(next.globalPosition.x);
-      const originY = readerPageAreaLength(next.globalPosition.y);
-      if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 0.5) this.paneWidth = width;
-      if (Number.isFinite(height) && height > 0 && Math.abs(height - this.paneHeight) > 0.5) this.paneHeight = height;
-      if (Number.isFinite(originX) && Math.abs(originX - this.paneOriginX) > 0.1) this.paneOriginX = originX;
-      if (Number.isFinite(originY) && Math.abs(originY - this.paneOriginY) > 0.1) this.paneOriginY = originY;
+    }.width('100%').height('100%').onAreaChange((_old: Area, next: Area): void => {
+      this.widthVp = readerPageAreaLength(next.width);
+      this.heightVp = readerPageAreaLength(next.height);
+      this.originX = readerPageAreaLength(next.globalPosition.x);
+      this.originY = readerPageAreaLength(next.globalPosition.y);
     });
   }
-
-  @Builder
-  private pageHeader() {
-    PageBackBar({
-      floating: true,
-      centered: true,
-      elevation: 'floating',
-      paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
-      paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
-      title: '规则与订阅',
-      showBack: !this.embeddedWide,
-      balancedCenteredSlots: !this.embeddedWide,
-      trailingWidthVp: 56,
-      backFocusId: this.backFocusId,
-      onBack: (): void => {
-        if (this.inputAllowed()) this.onBack();
-      },
-      trailing: (): void => { this.headerTrailingAction(); },
-    });
+  private dialogBounds(): ReaderRectVp | undefined {
+    if (!(this.widthVp > 0 && this.heightVp > 0)) return undefined;
+    return new ReaderRectVp(this.originX, this.originY, this.widthVp, this.heightVp);
   }
-
-  @Builder
-  private headerTrailingAction() {
-    Row() {
-      ReaderButton({
-        scheme: this.appThemeScheme,
-        variant: 'primary',
-        visualSize: 'small',
-        label: '新增',
-        actionAccessibilityLabel: `新增${this.tabItemName(this.activeTab)}`,
-        actionEnabled: this.actionBusinessAllowed(true),
-        onAction: (): void => {
-          if (this.actionAllowed(true)) this.openNewEditor(this.activeTab);
-        },
-      });
-    }.constraintSize({ minWidth: 56 }).justifyContent(FlexAlign.End);
+  @Builder private pageHeader() {
+    PageBackBar({ title: '规则与订阅', floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
+      balancedCenteredSlots: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.originX : -1,
+      paneWidthVp: this.embeddedWide ? this.widthVp : -1, backFocusId: rulesManagementImportFocus(this.identity).fallback,
+      trailingWidthVp: 56, onBack: (): void => { if (this.current()) this.onBack(); },
+      trailing: (): void => {
+        ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'small', label: '新增',
+          actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+          onAction: (): void => this.openEditor() });
+      } });
   }
-
-  private shouldShowRecovery(): boolean {
-    const receipt = this.snapshot.receipt;
-    if (receipt !== undefined) {
-      return receipt.receipt.confirmation === 'unknown' ||
-        receipt.receipt.fact === 'confirmedRefreshFailed';
-    }
-    const facts = this.snapshot.readFacts;
-    return facts !== undefined &&
-      (facts.fact === 'failed' || facts.fact === 'partial' || facts.fact === 'refreshFailed');
-  }
-
-  @Builder
-  private recoveryNotice() {
-    ReaderRecoveryNotice({
-      view: this.recovery(),
-      tag: '规则待处理',
-      actionLabel: this.snapshot.ruleMutation?.canRetryOriginal === true ? '重试原规则操作' :
-        this.snapshot.ruleMutation?.blocked === true ? '核对原规则操作' : '刷新列表',
-      busy: this.snapshot.busy,
-      onReconcile: (expected: number): void => {
-        if (this.inputAllowed()) this.onReconcile(expected);
-      },
-    });
-  }
-
-  private recovery(): ReaderRecoveryView {
-    return readerRecoveryView(this.snapshot.receipt, this.snapshot.readFacts, this.snapshot.confirmedParts ?? 0);
-  }
-
-  @Builder
-  private pageListItems() {
+  @Builder private pageListItems() {
     ListItem() {
-      this.categoryControls();
-    }.padding({ bottom: TOK_SPACE_SM });
-
-    if (this.isInitialLoading()) {
-      ListItem() {
-        ReaderPageState({ title: '正在读取规则…', loading: true });
-      }
-    } else if (this.activeFilteredCount() === 0) {
-      ListItem() {
-        ReaderPageState({
-          title: this.searchQuery.trim().length > 0 ? '没有匹配的规则' : `暂无${this.tabTitle(this.activeTab)}`,
-          message: this.searchQuery.trim().length > 0 ? '尝试调整搜索关键词，或清空筛选。' :
-            '点击右上角「新增」，或导入规则包。',
-          actionLabel: this.searchQuery.trim().length > 0 ? '清除搜索' : `新增${this.tabItemName(this.activeTab)}`,
-          actionEnabled: this.searchQuery.trim().length > 0 || this.actionBusinessAllowed(true),
-          onAction: (): void => {
-            if (!this.inputAllowed()) return;
-            if (this.searchQuery.trim().length > 0) this.searchQuery = '';
-            else this.openNewEditor(this.activeTab);
-          },
-        });
-      }
-    } else if (this.activeTab === 'replace') {
-      LazyForEach(this.replaceDataSource, (rule: ManagedReplaceRule) => {
-        ListItem() {
-          RulesReplaceRow({
-            rule: this.currentReplace(rule.id) ?? rule,
-            existsInSnapshot: this.currentReplace(rule.id) !== undefined,
-            mutationAllowed: this.actionBusinessAllowed(true),
-            nonMutationAllowed: this.actionBusinessAllowed(false),
-            canDispatchMutation: (): boolean => this.actionAllowed(true),
-            canDispatchNonMutation: (): boolean => this.actionAllowed(false),
-            onToggleSave: (draft: ReplaceRuleDraft): void => this.onSaveReplace(draft),
-            onEdit: (id: number): void => {
-              const current = this.currentReplace(id);
-              if (current !== undefined) this.openEditReplace(current);
-            },
-            onDelete: (id: number): void => {
-              const current = this.currentReplace(id);
-              if (current !== undefined) {
-                this.confirmDelete('删除替换规则', `确认删除「${current.name || '未命名'}」？删除后不可撤销。`,
-                  (): void => this.onDeleteReplace(current.id));
-              }
-            },
-          });
-        }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedReplaceRule): string => this.replaceDataSource.renderKeyFor(rule));
-    } else if (this.activeTab === 'txt') {
-      LazyForEach(this.txtDataSource, (rule: ManagedTxtTocRule) => {
-        ListItem() {
-          RulesTxtRow({
-            rule: this.currentTxt(rule.id) ?? rule,
-            existsInSnapshot: this.currentTxt(rule.id) !== undefined,
-            mutationAllowed: this.actionBusinessAllowed(true),
-            nonMutationAllowed: this.actionBusinessAllowed(false),
-            canDispatchMutation: (): boolean => this.actionAllowed(true),
-            canDispatchNonMutation: (): boolean => this.actionAllowed(false),
-            onToggleSave: (draft: TxtTocRuleDraft): void => this.onSaveTxtToc(draft),
-            onEdit: (id: number): void => {
-              const current = this.currentTxt(id);
-              if (current !== undefined) this.openEditTxt(current);
-            },
-            onDelete: (id: number): void => {
-              const current = this.currentTxt(id);
-              if (current !== undefined) {
-                this.confirmDelete('删除 TXT 目录规则', `确认删除「${current.name || '未命名'}」？删除后不可撤销。`,
-                  (): void => this.onDeleteTxtToc(current.id));
-              }
-            },
-          });
-        }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedTxtTocRule): string => this.txtDataSource.renderKeyFor(rule));
-    } else if (this.activeTab === 'dict') {
-      LazyForEach(this.dictDataSource, (rule: ManagedDictRule) => {
-        ListItem() {
-          RulesDictRow({
-            rule: this.currentDict(rule.name) ?? rule,
-            existsInSnapshot: this.currentDict(rule.name) !== undefined,
-            mutationAllowed: this.actionBusinessAllowed(true),
-            nonMutationAllowed: this.actionBusinessAllowed(false),
-            canDispatchMutation: (): boolean => this.actionAllowed(true),
-            canDispatchNonMutation: (): boolean => this.actionAllowed(false),
-            onToggleSave: (draft: DictRuleDraft): void => this.onSaveDict(draft),
-            onEdit: (name: string): void => {
-              const current = this.currentDict(name);
-              if (current !== undefined) this.openEditDict(current);
-            },
-            onDelete: (name: string): void => {
-              const current = this.currentDict(name);
-              if (current !== undefined) {
-                this.confirmDelete('删除字典规则', `确认删除「${current.name || '未命名'}」？删除后不可撤销。`,
-                  (): void => this.onDeleteDict(current.name));
-              }
-            },
-          });
-        }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedDictRule): string => this.dictDataSource.renderKeyFor(rule));
-    } else {
-      LazyForEach(this.subscriptionDataSource, (rule: ManagedRuleSubscription) => {
-        ListItem() {
-          RulesSubscriptionRow({
-            rule: this.currentSubscription(rule.id) ?? rule,
-            existsInSnapshot: this.currentSubscription(rule.id) !== undefined,
-            mutationAllowed: this.actionBusinessAllowed(true),
-            nonMutationAllowed: this.actionBusinessAllowed(false),
-            canDispatchMutation: (): boolean => this.actionAllowed(true),
-            canDispatchNonMutation: (): boolean => this.actionAllowed(false),
-            onEdit: (id: number): void => {
-              const current = this.currentSubscription(id);
-              if (current !== undefined) this.openEditSubscription(current);
-            },
-            onRefresh: (id: number): void => {
-              const current = this.currentSubscription(id);
-              if (current !== undefined) this.onRefreshSubscription(current);
-            },
-            onDelete: (id: number): void => {
-              const current = this.currentSubscription(id);
-              if (current !== undefined) {
-                this.confirmDelete('删除规则订阅', `确认删除「${current.name || '未命名'}」？删除后不可撤销。`,
-                  (): void => this.onDeleteSubscription(current.id));
-              }
-            },
-          });
-        }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedRuleSubscription): string => this.subscriptionDataSource.renderKeyFor(rule));
-    }
-  }
-
-  @Builder
-  private categoryControls() {
-    Column({ space: TOK_SPACE_XS }) {
-      ReaderOptionGroup({
-        variant: 'groove',
-        radiusKind: 'rect',
-        surfaceContext: 'paper',
-        choices: this.tabChoices(),
-        selectedId: this.activeTab,
-        availableWidth: this.contentAvailableWidth(),
-        actionEnabled: true,
-        onSelect: (id: string): void => {
-          if (!this.inputAllowed()) return;
-          if (id === 'replace' || id === 'txt' || id === 'dict' || id === 'subscription') {
-            this.activeTab = id;
-            try { this.pageScroller.scrollEdge(Edge.Top); } catch (_unbound) { /* Page scroller may not be bound yet; scroll-to-top on tab switch is cosmetic. */ }
-          }
-        },
-      });
-      ReaderSearchField({
-        editingHost: this.editingHost,
-        variant: 'pageForm',
-        surfaceRole: 'card',
-        mode: 'live',
-        text: this.searchQuery,
-        editingCurrent: (): boolean => this.inputAllowed() && !this.modalVisible(),
-        placeholder: `搜索${this.tabTitle(this.activeTab)}`,
-        accessibilityLabel: `按名称或内容搜索${this.tabTitle(this.activeTab)}`,
-        clearAccessibilityLabel: '清除搜索',
-        onTextChange: (value: string): void => {
-          if (this.inputAllowed()) this.searchQuery = value;
-        },
-        onClear: (): void => {
-          if (this.inputAllowed()) this.searchQuery = '';
-        },
-      });
-      Flex({
-        wrap: FlexWrap.Wrap,
-        justifyContent: FlexAlign.SpaceBetween,
-        alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) },
-      }) {
-        Text(`${this.tabTitle(this.activeTab)}（${this.activeTabTotalCount()}）`)
-          .fontFamily(TYPE_RULES_MANAGEMENT_HEADING.fontFamily)
-          .fontWeight(TYPE_RULES_MANAGEMENT_HEADING.fontWeight)
-          .fontSize(TYPE_RULES_MANAGEMENT_HEADING.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_RULES_MANAGEMENT_HEADING.lineHeightFp, TYPE_RULES_MANAGEMENT_HEADING.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        Row({ space: TOK_SPACE_XS }) {
-          RulesSmallActionButton({
-            label: '导入规则包',
-            variant: 'tonal',
-            focusId: this.importFocusId,
-            actionEnabled: this.actionBusinessAllowed(true),
-            onAction: (): void => { if (this.actionAllowed(true)) this.onImportBundle(); },
-          });
-          RulesSmallActionButton({
-            label: '导出',
-            variant: 'subtle',
-            actionEnabled: this.actionBusinessAllowed(false),
-            onAction: (): void => { if (this.actionAllowed(false)) this.onExportBundle(); },
-          });
-        };
+      Column({ space: 10 }) {
+        ReaderSegmentedControl({ options: LABELS, selectedIndex: TABS.indexOf(this.tab), accessibilityLabel: '规则类型',
+          onSelect: (index: number): void => {
+            if (!this.current() || TABS[index] === undefined) return;
+            this.tab = TABS[index];
+            this.refreshRows();
+          } });
+        ReaderFormField({ scheme: this.scheme, text: this.query, placeholder: '搜索规则和订阅',
+          onTextChange: (query: string): void => { if (this.current()) { this.query = query; this.refreshRows(); } } });
+        Row({ space: 8 }) {
+          ReaderButton({ scheme: this.scheme, label: '导入规则包', focusId: rulesManagementImportFocus(this.identity).preferred,
+            actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+            onAction: (): void => { if (this.current(true)) this.onImport(); } });
+          ReaderButton({ scheme: this.scheme, label: '导出规则包', actionEnabled: !this.snapshot.busy,
+            onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
+        }.width('100%');
       }.width('100%');
+    };
+    if (!this.hasRecovery() && this.snapshot.message.length > 0 && this.snapshot.preview === undefined) {
+      ListItem() { Text(this.snapshot.message).fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%'); };
+    }
+    if (this.rowCount === 0) {
+      ListItem() {
+        ReaderPageState({ loading: this.snapshot.busy, message: this.snapshot.busy ? '正在读取规则' : '暂无匹配的规则或订阅' });
+      };
+    }
+    LazyForEach(this.rows, (row: RuleRow): void => {
+      ListItem() { this.ruleRow(row); };
+    }, (row: RuleRow): string => `${row.key}:${JSON.stringify(row)}`);
+  }
+  private hasRecovery(): boolean { return this.snapshot.failed || this.snapshot.mutation?.blocked === true; }
+  @Builder private recoveryNotice() {
+    ReaderRecoveryNotice({ view: this.recoveryView(), tag: '规则待处理', actionLabel: '核对与刷新', busy: this.snapshot.busy,
+      secondaryActionLabel: this.snapshot.mutation?.canRetryOriginal === true ? '继续原操作' : '',
+      onReconcile: (): void => { if (this.current()) this.actions()?.reconcile(this.identity); },
+      onSecondaryAction: (): void => { if (this.current()) this.actions()?.reconcile(this.identity, true); } });
+  }
+  private recoveryView(): ReaderRecoveryView {
+    return { visible: true, canRetry: true, generation: this.snapshot.mutation?.generation ?? 0,
+      message: this.snapshot.mutation?.message || this.snapshot.message };
+  }
+  @Builder private ruleRow(row: RuleRow) {
+    ReaderFormRow({ label: row.name, secondaryText: row.detail, disclosure: true,
+      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+      onAction: (): void => this.openEditor(row) }) {
+      Row({ space: 4 }) {
+        if (row.sub !== undefined && row.sub.type !== 1) {
+          ReaderButton({ scheme: this.scheme, label: '更新', visualSize: 'small',
+            onAction: (): void => this.refreshSubscription(row) });
+        }
+        ReaderButton({ scheme: this.scheme, label: '删除', visualSize: 'small', onAction: (): void => this.confirmDelete(row) });
+      };
+    };
+  }
+  private refreshSubscription(row: RuleRow): void {
+    const sub = row.sub;
+    if (this.current(true) && sub !== undefined) this.actions()?.refreshRuleSubscription(sub, this.identity);
+  }
+  private confirmDelete(row: RuleRow): void {
+    if (!this.current(true)) return;
+    try {
+      this.alerts.present((options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options), 'confirmation', {
+        title: '删除规则', message: `删除「${row.name}」？`, primaryButton: { value: '取消', action: (): void => {} },
+        secondaryButton: { value: '删除', action: (): void => this.deleteRow(row), fontColor: readerAppColor('TOK_MESSAGE_DANGER', this.scheme) },
+      }, (): boolean => this.current(true));
+    } catch (_) { /* An expired route cannot perform the mutation. */ }
+  }
+  private deleteRow(row: RuleRow): void {
+    const actions = this.actions();
+    if (!this.current(true) || actions === undefined) return;
+    if (row.replace !== undefined) actions.deleteReplaceRule(row.replace.id, this.identity);
+    if (row.txt !== undefined) actions.deleteTxtTocRule(row.txt.id, this.identity);
+    if (row.dict !== undefined) actions.deleteDictRule(row.dict.name, this.identity);
+    if (row.sub !== undefined) actions.deleteRuleSubscription(row.sub.id, this.identity);
+  }
+  private openEditor(row?: RuleRow): void {
+    if (!this.current(true)) return;
+    const replace = row?.replace;
+    const txt = row?.txt;
+    const dict = row?.dict;
+    const sub = row?.sub;
+    this.original = row;
+    this.draftError = '';
+    this.name = row?.name ?? '';
+    this.detail = row?.detail ?? '';
+    this.output = replace?.replacement ?? txt?.example ?? dict?.showRule ?? '';
+    this.order = String(replace?.order ?? txt?.serialNumber ?? dict?.sortNumber ?? sub?.customOrder ?? 0);
+    this.enabled = replace?.isEnabled ?? txt?.enable ?? dict?.enabled ?? sub?.autoUpdate ?? (this.tab !== 'subscription');
+    this.group = replace?.group ?? '';
+    this.scope = replace?.scope ?? '';
+    this.exclude = replace?.excludeScope ?? '';
+    this.timeout = String(replace?.timeoutMillisecond ?? 3000);
+    this.regex = replace?.isRegex ?? false;
+    this.titleScope = replace?.scopeTitle ?? false;
+    this.sourceScope = replace?.scopeSource ?? false;
+    this.chapterScope = replace?.scopeContent ?? true;
+    this.subType = sub?.type ?? 0;
+    this.draftTicket += 1;
+    this.editor = true;
+  }
+  private closeDialog(): void {
+    if (!this.current() || this.snapshot.busy) return;
+    if (this.editor) { this.editor = false; this.draftTicket += 1; }
+    else this.actions()?.dismissSubscriptionPreview(this.identity);
+  }
+  @Builder private dialog(width: number) {
+    if (this.editor) { this.editorDialog(width); }
+    else if (this.snapshot.preview !== undefined) { this.previewDialog(width, this.snapshot.preview); }
+  }
+  @Builder private editorDialog(width: number) {
+    ReaderDialogSurface({ specId: 'json-import', containerWidthVp: width, title: this.original === undefined ? '新增规则' : '编辑规则',
+      showCloseButton: true, onClose: (): void => this.closeDialog(),
+      actions: [new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('save', '保存', 'primary', !this.snapshot.busy && this.snapshot.mutation?.blocked !== true)],
+      onAction: (id: string): void => { if (id === 'save') this.submit(); else this.closeDialog(); },
+      body: (): void => { this.editorFields(); } });
+  }
+  @Builder private editorFields() {
+    Column({ space: 8 }) {
+      if (this.draftError.length > 0) {
+        Text(this.draftError).fontColor(readerAppColor('app.action.destructive', this.scheme)).width('100%');
+      }
+      this.input('名称', this.name, (value: string): void => { this.name = value; }, this.tab === 'dict' && this.original !== undefined);
+      if (this.tab === 'replace') {
+        this.input('匹配表达式', this.detail, (value: string): void => { this.detail = value; });
+        this.input('替换内容', this.output, (value: string): void => { this.output = value; });
+        this.input('分组', this.group, (value: string): void => { this.group = value; });
+        this.input('匹配范围', this.scope, (value: string): void => { this.scope = value; });
+        this.input('排除范围', this.exclude, (value: string): void => { this.exclude = value; });
+        this.input('超时（毫秒）', this.timeout, (value: string): void => { this.timeout = value; });
+        this.toggle('使用正则表达式', this.regex, (value: boolean): void => { this.regex = value; });
+        this.toggle('正文', this.chapterScope, (value: boolean): void => { this.chapterScope = value; });
+        this.toggle('标题', this.titleScope, (value: boolean): void => { this.titleScope = value; });
+        this.toggle('书源', this.sourceScope, (value: boolean): void => { this.sourceScope = value; });
+      } else if (this.tab === 'txt') {
+        this.input('目录表达式', this.detail, (value: string): void => { this.detail = value; });
+        this.input('示例', this.output, (value: string): void => { this.output = value; });
+      } else if (this.tab === 'dict') {
+        this.input('查询地址规则', this.detail, (value: string): void => { this.detail = value; });
+        this.input('结果展示规则', this.output, (value: string): void => { this.output = value; });
+      } else {
+        this.input('订阅地址', this.detail, (value: string): void => { this.detail = value; });
+        if (this.subType !== 1) {
+          ReaderSegmentedControl({ options: ['书源', '替换规则'], selectedIndex: this.subType === 2 ? 1 : 0,
+            accessibilityLabel: '订阅类型', onSelect: (index: number): void => { if (this.current(true)) this.subType = index === 1 ? 2 : 0; } });
+        }
+      }
+      this.input('排序', this.order, (value: string): void => { this.order = value; });
+      this.toggle(this.tab === 'subscription' ? '自动更新' : '启用', this.enabled, (value: boolean): void => { this.enabled = value; });
     }.width('100%');
   }
-
-  private inputAllowed(): boolean {
-    return this.mounted && this.appForeground && this.inputEnabled && this.inputCurrent?.() !== false;
+  @Builder private input(label: string, text: string, changed: (value: string) => void, locked: boolean = false) {
+    ReaderFormField({ scheme: this.scheme, editingHost: this.editing, text, placeholder: label,
+      fieldAccessibilityLabel: label, isEditable: !locked, inputIdentity: `rules-draft:${this.draftTicket}:${label}`,
+      onTextChange: (value: string): void => { if (!locked && this.editor && this.current(true)) changed(value); } });
   }
-
-  private actionBusinessAllowed(mutation: boolean): boolean {
-    return !this.snapshot.busy &&
-      (!mutation || (this.snapshot.ruleMutation?.blocked !== true && this.snapshot.receipt?.receipt.confirmation !== 'unknown'));
-  }
-
-  private actionAllowed(mutation: boolean): boolean {
-    return this.inputAllowed() && this.actionBusinessAllowed(mutation);
-  }
-
-  private confirmDelete(title: string, message: string, onConfirm: () => void): void {
-    if (!this.actionAllowed(true)) return;
-    const opening = this.draftOpening;
-    const isCurrent = (): boolean => this.mounted && this.draftOpening === opening && this.actionAllowed(true);
-    try {
-      this.nativeAlertOwner.present(
-        (native: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(native),
-        'confirmation-cancelable',
-        {
-          title,
-          message,
-          primaryButton: {
-            value: '取消',
-            fontColor: readerAppColor('TOK_INK', this.appThemeScheme),
-            action: (): void => {},
-          },
-          secondaryButton: {
-            value: '删除',
-            fontColor: readerAppColor('app.action.destructive', this.appThemeScheme),
-            action: (): void => { if (isCurrent()) onConfirm(); },
-          },
-        },
-        isCurrent,
-      );
-    } catch (_error) { /* Detached UIContext or native alert failure must not crash click handler. */ }
-  }
-
-  private tabChoices(): ReaderOptionChoice[] {
-    return [
-      { id: 'replace', label: '替换', accessibilityLabel: '替换规则' },
-      { id: 'txt', label: '目录', accessibilityLabel: 'TXT 目录规则' },
-      { id: 'dict', label: '字典', accessibilityLabel: '字典规则' },
-      { id: 'subscription', label: '订阅', accessibilityLabel: '规则订阅' },
-    ];
-  }
-
-  private tabTitle(tab: RulesTabKind): string {
-    if (tab === 'replace') return '替换规则';
-    if (tab === 'txt') return 'TXT 目录规则';
-    if (tab === 'dict') return '字典规则';
-    return '规则订阅';
-  }
-
-  private tabItemName(tab: RulesTabKind): string {
-    if (tab === 'replace') return '替换规则';
-    if (tab === 'txt') return 'TXT 规则';
-    if (tab === 'dict') return '字典规则';
-    return '订阅';
-  }
-
-  private activeTabTotalCount(): number {
-    if (this.activeTab === 'replace') return this.snapshot.replaceRules.length;
-    if (this.activeTab === 'txt') return this.snapshot.txtTocRules.length;
-    if (this.activeTab === 'dict') return this.snapshot.dictRules.length;
-    return this.snapshot.subscriptions.length;
-  }
-
-  private filteredReplaceRules(): ManagedReplaceRule[] {
-    return filterReplaceRules(this.snapshot.replaceRules, this.searchQuery);
-  }
-
-  private filteredTxtRules(): ManagedTxtTocRule[] {
-    return filterTxtTocRules(this.snapshot.txtTocRules, this.searchQuery);
-  }
-
-  private filteredDictRules(): ManagedDictRule[] {
-    return filterDictRules(this.snapshot.dictRules, this.searchQuery);
-  }
-
-  private filteredSubscriptions(): ManagedRuleSubscription[] {
-    return filterRuleSubscriptions(this.snapshot.subscriptions, this.searchQuery);
-  }
-
-  private activeFilteredCount(): number {
-    if (this.activeTab === 'replace') return this.filteredReplaceRules().length;
-    if (this.activeTab === 'txt') return this.filteredTxtRules().length;
-    if (this.activeTab === 'dict') return this.filteredDictRules().length;
-    return this.filteredSubscriptions().length;
-  }
-
-  private isInitialLoading(): boolean {
-    return this.snapshot.busy && this.snapshot.readFacts?.fact === 'loading' && this.activeTabTotalCount() === 0;
-  }
-
-  private currentReplace(id: number): ManagedReplaceRule | undefined {
-    return this.snapshot.replaceRules.find((rule: ManagedReplaceRule): boolean => rule.id === id);
-  }
-
-  private currentTxt(id: number): ManagedTxtTocRule | undefined {
-    return this.snapshot.txtTocRules.find((rule: ManagedTxtTocRule): boolean => rule.id === id);
-  }
-
-  private currentDict(name: string): ManagedDictRule | undefined {
-    return this.snapshot.dictRules.find((rule: ManagedDictRule): boolean => rule.name === name);
-  }
-
-  private currentSubscription(id: number): ManagedRuleSubscription | undefined {
-    return this.snapshot.subscriptions.find((rule: ManagedRuleSubscription): boolean => rule.id === id);
-  }
-
-  private clearEditingTargets(): void {
-    this.editingReplaceId = -1;
-    this.editingTxtId = -1;
-    this.editingDictOriginalName = '';
-    this.editingSubId = -1;
-  }
-
-  private openNewEditor(kind: RulesTabKind): void {
-    this.clearEditingTargets();
-    this.editorKind = kind;
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind };
-    this.editorOpen = true;
-  }
-
-  private closeEditor(): void {
-    this.editorOpen = false;
-    this.clearEditingTargets();
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind: this.editorKind };
-  }
-
-  private openEditReplace(rule: ManagedReplaceRule): void {
-    this.clearEditingTargets();
-    this.editorKind = 'replace';
-    this.editingReplaceId = rule.id;
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind: 'replace', replaceRule: rule };
-    this.editorOpen = true;
-  }
-
-  private openEditTxt(rule: ManagedTxtTocRule): void {
-    this.clearEditingTargets();
-    this.editorKind = 'txt';
-    this.editingTxtId = rule.id;
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind: 'txt', txtRule: rule };
-    this.editorOpen = true;
-  }
-
-  private openEditDict(rule: ManagedDictRule): void {
-    this.clearEditingTargets();
-    this.editorKind = 'dict';
-    this.editingDictOriginalName = rule.name;
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind: 'dict', dictRule: rule };
-    this.editorOpen = true;
-  }
-
-  private openEditSubscription(rule: ManagedRuleSubscription): void {
-    this.clearEditingTargets();
-    this.editorKind = 'subscription';
-    this.editingSubId = rule.id;
-    this.editorSeed = { revision: ++this.editorSeedSerial, kind: 'subscription', subscription: rule };
-    this.editorOpen = true;
-  }
-
-  private optionalText(raw: string): string | undefined {
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  }
-
-  private submitReplaceForm(form: RulesEditorReplaceFormState): string {
-    if (form.name.trim().length === 0) return '请填写替换规则名称';
-    if (form.pattern.length === 0) return '请填写查找表达式';
-    const order = parseRulesIntegerDraft(form.orderText);
-    if (order === undefined) return '排序必须为有效整数';
-    const timeoutMs = parseRulesIntegerDraft(form.timeoutMsText);
-    if (timeoutMs === undefined || timeoutMs <= 0) return '正则超时必须为大于 0 的整数（毫秒）';
-    if (!form.scopeContent && !form.scopeTitle && !form.scopeSource) return '请至少选择一个作用范围';
-    const draft: ReplaceRuleDraft = {
-      name: form.name,
-      pattern: form.pattern,
-      replacement: form.replacement,
-      scopeTitle: form.scopeTitle,
-      scopeSource: form.scopeSource,
-      scopeContent: form.scopeContent,
-      isEnabled: form.isEnabled,
-      isRegex: form.isRegex,
-      timeoutMillisecond: timeoutMs,
-      order,
+  @Builder private toggle(label: string, value: boolean, changed: (value: boolean) => void) {
+    ReaderFormRow({ label }) {
+      ReaderToggle({ value, accessibilityLabel: label, inputIdentity: `rules-draft:${this.draftTicket}:${label}`,
+        onToggle: (next: boolean): void => { if (this.current(true)) changed(next); } });
     };
-    const group = this.optionalText(form.group);
-    const scope = this.optionalText(form.scope);
-    const excludeScope = this.optionalText(form.excludeScope);
-    if (group !== undefined) draft.group = group;
-    if (scope !== undefined) draft.scope = scope;
-    if (excludeScope !== undefined) draft.excludeScope = excludeScope;
-    if (form.id >= 0) {
-      draft.id = form.id;
-      const existing = this.currentReplace(form.id);
-      if (existing !== undefined && !isReplaceRuleDraftChanged(existing, draft)) return '内容未修改';
-    }
-    this.onSaveReplace(draft);
-    return '';
   }
-
-  private submitTxtForm(form: RulesEditorTxtFormState): string {
-    if (form.name.trim().length === 0) return '请填写 TXT 规则名称';
-    if (form.rule.trim().length === 0) return '请填写章节标题正则';
-    const serialNumber = parseRulesIntegerDraft(form.orderText);
-    if (serialNumber === undefined) return '序号必须为有效整数';
-    const draft: TxtTocRuleDraft = {
-      name: form.name,
-      rule: form.rule,
-      example: form.example,
-      enable: form.enable,
-      serialNumber,
-    };
-    if (form.id >= 0) {
-      draft.id = form.id;
-      const existing = this.currentTxt(form.id);
-      if (existing !== undefined && !isTxtTocRuleDraftChanged(existing, draft)) return '内容未修改';
+  private submit(): void {
+    const actions = this.actions();
+    if (actions === undefined || !this.current(true)) return;
+    const name = this.name.trim();
+    const order = parseRulesIntegerDraft(this.order);
+    const timeout = parseRulesIntegerDraft(this.timeout);
+    if (!name || order === undefined || (this.tab === 'replace' && (timeout === undefined || timeout <= 0)) ||
+      (this.tab !== 'dict' && !this.detail.trim())) { this.draftError = '请核对名称、规则内容和整数设置'; return; }
+    if (this.tab === 'replace') {
+      const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
+        isRegex: this.regex, isEnabled: this.enabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
+        scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
+        scopeSource: this.sourceScope, scopeContent: this.chapterScope };
+      actions.saveReplaceRule(draft, this.identity);
+    } else if (this.tab === 'txt') {
+      const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.enabled };
+      actions.saveTxtTocRule(draft, this.identity);
+    } else if (this.tab === 'dict') {
+      const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.enabled, sortNumber: order };
+      actions.saveDictRule(draft, this.identity);
+    } else {
+      const draft: RuleSubscriptionDraft = { id: this.original?.sub?.id, name, url: this.detail, type: this.subType,
+        customOrder: order, autoUpdate: this.enabled, update: this.original?.sub?.update };
+      actions.saveRuleSubscription(draft, this.identity);
     }
-    this.onSaveTxtToc(draft);
-    return '';
+    this.editor = false;
+    this.draftTicket += 1;
   }
-
-  private submitDictForm(form: RulesEditorDictFormState): string {
-    if (form.name.trim().length === 0) return '字典名称不能为空';
-    if (form.urlRule.trim().length === 0) return '请填写字典 URL 规则';
-    const sortNumber = parseRulesIntegerDraft(form.orderText);
-    if (sortNumber === undefined) return '排序必须为有效整数';
-    const draft: DictRuleDraft = {
-      name: form.editingOriginalName.length > 0 ? form.editingOriginalName : form.name,
-      urlRule: form.urlRule,
-      showRule: form.showRule,
-      enabled: form.enabled,
-      sortNumber,
-    };
-    if (form.editingOriginalName.length > 0) {
-      const existing = this.currentDict(form.editingOriginalName);
-      if (existing !== undefined && !isDictRuleDraftChanged(existing, draft)) return '内容未修改';
-    }
-    this.onSaveDict(draft);
-    return '';
+  @Builder private previewDialog(width: number, preview: RuleSourceSubscriptionPreview) {
+    ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: width, title: '确认书源订阅更新',
+      showCloseButton: true, onClose: (): void => this.closeDialog(),
+      actions: [new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.snapshot.busy)],
+      onAction: (id: string): void => {
+        if (id === 'apply' && this.current(true)) this.actions()?.applySubscriptionPreview(this.selected.slice(), this.identity);
+        else if (id === 'cancel') this.closeDialog();
+      }, body: (): void => { this.previewRows(preview); } });
   }
-
-  private submitSubscriptionForm(form: RulesEditorSubscriptionFormState): string {
-    if (form.name.trim().length === 0) return '规则订阅名称不能为空';
-    const trimmedUrl = form.url.trim().toLowerCase();
-    if (!trimmedUrl.startsWith('https://') && !trimmedUrl.startsWith('http://')) {
-      return '订阅 URL 必须以 http:// 或 https:// 开头';
-    }
-    const customOrder = parseRulesIntegerDraft(form.orderText);
-    if (customOrder === undefined) return '排序必须为有效整数';
-    const draft: RuleSubscriptionDraft = {
-      name: form.name,
-      url: form.url,
-      type: this.requireSubscriptionType(form.subType),
-      autoUpdate: form.autoUpdate,
-      customOrder,
-      update: form.update,
-    };
-    if (form.id >= 0) {
-      draft.id = form.id;
-      const existing = this.currentSubscription(form.id);
-      if (existing !== undefined && !isRuleSubscriptionDraftChanged(existing, draft)) return '内容未修改';
-    }
-    this.onSaveSubscription(draft);
-    return '';
+  @Builder private previewRows(preview: RuleSourceSubscriptionPreview) {
+    ForEach(preview.changes, (change: RuleSourceChange): void => {
+      ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
+        if (change.kind === 'added' || change.kind === 'update') {
+          ReaderToggle({ value: this.selected.includes(change.sourceId), accessibilityLabel: change.name,
+            onToggle: (value: boolean): void => this.selectSource(change.sourceId, value) });
+        }
+      };
+    }, (change: RuleSourceChange): string => change.sourceId);
   }
-
-  private requireSubscriptionType(value: number): 0 | 1 | 2 {
-    if (value === 0 || value === 1 || value === 2) return value;
-    return 0;
+  private selectSource(id: string, enabled: boolean): void {
+    if (!this.current(true)) return;
+    const remaining = this.selected.filter((key: string): boolean => key !== id);
+    this.selected = enabled ? remaining.concat([id]) : remaining;
+  }
+  private changeLabel(kind: string): string {
+    switch (kind) {
+      case 'added': return '新增';
+      case 'update': return '可更新';
+      case 'conflict': return '有本地冲突';
+      case 'removedRemote': return '远端已移除';
+      case 'localOnly': return '仅本地';
+      default: return '未变化';
+    }
   }
 }
