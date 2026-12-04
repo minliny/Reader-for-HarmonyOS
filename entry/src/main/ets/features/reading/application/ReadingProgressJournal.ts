@@ -19,6 +19,7 @@ export interface ReadingProgressCheckpoint {
 export interface ReadingProgressJournalStorage {
   read(): Promise<string>;
   write(raw: string): Promise<void>;
+  quarantineCorrupt?(): Promise<void>;
 }
 
 /** One finite checkpoint per book, sharing the platform AtomicFile adapter.
@@ -44,8 +45,9 @@ export class ReadingProgressJournal {
       const records = this.records as ReadingProgressCheckpoint[];
       const old = records.find(value => this.sameBook(value, captured));
       if (old !== undefined && old.sequence > captured.sequence) return;
-      this.records = [...records.filter(value => !this.sameBook(value, captured)), captured];
-      await this.storage.write(JSON.stringify({ version: 1, records: this.records }));
+      const nextRecords = [...records.filter(value => !this.sameBook(value, captured)), captured];
+      await this.storage.write(JSON.stringify({ version: 1, records: nextRecords }));
+      this.records = nextRecords;
     });
   }
   async clear(sourceId: string, bookId: string, sequence: number): Promise<void> {
@@ -54,8 +56,9 @@ export class ReadingProgressJournal {
       const records = this.records as ReadingProgressCheckpoint[];
       const old = records.find(value => value.sourceId === sourceId && value.bookId === bookId);
       if (old === undefined || old.sequence > sequence) return;
-      this.records = records.filter(value => value !== old);
-      await this.storage.write(JSON.stringify({ version: 1, records: this.records }));
+      const nextRecords = records.filter(value => value !== old);
+      await this.storage.write(JSON.stringify({ version: 1, records: nextRecords }));
+      this.records = nextRecords;
     });
   }
   private async load(): Promise<void> {
@@ -92,7 +95,11 @@ export class ReadingProgressJournal {
       }
     } catch (_) {
       this.records = [];
-      await this.storage.write('').catch((): void => {});
+      if (this.storage.quarantineCorrupt !== undefined) {
+        await this.storage.quarantineCorrupt().catch((): void => {});
+      } else {
+        await this.storage.write('').catch((): void => {});
+      }
       return;
     }
     this.records = value.records;

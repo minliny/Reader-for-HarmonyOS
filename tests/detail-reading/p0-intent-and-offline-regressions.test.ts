@@ -1,0 +1,441 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+type MockFsState = {
+  files: Map<string, string>;
+  atomicFailCount: number;
+  renames: Array<{ from: string; to: string }>;
+};
+
+const fsMock: MockFsState = {
+  files: new Map<string, string>(),
+  atomicFailCount: 0,
+  renames: [],
+};
+
+(globalThis as Record<string, unknown>)['__p0RegressionsFsMock'] = fsMock;
+
+const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
+const portModules = new Map<string, string>([
+  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
+  ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
+  ['@ohos.url', `
+    export default {
+      URL: {
+        parseURL(raw, base) {
+          const u = base !== undefined ? new globalThis.URL(raw, typeof base === 'string' ? base : base.href) : new globalThis.URL(raw);
+          return {
+            protocol: u.protocol, hostname: u.hostname, port: u.port, host: u.host,
+            pathname: u.pathname, search: u.search, hash: u.hash, href: u.href,
+            toString() { return u.toString(); },
+          };
+        },
+      },
+    };
+  `],
+  ['@ohos.util', `
+    export default {
+      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+      TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
+      generateRandomUUID: (() => { let n = 0; return () => \`00000000-0000-4000-8000-\${String(++n).padStart(12, '0')}\`; })(),
+    };
+  `],
+  ['@ohos.file.fs', `
+    const state = globalThis.__p0RegressionsFsMock;
+    class MockAtomicFile {
+      constructor(path) { this.path = path; this.pending = ''; this.onError = undefined; }
+      startWrite() {
+        const self = this;
+        return {
+          bytesWritten: 0,
+          on(ev, cb) { if (ev === 'error') self.onError = cb; },
+          end(raw, _enc, cb) {
+            if (state.atomicFailCount > 0) {
+              state.atomicFailCount -= 1;
+              if (self.onError) self.onError(new Error('DISK_WRITE_FAILED'));
+              return;
+            }
+            self.pending = raw;
+            this.bytesWritten = new globalThis.TextEncoder().encode(raw).byteLength;
+            cb();
+          },
+        };
+      }
+      finishWrite() { state.files.set(this.path, this.pending); }
+      failWrite() {}
+    }
+    export default {
+      AtomicFile: MockAtomicFile,
+      OpenMode: { READ_WRITE: 2, READ_ONLY: 0 },
+      async readText(path) {
+        if (!state.files.has(path)) {
+          const err = new Error('ENOENT');
+          err.code = 13900002;
+          throw err;
+        }
+        return state.files.get(path);
+      },
+      async rename(from, to) {
+        state.renames.push({ from, to });
+        const existing = state.files.get(from);
+        if (existing !== undefined) {
+          state.files.delete(from);
+          state.files.set(to, existing);
+        }
+      },
+      async open() { return { fd: 1 }; },
+      async fsync() {},
+      async close() {},
+    };
+  `],
+  ['@reader/core-harmony', `
+    export class ReaderCoreRequestError extends Error {
+      constructor(message = 'CORE_ERROR', code = 'INTERNAL_ERROR') {
+        super(message);
+        this.event = { error: { code, message } };
+      }
+    }
+    export function isReaderCoreTransactionPendingError() { return false; }
+  `],
+]);
+
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const port = portModules.get(specifier);
+    if (port !== undefined) {
+      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
+    }
+    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) {
+      return {
+        url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`,
+        shortCircuit: true,
+      };
+    }
+    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
+      return {
+        url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`,
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { ReadingProgressJournal } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingProgressJournal.ts');
+const { ReadingProgressIntentFile } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingProgressIntentFile.ts');
+const { MangaSourceSwitchIntents, MangaSwitchRecoveryError } =
+  await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchIntents.ts');
+const { ReadingOfflineGateway } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
+hooks.deregister();
+
+function makeCheckpoint(sequence: number, chapterIndex: number) {
+  return {
+    sourceId: 'src-a',
+    bookId: 'book-a',
+    sequence,
+    active: {
+      sequence,
+      title: `Chapter ${chapterIndex + 1}`,
+      anchor: { chapterIndex, chapterOffset: 10, chapterProgress: 0.25 },
+      layout: { viewportWidth: 360, viewportHeight: 780 },
+      writeDispatched: false,
+    },
+  };
+}
+
+function makeMangaProposal(fromBookId: string, targetBookId: string) {
+  const pageId = `mp1:${'0'.repeat(64)}`;
+  return {
+    fromSourceId: 'src-from',
+    fromBookId,
+    expectedFrom: { epoch: 1, revision: 0 },
+    expectedTarget: { epoch: 1, revision: 0 },
+    firstImage: {
+      chapter: { sourceId: 'src-to', bookId: targetBookId, chapterId: `https://example.test/${targetBookId}/0` },
+      chapterIndex: 0,
+      manifestVersion: 'mv1',
+      sourceRuleVersion: 'rv1',
+      decodeRevision: 'id-v1',
+      pageId,
+      resourceRef: `manga:${pageId}`,
+      imageRevision: 'img-1',
+      width: 800,
+      height: 1200,
+    },
+    targetPageOrdinal: 0,
+    chapterTitle: '第1话',
+    mapping: 'approximate' as const,
+  };
+}
+
+test('P0-2a: ReadingProgressJournal rolls back memory on write failure and quarantines corrupt JSON', async () => {
+  let diskRaw = '';
+  let failWrite = true;
+  let quarantined = 0;
+  const writes: string[] = [];
+  const journal = new ReadingProgressJournal({
+    async read() { return diskRaw; },
+    async write(raw: string) {
+      writes.push(raw);
+      if (failWrite) throw new Error('ENOSPC');
+      diskRaw = raw;
+    },
+    async quarantineCorrupt() {
+      quarantined += 1;
+      diskRaw = '';
+    },
+  });
+
+  await assert.rejects(() => journal.put(makeCheckpoint(1, 0) as never), /ENOSPC/);
+  assert.deepEqual(await journal.all(), []);
+
+  failWrite = false;
+  await journal.put(makeCheckpoint(1, 0) as never);
+  assert.equal((await journal.all()).length, 1);
+
+  failWrite = true;
+  await assert.rejects(() => journal.clear('src-a', 'book-a', 2), /ENOSPC/);
+  assert.equal((await journal.all()).length, 1);
+
+  fsMock.files.clear();
+  fsMock.renames.length = 0;
+  fsMock.atomicFailCount = 0;
+  const corruptPath = '/sandbox/files/reader-progress-pending-v1.json';
+  fsMock.files.set(corruptPath, '{corrupt');
+  const fileJournal = new ReadingProgressJournal(new ReadingProgressIntentFile('/sandbox/files', () => true));
+  assert.deepEqual(await fileJournal.all(), []);
+  assert.equal(fsMock.renames.some((r) => r.from === corruptPath && r.to.startsWith(`${corruptPath}.corrupt-`)), true);
+
+  let directWrites = 0;
+  const corruptJournal = new ReadingProgressJournal({
+    async read() { return '{corrupt'; },
+    async write() { directWrites += 1; },
+    async quarantineCorrupt() { quarantined += 1; },
+  });
+  assert.deepEqual(await corruptJournal.all(), []);
+  assert.equal(quarantined, 1);
+  assert.equal(directWrites, 0);
+});
+
+test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async () => {
+  fsMock.files.clear();
+  fsMock.renames.length = 0;
+  fsMock.atomicFailCount = 0;
+
+  let headSequence = 0;
+  let commitCalls = 0;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: '/sandbox/manga-p0' }),
+    supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
+    async request(method: string, params: Record<string, unknown>, options?: { onDispatch?: () => void }) {
+      if (method === 'manga.sourceSwitch.operation.query.v1') {
+        const expected = params['expected'] as Record<string, unknown> | undefined;
+        if (expected !== undefined) {
+          const opId = params['operationId'] as string;
+          const firstImage = expected['firstImage'] as Record<string, unknown>;
+          const chapter = firstImage['chapter'] as Record<string, unknown>;
+          const expectedTarget = expected['expectedTarget'] as Record<string, unknown>;
+          const progressRev = (expectedTarget['revision'] as number) + 1;
+          const fpFor = (id: string) => id.replace(/[^0-9a-f]/g, '0').padEnd(64, 'a').slice(0, 64);
+          const binding = {
+            operationId: opId,
+            sequence: expected['sequence'] as number,
+            payloadFingerprint: fpFor(opId),
+          };
+          return {
+            data: {
+              head: binding,
+              receipt: {
+                mapping: 'approximate',
+                binding,
+                progress: {
+                  token: { epoch: expectedTarget['epoch'], revision: progressRev },
+                  location: {
+                    kind: 'manga',
+                    chapter: {
+                      sourceId: chapter['sourceId'],
+                      bookId: chapter['bookId'],
+                      chapterId: chapter['chapterId'],
+                    },
+                    manifestVersion: firstImage['manifestVersion'],
+                    pageId: firstImage['pageId'],
+                    pageOrdinalFallback: 0,
+                    x: 0,
+                    y: 0,
+                    progressRevision: progressRev,
+                  },
+                },
+              },
+            },
+          };
+        }
+        return { data: { head: headSequence === 0 ? null : { operationId: 'prev', sequence: headSequence, payloadFingerprint: '0'.repeat(64) }, receipt: null } };
+      }
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        commitCalls += 1;
+        options?.onDispatch?.();
+        headSequence = params['sequence'] as number;
+        const firstImage = params['firstImage'] as Record<string, unknown>;
+        const chapter = firstImage['chapter'] as Record<string, unknown>;
+        const expectedTarget = params['expectedTarget'] as Record<string, unknown>;
+        const progressRev = (expectedTarget['revision'] as number) + 1;
+        return {
+          data: {
+            mapping: 'approximate',
+            binding: {
+              operationId: params['operationId'],
+              sequence: headSequence,
+              payloadFingerprint: String(params['operationId']).replace(/[^0-9a-f]/g, '0').padEnd(64, 'a').slice(0, 64),
+            },
+            progress: {
+              token: { epoch: expectedTarget['epoch'], revision: progressRev },
+              location: {
+                kind: 'manga',
+                chapter: {
+                  sourceId: chapter['sourceId'],
+                  bookId: chapter['bookId'],
+                  chapterId: chapter['chapterId'],
+                },
+                manifestVersion: firstImage['manifestVersion'],
+                pageId: firstImage['pageId'],
+                pageOrdinalFallback: 0,
+                x: 0,
+                y: 0,
+                progressRevision: progressRev,
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const intents = new MangaSourceSwitchIntents(runtime as never);
+
+  // First pre-dispatch AtomicFile write fails -> must reject without poisoning static warm cache
+  fsMock.atomicFailCount = 1;
+  await assert.rejects(
+    () => intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true),
+    (err: unknown) => err instanceof MangaSwitchRecoveryError && err.message.includes('本次请求未发送'),
+  );
+  assert.equal(commitCalls, 0);
+
+  // Immediately retrying on the SAME book and switching an UNRELATED book must both succeed
+  await intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true);
+  await intents.commit(makeMangaProposal('book-2', 'target-2') as never, () => true);
+  assert.equal(commitCalls, 2);
+});
+
+test('P0-4: ReadingOfflineGateway skipProjection must not report completed when inline-image materialization fails', async () => {
+  const session = {
+    identity: { sourceId: 'src-text', bookId: 'book-text' },
+    book: { sourceId: 'src-text', bookId: 'book-text', name: '测试书籍', author: '作者', origin: 'src-text', kind: 'text' },
+    contentKind: 'text',
+    acquisitionMode: 'online',
+    sourceVersion: 'v1',
+    detailUrl: 'https://example.test/book/1',
+    hostRequirements: [],
+    continuationVariables: [],
+    entries: [{ index: 0, title: '第1章', url: 'https://example.test/ch/0', navigable: true, variables: [] }],
+  };
+  const bodyPrefix = '这是一段足够长的正常小说正文内容用于通过正文准入分类检查。'.repeat(6);
+  const fullContent = `${bodyPrefix}\uFFFC`;
+  const reportedOutcomes: Array<{ outcome: unknown; errorCode: unknown }> = [];
+  let imagePrefetchShouldFail = true;
+  let bookStatusCalls = 0;
+
+  const runtime = {
+    supportsCoreCapability: () => true,
+    prefetchReadingImage: async () => {
+      if (imagePrefetchShouldFail) throw new Error('HTTP status 504 network timeout');
+    },
+    markOfflineImageChapterComplete: async () => {},
+    isOfflineImageChapterComplete: async () => !imagePrefetchShouldFail,
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'cache.book.prefetch') {
+        return {
+          data: {
+            sourceId: 'src-text',
+            bookId: 'book-text',
+            chapterRange: [0, 1],
+            skippedCachedIndexes: [],
+            materializations: [{ chapterIndex: 0, token: 'lease-0', hasImages: true, materializationCompleted: false }],
+          },
+        };
+      }
+      if (method === 'chapter.content') {
+        return {
+          data: {
+            sourceId: 'src-text',
+            bookId: 'book-text',
+            chapterIndex: 0,
+            chapterTitle: '第1章',
+            content: fullContent,
+            via: 'rule',
+            blocks: [
+              { kind: 'text', startScalar: 0, endScalar: bodyPrefix.length, text: bodyPrefix },
+              { kind: 'image', startScalar: bodyPrefix.length, endScalar: bodyPrefix.length + 1, source: 'https://example.test/img/0.png' },
+            ],
+          },
+        };
+      }
+      if (method === 'cache.chapter.materialization.report') {
+        reportedOutcomes.push({ outcome: params['outcome'], errorCode: params['errorCode'] });
+        return {
+          data: {
+            sourceId: params['sourceId'],
+            bookId: params['bookId'],
+            chapterIndex: params['chapterIndex'],
+            state: params['outcome'],
+            retainedCachedBody: params['manga'] === undefined,
+          },
+        };
+      }
+      if (method === 'cache.book.status') {
+        bookStatusCalls += 1;
+        return {
+          data: {
+            sourceId: 'src-text',
+            bookId: 'book-text',
+            chapters: [
+              {
+                chapterIndex: 0,
+                state: imagePrefetchShouldFail ? 'failed' : 'completed',
+                cachedBytes: 512,
+                lastError: imagePrefetchShouldFail ? 'HTTP status 504 network timeout' : undefined,
+              },
+            ],
+          },
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+  };
+
+  const gateway = new ReadingOfflineGateway(runtime as never);
+
+  // Failure path under skipProjection = true (mirrors SharedDownloadCoordinator text download)
+  const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true, true);
+  assert.deepEqual(reportedOutcomes, [{ outcome: 'failed', errorCode: 'host_materialization_failed' }]);
+  assert.equal(failedResult.failedChapters, 1);
+  assert.equal(failedResult.completedChapters, 0);
+  assert.equal(failedResult.entries[0].downloadState, 'cached');
+  assert.equal(failedResult.firstFailure?.chapterIndex, 0);
+  assert.equal(bookStatusCalls, 1);
+
+  // Companion success path under skipProjection = true still skips redundant cache.book.status projection
+  imagePrefetchShouldFail = false;
+  reportedOutcomes.length = 0;
+  bookStatusCalls = 0;
+  const okResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true, true);
+  assert.deepEqual(reportedOutcomes, [{ outcome: 'completed', errorCode: undefined }]);
+  assert.equal(okResult.failedChapters, 0);
+  assert.equal(okResult.completedChapters, 1);
+  assert.equal(okResult.entries[0].downloadState, 'completed');
+  assert.equal(bookStatusCalls, 0);
+});
