@@ -1,4 +1,3 @@
-import { type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import type { ReaderFormFieldSpecId } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -21,8 +20,7 @@ import {
   readerDialogCardTransition,
   readerDialogScrimTransition,
 } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import type {
   ManagedDictRule,
   ManagedReplaceRule,
@@ -105,8 +103,6 @@ export const EMPTY_RULES_EDITOR_SEED: RulesEditorSeed = {
 export struct RulesManagementEditorSheet {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerReduceMotion') private appReduceMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @Prop @Watch('onSeedChanged') editorSeed: RulesEditorSeed = EMPTY_RULES_EDITOR_SEED;
   @Prop draftKeyPrefix: string = '';
@@ -321,30 +317,22 @@ export struct RulesManagementEditorSheet {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.navigationPreferences, this.appThemeScheme,
-          readerAppColor('app.scrim.modal', this.appThemeScheme)))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no')
-        .onClick((): void => {
-          if (this.isInputAllowed() && !this.busy) this.onClose();
-        })
-        .transition(readerDialogScrimTransition(this.appReduceMotion));
-      ReaderDialogViewport({
-        host: this.dialogHost(),
-        scroller: this.dialogScroller,
-        nativeId: this.dialogScrollBinding.id,
-        onScrollAppeared: (): void => this.dialogScrollBinding.mount(this.getUIContext(), this.dialogEditingHost, this.dialogScroller),
-        onScrollDisappeared: (): void => this.dialogScrollBinding.unmount(),
-        onScrollChanged: (): void => this.dialogEditingHost.refresh(),
-        content: (widthVp: number, _heightVp: number): void => {
-          this.editorDialogSurface(widthVp);
-        },
-      });
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
-      .transition(readerDialogScrimTransition(this.appReduceMotion));
+    ReaderDialogHost({
+      scrimRole: 'modal',
+      host: this.dialogHost(),
+      scroller: this.dialogScroller,
+      viewportNativeId: this.dialogScrollBinding.id,
+      scrimTransition: readerDialogScrimTransition(this.appReduceMotion),
+      onDismiss: (): void => {
+        if (this.isInputAllowed() && !this.busy) this.onClose();
+      },
+      onScrollAppeared: (): void => this.dialogScrollBinding.mount(this.getUIContext(), this.dialogEditingHost, this.dialogScroller),
+      onScrollDisappeared: (): void => this.dialogScrollBinding.unmount(),
+      onScrollChanged: (): void => this.dialogEditingHost.refresh(),
+      content: (widthVp: number, _heightVp: number): void => {
+        this.editorDialogSurface(widthVp);
+      },
+    }).transition(readerDialogScrimTransition(this.appReduceMotion));
   }
 
   @Builder

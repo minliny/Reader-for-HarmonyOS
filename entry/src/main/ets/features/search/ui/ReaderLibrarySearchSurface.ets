@@ -13,8 +13,8 @@ import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeH
 import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
+  type ReaderCustomSurfacePaint,
   type ReaderNavigationPreferences,
-  type ReaderSurfaceMaterialDecision,
 } from '../../../app/HarmonyCapabilityPolicy';
 import { readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
@@ -30,6 +30,7 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W, TOK_HOME_TOP_BAR_INSET } from '../../../ui/foundation/ReaderTokens';
 import {
+  readerFrostedBarMaterial,
   readerHeaderVeilBorder,
   readerNativeScrolledHeaderDivider,
   readerNativeScrolledHeaderMaterial,
@@ -39,9 +40,10 @@ import {
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,
-  ReaderImmersiveMaterialModifier,
+  readerCustomSurfaceBackground,
+  readerCustomSurfaceEffect,
+  readerCustomSurfacePaint,
   ReaderModalScrimModifier,
-  readerSurfaceMaterialDecision,
 } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { motionSegment } from '../../../ui/foundation/MotionTimeline';
@@ -111,7 +113,6 @@ export struct ReaderLibrarySearchSurface {
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding('reader-library-search-surface');
   private readonly editingScroller: Scroller = new Scroller();
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') @Watch('syncOverlayChrome')
   private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageLink('readerWindowMetricsRevision') @Watch('metricsChanged') private metricsRevision: number = 0;
@@ -205,8 +206,6 @@ export struct ReaderLibrarySearchSurface {
   private historyOpeningField: string = '';
   private historyObservationKey: string = '';
   @State private searchActionPointer: number = -1;
-  private cachedHeaderMaterialKey: string = '';
-  private cachedHeaderMaterialModifier: ReaderImmersiveMaterialModifier | undefined = undefined;
   private cachedBackdropScrimKey: string = '';
   private cachedBackdropScrimModifier: ReaderModalScrimModifier | undefined = undefined;
   private cachedRecoveryScrimKey: string = '';
@@ -234,19 +233,6 @@ export struct ReaderLibrarySearchSurface {
     } else {
       this.releaseOverlayLease();
     }
-  }
-
-  private headerMaterialModifier(): ReaderImmersiveMaterialModifier {
-    const material = this.headerMaterial();
-    const key = material === undefined ? 'none' :
-      `${this.scheme}:${this.systemScheme}:${material.native ? 1 : 0}:${material.frosted ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`;
-    if (this.cachedHeaderMaterialModifier !== undefined && this.cachedHeaderMaterialKey === key) {
-      return this.cachedHeaderMaterialModifier;
-    }
-    const modifier = new ReaderImmersiveMaterialModifier(material);
-    this.cachedHeaderMaterialKey = key;
-    this.cachedHeaderMaterialModifier = modifier;
-    return modifier;
   }
 
   private backdropScrimModifier(color: string | Color, nativeMaterial: boolean, active: boolean): ReaderModalScrimModifier {
@@ -1279,9 +1265,9 @@ export struct ReaderLibrarySearchSurface {
     return (this.mode === 'idle' && !this.searchMounted) ||
       (this.mode === 'results' && this.resultsProgress() > .01);
   }
-  private headerMaterial(): ReaderSurfaceMaterialDecision | undefined {
+  private headerMaterial(): ReaderCustomSurfacePaint | undefined {
     return this.headerVeil() ?
-      readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme) : undefined;
+      readerCustomSurfacePaint('chromeBar', this.appearancePreferences) : undefined;
   }
   private headerSurfaceGeometryKey(): string {
     const metrics = ReaderWindowCoordinator.metrics();
@@ -1355,7 +1341,15 @@ export struct ReaderLibrarySearchSurface {
         Color.Transparent : readerNativeScrolledHeaderSolid(this.scheme);
     }
     if (this.nativeFullPageSearch()) return readerAppColor('TOK_PAPER', this.scheme);
-    return this.headerMaterial()?.native ? Color.Transparent : readerAppColor('app.search.panelSurface', this.scheme);
+    return readerCustomSurfaceBackground(this.headerMaterial(), readerAppColor('app.search.panelSurface', this.scheme));
+  }
+  private headerBackgroundEffect(): BackgroundEffectOptions | undefined {
+    if (this.nativeIdle()) {
+      return this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
+        readerNativeScrolledHeaderMaterial(this.scheme) : undefined;
+    }
+    if (this.nativeFullPageSearch()) return undefined;
+    return readerCustomSurfaceEffect(this.headerMaterial(), readerFrostedBarMaterial(this.scheme));
   }
   private headerSurfaceBorder(): BorderOptions {
     if (this.nativeIdle()) {
@@ -1368,9 +1362,8 @@ export struct ReaderLibrarySearchSurface {
         { width: { bottom: 1 }, color: readerAppColor('TOK_LINE', this.scheme) } :
         { width: 0, color: Color.Transparent };
     }
-    return { width: this.headerMaterial()?.native ? 0 : this.spec.borderWidth,
-      color: this.headerMaterial()?.native ? Color.Transparent :
-        this.headerVeil() ? readerHeaderVeilBorder(this.scheme) : this.panelBorderColor() };
+    return { width: this.spec.borderWidth,
+      color: this.headerVeil() ? readerHeaderVeilBorder(this.scheme) : this.panelBorderColor() };
   }
   @Builder
   private header() {
@@ -1398,19 +1391,16 @@ export struct ReaderLibrarySearchSurface {
         }.width('100%')
           .borderRadius(this.nativeChrome() ? 0 : Math.max(0, this.headerMaterialRadius() - this.spec.borderWidth)).clip(true);
       }.width('100%').clip(!this.nativeChrome())
-        .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } :
-          this.headerMaterial()?.native ? this.spec.borderWidth : 0)
+        .padding(this.nativeChrome() ? { top: this.nativeTopSafeInset() } : 0)
         .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
           this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
         .backgroundColor(this.headerSurfaceBackground())
-        .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
-          readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
+        .backgroundEffect(this.headerBackgroundEffect())
         .border(this.headerSurfaceBorder())
         .borderRadius(this.headerMaterialRadius()).hitTestBehavior(HitTestMode.Default)
-        .attributeModifier(this.headerMaterialModifier())
         .onAreaChange(this.headerSurfaceAreaChange());
     }.width('100%').borderRadius(this.headerMaterialRadius()).clip(false)
-      .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.headerMaterial()?.native ? undefined : this.headerStackShadow());
+      .shadow(this.nativeChrome() ? READER_NO_SHADOW : this.headerStackShadow());
   }
   private headerStackShadow(): ShadowOptions {
     this.metricsRevision;
@@ -1458,7 +1448,7 @@ export struct ReaderLibrarySearchSurface {
         .attributeModifier(this.backdropScrimModifier(
           this.mode === 'input' && this.model.sourceRecoveryVisible ? Color.Transparent :
             this.nativeFullPageSearch() ? readerAppColor('TOK_PAPER', this.scheme) :
-            readerAppColor('app.scrim.modal', this.scheme), this.headerMaterial()?.native === true,
+            readerAppColor('app.scrim.modal', this.scheme), false,
           !this.nativeFullPageSearch() && this.scrimProgress() > .01 && !(this.mode === 'input' && this.model.sourceRecoveryVisible)))
         .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
           [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
@@ -1472,7 +1462,7 @@ export struct ReaderLibrarySearchSurface {
       if (this.mode === 'input' && this.model.sourceRecoveryVisible) {
         Stack().id('reader-library-search-recovery-scrim').width('100%').height('100%')
           .attributeModifier(this.recoveryScrimModifier(
-            readerAppColor('app.scrim.modal', this.scheme), this.headerMaterial()?.native === true, this.scrimProgress() > .01))
+            readerAppColor('app.scrim.modal', this.scheme), false, this.scrimProgress() > .01))
           .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
           .opacity(this.scrimProgress() * this.reducedSearchOpacity).zIndex(3).hitTestBehavior(HitTestMode.None);

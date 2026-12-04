@@ -95,6 +95,7 @@ export struct RssEntryDetailPage {
       floatingHeader: true,
       headerTopSafeInset: this.headerTopSafeInset,
       variant: 'rssDetail',
+      footerMode: 'floatingActionBar',
       initialFooterHeight: this.footerHeight(),
       header: (): void => { this.backBar(); },
       content: (): void => { this.pageContent(); },
@@ -413,7 +414,6 @@ export struct RssEntryDetailPage {
     .width(this.contentFrame().width)
     .margin({ left: this.contentFrame().left, right: this.contentFrame().right })
     .constraintSize({ minHeight: this.footerHeight() })
-    .padding({ top: TOK_SPACE_XS, bottom: TOK_SPACE_XS })
     .alignItems(VerticalAlign.Center)
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {});
@@ -423,7 +423,7 @@ export struct RssEntryDetailPage {
     this.readerWindowMetricsRevision;
     const fontScale = ReaderWindowCoordinator.metrics().systemFontScale;
     const lineHeight = TYPE_RSS_BOTTOM_ACTION.lineHeightFp ?? TYPE_RSS_BOTTOM_ACTION.fontSizeFp * 1.5;
-    return Math.max(RSS_DETAIL_ACTION_AREA_HEIGHT, readerScaledControlHeight(44, lineHeight, fontScale) + 2 * TOK_SPACE_XS);
+    return Math.max(RSS_DETAIL_ACTION_AREA_HEIGHT, readerScaledControlHeight(44, lineHeight, fontScale) + 16);
   }
 
   private summaryParagraphs(): string[] {

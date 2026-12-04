@@ -131,13 +131,14 @@ export struct MainTabShell {
         headerTransparent: true,
         headerBackground: solidHeader,
         footerBackground: pageBackground,
+        footerMode: 'floating',
       });
     }
     const nativeEdgeTop = this.activeTab === 'bookshelf' && !this.headerVisible && nativeStyle;
     return readerFrameStyle({ backgroundColor: pageBackground,
       safeArea: nativeEdgeTop ? 'systemVertical' : 'none',
       headerBackground: solidHeader,
-      headerTransparent: transparent, footerBackground: pageBackground });
+      headerTransparent: transparent, footerBackground: pageBackground, footerMode: 'floating' });
   }
 
   private publishViewport(width: number, height: number): void {

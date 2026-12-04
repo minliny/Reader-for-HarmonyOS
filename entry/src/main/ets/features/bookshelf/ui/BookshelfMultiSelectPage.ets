@@ -12,7 +12,6 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
@@ -45,6 +44,7 @@ const GRID_ROW_GAP = 12;
 
 interface BookshelfMultiSelectRow {
   readonly rowIndex: number;
+  readonly renderKey: string;
   readonly books: ShelfBook[];
   readonly signature: string;
 }
@@ -52,6 +52,7 @@ interface BookshelfMultiSelectRow {
 class BookshelfMultiSelectRowDataSource implements IDataSource {
   private rows: BookshelfMultiSelectRow[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
 
   totalCount(): number { return this.rows.length; }
   getData(index: number): BookshelfMultiSelectRow { return this.rows[index]; }
@@ -73,17 +74,26 @@ class BookshelfMultiSelectRowDataSource implements IDataSource {
     const next: BookshelfMultiSelectRow[] = [];
     const nextKeys: string[] = [];
     const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
     for (let index = 0; index < bookRows.length; index += 1) {
       const books = bookRows[index];
       const key = bookshelfRowSlotKey(index);
       const signature = bookshelfRowRenderKey(books, index);
-      next.push({ rowIndex: index, books, signature });
-      nextKeys.push(key);
       const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.signature !== signature) changedKeys.add(key);
+      const changed = prev !== undefined && prev.signature !== signature;
+      if (changed) changedKeys.add(key);
+      const revision = prev === undefined ? 0 : (changed ? (this.revisions.get(key) ?? 0) + 1 : (this.revisions.get(key) ?? 0));
+      nextRevisions.set(key, revision);
+      const renderKey = `${key}#${revision}`;
+      renderKeys.set(key, renderKey);
+      next.push({ rowIndex: index, renderKey, books, signature });
+      nextKeys.push(key);
     }
 
-    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys, renderKeys);
+    if (ops.length === 0) return;
+    this.revisions = nextRevisions;
     this.rows = next;
     notifyKeyedListDiff(this.listeners, ops);
   }
@@ -186,7 +196,6 @@ export struct BookshelfMultiSelectPage {
       geometry: this.geometry,
       headerMeasurementKey: this.measurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
-      auditFooterDock: false,
       content: (): void => { this.selectionList(); },
       header: (): void => { this.selectionTopBar(); },
       onHeaderHeightChange: (height: number, presentedKey: number): void => {
@@ -255,7 +264,7 @@ export struct BookshelfMultiSelectPage {
           .width(this.gridWidth())
           .alignItems(VerticalAlign.Top);
           }
-        }, (row: BookshelfMultiSelectRow): string => bookshelfRowSlotKey(row.rowIndex));
+        }, (row: BookshelfMultiSelectRow): string => row.renderKey);
     }
     .height('100%')
     .width(this.geometry.content.frame.width)
@@ -446,14 +455,9 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private removeBar() {
-    ReaderBottomActionDock({
-      scheme: this.appThemeScheme,
-      mode: 'floatingActionBar',
-      topRadius: 24,
-      paddingTop: 12,
-      paddingBottom: this.bottomInset(),
-      content: (): void => { this.removeDockContent(); },
-    });
+    Column() {
+      this.removeDockContent();
+    }.width('100%').padding({ top: 2 });
   }
 
   @Builder
@@ -564,6 +568,7 @@ export struct BookshelfMultiSelectPage {
     input.headerInsetRight = readerInteractiveSafeRight(input.metrics);
     input.footerInsetLeft = input.headerInsetLeft;
     input.footerInsetRight = input.headerInsetRight;
+    input.footerSafeBottom = this.bottomInset();
     applyReaderPageChromeFooter(input, 'floatingActionBar', this.removeBarClearance(), 20);
     input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
@@ -575,7 +580,7 @@ export struct BookshelfMultiSelectPage {
 
   private removeBarClearance(): number {
     return this.measurements.readForGeneration('selection:footer', this.footerMeasurementKey,
-      12 + this.removeActionHeight() + this.bottomInset() + 1);
+      16 + this.removeActionHeight());
   }
 
   private removeLabelHeight(): number { return Math.ceil((TYPE_SHELF_SELECTION_REMOVE.lineHeightFp as number) * this.fontScale()); }

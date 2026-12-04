@@ -36,7 +36,7 @@ import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot,
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { readerIsExpandedWidth, readerWidthClass } from '../../entry/src/main/ets/ui/foundation/ReaderWidthClass.ts';
-import { readerFrameStyle } from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
+import { readerFrameStyle, type ReaderFooterMode } from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
 import { applyReaderPageChromeFooter, isReaderSolidFooterMode } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerExpandedLayout } from '../../entry/src/main/ets/ui/layout/ReaderLayoutCapability.ts';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
@@ -45,6 +45,7 @@ import { readerFloatingBarBottomInset, readerFloatingTabOccupiedHeight } from
 import { readerStandardPageContentEndInset } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 import { readerScrollBottomPadding, readerScrollEndOffset, readerScrollLayout, readerScrollStartOffset, readerScrollTopPadding }
   from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
+import { resolveReaderCustomSurfacePaint, type ReaderSurfaceMaterialRole } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 
 function approx(actual: number, expected: number): void {
   assert.ok(Math.abs(actual - expected) <= 1e-6, `expected ${expected}, received ${actual}`);
@@ -438,7 +439,7 @@ test('three-state ReaderFooterMode enforces single-source solid vs floating/floa
     const input = new ReaderPageGeometryInput();
     input.viewportWidth = 390;
     input.viewportHeight = 844;
-    input.footerBottom = 16;
+    input.footerSafeBottom = 16;
     applyReaderPageChromeFooter(input, mode, 56, 20);
     const geometry = resolveReaderPageGeometry(input);
     const frame = readerFrameStyle({
@@ -446,20 +447,72 @@ test('three-state ReaderFooterMode enforces single-source solid vs floating/floa
       headerBackground: '#FFFDF8',
       headerTransparent: true,
       footerBackground: '#FFFDF8',
-      footerSolid: isReaderSolidFooterMode(mode),
+      footerMode: mode,
+      footerTopBorderColor: '#11223344',
     });
+    assert.equal(frame.footer.mode, mode);
+    assert.equal(geometry.footer.mode, mode);
+    assert.equal(geometry.footer.safeBottom, 16);
+    assert.equal(geometry.footer.keyboardLift, 0);
     if (isReaderSolidFooterMode(mode)) {
       assert.equal(input.footerSurface, 'solid');
       assert.equal(geometry.content.nativeEndInset, 72);
       assert.equal(geometry.content.endInset, 0);
       assert.equal(frame.footer.solid, true);
       assert.equal(frame.footer.clip, true);
+      assert.equal(frame.footer.topBorderColor, '#11223344');
     } else {
       assert.equal(input.footerSurface, 'transparent');
       assert.equal(geometry.content.nativeEndInset, 0);
       assert.equal(geometry.content.endInset, 92);
       assert.equal(frame.footer.solid, false);
       assert.equal(frame.footer.clip, false);
+      assert.equal(frame.footer.topBorderColor, '');
     }
+  }
+});
+
+test('footerSafeBottom, footerKeyboardLift and contentTrailingGap stay separated without double-counting', () => {
+  const closed = new ReaderPageGeometryInput();
+  closed.viewportWidth = 390;
+  closed.viewportHeight = 844;
+  closed.footerSafeBottom = 20;
+  closed.footerKeyboardLift = 0;
+  applyReaderPageChromeFooter(closed, 'floatingActionBar', 60, 18);
+  const closedGeo = resolveReaderPageGeometry(closed);
+  assert.equal(closedGeo.footer.bottom, 20);
+  assert.equal(closedGeo.footer.safeBottom, 20);
+  assert.equal(closedGeo.footer.keyboardLift, 0);
+  assert.equal(closedGeo.footer.top, 844 - 60 - 20);
+  assert.equal(closedGeo.content.endInset, 60 + 20 + 18);
+
+  const keyboardOpen = new ReaderPageGeometryInput();
+  keyboardOpen.viewportWidth = 390;
+  keyboardOpen.viewportHeight = 844;
+  keyboardOpen.footerSafeBottom = 20;
+  keyboardOpen.footerKeyboardLift = 280;
+  applyReaderPageChromeFooter(keyboardOpen, 'floatingActionBar', 60, 18);
+  const openGeo = resolveReaderPageGeometry(keyboardOpen);
+  assert.equal(openGeo.footer.bottom, 280);
+  assert.equal(openGeo.footer.safeBottom, 20);
+  assert.equal(openGeo.footer.keyboardLift, 280);
+  assert.equal(openGeo.footer.top, 844 - 60 - 280);
+  assert.equal(openGeo.content.endInset, 60 + 280 + 18);
+});
+
+test('resolveReaderCustomSurfacePaint derives custom container paint without dead native flags', () => {
+  const roles: ReaderSurfaceMaterialRole[] = [
+    'floatingDock', 'chromeBar', 'controlPanel', 'sessionCapsule', 'modalSheet', 'popoverMenu',
+  ];
+  for (const role of roles) {
+    const nativeFrosted = resolveReaderCustomSurfacePaint(role, { override: 'systemNative', renderMode: 'quality' });
+    assert.deepEqual(nativeFrosted, { role, frosted: true, performanceMode: false });
+    assert.equal('native' in nativeFrosted, false);
+
+    const nativePerf = resolveReaderCustomSurfacePaint(role, { override: 'systemNative', renderMode: 'performance' });
+    assert.deepEqual(nativePerf, { role, frosted: false, performanceMode: true });
+
+    const unified = resolveReaderCustomSurfacePaint(role, { override: 'unset', renderMode: 'quality' });
+    assert.deepEqual(unified, { role, frosted: false, performanceMode: false });
   }
 });

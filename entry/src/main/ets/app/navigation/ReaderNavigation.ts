@@ -5,6 +5,7 @@ import type { SharedDownloadOpeningIntent, SharedDownloadReturnState } from '../
 import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
 import type { SettingsPane } from '../../features/settings/presentation/SettingsNavigationItems.ts';
 import { isReaderProductSurfaceEnabled } from '../ReaderProductScope.ts';
+import { APP_OVERLAY_BACK_ORDER } from './AppOverlayLayerOrder.ts';
 
 export type ReaderRoute = 'bookshelf' | 'discover' | 'detail' | 'reading' | 'directory' | 'search' |
   'bookshelfManagement' | 'bookshelfMultiSelect' | 'bookshelfSettings' |
@@ -582,12 +583,33 @@ export class ReaderNavigation {
 
   dispatchBack(ports: ReaderBackPorts): boolean {
     if (ports.nativeSurface?.() === true) return true;
-    const modal = ports.bookRemoval ?? ports.mangaSelection ?? ports.jsonImport ?? ports.sourceSwitch;
-    if (modal !== undefined) { modal(); return true; }
-    if (this.current.route === 'bookshelf' || this.current.route === 'bookshelfMultiSelect') {
-      if (ports.bookshelfImport !== undefined) { ports.bookshelfImport(); return true; }
+    for (const layer of APP_OVERLAY_BACK_ORDER) {
+      if (layer === 'bookRemoval' && ports.bookRemoval !== undefined) {
+        ports.bookRemoval();
+        return true;
+      }
+      if (layer === 'mangaSelection' && ports.mangaSelection !== undefined) {
+        ports.mangaSelection();
+        return true;
+      }
+      if (layer === 'sourceSwitch' && ports.sourceSwitch !== undefined) {
+        ports.sourceSwitch();
+        return true;
+      }
+      if (layer === 'jsonImport' && ports.jsonImport !== undefined) {
+        ports.jsonImport();
+        return true;
+      }
+      if (layer === 'bookshelfImport' &&
+        (this.current.route === 'bookshelf' || this.current.route === 'bookshelfMultiSelect') &&
+        ports.bookshelfImport !== undefined) {
+        ports.bookshelfImport();
+        return true;
+      }
+      if (layer === 'bookshelfGroup') {
+        if (ports.bookshelfGroup()) return true;
+      }
     }
-    if (ports.bookshelfGroup()) return true;
     if (this.consumeTemporaryBack((owner: ReaderRuntimeOwner): boolean => owner === ports.temporaryOwner(),
       ports.onTemporaryFailure)) return true;
     if (this.current.route === 'bookshelf') {

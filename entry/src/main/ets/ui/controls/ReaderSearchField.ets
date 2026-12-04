@@ -7,7 +7,6 @@ import hilog from '@ohos.hilog';
 import { KeyCode } from '@kit.InputKit';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
 import { ReaderEditableTarget } from '../layout/ReaderEditableTarget';
 import { DEBUG } from '../../common/BuildProfileFacade';
@@ -111,6 +110,7 @@ class ReaderSearchFocusFrame extends FrameCallback {
 export struct ReaderSearchField {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
 
   @Prop sourceV9Chrome: boolean = false;
   @Prop surfaceRole: '' | 'card' = '';
@@ -878,13 +878,11 @@ export struct ReaderSearchField {
   }
 
   private bookFontScale(): number {
-    const scale = this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale;
-    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+    return Number.isFinite(this.systemFontScale) && this.systemFontScale > 0 ? this.systemFontScale : 1;
   }
 
   private directoryFontScale(): number {
-    return !Number.isFinite(this.readerWindowMetricsRevision) || this.readerWindowMetricsRevision < 0 ? 1 :
-      readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
 
   private bookTextStyle(): ReaderTextStyle {

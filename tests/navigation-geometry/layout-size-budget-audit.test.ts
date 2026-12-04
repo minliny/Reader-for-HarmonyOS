@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditDumpLayout, renderLayoutAuditHtml } from '../../scripts/lib/layout-size-budget-audit.mjs';
+import { auditDumpLayout, renderLayoutAuditHtml, treesStructurallyStable } from '../../scripts/lib/layout-size-budget-audit.mjs';
 
 const D = 3.5;
 
@@ -129,4 +129,57 @@ test('auditor flags empty control host, missing quick-home required cards, and c
   assert.equal(unbudgetedRes.status, 'UNSUPPORTED');
   assert.equal(unbudgetedRes.coverage, 'structural-only');
   assert.deepEqual(unbudgetedRes.violations, []);
+});
+
+test('auditor covers large-font and tablet dumps structurally and detects animated frame drift', () => {
+  const tabletClean = node('Stack', 'root', [0, 0, 800, 1000], [
+    node('Column', 'reader-source-footer', [40, 910, 760, 980], []),
+  ]);
+  const tabletAudit = auditDumpLayout(tabletClean, { source: 'tablet.json', fontScale: 1.3 });
+  assert.equal(tabletAudit.coverage, 'responsive-structural');
+  assert.equal(tabletAudit.status, 'PASS');
+
+  const offscreenFooter = node('Stack', 'root', [0, 0, 390, 844], [
+    node('Column', 'reader-source-footer', [0, 810, 390, 880], []),
+  ]);
+  const largeFontFail = auditDumpLayout(offscreenFooter, { source: 'large-font-fail.json', fontScale: 1.3 });
+  assert.equal(largeFontFail.coverage, 'responsive-structural');
+  assert.equal(largeFontFail.status, 'FAIL');
+  assert.ok(largeFontFail.violations.some(v => v.ruleId === 'structural.footerDockInBounds'));
+
+  assert.equal(treesStructurallyStable(tabletClean, tabletClean).stable, true);
+  const shifted = node('Stack', 'root', [0, 0, 800, 1000], [
+    node('Column', 'reader-source-footer', [40, 930, 760, 1000], []),
+  ]);
+  const drift = treesStructurallyStable(tabletClean, shifted);
+  assert.equal(drift.stable, false);
+  assert.ok(drift.drifts[0].includes('reader-source-footer'));
+});
+
+test('auditor fails collapsed zero/1vp known footer, tracks namespaced overlays in stability checks, and avoids PASS on empty responsive trees', () => {
+  for (const collapsedHeight of [0, 1]) {
+    const collapsedFooter = node('Stack', 'root', [0, 0, 390, 844], [
+      node('Column', 'reader-source-footer', [0, 844 - collapsedHeight, 390, 844], []),
+    ]);
+    const res = auditDumpLayout(collapsedFooter, { source: `collapsed-${collapsedHeight}.json`, fontScale: 1.3 });
+    assert.equal(res.status, 'FAIL');
+    assert.ok(res.violations.some(v => v.ruleId === 'structural.footerDockInBounds'));
+  }
+
+  for (const sheetId of ['reader-search-sheet:filter', 'reader-search-sheet:task']) {
+    const frameA = node('Stack', 'root', [0, 0, 390, 844], [
+      node('Column', sheetId, [0, 200, 390, 844], []),
+    ]);
+    const frameB = node('Stack', 'root', [0, 0, 390, 844], [
+      node('Column', sheetId, [0, 260, 390, 844], []),
+    ]);
+    const stability = treesStructurallyStable(frameA, frameB);
+    assert.equal(stability.stable, false);
+    assert.ok(stability.drifts[0].includes(sheetId));
+  }
+
+  const emptyResponsive = node('Stack', 'root', [0, 0, 800, 1000], []);
+  const emptyAudit = auditDumpLayout(emptyResponsive, { source: 'empty-responsive.json', density: 1, fontScale: 1.3 });
+  assert.equal(emptyAudit.checks.length, 0);
+  assert.equal(emptyAudit.status, 'UNSUPPORTED');
 });

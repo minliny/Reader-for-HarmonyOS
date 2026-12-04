@@ -10,6 +10,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { READER_ACTION_MIN_TARGET, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -95,17 +96,20 @@ class SourceSwitchCandidateDataSource implements IDataSource {
     });
     this.keys = keys;
     this.input = rows;
-    for (const listener of this.listeners) {
-      if (!prefix) {
-        listener.onDataReloaded();
-      } else {
-        // @ObjectLink delivers metadata to the mounted same-key child. Native
-        // notifications only admit structural changes; CHANGE does not reset
-        // the retained child's one-way @Prop initialization.
-        // The empty prefix is admitted too: a picker can mount before its
-        // first successful search arrives without retaining an empty range.
-        for (let index = previous.length; index < rows.length; index += 1) listener.onDataAdd(index);
-      }
+    if (!prefix) {
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+    } else if (rows.length > previous.length) {
+      // @ObjectLink delivers metadata to the mounted same-key child. Native
+      // notifications only admit structural changes; CHANGE does not reset
+      // the retained child's one-way @Prop initialization.
+      // The empty prefix is admitted too: a picker can mount before its
+      // first successful search arrives without retaining an empty range.
+      notifyKeyedListDiff(this.listeners, [{
+        type: 'add',
+        index: previous.length,
+        count: rows.length - previous.length,
+        keys: keys.slice(previous.length),
+      }]);
     }
   }
 }

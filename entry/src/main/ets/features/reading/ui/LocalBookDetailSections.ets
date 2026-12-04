@@ -1,4 +1,4 @@
-import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import { bookAuthorLabel } from '../../../app/library/BookAuthorMetadata';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconAction';
@@ -29,7 +29,7 @@ import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfa
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderPanelFrame, readerPanelOuterRadius, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import {
@@ -561,8 +561,8 @@ export struct LocalBookDetailActionDock {
   @Prop readingEnabled: boolean = true;
   @Prop mangaSpec: DetailMangaGeometrySpec = DEFAULT_DETAIL_MANGA_GEOMETRY_SPEC;
   @Prop dockNativeShape: ReaderRaisedShape | undefined = undefined;
-  @Prop floatingDockMaterial: ReaderSurfaceMaterialDecision =
-    readerSurfaceMaterialDecision('floatingDock', defaultNavigationPreferences(), 'day', 'day');
+  @Prop floatingDockMaterial: ReaderCustomSurfacePaint =
+    readerCustomSurfacePaint('floatingDock', defaultNavigationPreferences());
   onContinue: () => void = (): void => {};
   onCommitShelf: (identity: string) => void = (_identity: string): void => {};
   onDockAreaChange: (oldArea: Area, nextArea: Area) => void = (_old: Area, _next: Area): void => {};

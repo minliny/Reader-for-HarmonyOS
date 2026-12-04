@@ -1,4 +1,6 @@
 import { ReaderDirectoryPageWindow } from './ReaderDirectoryNavigationList';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { ReaderDirectoryNavigationNode } from '../application/ReaderDirectoryNavigation';
 import type { ReaderDirectoryRulesPreview } from '../application/ReaderDirectoryRulesContracts';
 
@@ -19,7 +21,7 @@ export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
   firstFailure(): number | undefined { for(const offset of this.failed) return offset; return undefined; }
   clear(): void {
     this.preview=undefined;this.pages.clear();this.pending.clear();this.failed.clear();
-    for(const listener of this.listeners) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
   }
   replace(preview: ReaderDirectoryRulesPreview): void {
     this.clear();this.preview=preview;
@@ -27,7 +29,7 @@ export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
       identity:{sourceId:'local',bookId:preview.bookId,catalogRevision:preview.proof.inputRevision,structureRevision:preview.proof.navigationRevision},
       visibleTotal:preview.nodeCount,nodes:[]});
     this.pages.put(0,preview.nodes);preview.nodes=[];
-    for(const listener of this.listeners) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
   }
   getData(index: number): ReaderDirectoryRulesPreviewItem {
     const offset=Math.floor(index/256)*256,page=this.pages.get(offset),node=page?.[index-offset];
@@ -42,7 +44,11 @@ export class ReaderDirectoryRulesPreviewDataSource implements IDataSource {
   admit(page: ReaderDirectoryRulesPreview): void {
     if(page.proof.previewId!==this.currentId())return;
     this.pending.delete(page.offset);this.failed.delete(page.offset);this.pages.put(page.offset,page.nodes);
-    for(const listener of this.listeners) for(let i=0;i<page.nodes.length;i+=1)listener.onDataChange(page.offset+i);
+    const ops: KeyedListDiffOp[] = [];
+    for (let i = 0; i < page.nodes.length; i += 1) {
+      ops.push({ type: 'change', index: page.offset + i });
+    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
   reject(offset: number): void { this.pending.delete(offset);this.failed.add(offset); }
   retry(): void { const offset=this.firstFailure();if(offset!==undefined){this.failed.delete(offset);this.request(offset);} }

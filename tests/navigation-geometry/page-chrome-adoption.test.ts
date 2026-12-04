@@ -83,10 +83,8 @@ test('book cover surfaces convert logical dimensions to physical pixels via vp2p
 test('full-screen modal scrims acquire and release app overlay chrome leases', () => {
   for (const rel of [
     'ui/surfaces/ReaderBottomSheet.ets',
-    'app/composition/JsonImportDialog.ets',
-    'features/bookshelf/ui/BookshelfGroupDialog.ets',
+    'ui/surfaces/ReaderDialogHost.ets',
     'features/bookshelf/ui/LocalImportDialog.ets',
-    'features/bookshelf/ui/LocalRecoveryPanel.ets',
     'features/settings/ui/SettingsPage.ets',
     'features/settings/ui/RulesManagementPage.ets',
     'features/source/ui/SourceJourneySurface.ets',
@@ -110,6 +108,15 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
       /\.release\(/,
       `${rel} must release overlay chrome via lease handle .release()`,
     );
+  }
+  for (const rel of [
+    'app/composition/JsonImportDialog.ets',
+    'features/bookshelf/ui/BookshelfGroupDialog.ets',
+    'features/bookshelf/ui/LocalRecoveryPanel.ets',
+  ]) {
+    const content = readEts(rel);
+    assert.match(content, /ReaderDialogHost\s*\(/, `${rel} must delegate scrim and overlay chrome to ReaderDialogHost`);
+    assert.match(content, /\boverlayChromeToken\s*:/, `${rel} must configure overlayChromeToken on ReaderDialogHost`);
   }
 });
 
@@ -491,7 +498,8 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
   assert.equal(multiSelect.includes('TOK_DOWNLOAD_DANGER'), false, 'BookshelfMultiSelectPage must use app.action.destructive instead of TOK_DOWNLOAD_DANGER');
   assert.equal(/\.length\s*\)/.test(multiSelect) && /移除书架/.test(multiSelect) && /fontSizeFp\s*\*\s*this\.fontScale\(\)\s*\*\s*'移除书架'\.length/.test(multiSelect),
     false, 'BookshelfMultiSelectPage must not compute button width by multiplying string length');
-  assert.match(multiSelect, /ReaderBottomActionDock\s*\(/, 'BookshelfMultiSelectPage must use shared ReaderBottomActionDock');
+  assert.match(multiSelect, /footerMode\s*:\s*'floatingActionBar'/,
+    'BookshelfMultiSelectPage must delegate bottom action dock styling to ReaderFooterHost via floatingActionBar');
 
   const downloadBookList = readEts('features/downloads/ui/SharedDownloadBookList.ets');
   assert.equal(downloadBookList.includes('sharedDownloadTextUnits'), false, 'SharedDownloadBookList must not retain dead charCodeAt width estimator');

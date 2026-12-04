@@ -8,7 +8,12 @@ export const READER_VM_AUTHOR = 'Reader Fixture Author';
 export const READER_VM_LOCAL_TITLE = 'Reader Phase 1 公共长目录';
 export const READER_VM_LOCAL_SHA256 = '27792a0e5906b59c33ecf8fd5a9984654aadbdcf46d668dd61ad7a6a623b48df';
 
-const TEXT_TITLES: string[] = [READER_VM_SHELF_TITLE, READER_VM_NEW_TITLE];
+export const READER_VM_EXTRA_SHELF_TITLES: string[] = [
+  'ReaderCatalogAlpha', 'ReaderCatalogBeta', 'ReaderCatalogGamma', 'ReaderCatalogDelta', 'ReaderCatalogEpsilon',
+  'ReaderCatalogZeta', 'ReaderCatalogEta', 'ReaderCatalogTheta', 'ReaderCatalogIota', 'ReaderCatalogKappa',
+];
+
+const TEXT_TITLES: string[] = [READER_VM_SHELF_TITLE, READER_VM_NEW_TITLE, ...READER_VM_EXTRA_SHELF_TITLES];
 const MANGA_TITLES: string[] = [READER_VM_MANGA_TITLE];
 
 interface JourneySource {
@@ -22,6 +27,16 @@ const SOURCES: JourneySource[] = [
   { id: 'https://novel-b.reader-journeys.invalid', name: 'ReaderNovelB', manga: false },
   { id: 'https://comic-a.reader-journeys.invalid', name: 'ReaderComicA', manga: true },
   { id: 'https://comic-b.reader-journeys.invalid', name: 'ReaderComicB', manga: true },
+  { id: 'https://catalog-alpha.reader-journeys.invalid', name: 'ReaderCatalogSourceAlpha', manga: false },
+  { id: 'https://catalog-beta.reader-journeys.invalid', name: 'ReaderCatalogSourceBeta', manga: false },
+  { id: 'https://catalog-gamma.reader-journeys.invalid', name: 'ReaderCatalogSourceGamma', manga: false },
+  { id: 'https://catalog-delta.reader-journeys.invalid', name: 'ReaderCatalogSourceDelta', manga: false },
+  { id: 'https://catalog-epsilon.reader-journeys.invalid', name: 'ReaderCatalogSourceEpsilon', manga: false },
+  { id: 'https://catalog-zeta.reader-journeys.invalid', name: 'ReaderCatalogSourceZeta', manga: false },
+  { id: 'https://catalog-eta.reader-journeys.invalid', name: 'ReaderCatalogSourceEta', manga: false },
+  { id: 'https://catalog-theta.reader-journeys.invalid', name: 'ReaderCatalogSourceTheta', manga: false },
+  { id: 'https://catalog-iota.reader-journeys.invalid', name: 'ReaderCatalogSourceIota', manga: false },
+  { id: 'https://catalog-kappa.reader-journeys.invalid', name: 'ReaderCatalogSourceKappa', manga: false },
 ];
 const IMPORT_SOURCE: JourneySource = {
   id: 'https://v9-import.reader-journeys.invalid', name: 'ReaderJourneyImportV9', manga: false,

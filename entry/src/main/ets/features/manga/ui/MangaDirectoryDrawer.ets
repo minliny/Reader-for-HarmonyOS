@@ -24,7 +24,6 @@ import { MangaReadingDirectoryFallback } from './MangaReadingDirectoryFallback';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import type { ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import type { ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
 import type {
   MangaChromeDirectory,
   MangaDirectoryChapterNavigation,

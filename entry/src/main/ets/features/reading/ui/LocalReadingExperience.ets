@@ -262,8 +262,8 @@ import {
 import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
 import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
@@ -404,7 +404,6 @@ const READER_CONTENT_SEARCH_PAGE_SIZE = 50;
 export struct ReadingExperience {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') @Watch('reconcileSessionLaunchLayout') private readerAppScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private readerSystemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private launchNavigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerAppearanceRevision') @Watch('onSharedAppearanceChanged') private sharedAppearanceRevision: number = 0;
@@ -716,8 +715,8 @@ export struct ReadingExperience {
     textSelectionActivity: (): ReaderTextSelectionActivity => this.textSelectionActivity,
     controlFrameInput: (): ReaderNativeControlFrameInput => this.controlFrameInput,
     controlPanelIntent: (): ReaderControlIntentHandler => this.controlPanelIntent(),
-    sessionLaunchMaterial: (): ReaderSurfaceMaterialDecision =>
-      readerSurfaceMaterialDecision('sessionCapsule', this.launchNavigationPreferences, this.readerAppScheme, this.readerSystemScheme),
+    sessionLaunchMaterial: (): ReaderCustomSurfacePaint =>
+      readerCustomSurfacePaint('sessionCapsule', this.launchNavigationPreferences),
     loadingChapterTitle: (): string => this.loadingChapterTitle(),
     quoteCardAction: (): ReaderQuoteCardAction => this.quoteCardAction,
     onControlInputBoundaryChanged: (): void => this.onControlInputBoundaryChanged(),

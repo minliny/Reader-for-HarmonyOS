@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderNavigation, retainedReaderRoute, type ReaderBackTarget } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
+import { APP_OVERLAY_BACK_ORDER, APP_OVERLAY_LAYERS, appOverlayZIndex } from '../../entry/src/main/ets/app/navigation/AppOverlayLayerOrder.ts';
 import { isReaderProductSurfaceEnabled } from '../../entry/src/main/ets/app/ReaderProductScope.ts';
 import { settingsNavigationGroups, settingsNavigationItems } from '../../entry/src/main/ets/features/settings/presentation/SettingsNavigationItems.ts';
 
@@ -115,4 +116,82 @@ test('downloads opened from General return to that same Settings section', () =>
   });
   assert.equal(navigation.snapshot().settingsSection, 'general');
   assert.equal(navigation.settingsPane(), 'general');
+});
+
+test('AppOverlayLayerOrder keeps dispatchBack strictly top-to-bottom aligned with visual zIndex', () => {
+  assert.ok(appOverlayZIndex('sourceSwitch') > appOverlayZIndex('jsonImport'));
+  assert.ok(appOverlayZIndex('jsonImport') > appOverlayZIndex('bookshelfImport'));
+  assert.ok(appOverlayZIndex('bookshelfImport') > appOverlayZIndex('bookshelfGroup'));
+  assert.ok(appOverlayZIndex('toast') > appOverlayZIndex('sourceSwitch'));
+  assert.equal(APP_OVERLAY_LAYERS.map((layer) => layer.zIndex).every((z, i, arr) => i === 0 || z > arr[i - 1]), true);
+  assert.deepEqual(APP_OVERLAY_BACK_ORDER, [
+    'bookRemoval',
+    'mangaSelection',
+    'sourceSwitch',
+    'jsonImport',
+    'bookshelfImport',
+    'bookshelfGroup',
+  ]);
+
+  const navigation = new ReaderNavigation();
+  const dismissed: string[] = [];
+  navigation.dispatchBack({
+    bookRemoval: () => { dismissed.push('bookRemoval'); },
+    mangaSelection: () => { dismissed.push('mangaSelection'); },
+    sourceSwitch: () => { dismissed.push('sourceSwitch'); },
+    jsonImport: () => { dismissed.push('jsonImport'); },
+    bookshelfImport: () => { dismissed.push('bookshelfImport'); },
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  navigation.dispatchBack({
+    mangaSelection: () => { dismissed.push('mangaSelection'); },
+    sourceSwitch: () => { dismissed.push('sourceSwitch'); },
+    jsonImport: () => { dismissed.push('jsonImport'); },
+    bookshelfImport: () => { dismissed.push('bookshelfImport'); },
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  navigation.dispatchBack({
+    sourceSwitch: () => { dismissed.push('sourceSwitch'); },
+    jsonImport: () => { dismissed.push('jsonImport'); },
+    bookshelfImport: () => { dismissed.push('bookshelfImport'); },
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  navigation.dispatchBack({
+    jsonImport: () => { dismissed.push('jsonImport'); },
+    bookshelfImport: () => { dismissed.push('bookshelfImport'); },
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  navigation.dispatchBack({
+    bookshelfImport: () => { dismissed.push('bookshelfImport'); },
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  navigation.dispatchBack({
+    bookshelfGroup: () => { dismissed.push('bookshelfGroup'); return true; },
+    temporaryOwner: () => undefined,
+    onTemporaryFailure: assert.fail,
+    destination: assert.fail,
+  });
+  assert.deepEqual(dismissed, [
+    'bookRemoval',
+    'mangaSelection',
+    'sourceSwitch',
+    'jsonImport',
+    'bookshelfImport',
+    'bookshelfGroup',
+  ]);
 });

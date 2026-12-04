@@ -318,7 +318,16 @@ export class AppRouteJourneyBindings {
       bookRemovalConfirmation: this.bookRemovalConfirmation,
       readingEntry: this.readingEntry,
       refreshBookshelf: (): void => this.refreshBookshelf(),
+      groupBlocked: (): boolean => this.appModalBlocksBookshelfGroup(),
     };
+  }
+
+  private appModalBlocksBookshelfGroup(): boolean {
+    return this.bookRemovalConfirmation.isOpen() ||
+      this.jsonImportPresentation.opening !== undefined ||
+      this.shelfMutations.snapshot.importPresentation !== undefined ||
+      this.sourceSwitchPresentation.isSurfacePresented() ||
+      this.mangaSourceSwitch.selectionVisible;
   }
 
   private libraryPortHost(): AppRouteLibraryPortHost {
@@ -730,6 +739,7 @@ export class AppRouteJourneyBindings {
   bookshelfContentAcceptsInput(modalVisible: boolean = this.bookshelfModalVisible()): boolean {
     return !this.arkWebCapturesInput && this.route === 'bookshelf' && !this.readingEntryActions.shelfPreparing &&
       !this.readingEntry.sessionActive && !modalVisible &&
+      !this.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
       !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible;
   }
 
@@ -1121,6 +1131,7 @@ export class AppRouteJourneyBindings {
         this.libraryJourney.openSearch('header');
       },
       openImport: (): void => {
+        if (this.shelfGroupPresentation.identity.length > 0) this.shelfGroupPresentation.retire();
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.shelfMutations.openImport();
       },

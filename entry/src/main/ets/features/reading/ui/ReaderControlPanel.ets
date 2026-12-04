@@ -14,8 +14,8 @@ import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface'
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { readerFloatingHudShadow, readerFrostedPanelMaterial, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } from './ReaderControlModuleNavigation';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -241,7 +241,7 @@ export struct ReaderControlPanel {
     buildLeading: (): void => { this.controlTopBarLeading(); },
     buildTrailing: (): void => { this.controlTopBarTrailing(); },
     uiContext: (): UIContext => this.getUIContext(),
-    popupMaterial: (): ReaderSurfaceMaterialDecision => this.surfaceMaterial('popoverMenu'),
+    popupMaterial: (): ReaderCustomSurfacePaint => this.surfaceMaterial('popoverMenu'),
     directSheetVisible: (): boolean => this.motion.directSheetVisible(),
     shortHomeContentInput: (): boolean => !this.motion.directSheetVisible() && this.motion.baseContentLocation().level === 'home' && this.motion.contentInputEnabled(),
     currentOwnerScope: (): string => this.motion.currentMoreMenuOwnerScope(),
@@ -417,7 +417,6 @@ export struct ReaderControlPanel {
   private onEditingWindowChanged(): void { this.motion.onEditingWindowChanged(); }
   private onEditingOffsetChanged(): void { this.motion.onEditingOffsetChanged(); }
   @StorageLink('readerAppScheme') private appScheme: string = 'day';
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Link @Watch('onControlSessionChanged') controlSession: ReaderControlSessionState;
@@ -458,8 +457,8 @@ export struct ReaderControlPanel {
     return `${this.currentFacts().document.source.id}:${this.currentFacts().document.bookTitle}:${this.currentFacts().geometry.openRevision}`;
   }
 
-  private surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision(role, this.navigationPreferences, this.appScheme, this.systemScheme);
+  private surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint(role, this.navigationPreferences);
   }
 
   private scrimModifier(native: boolean): ReaderModalScrimModifier {
@@ -493,7 +492,7 @@ export struct ReaderControlPanel {
   }
 
   @Builder
-  private directSheetShell(material: ReaderSurfaceMaterialDecision) {
+  private directSheetShell(material: ReaderCustomSurfacePaint) {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack()
         .width('100%').height('100%')
@@ -509,8 +508,7 @@ export struct ReaderControlPanel {
       .position({ x: 0, y: this.motion.directSheetLayoutFrame().shell.y })
       .borderRadius(TOK_RADIUS_XL)
       .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-      .shadow(material.native ? READER_NO_SHADOW :
-        readerFloatingHudShadow(this.appScheme, 'bottom', material.frosted))
+      .shadow(readerFloatingHudShadow(this.appScheme, 'bottom', material.frosted))
       .clip(false)
       .hitTestBehavior(HitTestMode.None);
   }
@@ -539,8 +537,7 @@ export struct ReaderControlPanel {
           .position({ x: 0, y: this.motion.baseLayoutFrame().shell.y })
           .borderRadius(TOK_RADIUS_XL)
           .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
-          .shadow(this.surfaceMaterial('controlPanel').native ? READER_NO_SHADOW :
-            readerFloatingHudShadow(this.appScheme, 'bottom', this.surfaceMaterial('controlPanel').frosted))
+          .shadow(readerFloatingHudShadow(this.appScheme, 'bottom', this.surfaceMaterial('controlPanel').frosted))
           .clip(false)
           .opacity(this.motion.baseLayoutFrame().shell.opacity)
           // The shell is a visual actor only.  A full-size Block here steals
@@ -707,7 +704,7 @@ export struct ReaderControlPanel {
       }
       if (this.motion.directSheetVisible() || (!this.currentFacts().geometry.fixedIsland && this.motion.contentLocation().level === 'secondary' && this.motion.baseLayoutFrame().progress > 0.01)) {
         Stack().width('100%').height('100%').id('reader-control-direct-sheet-scrim')
-          .attributeModifier(this.scrimModifier(this.surfaceMaterial('controlPanel').native))
+          .attributeModifier(this.scrimModifier(false))
           .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
           .opacity(this.motion.directSheetVisible() ? this.motionPaint.directSheetScrimOpacity : this.motion.baseLayoutFrame().progress)

@@ -822,7 +822,7 @@ export struct SharedDownloadPage {
   }
 
   private footerMode(): ReaderFooterMode {
-    return this.fixedFooterDockVisible() ? 'floatingActionBar' : 'floating';
+    return 'floating';
   }
 
   private frameStyle(): ReaderFrameStyle {
@@ -914,7 +914,7 @@ export struct SharedDownloadPage {
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: input.headerHeight,
     });
-    input.footerBottom = fixedDock ? this.bottomInset() : 0;
+    input.footerSafeBottom = fixedDock ? this.bottomInset() : 0;
     input.footerInsetLeft = fixedDock ? this.dockLeftInset() : 0;
     input.footerInsetRight = fixedDock ? this.dockRightInset() : 0;
     applyReaderPageChromeFooter(input, this.footerMode(), fixedDock ? this.resolvedDockHeight() : 0,

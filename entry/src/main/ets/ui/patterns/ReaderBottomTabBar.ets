@@ -9,9 +9,9 @@ import { readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceE
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 
 export interface ReaderBottomTabItem {
   key: string;
@@ -36,7 +36,6 @@ export struct ReaderBottomTabBar {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerReduceMotion') @Watch('motionPreferenceChanged') private reduceMotion: boolean = false;
   @State private paintedTab: number = -1;
   @State private pillOpacity: number = 1;
@@ -76,7 +75,7 @@ export struct ReaderBottomTabBar {
         }
         .width(this.surfaceWidth)
         .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
-        .padding(this.barPadding + (this.material().native ? TOK_BORDER_W : 0))
+        .padding(this.barPadding)
         .borderRadius(this.materialRadius())
         .backgroundColor(this.material().frosted ? Color.Transparent :
           readerAppColor('app.navigation.floatingSurface', this.scheme))
@@ -90,7 +89,7 @@ export struct ReaderBottomTabBar {
     }.width(this.hasPaintGeometry() ? this.surfaceWidth : 0)
       .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
       .borderRadius(this.hasPaintGeometry() ? this.materialRadius() : 0)
-      .shadow(!this.hasPaintGeometry() || this.material().native ? READER_NO_SHADOW :
+      .shadow(!this.hasPaintGeometry() ? READER_NO_SHADOW :
         this.material().frosted ? readerFrostedSurfaceElevation('raised', this.scheme) :
         readerSurfaceElevation('raised', this.scheme))
       .clip(false)
@@ -98,8 +97,8 @@ export struct ReaderBottomTabBar {
       .accessibilityLevel(this.inputEnabled ? 'auto' : 'no-hide-descendants');
   }
 
-  private material(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('navigationBar', this.navigationPreferences, this.scheme, this.systemScheme);
+  private material(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('navigationBar', this.navigationPreferences);
   }
 
   @Builder

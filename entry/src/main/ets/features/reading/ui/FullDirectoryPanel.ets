@@ -65,7 +65,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   readerBookmarkEmptyCopy,
   type ReaderBookIdentity,
@@ -146,7 +146,6 @@ export struct FullDirectoryPanel {
   private standaloneEditorHeight(): number { return computeStandaloneEditorHeight(this.geometrySpec()); }
   @StorageProp('readerWindowMetricsRevision') @Watch('onMotionProgressChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   private toolbarInputWidthKey: string = '';
@@ -357,7 +356,7 @@ export struct FullDirectoryPanel {
       this.standaloneBody();
     }.width(this.panelWidth()).height(this.panelHeight())
       .attributeModifier(new ReaderPanelFrame('reader', this.appThemeScheme, false, undefined,
-        readerSurfaceMaterialDecision('controlPanel', this.navigationPreferences, this.appThemeScheme, this.systemScheme)))
+        readerCustomSurfacePaint('controlPanel', this.navigationPreferences)))
       .clip(true);
   }
 

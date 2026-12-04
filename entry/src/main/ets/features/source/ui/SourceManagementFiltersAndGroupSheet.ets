@@ -1,7 +1,7 @@
 import type { SourceManagementViewState, SourceToolsEntry } from '../presentation/SourceJourneyPresentation';
 import type { SourceProjectionTrigger, SourceV9ListReturnView } from './SourceManagementVerification';
 import type { SourceV9View } from '../presentation/SourceManagementV9';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import type { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
@@ -25,7 +25,7 @@ import { readerSourceCategoryLabel, type ReaderSourceCategory } from '../applica
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { ReaderSourceTextMetrics } from '../presentation/ReaderSourceTextMetrics';
 import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
@@ -444,8 +444,8 @@ export class SourceManagementFiltersOwner {
       TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.collapse', false)));
   }
 
-  moreMenuMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('popoverMenu', this.host.presentation.appearancePreferences(), this.host.presentation.appThemeScheme(), this.host.presentation.systemScheme());
+  moreMenuMaterial(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('popoverMenu', this.host.presentation.appearancePreferences());
   }
 
   sourceSearchInputIdentity(): string {
@@ -783,20 +783,16 @@ export function SourceManagementMoreMenu($$: SourceManagementFiltersOwnerSlot) {
           onAction: (id: string): void => $$.owner.chooseMoreAction(id) });
       }.width('100%').padding({ top: 6, bottom: 6 })
         .borderRadius(resolvePopupSpec('source-v9-more-menu').borderRadius).clip(true)
-        .backgroundColor($$.owner.moreMenuMaterial().native || $$.owner.moreMenuMaterial().frosted ?
+        .backgroundColor($$.owner.moreMenuMaterial().frosted ?
           Color.Transparent : readerAppColor('app.surface.menuSolid', $$.owner.host.presentation.appThemeScheme()))
         .backgroundEffect($$.owner.moreMenuMaterial().frosted ?
           readerFrostedPanelMaterial($$.owner.host.presentation.appThemeScheme(), READER_GLASS_BLUR_VP) : undefined)
-        .border($$.owner.moreMenuMaterial().native ? { width: 0, color: Color.Transparent } :
-          { width: 1, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) })
-        .attributeModifier(new ReaderImmersiveMaterialModifier($$.owner.moreMenuMaterial(),
-          readerNativeSurfaceOutline($$.owner.host.presentation.appThemeScheme(), resolvePopupSpec('source-v9-more-menu').borderRadius)));
+        .border({ width: 1, color: readerAppColor('app.border.menu', $$.owner.host.presentation.appThemeScheme()) });
     }.width($$.owner.moreMenuRect().width)
       .borderRadius(resolvePopupSpec('source-v9-more-menu').borderRadius)
-      .shadow($$.owner.moreMenuMaterial().native ? READER_NO_SHADOW :
-        $$.owner.moreMenuMaterial().frosted ?
-          readerFrostedSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()) :
-          readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
+      .shadow($$.owner.moreMenuMaterial().frosted ?
+        readerFrostedSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()) :
+        readerSurfaceElevation('popover', $$.owner.host.presentation.appThemeScheme()))
       .clip(false)
       .position({ x: $$.owner.moreMenuRect().left, y: $$.owner.moreMenuRect().top })
       .transition($$.owner.moreTransition());

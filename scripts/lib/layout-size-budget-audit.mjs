@@ -187,7 +187,7 @@ function formatRange(range) {
   return `[${range[0]}, ${range[1]}]vp`;
 }
 
-function auditGenericStructuralInvariants(nodes, checks, violations) {
+function auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp) {
   const controlHosts = nodes.filter(
     n => (n.id === 'reader-control-content-host' || n.id === 'reader-control-direct-sheet-content-host') &&
       n.vp && n.vp.width > 1 && n.vp.height > 1,
@@ -254,33 +254,92 @@ function auditGenericStructuralInvariants(nodes, checks, violations) {
       });
     }
   }
+
+  const footerDockIds = new Set([
+    'reader-source-footer',
+    'reader-bookshelf-multiselect-group',
+    'reader-detail-primary-action',
+    'reader-main-tab-bookshelf',
+  ]);
+  const dockNodes = nodes.filter(n => footerDockIds.has(n.id) && n.vp);
+  if (dockNodes.length > 0) {
+    const outOfBounds = dockNodes.filter(n => n.vp.y2 > windowHeightVp + 2 || n.vp.height < 24);
+    const passed = outOfBounds.length === 0;
+    checks.push({
+      id: 'structural.footerDockInBounds',
+      label: '底栏/主操作区处于视口内且高度未塌陷',
+      expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+      actual: passed ? `ok (${dockNodes.length})` : outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
+      passed,
+      severity: 'BLOCK',
+    });
+    if (!passed) {
+      violations.push({
+        ruleId: 'structural.footerDockInBounds',
+        label: '底栏/主操作区处于视口内且高度未塌陷',
+        severity: 'BLOCK',
+        expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+        actual: outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
+      });
+    }
+  }
+}
+
+export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
+  const flatA = flattenNodes(treeA, 1).filter(n => n.id && n.vp);
+  const flatB = flattenNodes(treeB, 1).filter(n => n.id && n.vp);
+  const keyNode = id => id === 'reader-control-motion-dock' ||
+    id === 'reader-source-footer' ||
+    id === 'reader-main-tab-bookshelf' ||
+    id === 'reader-bookshelf-more-sheet' ||
+    id === 'reader-detail-primary-action' ||
+    /(?:-overlay|-sheet|-dialog)(?::[^:\s]+)?$/.test(id);
+  const mapA = new Map(flatA.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
+  const mapB = new Map(flatB.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
+  const drifts = [];
+  for (const id of new Set([...mapA.keys(), ...mapB.keys()])) {
+    const a = mapA.get(id);
+    const b = mapB.get(id);
+    if (!a || !b) {
+      drifts.push(`${id}: presence changed`);
+      continue;
+    }
+    if (Math.abs(a.x1 - b.x1) > tolerancePx || Math.abs(a.y1 - b.y1) > tolerancePx ||
+      Math.abs(a.width - b.width) > tolerancePx || Math.abs(a.height - b.height) > tolerancePx) {
+      drifts.push(`${id}: [${a.x1},${a.y1},${a.width}x${a.height}] -> [${b.x1},${b.y1},${b.width}x${b.height}]`);
+    }
+  }
+  return { stable: drifts.length === 0, drifts };
 }
 
 export function auditDumpLayout(tree, options = {}) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, options.density, contract);
+  const fontScale = Number.isFinite(options.fontScale) && options.fontScale > 0 ? options.fontScale : 1;
   const nodes = nonSystemNodes(flattenNodes(tree, density));
   const rootVp = parseBounds(tree?.attributes?.bounds);
   const windowWidthVp = rootVp ? (rootVp.x2 - rootVp.x1) / density : contract.narrowViewportWidthVp;
   const windowHeightVp = rootVp ? (rootVp.y2 - rootVp.y1) / density : 809.1;
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
   const rules = contract.dumpLayoutBudgets[screen];
+  const responsiveNonDefault = fontScale > 1.05 || windowWidthVp >= 600;
 
   const checks = [];
   const violations = [];
-  auditGenericStructuralInvariants(nodes, checks, violations);
+  auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp);
 
-  if (!rules) {
+  if (!rules || responsiveNonDefault) {
     const hasBlock = violations.some(v => v.severity === 'BLOCK');
     const hasWarn = violations.some(v => v.severity === 'WARN');
     return {
       source: options.source ?? 'unknown',
       screen,
-      coverage: 'structural-only',
+      coverage: responsiveNonDefault ? 'responsive-structural' : 'structural-only',
       density,
+      fontScale,
       windowWidthVp: round1(windowWidthVp),
       windowHeightVp: round1(windowHeightVp),
-      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : 'UNSUPPORTED',
+      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : (responsiveNonDefault && checks.length > 0 ? 'PASS' : 'UNSUPPORTED'),
       checks,
       violations,
     };

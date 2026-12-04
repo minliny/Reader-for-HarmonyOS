@@ -1,4 +1,6 @@
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import { MangaStripProjection, MangaStripRow } from './MangaStripProjection';
 
@@ -31,14 +33,16 @@ export class MangaStripDataSource implements IDataSource {
   }
 
   notify(structure: boolean, first: number, last: number): void {
-    for (const listener of this.listeners) {
-      if (structure) listener.onDataReloaded();
-      else {
-        for (let index = first; index <= Math.min(last, this.totalCount() - 1); index++) {
-          listener.onDataChange(index);
-        }
-      }
+    if (structure) {
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      return;
     }
+    const ops: KeyedListDiffOp[] = [];
+    const upper = Math.min(last, this.totalCount() - 1);
+    for (let index = first; index <= upper; index++) {
+      ops.push({ type: 'change', index });
+    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

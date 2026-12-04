@@ -7,11 +7,11 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderPanelFrame, readerPanelOuterShadow } from '../../../ui/surfaces/ReaderPanelFrame';
 import type {
+  ReaderCustomSurfacePaint,
   ReaderNavigationPreferences,
-  ReaderSurfaceMaterialDecision,
   ReaderSurfaceMaterialRole,
 } from '../../../app/HarmonyCapabilityPolicy';
-import { ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderReadingTopBar, readerReadingTopBarHeight, readerReadingTopBarFontsReady } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
@@ -500,12 +500,11 @@ export class MangaReaderChrome implements MangaDirectorySheetControls, MangaView
     return readerAppColor('TOK_PAPER', this.chromeScheme());
   }
   chromeScheme(): 'day' | 'night' { return this.scene.window.backgroundPreference === 'ink' ? 'night' : 'day'; }
-  surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision(role, this.scene.window.navigationPreferences, this.scene.window.appThemeScheme, this.scene.window.systemScheme);
+  surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint(role, this.scene.window.navigationPreferences);
   }
-  floatingChromeScheme(role: ReaderSurfaceMaterialRole): 'day' | 'night' {
-    // Native chrome follows the system. Unified chrome still follows the independently selected manga paper.
-    return this.surfaceMaterial(role).native ? (this.scene.window.systemScheme === 'night' ? 'night' : 'day') : this.chromeScheme();
+  floatingChromeScheme(_role: ReaderSurfaceMaterialRole): 'day' | 'night' {
+    return this.chromeScheme();
   }
   sheetScheme(): 'day' | 'night' { return this.floatingChromeScheme('modalSheet'); }
   private surfaceColor(): string { return mangaDirectoryColor('surface', this.chromeScheme()); }
@@ -1136,7 +1135,7 @@ export function MangaPanelOverlay(host: MangaReaderChrome, directory: MangaDirec
           host.widePanel() && host.scene.window.panel !== 'directory' ? Color.Transparent :
             host.scene.window.panel === 'directory' ? mangaDirectoryColor('scrim', host.chromeScheme()) :
               readerAppColor(resolveDrawerSpec('reader-action-sheet').scrimRole, host.chromeScheme()),
-          host.surfaceMaterial('modalSheet').native,
+          false,
           false,
         ))
         .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],

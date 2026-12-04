@@ -14,11 +14,7 @@ import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../common/LocalRecoveryFormat';
 import { LocalRecoveryClient as LocalRecoveryGateway, type LocalRecoveryOutcome } from '../../../app/services/LocalRecoveryService';
@@ -30,8 +26,6 @@ type LocalRecoveryAction = LocalRecoveryDialog | 'inspect' | 'resume';
 @Component
 export struct LocalRecoveryPanel {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @StorageProp('readerSystemMigrationState') @Watch('refreshOpening') private systemMigrationState: string = 'none';
   @Prop @Watch('refreshOpening') navigationGeneration: number = 0;
@@ -65,7 +59,6 @@ export struct LocalRecoveryPanel {
   private readonly dialogEditing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly dialogScroller: Scroller = new Scroller();
   private readonly dialogScrollBinding: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
-  private readonly dialogChromeLeases: Map<number, ReaderOverlayChromeLease> = new Map<number, ReaderOverlayChromeLease>();
 
   aboutToAppear(): void { this.mounted = true; this.refreshOpening(); }
 
@@ -141,8 +134,6 @@ export struct LocalRecoveryPanel {
   }
 
   private retireDialog(): void {
-    for (const lease of this.dialogChromeLeases.values()) lease.release();
-    this.dialogChromeLeases.clear();
     this.confirmedDialogTicket = 0;
     this.dialogTicket = 0;
     this.coverVisible = false;
@@ -377,36 +368,17 @@ export struct LocalRecoveryPanel {
 
   @Builder
   private dialogContent(ticket: number, revision: number) {
-    Stack()
-      .width('100%').height('100%')
-      .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
-        readerAppColor('app.scrim.modal', this.scheme)))
-      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-      .accessibilityLevel('no')
-      .onAppear((): void => {
-        if (ticket > 0 && ticket === this.dialogTicket) {
-          const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`local-recovery:${ticket}`,
-            readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.modal', this.scheme)), {
-              owner: 'local-recovery',
-              routeGeneration: this.navigationGeneration,
-              mountId: `local-recovery:${ticket}`,
-              accepts: (): boolean => this.mounted && ticket === this.dialogTicket,
-            });
-          const previousLease = this.dialogChromeLeases.get(ticket);
-          this.dialogChromeLeases.set(ticket, nextLease);
-          previousLease?.release();
-        }
-      })
-      .onDisAppear((): void => {
-        const lease = this.dialogChromeLeases.get(ticket);
-        if (lease !== undefined) {
-          this.dialogChromeLeases.delete(ticket);
-          lease.release();
-        }
-      })
-      .onClick((): void => this.dismissDialog(ticket));
-    ReaderDialogViewport({ scroller: this.dialogScroller, nativeId: this.dialogScrollBinding.id,
+    ReaderDialogHost({
+      scheme: this.scheme,
+      scrimRole: 'modal',
+      overlayChromeToken: ticket > 0 && ticket === this.dialogTicket ? `local-recovery:${ticket}` : '',
+      overlayChromeOwner: 'local-recovery',
+      overlayChromeRouteGeneration: this.navigationGeneration,
+      overlayChromeMountId: `local-recovery:${ticket}`,
+      overlayChromeAccepts: (): boolean => this.mounted && ticket === this.dialogTicket,
+      scroller: this.dialogScroller,
+      viewportNativeId: this.dialogScrollBinding.id,
+      onDismiss: (): void => this.dismissDialog(ticket),
       onScrollAppeared: (): void => this.dialogScrollBinding.mount(this.getUIContext(), this.dialogEditing, this.dialogScroller),
       onScrollDisappeared: (): void => this.dialogScrollBinding.unmount(),
       onScrollChanged: (): void => this.dialogEditing.refresh(),

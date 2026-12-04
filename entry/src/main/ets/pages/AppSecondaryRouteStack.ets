@@ -181,13 +181,17 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         onGroupSelected: (keys: string[]): void => {
           const scope = $$.actions.current();
           const owner = scope.owner;
-          if (owner === undefined) return;
+          if (owner === undefined || scope.covered || !scope.foreground ||
+            $$.presentations.json.opening !== undefined ||
+            $$.presentations.selection.snapshot.importPresentation !== undefined) return;
           const selected = $$.presentations.selection.selection.books.filter((book): boolean =>
             keys.includes(`${book.sourceId}\u0000${book.bookId}`));
           const routeIdentity = `bookshelf-multi-select:${identity}`;
           const current = (): boolean => {
             const active = $$.actions.current();
             return active.route === 'bookshelfMultiSelect' && active.foreground && !active.covered &&
+              $$.presentations.json.opening === undefined &&
+              $$.presentations.selection.snapshot.importPresentation === undefined &&
               active.owner === owner && active.instance === scope.instance &&
               $$.presentations.selection.selection.identity === identity;
           };

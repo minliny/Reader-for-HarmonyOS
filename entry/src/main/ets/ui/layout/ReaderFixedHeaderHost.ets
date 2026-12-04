@@ -12,10 +12,15 @@ export struct ReaderFixedHeaderHost {
   @Prop style: ReaderHeaderFrameStyle;
   @Prop layoutDebugHeaderKey: string = '';
   @Prop @Watch('requestMeasurement') measurementKey: number = 0;
+  @Prop @Watch('requestMeasurement') transitionId: string = '';
   private readonly nativeMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
   onHeightChange: (height: number, presentedKey: number) => void = (_height: number, _presentedKey: number): void => {};
   @BuilderParam content: () => void = this.emptySlot;
   @Builder private emptySlot() {}
+
+  private resolvedId(): string {
+    return this.transitionId.length > 0 ? this.transitionId : this.nativeMeasurement.id;
+  }
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -36,15 +41,15 @@ export struct ReaderFixedHeaderHost {
       .animation(this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.scrim', false))
       .hitTestBehavior(HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent || this.style.topSafeInset > 0))
-      .id(this.nativeMeasurement.id)
+      .id(this.resolvedId())
       .customProperty('readerLayoutDebugOpaqueHeader', this.layoutDebugHeaderKey)
       .onAppear((): void => this.nativeMeasurement.mount(this.getUIContext(), this.measurementKey,
-        (height: number, key: number): void => this.onHeightChange(height, key)))
+        (height: number, key: number): void => this.onHeightChange(height, key), this.resolvedId()))
       .onDisAppear((): void => this.nativeMeasurement.unmount())
       .onAreaChange(this.areaChangeHandler(this.measurementKey));
   }
 
-  private requestMeasurement(): void { this.nativeMeasurement.request(this.measurementKey); }
+  private requestMeasurement(): void { this.nativeMeasurement.request(this.measurementKey, this.resolvedId()); }
 
   private areaChangeHandler(presentedKey: number): (_old: Area, next: Area) => void {
     return (_old: Area, next: Area): void => {

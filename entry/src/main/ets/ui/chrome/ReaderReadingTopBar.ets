@@ -7,8 +7,8 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
 import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder } from '../surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
 
 export type ReaderReadingTopBarVariant = 'reading' | 'directory' | 'manga';
@@ -26,7 +26,7 @@ export function readerReadingTopBarFontsReady(variant: ReaderReadingTopBarVarian
 
 /** The same native line boxes feed the visible bar and its host placement. */
 export function readerReadingTopBarHeight(context: UIContext, variant: ReaderReadingTopBarVariant,
-  minimumHeight: number): number {
+  minimumHeight: number, systemFontScale: number = readerWindowMetrics().systemFontScale): number {
   const height = (size: number, family: string | undefined, weight: number, line?: number): number => {
     try {
       const measured = context.getMeasureUtils().measureTextSize({ textContent: '字', fontSize: size,
@@ -34,7 +34,7 @@ export function readerReadingTopBarHeight(context: UIContext, variant: ReaderRea
       const value = context.px2vp(Number(measured.height));
       if (Number.isFinite(value) && value > 0) return value;
     } catch (_) { /* Text measurement may be unavailable; falls back to the scaled estimate. */ }
-    return (line ?? size * 1.5) * readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return (line ?? size * 1.5) * readerReadableFontScale(systemFontScale);
   };
   const reading = isReadingControlTopBarVariant(variant);
   const primary = reading ? TYPE_READER_CONTROL_BOOK_TITLE : TYPE_READER_DIRECTORY_BOOK_TITLE;
@@ -81,8 +81,7 @@ export class ReaderReadingTopBarTitle implements AttributeModifier<TextAttribute
 /** Reading and its directory share a two-line chrome. The host supplies its own actions and frame bounds. */
 @Component
 export struct ReaderReadingTopBar {
-  @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop variant: ReaderReadingTopBarVariant = 'reading';
@@ -100,8 +99,7 @@ export struct ReaderReadingTopBar {
   @Builder private empty() {}
 
   private titleFontScale(): number {
-    if (this.windowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
 
   private measuredHeightKey: string = '';
@@ -109,10 +107,10 @@ export struct ReaderReadingTopBar {
   private subtitleLayoutKey: string = '';
   private subtitleLayout: ReaderReadingTopBarSubtitleLayout = { primary: '', sourceTail: '', showSource: false };
   private resolvedHeight(): number {
-    const key = `${this.variant}|${this.barHeight}|${this.windowMetricsRevision}`;
+    const key = `${this.variant}|${this.barHeight}|${this.systemFontScale}`;
     const ready = readerReadingTopBarFontsReady(this.variant);
     if (!ready || this.measuredHeightKey !== key) {
-      this.measuredHeight = readerReadingTopBarHeight(this.getUIContext(), this.variant, this.barHeight);
+      this.measuredHeight = readerReadingTopBarHeight(this.getUIContext(), this.variant, this.barHeight, this.systemFontScale);
       this.measuredHeightKey = ready ? key : '';
     }
     return this.measuredHeight;
@@ -140,7 +138,7 @@ export struct ReaderReadingTopBar {
     if (!isReadingControlTopBarVariant(this.variant) || this.subtitleSource.trim().length === 0) {
       return { primary: this.subtitle, sourceTail: '', showSource: false };
     }
-    const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.windowMetricsRevision}`;
+    const key = `${this.subtitle}|${this.subtitleSource}|${Math.round(this.subtitleWidthVp * 2)}|${this.systemFontScale}`;
     const ready = readerReadingTopBarFontsReady(this.variant);
     if (!ready || this.subtitleLayoutKey !== key) {
       this.subtitleLayout = resolveReaderReadingTopBarSubtitle(
@@ -154,8 +152,8 @@ export struct ReaderReadingTopBar {
     return this.subtitleLayout;
   }
 
-  private materialDecision(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('chromeBar', this.navigationPreferences, this.scheme, this.systemScheme);
+  private materialDecision(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('chromeBar', this.navigationPreferences);
   }
 
   build() {
@@ -201,18 +199,15 @@ export struct ReaderReadingTopBar {
           .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
           .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
       }.width('100%').height('100%')
-        .backgroundColor(this.materialDecision().native || this.materialDecision().frosted ?
+        .backgroundColor(this.materialDecision().frosted ?
           Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
         .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
-        .border(this.materialDecision().native ? { width: 0, color: Color.Transparent } :
-          { width: 1, color: readerHeaderVeilBorder(this.scheme) })
+        .border({ width: 1, color: readerHeaderVeilBorder(this.scheme) })
         .borderRadius(this.resolvedHeight() / 2)
-        .clip(true)
-        .attributeModifier(new ReaderImmersiveMaterialModifier(this.materialDecision()));
+        .clip(true);
     }.width(this.barWidth).height(this.resolvedHeight())
       .borderRadius(this.resolvedHeight() / 2)
-      .shadow(this.materialDecision().native ? READER_NO_SHADOW :
-        readerFloatingHudShadow(this.scheme, 'top', this.materialDecision().frosted))
+      .shadow(readerFloatingHudShadow(this.scheme, 'top', this.materialDecision().frosted))
       .clip(false)
       .hitTestBehavior(HitTestMode.Default)
       .onTouch((): void => {});

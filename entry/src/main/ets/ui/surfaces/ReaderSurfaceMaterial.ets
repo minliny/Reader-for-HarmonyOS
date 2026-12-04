@@ -7,15 +7,19 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   normalizeReaderNavigationPreferences,
+  resolveReaderCustomSurfacePaint,
   resolveReaderModalScrimColor,
   resolveReaderModalScrimSpec,
   resolveReaderSurfacePaintPolicy,
+  type ReaderCustomSurfacePaint,
   type ReaderImmersiveStyleName,
   type ReaderNavigationPreferences,
   type ReaderSurfaceContainerKind,
   type ReaderSurfaceMaterialDecision,
   type ReaderSurfaceMaterialRole,
 } from '../../common/HarmonyCapabilityPolicy';
+
+export { resolveReaderCustomSurfacePaint, type ReaderCustomSurfacePaint };
 
 export function defaultNavigationPreferences(): ReaderNavigationPreferences {
   return normalizeReaderNavigationPreferences(undefined);
@@ -91,6 +95,36 @@ function mapImmersiveStyle(style: ReaderImmersiveStyleName): uiMaterial.Immersiv
     case 'ultraThick':
       return uiMaterial.ImmersiveStyle.ULTRA_THICK;
   }
+}
+
+export function readerCustomSurfacePaint(
+  role: ReaderSurfaceMaterialRole,
+  preferences: ReaderNavigationPreferences,
+): ReaderCustomSurfacePaint {
+  return resolveReaderCustomSurfacePaint(role, preferences);
+}
+
+export function readerCustomSurfaceBackground(
+  paint: ReaderCustomSurfacePaint | undefined,
+  solid: ResourceColor,
+): ResourceColor {
+  return paint?.frosted === true ? Color.Transparent : solid;
+}
+
+export function readerCustomSurfaceEffect(
+  paint: ReaderCustomSurfacePaint | undefined,
+  effect: BackgroundEffectOptions,
+): BackgroundEffectOptions | undefined {
+  return paint?.frosted === true ? effect : undefined;
+}
+
+export function readerNativeHostMaterial(
+  role: ReaderSurfaceMaterialRole,
+  preferences: ReaderNavigationPreferences,
+  appScheme: string,
+  systemScheme: string,
+): ReaderSurfaceMaterialDecision {
+  return readerSurfaceMaterialDecision(role, preferences, appScheme, systemScheme, 'nativeHost');
 }
 
 export function readerSurfaceMaterialDecision(

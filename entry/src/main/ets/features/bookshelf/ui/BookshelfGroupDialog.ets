@@ -1,12 +1,8 @@
 import { FrameCallback } from '@kit.ArkUI';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { BookshelfGroupPresentation } from '../presentation/BookshelfGroupPresentation';
 import { BookshelfGroupSelector } from './BookshelfGroupSelector';
 import { ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_LAYOUT_INVARIANT_PROPERTY, ReaderLayoutOverlayRoot } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -30,8 +26,6 @@ class BookshelfGroupFocusFrame extends FrameCallback {
 @Component
 export struct BookshelfGroupDialog {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
   @StorageProp('readerAppForeground') private foreground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
@@ -40,7 +34,6 @@ export struct BookshelfGroupDialog {
   isInputAllowed: (() => boolean) | undefined = undefined;
   private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('bookshelf-group');
   private layoutOverlayIdentity: string = '';
-  private readonly chromeLeases: Map<string, ReaderOverlayChromeLease> = new Map<string, ReaderOverlayChromeLease>();
 
   build() {
     if (this.presentation.identity.length > 0) {
@@ -51,31 +44,33 @@ export struct BookshelfGroupDialog {
   }
 
   @Builder
+  private recoveryOverlay(identity: string) {
+    Column() {
+      if (this.presentation.snapshot.receipt !== undefined) {
+        ForEach([this.presentation.snapshot.receipt.facts.generation], (expected: number): void => {
+          this.recovery(identity, expected);
+        }, (expected: number): string => expected.toString());
+      }
+    }.width(this.recoveryViewport().width)
+      .position({ x: this.recoveryViewport().left, y: this.recoveryInsetTop() })
+      .zIndex(1).hitTestBehavior(HitTestMode.Transparent);
+  }
+
+  @Builder
   private surface(identity: string) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
-          readerAppColor('app.scrim.modal', this.appThemeScheme)))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no')
-        .onClick((): void => { if (this.groupInputIsCurrent(identity)) this.presentation.dismiss(identity); });
-      ReaderDialogViewport({
-        onScrollAppeared: (): void => this.requestFocusAfterFrame((): boolean => this.presentation.identity === identity,
-          this.selectorFocusKey(identity), this.focusScopeKey(identity)),
-        content: (widthVp: number, _heightVp: number): void => { this.groupCard(widthVp, identity); },
-      });
-      Column() {
-        if (this.presentation.snapshot.receipt !== undefined) {
-          ForEach([this.presentation.snapshot.receipt.facts.generation], (expected: number): void => {
-            this.recovery(identity, expected);
-          }, (expected: number): string => expected.toString());
-        }
-      }.width(this.recoveryViewport().width)
-        .position({ x: this.recoveryViewport().left, y: this.recoveryInsetTop() })
-        .zIndex(1).hitTestBehavior(HitTestMode.Transparent);
-    }.width('100%').height('100%')
-      .hitTestBehavior(this.presentation.identity === identity ? HitTestMode.Default : HitTestMode.None)
+    ReaderDialogHost({
+      scrimRole: 'modal',
+      overlayChromeToken: `bookshelf-group:${identity}`,
+      overlayChromeOwner: 'bookshelf-group',
+      overlayChromeMountId: identity,
+      overlayChromeAccepts: (): boolean => this.presentation.identity === identity,
+      hitTest: this.presentation.identity === identity ? HitTestMode.Default : HitTestMode.None,
+      onDismiss: (): void => { if (this.groupInputIsCurrent(identity)) this.presentation.dismiss(identity); },
+      onScrollAppeared: (): void => this.requestFocusAfterFrame((): boolean => this.presentation.identity === identity,
+        this.selectorFocusKey(identity), this.focusScopeKey(identity)),
+      content: (widthVp: number, _heightVp: number): void => { this.groupCard(widthVp, identity); },
+      extraOverlay: (): void => { this.recoveryOverlay(identity); },
+    })
       .accessibilityLevel(this.presentation.identity === identity ? 'auto' : 'no-hide-descendants')
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutModalTag(identity))
       .transition(this.surfaceTransition())
@@ -106,15 +101,6 @@ export struct BookshelfGroupDialog {
   }
 
   private mountLayoutOverlay(identity: string): void {
-    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(`bookshelf-group:${identity}`,
-      readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
-        owner: 'bookshelf-group',
-        mountId: identity,
-        accepts: (): boolean => this.presentation.identity === identity,
-      });
-    const previousLease = this.chromeLeases.get(identity);
-    this.chromeLeases.set(identity, nextLease);
-    previousLease?.release();
     if (this.layoutOverlay === undefined || this.presentation.identity !== identity) return;
     this.layoutOverlayIdentity = identity;
     this.layoutOverlay.mount(this.getUIContext(), this.focusScopeKey(identity));
@@ -171,19 +157,9 @@ export struct BookshelfGroupDialog {
 
   private selectorFocusKey(identity: string): string { return `${this.focusScopeKey(identity)}:default`; }
 
-  aboutToDisappear(): void {
-    for (const lease of this.chromeLeases.values()) lease.release();
-    this.chromeLeases.clear();
-  }
-
   private surfaceDisappearAction(identity: string): () => void {
     const restore = this.presentation.captureFocusReturn(identity);
     return (): void => {
-      const lease = this.chromeLeases.get(identity);
-      if (lease !== undefined) {
-        this.chromeLeases.delete(identity);
-        lease.release();
-      }
       if (this.layoutOverlayIdentity === identity) {
         this.layoutOverlay?.unmount();
         this.layoutOverlayIdentity = '';

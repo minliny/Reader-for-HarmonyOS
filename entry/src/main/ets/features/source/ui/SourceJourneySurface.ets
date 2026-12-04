@@ -1,6 +1,4 @@
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import type { AnimatorResult } from '@ohos.animator';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -17,7 +15,7 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { readerDetailSceneOpacity, readerRouteMotionPose } from '../../../app/navigation/ReaderRouteMotionModel';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
@@ -54,8 +52,6 @@ let sourceJourneySurfaceChromeSeq: number = 0;
 
 @Component
 export struct SourceJourneySurface {
-  @StorageProp('readerNavigationAppearancePreferences')
-  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
@@ -557,17 +553,14 @@ export struct SourceJourneySurface {
       }
       if (this.listDialogVisible()) {
         ForEach([this.listDialogGeneration], (generation: number): void => {
-          Stack({ alignContent: Alignment.TopStart }) {
-            Stack().width('100%').height('100%')
-              .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
-                readerAppColor('app.scrim.warmModal', this.scheme)))
-              .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-                [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-              .accessibilityLevel('no').onClick((): void => this.chooseListDialog(generation, 'cancel'));
-            ReaderDialogViewport({ host: this.paneRect,
-              content: (width: number): void => { this.listDialogCard(width, generation); },
-            }).transition(readerDialogCardTransition(this.reduceMotion));
-          }.width('100%').height('100%').transition(readerDialogScrimTransition(this.reduceMotion));
+          ReaderDialogHost({
+            scheme: this.scheme,
+            scrimRole: 'warmModal',
+            host: this.paneRect,
+            cardTransition: readerDialogCardTransition(this.reduceMotion),
+            onDismiss: (): void => this.chooseListDialog(generation, 'cancel'),
+            content: (width: number, _height: number): void => { this.listDialogCard(width, generation); },
+          }).transition(readerDialogScrimTransition(this.reduceMotion));
         }, (generation: number): string => generation.toString());
       }
       if (this.checkSourceIds.length > 0) {

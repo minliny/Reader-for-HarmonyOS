@@ -21,14 +21,15 @@ import { TYPE_DOWNLOAD_BODY, TYPE_SELECT_DEFAULT_VALUE,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { SharedDownloadBookCover } from './SharedDownloadBookCover';
+import { DownloadBookListDataSource, type DownloadBookListRowEntry } from './SharedDownloadBookListDataSource';
 import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_STORAGE_META, TYPE_DOWNLOAD_LIST_TOOLS, TYPE_DOWNLOAD_SOURCE } from './DownloadTypography';
 import { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
 import { currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { readerSurfaceElevation, readerFrostedSurfaceElevation, readerFrostedBarMaterial, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
-import { READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 
@@ -399,6 +400,49 @@ export class SharedDownloadBookListOwner {
     return readerAppColor('app.border.control', scheme);
   }
 
+  private cachedBooksSource?: DownloadBookView[];
+  private cachedBookByKey: Map<string, DownloadBookView> = new Map<string, DownloadBookView>();
+  private cachedPausedChaptersByKey: Map<string, boolean> = new Map<string, boolean>();
+  private cachedSelectedKeysSource?: string[];
+  private cachedSelectedKeySet: Set<string> = new Set<string>();
+  private readonly bookDataSource: DownloadBookListDataSource = new DownloadBookListDataSource();
+
+  private ensureBookIndexes(): void {
+    const books = this.view.input.books();
+    if (this.cachedBooksSource !== books) {
+      this.cachedBooksSource = books;
+      const byKey = new Map<string, DownloadBookView>();
+      const paused = new Map<string, boolean>();
+      for (const item of books) {
+        byKey.set(item.key, item);
+        paused.set(item.key, item.chapters.some((chapter: DownloadChapterView): boolean =>
+          chapter.queueState === 'paused' && !chapter.localComplete));
+      }
+      this.cachedBookByKey = byKey;
+      this.cachedPausedChaptersByKey = paused;
+    }
+  }
+
+  private selectedBookKeySet(): Set<string> {
+    const keys = this.paint().selectedBookKeys;
+    if (this.cachedSelectedKeysSource !== keys) {
+      this.cachedSelectedKeysSource = keys;
+      this.cachedSelectedKeySet = new Set<string>(keys);
+    }
+    return this.cachedSelectedKeySet;
+  }
+
+  isBookSelected(key: string): boolean {
+    return this.selectedBookKeySet().has(key);
+  }
+
+  syncedBookDataSource(): DownloadBookListDataSource {
+    this.ensureBookIndexes();
+    this.bookDataSource.sync(this.visibleBooks(), this.view.frame.mount.managing(), this.selectedBookKeySet(),
+      this.cachedPausedChaptersByKey, this.view.frame.mount.presentationGeneration());
+    return this.bookDataSource;
+  }
+
   bookGetter(snapshot: DownloadBookView): () => DownloadBookView {
     return (): DownloadBookView => this.currentBook(snapshot);
   }
@@ -408,8 +452,10 @@ export class SharedDownloadBookListOwner {
   }
 
   findCurrentBook(snapshot: DownloadBookView): DownloadBookView | undefined {
-    return this.view.input.books().find((current: DownloadBookView): boolean => current.key === snapshot.key &&
-      current.sourceId === snapshot.sourceId && current.bookId === snapshot.bookId);
+    this.ensureBookIndexes();
+    const current = this.cachedBookByKey.get(snapshot.key);
+    return current !== undefined && current.sourceId === snapshot.sourceId &&
+      current.bookId === snapshot.bookId ? current : undefined;
   }
 
   eventBook(book: () => DownloadBookView, generation: number = this.view.frame.mount.presentationGeneration()): DownloadBookView | undefined {
@@ -562,15 +608,16 @@ export class SharedDownloadBookListOwner {
     const action = book.statusAction;
     if (action === 'completed') return sharedDownloadVisualIcon('check', this.view.frame.scheme());
     if (action === 'pause' || action === 'retry') return sharedDownloadVisualIcon(action, this.view.frame.scheme());
-    if (action === 'resume' || book.chapters.some((chapter: DownloadChapterView): boolean =>
-      chapter.queueState === 'paused' && !chapter.localComplete)) {
+    this.ensureBookIndexes();
+    if (action === 'resume' || this.cachedPausedChaptersByKey.get(book.key) === true) {
       return sharedDownloadVisualIcon('play', this.view.frame.scheme());
     }
     return sharedDownloadVisualIcon('download', this.view.frame.scheme());
   }
 
   toggleBook(key: string, selected: boolean): void {
-    const book = this.visibleBooks().find((candidate: DownloadBookView): boolean => candidate.key === key);
+    this.ensureBookIndexes();
+    const book = this.cachedBookByKey.get(key);
     if (book === undefined || book.sourceId === 'local') return;
     this.paint().selectedBookKeys = selected ? this.paint().selectedBookKeys.concat([key]).filter((value: string, index: number, all: string[]): boolean => all.indexOf(value) === index)
       : this.paint().selectedBookKeys.filter((value: string): boolean => value !== key);
@@ -854,9 +901,9 @@ export function SharedDownloadBookList(owner: SharedDownloadBookListOwner, input
         }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() });
       }
     }
-    ForEach(owner.visibleBooks(), (book: DownloadBookView) => {
-      ListItem() { Column() { SharedDownloadBookRow(owner, { book: owner.bookGetter(book), secondary: false, ownerGeneration: owner.view.frame.mount.presentationGeneration() }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
-    }, (book: DownloadBookView): string => book.key);
+    LazyForEach(owner.syncedBookDataSource(), (entry: DownloadBookListRowEntry) => {
+      ListItem() { Column() { SharedDownloadBookRow(owner, { book: owner.bookGetter(entry.book), secondary: false, ownerGeneration: owner.view.frame.mount.presentationGeneration() }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
+    }, (entry: DownloadBookListRowEntry): string => entry.renderKey);
     if (!owner.view.frame.layout.fixedFooterVisible()) { ListItem() { SharedDownloadCompactDock({ owner: owner }); } }
   }.width('100%').height('100%').scrollBar(BarState.Auto).onScrollStop((): void => owner.view.publishViewState())
     .onDidScroll((): void => {
@@ -1034,7 +1081,7 @@ function SharedDownloadBookRowResolved(owner: SharedDownloadBookListOwner, input
     if (!input.secondary && owner.view.frame.mount.managing()) {
       if (book.sourceId !== 'local') {
         Stack({ alignContent: Alignment.Center }) {
-          Checkbox().select(owner.paint().selectedBookKeys.includes(book.key)).width(18).height(18)
+          Checkbox().select(owner.isBookSelected(book.key)).width(18).height(18)
             .accessibilityText(`选择书籍：${book.title}，${owner.authorSource(book)}`)
             .responseRegion(readerActionTouchRegion(18, 18))
             .selectedColor(downloadVisualColor('green', owner.view.frame.scheme()))
@@ -1132,8 +1179,8 @@ function SharedDownloadBookRowResolved(owner: SharedDownloadBookListOwner, input
     .accessibilityText(input.secondary ? '' : (owner.view.frame.mount.managing() && book.sourceId === 'local'
       ? `${book.title}，本地导入，无需下载管理`
       : `${book.title}，${owner.authorSource(book)}，${owner.downloadCount(book, false)}` +
-        (owner.view.frame.mount.managing() ? `，${owner.paint().selectedBookKeys.includes(book.key) ? '取消选择' : '选择'}` : '，打开书籍')))
-    .accessibilitySelected(!input.secondary && owner.view.frame.mount.managing() && book.sourceId !== 'local' && owner.paint().selectedBookKeys.includes(book.key))
+        (owner.view.frame.mount.managing() ? `，${owner.isBookSelected(book.key) ? '取消选择' : '选择'}` : '，打开书籍')))
+    .accessibilitySelected(!input.secondary && owner.view.frame.mount.managing() && book.sourceId !== 'local' && owner.isBookSelected(book.key))
     .accessibilityLevel(input.secondary || (owner.view.frame.mount.managing() && book.sourceId === 'local') ? 'no' : 'yes')
     .focusable(!input.secondary && !(owner.view.frame.mount.managing() && book.sourceId === 'local') && owner.view.frame.uiInputIsCurrent(input.ownerGeneration) && !owner.view.actions.modalBlocking())
     .enabled(input.secondary || !(owner.view.frame.mount.managing() && book.sourceId === 'local'))
@@ -1264,24 +1311,22 @@ export function SharedDownloadStorageDock($$: SharedDownloadBookListOwnerSlot) {
       });
   }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 14, right: 10, top: 8, bottom: 8 })
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native || sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
       Color.Transparent : readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
     .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
       readerFrostedBarMaterial($$.owner.view.frame.scheme()) : undefined)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
     .borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false)).clip(true)
-    .attributeModifier(new ReaderImmersiveMaterialModifier(sharedDownloadDockMaterial($$.owner.view.frame)))
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(false));
   }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(false))
-    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
-      sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
-        readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
-        readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
+      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
     .clip(false);
 }
 
-function sharedDownloadDockMaterial(frame: SharedDownloadFrameView): ReaderSurfaceMaterialDecision {
-  return readerSurfaceMaterialDecision('chromeBar', frame.appearancePreferences(), frame.scheme(), frame.systemScheme());
+function sharedDownloadDockMaterial(frame: SharedDownloadFrameView): ReaderCustomSurfacePaint {
+  return readerCustomSurfacePaint('floatingDock', frame.appearancePreferences());
 }
 
 interface SharedDownloadActionButtonInput {
@@ -1433,21 +1478,19 @@ export function SharedDownloadSelectionDock($$: SharedDownloadBookListOwnerSlot)
       }
     }.width('100%');
   }.width('100%').padding(DOWNLOAD_VISUAL.selectionPadding)
-    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).native || sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+    .backgroundColor(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
       Color.Transparent : readerAppColor('app.surface.dock', $$.owner.view.frame.scheme()))
     .backgroundEffect(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
       readerFrostedPanelMaterial($$.owner.view.frame.scheme()) : undefined)
     .border({ width: DOWNLOAD_VISUAL.borderWidth, color: readerAppColor('app.navigation.floatingBorder', $$.owner.view.frame.scheme()) })
     .borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true)).clip(true)
-    .attributeModifier(new ReaderImmersiveMaterialModifier(sharedDownloadDockMaterial($$.owner.view.frame)))
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {})
     .onAreaChange($$.owner.view.frame.layout.raisedDockAreaChangeHandler(true));
   }.width('100%').borderRadius($$.owner.view.frame.layout.dockMaterialRadius(true))
-    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).native ? READER_NO_SHADOW :
-      sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
-        readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
-        readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
+    .shadow(sharedDownloadDockMaterial($$.owner.view.frame).frosted ?
+      readerFrostedSurfaceElevation('raised', $$.owner.view.frame.scheme()) :
+      readerSurfaceElevation('raised', $$.owner.view.frame.scheme()))
     .clip(false).hitTestBehavior(HitTestMode.Default)
     .responseRegion(readerLayoutCarrierResponseRegion());
 }

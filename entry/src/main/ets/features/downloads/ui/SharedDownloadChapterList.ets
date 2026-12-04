@@ -1,4 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -83,15 +85,15 @@ class DownloadChapterDataSource implements IDataSource {
     const structureChanged = next.length !== previous.length || next.some(
       (chapter: DownloadChapterView, index: number): boolean =>
         chapter.key !== previous[index]?.key || chapter.chapterId !== previous[index]?.chapterId);
-    for (const listener of this.listeners) {
-      if (structureChanged) {
-        listener.onDataReloaded();
-        continue;
-      }
-      for (let index = 0; index < next.length; index += 1) {
-        if (!sameDownloadChapterView(next[index], previous[index])) listener.onDataChange(index);
-      }
+    if (structureChanged) {
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      return;
     }
+    const ops: KeyedListDiffOp[] = [];
+    for (let index = 0; index < next.length; index += 1) {
+      if (!sameDownloadChapterView(next[index], previous[index])) ops.push({ type: 'change', index });
+    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

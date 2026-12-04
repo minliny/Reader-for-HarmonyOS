@@ -379,7 +379,6 @@ export function decodeWebDavTransaction(
     if (typeof migrationReason !== 'string' || migrationReason.length > 256 || /[\u0000-\u001f\u007f]/.test(migrationReason)) {
       throw new Error('主题迁移信息格式无效');
     }
-    if (migrationReason.length > 0) AppStorage.setOrCreate('readerThemeRestoreFallback', migrationReason);
   }
   if (data['storageApply'] !== undefined) {
     transaction.storageApply = requireSyncJsonObject(data['storageApply'], 'WebDAV 存储数据');

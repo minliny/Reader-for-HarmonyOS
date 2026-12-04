@@ -1,5 +1,4 @@
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderLabeledIconActionSpecId, resolveReaderLabeledIconActionSpec } from './ReaderLabeledIconActionSpecs';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -130,7 +129,7 @@ class ReaderLabeledIconHitModifier implements AttributeModifier<ButtonAttribute>
  * Domain callbacks and presentation admission stay at each actual owner. */
 @Component
 export struct ReaderLabeledIconAction {
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerUiConfigurationRevision') private uiConfigurationRevision: number = 0;
   @Prop scheme: string = 'day';
   @Prop specId: ReaderLabeledIconActionSpecId = 'rss-feed';
@@ -204,11 +203,10 @@ export struct ReaderLabeledIconAction {
     }
   }
   private fontScale(): number {
-    if (this.readerWindowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
   private rowPaintIdentity(): string {
-    return JSON.stringify([this.rowPaintAppearanceRevision, this.readerWindowMetricsRevision, this.uiConfigurationRevision,
+    return JSON.stringify([this.rowPaintAppearanceRevision, this.uiConfigurationRevision,
       this.specId, this.label, this.fontScale(), this.fillWidth]);
   }
   private rowPaintRadius(): number | undefined {

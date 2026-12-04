@@ -5,8 +5,9 @@ import { SourceGateway } from '../../features/source/application/SourceGateway';
 import { canonicalRulePayloadJson } from '../BundledBookSourceSupply';
 import { prepareReaderPublicLongBook } from './ReaderPublicLongBook';
 import type { ReaderPublicFixtureScope } from './ReaderPublicFixtureScope';
-import { READER_VM_AUTHOR, READER_VM_IMPORT_SOURCE, READER_VM_JOURNEY_SCOPE, READER_VM_LOCAL_TITLE, READER_VM_SHELF_SOURCE,
-  READER_VM_SHELF_TITLE, readerVmJourneyBookId, readerVmJourneySources, readerVmJourneyTitle } from './ReaderVmJourneyData';
+import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE, READER_VM_JOURNEY_SCOPE,
+  READER_VM_LOCAL_TITLE, READER_VM_SHELF_SOURCE, READER_VM_SHELF_TITLE, readerVmJourneyBookId, readerVmJourneySources,
+  readerVmJourneyTitle } from './ReaderVmJourneyData';
 
 /** Rebuild only the known public starting rows. Refuse an unexpected scope or
  * foreign records before any write to the isolated store. */
@@ -20,7 +21,7 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   const bookshelf = new ReaderCoreGateway(owner);
   const source = new SourceGateway(owner);
   const expected = readerVmJourneySources();
-  const before = await bookshelf.loadBookshelf({ limit: 16 }, current);
+  const before = await bookshelf.loadBookshelf({ limit: 32 }, current);
   requireCurrent();
   if (before.books.length !== before.total || before.books.some(book => book.sourceId === 'local' ?
     book.title !== READER_VM_LOCAL_TITLE : readerVmJourneyTitle(book.sourceId, book.bookId) !== book.title)) {
@@ -55,23 +56,34 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   }
   await prepareReaderPublicLongBook(owner, fixture);
   const bookId = readerVmJourneyBookId(READER_VM_SHELF_SOURCE, READER_VM_SHELF_TITLE);
+  const seedTitles: string[] = [...READER_VM_EXTRA_SHELF_TITLES, READER_VM_SHELF_TITLE];
+  const expectedBookIds: string[] = seedTitles.map((title: string): string =>
+    readerVmJourneyBookId(READER_VM_SHELF_SOURCE, title));
   for (const book of before.books) {
-    if (book.sourceId === 'local' || (book.sourceId === READER_VM_SHELF_SOURCE && book.bookId === bookId)) continue;
+    if (book.sourceId === 'local' ||
+      (book.sourceId === READER_VM_SHELF_SOURCE && expectedBookIds.includes(book.bookId))) continue;
     requireCurrent();
     await owner.request('bookshelf.remove', { sourceId: book.sourceId, bookId: book.bookId },
       { canDispatch: current, canContinue: current });
   }
-  if (!before.books.some(book => book.sourceId === READER_VM_SHELF_SOURCE && book.bookId === bookId)) {
-    requireCurrent();
-    await owner.request('bookshelf.add', { sourceId: READER_VM_SHELF_SOURCE, bookId,
-      title: READER_VM_SHELF_TITLE, author: READER_VM_AUTHOR, lastChapter: '第二章 校验' },
-      { canDispatch: current, canContinue: current });
+  for (let index = 0; index < seedTitles.length; index += 1) {
+    const seedTitle = seedTitles[index];
+    const seedId = expectedBookIds[index];
+    if (!before.books.some(book => book.sourceId === READER_VM_SHELF_SOURCE && book.bookId === seedId)) {
+      requireCurrent();
+      await owner.request('bookshelf.add', { sourceId: READER_VM_SHELF_SOURCE, bookId: seedId,
+        title: seedTitle, author: READER_VM_AUTHOR, lastChapter: '第二章 校验' },
+        { canDispatch: current, canContinue: current });
+    }
   }
-  const after = await bookshelf.loadBookshelf({ limit: 16 }, current);
+  const after = await bookshelf.loadBookshelf({ limit: 32 }, current);
   requireCurrent();
   const localBook = after.books.find(book => book.sourceId === 'local' && book.title === READER_VM_LOCAL_TITLE);
-  if (after.total !== 2 || !after.books.some(book => book.sourceId === READER_VM_SHELF_SOURCE && book.bookId === bookId &&
-    book.contentKind === 'text') || localBook === undefined) {
+  const expectedTotal = seedTitles.length + 1;
+  if (after.total !== expectedTotal ||
+    expectedBookIds.some((id: string): boolean => !after.books.some(book =>
+      book.sourceId === READER_VM_SHELF_SOURCE && book.bookId === id && book.contentKind === 'text')) ||
+    localBook === undefined) {
     throw new Error('VM_JOURNEY_FIXTURE_BOOKSHELF_NOT_READY');
   }
   if (localBook.readingPosition === undefined) {

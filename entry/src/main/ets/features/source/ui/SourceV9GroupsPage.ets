@@ -1,5 +1,5 @@
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
@@ -34,7 +34,7 @@ import { readerPageAreaLength, readerStandardPageContentEndInset, readerStandard
   READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
   readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { BookSource, SourceGroupCatalogData, SourceGroupMutateParams, SourceGroupRecord } from '../../../common/SourceContracts';
 import { SourceInitialMembershipUnconfirmed } from '../application/SourceInitialMembershipUnconfirmed';
@@ -963,17 +963,14 @@ export struct SourceV9GroupsPage {
 
   @Builder
   private groupDialog() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
-          this.color('app.scrim.warmModal')))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no').onClick((): void => { this.consumeBack(); });
-      ReaderDialogViewport({ host: this.modalHost,
-        content: (width: number, height: number): void => { this.groupDialogCard(width, height); },
-      }).transition(readerDialogCardTransition(this.reduceMotion));
-    }.width('100%').height('100%').transition(readerDialogScrimTransition(this.reduceMotion));
+    ReaderDialogHost({
+      scheme: this.scheme,
+      scrimRole: 'warmModal',
+      host: this.modalHost,
+      cardTransition: readerDialogCardTransition(this.reduceMotion),
+      onDismiss: (): void => { this.consumeBack(); },
+      content: (width: number, height: number): void => { this.groupDialogCard(width, height); },
+    }).transition(readerDialogScrimTransition(this.reduceMotion));
   }
 
   @Builder

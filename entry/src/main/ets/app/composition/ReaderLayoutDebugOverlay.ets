@@ -99,6 +99,9 @@ interface LayoutInvariantReceipt extends LayoutInvariantResult {
   environment: ReaderJourneyEnvironment;
   violationCount: number;
   missingCount: number;
+  violationsTruncated: boolean;
+  missingTruncated: boolean;
+  frameScanTruncated: boolean;
   frameScanIssue?: string;
   frameScanIssueNode?: string;
   frameScanIssueDepth?: number;
@@ -106,8 +109,8 @@ interface LayoutInvariantReceipt extends LayoutInvariantResult {
   frameScanIssueLastChildIndex?: number;
 }
 
-// 838 行书源页可达上万节点；每次全树扫描会挤占主线程，超出消费者需要。
-const FRAME_NODE_SCAN_LIMIT: number = 4000;
+// 838 行书源页可达上万节点；提高原生树扫描上限并显式上报截断。
+const FRAME_NODE_SCAN_LIMIT: number = 8000;
 const FRAME_NODE_CHILD_QUERY_LIMIT: number = 2048;
 const CHILD_INDEX_PROBE_WINDOW: number = 16;
 const CHILD_INDEX_PROBE_MISS_LIMIT: number = 4;
@@ -288,6 +291,9 @@ export struct ReaderLayoutDebugOverlay {
       status: result.missing.length === 0 && !recoveryPending ? 'measured' : 'incomplete',
       violations: result.violations.slice(0, 12), missing: result.missing.slice(0, 12),
       violationCount: result.violations.length, missingCount: result.missing.length,
+      violationsTruncated: result.violations.length > 12,
+      missingTruncated: result.missing.length > 12,
+      frameScanTruncated: this.frameScanTruncated,
       observedRules: result.observedRules, modalOpen, recoveryPending,
       nativeAudit: result.nativeAudit, features: result.features, environment: readerJourneyEnvironment(metrics, this.appThemeScheme),
       frameScanIssue: this.frameScanIssue.length > 0 ? this.frameScanIssue : undefined,
@@ -676,7 +682,7 @@ export struct ReaderLayoutDebugOverlay {
         this.markFrameScanIncomplete('clip-read', this.debugNodeLabel(node), visit.depth);
       }
       const auditParent: ReaderNativeLayoutParent = { key: audit.key, type: nodeType, bounds: invariantBounds,
-        scrollClip, suppressInput };
+        scrollClip, suppressInput, insideDock: audit.insideDock === true };
       const childIds: Set<number> = new Set<number>();
       if (childQuery !== undefined) {
         const probeLimit = childQuery.first + allowedQueries - 1;

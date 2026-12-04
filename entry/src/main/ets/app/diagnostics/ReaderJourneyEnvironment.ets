@@ -1,4 +1,4 @@
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerNativeHostMaterial } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
 import type { ReaderWindowMetricsSnapshot } from '../../ui/foundation/ReaderWindowMetrics';
 
@@ -16,7 +16,7 @@ export function readerJourneyEnvironment(metrics: ReaderWindowMetricsSnapshot, s
   const preferences = AppStorage.get<ReaderNavigationPreferences>('readerNavigationAppearancePreferences') ??
     defaultNavigationPreferences();
   const systemScheme = AppStorage.get<string>('readerSystemScheme') ?? 'day';
-  const material = readerSurfaceMaterialDecision('chromeBar', preferences, scheme, systemScheme);
+  const material = readerNativeHostMaterial('navigationBar', preferences, scheme, systemScheme);
   return {
     material: material.native ? 'native' : material.performanceMode ? 'performance' : 'fallback',
     materialPolicy: preferences.renderMode,

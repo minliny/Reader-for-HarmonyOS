@@ -5,8 +5,7 @@ import type { SourceSwitchPresentation } from '../presentation/SourceSwitchPrese
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { resolveDrawerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, ReaderModalScrimModifier,
-  readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
@@ -25,7 +24,6 @@ class SourceSwitchSurfaceFrame extends FrameCallback {
 @Component
 export struct SourceSwitchPanel {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
@@ -105,8 +103,7 @@ export struct SourceSwitchPanel {
   }
 
   private drawerUsesNativeMaterial(): boolean {
-    // The drawer can remain visible as it transitions to switching progress.
-    return readerSurfaceMaterialDecision('modalSheet', this.appearancePreferences, this.appThemeScheme, this.systemScheme).native;
+    return false;
   }
 
   build() {

@@ -1,10 +1,10 @@
 import { ReaderFixedHeaderHost } from './ReaderFixedHeaderHost';
-import { ReaderFooterSurface, readerPageAreaLength } from './ReaderPageShell';
-import { ReaderFooterFrameModifier, ReaderPageFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
+import { ReaderFooterHost } from './ReaderFooterHost';
+import { ReaderPageFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { ReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderFooterFrameStyle, ReaderFrameStyle } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
-import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_FOOTER } from '../foundation/ReaderLayoutInvariantSignals';
+import { READER_LAYOUT_DEBUG_BUILD } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
 
 /** One native frame for finite categories. Geometry inputs are measured safe,
@@ -19,61 +19,68 @@ export struct ReaderPageScaffold {
   @Prop transparentContent: boolean = false;
   @Prop frameStyle: ReaderFrameStyle;
   @Prop headerMeasurementKey: number = 0;
-  @Prop @Watch('requestFooterMeasurement') footerMeasurementKey: number = 0;
+  @Prop footerMeasurementKey: number = 0;
   @Prop auditFooterDock: boolean = true;
   @Prop transitionHeaderNativeId: string = '';
-  private readonly footerMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
+  private readonly footerTransitionId: string = new ReaderNativeSlotMeasurement().id;
   /** Resolved page contract. The measured header height still arrives below. */
   @Prop geometry: ReaderPageGeometry;
   onHeaderHeightChange: (height: number, presentedKey: number) => void = (_height: number, _presentedKey: number): void => {};
   onFooterHeightChange: (height: number, presentedKey: number) => void = (_height: number, _presentedKey: number): void => {};
   @BuilderParam content: () => void = this.emptySlot;
   @BuilderParam header: () => void = this.emptySlot;
+  @BuilderParam subHeader: () => void = this.emptySlot;
   @BuilderParam footer: () => void = this.emptySlot;
   @BuilderParam overlayContent: () => void = this.emptySlot;
+  private cachedFrameStyleKey: string = '';
+  private cachedFrameModifier: ReaderPageFrameModifier | undefined = undefined;
   @Builder private emptySlot() {}
 
-  private footerSurfaceValue(): ReaderFooterSurface {
-    return this.geometry.footer.surface;
+  private frameModifier(): ReaderPageFrameModifier {
+    const key = [
+      this.frameStyle.backgroundColor,
+      this.frameStyle.clip ? 1 : 0,
+      this.frameStyle.alignment,
+      this.frameStyle.safeArea,
+      this.frameStyle.header.transparent ? 1 : 0,
+      this.frameStyle.header.backgroundColor,
+      this.frameStyle.footer.mode,
+      this.frameStyle.footer.solid ? 1 : 0,
+      this.frameStyle.footer.backgroundColor,
+    ].join('\u0000');
+    if (this.cachedFrameModifier === undefined || this.cachedFrameStyleKey !== key) {
+      this.cachedFrameStyleKey = key;
+      this.cachedFrameModifier = new ReaderPageFrameModifier(this.frameStyle);
+    }
+    return this.cachedFrameModifier;
   }
+
   private isSolidFooter(): boolean {
-    return this.footerSurfaceValue() === 'solid';
+    return this.geometry.footer.surface === 'solid';
   }
   private resolvedFooterFrameStyle(): ReaderFooterFrameStyle {
     const solid = this.isSolidFooter();
     if (solid === this.frameStyle.footer.solid) return this.frameStyle.footer;
-    return new ReaderFooterFrameStyle(solid,
-      this.frameStyle.footer.solid ? this.frameStyle.footer.backgroundColor : this.frameStyle.backgroundColor);
+    const bg = this.frameStyle.footer.solid ? this.frameStyle.footer.backgroundColor : this.frameStyle.backgroundColor;
+    return new ReaderFooterFrameStyle(solid, bg, solid ? 'solid' : 'floating', this.frameStyle.footer.topBorderColor);
   }
   private layoutDebugHeaderKey(): string {
     const header = this.frameStyle.header;
     return this.headerVisible && !header.transparent && /^#(?:[0-9a-f]{6}|ff[0-9a-f]{6})$/i.test(header.backgroundColor)
-      ? this.footerMeasurement.id : '';
-  }
-  private requestFooterMeasurement(): void { this.footerMeasurement.request(this.footerMeasurementKey); }
-
-  private publishFooterMeasurement(height: number, presentedKey: number): void {
-    if (presentedKey !== this.footerMeasurementKey || !Number.isFinite(height) || height < 0) return;
-    // The initial empty slot can report before a declared footer has laid out.
-    if (height === 0 && this.geometry.footer.height > 0) return;
-    this.onFooterHeightChange(height, presentedKey);
-  }
-
-  private footerAreaChangeHandler(presentedKey: number): (_old: Area, next: Area) => void {
-    return (_old: Area, next: Area): void => this.publishFooterMeasurement(readerPageAreaLength(next.height), presentedKey);
+      ? this.footerTransitionId : '';
   }
 
   private transitionHeaderId(): string {
-    return this.transitionHeaderNativeId || this.footerMeasurement.id + ':transition-header';
+    return this.transitionHeaderNativeId || this.footerTransitionId + ':transition-header';
   }
 
   private observeMount(): void {
     if (!readerTransitionsEnabled() || !this.pageVisible) return;
     const nodes: string[] = [];
     if (this.headerVisible && this.geometry.header.height > 0) nodes.push(this.transitionHeaderId());
-    if (this.geometry.footer.height > 0) nodes.push(this.footerMeasurement.id);
+    if (this.geometry.footer.height > 0) nodes.push(this.footerTransitionId);
     if (nodes.length > 0) readerBeginTransition({ kind: 'surface', action: 'mount', subject: 'page-scaffold',
-      scope: this.footerMeasurement.id, nodes, axis: 'x' });
+      scope: this.footerTransitionId, nodes, axis: 'x' });
   }
 
   build() {
@@ -88,7 +95,10 @@ export struct ReaderPageScaffold {
         Column() {
           ReaderFixedHeaderHost({ style: this.frameStyle.header, measurementKey: this.headerMeasurementKey,
             layoutDebugHeaderKey: this.layoutDebugHeaderKey(),
-            content: (): void => { this.header(); },
+            content: (): void => {
+              this.header();
+              this.subHeader();
+            },
             onHeightChange: (height: number, presentedKey: number): void => this.onHeaderHeightChange(height, presentedKey) });
         }.id(readerTransitionsEnabled() ? this.transitionHeaderId() : undefined)
           .width('100%').padding({ left: this.geometry.header.insetLeft, right: this.geometry.header.insetRight })
@@ -100,26 +110,23 @@ export struct ReaderPageScaffold {
       // Keep sibling blocking on a child hit. A layout carrier's empty lane
       // has no hit region of its own, even when it spans the viewport width.
       Column() {
-        Column() { this.footer(); }
-          .width('100%').padding({ left: this.geometry.footer.insetLeft, right: this.geometry.footer.insetRight })
-          .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion())
-          .id(this.footerMeasurement.id)
-          .customProperty(READER_LAYOUT_FOOTER, READER_LAYOUT_DEBUG_BUILD && this.auditFooterDock ? true : undefined)
-          .onAppear((): void => this.footerMeasurement.mount(this.getUIContext(), this.footerMeasurementKey,
-            (height: number, key: number): void => this.publishFooterMeasurement(height, key)))
-          .onDisAppear((): void => this.footerMeasurement.unmount())
-          .onAreaChange(this.footerAreaChangeHandler(this.footerMeasurementKey));
+        ReaderFooterHost({
+          style: this.resolvedFooterFrameStyle(),
+          footerGeometry: this.geometry.footer,
+          measurementKey: this.footerMeasurementKey,
+          auditFooterDock: this.auditFooterDock,
+          transitionId: this.footerTransitionId,
+          content: (): void => { this.footer(); },
+          onHeightChange: (height: number, presentedKey: number): void => this.onFooterHeightChange(height, presentedKey),
+        });
       }.width('100%').layoutGravity(LocalizedAlignment.BOTTOM).zIndex(20)
         .hitTestBehavior(HitTestMode.Default)
-        .responseRegion(readerLayoutCarrierResponseRegion(this.isSolidFooter()))
-        .padding({ bottom: this.isSolidFooter() ? this.geometry.footer.bottom : 0 })
-        .margin({ bottom: this.isSolidFooter() ? 0 : this.geometry.footer.bottom })
-        .attributeModifier(new ReaderFooterFrameModifier(this.resolvedFooterFrameStyle()));
+        .responseRegion(readerLayoutCarrierResponseRegion(this.resolvedFooterFrameStyle().mode !== 'floating'));
       Stack({ alignContent: Alignment.TopStart }) { this.overlayContent(); }
         .width('100%').height('100%').zIndex(30).hitTestBehavior(HitTestMode.Transparent);
     }.width('100%').height('100%')
       .padding({ left: this.geometry.frameInsetLeft, right: this.geometry.frameInsetRight })
-      .attributeModifier(new ReaderPageFrameModifier(this.frameStyle))
+      .attributeModifier(this.frameModifier())
       .expandSafeArea(
         this.frameStyle.safeArea === 'none' ? [] : [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
         this.frameStyle.safeArea === 'none' ? [] :

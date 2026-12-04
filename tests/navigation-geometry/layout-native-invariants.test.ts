@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { layoutReceiptProblem } from '../../scripts/lib/vm-journey-evidence.mjs';
 import { evaluateLayoutInvariants, type LayoutInvariantRect } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_LABEL_TEXT_ID,
@@ -402,4 +405,81 @@ test('bottom-center windowEdge sheets dock flush at window bottom even with asym
     };
     assert.deepEqual(gate({ surfaces: [hollowCavitySheet] }).violations.map(issue => issue.rule), ['R10']);
   }
+});
+
+test('R13 catches cross-zIndex painted veil occlusion and non-dock control occluded by footer dock', () => {
+  const veiled = gate({
+    nodes: [
+      leaf('Text', 'covered-label', rect(40, 200, 120, 24), { zIndex: 0 }),
+      leaf('Column', 'opaque-veil', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+      }),
+    ],
+  });
+  assert.deepEqual(veiled.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'covered-label']]);
+
+  const occludedAction = gate({
+    dockBounds: [rect(0, 518, 320, 54)],
+    nodes: [
+      leaf('Button', 'list-row-action', rect(40, 520, 80, 44), { zIndex: 0, insideDock: false }),
+      leaf('Button', 'dock-action', rect(160, 520, 80, 44), { zIndex: 20, insideDock: true }),
+    ],
+  });
+  assert.deepEqual(occludedAction.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'list-row-action']]);
+
+  const nestedVeiled = gate({
+    nodes: [
+      leaf('Stack', 'scaffold', rect(0, 0, 320, 600), { parentKey: '', interactive: false }),
+      leaf('Stack', 'content-host', rect(0, 0, 320, 600), { parentKey: 'scaffold', zIndex: 0, interactive: false }),
+      leaf('Text', 'nested-label', rect(40, 540, 120, 24), { parentKey: 'content-host' }),
+      leaf('Column', 'footer-carrier', rect(0, 518, 320, 82), { parentKey: 'scaffold', zIndex: 20, interactive: false }),
+      leaf('Stack', 'veil-wrapper', rect(0, 518, 320, 82), { parentKey: 'footer-carrier', interactive: false }),
+      leaf('Column', 'nested-veil', rect(0, 518, 320, 82), {
+        parentKey: 'veil-wrapper', interactive: false, hitTest: 'none', paintedCover: true,
+      }),
+    ],
+  });
+  assert.deepEqual(nestedVeiled.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'nested-label']]);
+
+  const ancestorPaintedContainer = gate({
+    nodes: [
+      leaf('Column', 'card-container', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+      }),
+      leaf('Text', 'card-title', rect(40, 200, 120, 24), { parentKey: 'card-container', zIndex: 0 }),
+    ],
+  });
+  assert.deepEqual(ancestorPaintedContainer.violations, []);
+
+  const clippedScrollCover = gate({
+    nodes: [
+      leaf('Text', 'external-label', rect(40, 200, 120, 24), { zIndex: 0 }),
+      leaf('Column', 'offscreen-scroll-cover', rect(20, 180, 200, 60), {
+        interactive: false, hitTest: 'none', paintedCover: true, zIndex: 5,
+        scrollClip: true, clip: rect(0, 400, 320, 100),
+      }),
+    ],
+  });
+  assert.deepEqual(clippedScrollCover.violations, []);
+
+  const elevatedOverlayButton = gate({
+    dockBounds: [rect(0, 518, 320, 54)],
+    nodes: [
+      leaf('Stack', 'overlay-carrier', rect(0, 0, 320, 600), { parentKey: '', zIndex: 30, interactive: false }),
+      leaf('Button', 'overlay-action', rect(40, 520, 80, 44), {
+        parentKey: 'overlay-carrier', zIndex: 0, insideDock: false,
+      }),
+    ],
+  });
+  assert.deepEqual(elevatedOverlayButton.violations, []);
+});
+
+test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source and rssEntryDetail)', () => {
+  const auditPath = fileURLToPath(new URL('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets', import.meta.url));
+  const source = fs.readFileSync(auditPath, 'utf8');
+  assert.equal(source.includes("route === 'sourceManagement'"), false);
+  assert.match(source, /route === 'source'/);
+  assert.match(source, /reader-source-content/);
+  assert.match(source, /route === 'rssEntryDetail'/);
+  assert.match(source, /paintedCover:\s*leaf\s*&&/);
 });

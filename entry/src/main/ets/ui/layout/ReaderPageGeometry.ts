@@ -8,6 +8,7 @@ import type { SurfaceHorizontalAlignment } from './SurfaceHorizontalGeometry';
 import { readerWidthClass } from '../foundation/ReaderWidthClass';
 import type { ReaderWidthClass } from '../foundation/ReaderWidthClass';
 import { APP_FLOATING_HEADER_TOP_GAP } from '../foundation/ReaderHeaderMetrics';
+import { isReaderSolidFooterMode, type ReaderFooterMode } from './ReaderFrameStyle';
 
 function finiteNonNegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
@@ -30,10 +31,13 @@ export class ReaderPageHeaderGeometry {
 export class ReaderPageFooterGeometry {
   height: number = 0;
   bottom: number = 0;
+  safeBottom: number = 0;
+  keyboardLift: number = 0;
   top: number = 0;
   insetLeft: number = 0;
   insetRight: number = 0;
   surface: ReaderFooterSurface = 'transparent';
+  mode: ReaderFooterMode = 'floating';
 }
 
 export class ReaderPageContentGeometry {
@@ -73,14 +77,18 @@ export class ReaderPageGeometryInput {
   headerInsetRight: number = 0;
   footerHeight: number = 0;
   footerBottom: number = 0;
+  footerSafeBottom: number = 0;
+  footerKeyboardLift: number = 0;
   footerInsetLeft: number = 0;
   footerInsetRight: number = 0;
   footerSurface: ReaderFooterSurface = 'transparent';
+  footerMode: ReaderFooterMode = 'floating';
   contentGap: number = 0;
   /** Scroll paint may start beneath overlay chrome; header.clearance remains
    * the text/notice/interaction safety line. Zero preserves normal avoidance. */
   contentUnderlap: number = 0;
   contentEndInset: number = 0;
+  contentTrailingGap: number = 0;
   contentMaxWidth: number = Number.MAX_SAFE_INTEGER;
   contentHorizontalPadding: number = 0;
   /** Negative means "not authored"; the symmetric padding still applies. */
@@ -100,23 +108,25 @@ export class ReaderPageGeometryInput {
   }
 }
 
-export type ReaderFooterMode = 'floating' | 'floatingActionBar' | 'solid';
-
-export function isReaderSolidFooterMode(mode: ReaderFooterMode | undefined): boolean {
-  return mode === 'solid';
-}
+export { isReaderSolidFooterMode, type ReaderFooterMode };
 
 /** Single-source footer geometry contract: 'floating' and 'floatingActionBar'
  * extend scroll beneath the dock with endInset tail clearance; 'solid' docks
  * an opaque footer via nativeEndInset with contentEndInset forced to 0. */
 export function applyReaderPageChromeFooter(input: ReaderPageGeometryInput, mode: ReaderFooterMode,
   footerHeight: number, trailingGap: number = 0): void {
-  const height = Number.isFinite(footerHeight) && footerHeight > 0 ? footerHeight : 0;
-  const gap = Number.isFinite(trailingGap) && trailingGap > 0 ? trailingGap : 0;
-  const bottom = Number.isFinite(input.footerBottom) && input.footerBottom > 0 ? input.footerBottom : 0;
+  const height = finiteNonNegative(footerHeight);
+  const gap = finiteNonNegative(trailingGap);
+  const effectiveBottom = Math.max(
+    finiteNonNegative(input.footerBottom),
+    finiteNonNegative(input.footerSafeBottom),
+    finiteNonNegative(input.footerKeyboardLift),
+  );
+  input.footerMode = mode;
   input.footerSurface = isReaderSolidFooterMode(mode) ? 'solid' : 'transparent';
   input.footerHeight = height;
-  input.contentEndInset = isReaderSolidFooterMode(mode) ? 0 : height + bottom + gap;
+  input.contentTrailingGap = gap;
+  input.contentEndInset = isReaderSolidFooterMode(mode) ? 0 : height + effectiveBottom + gap;
 }
 
 /** Standard floating page chrome starts below the route's already safe top. */
@@ -177,12 +187,18 @@ export function resolveReaderPageGeometry(input: ReaderPageGeometryInput): Reade
   geometry.header.insetRight = finiteNonNegative(input.headerInsetRight);
   geometry.header.clearance = geometry.header.bottom + finiteNonNegative(input.contentGap);
 
+  const safeBottom = finiteNonNegative(input.footerSafeBottom);
+  const keyboardLift = finiteNonNegative(input.footerKeyboardLift);
+  const effectiveBottom = Math.max(finiteNonNegative(input.footerBottom), safeBottom, keyboardLift);
   geometry.footer.height = finiteNonNegative(input.footerHeight);
-  geometry.footer.bottom = finiteNonNegative(input.footerBottom);
+  geometry.footer.safeBottom = safeBottom > 0 ? safeBottom : (keyboardLift > 0 ? 0 : effectiveBottom);
+  geometry.footer.keyboardLift = keyboardLift;
+  geometry.footer.bottom = effectiveBottom;
   geometry.footer.insetLeft = finiteNonNegative(input.footerInsetLeft);
   geometry.footer.insetRight = finiteNonNegative(input.footerInsetRight);
   geometry.footer.surface = input.footerSurface;
-  geometry.footer.top = Math.max(0, viewportHeight - geometry.footer.height - geometry.footer.bottom);
+  geometry.footer.mode = input.footerSurface === 'solid' ? 'solid' : input.footerMode;
+  geometry.footer.top = Math.max(0, viewportHeight - geometry.footer.height - effectiveBottom);
 
   const symmetricGap = finiteNonNegative(input.contentHorizontalPadding);
   const leftGap = input.contentLeftGap >= 0 ? finiteNonNegative(input.contentLeftGap) : symmetricGap;

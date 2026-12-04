@@ -1,3 +1,4 @@
+import { appOverlayZIndex } from '../app/navigation/AppOverlayLayerOrder';
 import type { ReaderRoute } from '../app/navigation/ReaderNavigation';
 import { JsonImportDialog } from '../app/composition/JsonImportDialog';
 import { JsonImportPresentation, type JsonImportOpening } from '../app/composition/JsonImportPresentation';
@@ -103,15 +104,26 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         consumeTopInset: $$.sourceSwitch.consumeTopInset, actions: $$.sourceSwitch.actions,
       });
     }.width('100%').height('100%')
+      .zIndex(appOverlayZIndex('sourceSwitch'))
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
       if ($$.route === 'bookshelf' || $$.route === 'bookshelfMultiSelect' || $$.route === 'detail' || $$.route === 'reading') {
         BookshelfGroupDialog({ presentation: $$.modals.groups, isInputAllowed: $$.modals.groupInput });
       }
+    }.width('100%').height('100%')
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+      .zIndex(appOverlayZIndex('bookshelfGroup'))
+      .hitTestBehavior(HitTestMode.Transparent);
+    Stack({ alignContent: Alignment.TopStart }) {
       if ($$.route === 'bookshelf') {
         BookshelfImportScene({ presentation: $$.modals.imports, navigation: $$.generation,
           reduceMotion: $$.reduceMotion, canRestoreFocus: $$.modals.canRestoreImportFocus });
       }
+    }.width('100%').height('100%')
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
+      .zIndex(appOverlayZIndex('bookshelfImport'))
+      .hitTestBehavior(HitTestMode.Transparent);
+    Stack({ alignContent: Alignment.TopStart }) {
       if ($$.modals.json.opening !== undefined) {
         ForEach([$$.modals.json.opening], (opening: JsonImportOpening): void => {
           JsonImportDialog({
@@ -132,7 +144,7 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
       }
     }.width('100%').height('100%')
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.ALL])
-      .zIndex(2)
+      .zIndex(appOverlayZIndex('jsonImport'))
       .hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderJourneyRecoveryNotices({
@@ -156,11 +168,11 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
       }
     }
     .width('100%').height('100%').padding({ top: $$.topInset })
-    .zIndex(1).hitTestBehavior(HitTestMode.Transparent);
+    .zIndex(appOverlayZIndex('feedback')).hitTestBehavior(HitTestMode.Transparent);
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderTransientToast()
     }
     .width('100%').height('100%').padding({ top: $$.topInset })
-    .zIndex(10).hitTestBehavior(HitTestMode.None);
+    .zIndex(appOverlayZIndex('toast')).hitTestBehavior(HitTestMode.None);
   }.width('100%').height('100%').zIndex(2).hitTestBehavior(HitTestMode.Transparent);
 }

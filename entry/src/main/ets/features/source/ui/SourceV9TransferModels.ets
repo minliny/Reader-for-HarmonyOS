@@ -1,4 +1,6 @@
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -60,18 +62,18 @@ export class ImportReviewRows implements IDataSource {
     this.rows = rows;
     const reordered = rows.length !== before.length || rows.some(
       (row: SourceV9ImportRow, index: number): boolean => row.index !== before[index].index);
-    for (const listener of this.listeners) {
-      if (reordered) {
-        listener.onDataReloaded();
-        continue;
-      }
-      for (let index = 0; index < rows.length; index += 1) {
-        const id = rows[index].candidate?.sourceId;
-        if (rows[index] !== before[index] || id !== undefined && oldKnown.has(id) !== known.has(id)) {
-          listener.onDataChange(index);
-        }
+    if (reordered) {
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      return;
+    }
+    const ops: KeyedListDiffOp[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      const id = rows[index].candidate?.sourceId;
+      if (rows[index] !== before[index] || id !== undefined && oldKnown.has(id) !== known.has(id)) {
+        ops.push({ type: 'change', index });
       }
     }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -100,7 +102,7 @@ export class TransferLazyDataSource<T> implements IDataSource {
       return;
     }
     this.items = next;
-    for (const listener of this.listeners.slice()) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners.slice(), [{ type: 'reload' }]);
   }
 }
 

@@ -248,15 +248,15 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           ? (rawRootBounds[2] - rawRootBounds[0]) / observed.environment.widthVp
           : undefined;
         let sizeProblem;
-        if ((observed.environment?.fontScale ?? 1) <= 1.05 &&
-            (observed.environment?.widthVp ?? 0) > 0 &&
-            observed.environment.widthVp < 600) {
-          const sizeAudit = auditDumpLayout(parsedRawTree, { source: description, density });
-          if (sizeAudit.status !== 'UNSUPPORTED') {
-            step.sizeAudit = sizeAudit;
-            if (sizeAudit.status === 'FAIL') {
-              sizeProblem = `尺寸预算违规: ${sizeAudit.violations.map(v => `${v.label}(${v.actual})`).join('; ')}`;
-            }
+        const sizeAudit = auditDumpLayout(parsedRawTree, {
+          source: description,
+          density,
+          fontScale: observed.environment?.fontScale ?? 1,
+        });
+        if (sizeAudit.status !== 'UNSUPPORTED') {
+          step.sizeAudit = sizeAudit;
+          if (sizeAudit.status === 'FAIL') {
+            sizeProblem = `尺寸预算违规: ${sizeAudit.violations.map(v => `${v.label}(${v.actual})`).join('; ')}`;
           }
         }
         lastStep = step;

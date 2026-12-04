@@ -2,6 +2,11 @@
  * scaffold consumes only this object, so it never branches on page kinds. */
 export type ReaderFrameAlignment = 'top' | 'topStart';
 export type ReaderSafeAreaPolicy = 'none' | 'systemVertical' | 'systemCutoutAll';
+export type ReaderFooterMode = 'floating' | 'floatingActionBar' | 'solid';
+
+export function isReaderSolidFooterMode(mode: ReaderFooterMode | undefined): boolean {
+  return mode === 'solid';
+}
 
 export class ReaderHeaderFrameStyle {
   readonly transparent: boolean;
@@ -37,14 +42,19 @@ export class ReaderHeaderFrameStyle {
 }
 
 export class ReaderFooterFrameStyle {
+  readonly mode: ReaderFooterMode;
   readonly solid: boolean;
   readonly clip: boolean;
   readonly backgroundColor: string;
+  readonly topBorderColor: string;
 
-  constructor(solid: boolean, backgroundColor: string) {
-    this.solid = solid;
-    this.clip = solid;
-    this.backgroundColor = solid ? backgroundColor : '#00000000';
+  constructor(solid: boolean, backgroundColor: string, mode?: ReaderFooterMode, topBorderColor: string = '') {
+    const resolvedMode: ReaderFooterMode = mode ?? (solid ? 'solid' : 'floating');
+    this.mode = resolvedMode;
+    this.solid = resolvedMode === 'solid';
+    this.clip = this.solid;
+    this.backgroundColor = this.solid ? backgroundColor : '#00000000';
+    this.topBorderColor = this.solid ? topBorderColor : '';
   }
 }
 
@@ -82,9 +92,12 @@ export interface ReaderFrameStyleOptions {
   headerTopSafeInset?: number;
   footerBackground: string;
   footerSolid?: boolean;
+  footerMode?: ReaderFooterMode;
+  footerTopBorderColor?: string;
 }
 
 export function readerFrameStyle(options: ReaderFrameStyleOptions): ReaderFrameStyle {
+  const resolvedFooterMode: ReaderFooterMode = options.footerMode ?? (options.footerSolid === true ? 'solid' : 'floating');
   return new ReaderFrameStyle(options.backgroundColor, options.clip !== false,
     options.alignment ?? 'topStart', options.safeArea ?? 'none',
     new ReaderHeaderFrameStyle(
@@ -97,5 +110,10 @@ export function readerFrameStyle(options: ReaderFrameStyleOptions): ReaderFrameS
       options.headerBlurBrightness ?? 1,
       options.headerTopSafeInset ?? 0,
     ),
-    new ReaderFooterFrameStyle(options.footerSolid === true, options.footerBackground));
+    new ReaderFooterFrameStyle(
+      resolvedFooterMode === 'solid',
+      options.footerBackground,
+      resolvedFooterMode,
+      options.footerTopBorderColor ?? '',
+    ));
 }

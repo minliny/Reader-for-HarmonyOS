@@ -1,4 +1,6 @@
 import { errorMessageOf } from '../../../app/ErrorMessage';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import {
   ReaderTransientFeedback, READER_FEEDBACK_ACTION_LONG_MS, READER_FEEDBACK_ACTION_MS, READER_FEEDBACK_BRIEF_MS,
@@ -61,14 +63,16 @@ class SourceV9CheckRowDataSource implements IDataSource {
     const prev = this.items;
     this.items = next;
     if (prev.length === next.length) {
+      const ops: KeyedListDiffOp[] = [];
       for (let i = 0; i < next.length; i += 1) {
         if (prev[i].key !== next[i].key) {
-          for (const listener of this.listeners.slice()) listener.onDataChange(i);
+          ops.push({ type: 'change', index: i });
         }
       }
+      notifyKeyedListDiff(this.listeners.slice(), ops);
       return;
     }
-    for (const listener of this.listeners.slice()) listener.onDataReloaded();
+    notifyKeyedListDiff(this.listeners.slice(), [{ type: 'reload' }]);
   }
 }
 

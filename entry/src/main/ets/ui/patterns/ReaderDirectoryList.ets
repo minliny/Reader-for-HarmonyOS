@@ -2,6 +2,8 @@ import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlow
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../layout/ReaderScrollLayout';
 import { sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../common/reading/ReaderDirectoryDataSnapshot';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import type { KeyedListDiffOp } from '../foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../foundation/ReaderKeyedListDiffArkUI';
 
 class DirectoryListDataSource implements IDataSource {
   private entries: LocalReadingTocEntry[] = [];
@@ -42,10 +44,10 @@ class DirectoryListDataSource implements IDataSource {
     this.rowRevisions = revisions;
     this.admittedSnapshot = snapshots;
     this.entries = entries.slice();
-    for (const listener of this.listeners) {
-      if (reload) listener.onDataReloaded();
-      else for (const index of changed) listener.onDataChange(index);
-    }
+    const ops: KeyedListDiffOp[] = reload
+      ? [{ type: 'reload' }]
+      : changed.map((index: number): KeyedListDiffOp => ({ type: 'change', index }));
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

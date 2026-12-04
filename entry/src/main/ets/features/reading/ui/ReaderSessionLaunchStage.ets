@@ -10,7 +10,7 @@ import type { ReaderSessionCapsuleState } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
 import { ReaderSessionLaunchSharpSource, type ReaderSessionLaunchSharpSourceInput } from './ReaderSessionLaunchSharpSource';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
-import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -34,7 +34,7 @@ export struct ReaderSessionLaunchStage {
   @Prop @Watch('onInteractionChanged') interactionEnabled: boolean = true;
   @Prop ownsSourceRegion: boolean = true;
   @Prop fontScale: number = 1;
-  @Prop material: ReaderSurfaceMaterialDecision | undefined = undefined;
+  @Prop material: ReaderCustomSurfacePaint | undefined = undefined;
   @Prop surfaceColor: string = '';
   @Prop surfaceBorderColor: string = '';
   @Prop sourceSurfaceColor: string = '';
@@ -66,7 +66,7 @@ export struct ReaderSessionLaunchStage {
     const pressed = this.interactionEnabled && this.sample.pauseOpacity > 0 && this.pressPointer >= 0;
     const material = this.sample.canonicalSurfaceOpacity > 0 ? this.material : undefined;
     const density = this.paintDensity();
-    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.native ? 1 : 0}:${material.frosted ? 1 : 0}:${material.style}:${material.interactive ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
+    const key = `${this.themeScheme}:${this.surfaceColor}:${this.surfaceBorderColor}:${this.shadowColor}:${density}:${pressed ? 1 : 0}:${material === undefined ? 'none' : `${material.frosted ? 1 : 0}:${material.performanceMode ? 1 : 0}`}`;
     if (this.cachedCapsuleFrameModifier !== undefined && this.cachedCapsuleFrameKey === key) {
       return this.cachedCapsuleFrameModifier;
     }

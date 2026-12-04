@@ -343,10 +343,11 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'features/source/ui/SourceManagementFiltersAndGroupSheet.ets',
   ]) {
     const content = readFileSync(join(etsRoot, rel), 'utf8');
-    assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow/, `${rel} must suppress drop shadow on frosted surfaces`);
+    assert.match(content, /READER_NO_SHADOW|readerPanelOuterShadow|readerFloatingHudShadow|readerFrostedSurfaceElevation/,
+      `${rel} must suppress drop shadow or use fill:false outer frosted elevation`);
   }
 
-  assert.match(controlPanel, /this\.surfaceMaterial\('controlPanel'\)\.native\s*\?\s*READER_NO_SHADOW\s*:\s*readerFloatingHudShadow\(this\.appScheme,\s*'bottom',\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\)\)[\s\S]*?\.clip\(false\)/,
+  assert.match(controlPanel, /\.shadow\(readerFloatingHudShadow\(this\.appScheme,\s*'bottom',\s*this\.surfaceMaterial\('controlPanel'\)\.frosted\)\)[\s\S]*?\.clip\(false\)/,
     'ReaderControlPanel motion shell must use fill:false outer HUD shadow with .clip(false) when frosted');
   assert.match(controlPanel, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
     'ReaderControlPanel frosted inner shell must enable .clip(true)');

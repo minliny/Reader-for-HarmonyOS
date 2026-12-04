@@ -134,7 +134,6 @@ export class LocalConfigurationReset {
     await ReaderTtsPrivacyPreferences.resetDefaults((): boolean => ReaderRuntimeOwner.isCurrent(owner));
     LocalConfigurationReset.assertOwner(owner);
     AppStorage.setOrCreate('readerBookshelfSelectedGroup', '');
-    AppStorage.setOrCreate('readerBookshelfReadingFilter', 'all');
     AppStorage.setOrCreate('readerBookshelfSourceFilter', 'all');
     AppStorage.setOrCreate('readerBookshelfContentFilter', 'all');
     LocalConfigurationReset.unconfirmedIntents.add(filesDir);

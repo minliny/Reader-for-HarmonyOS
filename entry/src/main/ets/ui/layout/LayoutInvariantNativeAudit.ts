@@ -93,6 +93,8 @@ export interface LayoutInvariantNativeNode {
   nativePopupBounds?: LayoutInvariantRect;
   inputAdmissionSuppressed?: boolean;
   dock?: boolean;
+  insideDock?: boolean;
+  paintedCover?: boolean;
   nativeMaterialPaint?: ReaderNativeMaterialPaint;
   readingPaperTheme?: string;
 }
@@ -429,11 +431,79 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
   }
 }
 
+function higherZIndexSubtree(
+  cover: LayoutInvariantNativeNode,
+  target: LayoutInvariantNativeNode,
+  byKey: Map<string, LayoutInvariantNativeNode>,
+): boolean {
+  if (cover.key === target.key) return false;
+  if (cover.parentKey.length > 0 && cover.parentKey === target.parentKey) {
+    return (cover.zIndex ?? 0) > (target.zIndex ?? 0);
+  }
+  const targetAncestors = new Set<string>();
+  const targetChildOf = new Map<string, LayoutInvariantNativeNode>();
+  const visitedTarget = new Set<string>();
+  let cur: LayoutInvariantNativeNode | undefined = target;
+  let steps = 0;
+  while (cur !== undefined && steps < 128 && !visitedTarget.has(cur.key)) {
+    visitedTarget.add(cur.key);
+    if (cur.parentKey.length === 0) break;
+    targetAncestors.add(cur.parentKey);
+    targetChildOf.set(cur.parentKey, cur);
+    cur = byKey.get(cur.parentKey);
+    steps += 1;
+  }
+  if (targetAncestors.has(cover.key)) return false;
+
+  const visitedCover = new Set<string>();
+  let node: LayoutInvariantNativeNode | undefined = cover;
+  steps = 0;
+  while (node !== undefined && steps < 128 && !visitedCover.has(node.key)) {
+    visitedCover.add(node.key);
+    if (node.key === target.key) return false;
+    if (node.parentKey.length > 0 && targetChildOf.has(node.parentKey)) {
+      const targetBranch = targetChildOf.get(node.parentKey);
+      if (targetBranch !== undefined && targetBranch.key !== node.key) {
+        return (node.zIndex ?? 0) > (targetBranch.zIndex ?? 0);
+      }
+      return false;
+    }
+    node = node.parentKey.length > 0 ? byKey.get(node.parentKey) : undefined;
+    steps += 1;
+  }
+  return false;
+}
+
+function maxSubtreeZIndex(node: LayoutInvariantNativeNode, byKey: Map<string, LayoutInvariantNativeNode>): number {
+  let maxZ = node.zIndex ?? 0;
+  const visited = new Set<string>();
+  let curr: LayoutInvariantNativeNode | undefined = node;
+  let steps = 0;
+  while (curr !== undefined && steps < 128 && !visited.has(curr.key)) {
+    visited.add(curr.key);
+    if ((curr.zIndex ?? 0) > maxZ) maxZ = curr.zIndex ?? 0;
+    curr = curr.parentKey.length > 0 ? byKey.get(curr.parentKey) : undefined;
+    steps += 1;
+  }
+  return maxZ;
+}
+
 function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+  const byKey = new Map<string, LayoutInvariantNativeNode>();
+  for (const node of sample.nodes) byKey.set(node.key, node);
   const siblings = new Map<string, LayoutInvariantNativeNode[]>();
+  const paintedCovers: LayoutInvariantNativeNode[] = [];
+  const crossLayerTargets: LayoutInvariantNativeNode[] = [];
   let mountedTextEvidenceMissing = false;
   for (const node of sample.nodes) {
     if (isGhost(node)) add(result.violations, 'R13', node.id, 'zero-opacity node still accepts hit tests');
+    const coverClippedByScroll = node.scrollClip && node.clip !== undefined && validRect(node.bounds) &&
+      !overlaps(node.clip, node.bounds as LayoutInvariantRect, 0);
+    if (node.paintedCover === true && node.opacity >= .1 && !node.interactive && node.hitTest === 'none' &&
+      !coverClippedByScroll && validRect(node.bounds) &&
+      (sample.viewport === undefined || overlaps(sample.viewport, node.bounds as LayoutInvariantRect, 0))) {
+      paintedCovers.push(node);
+    }
     if (node.opacity < .1 || (!isVisualLeaf(node) && !node.interactive)) continue;
     const rect = node.bounds;
     if (rect === undefined || !validRect(rect)) { result.missing.push(`R13:native-bounds:${node.id}`); continue; }
@@ -442,6 +512,7 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     if (node.type === 'Text') result.nativeAudit.textCount += 1;
     if (isImage(node)) result.nativeAudit.imageCount += 1;
     if (node.interactive) result.nativeAudit.interactiveCount += 1;
+    if (!node.scrollClip && (node.interactive || node.type === 'Text')) crossLayerTargets.push(node);
     const evidence = node.mountedText;
     if (evidence !== undefined) {
       const mountedText = result.nativeAudit.mountedText ?? [];
@@ -500,6 +571,24 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     }
     others.push(node);
     siblings.set(node.parentKey, others);
+  }
+  for (const target of crossLayerTargets) {
+    const rect = target.bounds as LayoutInvariantRect;
+    for (const cover of paintedCovers) {
+      if (!higherZIndexSubtree(cover, target, byKey)) continue;
+      if (cover.bounds !== undefined && overlaps(cover.bounds, rect, 4)) {
+        add(result.violations, 'R13', target.id, `occluded by higher-zIndex painted cover ${cover.id}`);
+      }
+    }
+    if (target.interactive && target.enabled !== false && target.hitTest !== 'none' &&
+      target.insideDock !== true && maxSubtreeZIndex(target, byKey) < 20) {
+      for (const dock of sample.dockBounds) {
+        if (validRect(dock) && overlaps(dock, rect, 6)) {
+          add(result.violations, 'R13', target.id, 'interactive control occluded by footer dock');
+          break;
+        }
+      }
+    }
   }
   if (sample.complete && sample.viewport !== undefined && validRect(sample.viewport) &&
     result.nativeAudit.textCount + result.nativeAudit.imageCount + result.nativeAudit.interactiveCount > 0) {

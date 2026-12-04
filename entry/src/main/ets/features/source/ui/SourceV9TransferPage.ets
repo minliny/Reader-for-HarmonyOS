@@ -25,7 +25,7 @@ import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReader
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength, READER_STANDARD_PAGE_CONTENT_GAP } from '../../../ui/layout/ReaderPageShell';
 import { readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { validateSourceV9GroupName } from '../presentation/SourceManagementV9';
 import { SourceV9ReportSteps } from './SourceV9CheckDialog';
 import { SourceV9AddAction, SourceV9SegmentedTrack, type SourceV9SegmentChoice } from './SourceV9Chrome';
@@ -73,7 +73,6 @@ import {
   SourceV9ReportDialogModal,
   SourceV9SubscriptionDialogModal,
   SourceV9SubscriptionReviewModal,
-  SourceV9TransferModalScrim,
   SourceV9TransferPendingRecovery,
 } from './SourceV9TransferModals';
 
@@ -550,20 +549,19 @@ export struct SourceV9TransferPage {
     input.contentMaxWidth = TRANSFER_MAX_WIDTH;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     input.contentHorizontalSafeArea = 'interactive';
-    input.footerBottom = readerFloatingBarBottomInset(metrics, TRANSFER_BODY_TAIL);
-    if (this.paneHeight > 0) {
-      const visibleH = transferVisiblePaneHeight(metrics, this.paneWidth, this.paneHeight, this.paneX, this.paneY);
-      input.footerBottom = Math.max(input.footerBottom, this.paneHeight - visibleH);
-    }
-    const fallbackFooter = transferFooterButtonHeight() + TRANSFER_FOOTER_TOP + 1;
+    input.footerSafeBottom = readerFloatingBarBottomInset(metrics, TRANSFER_BODY_TAIL);
+    input.footerKeyboardLift = this.paneHeight > 0
+      ? Math.max(0, this.paneHeight - transferVisiblePaneHeight(metrics, this.paneWidth, this.paneHeight, this.paneX, this.paneY))
+      : 0;
+    const fallbackFooter = transferFooterButtonHeight() + 16;
     const footerHeight = this.pane === 'import' ?
       (this.measuredFooterHeight > 0 ? this.measuredFooterHeight : fallbackFooter) : 0;
-    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 0);
+    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 18);
     this.geometry = resolveReaderPageGeometry(input);
   }
 
   private footerMode(): ReaderFooterMode {
-    return this.pane === 'import' ? 'solid' : 'floating';
+    return this.pane === 'import' ? 'floatingActionBar' : 'floating';
   }
 
   private frameStyle(): ReaderFrameStyle {
@@ -756,7 +754,7 @@ export struct SourceV9TransferPage {
       }
     }.width('100%').layoutWeight(1).scrollBar(BarState.Off).cachedCount(4)
       .contentStartOffset(this.geometry.content.startInset)
-      .contentEndOffset(this.geometry.content.endInset + 18)
+      .contentEndOffset(this.geometry.content.endInset)
       .onDidScroll((_dx: number, _dy: number): void => this.updateTransferScroll(this.pane === 'import', this.importScroller));
   }
 
@@ -1067,7 +1065,7 @@ export struct SourceV9TransferPage {
       }.width('100%');
     }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       .contentStartOffset(this.geometry.content.startInset)
-      .contentEndOffset(this.geometry.content.endInset + 18)
+      .contentEndOffset(this.geometry.content.endInset)
       .onDidScroll((_dx: number, _dy: number): void =>
         this.updateTransferScroll(this.pane === 'subscriptions', this.subscriptionsScroller));
   }
@@ -1089,12 +1087,13 @@ export struct SourceV9TransferPage {
 
   @Builder
   private modalFrame(layer: 'review' | 'edit' | 'report') {
-    Stack({ alignContent: Alignment.TopStart }) {
-      SourceV9TransferModalScrim({
-        scheme: this.scheme,
-        onDismiss: (): void => { if (this.inputCurrent()) this.consumeBack(); },
-      });
-      ReaderDialogViewport({ host: this.modalHost, content: (width: number, height: number): void => {
+    ReaderDialogHost({
+      scheme: this.scheme,
+      scrimRole: 'warmModal',
+      host: this.modalHost,
+      cardTransition: readerDialogCardTransition(this.reduceMotion),
+      onDismiss: (): void => { if (this.inputCurrent()) this.consumeBack(); },
+      content: (width: number, height: number): void => {
         if (layer === 'review') {
           SourceV9SubscriptionReviewModal({
             scheme: this.scheme,
@@ -1158,8 +1157,8 @@ export struct SourceV9TransferPage {
             onClose: (): void => { if (this.inputCurrent()) this.visibleReport = undefined; },
           });
         }
-      } }).transition(readerDialogCardTransition(this.reduceMotion));
-    }.width('100%').height('100%')
+      },
+    })
       .accessibilityLevel(layer !== 'report' && this.visibleReport !== undefined ? 'no-hide-descendants' : 'auto')
       .transition(readerDialogScrimTransition(this.reduceMotion));
   }

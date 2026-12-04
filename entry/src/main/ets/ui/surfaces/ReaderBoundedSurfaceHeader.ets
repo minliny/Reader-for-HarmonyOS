@@ -1,5 +1,4 @@
 import { readerPaperActionSymbol } from '../foundation/ReaderActionIconResources';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerLineHeightFp, TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -50,7 +49,7 @@ export class ReaderBoundedTitleModifier implements AttributeModifier<TextAttribu
 @Component
 export struct ReaderBoundedSurfaceHeader {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop specId: ReaderBoundedSurfaceId = 'source-switch-window';
   @Prop title: string = '';
   // Reading replacement and TTS overlays can provide a precomputed header budget.
@@ -97,7 +96,7 @@ export struct ReaderBoundedSurfaceHeader {
   }
 
   private fontScale(): number {
-    return readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
 
   private drawerSpec(): DrawerSurfaceSpec { return resolveDrawerSpec('reader-action-sheet'); }
