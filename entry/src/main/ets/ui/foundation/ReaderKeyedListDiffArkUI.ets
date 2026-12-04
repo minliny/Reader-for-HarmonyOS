@@ -59,6 +59,11 @@ export abstract class ReaderBaseDataSource<T> implements IDataSource {
 export class ReaderArrayDataSource<T> extends ReaderBaseDataSource<T> {
   protected rows: T[] = [];
 
+  replaceRows(rows: T[]): void {
+    this.rows = rows.slice();
+    this.notifyReload();
+  }
+
   totalCount(): number {
     return this.rows.length;
   }
