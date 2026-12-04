@@ -10,7 +10,6 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { MangaReadingSurface } from '../../../app/composition/MangaReadingSurfaceBridge';
-import type { ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -112,7 +111,6 @@ export struct ReaderShell {
   @Prop offlineBookOperationActive: boolean = false;
   @Prop mangaDownloadEnabled: boolean = false;
   /** Explicit layout variant for the shared manga More action sheet. */
-  @Prop mangaMoreMenuVariant: ActionSheetSpecId = 'grouped';
   onLoadMangaDownloadActions: (chapterIndex?: number) => Promise<MangaDownloadAction[]> = async (): Promise<MangaDownloadAction[]> => [];
   onMangaDownloadAction: (action: MangaDownloadActionId, chapterIndex?: number) => Promise<void> = async (): Promise<void> => {};
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
@@ -459,28 +457,19 @@ export struct ReaderShell {
         onContinueOffline: (generation: number, presentation: string): void => {
           if (this.acceptsMangaInput(_identity)) this.onContinueOffline(generation, presentation);
         },
-        moreMenuVariant: this.mangaMoreMenuVariant,
         directoryProjection: this.tocEntries,
         directoryCurrentChapterIndex: this.directoryCurrentChapterIndex,
         onLoadDownloadActions: (chapterIndex?: number): Promise<MangaDownloadAction[]> =>
           this.acceptsMangaInput(_identity) ? this.onLoadMangaDownloadActions(chapterIndex) : Promise.resolve([]),
         onDownloadAction: (action: MangaDownloadActionId, chapterIndex?: number): Promise<void> =>
           this.acceptsMangaInput(_identity) ? this.onMangaDownloadAction(action, chapterIndex) : Promise.resolve(),
-        onDownloadBook: (): void => { if (this.acceptsMangaInput(_identity)) this.onDownloadBook(); },
-        onOpenDownloads: (): void => { if (this.acceptsMangaInput(_identity)) this.onOpenDownloads(); },
         onDetail: (): void => { if (this.acceptsMangaInput(_identity)) this.onOpenBookInfo(); },
         onToggleShelf: (): void => { if (this.acceptsMangaInput(_identity)) this.onToggleShelf(); },
-        onDownloadChapter: (): void => {
-          if (!this.acceptsMangaInput(_identity)) return;
-          const index = this.directoryCurrentChapterIndex;
-          if (index >= 0) this.onDownloadChapter(index);
-        },
         onSelectDirectoryTarget: (chapterIndex: number, directoryTargetProof?: ReaderDirectoryTargetProof): void => {
           if (!this.acceptsMangaInput(_identity)) return;
           if (directoryTargetProof === undefined) this.onSelectChapter(chapterIndex);
           else this.onSelectNavigationTarget(chapterIndex, 0, undefined, directoryTargetProof);
         },
-        onDirectory: (): void => { if (this.acceptsMangaInput(_identity)) this.onOpenDirectory(); },
         onSwitchSource: (focusId?: string): void => { if (this.acceptsMangaInput(_identity)) this.onSwitchSource(focusId); },
         onLoginSource: (): Promise<void> => this.acceptsMangaInput(_identity) ?
           this.onMangaLogin() : Promise.reject(new Error('MANGA_SESSION_CANCELLED')),

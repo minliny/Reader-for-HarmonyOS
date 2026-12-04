@@ -14,7 +14,6 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerInteractiveSafeInsets, type ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import type { ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MangaSessionController, MangaSessionGateway, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { ReaderMangaDownloadPopup } from './ReaderMangaDownloadPopup';
@@ -42,7 +41,6 @@ export struct MangaReadingSurface {
   offline: boolean = false;
   onSaveFailure: (message: string) => void = (_message: string): void => {};
   onBack: () => void = (): void => {};
-  onDirectory: () => void = (): void => {};
   @Prop bookTitle: string = '';
   @Prop sourceName: string = '';
   @Prop inBookshelf: boolean = true;
@@ -58,13 +56,7 @@ export struct MangaReadingSurface {
   retainPreparationOnDisappear: () => boolean = (): boolean => false;
   onDetail: () => void = (): void => {};
   onToggleShelf: () => void = (): void => {};
-  onDownloadChapter: () => void = (): void => {};
-  onDownloadBook: () => void = (): void => {};
-  onOpenDownloads: () => void = (): void => {};
   @Prop downloadEnabled: boolean = false;
-  /** Default is the grouped action sheet; ReaderShell can opt into the quick
-   * shortcut variant for fixed high-frequency reading actions. */
-  @Prop moreMenuVariant: ActionSheetSpecId = 'grouped';
   @Prop directoryProjection: LocalReadingTocEntry[] = [];
   @Prop directoryCurrentChapterIndex: number = -1;
   onLoadDownloadActions: (chapterIndex?: number) => Promise<MangaDownloadAction[]> = async (): Promise<MangaDownloadAction[]> => [];
@@ -118,6 +110,8 @@ export struct MangaReadingSurface {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.horizontal = this.settingsGateway?.current()?.mangaDirection === 'horizontal';
+    this.fit = this.settingsGateway?.current()?.mangaFit === 'contain';
     this.withdraw = this.onExitRequestHandler((intent?: 'navigation'): void => { void this.exit(intent); });
     this.syncWindow();
     void this.open();
@@ -522,13 +516,15 @@ export struct MangaReadingSurface {
     Column({ space: 6 }) {
       Row() {
         Button('返回').onClick((): void => { void this.exit(); });
-        Text(this.bookTitle).layoutWeight(1).fontColor(this.ink()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(this.bookTitle).layoutWeight(1).fontColor(this.ink()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .accessibilityDescription(this.sourceName);
         Button('详情').onClick((): void => { void this.act(this.onDetail); });
         Button(this.inBookshelf ? '移出书架' : '加入书架').onClick((): void => { void this.act(this.onToggleShelf); });
       }.width('100%');
       Row() {
-        Button('上一页').onClick((): void => { void this.turn(-1); });
+        Button('上一页').enabled(this.canAct() && this.ordinal(this.revision) > 0).onClick((): void => { void this.turn(-1); });
         Slider({ value: this.ordinal(this.revision) + 1, min: 1, max: Math.max(2, this.count(this.revision)), step: 1 })
+          .accessibilityText('漫画页码').enabled(this.canAct() && this.count(this.revision) > 1)
           .layoutWeight(1).onChange((value: number, mode: SliderChangeMode): void => {
             if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
               void this.act(async (): Promise<void> => {
@@ -540,13 +536,25 @@ export struct MangaReadingSurface {
             }
           });
         Text((this.ordinal(this.revision) + 1) + ' / ' + this.count(this.revision)).fontColor(this.ink());
-        Button('下一页').onClick((): void => { void this.turn(1); });
+        Button('下一页').enabled(this.canAct() && this.ordinal(this.revision) + 1 < this.count(this.revision))
+          .onClick((): void => { void this.turn(1); });
       }.width('100%');
       Row() {
         Button('目录').onClick((): void => { void this.act((): void => this.toggleDirectory()); });
-        Button(this.horizontal ? '横向翻页' : '纵向翻页').onClick((): void => { this.horizontal = !this.horizontal; });
-        Button(this.fit ? '适应屏幕' : '适应宽度').onClick((): void => { this.fit = !this.fit; });
-        Button('换源').onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
+        Button(this.horizontal ? '横向翻页' : '纵向翻页').onClick((): void => {
+          void this.act(async (): Promise<void> => {
+            this.horizontal = !this.horizontal;
+            await this.settingsGateway?.updateMangaDirection(this.horizontal);
+          }, false);
+        });
+        Button(this.fit ? '适应屏幕' : '适应宽度').onClick((): void => {
+          void this.act(async (): Promise<void> => {
+            this.fit = !this.fit;
+            await this.settingsGateway?.updateMangaFit(this.fit ? 'contain' : 'width');
+          }, false);
+        });
+        Button('换源').id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).enabled(this.canAct())
+          .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
         Button('刷新').enabled(!this.offline).onClick((): void => {
           void this.act(async (): Promise<void> => {
             await this.controller?.refreshChapter(this.ordinal(this.revision));

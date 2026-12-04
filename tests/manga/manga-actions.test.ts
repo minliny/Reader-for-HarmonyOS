@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
@@ -7,6 +8,14 @@ import type { MangaDownloadSnapshot } from '../../entry/src/main/ets/common/Mang
 
 const sourceId = 'source', bookId = 'book';
 const chapter = { sourceId, bookId, chapterId: 'chapter-2' };
+
+test('the native manga reader exposes its slider, page boundaries and source-switch trigger', () => {
+  const surface = readFileSync(new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url), 'utf8');
+  assert.match(surface, /Button\('上一页'\)\.enabled\(this\.canAct\(\) && this\.ordinal\(this\.revision\) > 0\)/);
+  assert.match(surface, /Button\('下一页'\)\.enabled\(this\.canAct\(\) && this\.ordinal\(this\.revision\) \+ 1 < this\.count\(this\.revision\)\)/);
+  assert.match(surface, /Slider\([^\n]+\)\s*\.accessibilityText\('漫画页码'\)/);
+  assert.match(surface, /Button\('换源'\)\.id\(sourceSwitchTriggerFocusId\(this\.sourceId, this\.bookId, 'manga-source'\)\)/);
+});
 
 test('download actions follow the selected queue state and the independently retained version', () => {
   const gateway = new MangaDownloadActionsGateway({ request: async () => assert.fail('menu rendering is a pure projection') });

@@ -676,7 +676,6 @@ export class MangaSessionController {
   get savedLocation(): MangaLocation | null { return this.restored; }
   get recoveryRequired(): boolean { return this.requiresRecovery; }
   get replacementRecoveryRequired(): boolean { return this.pendingReplacement !== undefined; }
-  pageAt(ordinal: number): MangaManifestPage | undefined { return this.facts.get(ordinal); }
   pageGeometry(ordinal: number): MangaPageGeometry | undefined { return this.geometries.get(ordinal); }
 
   tile(ordinal: number, tileIndex: number): MangaTile | undefined {
@@ -987,6 +986,7 @@ export function mangaUserError(code: string): string {
   if (code === 'MANGA_SESSION_CONTENT_CHANGED' || code === 'MANGA_SESSION_IDENTITY_MISMATCH')
     return '章节内容或书源已更新，请重新打开本章。';
   if (code === 'MANGA_SOURCE_LOGIN_UNAVAILABLE') return '这个书源未提供登录入口，请检查书源配置或切换书源。';
+  if (code === 'MANGA_SOURCE_LOGIN_FORM_REQUIRED') return '请先在书源管理提交这个书源的登录表单，再重试图片。';
   if (code === 'READING_IMAGE_RATE_LIMITED') return '书源请求过于频繁，请稍后重试。';
   return '漫画暂时无法加载，请重试；仍失败时可尝试切换书源。';
 }

@@ -1,8 +1,7 @@
 import type { ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import type { ReaderRoute } from '../../../app/navigation/ReaderNavigation';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
-import { SourceGateway, type SourceLoginSubmission } from '../../../app/services/SourceService';
-import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
+import { SourceGateway } from '../../../app/services/SourceService';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
@@ -542,32 +541,6 @@ export interface MangaSourceLoginScene {
 
 export class MangaSourceLogin {
   private opening: boolean = false;
-  private readonly form: SourceLoginSession = new SourceLoginSession();
-
-  async inspect(owner: ReaderRuntimeOwner, sourceId: string, current: () => boolean): Promise<SourceLoginFormState> {
-    ensureMangaInput(current);
-    const inspection = await new SourceGateway(owner).inspectLogin(sourceId, current);
-    ensureMangaInput(current);
-    return this.form.begin(inspection);
-  }
-
-  updateFormValue(sourceId: string, generation: number, name: string, value: string): SourceLoginFormState {
-    return this.form.setValue(sourceId, generation, name, value);
-  }
-
-  async submitForm(owner: ReaderRuntimeOwner, sourceId: string, generation: number, action: string | undefined,
-    current: () => boolean): Promise<SourceLoginSubmission> {
-    ensureMangaInput(current);
-    const values = this.form.beginSubmit(sourceId, generation);
-    try {
-      const result = await new SourceGateway(owner).submitLogin(sourceId, values, action, undefined, current);
-      ensureMangaInput(current);
-      owner.rememberSourceLoginState(sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
-      if (result.request !== undefined) await owner.executeSourceLoginRequest(result.request, current);
-      ensureMangaInput(current);
-      return result;
-    } finally { if (this.form.isCurrent(sourceId, generation)) this.form.finishSubmit(sourceId, generation); }
-  }
 
   openCurrent(read: () => MangaSourceLoginScene): Promise<void> {
     const opening = read(), owner = opening.owner, sourceId = opening.sourceId;
@@ -592,7 +565,7 @@ export class MangaSourceLogin {
       if (source?.enabled !== true) throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
       const inspection = await gateway.inspectLogin(sourceId, current);
       ensureMangaInput(current);
-      if (inspection.mode === 'form') { this.form.begin(inspection); throw new Error('MANGA_SOURCE_LOGIN_FORM_REQUIRED'); }
+      if (inspection.mode === 'form') throw new Error('MANGA_SOURCE_LOGIN_FORM_REQUIRED');
       const url = inspection.loginUrl ?? source.loginUrl;
       if (inspection.mode !== 'webview' || url === undefined || url.trim().length === 0) throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
       await owner.openSourceLogin(sourceId, url, source.name, current, async (): Promise<boolean> =>
