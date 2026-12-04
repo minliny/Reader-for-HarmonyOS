@@ -13,7 +13,7 @@ import { LocalBookImportGateway } from '../../../app/services/LocalBookImportSer
 import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteReadingBookSeed, type RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
 import { sameRemoteSessionEvidence, remoteReadingDirectoryRow, preparedRemoteChapterMatches,
-  preparedRemoteChapterPositionMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
+  mergeReadingDownloadStates, preparedRemoteChapterPositionMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { captureRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
@@ -591,22 +591,16 @@ export class ReadingEntryHost {
     if (book.sourceId === LOCAL_SOURCE_ID || session !== undefined) try {
       const initialDirectory = lease.currentDirectory();
       const initiallyEmpty = initialDirectory.length === 0;
-      let entries = session === undefined ? await new LocalReadingFlowGateway(this.runtime).loadDownloadProjection(
+      const entries = session === undefined ? await new LocalReadingFlowGateway(this.runtime).loadDownloadProjection(
         book.bookId, initialDirectory, current) :
         await new ReadingOfflineGateway(this.runtime).loadDirectoryProjection(session, current);
       if (!current()) return;
       // This read owns download facts. A same-session display refresh or
       // bookmark mutation may publish while it waits; keep those current facts.
       const latest = lease.currentDirectory();
-      const downloads = new Map(entries.map(entry => [entry.index, entry.downloadState]));
-      // Seed an unchanged empty opening once. A later catalog publication owns
-      // its whole collection, including additions, removals and an empty result.
-      const directory = initiallyEmpty && latest === initialDirectory && latest.length === 0 ? entries : latest;
-      entries = directory.map(entry => {
-        const downloadState = downloads.get(entry.index);
-        return downloadState === undefined ? entry : { ...entry, downloadState };
-      });
-      this.state = { ...this.state, toc: entries }; this.publish(scope, lease);
+      // Seed an unchanged empty opening once. Otherwise the live catalog owns its entire collection.
+      const toc = initiallyEmpty && latest === initialDirectory && latest.length === 0 ? entries : mergeReadingDownloadStates(latest, entries);
+      this.state = { ...this.state, toc }; this.publish(scope, lease);
     } catch (error) { if (current()) this.diagnostic(lease, 'directory-download', error); }
     if (!current()) return;
     const runtimeCurrent = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime);

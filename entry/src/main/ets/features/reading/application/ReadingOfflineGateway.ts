@@ -82,7 +82,9 @@ const READER_OFFLINE_IMAGE_CONCURRENCY = 3;
  */
 export class ReadingOfflineGateway {
   private readonly runtime: ReadingGatewayRuntime;
+  private readonly commands: ReadingGatewayRuntime;
   private readonly remote: RemoteReadingFlowGateway;
+  private backgroundWindow: ReadingOfflineGateway | undefined;
   private refreshedMangaSession?: RemoteReadingSession;
 
   private clearIntents?: CacheClearOperationIntentStore;
@@ -90,11 +92,27 @@ export class ReadingOfflineGateway {
   private readonly downloadRequest?: ReadingGatewayRuntime['request'];
 
   constructor(runtime: ReadingGatewayRuntime, clearIntents?: CacheClearOperationIntentStore, downloadOwned: boolean = false,
-    downloadRequest?: ReadingGatewayRuntime['request']) {
+    downloadRequest?: ReadingGatewayRuntime['request'], background: boolean = false) {
     this.downloadRequest = downloadRequest;
     this.runtime = runtime; this.clearIntents = clearIntents;
     this.downloadOwned = downloadOwned;
-    this.remote = new RemoteReadingFlowGateway(runtime);
+    const coordinator = background ? runtime.bookAcquisitions?.() : undefined;
+    // Route only Core requests into the scheduler lane. Exact image resources
+    // and their native lifetime still belong to the real runtime.
+    this.commands = coordinator === undefined ? runtime : {
+      bookAcquisitions: (): ReadingBookAcquisitionPort => coordinator,
+      supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
+      request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
+        coordinator.request(method, params, options, 'background'),
+      prefetchReadingImage: runtime.prefetchReadingImage === undefined ? undefined :
+        (identity, current, sourceVersion, allowNetwork): Promise<void> =>
+          runtime.prefetchReadingImage!(identity, current, sourceVersion, allowNetwork),
+      markOfflineImageChapterComplete: runtime.markOfflineImageChapterComplete === undefined ? undefined :
+        (identity, resources, current): Promise<void> => runtime.markOfflineImageChapterComplete!(identity, resources, current),
+      isOfflineImageChapterComplete: runtime.isOfflineImageChapterComplete === undefined ? undefined :
+        (identity, manga, current): Promise<boolean> => runtime.isOfflineImageChapterComplete!(identity, manga, current),
+    };
+    this.remote = new RemoteReadingFlowGateway(this.commands);
   }
 
   installClearAuthority(intents: CacheClearOperationIntentStore): void { this.clearIntents ??= intents; }
@@ -133,7 +151,7 @@ export class ReadingOfflineGateway {
       const retained = new Map<string, string>();
       failureStage = 'retention';
       if (session.contentKind === 'manga') {
-        const result = await this.runtime.request('manga.retention.list', {
+        const result = await this.commands.request('manga.retention.list', {
           sourceId: session.identity.sourceId, bookId: session.identity.bookId,
         }, this.requestOptions(current));
         this.assertCurrent(current);
@@ -187,7 +205,7 @@ export class ReadingOfflineGateway {
           let prepared: MangaPreparedEntry | null = null;
           if (version !== undefined) {
             try {
-              prepared = await new MangaSessionGateway(this.runtime).entry(session.identity.sourceId,
+              prepared = await new MangaSessionGateway(this.commands).entry(session.identity.sourceId,
                 session.identity.bookId, entry.index, current);
             } catch (_) { this.assertCurrent(current); }
           }
@@ -248,7 +266,7 @@ export class ReadingOfflineGateway {
     this.assertCurrent(current);
     // Never use online loadChapter here: this is a read-only projection, even
     // when a body disappears after cache.book.status. Core enforces cacheOnly.
-    const result = await this.runtime.request('chapter.content', {
+    const result = await this.commands.request('chapter.content', {
       sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       chapterIndex: chapter.index, chapterTitle: chapter.title, chapterUrl: chapter.url,
       cacheOnly: true,
@@ -336,7 +354,7 @@ export class ReadingOfflineGateway {
   }
 
   private requestDownload(method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
-    return this.downloadRequest === undefined ? this.runtime.request(method, params, options) :
+    return this.downloadRequest === undefined ? this.commands.request(method, params, options) :
       this.downloadRequest(method, params, options);
   }
 
@@ -366,37 +384,14 @@ export class ReadingOfflineGateway {
 
   /** Rolling reader work verifies only its requested window. A full directory
    * or explicit download still uses the complete projection above. */
-  async prefetchWindow(
-    session: RemoteReadingSession,
-    startInclusive: number,
-    endExclusive: number,
-    isCurrent?: OfflineRequestGuard,
-  ): Promise<ReadingOfflineBookProgress> {
-    const runtime = this.runtime;
-    const coordinator = runtime.bookAcquisitions?.();
-    // Rolling work must not enter the manual-download foreground fence or
-    // occupy the foreground's reserved request lane. Keep terminal lease
-    // reports unguarded, exactly as in the explicit download path.
-    const background: ReadingGatewayRuntime = coordinator === undefined ? runtime : {
-      bookAcquisitions: (): ReadingBookAcquisitionPort => coordinator,
-      captureReadingContentValidity: runtime.captureReadingContentValidity === undefined ? undefined :
-        (sourceId: string, bookId: string): (() => boolean) => runtime.captureReadingContentValidity!(sourceId, bookId),
-      supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
-      request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
-        coordinator.request(method, params, options, 'background'),
-      prefetchReadingImage: runtime.prefetchReadingImage === undefined ? undefined :
-        (identity: ReadingGatewayImageCacheIdentity, current?: OfflineRequestGuard, sourceVersion?: string, allowNetwork?: boolean): Promise<void> => runtime.prefetchReadingImage!(identity, current, sourceVersion, allowNetwork),
-      markOfflineImageChapterComplete: runtime.markOfflineImageChapterComplete === undefined ? undefined :
-        (identity: ReadingGatewayImageChapterIdentity, resources: ReadingGatewayImageCacheIdentity[], current?: OfflineRequestGuard): Promise<void> =>
-          runtime.markOfflineImageChapterComplete!(identity, resources, current),
-      isOfflineImageChapterComplete: runtime.isOfflineImageChapterComplete === undefined ? undefined :
-        (identity: ReadingGatewayImageChapterIdentity, manga?: boolean, current?: OfflineRequestGuard): Promise<boolean> => runtime.isOfflineImageChapterComplete!(identity, manga, current),
-    };
-    const gateway = new ReadingOfflineGateway(background);
+  async prefetchWindow(session: RemoteReadingSession, startInclusive: number, endExclusive: number,
+    isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
+    const gateway = this.backgroundWindow ??= new ReadingOfflineGateway(this.runtime, undefined, false, undefined, true);
     const current = gateway.contentGuard(session, isCurrent);
-    const proofs = runtime.captureReadingContentValidity === undefined ? undefined : new Map<string, OfflineChapterProof>();
+    const proofs = this.runtime.captureReadingContentValidity === undefined ? undefined : new Map<string, OfflineChapterProof>();
     const materialized = await gateway.materializeRange(session, startInclusive, endExclusive, current, proofs);
-    return gateway.loadProjectionResult({ ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) }, current, proofs);
+    const window = { ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) };
+    return gateway.loadProjectionResult(window, current, proofs);
   }
 
   /** Only Core's body receipts open the low-water refill. Explicitly managed
@@ -539,7 +534,7 @@ export class ReadingOfflineGateway {
       if (this.runtime.prefetchReadingImage === undefined || this.runtime.markOfflineImageChapterComplete === undefined ||
         this.runtime.isOfflineImageChapterComplete === undefined || lease.manga === undefined) throw new Error('MANGA_OFFLINE_HOST_REQUIRED');
       const data = lease.manga;
-      await MangaChapterPreparationCoordinator.forRuntime(this.runtime).prepareDownload(data, data.manifest.pages.length,
+      await MangaChapterPreparationCoordinator.forRuntime(this.commands).prepareDownload(data, data.manifest.pages.length,
         (): boolean => isCurrent?.() !== false);
       this.assertCurrent(isCurrent);
     } catch (error) {
@@ -647,11 +642,7 @@ export class ReadingOfflineGateway {
     this.assertCurrent(isCurrent);
     if (this.runtime.clearOfflineChapterImages === undefined) throw new Error('章节图片删除能力尚未就绪');
     const params: JsonObject = { scope: 'chapter', ...session.identity, chapterIndex };
-    const qualify = (data: JsonObject): JsonObject => {
-      if (data['scope'] !== 'chapter') throw new Error('cache.clear did not confirm the exact chapter scope');
-      for (const key of ['cacheEntriesRemoved', 'chapterEntriesRemoved', 'queueEntriesRemoved', 'removedContentBytes']) this.requireNonNegativeInteger(data[key], key);
-      return data;
-    };
+    const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, 'chapter');
     if (this.clearIntents !== undefined) await this.clearIntents.execute('cache.clear', params, session.identity,
       qualify, evidence, isCurrent ?? ((): boolean => true));
     else {
@@ -678,11 +669,7 @@ export class ReadingOfflineGateway {
     }
     this.assertCurrent(isCurrent);
     const params: JsonObject = { scope: 'book', sourceId, bookId };
-    const qualify = (data: JsonObject): JsonObject => {
-      if (data['scope'] !== 'book') throw new Error('cache.clear did not confirm the exact book scope');
-      for (const key of ['cacheEntriesRemoved', 'chapterEntriesRemoved', 'queueEntriesRemoved', 'removedContentBytes']) this.requireNonNegativeInteger(data[key], key);
-      return data;
-    };
+    const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, 'book');
     if (this.clearIntents !== undefined) {
       await this.clearIntents.execute('cache.clear', params, { sourceId, bookId }, qualify, evidence, isCurrent ?? ((): boolean => true));
     } else {
@@ -701,23 +688,20 @@ export class ReadingOfflineGateway {
   async pendingClearOperation(): Promise<ReadingOperationIntent | undefined> { return this.clearIntents?.pending(); }
   async reconcileClearOperation(context: ReadingOperationContext, current: () => boolean,
     evidence?: ReaderWriteEvidence, continueOriginal: boolean = false): Promise<ReadingRecoveredOperation | undefined> {
-    const qualify = (data: JsonObject, intent: ReadingOperationIntent): JsonObject => {
-      if (data['scope'] !== intent.params['scope']) throw new Error('cache.clear recovery scope mismatch');
-      for (const key of ['cacheEntriesRemoved', 'chapterEntriesRemoved', 'queueEntriesRemoved', 'removedContentBytes']) this.requireNonNegativeInteger(data[key], key);
-      return data;
-    };
+    const qualify = (data: JsonObject, intent: ReadingOperationIntent): JsonObject =>
+      this.qualifyClear(data, intent.params['scope']);
     return continueOriginal ? this.clearIntents?.continueOriginal(context, qualify, evidence, current) : this.clearIntents?.reconcile(context, qualify, current);
   }
-  /** The platform step is separate from Core receipt recovery. It is never
-   * silently launched by a pure query/status refresh. */
-  async cleanupConfirmedImages(sourceId: string, bookId: string, current: () => boolean): Promise<void> {
-    this.assertCurrent(current); if (this.runtime.clearOfflineBookImages === undefined) throw new Error('offline reading image clear capability is unavailable');
-    await this.runtime.clearOfflineBookImages(sourceId, bookId); this.assertCurrent(current);
+  private qualifyClear(data: JsonObject, scope: unknown): JsonObject {
+    if (data['scope'] !== scope) throw new Error('cache.clear receipt scope mismatch');
+    for (const key of ['cacheEntriesRemoved', 'chapterEntriesRemoved', 'queueEntriesRemoved', 'removedContentBytes'])
+      this.requireNonNegativeInteger(data[key], key);
+    return data;
   }
 
   private async loadCoreStatuses(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard): Promise<CacheChapterStatus[]> {
     const { chapters } = await readCacheBookStatus((method, params) =>
-      this.runtime.request(method, params, this.requestOptions(isCurrent)), session.identity);
+      this.commands.request(method, params, this.requestOptions(isCurrent)), session.identity);
     for (const chapter of chapters) {
       if (chapter.state === undefined || (chapter.raw['cachedBytes'] != null && chapter.cachedBytes === undefined))
         throw new Error('cache.book.status returned invalid chapter state or cachedBytes');

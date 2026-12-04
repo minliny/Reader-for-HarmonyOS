@@ -6,6 +6,7 @@ import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
 import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
+import { mergeReadingDownloadStates } from './RemoteReadingEvidence';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
 import type { ReadingDownloadCoordinatorPort } from '../../../common/reading/ReadingFlowTypes';
@@ -105,7 +106,7 @@ export class ReadingOfflineHost {
     const snapshot = await gateway.snapshot(binding.session, current);
     const projection = await this.dependencies.gateway.loadProjection(binding.session, current);
     if (!current()) return [];
-    this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), projection)));
+    this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), projection)));
     const byIndex: Map<number, LocalReadingTocEntry> = new Map();
     for (const entry of projection) byIndex.set(entry.index, entry);
     const presentation: MangaDownloadSnapshot = {
@@ -182,7 +183,7 @@ export class ReadingOfflineHost {
         if (action === 'releaseRetention') {
           await gateway.releaseRetention(binding.session, chapterIndex, current);
           const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
-          if (current()) this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
+          if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
         }
       } finally { this.mangaActionActive = false; }
       if (action === 'updateChapter' && chapterIndex !== undefined && current()) void this.write('chapter', binding, chapterIndex);
@@ -378,7 +379,7 @@ export class ReadingOfflineHost {
       this.operation.materialization = current() ? 'succeeded' : 'retired';
       this.updateReceipt(evidence, current() ? 'succeeded' : 'idle', undefined, current() ? entries : undefined);
       this.publish(binding);
-      this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
+      this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
       if (action !== 'clear') {
         const progress = this.progress(captured, entries, this.operation.progress);
         this.operation.progress = progress;
@@ -415,7 +416,7 @@ export class ReadingOfflineHost {
     try {
       const entries = await this.dependencies.gateway.loadDirectoryProjection(binding.session, current);
       if (!current()) return;
-      this.deliver(binding, (): void => binding.emitEntries(this.merge(binding.currentEntries(), entries)));
+      this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
       if (operation !== undefined && this.operation === operation && this.matches(operation, binding)) {
         operation.projection = projectPersistedReceipt({ confirmation: operation.projection.receipt.confirmation,
           readback: 'succeeded', generation: operation.generation, value: entries,
@@ -453,13 +454,6 @@ export class ReadingOfflineHost {
     this.operation.projection = projectPersistedReceipt({ confirmation: evidence.confirmation(), readback,
       generation: this.operation.generation, value, refreshError: message, message: this.operation.materializationFailure ?? this.operation.operationFailure ?? message,
       canRetry: readback !== 'reading' && (readback === 'failed' || evidence.confirmation() === 'unknown'), stale: readback === 'failed' });
-  }
-  private merge(current: LocalReadingTocEntry[], projected: LocalReadingTocEntry[]): LocalReadingTocEntry[] {
-    const byIndex = new Map(projected.map(entry => [entry.index, entry]));
-    return current.map(entry => {
-      const source = byIndex.get(entry.index);
-      return source === undefined ? entry : { ...entry, downloadState: source.downloadState };
-    });
   }
   private matches(operation: ReadingOfflineOperation, binding: ReadingOfflineBinding): boolean {
     return operation.sourceId === binding.session.identity.sourceId && operation.bookId === binding.session.identity.bookId;

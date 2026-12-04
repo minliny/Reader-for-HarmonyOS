@@ -100,3 +100,20 @@ export function remoteReadingDirectoryRow(entry: RemoteReadingTocEntry, download
     contextTitle: entry.contextTitle, ...(entry.level === undefined ? {} : { level: entry.level }), downloadState,
     ...(keepUnconfirmedNavigation && entry.navigable === undefined && readable ? {} : { navigable: readable }) };
 }
+
+/** Availability reads only publish their download fact, preserving the live catalog and bookmarks. */
+export function mergeReadingDownloadStates(directory: LocalReadingTocEntry[],
+  projected: LocalReadingTocEntry[]): LocalReadingTocEntry[] {
+  const states = new Map<number, LocalReadingDownloadState>();
+  for (const entry of projected) {
+    if (entry.downloadState !== undefined) states.set(entry.index, entry.downloadState);
+  }
+  let merged: LocalReadingTocEntry[] | undefined;
+  for (let position = 0; position < directory.length; position += 1) {
+    const entry = directory[position], downloadState = states.get(entry.index);
+    if (downloadState === undefined || downloadState === entry.downloadState) continue;
+    merged ??= directory.slice();
+    merged[position] = { ...entry, downloadState };
+  }
+  return merged ?? directory;
+}

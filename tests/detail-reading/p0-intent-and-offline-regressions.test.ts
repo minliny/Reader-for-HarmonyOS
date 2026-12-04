@@ -130,6 +130,9 @@ const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
+const { ReadingPrefetchHost } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingPrefetchHost.ts');
+const { registerRuntimeOwnerAccessors } = await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const { ReaderDirectoryOperations } =
   await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 hooks.deregister();
@@ -447,4 +450,55 @@ test('directory downloads open progress only after shared queue acceptance', asy
   admission.resolve({ accepted: true, key: 'accepted-download' });
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(opened, ['accepted-download']);
+});
+
+test('reader prefetch settles retired window work before publishing the latest exact window', async () => {
+  type Progress = Awaited<ReturnType<typeof ReadingOfflineGateway.prototype.prefetchWindow>>;
+  type Session = Parameters<typeof ReadingPrefetchHost.prototype.prefetch>[0];
+  const held = Promise.withResolvers<void>();
+  const firstDispatched = Promise.withResolvers<void>();
+  const runtime = { captureReadingContentValidity: () => () => true };
+  registerRuntimeOwnerAccessors(() => runtime, (candidate) => candidate === runtime);
+  const session: Session = {
+    identity: { sourceId: 'source', bookId: 'book' }, book: { title: 'Novel', author: '' },
+    sourceVersion: 'v1', acquisitionMode: 'online', contentKind: 'text',
+    detailUrl: 'https://example.test/book', tocUrl: 'https://example.test/toc',
+    hostRequirements: [], continuationVariables: [],
+    entries: Array.from({ length: 12 }, (_, index) =>
+      ({ index, title: `Chapter ${index}`, url: `https://example.test/${index}`, variables: [] })),
+  };
+  const ranges: Array<[number, number]> = [];
+  const currentWindows: Array<boolean | undefined> = [];
+  const publication: Progress['entries'][] = [];
+  const host = new ReadingPrefetchHost(runtime as never, async (_session, start, end, current) => {
+    ranges.push([start, end]);
+    if (ranges.length === 1) {
+      firstDispatched.resolve();
+      await held.promise;
+    }
+    currentWindows.push(current?.());
+    const entries = [{ index: start, title: `Chapter ${start}`, downloadState: 'completed' as const }];
+    return { processedChapters: 1, completedChapters: 1, cachedChapters: 0,
+      failedChapters: 0, totalChapters: 1, entries };
+  });
+  const lease = {
+    isCurrent: () => true, displayedSession: () => session,
+    directory: () => session.entries.map(({ index, title }) => ({ index, title })),
+    projected: (entries: Progress['entries']) => publication.push(entries),
+    refreshed: () => assert.fail('window fill should not refresh the catalog'),
+    diagnostic: (_stage: string, message: string) => assert.fail(message),
+  };
+  const first = host.prefetch(session, 0, lease, 'reader');
+  await firstDispatched.promise;
+  const latest = host.prefetch(session, 9, lease, 'reader');
+  const joined = host.prefetch(session, 9, lease, 'reader');
+  assert.deepEqual(ranges, [[0, 3]]);
+  held.resolve();
+  await Promise.all([first, latest, joined]);
+  await host.prefetch(session, 9, lease, 'reader');
+  assert.deepEqual(ranges, [[0, 3], [7, 12]]);
+  assert.deepEqual(currentWindows, [false, true]);
+  assert.equal(publication.length, 1);
+  assert.equal(publication[0][0].downloadState, undefined);
+  assert.equal(publication[0][7].downloadState, 'completed');
 });

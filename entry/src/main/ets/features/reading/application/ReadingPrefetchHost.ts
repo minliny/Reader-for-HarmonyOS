@@ -1,14 +1,16 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { ReadingOfflineGateway, type DeepPrefetchOutcome } from './ReadingOfflineGateway';
+import { ReadingOfflineGateway, type DeepPrefetchOutcome, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
 import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from './RemoteReadingFlowGateway';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import { sameRemoteSessionEvidence, canAppendRemoteReadingCatalog } from './RemoteReadingEvidence';
+import { sameRemoteSessionEvidence, canAppendRemoteReadingCatalog, mergeReadingDownloadStates } from './RemoteReadingEvidence';
 const CATALOG_REFRESH_NEAR_END = 3;
 const CATALOG_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const CATALOG_REFRESH_RETRY_INTERVAL_MS = 30 * 1000;
+const READING_WINDOW_RETRY_INTERVAL_MS = 30_000;
 const DEEP_PREFETCH_CACHE_OBSERVATION_MS = 30_000;
 const DEEP_PREFETCH_HEADROOM_CACHE_MS = 60_000;
 
@@ -53,65 +55,83 @@ interface ReadingWindowIntent {
   endExclusive: number;
   isCurrent: () => boolean;
   lease: ReadingPrefetchLease;
-  retryAfter?: number;
+}
+
+interface ReadableCatalog {
+  entries: RemoteReadingTocEntry[];
+  indexes: number[];
+  positions: Map<number, number>;
+}
+
+interface CatalogRefresh {
+  confirmedAt?: number;
+  attemptedAt?: number;
+  current?: () => boolean;
+}
+
+interface WindowCompletion {
+  intent: ReadingWindowIntent;
+  retryAt: number;
 }
 
 /** Existing optional reader cache/catalog producer. Owns work selection,
  * coalescing, admission, backoff and publication; never Core's lease protocol,
  * retained reader trees or navigation. Explicit shelf jobs remain per book. */
 export class ReadingPrefetchHost {
-  private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingPrefetchHost> = new WeakMap();
-  private static readonly activeHosts: Set<ReadingPrefetchHost> = new Set();
+  private static readonly activeHosts = new Set<ReadingPrefetchHost>();
   private readonly runtime: ReaderRuntimeOwner;
+  private readonly offline: ReadingOfflineGateway;
+  private readonly remote: RemoteReadingFlowGateway;
+  private readonly loadWindow: ReadingOfflineGateway['prefetchWindow'];
   private lifecycle: number = 0;
-  private requestedKey: string = '';
+  private latest: ReadingWindowIntent | undefined;
   private pending: ReadingWindowIntent | undefined;
-  private active: ReadingWindowIntent | undefined;
-  private completed: ReadingWindowIntent | undefined;
+  private completed: WindowCompletion | undefined;
   private task: Promise<void> | undefined;
-  private readableToc: RemoteReadingTocEntry[] | undefined;
-  private indexes: number[] = [];
-  private positions: Map<number, number> = new Map();
-  private refreshAt: Map<string, number> = new Map();
-  private attemptAt: Map<string, number> = new Map();
-  private refreshInFlight: Map<string, () => boolean> = new Map();
+  private catalog: ReadableCatalog | undefined;
+  private catalogRefresh: Map<string, CatalogRefresh> = new Map();
   private trial: ReadingTrialClock = new ReadingTrialClock();
   private breaker: ReadingDeepPrefetchBreaker = new ReadingDeepPrefetchBreaker();
   private deep: DeepReadingWindow | undefined;
   private deepTask: Promise<void> | undefined;
-  private deepTimer: number = -1;
-  private deepWakeAt: number = 0;
+  private deepWake: { at: number; timer: number } | undefined;
   private deepRevision: number = 0;
   private deepNextStepAt: number = 0;
   private stopDeepNetwork: (() => void) | undefined;
   private stopForegroundWork: (() => void) | undefined;
   private deepHeadroomCache: { at: number; allowed: boolean } | undefined;
 
-  constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtime = runtime; }
-  static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingPrefetchHost {
-    if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_PREFETCH_OWNER_RETIRED');
-    let host = ReadingPrefetchHost.hosts.get(runtime);
-    if (host === undefined) {
-      for (const previous of Array.from(ReadingPrefetchHost.activeHosts)) {
-        previous.retire();
-        ReadingPrefetchHost.activeHosts.delete(previous);
-      }
-      host = new ReadingPrefetchHost(runtime);
-      ReadingPrefetchHost.hosts.set(runtime, host);
-      ReadingPrefetchHost.activeHosts.add(host);
+  constructor(runtime: ReaderRuntimeOwner = getCurrentRuntimeOwner() as ReaderRuntimeOwner,
+    loadWindow?: ReadingOfflineGateway['prefetchWindow']) {
+    this.runtime = runtime;
+    this.offline = new ReadingOfflineGateway(runtime);
+    this.remote = new RemoteReadingFlowGateway(runtime);
+    this.loadWindow = loadWindow ?? ((session, start, end, current): Promise<ReadingOfflineBookProgress> =>
+      this.offline.prefetchWindow(session, start, end, current));
+  }
+
+  static forRuntime(runtime: ReaderRuntimeOwner = getCurrentRuntimeOwner() as ReaderRuntimeOwner): ReadingPrefetchHost {
+    if (!isCurrentRuntimeOwner(runtime)) throw new Error('READING_PREFETCH_OWNER_RETIRED');
+    for (const host of ReadingPrefetchHost.activeHosts) {
+      if (host.runtime === runtime) return host;
+      host.retire();
+      ReadingPrefetchHost.activeHosts.delete(host);
     }
+    const host = new ReadingPrefetchHost(runtime);
+    ReadingPrefetchHost.activeHosts.add(host);
     return host;
   }
-  owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
+
   retire(): void {
-    this.lifecycle += 1; this.requestedKey = ''; this.pending = undefined; this.completed = undefined;
-    this.readableToc = undefined; this.indexes = []; this.positions.clear();
+    this.lifecycle += 1;
+    this.latest = undefined;
+    this.pending = undefined;
+    this.completed = undefined;
+    this.catalog = undefined;
     this.deepHeadroomCache = undefined;
     this.pruneSettledTimes(Date.now());
     this.retireDeepReading();
-    // Active native work remains with the existing Gateway until its actual
-    // leases/reports settle. A later admission shares that drain, never spawns
-    // a second concurrent reader-window producer.
+    // Leave the current drain in charge until Core's exact lease reports settle.
   }
 
   retireDeepReading(): void {
@@ -124,7 +144,7 @@ export class ReadingPrefetchHost {
 
   observeReading(session: RemoteReadingSession, activity: ReadingPrefetchActivity,
     lease: ReadingPrefetchLease, onShelf: () => boolean): void {
-    if (!deepPrefetchAllowed(session.contentKind, session.identity.sourceId, true, true) ||
+    if ((session.contentKind !== 'text' || session.identity.sourceId === 'local') ||
       session.acquisitionMode !== 'online' || !lease.isCurrent()) return;
     const now = Date.now(), prior = this.deep;
     if (prior === undefined || !prior.current() || !sameRemoteSessionEvidence(prior.session, session)) {
@@ -134,7 +154,7 @@ export class ReadingPrefetchHost {
       this.deep = { session, lease, onShelf, chapterIndex: activity.chapterIndex, progressChapterIndex: activity.chapterIndex,
         chapterOffset: activity.chapterOffset,
         active: false, playing: false, refilling: false, settled: false, attempted: new Set<number>(),
-        current: (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime) && contentCurrent() &&
+        current: (): boolean => isCurrentRuntimeOwner(this.runtime) && contentCurrent() &&
           lease.isCurrent() && sameRemoteSessionEvidence(lease.displayedSession(), session) };
       this.stopDeepNetwork ??= this.runtime.observeDeepReadingPrefetchNetwork((): void => {
         this.interruptDeep();
@@ -173,8 +193,8 @@ export class ReadingPrefetchHost {
   private moveDeepWindow(work: DeepReadingWindow, chapterIndex: number): void {
     if (work.chapterIndex === chapterIndex) return;
     this.interruptDeep();
-    this.readableIndexes(work.session);
-    const prior = this.positions.get(work.chapterIndex), next = this.positions.get(chapterIndex);
+    const positions = this.readableCatalog(work.session).positions;
+    const prior = positions.get(work.chapterIndex), next = positions.get(chapterIndex);
     if (work.settled || prior === undefined || next === undefined || Math.abs(prior - next) !== 1) {
       work.refilling = false;
       work.attempted.clear();
@@ -185,9 +205,8 @@ export class ReadingPrefetchHost {
 
   private interruptDeep(): void {
     this.deepRevision += 1;
-    if (this.deepTimer >= 0) clearTimeout(this.deepTimer);
-    this.deepTimer = -1;
-    this.deepWakeAt = 0;
+    if (this.deepWake !== undefined) clearTimeout(this.deepWake.timer);
+    this.deepWake = undefined;
     this.deepNextStepAt = Date.now() + DEEP_PREFETCH_STEP_INTERVAL_MS;
   }
 
@@ -197,57 +216,57 @@ export class ReadingPrefetchHost {
       this.trial.pause(Date.now());
       return;
     }
-    if (work.settled || work.lease.manualBusy?.() === true || this.task !== undefined || this.deepTask !== undefined ||
-      this.runtime.bookAcquisitions().hasForegroundReadingWork() ||
-      !this.runtime.deepReadingPrefetchNetworkAllowed()) return;
-    this.readableIndexes(work.session);
-    const position = this.positions.get(work.chapterIndex);
-    if (position === undefined || position + 3 >= this.indexes.length) return;
+    if (work.settled || this.deepTask !== undefined || !this.deepEligible(work)) return;
+    const { indexes, positions } = this.readableCatalog(work.session);
+    const position = positions.get(work.chapterIndex);
+    if (position === undefined || position + 3 >= indexes.length) return;
     const now = Date.now(), key = this.key(work.session.identity);
     const observed = work.cacheObservation;
     if (!work.refilling && observed !== undefined && now >= observed.at && now - observed.at < DEEP_PREFETCH_CACHE_OBSERVATION_MS &&
-      !hasDeepPrefetchLowWater(this.indexes, position, (index: number): boolean => observed.indexes.has(index))) return;
-    const delay = this.trial.isUnlocked(key, now, work.onShelf(), position) ? 0 : this.trial.unlockDelay(key, now);
+      !hasDeepPrefetchLowWater(indexes, position, (index: number): boolean => observed.indexes.has(index))) return;
+    const delay = this.trial.delay(key, now, work.onShelf(), position);
     if (delay === undefined) return;
     const wakeAt = Math.max(now + delay, this.deepNextStepAt, this.breaker.blockedUntil(work.session.identity.sourceId, now) ?? 0);
-    if (this.deepTimer >= 0 && this.deepWakeAt <= wakeAt) return;
-    if (this.deepTimer >= 0) clearTimeout(this.deepTimer);
-    this.deepWakeAt = wakeAt;
-    this.deepTimer = setTimeout((): void => {
-      this.deepTimer = -1;
-      this.deepWakeAt = 0;
+    if (this.deepWake !== undefined && this.deepWake.at <= wakeAt) return;
+    if (this.deepWake !== undefined) clearTimeout(this.deepWake.timer);
+    const timer = setTimeout((): void => {
+      this.deepWake = undefined;
       if (!work.current() || work !== this.deep || !work.active) {
         this.wakeDeep();
         return;
       }
       const at = Date.now();
-      if (at < wakeAt || !this.trial.isUnlocked(key, at, work.onShelf(), position)) {
+      if (at < wakeAt || this.trial.delay(key, at, work.onShelf(), position) !== 0) {
         this.wakeDeep();
         return;
       }
       const revision = this.deepRevision;
-      const current = (): boolean => work === this.deep && work.active && work.current() && revision === this.deepRevision &&
-        work.lease.manualBusy?.() !== true && this.task === undefined && !this.runtime.bookAcquisitions().hasForegroundReadingWork() &&
-        this.runtime.deepReadingPrefetchNetworkAllowed();
+      const current = (): boolean => revision === this.deepRevision && this.deepEligible(work);
       if (!current()) { this.wakeDeep(); return; }
       this.deepTask = this.runDeepStep(work, position, current).finally((): void => {
         this.deepTask = undefined;
         this.deepNextStepAt = Math.max(this.deepNextStepAt, Date.now() + DEEP_PREFETCH_STEP_INTERVAL_MS);
         this.wakeDeep();
       });
-    }, Math.max(0, wakeAt - now));
+    }, wakeAt - now);
+    this.deepWake = { at: wakeAt, timer };
+  }
+
+  private deepEligible(work: DeepReadingWindow): boolean {
+    return work === this.deep && work.active && work.current() && work.lease.manualBusy?.() !== true &&
+      this.task === undefined && !this.runtime.bookAcquisitions().hasForegroundReadingWork() &&
+      this.runtime.deepReadingPrefetchNetworkAllowed();
   }
 
   private async runDeepStep(work: DeepReadingWindow, position: number, current: () => boolean): Promise<void> {
-    const gateway = new ReadingOfflineGateway(this.runtime);
     let index: number | undefined;
     try {
-      const availability = await gateway.loadTextPrefetchAvailability(work.session, current);
+      const availability = await this.offline.loadTextPrefetchAvailability(work.session, current);
       if (!current()) return;
       work.cacheObservation = { at: Date.now(), indexes: availability.cached };
       const excluded = new Set<number>([...work.attempted, ...availability.reserved]);
-      index = nextDeepPrefetchChapter(this.readableIndexes(work.session), position,
-        (item: number): boolean => availability.cached.has(item), excluded, work.refilling, false);
+      index = nextDeepPrefetchChapter(this.readableCatalog(work.session).indexes, position,
+        (item: number): boolean => availability.cached.has(item), excluded, work.refilling);
       if (index === undefined) {
         work.refilling = false;
         work.settled = true;
@@ -268,7 +287,7 @@ export class ReadingPrefetchHost {
       }
       if (!current()) return;
       work.refilling = true;
-      const chapter = await gateway.prefetchTextChapter(work.session, index, current);
+      const chapter = await this.offline.prefetchTextChapter(work.session, index, current);
       if (!current()) return;
       availability.cached.add(index);
       this.breaker.record(work.session.identity.sourceId, Date.now(), 'success');
@@ -280,7 +299,7 @@ export class ReadingPrefetchHost {
         return;
       }
       work.attempted.add(index);
-      const outcome: DeepPrefetchOutcome = gateway.deepPrefetchFailure(error as Error);
+      const outcome: DeepPrefetchOutcome = this.offline.deepPrefetchFailure(error as Error);
       const sourceId = work.session.identity.sourceId, now = Date.now();
       this.breaker.record(sourceId, now, outcome);
       if (this.breaker.blockedUntil(sourceId, now) !== undefined) {
@@ -294,48 +313,42 @@ export class ReadingPrefetchHost {
     if (lastCheckAt === undefined || !Number.isFinite(lastCheckAt)) return;
     const key = this.key(identity);
     this.pruneSettledTimes(Date.now());
-    this.refreshAt.set(key, Math.max(this.refreshAt.get(key) ?? 0, lastCheckAt * 1000));
+    const refresh = this.catalogRefresh.get(key) ?? {};
+    refresh.confirmedAt = Math.max(refresh.confirmedAt ?? 0, lastCheckAt * 1000);
+    this.catalogRefresh.set(key, refresh);
   }
 
   async prefetch(session: RemoteReadingSession, preferredChapterIndex: number | undefined,
     lease: ReadingPrefetchLease, mode: ReadingPrefetchMode = 'opportunistic'): Promise<void> {
     if (session.contentKind === 'manga') return;
     const readerOwned = mode === 'reader';
-    const lifecycle = this.lifecycle;
-    const contentCurrent = this.runtime.captureReadingContentValidity?.(session.identity.sourceId, session.identity.bookId);
-    const current = (): boolean => session.contentKind !== 'manga' && lifecycle === this.lifecycle && ReaderRuntimeOwner.isCurrent(this.runtime) &&
-      contentCurrent?.() !== false && lease.isCurrent() &&
-      (!readerOwned || (lease.displayedSession()?.contentKind !== 'manga' && sameRemoteSessionEvidence(lease.displayedSession(), session)));
-    if (!current() || session.entries.length === 0) return;
-    const indexes = readerOwned ? this.readableIndexes(session) : session.entries
-      .filter((entry): boolean => entry.navigable !== false && entry.url.trim().length > 0)
-      .map((entry): number => entry.index);
+    const current = this.captureCurrent(session, lease, readerOwned, true);
+    if (!current()) return;
+    const catalog = this.readableCatalog(session);
     let chapterIndex = preferredChapterIndex;
     if (chapterIndex === undefined) {
-      const progress = await new RemoteReadingFlowGateway(this.runtime).loadProgress(session.identity, current);
+      const progress = await this.remote.loadProgress(session.identity, current);
       if (!current()) return;
-      chapterIndex = progress.kind === 'restored' ? progress.progress.chapterIndex : indexes[0];
+      chapterIndex = progress.kind === 'restored' ? progress.progress.chapterIndex : catalog.indexes[0];
     }
-    if (chapterIndex === undefined) return;
-    const position = readerOwned ? this.positions.get(chapterIndex) : indexes.indexOf(chapterIndex);
+    const position = chapterIndex === undefined ? undefined : catalog.positions.get(chapterIndex);
     if (position === undefined) return;
-    const window = immediateReadingPrefetchWindow(indexes, position);
+    const window = immediateReadingPrefetchWindow(catalog.indexes, position);
     if (window === undefined) return;
-    const { startInclusive, endExclusive } = window;
+    const key = JSON.stringify([this.key(session.identity), session.sourceVersion, session.catalogVersion,
+      session.contextVersion, this.lifecycle, window.startInclusive, window.endExclusive]);
     if (!readerOwned) {
-      const result = await new ReadingOfflineGateway(this.runtime).prefetchWindow(session, startInclusive, endExclusive, current);
-      this.publish(result.entries, session, current, lease);
+      const result = await this.readWindow({ key, ...window, session, lease, isCurrent: current });
       if (mode === 'shelf' && current() && result.failedChapters > 0) throw new Error('部分章节预加载未完成');
       return;
     }
-    const key = JSON.stringify([session.identity.sourceId, session.identity.bookId, session.sourceVersion,
-      session.catalogVersion, session.contextVersion, lifecycle, startInclusive, endExclusive]);
-    if (this.completed?.key === key && this.completed.isCurrent() &&
-      (this.completed.retryAfter === undefined || Date.now() < this.completed.retryAfter)) return;
-    if ((this.pending?.key === key && this.pending.isCurrent()) || (this.active?.key === key && this.active.isCurrent())) return this.task;
-    this.requestedKey = key;
-    this.pending = { key, session, startInclusive, endExclusive, lease,
-      isCurrent: (): boolean => current() && this.requestedKey === key };
+    const completed = this.completed;
+    if (completed?.intent.key === key && completed.intent.isCurrent() && Date.now() < completed.retryAt) return;
+    if (this.task !== undefined && this.latest?.key === key && this.latest.isCurrent()) return this.task;
+    const intent: ReadingWindowIntent = { key, ...window, session, lease,
+      isCurrent: (): boolean => this.latest === intent && current() };
+    this.latest = intent;
+    this.pending = intent;
     if (this.task === undefined) {
       if (this.deep !== undefined) this.interruptDeep();
       this.task = this.drain();
@@ -345,89 +358,105 @@ export class ReadingPrefetchHost {
 
   nearEnd(session: RemoteReadingSession, chapterIndex: number): boolean {
     if (session.contentKind === 'manga') return false;
-    const indexes = this.readableIndexes(session), position = this.positions.get(chapterIndex);
+    const { indexes, positions } = this.readableCatalog(session);
+    const position = positions.get(chapterIndex);
     return position !== undefined && indexes.length - position - 1 <= CATALOG_REFRESH_NEAR_END;
   }
 
   async refreshNearEnd(session: RemoteReadingSession, lease: ReadingPrefetchLease): Promise<void> {
     if (session.contentKind === 'manga') return;
-    const lifecycle = this.lifecycle;
-    const current = (): boolean => session.contentKind !== 'manga' && lifecycle === this.lifecycle && ReaderRuntimeOwner.isCurrent(this.runtime) &&
-      lease.isCurrent() && lease.displayedSession()?.contentKind !== 'manga' && sameRemoteSessionEvidence(lease.displayedSession(), session);
+    const current = this.captureCurrent(session, lease, true, false);
     if (!current()) return;
     const key = this.key(session.identity), now = Date.now();
     this.pruneSettledTimes(now);
-    const last = this.refreshAt.get(key), attempt = this.attemptAt.get(key);
-    if (this.refreshInFlight.has(key) ||
-      (last !== undefined && now - last < CATALOG_REFRESH_INTERVAL_MS) ||
-      (attempt !== undefined && now - attempt < CATALOG_REFRESH_RETRY_INTERVAL_MS)) return;
-    this.attemptAt.set(key, now); this.refreshInFlight.set(key, current);
+    const refresh = this.catalogRefresh.get(key) ?? {};
+    if (refresh.current !== undefined ||
+      (refresh.confirmedAt !== undefined && now - refresh.confirmedAt < CATALOG_REFRESH_INTERVAL_MS) ||
+      (refresh.attemptedAt !== undefined && now - refresh.attemptedAt < CATALOG_REFRESH_RETRY_INTERVAL_MS)) return;
+    refresh.attemptedAt = now;
+    refresh.current = current;
+    this.catalogRefresh.set(key, refresh);
     try {
-      const refreshed = await new RemoteReadingFlowGateway(this.runtime).openSession({
-        sourceId: session.identity.sourceId, bookId: session.identity.bookId, detailUrl: session.detailUrl,
+      const refreshed = await this.remote.openSession({ ...session.identity, detailUrl: session.detailUrl,
         title: session.book.title, author: session.book.author, coverUrl: session.book.coverUrl,
         intro: session.book.intro, kind: session.book.kind, lastChapter: session.book.lastChapter,
-        sourceVersion: session.sourceVersion, searchVariables: session.continuationVariables,
+        sourceVersion: session.sourceVersion,
+        searchVariables: session.continuationVariables,
       }, { isCurrent: current, forceRefresh: true });
       if (!current()) return;
-      if (refreshed.contentKind === 'manga' || !canAppendRemoteReadingCatalog(session, refreshed)) throw new Error('READING_CATALOG_REFRESH_REQUIRES_REOPEN');
-      this.refreshAt.set(key, Date.now());
-      try { lease.refreshed(refreshed); } catch (_) { /* UI delivery cannot undo actual catalog acceptance. */ }
+      if (refreshed.contentKind === 'manga' || !canAppendRemoteReadingCatalog(session, refreshed))
+        throw new Error('READING_CATALOG_REFRESH_REQUIRES_REOPEN');
+      refresh.confirmedAt = Date.now();
+      try { lease.refreshed(refreshed); } catch (_) { /* UI delivery cannot undo catalog acceptance. */ }
     } catch (error) { if (current()) this.diagnostic(lease, 'catalog', errorMessageOf(error)); }
-    finally { if (this.refreshInFlight.get(key) === current) this.refreshInFlight.delete(key); }
+    finally { refresh.current = undefined; }
+  }
+
+  private captureCurrent(session: RemoteReadingSession, lease: ReadingPrefetchLease, readerOwned: boolean,
+    protectContent: boolean): () => boolean {
+    const lifecycle = this.lifecycle;
+    const valid = protectContent ?
+      this.runtime.captureReadingContentValidity?.(session.identity.sourceId, session.identity.bookId) : undefined;
+    return (): boolean => {
+      if (lifecycle !== this.lifecycle || !isCurrentRuntimeOwner(this.runtime) || session.contentKind === 'manga' ||
+        valid?.() === false || !lease.isCurrent()) return false;
+      if (!readerOwned) return true;
+      const displayed = lease.displayedSession();
+      return displayed?.contentKind !== 'manga' && sameRemoteSessionEvidence(displayed, session);
+    };
+  }
+
+  private async readWindow(work: ReadingWindowIntent): Promise<ReadingOfflineBookProgress> {
+    const result = await this.loadWindow(work.session, work.startInclusive, work.endExclusive, work.isCurrent);
+    this.publish(result.entries, work.session, work.isCurrent, work.lease);
+    return result;
   }
 
   private async drain(): Promise<void> {
     await Promise.resolve();
     try {
       while (this.pending !== undefined) {
-        const work = this.pending; this.pending = undefined; this.active = work;
-        let incomplete = true;
+        const work = this.pending;
+        this.pending = undefined;
+        if (!work.isCurrent()) continue;
+        let retryAt = Number.POSITIVE_INFINITY;
         try {
-          if (!work.isCurrent()) continue;
-          const result = await new ReadingOfflineGateway(this.runtime).prefetchWindow(
-            work.session, work.startInclusive, work.endExclusive, work.isCurrent);
-          incomplete = result.failedChapters > 0 || result.entries.some((entry): boolean =>
-            entry.navigable !== false && entry.downloadState !== 'completed');
-          this.publish(result.entries, work.session, work.isCurrent, work.lease);
-        } catch (error) { if (work.isCurrent()) this.diagnostic(work.lease, 'window', errorMessageOf(error)); }
-        finally {
-          if (work.isCurrent()) this.completed = { ...work,
-            retryAfter: incomplete ? Date.now() + CATALOG_REFRESH_RETRY_INTERVAL_MS : undefined };
-          this.active = undefined;
+          const result = await this.readWindow(work);
+          if (result.failedChapters > 0 || result.entries.some((entry): boolean =>
+            entry.navigable !== false && entry.downloadState !== 'completed')) {
+            retryAt = Date.now() + READING_WINDOW_RETRY_INTERVAL_MS;
+          }
+        } catch (error) {
+          retryAt = Date.now() + READING_WINDOW_RETRY_INTERVAL_MS;
+          if (work.isCurrent()) this.diagnostic(work.lease, 'window', errorMessageOf(error));
         }
+        if (work.isCurrent()) this.completed = { intent: work, retryAt };
       }
     } finally { this.task = undefined; this.wakeDeep(); }
   }
 
-  private readableIndexes(session: RemoteReadingSession): number[] {
-    if (this.readableToc === session.entries) return this.indexes;
-    this.readableToc = session.entries; this.indexes = []; this.positions.clear();
+  private readableCatalog(session: RemoteReadingSession): ReadableCatalog {
+    if (this.catalog?.entries === session.entries) return this.catalog;
+    const indexes: number[] = [];
+    const positions = new Map<number, number>();
     for (const entry of session.entries) {
       if (entry.navigable === false || entry.url.trim().length === 0) continue;
-      this.positions.set(entry.index, this.indexes.length); this.indexes.push(entry.index);
+      positions.set(entry.index, indexes.length);
+      indexes.push(entry.index);
     }
-    return this.indexes;
+    this.catalog = { entries: session.entries, indexes, positions };
+    return this.catalog;
   }
 
   private publish(entries: LocalReadingTocEntry[], session: RemoteReadingSession,
     current: () => boolean, lease: ReadingPrefetchLease): void {
     if (!current() || !sameRemoteSessionEvidence(lease.displayedSession(), session)) return;
-    const directory = lease.directory(); let next: LocalReadingTocEntry[] | undefined;
-    let indexMap: Map<number, number> | undefined;
-    if (entries.length > 1 && directory.length > 16) {
-      indexMap = new Map<number, number>();
-      for (let i = 0; i < directory.length; i += 1) indexMap.set(directory[i].index, i);
+    const directory = lease.directory();
+    const next = mergeReadingDownloadStates(directory, entries);
+    if (next !== directory && current()) {
+      try { lease.projected(next); }
+      catch (error) { hilog.warn(0x5244, 'Reader', 'Prefetch directory download-state projection failed: %{private}s', errorMessageOf(error)); }
     }
-    for (const entry of entries) {
-      const position = indexMap !== undefined ? (indexMap.get(entry.index) ?? -1) :
-        directory.findIndex((item): boolean => item.index === entry.index);
-      if (position < 0 || directory[position].downloadState === entry.downloadState) continue;
-      if (next === undefined) next = directory.slice();
-      const prior = directory[position], updated: LocalReadingTocEntry = { ...prior, downloadState: entry.downloadState };
-      next[position] = updated;
-    }
-    if (next !== undefined && current()) { try { lease.projected(next); } catch (error) { hilog.warn(0x5244, 'Reader', 'Prefetch directory download-state projection failed: %{private}s', errorMessageOf(error)); } }
   }
   private diagnostic(lease: ReadingPrefetchLease, stage: 'window' | 'catalog', message: string): void {
     try { lease.diagnostic(stage, message); } catch (_) { /* Diagnostic sink failure must not disturb prefetch progress. */ }
@@ -435,11 +464,11 @@ export class ReadingPrefetchHost {
   /** These are existing eligibility deadlines, not a cache age/LRU budget.
    * A backwards clock or a still-settling native refresh is never expiry proof. */
   private pruneSettledTimes(now: number): void {
-    for (const [key, at] of this.refreshAt) {
-      if (!this.refreshInFlight.has(key) && now >= at && now - at >= CATALOG_REFRESH_INTERVAL_MS) this.refreshAt.delete(key);
-    }
-    for (const [key, at] of this.attemptAt) {
-      if (!this.refreshInFlight.has(key) && now >= at && now - at >= CATALOG_REFRESH_RETRY_INTERVAL_MS) this.attemptAt.delete(key);
+    for (const [key, refresh] of this.catalogRefresh) {
+      if (refresh.current !== undefined) continue;
+      const deadline = Math.max((refresh.confirmedAt ?? -Infinity) + CATALOG_REFRESH_INTERVAL_MS,
+        (refresh.attemptedAt ?? -Infinity) + CATALOG_REFRESH_RETRY_INTERVAL_MS);
+      if (now >= deadline) this.catalogRefresh.delete(key);
     }
   }
   private key(identity: RemoteReadingIdentity): string { return `${identity.sourceId}\u0000${identity.bookId}`; }
@@ -453,78 +482,58 @@ const DEEP_PREFETCH_LOW_WATER = 10;
 const DEEP_PREFETCH_STEP_INTERVAL_MS = 800;
 const DEEP_PREFETCH_COOLDOWN_MS = 10 * 60 * 1000;
 
-interface ReadingTrialProgress {
+interface ReadingTrial {
   elapsedMs: number;
   advanced: boolean;
-}
-
-interface ActiveReadingTrial {
-  bookKey: string;
-  observedAt: number;
-  lastInteractionAt?: number;
+  observedAt?: number;
+  idleAt: number;
   playing: boolean;
 }
 
-/** Accumulates per-book foreground time from Host activity and playback observations. */
 class ReadingTrialClock {
-  private readonly progress: Map<string, ReadingTrialProgress> = new Map();
-  private active?: ActiveReadingTrial;
+  private readonly trials = new Map<string, ReadingTrial>();
+  private active?: ReadingTrial;
 
-  observe(bookKey: string, now: number, active: boolean, playing: boolean,
+  observe(key: string, now: number, active: boolean, playing: boolean,
     advanced: boolean = false, interacted: boolean = advanced): void {
     now = Math.max(now, this.active?.observedAt ?? now);
-    const prior = this.active?.bookKey === bookKey ? this.active : undefined;
+    let trial = this.trials.get(key);
+    const previousActive = this.active;
     this.pause(now);
     if (!active) return;
-
-    let progress = this.progress.get(bookKey);
-    const firstObservation = progress === undefined;
-    if (progress === undefined) {
-      progress = { elapsedMs: 0, advanced: false };
-      this.progress.set(bookKey, progress);
-    }
-    progress.advanced = progress.advanced || advanced;
-    this.active = {
-      bookKey, observedAt: now, playing,
-      lastInteractionAt: interacted || advanced || firstObservation ? now : prior?.lastInteractionAt,
-    };
+    if (trial === undefined) {
+      trial = { elapsedMs: 0, advanced: false, idleAt: now + READING_TRIAL_IDLE_MS, playing };
+      this.trials.set(key, trial);
+    } else if (interacted || advanced) trial.idleAt = now + READING_TRIAL_IDLE_MS;
+    else if (trial !== previousActive) trial.idleAt = now;
+    trial.advanced ||= advanced;
+    trial.observedAt = now;
+    trial.playing = playing;
+    this.active = trial;
   }
 
   pause(now: number): void {
-    if (this.active === undefined) return;
-    const progress = this.progress.get(this.active.bookKey);
-    if (progress !== undefined) {
-      progress.elapsedMs = Math.min(READING_TRIAL_DURATION_MS,
-        progress.elapsedMs + this.elapsedSinceObservation(this.active, now));
-    }
+    const trial = this.active;
+    if (trial === undefined) return;
+    trial.elapsedMs = Math.min(READING_TRIAL_DURATION_MS, trial.elapsedMs + this.elapsed(trial, now));
+    trial.observedAt = undefined;
     this.active = undefined;
   }
 
-  isUnlocked(bookKey: string, now: number, isOnShelf: boolean, readablePosition: number): boolean {
-    if (isOnShelf && readablePosition >= 2) return true;
-    const progress = this.progress.get(bookKey);
-    return progress?.advanced === true && this.elapsedFor(bookKey, now, progress) >= READING_TRIAL_DURATION_MS;
+  delay(key: string, now: number, onShelf: boolean, position: number): number | undefined {
+    if (onShelf && position >= 2) return 0;
+    const trial = this.trials.get(key);
+    if (trial?.advanced !== true) return undefined;
+    const remaining = Math.max(0, READING_TRIAL_DURATION_MS - trial.elapsedMs - this.elapsed(trial, now));
+    return remaining === 0 || (trial === this.active && now + remaining <= this.endsAt(trial)) ? remaining : undefined;
   }
 
-  unlockDelay(bookKey: string, now: number): number | undefined {
-    const active = this.active;
-    const progress = this.progress.get(bookKey);
-    if (active?.bookKey !== bookKey || progress?.advanced !== true) return undefined;
-    const remaining = Math.max(0, READING_TRIAL_DURATION_MS - this.elapsedFor(bookKey, now, progress));
-    return remaining === 0 || now + remaining <= this.activityEndsAt(active) ? remaining : undefined;
+  private elapsed(trial: ReadingTrial, now: number): number {
+    return trial.observedAt === undefined ? 0 : Math.max(0, Math.min(now, this.endsAt(trial)) - trial.observedAt);
   }
 
-  private elapsedFor(bookKey: string, now: number, progress: ReadingTrialProgress): number {
-    return progress.elapsedMs + (this.active?.bookKey === bookKey ? this.elapsedSinceObservation(this.active, now) : 0);
-  }
-
-  private elapsedSinceObservation(active: ActiveReadingTrial, now: number): number {
-    return Math.max(0, Math.min(now, this.activityEndsAt(active)) - active.observedAt);
-  }
-
-  private activityEndsAt(active: ActiveReadingTrial): number {
-    if (active.playing) return Number.POSITIVE_INFINITY;
-    return active.lastInteractionAt === undefined ? active.observedAt : active.lastInteractionAt + READING_TRIAL_IDLE_MS;
+  private endsAt(trial: ReadingTrial): number {
+    return trial.playing ? Number.POSITIVE_INFINITY : trial.idleAt;
   }
 }
 
@@ -550,11 +559,7 @@ function hasDeepPrefetchLowWater(readableIndexes: number[], currentPosition: num
 /** Selects a single miss in [+3, +15]. A refill already in progress can
  * advance past the low-water boundary if foreground work remains idle. */
 function nextDeepPrefetchChapter(readableIndexes: number[], currentPosition: number,
-  isCached: (chapterIndex: number) => boolean, attempted: ReadonlySet<number>, refilling: boolean,
-  highPriorityBusy: boolean): number | undefined {
-  if (highPriorityBusy || !Number.isInteger(currentPosition) || currentPosition < 0 || currentPosition >= readableIndexes.length) {
-    return undefined;
-  }
+  isCached: (chapterIndex: number) => boolean, attempted: ReadonlySet<number>, refilling: boolean): number | undefined {
   if (!refilling && !hasDeepPrefetchLowWater(readableIndexes, currentPosition, isCached)) return undefined;
   const end = Math.min(readableIndexes.length, currentPosition + 1 + DEEP_PREFETCH_MAX_AHEAD);
   for (let position = currentPosition + IMMEDIATE_PREFETCH_RADIUS + 1; position < end; position += 1) {
@@ -563,12 +568,6 @@ function nextDeepPrefetchChapter(readableIndexes: number[], currentPosition: num
   }
   return undefined;
 }
-
-function deepPrefetchAllowed(contentKind: string | undefined, sourceId: string,
-  unmeteredNetwork: boolean, storageAvailable: boolean): boolean {
-  return contentKind === 'text' && sourceId !== 'local' && unmeteredNetwork && storageAvailable;
-}
-
 
 interface DeepPrefetchFailures {
   failures: number;
