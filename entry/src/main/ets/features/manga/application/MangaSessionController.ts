@@ -1,14 +1,13 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
-import type { MangaChapterResult, MangaLocation, MangaProgressState, MangaManifestPage, MangaResourceRequest, MangaProgressMapping, MangaAnchorMapping } from '../../../common/MangaContracts';
-import { MangaSessionGateway } from './MangaSessionGateway';
-import type { MangaPreparedEntry } from './MangaSessionGateway';
-import { MangaResourceGateway } from './MangaResourceGateway';
-import type { MangaResourcePage, MangaResourceScope } from './MangaResourceGateway';
+import type {
+  MangaChapterResult, MangaLocation, MangaProgressState, MangaManifestPage, MangaResourceRequest,
+  MangaProgressMapping, MangaAnchorMapping,
+} from '../../../common/MangaContracts';
+import { MangaSessionGateway, type MangaPreparedEntry } from './MangaSessionGateway';
+import { MangaResourceGateway, type MangaResourcePage, type MangaResourceScope } from './MangaResourceGateway';
 import { MangaChapterPreparationCoordinator } from './MangaChapterPreparationCoordinator';
 import { MangaRetainedTileCache } from './MangaRetainedTileCache';
-import type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTileTypes';
-export type { MangaTileRequest, MangaTile, MangaPageGeometry } from './MangaTileTypes';
 
 interface MangaProgressCursor { state: MangaProgressState; }
 interface MangaProgressPending {
@@ -1138,3 +1137,7 @@ export class MangaSessionController {
     if (current()) { this.onChange?.(); if (ordinal === this.displayOrdinal) this.acknowledgeVisible(); }
   }
 }
+
+export interface MangaTileRequest { ordinal: number; tileIndex: number; }
+export interface MangaTile { ordinal: number; tileIndex: number; image?: ReadingGatewayImage; error?: string; }
+export interface MangaPageGeometry { width: number; height: number; tileHeight: number; }

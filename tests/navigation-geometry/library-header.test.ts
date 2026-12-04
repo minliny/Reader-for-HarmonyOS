@@ -8,7 +8,7 @@ import { readerCompactSearchHeight, readerSearchActionWidth, readerSearchControl
   readerSearchControlVisualHeight, SEARCH_CAPSULE_EMPTY_CHROME, SEARCH_CAPSULE_HEIGHT }
   from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 import { projectSearchHistoryPanel, SearchHistoryGeometry, SearchHistoryViewport }
-  from '../../entry/src/main/ets/features/search/ui/SearchHistoryGeometry.ts';
+  from '../../entry/src/main/ets/features/search/ui/SearchFilterGeometry.ts';
 
 test('at standard text size both enclosing borders count towards the authored shelf height', () => {
   for (const border of [0, 1, 2]) {

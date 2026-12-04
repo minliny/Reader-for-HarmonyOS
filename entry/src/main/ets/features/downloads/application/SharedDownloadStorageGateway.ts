@@ -1,12 +1,11 @@
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
-import type { DownloadStorageSummary } from '../presentation/SharedDownloadProjection';
-import type { ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageSummary, ReadingTextStorageChapter,
-  ReadingImageCleanupFile, SharedDownloadStoragePolicy } from '../../../platform/reading-resources/ReadingImageDiskCache';
+import type {
+  ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageSummary, ReadingTextStorageChapter,
+  ReadingImageCleanupFile, SharedDownloadStoragePolicy,
+} from '../../../platform/reading-resources/ReadingImageDiskCache';
 import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferences';
-import type { SettingsTextCleanupJournal, SharedDownloadCleanupResult } from './SharedDownloadStorageTypes';
-export type { SettingsTextCleanupJournal, SharedDownloadCleanupResult } from './SharedDownloadStorageTypes';
 
 export interface SharedDownloadStorageBindings {
   retainedChapters: ReadingTextStorageChapter[];
@@ -499,4 +498,34 @@ export class SharedDownloadStorageGateway {
       (): void => { this.activeMutations -= 1; this.summaryRevision += 1; });
     return work;
   }
+}
+
+/** Verified storage-owner measurements; unknown is never a bookshelf estimate. */
+export interface DownloadStorageSummary {
+  totalBytes?: number;
+  retainedBytes?: number;
+  automaticBytes?: number;
+  /** Executable candidates after protected reading/download content is excluded. */
+  cleanableBytes?: number;
+  availableBytes?: number;
+}
+
+export interface SharedDownloadCleanupResult extends DownloadStorageSummary {
+  /** Core canonical UTF-8 body bytes; SQLite file shrink is not promised. */
+  removedContentBytes: number;
+  /** Host inodes actually released after the exact claim/unlink handoff. */
+  deletedBytes: number;
+  deletedFiles: number;
+  cleanupError?: string;
+}
+
+export interface SettingsTextCleanupJournal {
+  version: 2;
+  scope: 'text';
+  phase: 'pending' | 'core_confirmed' | 'host_completed' | 'confirmed';
+  result?: SharedDownloadCleanupResult;
+  removedContentBytes?: number;
+  beforeTextFiles?: ReadingImageCleanupFile[];
+  pendingHostChapters?: ReadingTextStorageChapter[];
+  cleanupError?: string;
 }

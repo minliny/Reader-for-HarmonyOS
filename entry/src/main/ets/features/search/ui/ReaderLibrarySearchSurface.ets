@@ -11,58 +11,62 @@ import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import {
-  isReaderNativeChromeStyle,
-  isReaderRealtimeBlurEnabled,
-  type ReaderCustomSurfacePaint,
+  isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderCustomSurfacePaint,
   type ReaderNavigationPreferences,
 } from '../../../common/HarmonyCapabilityPolicy';
-import { readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
+import {
+  readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop,
+} from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
 import { ReaderHeaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readerPresentedHeaderBottom, readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { bookshelfHeaderSpec, searchHeaderSpec, SearchHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { readerLibraryHeaderContentHeight, readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { readerSearchControlHeight, readerSearchControlVisualHeight, readerSearchActionWidth,
-  SEARCH_CAPSULE_EMPTY_CHROME, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import { APP_HEADER_BAR_HEIGHT, resolveSearchHeaderField, SearchHeaderFieldGeometry } from '../../../ui/foundation/ReaderHeaderMetrics';
+import {
+  readerSearchControlHeight, readerSearchControlVisualHeight, readerSearchActionWidth, SEARCH_CAPSULE_EMPTY_CHROME,
+  SEARCH_CONTROL_MIN_TARGET,
+} from '../../../ui/foundation/ReaderSearchControlGeometry';
+import {
+  APP_HEADER_BAR_HEIGHT, resolveSearchHeaderField, SearchHeaderFieldGeometry,
+} from '../../../ui/foundation/ReaderHeaderMetrics';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W, TOK_HOME_TOP_BAR_INSET } from '../../../ui/foundation/ReaderTokens';
 import {
-  readerFrostedBarMaterial,
-  readerHeaderVeilBorder,
-  readerNativeScrolledHeaderDivider,
-  readerNativeScrolledHeaderMaterial,
-  readerNativeScrolledHeaderSolid,
-  readerSurfaceElevation,
+  readerFrostedBarMaterial, readerHeaderVeilBorder, readerNativeScrolledHeaderDivider,
+  readerNativeScrolledHeaderMaterial, readerNativeScrolledHeaderSolid, readerSurfaceElevation,
 } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
-  defaultNavigationPreferences,
-  READER_NO_SHADOW,
-  readerCustomSurfaceBackground,
-  readerCustomSurfaceEffect,
-  readerCustomSurfacePaint,
-  ReaderModalScrimModifier,
+  defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfaceBackground, readerCustomSurfaceEffect,
+  readerCustomSurfacePaint, ReaderModalScrimModifier,
 } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../../../ui/layout/ReaderRaisedShape';
 import { motionSegment } from '../../../ui/foundation/MotionTimeline';
-import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve, MotionSpecEntry } from '../../../ui/foundation/MotionSpec';
+import {
+  motionAnimateParam, motionSpecGet, readerMotionStandardCurve, MotionSpecEntry,
+} from '../../../ui/foundation/MotionSpec';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import {
+  readerTransitionFrameSamplingEnabled, readerTransitionsEnabled,
+} from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
-import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
-import type { ReaderSearchEditorEvent, ReaderSearchEditorObservation } from '../../../ui/controls/ReaderSearchField';
+import {
+  ReaderSearchField, type ReaderSearchEditorEvent, type ReaderSearchEditorObservation,
+} from '../../../ui/controls/ReaderSearchField';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import {
+  readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale,
+} from '../../../ui/foundation/ReaderPressMotion';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 import { TYPE_APP_HOME_TITLE, TYPE_SEARCH_BOOK_PANEL_INPUT } from '../../../ui/foundation/ReaderTypography';
 import { ReaderSearchHistoryPanel } from './ReaderSearchHistoryPanel';
-import { projectSearchHistoryPanel, SearchHistoryGeometry, SearchHistoryPanelLayout, SearchHistoryViewport } from './SearchHistoryGeometry';
+import {
+  projectSearchHistoryPanel, SearchHistoryGeometry, SearchHistoryPanelLayout, SearchHistoryViewport,
+} from './SearchFilterGeometry';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { ReaderLibrarySearchModel, READER_LIBRARY_SEARCH_BACK_FOCUS_ID } from '../presentation/ReaderLibrarySearchModel';
-
 import type { LibrarySearchMode } from '../presentation/LibrarySearchPresentation';
 import type { SearchHistoryStatus } from '../presentation/SearchPresentation';
 

@@ -3,15 +3,19 @@ import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvalu
 import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { rememberBookCoverFailure, rememberLoadedBookCoverUrl } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
-import { BookshelfListTextBudget, BookshelfListTextFrame, BOOKSHELF_LIST_COVER_WIDTH, prepareBookshelfListTextFonts } from './BookshelfGridSpec';
+import {
+  BookshelfListTextBudget, BookshelfListTextFrame, BOOKSHELF_LIST_COVER_WIDTH, prepareBookshelfListTextFonts,
+} from './BookshelfGridSpec';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfViewModeHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { bookshelfHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import { BookshelfSectionHeader } from './BookshelfSectionHeader';
-import { type BookshelfFilterDisplayState, hasActiveBookshelfFilters, normalizeBookshelfContentFilter, normalizeBookshelfSourceFilter, resolveBookshelfFilterDisplayState } from '../presentation/BookshelfFilterModel';
-import { BookshelfInputAdmission } from '../presentation/BookshelfInputAdmission';
+import {
+  type BookshelfFilterDisplayState, hasActiveBookshelfFilters, normalizeBookshelfContentFilter,
+  normalizeBookshelfSourceFilter, resolveBookshelfFilterDisplayState, BookshelfInputAdmission,
+} from '../presentation/BookshelfFilterModel';
 import { BookshelfViewState, type BookshelfDetailReturnFocus } from '../presentation/BookshelfViewState';
 import { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -24,17 +28,33 @@ import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layo
 import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode';
-import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/BookshelfFileDrop';
+import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { dispatchBookshelfFileDrop, showBookshelfFileDropFeedback } from './BookshelfFileDropEvent';
-import { BookshelfMotionFrameCallback, BookshelfRowDataSource, BookshelfRowSlot, bookshelfFileDropHint, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfPageDataSource';
+import {
+  BookshelfMotionFrameCallback, BookshelfRowDataSource, BookshelfRowSlot, bookshelfFileDropHint,
+  bookshelfRowRenderKey, bookshelfRowSlotKey,
+} from './BookshelfPageDataSource';
 import { BookshelfContinueCard } from './BookshelfContinueCard';
-import { projectionListDetailsWidthValue, projectionRowTopMarginForProgress, resolveBookshelfViewSwitchPlan, type BookshelfProjectionMetrics } from './BookshelfProjectionGeometry';
+import {
+  projectionListDetailsWidthValue, projectionRowTopMarginForProgress, resolveBookshelfViewSwitchPlan,
+  type BookshelfProjectionMetrics,
+} from './BookshelfProjectionGeometry';
 import { BookshelfRowSlotHost, bookshelfCardActionFocusKey } from './BookshelfRowSlotHosts';
 import { BookshelfFilterSection, BookshelfFilteredEmptyCard } from './BookshelfPageFilterViews';
-import { BookshelfBookActionSheetOverlay, BookshelfBookActionSession, buildBookActionChromeStyle, sameActionSheetBookTarget } from './BookshelfPageActionSheet';
-import { type BookshelfViewportEnv, BookshelfProjectionMetricsCache, buildShelfProjectionRows, resolveContinueCardFontScale, resolveCurrentShelfPageGeometry, resolveShelfContentWidth, resolveShelfFirstItemPadding, resolveShelfPaneFrame, resolveShelfScrollLayout, resolveShelfWideViewport, resolveViewModeRecoveryMaxHeight, resolveBookshelfRestoreNeeded } from './BookshelfPageGeometry';
-import { BookshelfContinueHeaderTracker, captureShelfViewportOp, collectVisibleReadingBooksOp, restoreShelfViewportOp } from './BookshelfPageViewportOps';
-import { BookshelfFilterMotionTracker, emitViewModeFeedback, isViewModePending, loadViewModeOp, reconcileViewModeOp, resolveBookshelfViewModeRecovery, saveViewModeOp, viewModeSaveErrorMessage } from './BookshelfViewModeOps';
+import {
+  BookshelfBookActionSheetOverlay, BookshelfBookActionSession, buildBookActionChromeStyle, sameActionSheetBookTarget,
+} from './BookshelfPageActionSheet';
+import {
+  type BookshelfViewportEnv, BookshelfProjectionMetricsCache, buildShelfProjectionRows, resolveContinueCardFontScale,
+  resolveCurrentShelfPageGeometry, resolveShelfContentWidth, resolveShelfFirstItemPadding, resolveShelfPaneFrame,
+  resolveShelfScrollLayout, resolveShelfWideViewport, resolveViewModeRecoveryMaxHeight,
+  resolveBookshelfRestoreNeeded,
+} from './BookshelfPageGeometry';
+import {
+  BookshelfContinueHeaderTracker, captureShelfViewportOp, collectVisibleReadingBooksOp, restoreShelfViewportOp,
+  BookshelfFilterMotionTracker, emitViewModeFeedback, isViewModePending, loadViewModeOp, reconcileViewModeOp,
+  resolveBookshelfViewModeRecovery, saveViewModeOp, viewModeSaveErrorMessage,
+} from './BookshelfPageViewportOps';
 
 export { bookshelfFileDropHint };
 

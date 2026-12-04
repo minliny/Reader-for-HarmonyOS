@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BookshelfInputAdmission } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfInputAdmission.ts';
+import { BookshelfInputAdmission } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfFilterModel.ts';
 
 test('a retained bookshelf callback admits the active return generation', () => {
   let navigation = 3;

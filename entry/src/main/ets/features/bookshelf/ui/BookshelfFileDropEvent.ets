@@ -1,4 +1,4 @@
-import { readBookshelfFileDrop, type BookshelfFileDrop } from '../application/BookshelfFileDrop';
+import { readBookshelfFileDrop, type BookshelfFileDrop } from '../application/LocalBookImportGateway';
 
 export function showBookshelfFileDropFeedback(event: DragEvent, enabled: boolean): boolean {
   const accepted = enabled && !event.isRemote();

@@ -1,8 +1,8 @@
 import type { ShelfBook, ShelfReadingPosition } from '../../../app/ReaderCoreGatewayTypes';
 import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
-import type { DownloadStorageSummary } from '../application/SharedDownloadStorageTypes';
-export type { DownloadStorageSummary } from '../application/SharedDownloadStorageTypes';
+import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
+export type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 
 export type DownloadContentKind = 'novel' | 'manga';
 export class SharedDownloadActionTarget {

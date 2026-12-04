@@ -107,3 +107,12 @@ export class SettingsHost {
     return this.orchestrator?.isPresentationCurrent(this.presentationIdentity) ? this.orchestrator : undefined;
   }
 }
+
+export {
+  emptyReaderAppBuildInfo,
+  readReaderAppBuildInfo,
+  readerAppBuildCopy,
+  readerAppBuildDisplay,
+  type ReaderAppBuildInfo,
+} from "../../../platform/bundle/ReaderAppBuildInfo";
+export { copyReaderBuildIdentity } from "../../../platform/clipboard/ReaderClipboardHost";

@@ -10,23 +10,15 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderEditableInputModifier } from '../../../ui/layout/ReaderEditableTarget';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { DownloadBookView } from '../presentation/SharedDownloadProjection';
-import { formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
+import { type DownloadBookView, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import {
-  TYPE_DOWNLOAD_CONTROL,
-  TYPE_DOWNLOAD_META,
-  TYPE_DOWNLOAD_META_LINE,
-  TYPE_DOWNLOAD_RANGE_HINT,
-  TYPE_DOWNLOAD_STORAGE_TOTAL,
-  TYPE_DOWNLOAD_STORAGE_VALUE,
+  TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_RANGE_HINT,
+  TYPE_DOWNLOAD_STORAGE_TOTAL, TYPE_DOWNLOAD_STORAGE_VALUE,
 } from './DownloadTypography';
 import {
-  SharedDownloadActionButton,
-  sharedDownloadFocusKey,
-  sharedDownloadSelectWidth,
-  type DownloadChoice,
+  SharedDownloadActionButton, sharedDownloadFocusKey, sharedDownloadSelectWidth, type DownloadChoice,
 } from './SharedDownloadBookList';
-import type { SharedDownloadSheetHost, SharedDownloadSheetHostSlot } from './SharedDownloadSheetContracts';
+import type { SharedDownloadSheetHost, SharedDownloadSheetHostSlot } from './SharedDownloadSheetHelpers';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
 
 export interface DownloadFilterSheetInput {

@@ -14,24 +14,111 @@ import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScro
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
+import {
+  ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset,
+} from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { DOWNLOAD_VISUAL, downloadVisualColor } from './SharedDownloadVisualSpec';
-import { TYPE_DOWNLOAD_BODY, TYPE_SELECT_DEFAULT_VALUE,
-  readerLineHeightFp,
+import {
+  TYPE_DOWNLOAD_BODY, TYPE_SELECT_DEFAULT_VALUE, readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { SharedDownloadBookCover } from './SharedDownloadBookCover';
-import { DownloadBookListDataSource, type DownloadBookListRowEntry } from './SharedDownloadBookListDataSource';
-import { TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_META_LINE, TYPE_DOWNLOAD_STORAGE_META, TYPE_DOWNLOAD_LIST_TOOLS, TYPE_DOWNLOAD_SOURCE } from './DownloadTypography';
+import {
+  TYPE_DOWNLOAD_CONTROL, TYPE_DOWNLOAD_META, TYPE_DOWNLOAD_TAG, TYPE_DOWNLOAD_BOOK_TITLE, TYPE_DOWNLOAD_META_LINE,
+  TYPE_DOWNLOAD_STORAGE_META, TYPE_DOWNLOAD_LIST_TOOLS, TYPE_DOWNLOAD_SOURCE,
+} from './DownloadTypography';
 import { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
-import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget, SharedDownloadFilters } from '../presentation/SharedDownloadProjection';
-import { currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
+import {
+  type DownloadBookView, type DownloadChapterView, type DownloadReadingTarget, type SharedDownloadFilters,
+  currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle,
+  downloadsProvenEmpty, formatDownloadStorageBytes,
+} from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
-import { readerSurfaceElevation, readerFrostedSurfaceElevation, readerFrostedBarMaterial, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import {
+  readerSurfaceElevation, readerFrostedSurfaceElevation, readerFrostedBarMaterial, readerFrostedPanelMaterial,
+  resolveSheetSpec,
+} from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
+import type {
+  SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent,
+  SharedDownloadUiAction,
+} from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
+import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+
+export interface DownloadBookListRowEntry {
+  readonly key: string;
+  readonly renderKey: string;
+  readonly book: DownloadBookView;
+  readonly signature: string;
+}
+
+/** Virtualized keyed DataSource for SharedDownloadBookList using batch onDatasetChange diffs. */
+export class DownloadBookListDataSource extends ReaderArrayDataSource<DownloadBookListRowEntry> {
+  private revisions: Map<string, number> = new Map<string, number>();
+
+  sync(
+    books: readonly DownloadBookView[],
+    managing: boolean,
+    selectedKeys: ReadonlySet<string>,
+    pausedChapters: ReadonlyMap<string, boolean>,
+    ownerGeneration: number = 0,
+  ): void {
+    const prevByKey = new Map<string, DownloadBookListRowEntry>();
+    const oldKeys: string[] = [];
+    for (const row of this.rows) {
+      prevByKey.set(row.key, row);
+      oldKeys.push(row.key);
+    }
+
+    const next: DownloadBookListRowEntry[] = [];
+    const nextKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
+    for (const book of books) {
+      const selected = selectedKeys.has(book.key);
+      const hasPaused = pausedChapters.get(book.key) === true;
+      const signature = [
+        book.key,
+        book.title,
+        book.author,
+        book.sourceLabel,
+        book.coverUrl ?? '',
+        book.statusAction,
+        book.stateLabel,
+        book.downloadError ?? '',
+        book.downloadedChapters ?? -1,
+        book.totalChapters ?? -1,
+        book.bytes ?? -1,
+        book.progressPercent,
+        managing ? 1 : 0,
+        selected ? 1 : 0,
+        hasPaused ? 1 : 0,
+        ownerGeneration,
+      ].join('\u0000');
+      const prev = prevByKey.get(book.key);
+      const changed = prev !== undefined && prev.signature !== signature;
+      if (changed) {
+        changedKeys.add(book.key);
+      }
+      const revision = prev === undefined ? 0 : (changed ? (this.revisions.get(book.key) ?? 0) + 1 : (this.revisions.get(book.key) ?? 0));
+      nextRevisions.set(book.key, revision);
+      const renderKey = `${book.key}#${revision}`;
+      renderKeys.set(book.key, renderKey);
+      next.push({ key: book.key, renderKey, book, signature });
+      nextKeys.push(book.key);
+    }
+
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys, renderKeys);
+    if (ops.length === 0) return;
+    this.revisions = nextRevisions;
+    this.rows = next;
+    this.notifyDiff(ops);
+  }
+}
 
 export interface DownloadChoice { id: string; label: string; }
 const DOWNLOAD_TYPE_CHOICES: ReaderOptionChoice[] = [

@@ -5,20 +5,48 @@ import preferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import {
-  createDefaultSettingsSnapshot,
-  DEFAULT_SNAPSHOT,
-  type GeneralSettingsKey,
-  type GeneralSettingsWriteFacts,
-  type SettingsSnapshot,
-} from './SettingsContracts';
 
-export {
-  createDefaultSettingsSnapshot,
-  type GeneralSettingsKey,
-  type GeneralSettingsWriteFacts,
-  type SettingsSnapshot,
-} from './SettingsContracts';
+export type SettingsSnapshot = {
+  autoCheckUpdate: boolean;
+  tapBottomScrollTop: boolean;
+  reduceMotion: boolean;
+  crashLog: boolean;
+  /** Development-only layout guide. Kept in app preferences so it survives page recreation. */
+  developerMode: boolean;
+  /** Wide windows keep the left main-navigation rail instead of the bottom bar. */
+  wideNavigationRail: boolean;
+};
+
+export type GeneralSettingsKey =
+  | 'autoCheckUpdate'
+  | 'tapBottomScrollTop'
+  | 'reduceMotion'
+  | 'crashLog'
+  | 'developerMode'
+  | 'wideNavigationRail';
+
+export interface GeneralSettingsWriteFacts {
+  acceptedRevision: number;
+  savedRevision: number;
+  pendingReconciliation: boolean;
+  busy: boolean;
+  action: string;
+  accepted?: SettingsSnapshot;
+  saved?: SettingsSnapshot;
+}
+
+export function createDefaultSettingsSnapshot(): SettingsSnapshot {
+  return {
+    autoCheckUpdate: true,
+    tapBottomScrollTop: true,
+    reduceMotion: false,
+    crashLog: true,
+    developerMode: false,
+    wideNavigationRail: false,
+  };
+}
+
+const DEFAULT_SNAPSHOT = createDefaultSettingsSnapshot();
 
 const SETTINGS_PREFERENCES_NAME = 'reader_settings_v1';
 

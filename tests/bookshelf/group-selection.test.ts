@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bookshelfGroupSelection } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfGroupSelection.ts';
+import { bookshelfGroupSelection } from '../../entry/src/main/ets/features/bookshelf/presentation/BookshelfFilterModel.ts';
 
 const groups = [{ groupName: '小说', show: true }, { groupName: '漫画', show: true }];
 

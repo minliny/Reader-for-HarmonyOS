@@ -1,4 +1,5 @@
 import { text as graphicsText } from '@kit.ArkGraphics2D';
+import type { SourceVerificationOpening } from '../application/SourceVerificationContracts';
 
 interface SourceTextLine {
   start: number;
@@ -148,4 +149,18 @@ export class ReaderSourceTextMetrics {
     });
     return labels;
   }
+}
+
+export interface SourceTextLayoutScope {
+  owner: SourceVerificationOpening;
+  textProjectionRevision: number;
+  filterRevision: number;
+  readGeneration: number;
+  windowRevision: number;
+  widthVp: number;
+  heightVp: number;
+  density: number;
+  systemFontScale: number;
+  fontScale: number;
+  rowAnchor: number;
 }

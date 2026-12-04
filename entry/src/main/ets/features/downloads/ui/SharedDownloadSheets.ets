@@ -1,7 +1,9 @@
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditableTarget } from '../../../ui/layout/ReaderEditableTarget';
-import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutInvariantChanged } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import {
+  READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutInvariantChanged,
+} from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { READER_SHEET_CLOSE_MS } from '../../../ui/foundation/ProductMotionTiming';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
@@ -11,15 +13,22 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerPageSafeLeft, readerPageSafeRight } from '../../../ui/layout/ReaderPageGeometry';
 import { DOWNLOAD_VISUAL, downloadVisualColor, sharedDownloadSheetMaxHeight } from './SharedDownloadVisualSpec';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator, ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
-import { ReaderInsetsVp, ReaderRectVp, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
-import type { DownloadBookView, DownloadChapterView } from '../presentation/SharedDownloadProjection';
-import { canCleanDownloadStorage } from '../presentation/SharedDownloadProjection';
+import {
+  ReaderOverlayChromeLease, ReaderWindowCoordinator, ReaderWindowChromeStyle,
+} from '../../../app/ReaderWindowCoordinator';
+import {
+  ReaderInsetsVp, ReaderRectVp, readerStableInteractiveSafeBottom,
+} from '../../../ui/foundation/ReaderWindowMetrics';
+import {
+  type DownloadBookView, type DownloadChapterView, canCleanDownloadStorage,
+} from '../presentation/SharedDownloadProjection';
 import { ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerDynamicSurfaceWidth, readerScaledWidth, readerSurfaceMaxHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import {
+  readerDynamicSurfaceWidth, readerScaledWidth, readerSurfaceMaxHeight,
+} from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { TOK_BORDER_W, TOK_CONTENT_MAX_W_TABLET, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
@@ -27,58 +36,27 @@ import type { SharedDownloadUiAction, SharedDownloadUiBookTarget } from '../pres
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';
 import type { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import {
-  chooseSharedDownloadRange,
-  editSharedDownloadRangeBound,
-  observeSharedDownloadRangeCatalog,
+  chooseSharedDownloadRange, editSharedDownloadRangeBound, observeSharedDownloadRangeCatalog,
   resetSharedDownloadRangeDraft,
 } from '../application/SharedDownloadRangeDraft';
 import {
-  sharedDownloadChapterIsRunning,
-  sharedDownloadChapterProof,
-  sharedDownloadControlHeight,
-  sharedDownloadCurrentChapter,
-  sharedDownloadFocusKey,
-  sharedDownloadVisualIcon,
-  type DownloadChoice,
+  sharedDownloadChapterIsRunning, sharedDownloadChapterProof, sharedDownloadControlHeight,
+  sharedDownloadCurrentChapter, sharedDownloadFocusKey, sharedDownloadVisualIcon, type DownloadChoice,
 } from './SharedDownloadBookList';
 import {
-  SharedDownloadSheetsPaint,
-  type SharedDownloadSheetBooks,
-  type SharedDownloadSheetChapters,
-  type SharedDownloadSheetFacts,
-  type SharedDownloadSheetHost,
-  type SharedDownloadModal,
-  type SharedDownloadSheetSlots,
-  type SharedDownloadSheetsView,
-} from './SharedDownloadSheetContracts';
-import {
-  buildDownloadConfirmationCopy,
-  buildDownloadConfirmationTitle,
-  buildDownloadOperationsActions,
-  buildDownloadOverlayWindowChrome,
-  buildDownloadRangeBookOptions,
-  buildDownloadSheetTitle,
-  buildDownloadStorageCleanLabel,
-  computeDownloadActionAvailable,
-  computeDownloadActionBooks,
-  computeDownloadActionChapterRows,
-  computeDownloadRangeHintMessage,
-  computeDownloadRangeTargets,
-  computeDownloadRangeValidationError,
-  computeDownloadRemovalActionBooks,
-  downloadStorageDayChoices,
-  downloadStorageDayLabels,
-  downloadStorageLimitChoices,
-  downloadStorageLimitLabels,
+  SharedDownloadSheetsPaint, type SharedDownloadSheetBooks, type SharedDownloadSheetChapters,
+  type SharedDownloadSheetFacts, type SharedDownloadSheetHost, type SharedDownloadModal,
+  type SharedDownloadSheetSlots, type SharedDownloadSheetsView, buildDownloadConfirmationCopy,
+  buildDownloadConfirmationTitle, buildDownloadOperationsActions, buildDownloadOverlayWindowChrome,
+  buildDownloadRangeBookOptions, buildDownloadSheetTitle, buildDownloadStorageCleanLabel,
+  computeDownloadActionAvailable, computeDownloadActionBooks, computeDownloadActionChapterRows,
+  computeDownloadRangeHintMessage, computeDownloadRangeTargets, computeDownloadRangeValidationError,
+  computeDownloadRemovalActionBooks, downloadStorageDayChoices, downloadStorageDayLabels,
+  downloadStorageLimitChoices, downloadStorageLimitLabels,
 } from './SharedDownloadSheetHelpers';
 import {
-  DownloadConfirmationContent,
-  DownloadEditingSheetFooter,
-  DownloadFilterSheet,
-  DownloadOperationsSheet,
-  DownloadRangeSheet,
-  DownloadSettingsSheet,
-  DownloadSortSheet,
+  DownloadConfirmationContent, DownloadEditingSheetFooter, DownloadFilterSheet, DownloadOperationsSheet,
+  DownloadRangeSheet, DownloadSettingsSheet, DownloadSortSheet,
 } from './SharedDownloadEditingSheets';
 
 export {

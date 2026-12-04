@@ -19,7 +19,7 @@ import { ReaderSearchFilterPanel } from './ReaderSearchFilterPanel';
 import { ReaderSearchFilterTrigger } from './ReaderSearchFilterTrigger';
 import { ReaderSearchTaskPanel } from './ReaderSearchTaskPanel';
 import { ReaderSearchTaskTrigger } from './ReaderSearchTaskTrigger';
-import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
+import { SEARCH_RESULT_GEOMETRY } from './SearchFilterGeometry';
 
 @Builder
 export function searchStateIllustrationView(appThemeScheme: string, failed: boolean) {

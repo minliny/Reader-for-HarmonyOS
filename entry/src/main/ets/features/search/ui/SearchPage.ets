@@ -1,19 +1,22 @@
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import type { SearchOperationFacts, SearchPresentation } from '../presentation/SearchPresentation';
+import {
+  type SearchOperationFacts, type SearchPresentation, SearchPublication,
+} from '../presentation/SearchPresentation';
 import { bookTitleAuthorKey, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
 import { SearchResultProjection } from '../presentation/SearchResultProjection';
-import { SEARCH_RESULT_GEOMETRY } from './SearchResultGeometry';
+import { SEARCH_RESULT_GEOMETRY } from './SearchFilterGeometry';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
+import {
+  ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerScrollStartOffset,
+} from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
 import { SearchViewState, type SearchContentType } from '../presentation/SearchViewState';
-import { SearchPublication } from '../presentation/SearchPublication';
 import type { SearchBook } from '../../../common/SearchContracts';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { type SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import type { SheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerSearchControlHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
@@ -23,34 +26,30 @@ import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { SearchHeaderSpec, searchHeaderSpec } from '../../../ui/foundation/ReaderHeaderSpecs';
 import {
-  SearchBookGroup, SearchLayoutFrame, SearchResultDataSource,
-  type SearchNativePanel, type SearchNoticeFacts, type SearchPageEvidence,
-  type SearchPanelKind, type SearchProjectionEvidence, type SearchVerificationProjection,
+  SearchBookGroup, SearchLayoutFrame, SearchResultDataSource, type SearchNativePanel, type SearchNoticeFacts,
+  type SearchPageEvidence, type SearchPanelKind, type SearchProjectionEvidence, type SearchVerificationProjection,
 } from './SearchResultDataSource';
 import { SearchResultCard } from './SearchResultCard';
 import {
-  SEARCH_LOCAL_SCOPE, buildSearchFilterAppliedEvidence, buildSearchPageProjectionEvidence,
-  resolveSearchContentFrame, resolveSearchFrameStyle, resolveSearchPageGeometry,
-  resolveSearchPanelChromeStyle, resolveSearchSheetWidth, searchCaptureNoticeFacts,
-  searchFailureMessage, searchFailureTitle, searchFilteredEmptyMessage, searchHasActiveRequest,
-  searchHasIncompleteSources, searchHasSession, searchIncompleteMessage, searchIsStoppedEmpty,
-  searchIsSweeping, searchNoticeFactsMatch, searchNoticeMessageText, searchNoticeRetryKindFor,
+  SEARCH_LOCAL_SCOPE, buildSearchFilterAppliedEvidence, buildSearchPageProjectionEvidence, resolveSearchContentFrame,
+  resolveSearchFrameStyle, resolveSearchPageGeometry, resolveSearchPanelChromeStyle, resolveSearchSheetWidth,
+  searchCaptureNoticeFacts, searchFailureMessage, searchFailureTitle, searchFilteredEmptyMessage,
+  searchHasActiveRequest, searchHasIncompleteSources, searchHasSession, searchIncompleteMessage,
+  searchIsStoppedEmpty, searchIsSweeping, searchNoticeFactsMatch, searchNoticeMessageText, searchNoticeRetryKindFor,
   searchOperationFacts, searchProgressFraction, searchProgressText, searchProjectionVerificationState,
   searchSourceRequiredReason, searchStatusColor, searchStatusLabel,
 } from './SearchPageModel';
 import {
-  bindSearchSurfaceModel, handleResultScrollIndex, handleSearchListScrollStop,
-  handleSearchListTouch, handleSearchListWillScroll, publishSearchSurfaceModel,
-  rememberSearchAnchorNeighbors, restoreSearchClosedPanelFocus, restoreSearchResultFocus,
-  saveSearchScrollAnchor, scheduleDeferredSearchResults, scheduleMoreSearchResults,
-  scheduleSearchScrollRestore, searchResultNativeIndex,
-  type SearchPageScrollPort, type SearchPageSurfacePort,
+  bindSearchSurfaceModel, handleResultScrollIndex, handleSearchListScrollStop, handleSearchListTouch,
+  handleSearchListWillScroll, publishSearchSurfaceModel, rememberSearchAnchorNeighbors,
+  restoreSearchClosedPanelFocus, restoreSearchResultFocus, saveSearchScrollAnchor, scheduleDeferredSearchResults,
+  scheduleMoreSearchResults, scheduleSearchScrollRestore, searchResultNativeIndex, type SearchPageScrollPort,
+  type SearchPageSurfacePort,
 } from './SearchPageScrollHost';
 import {
-  SearchEmptyStateView, SearchErrorStateView, SearchMainNoticesView,
-  SearchResultSheetsView, SearchSourceLoadErrorView, SearchSourceRequiredView,
+  SearchEmptyStateView, SearchErrorStateView, SearchMainNoticesView, SearchResultSheetsView,
+  SearchSourceLoadErrorView, SearchSourceRequiredView,
 } from './SearchPageStateViews';
-
 
 /**
  * Figma-backed Book Search for `11 · Search`:

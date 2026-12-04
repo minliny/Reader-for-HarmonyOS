@@ -7,18 +7,122 @@ import type { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizonta
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS, readerTransientTextObserver, type ReaderTransientTextObserver } from '../../../ui/feedback/ReaderTransientFeedback';
+import {
+  ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS, readerTransientTextObserver,
+  type ReaderTransientTextObserver,
+} from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
-import { ReaderRecoveryNotice, type ReaderRecoveryBodyPresentation, type ReaderRecoveryTextAction } from '../../../ui/feedback/ReaderRecoveryNotice';
+import {
+  ReaderRecoveryNotice, type ReaderRecoveryBodyPresentation, type ReaderRecoveryTextAction,
+} from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { sourceReadLoadingFrame, SOURCE_READ_FAILURE_TITLE } from './SourceReadLoadingVerification';
-import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
-import { sourceVerificationOpening, type SourceVerificationOpening, type SourceProjectionState, type SourceRecoveryBranch, type SourceRecoveryTitleObservation, type SourceImportStatusActionObservation, type SourceRecoveryVerificationFacts } from '../application/SourceVerificationContracts';
+import {
+  ReaderSourceTextMetrics, type SourceTextLayoutLabel, type SourceTextLayoutScope,
+} from '../presentation/ReaderSourceTextMetrics';
+import {
+  sourceVerificationOpening, type SourceVerificationOpening, type SourceProjectionState, type SourceRecoveryBranch,
+  type SourceRecoveryTitleObservation, type SourceImportStatusActionObservation,
+  type SourceRecoveryVerificationFacts,
+} from '../application/SourceVerificationContracts';
 import { TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import type { SourceTextLayoutScope } from './SourceTextLayoutTypes';
+import { FrameNode } from '@kit.ArkUI';
+
+const CONTENT = 'reader-source-content';
+const BACK = 'reader-source-back';
+const LIST = 'reader-source-list';
+const FOOTER = 'reader-source-footer';
+const PROGRESS = 'reader-source-loading-progress';
+export const SOURCE_READ_FAILURE_TITLE = 'reader-source-read-failure-title';
+
+interface FrameBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface LoadingActor {
+  id: string;
+  uniqueId: number;
+  ancestorIds: number[];
+  type: string;
+  visible: boolean;
+  opacity: number;
+  rectVp: FrameBounds;
+}
+
+export interface SourceReadLoadingFrame {
+  owner: SourceVerificationOpening;
+  readGeneration: number;
+  windowId: string;
+  density: number;
+  widthVp: number;
+  heightVp: number;
+  keyboardHidden: boolean;
+  progressVisibleRatio: number;
+  actors: LoadingActor[];
+  failureTitle: LoadingActor | null;
+}
+
+function actor(node: FrameNode, id: string, context: UIContext): LoadingActor | undefined {
+  if (node.getId() !== id) return undefined;
+  const uniqueId = node.getUniqueId();
+  const position = node.getPositionToWindowWithTransform();
+  const size = node.getMeasuredSize();
+  const rectVp: FrameBounds = { left: position.x, top: position.y,
+    width: context.px2vp(size.width), height: context.px2vp(size.height) };
+  if (![rectVp.left, rectVp.top, rectVp.width, rectVp.height].every(Number.isFinite)) return undefined;
+  const ancestorIds: number[] = [];
+  const seen = new Set<number>([uniqueId]);
+  let visible = true;
+  let opacity = 1;
+  for (let current: FrameNode | null = node; current !== null; current = current.getParent()) {
+    if (ancestorIds.length >= 32 || current.isDisposed() || !current.isAttached()) return undefined;
+    const currentId = current.getUniqueId();
+    const localOpacity = current.getOpacity();
+    if (!Number.isSafeInteger(currentId) || currentId <= 0 || !Number.isFinite(localOpacity) ||
+      localOpacity < 0 || localOpacity > 1) return undefined;
+    if (current !== node) {
+      if (seen.has(currentId)) return undefined;
+      seen.add(currentId);
+      ancestorIds.push(currentId);
+    }
+    visible = current.isVisible() && visible;
+    opacity *= localOpacity;
+  }
+  return { id, uniqueId, ancestorIds, type: node.getNodeType(), visible, opacity, rectVp };
+}
+
+/** Read the real attached ArkUI nodes in the LoadingProgress visibility callback. */
+export function sourceReadLoadingFrame(context: UIContext, owner: SourceVerificationOpening, readGeneration: number,
+  progressVisibleRatio: number): SourceReadLoadingFrame | undefined {
+  try {
+    const metrics = ReaderWindowCoordinator.metrics();
+    const windowId = context.getWindowId();
+    if (windowId === undefined || windowId <= 0 || windowId !== ReaderWindowCoordinator.diagnosticWindowId() ||
+      !metrics.ready || !metrics.keyboardArea.available || metrics.keyboardArea.visible ||
+      !Number.isFinite(progressVisibleRatio) || progressVisibleRatio <= 0 || progressVisibleRatio > 1) return undefined;
+    const actors: LoadingActor[] = [];
+    for (const id of [CONTENT, BACK, LIST, FOOTER, PROGRESS]) {
+      const node = context.getAttachedFrameNodeById(id);
+      if (node === null) return undefined;
+      const fact = actor(node,id,context);
+      if (fact === undefined) return undefined;
+      actors.push(fact);
+    }
+    const failure = context.getAttachedFrameNodeById(SOURCE_READ_FAILURE_TITLE);
+    const failureTitle = failure === null ? null : actor(failure,SOURCE_READ_FAILURE_TITLE,context);
+    if (failureTitle === undefined || metrics.revision !== ReaderWindowCoordinator.metrics().revision) return undefined;
+    return { owner, readGeneration, windowId: windowId.toString(), density: metrics.densityPixels,
+      widthVp: metrics.windowRect.width, heightVp: metrics.windowRect.height,
+      keyboardHidden: true, progressVisibleRatio, actors, failureTitle };
+  } catch (_) {
+    return undefined;
+  }
+}
 
 type SourceSurfaceTextScope = 'read-empty' | 'read-failed' | 'retained-read-failed' | 'operation-status' | 'operation-recovery' |
   'operation-recovery-body';

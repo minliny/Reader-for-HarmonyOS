@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { MANGA_DIRECTORY_UTILITY_ACTION_LINE, mangaDirectoryUtilityGeometry } from '../../entry/src/main/ets/features/manga/ui/MangaDirectoryUtilityGeometry.ts';
+import { MANGA_DIRECTORY_UTILITY_ACTION_LINE, mangaDirectoryUtilityGeometry } from '../../entry/src/main/ets/features/manga/ui/MangaLayoutPolicy.ts';
 
 test('manga directory preserves the line-box gap and disjoint targets at normal and large type', () => {
   const normal = mangaDirectoryUtilityGeometry(1);

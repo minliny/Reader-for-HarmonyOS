@@ -1,4 +1,4 @@
-import type { SearchResultRelevance } from './SearchResultRelevance';
+import type { SearchResultRelevance } from './SearchResultProjection';
 
 export type SearchContentType = '全部类型' | '小说' | '漫画';
 

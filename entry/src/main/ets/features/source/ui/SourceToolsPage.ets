@@ -12,7 +12,7 @@ import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { resolveReaderButtonMatrixSize, resolveReaderButtonSpec } from '../../../ui/controls/ReaderControlSpecs';
 import { readerPageAreaLength, readerStandardPageSpec } from '../../../ui/layout/ReaderPageShell';
 import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { resolveSourceToolsRowLayout, type SourceToolsRowLayout } from '../presentation/SourceToolsLayout';
+import { resolveSourceToolsRowLayout, type SourceToolsRowLayout } from '../presentation/SourceManagementLayout';
 import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
 import { ReaderCardSpecId, resolveReaderCardSpec } from '../../../ui/surfaces/ReaderCardSpecs';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';

@@ -1,6 +1,5 @@
 import url from '@ohos.url';
-import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
-import type { JsonObject } from '@reader/core-harmony';
+import { isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -8,57 +7,25 @@ import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import type { RuleSubscriptionStep } from '../../settings/application/RulesMutationIntentStore';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceTransferPublication';
+import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceV9TransferState';
 import type {
-  BookSource,
-  SourceCheckOutcome,
-  SourceDebugOutcome,
-  SourceDefinitionSnapshot,
-  SourceDeleteOutcome,
-  SourceEditedTarget,
-  SourceExportResult,
-  SourceGroupCatalogData,
-  SourceGroupMembership,
-  SourceGroupMutateData,
-  SourceGroupMutateParams,
-  SourceGroupedImportOutcome,
-  SourceGroupedImportPlan,
-  SourceGroupedImportPreview,
-  SourceImportCandidate,
-  SourceImportFailure,
-  SourceImportGroupStrategy,
-  SourceImportGroupTarget,
-  SourceImportSummary,
-  SourceLoginInspection,
-  SourceLoginSubmission,
-  SourcePatch,
-  SourceReportClearOutcome,
+  BookSource, SourceCheckOutcome, SourceDebugOutcome, SourceDefinitionSnapshot, SourceDeleteOutcome,
+  SourceEditedTarget, SourceExportResult, SourceGroupCatalogData, SourceGroupMembership, SourceGroupMutateData,
+  SourceGroupMutateParams, SourceGroupedImportOutcome, SourceGroupedImportPlan, SourceGroupedImportPreview,
+  SourceImportCandidate, SourceImportFailure, SourceImportGroupStrategy, SourceImportGroupTarget,
+  SourceImportSummary, SourceLoginInspection, SourceLoginSubmission, SourcePatch, SourceReportClearOutcome,
   SourceSubscriptionDocument,
 } from '../../../common/SourceContracts';
 import {
-  MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
-  parseBookSourceDocument,
-  prepareGroupedSourceDocument as parseGroupedSourceDocument,
-  prepareImportCandidate as buildImportCandidate,
-  prepareSubscriptionDocument as parseSubscriptionDocument,
-  requireBookSourceObject,
-  requireBookSourceUrl,
+  MAX_BOOK_SOURCE_DOCUMENT_ENTRIES, parseBookSourceDocument,
+  prepareGroupedSourceDocument as parseGroupedSourceDocument, prepareImportCandidate as buildImportCandidate,
+  prepareSubscriptionDocument as parseSubscriptionDocument, requireBookSourceObject, requireBookSourceUrl,
   type SourceParsedUrl,
 } from './SourceGatewayDocumentParser';
 import {
-  admitCheckOptions,
-  buildGroupedImportOutcome,
-  decodeSourceDebugOutcome,
-  decodeSourceExportResult,
-  decodeSourceGroupCatalog,
-  decodeSourceList,
-  decodeSourceLoginInspection,
-  decodeSourceLoginSubmission,
-  optionalString,
-  readGroupMutation,
-  readGroupedImport,
-  readSourceCheckResults,
-  readSourceIds,
+  admitCheckOptions, buildGroupedImportOutcome, decodeSourceDebugOutcome, decodeSourceExportResult,
+  decodeSourceGroupCatalog, decodeSourceList, decodeSourceLoginInspection, decodeSourceLoginSubmission,
+  optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
 } from './SourceGatewayWireDecoders';
 
 export type {

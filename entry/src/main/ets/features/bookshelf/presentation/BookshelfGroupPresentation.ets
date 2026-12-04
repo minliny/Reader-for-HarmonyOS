@@ -6,7 +6,7 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { BookshelfHost, EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot } from '../application/BookshelfHost';
 import { uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
-import { bookshelfGroupSelection } from '../application/BookshelfGroupSelection';
+import { bookshelfGroupSelection } from './BookshelfFilterModel';
 
 const MIXED_BOOKSHELF_GROUP = '\u0000mixed-bookshelf-group';
 

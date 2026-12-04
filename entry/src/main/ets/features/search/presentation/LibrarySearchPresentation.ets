@@ -16,7 +16,7 @@ import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory
 import { ReaderLibrarySearchModel } from './ReaderLibrarySearchModel';
 import { SearchHost } from '../application/SearchHost';
 import type { SearchContinuationPageObservation, SearchOnlineAttemptObservation, SearchSourceRetryObservation } from '../application/SearchOrchestrator';
-import { searchCandidateRank } from './SearchCandidatePolicy';
+import { searchCandidateRank } from './SearchResultProjection';
 import type { SearchBook, SearchWorkCompletion } from '../application/SearchGateway';
 import type { SearchPresentation } from './SearchPresentation';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { localImportPanelHeight } from '../../entry/src/main/ets/features/bookshelf/ui/LocalImportLayout.ts';
+import { localImportPanelHeight } from '../../entry/src/main/ets/features/bookshelf/ui/BookshelfListGeometry.ts';
 
 test('a short import result displays its entire measured document with the shell border', () => {
   assert.equal(localImportPanelHeight(540, 256), 258);

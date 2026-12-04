@@ -7,24 +7,24 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
 import { sourceV9Supports } from '../presentation/SourceManagementV9';
 import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
-import { SourceInitialMembershipUnconfirmed } from './SourceInitialMembershipUnconfirmed';
 import type {
-  BookSource,
-  SourceDeleteOutcome,
-  SourceGroupCatalogData,
-  SourceGroupMutateData,
-  SourceGroupMutateParams,
-  SourceImportSummary,
-  SourcePatch,
-  SourceReportClearOutcome,
+  BookSource, SourceDeleteOutcome, SourceGroupCatalogData, SourceGroupMutateData, SourceGroupMutateParams,
+  SourceImportSummary, SourcePatch, SourceReportClearOutcome,
 } from '../../../common/SourceContracts';
 import type {
-  ConfirmedSourceToggle,
-  PendingImportReadback,
-  SourceImportCompletion,
-  SourceManagementProjection,
+  ConfirmedSourceToggle, PendingImportReadback, SourceImportCompletion, SourceManagementProjection,
   SourceManagementStatusKind,
-} from './SourceOrchestratorTypes';
+} from './SourceOrchestrator';
+
+/** Core confirmed group creation before the initial member assignment stopped. */
+export class SourceInitialMembershipUnconfirmed extends Error {
+  readonly groupId: string;
+
+  constructor(groupId: string) {
+    super('分组已创建，所选书源尚未确认加入。');
+    this.groupId = groupId;
+  }
+}
 
 export interface SourceOrchestratorLogger {
   warn(message: string): void;

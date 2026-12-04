@@ -1,7 +1,6 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { SourceHttpDiagnosticRecord } from '../../../platform/network/HttpExecuteHost';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import { matchesSourceOfflineDetectFixture } from './SourceOfflineDetectHook';
 import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from '../../../common/SourceLoginSession';
 import type {
   BookSource,
@@ -25,6 +24,28 @@ import type {
   SourceGroupedImportRow,
   SourceImportFailure,
 } from '../../../common/SourceContracts';
+
+export interface OfflineDetectSourceLike {
+  readonly sourceId: string;
+  readonly baseUrl: string;
+  readonly name: string;
+  readonly group?: string;
+  readonly enabled: boolean;
+  readonly enabledExplore: boolean;
+  readonly sourceVersion?: string;
+}
+
+export type SourceOfflineDetectMatcher = (source: OfflineDetectSourceLike, raw: JsonObject) => boolean;
+
+let offlineDetectMatcher: SourceOfflineDetectMatcher | undefined;
+
+export function registerSourceOfflineDetectMatcher(matcher: SourceOfflineDetectMatcher): void {
+  offlineDetectMatcher = matcher;
+}
+
+function matchesSourceOfflineDetectFixture(source: OfflineDetectSourceLike, raw: JsonObject): boolean {
+  return offlineDetectMatcher !== undefined ? offlineDetectMatcher(source, raw) : false;
+}
 
 export function requireKeys(value: JsonObject, allowed: string[], label: string): void {
   if (Object.keys(value).some((key: string): boolean => !allowed.includes(key))) {

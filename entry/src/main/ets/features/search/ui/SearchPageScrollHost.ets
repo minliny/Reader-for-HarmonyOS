@@ -1,15 +1,11 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { READER_LIBRARY_SEARCH_BACK_FOCUS_ID, ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
-import type { SearchPresentation } from '../presentation/SearchPresentation';
-import type { SearchPublication } from '../presentation/SearchPublication';
-import { formatSearchInitialEmptyHint } from '../presentation/SearchSourceDisplay';
+import type { SearchPresentation, SearchPublication } from '../presentation/SearchPresentation';
+import { formatSearchInitialEmptyHint } from '../presentation/SearchResultProjection';
 import type { SearchViewState } from '../presentation/SearchViewState';
 import {
-  SearchBookGroup,
-  SearchLayoutFrame,
-  type SearchPageEvidence,
-  type SearchPanelKind,
+  SearchBookGroup, SearchLayoutFrame, type SearchPageEvidence, type SearchPanelKind,
 } from './SearchResultDataSource';
 
 export interface SearchPageScrollPort {

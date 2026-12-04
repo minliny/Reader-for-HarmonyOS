@@ -27,7 +27,7 @@ import { motionAnimateParam, motionAnimateParamDelayed } from '../../../ui/found
 import { readerMotionCurve, readerMotionDurationMs, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
-import { localImportPanelHeight } from './LocalImportLayout';
+import { localImportPanelHeight } from './BookshelfListGeometry';
 import type { LocalImportDialogState } from '../presentation/LocalImportPresentationOwner';
 import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBookImportContracts';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';

@@ -8,65 +8,51 @@ import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
 import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
-  classifyReaderSource,
-  readerSourceCategoryIsText,
-  readerSourceCategoryIsReadable,
+  classifyReaderSource, readerSourceCategoryIsText, readerSourceCategoryIsReadable,
 } from '../../../common/ReaderSourceCategory';
-import { sourceSwitchProviderFamilyKey } from './SourceSwitchProviderFamily';
 import { SourceSwitchPublicationFlush } from './SourceSwitchPublicationFlush';
 import {
-  buildSourceSwitchCommitParams,
-  deduplicateSourceSwitchCandidates,
-  type PendingSourceSwitch,
-  readSourceSwitchSearchTiming,
-  type RemoteReadingSession,
-  retainSourceSwitchSearchTiming,
-  SOURCE_SWITCH_CACHE_TTL_MS,
-  SOURCE_SWITCH_DISCOVERY_CONCURRENCY,
-  type SourceSwitchCandidate,
-  sourceSwitchCandidateKey,
-  type SourceSwitchCommitOutcome,
-  type SourceSwitchCommitParams,
-  type SourceSwitchCommittedOutcome,
-  type SourceSwitchDiscoveryOutcome,
-  sourceSwitchIsAlternative,
-  type SourceSwitchNewTocEntry,
-  type SourceSwitchOperationHead,
-  type SourceSwitchOperationQuery,
-  type SourceSwitchProbeQuery,
-  type SourceSwitchRegistryEntry,
-  type SourceSwitchRollbackResult,
-  type SourceSwitchSearchSample,
-  sourceSwitchSourceCount,
-  type SourceSwitchSweepProgress,
-  type SourceSwitchTarget,
-  type SourceSwitchTargetToc,
-  type SourceSwitchTargetTocEntry,
-  type SourceSwitchTransactionId,
+  buildSourceSwitchCommitParams, deduplicateSourceSwitchCandidates, type PendingSourceSwitch,
+  readSourceSwitchSearchTiming, type RemoteReadingSession, retainSourceSwitchSearchTiming,
+  SOURCE_SWITCH_CACHE_TTL_MS, SOURCE_SWITCH_DISCOVERY_CONCURRENCY, type SourceSwitchCandidate,
+  sourceSwitchCandidateKey, type SourceSwitchCommitOutcome, type SourceSwitchCommitParams,
+  type SourceSwitchCommittedOutcome, type SourceSwitchDiscoveryOutcome, sourceSwitchIsAlternative,
+  type SourceSwitchNewTocEntry, type SourceSwitchOperationHead, type SourceSwitchOperationQuery,
+  type SourceSwitchProbeQuery, type SourceSwitchRegistryEntry, type SourceSwitchRollbackResult,
+  type SourceSwitchSearchSample, sourceSwitchSourceCount, type SourceSwitchSweepProgress, type SourceSwitchTarget,
+  type SourceSwitchTargetToc, type SourceSwitchTargetTocEntry, type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
 } from '../../../common/SourceSwitchContracts';
 import {
-  assertNonBlankString,
-  decodeCachedCandidate,
-  matchesCandidateBook,
-  normalizeBookName,
-  optionalNumber,
-  optionalString,
-  requestOptions,
-  requireObject,
-  requireString,
-  sortCandidates,
-  validateProbeQuery,
+  assertNonBlankString, decodeCachedCandidate, matchesCandidateBook, normalizeBookName, optionalNumber,
+  optionalString, requestOptions, requireObject, requireString, sortCandidates, validateProbeQuery,
 } from './SourceSwitchWireDecoders';
 import {
-  commitSwitch,
-  discoverFromSource,
-  discoveryHttpStatus,
-  fetchTargetToc,
-  listPendingSwitches,
-  queryTransaction,
+  commitSwitch, discoverFromSource, discoveryHttpStatus, fetchTargetToc, listPendingSwitches, queryTransaction,
   rollbackSwitch,
 } from './SourceSwitchOperations';
+
+/**
+ * Display-only provider family normalization for source switching.
+ *
+ * A family is intentionally not an identity: sourceId and bookUrl remain the
+ * selection key. It is display metadata only. The drawer must keep every
+ * sourceId/bookUrl candidate selectable, even when several rules share a
+ * host (for example the qimao/wtzw family).
+ */
+function sourceSwitchProviderFamilyKey(sourceName: string | undefined, baseUrl: string | undefined): string {
+  const text = `${sourceName ?? ''} ${baseUrl ?? ''}`.trim().toLocaleLowerCase();
+  if (/(七猫|奇猫|qimao|wtzw)/i.test(text)) return 'qimao';
+  // A host is not a provider identity. Multiple unrelated rules can be
+  // reverse-proxied through the same host, so never use it as a family key.
+  // Keep a normalized source label for diagnostics and future presentation;
+  // sourceId/bookUrl remain the only selection identity.
+  const normalized = (sourceName ?? '').trim().replace(/[\s\-_()（）【】{}]+/g, '').toLocaleLowerCase();
+  if (normalized.length > 0) return `source:${normalized}`;
+  const normalizedUrl = (baseUrl ?? '').trim().toLocaleLowerCase();
+  return normalizedUrl.length > 0 ? `unidentified:${normalizedUrl}` : 'unknown';
+}
+
 
 export {
   buildSourceSwitchCommitParams,
