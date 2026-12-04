@@ -131,7 +131,14 @@ export interface ReadingSharedShelfSeeds {
   seeds: Promise<ReadingEntrySeed[] | undefined>;
 }
 interface DetailProjectionIntent { scopeId: number; sessionGeneration: number; lease: ReadingEntryLease; }
-
+type DetailReplay = { kind: 'local'; selection: ShelfBook } | { kind: 'remote'; input: RemoteReadingEntryInput };
+interface CatalogUpdate {
+  seed?: RemoteReadingBookSeed;
+  toc?: LocalReadingTocEntry[];
+  inBookshelf?: boolean;
+  verdict?: RemoteContentVerdict;
+  backgroundError?: string;
+}
 /** One finite entry owner for catalog/body admission and optional freshness.
  * Core/coordinator retain canonical storage/acquisition; the mounted reader
  * and page retain navigation, physical lifecycle, native dialogs and layout. */
@@ -151,11 +158,8 @@ export class ReadingEntryHost {
   private mangaDisplayRefreshTask: Promise<void> | undefined;
   private mangaDisplayRefreshSession: RemoteReadingSession | undefined;
   private mangaDisplayRefreshedSession: RemoteReadingSession | undefined;
-  /** Last detail admission input is retained only for an explicit, in-place
-   * directory retry. It is cleared when the owner retires and is never used
-   * as a background refresh trigger. */
-  private lastRemoteInput: RemoteReadingEntryInput | undefined;
-  private lastLocalSelection: ShelfBook | undefined;
+  /** Captured detail admission for explicit retry and source actions. */
+  private replay: DetailReplay | undefined;
   private displayCoverUrl: string | undefined;
   private sourceActionUnregister: (() => void) | undefined;
   private directoryProjectionStarted: boolean = false;
@@ -193,15 +197,15 @@ export class ReadingEntryHost {
     if (retireShelfPreparation) this.preparationGeneration += 1;
     this.projectionPending = undefined;
     this.mangaDisplayRefreshTask = undefined; this.mangaDisplayRefreshSession = undefined; this.mangaDisplayRefreshedSession = undefined;
-    this.lastRemoteInput = undefined;
-    this.lastLocalSelection = undefined;
+    this.replay = undefined;
     this.displayCoverUrl = undefined;
     this.directoryProjectionStarted = false;
   }
 
   private handleSourceAction(action: string, sourceId: string | undefined): boolean {
     if (!ReaderRuntimeOwner.isCurrent(this.runtime) || (action !== 'refreshTocUrl' && action !== 'reGetBook')) return false;
-    const lease = this.lease, session = this.state.session, seed = this.lastRemoteInput?.seed;
+    const lease = this.lease, session = this.state.session;
+    const seed = this.replay?.kind === 'remote' ? this.replay.input.seed : undefined;
     if (lease === undefined || session === undefined || seed === undefined ||
       (sourceId !== undefined && sourceId !== session.identity.sourceId) || !this.sameBook(session, seed)) return false;
     void this.refreshInBackground(seed, this.state.book?.sourceName ?? session.identity.sourceId,
@@ -211,8 +215,7 @@ export class ReadingEntryHost {
 
   async openLocal(selection: ShelfBook, lease: ReadingEntryLease, resumeImmediately: boolean = false): Promise<void> {
     if (selection.sourceId !== LOCAL_SOURCE_ID) throw new Error('LOCAL_DETAIL_SOURCE_MISMATCH');
-    this.lastLocalSelection = { ...selection };
-    this.lastRemoteInput = undefined;
+    this.replay = { kind: 'local', selection: { ...selection } };
     const scope = this.begin(lease, { sourceId: selection.sourceId, sourceName: '本地书籍', bookId: selection.bookId,
       title: selection.title, author: selection.author, kind: selection.kind, coverUrl: selection.coverUrl,
       intro: selection.intro, lastChapter: selection.lastChapter, contentKind: selection.contentKind }, true, '正在读取本地目录…',
@@ -260,12 +263,12 @@ export class ReadingEntryHost {
   }
 
   async openRemote(input: RemoteReadingEntryInput, lease: ReadingEntryLease): Promise<void> {
-    this.lastRemoteInput = { ...input,
+    const captured: RemoteReadingEntryInput = { ...input,
       seed: { ...input.seed },
       fallbackSeeds: input.fallbackSeeds?.map((seed): RemoteReadingBookSeed => ({ ...seed })),
       fallbackSourceNames: input.fallbackSourceNames?.slice(),
       candidates: input.candidates?.map((candidate): BookAcquisitionCandidate => ({ ...candidate, seed: { ...candidate.seed } })) };
-    this.lastLocalSelection = undefined;
+    this.replay = { kind: 'remote', input: captured };
     const untypedShelf = input.shelfSnapshot !== undefined && input.shelfSnapshot.contentKind === undefined;
     const declared: RemoteReadingBookSeed = { ...input.seed,
       contentKind: untypedShelf ? undefined : remoteReadingEntryKind(input.seed, input.shelfSnapshot, input.validatedSession) };
@@ -319,7 +322,7 @@ export class ReadingEntryHost {
         if (shelf !== undefined) {
           seed = { ...seed, contentKind: shelf.contentKind, kind: shelf.kind ?? seed.kind };
           seeds[0] = seed;
-          this.lastRemoteInput = { ...this.lastRemoteInput!, seed, shelfSnapshot: shelf };
+          this.replay = { kind: 'remote', input: { ...captured, seed, shelfSnapshot: shelf } };
           this.state = { ...this.state, seed, book: this.displayDetail(this.detail(seed, input.sourceName), true) };
           this.publish(scope, lease);
           if (seed.contentKind === 'audio') throw new Error('暂不支持此类阅读');
@@ -352,9 +355,7 @@ export class ReadingEntryHost {
         input.shelfBooks?.find(book => book.sourceId === session.identity.sourceId && book.bookId === session.identity.bookId);
       if (suppliedShelf?.contentKind !== undefined && suppliedShelf.contentKind !== (session.contentKind ?? 'text'))
         throw new Error('书籍类型与书架记录不一致，请重新打开书籍。');
-      this.install(session);
-      this.state = { ...this.state, seed: seeds[index], book: this.sessionDetail(session, sourceName, group),
-        toc: this.catalog(session), inBookshelf: suppliedShelf !== undefined, loadingMessage: '', catalogLoading: false };
+      this.installCatalog(session, sourceName, group, { seed: seeds[index], inBookshelf: suppliedShelf !== undefined });
       this.publish(scope, lease);
       const probe = this.probe(scope);
       if (suppliedShelf === undefined) void this.readMembership(session, scope, lease);
@@ -391,14 +392,13 @@ export class ReadingEntryHost {
    * route and identity; this only replaces the failed/empty catalog state and
    * publishes through the existing lease generation checks. */
   async retryCatalog(): Promise<void> {
-    const lease = this.lease;
-    if (lease === undefined || !this.current(this.state.scopeId, lease)()) return;
-    if (this.lastLocalSelection !== undefined) {
-      await this.openLocal({ ...this.lastLocalSelection }, lease, false);
+    const lease = this.lease, replay = this.replay;
+    if (lease === undefined || replay === undefined || !this.current(this.state.scopeId, lease)()) return;
+    if (replay.kind === 'local') {
+      await this.openLocal({ ...replay.selection }, lease);
       return;
     }
-    const input = this.lastRemoteInput;
-    if (input === undefined) return;
+    const input = replay.input;
     await this.openRemote({ ...input, resumeImmediately: false, validatedSession: undefined, retainedSession: undefined,
       candidates: input.candidates?.map((candidate): BookAcquisitionCandidate => ({ ...candidate, failed: false })) }, lease);
   }
@@ -446,10 +446,8 @@ export class ReadingEntryHost {
   readerSessionReady(session: RemoteReadingSession, refreshDirectoryDisplay: boolean = false): boolean {
     const lease = this.lease, scope = this.state.scopeId, book = this.state.book;
     if (lease === undefined || book === undefined || !this.current(scope, lease)() || !this.sameBook(session, book)) return false;
-    const previous = this.state.toc;
-    this.install(session);
-    const toc = session.contentKind === 'manga' ? this.mangaDirectoryProjection(session, previous) : this.catalog(session);
-    this.state = { ...this.state, book: this.sessionDetail(session, book.sourceName), toc, loadingMessage: '', catalogLoading: false };
+    const toc = session.contentKind === 'manga' ? this.mangaDirectoryProjection(session, this.state.toc) : undefined;
+    this.installCatalog(session, book.sourceName, false, { toc });
     this.publish(scope, lease);
     if (session.contentKind === 'manga') void this.refreshMangaDirectoryDisplay(refreshDirectoryDisplay, false);
     return true;
@@ -821,10 +819,17 @@ export class ReadingEntryHost {
       return undefined;
     }
   }
+  private installCatalog(session: RemoteReadingSession, sourceName: string, confirmedCandidate: boolean,
+    update: CatalogUpdate): void {
+    this.install(session);
+    this.state = { ...this.state, ...update, book: this.sessionDetail(session, sourceName, confirmedCandidate),
+      toc: update.toc ?? this.catalog(session), loadingMessage: '', catalogLoading: false };
+  }
+
   private admitCatalog(session: RemoteReadingSession, seeds: RemoteReadingBookSeed[], names: string[], scope: number, lease: ReadingEntryLease): void {
     const index = seeds.findIndex(seed => this.sameBook(session, seed)); if (index < 0) return;
-    this.install(session); this.state = { ...this.state, seed: seeds[index], book: this.sessionDetail(session, names[index] || session.identity.sourceId, true),
-      toc: this.catalog(session), loadingMessage: '', catalogLoading: false, verdict: 'verifying' }; this.publish(scope, lease);
+    this.installCatalog(session, names[index] || session.identity.sourceId, true, { seed: seeds[index], verdict: 'verifying' });
+    this.publish(scope, lease);
   }
   private async refreshInBackground(seed: RemoteReadingBookSeed, name: string, cached: RemoteReadingSession,
     scope: number, lease: ReadingEntryLease, refresh?: Promise<RemoteReadingSession>): Promise<void> {
@@ -834,10 +839,11 @@ export class ReadingEntryHost {
     try {
       const refreshed = await (refresh ?? this.runtime.bookAcquisitions().acquireBook(seed, { forceRefresh: true, isCurrent: current }));
       if (!current() || !this.sameBook(refreshed, cached.identity)) return;
-      const changed = !sameRemoteSessionEvidence(this.state.session, refreshed); this.install(refreshed); displayed = refreshed;
+      const changed = !sameRemoteSessionEvidence(this.state.session, refreshed);
       const currentName = this.state.book?.sourceName ?? name;
-      this.state = { ...this.state, book: this.sessionDetail(refreshed, currentName.trim() || refreshed.identity.sourceId),
-        toc: this.catalog(refreshed), loadingMessage: '', catalogLoading: false, backgroundError: undefined }; this.publish(scope, lease);
+      this.installCatalog(refreshed, currentName.trim() || refreshed.identity.sourceId, false, { backgroundError: undefined });
+      displayed = refreshed;
+      this.publish(scope, lease);
       if (changed || this.state.verdict !== 'readable') void this.probe(scope);
       void this.projectDirectory(scope);
       void this.resolveSourceName(refreshed, scope, lease);

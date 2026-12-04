@@ -4,7 +4,7 @@ import { completeReadingParagraphWindow, type ReadingParagraphBoundaryMode } fro
 import { readingChapterLayoutMap, sliceReadingChapterText, type ReadingDocumentRange } from './ReadingSurfaceLayoutMap';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 import type { LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentWindow';
+import { extendReadingParagraphWindow, materializeReadingDocument, materializePreparedReadingDocument, type MaterializedReadingDocument } from './ReadingDocumentWindow';
 import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import { classifyRemoteReadingCommandFailure } from '../../../common/reading/RemoteReadingContract';
 
@@ -295,4 +295,14 @@ export function qualifyReadingEntryWindow(snapshot: ReadingEntrySnapshot,
   return { ...snapshot, chapter: { ...chapter, content: text.content,
     textLayoutIdentity: text.textLayoutIdentity ?? text, documentRange: text.documentRange,
     images: chapter.images.filter((image): boolean => image.startScalar >= startScalar && image.endScalar <= endScalar) } };
+}
+
+/** Join only the missing original paragraph context of the same Core entry receipt. */
+export async function qualifyOrExtendReadingEntryWindow(runtime: ReadingGatewayRuntime,
+  snapshot: ReadingEntrySnapshot, mode: ReadingParagraphBoundaryMode, current: () => boolean): Promise<ReadingEntrySnapshot> {
+  const qualified = qualifyReadingEntryWindow(snapshot, mode);
+  if (qualified !== undefined) return qualified;
+  const chapter = await extendReadingParagraphWindow(runtime, snapshot.chapter, snapshot.requestedScalar ?? 0,
+    'after', mode, (): boolean => snapshot.isCurrent() && current(), false);
+  return { ...snapshot, chapter };
 }

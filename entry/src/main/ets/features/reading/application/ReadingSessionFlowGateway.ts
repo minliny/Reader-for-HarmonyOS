@@ -4,7 +4,7 @@ import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { readingChapterMatchesDirectoryProof } from './ReadingChapterOpening';
 import { extendReadingParagraphWindow, materializeReadingDocument, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../app/BookRequestScheduler';
-import { readReadingCatalog, readReadingEntrySnapshot, qualifyReadingEntryWindow, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
+import { readReadingCatalog, readReadingEntrySnapshot, qualifyOrExtendReadingEntryWindow, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { JsonObject, RequestOptions, ReaderCoreResultEvent } from '@reader/core-harmony';
@@ -212,18 +212,9 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
       snapshot = await this.repairEntrySourceCorrection(snapshot, isCurrent, positionContext,
         windowMode === undefined ? undefined : 8192);
     }
-    if (snapshot !== undefined && windowMode !== undefined) {
-      const qualified = qualifyReadingEntryWindow(snapshot, windowMode);
-      if (qualified === undefined) {
-        const original = snapshot;
-        // A giant paragraph needs its original context, not a second whole
-        // chapter RPC. Keep entry progress/navigation from the one snapshot.
-        const chapter = await extendReadingParagraphWindow(this.runtimeOwner, original.chapter,
-          original.requestedScalar ?? 0, 'after', windowMode,
-          (): boolean => original.isCurrent() && isCurrent() && !this.hasPendingSourceSwitch(), false);
-        snapshot = { ...original, chapter };
-      } else snapshot = qualified;
-    }
+    if (snapshot !== undefined && windowMode !== undefined)
+      snapshot = await qualifyOrExtendReadingEntryWindow(this.runtimeOwner, snapshot, windowMode,
+        (): boolean => isCurrent() && !this.hasPendingSourceSwitch());
     if (snapshot !== undefined && snapshot.isCurrent() && isCurrent()) {
       if (pending?.kind === 'restored' && pending.progress.chapterIndex === snapshot.chapter.chapterIndex &&
         pending.progress.bodyVersion === snapshot.chapter.bodyVersion &&

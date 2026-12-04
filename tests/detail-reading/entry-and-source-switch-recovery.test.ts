@@ -107,6 +107,8 @@ const hooks = registerHooks({
 
 const { ReadingEntryHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHost.ts');
+const { ReadingEntryPreparation } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
 const { RemoteReadingSourceError } =
@@ -201,6 +203,11 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
   // Once projection starts for the open scope, repeated calls return undefined (no duplicate projection).
   assert.equal(entryHost.deferredDirectoryProjection(), undefined);
   assert.ok(bookmarkQueryCount <= 1);
+
+  await entryHost.retryCatalog();
+  assert.equal(parseCount, 2);
+  assert.equal(entryHost.snapshot().book?.bookId, 'local-migr-book');
+  assert.match(snapshots.at(-1)?.loadingMessage ?? '', /已保留原有阅读进度与书签/);
 });
 
 test('SourceSwitchHost.publicFailure maps NETWORK_ENVIRONMENT, SOURCE_UNAVAILABLE, POSITION_CONTEXT_STALE, and STORAGE_FAILED', () => {
@@ -223,4 +230,35 @@ test('SourceSwitchHost.publicFailure maps NETWORK_ENVIRONMENT, SOURCE_UNAVAILABL
     publicFailure(new RemoteReadingSourceError('STORAGE_FAILED', 'sqlite err', 'chapter.content')),
     /本地数据读写异常/,
   );
+});
+
+test('optional shelf entry asks for one bounded cache read and retires it with the viewport', async () => {
+  const dispatched = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  let shouldCancel: (() => boolean) | undefined;
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const owner = new ReadingEntryPreparation({
+    supportsCoreCapability: (capability: string) =>
+      capability === 'reading.entry.snapshot.v1' || capability === 'reading.entry.snapshot.window.v1',
+    async request(method: string, params: Record<string, unknown>, options: { shouldCancel?: () => boolean }) {
+      requests.push({ method, params });
+      shouldCancel = options.shouldCancel;
+      dispatched.resolve();
+      await settle.promise;
+      throw new Error('optional cache read retired');
+    },
+  } as never);
+
+  owner.setVisibleBooks([{ sourceId: 'source', bookId: 'book', contentKind: 'text', remoteBookSeed: {
+    sourceId: 'source', bookId: 'book', title: 'Novel', author: '', detailUrl: 'https://example.test/novel',
+  } }]);
+  await dispatched.promise;
+  assert.deepEqual(requests, [{ method: 'reading.entry.snapshot',
+    params: { sourceId: 'source', bookId: 'book', windowScalarLimit: 8192 } }]);
+  assert.equal(shouldCancel?.(), false);
+  owner.setPaused(true);
+  assert.equal(shouldCancel?.(), true);
+  settle.resolve();
+  assert.equal(owner.take('source', 'book'), undefined);
+  owner.close();
 });

@@ -1,10 +1,9 @@
 import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffects';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { ReadingSessionFlowGateway } from './ReadingSessionFlowGateway';
 import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from './RemoteReadingFlowGateway';
-import { readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
+import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
 import { readingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 
@@ -19,8 +18,8 @@ export interface ReadingEntrySeed {
 export interface ReadingEntrySnapshot {
   sourceId: string;
   bookId: string;
-  /** Supplies the admitted remote session; the reader creates its normal foreground gateway. */
-  gateway: ReadingSessionFlowGateway;
+  /** The mount reads this session hint while it constructs the actual foreground gateway. */
+  gateway: ReadingPreparedSessionHint;
   toc: LocalReadingToc;
   /** True means toc contains only the entry window, never a complete catalog. */
   catalogPending?: boolean;
@@ -32,6 +31,14 @@ export interface ReadingEntrySnapshot {
   /** Remains valid after take/pause, but never across a storage or rule mutation. */
   isCurrent: () => boolean;
 }
+
+interface ReadingPreparedSessionHint {
+  remoteSession(): RemoteReadingSession | undefined;
+}
+
+const cachedEntrySessionHint: ReadingPreparedSessionHint = {
+  remoteSession: (): undefined => undefined,
+};
 
 interface PersistentShelfPreparation {
   revision: string;
@@ -657,15 +664,14 @@ export class ReadingEntryPreparation {
           coordinator.request(method, params, { ...guarded, canContinue: current }, 'background');
       },
     };
-    const gateway = await ReadingSessionFlowGateway.open({ sourceId: seed.sourceId, bookId: seed.bookId,
-      remoteBookSeed: seed.remoteBookSeed, isCurrent: current,
-      resolveSourceSwitchTransactionId: (): Promise<string | undefined> => Promise.resolve(undefined),
-      onRemoteSessionReady: (): void => {} }, background);
-    if (gateway === undefined || !current()) return undefined;
-    const snapshot = await gateway.loadEntrySnapshot(undefined, current, undefined,
-      readingParagraphBoundaryMode(seed.sourceId, seed.bookKind));
-    if (snapshot === undefined || snapshot.chapter.sourceCorrectionRequired === true || !current()) return undefined;
-    return { ...snapshot, sourceId: seed.sourceId, bookId: seed.bookId, gateway,
+    if (seed.sourceId !== 'local' &&
+      (seed.remoteBookSeed?.sourceId !== seed.sourceId || seed.remoteBookSeed.bookId !== seed.bookId)) return undefined;
+    const cached = await readReadingEntrySnapshot(background, seed.sourceId, seed.bookId, undefined, current, undefined, 8192);
+    if (cached === undefined || cached.chapter.sourceCorrectionRequired === true || !current()) return undefined;
+    const mode = readingParagraphBoundaryMode(seed.sourceId, seed.bookKind);
+    const snapshot = await qualifyOrExtendReadingEntryWindow(background, cached, mode, current);
+    if (!current()) return undefined;
+    return { ...snapshot, sourceId: seed.sourceId, bookId: seed.bookId, gateway: cachedEntrySessionHint,
       toc: { bookId: seed.bookId, entries: readingEntryToc(snapshot) }, catalogPending: true, isCurrent: valid };
   }
 
@@ -683,8 +689,7 @@ function preparationTextBytes(value: string | undefined): number { return value 
  * The pool never owns decoded/native image handles. Core/RPC transient response
  * allocation and the foreground reader's separate working set are not this pool.
  */
-function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingProgressState,
-  session: RemoteReadingSession | undefined): number {
+function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingProgressState): number {
   let bytes = 1024 + preparationTextBytes(toc.bookId);
   for (const entry of toc.entries) {
     bytes += 128 + preparationTextBytes(entry.title);
@@ -695,31 +700,12 @@ function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingPr
   }
   if (progress.kind === 'restored') bytes += preparationTextBytes(progress.progress.bodyVersion) +
     preparationTextBytes(progress.progress.processingVersion) + preparationTextBytes(progress.progress.locationRevision);
-  if (session === undefined) return bytes;
-  bytes += 1024 + preparationTextBytes(session.identity.sourceId) + preparationTextBytes(session.identity.bookId) +
-    preparationTextBytes(session.sourceVersion) + preparationTextBytes(session.catalogVersion) +
-    preparationTextBytes(session.contextVersion) + preparationTextBytes(session.detailUrl) + preparationTextBytes(session.tocUrl);
-  const book = session.book;
-  bytes += preparationTextBytes(book.title) + preparationTextBytes(book.author) + preparationTextBytes(book.coverUrl) +
-    preparationTextBytes(book.intro) + preparationTextBytes(book.kind) + preparationTextBytes(book.lastChapter);
-  if (book.authorIdentity !== undefined) {
-    const proof = book.authorIdentity;
-    bytes += 128 + preparationTextBytes(proof.sourceVersion) + preparationTextBytes(proof.field) +
-      preparationTextBytes(proof.raw) + preparationTextBytes(proof.label) + preparationTextBytes(proof.rule);
-  }
-  for (const variable of session.continuationVariables) bytes += 64 +
-    preparationTextBytes(variable.name) + preparationTextBytes(variable.value);
-  for (const entry of session.entries) {
-    bytes += 128 + preparationTextBytes(entry.title) + preparationTextBytes(entry.url);
-    for (const variable of entry.variables) bytes += 64 +
-      preparationTextBytes(variable.name) + preparationTextBytes(variable.value);
-  }
   return bytes;
 }
 
 function preparationSnapshotBytes(snapshot: ReadingEntrySnapshot): number {
   const chapter = snapshot.chapter;
-  let bytes = preparationMetadataBytes(snapshot.toc, snapshot.progress, snapshot.gateway.remoteSession()) + 512 +
+  let bytes = preparationMetadataBytes(snapshot.toc, snapshot.progress) + 512 +
     preparationTextBytes(chapter.sourceId) + preparationTextBytes(chapter.bookId) +
     preparationTextBytes(chapter.chapterTitle) + preparationTextBytes(chapter.chapterUrl) + preparationTextBytes(chapter.content) +
     preparationTextBytes(chapter.contentVersion) + preparationTextBytes(chapter.bodyVersion) + preparationTextBytes(chapter.processingVersion);
