@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { collectStorageDeviceEvidence } from './storage-device-evidence.mjs';
+import { installedStorageIdentity } from './storage-deployment-admission.mjs';
 
 const bundleName = 'io.reader.minliny';
 const uid = 20020064;
@@ -58,16 +59,28 @@ function checkedResult(command, output) {
   return result(`${output}\n${sentinel}\n`);
 }
 
-function collectorFixture(t, { access, files, mode = 'install' }) {
+function collectorFixture(t, { access, files, mode = 'install', targetKind, vmLocation, noLaunch, queryOther, applicationInfo }) {
   const calls = [];
   const candidate = prepareToolInputs(t);
+  const installed = { bundlePresent: true, uid };
+  const initialReadiness = {
+    status: 'PASS', bootCompleted: true, sceneBoardStable: true, bootIdentitySource: 'kernel-boot-id',
+    bootIdSha256: hash('guest boot'), sceneBoardPidSha256: hash('SceneBoard PID'), evidenceScope: 'guest-only',
+  };
   const context = {
-    bundleName, target, candidate, mode, installed: { bundlePresent: true },
+    bundleName, target, candidate, mode, targetKind, vmLocation, noLaunch, installed, initialReadiness,
+    installedIdentitySha256: installedStorageIdentity(installed),
+    observeInstalled: () => installed,
+    observeReadiness: () => initialReadiness,
     query(command) {
       if (command === `bm dump -n ${bundleName}`) {
         calls.push('bundle metadata');
-        return result(JSON.stringify({ name: bundleName, applicationInfo: { uid } }));
+        return result(JSON.stringify({
+          name: bundleName, applicationInfo: { uid, debug: true, enabled: true, appProvisionType: 'debug', ...applicationInfo },
+        }));
       }
+      const other = queryOther?.(command, calls);
+      if (other) return other;
       if (command === `aa force-stop ${bundleName}`) {
         calls.push('force-stop');
         return result('force stop process successfully.\n');
@@ -133,6 +146,7 @@ test('the guarded no-op preflight rejects unexpected output before app force-sto
 
 test('a verified preflight retains the stopped UID fence before the storage file observation', t => {
   const { context, calls } = collectorFixture(t, {
+    targetKind: 'vm', vmLocation: 'remote',
     access: command => checkedResult(command, ''), files: () => result(refusal),
   });
   assert.throws(() => collectStorageDeviceEvidence(context), {
@@ -140,4 +154,127 @@ test('a verified preflight retains the stopped UID fence before the storage file
     message: 'official sandbox storage file observation failed (HDC E003001)',
   });
   assert.deepEqual(calls, ['bundle metadata', 'sandbox preflight', 'force-stop', 'UID inventory', 'storage files']);
+});
+
+const mountRoot = '/mnt/debug/100/debug_hap';
+const missingMountLog = `12-04 22:29:39.353   923  2780 F C02d13/HDC_LOG: [CheckBundlePath:52] debug path ${mountRoot}/ not found`;
+
+function remoteRecoveryFixture(t, { recoveryAccess = () => result(refusal), logs, mountOutput, pathOutput, launchOutput, running, unframedLog, ...options } = {}) {
+  const { context, calls } = collectorFixture(t, {
+    targetKind: 'vm', vmLocation: 'remote',
+    access: command => calls.includes('start installed Reader') ? recoveryAccess(command) : result(refusal),
+    files: () => result(refusal),
+    queryOther(command, calls) {
+      if (command.includes('hilog -x -T HDC_LOG')) {
+        const alreadyRead = calls.includes('HDC daemon log');
+        calls.push('HDC daemon log');
+        const output = logs ? logs(alreadyRead) : alreadyRead ? missingMountLog : '';
+        return unframedLog ? result(output) : checkedResult(command, output);
+      }
+      if (command.startsWith('set -e; mount;')) {
+        calls.push('mount table');
+        return checkedResult(command, mountOutput ?? '/dev/block/vdd on /data type ext4 (rw,seclabel)');
+      }
+      if (command === `ls -ld '${mountRoot}'`) {
+        calls.push('mount root');
+        return pathOutput ?? result(`ls: ${mountRoot}: No such file or directory\n`);
+      }
+      if (command === `aa start -a EntryAbility -b ${bundleName} -m entry`) {
+        calls.push('start installed Reader');
+        return launchOutput ?? result('start ability successfully.\n');
+      }
+      if (running && command.startsWith('set -e; ps -A -o UID,PID,PPID,NAME;')) {
+        calls.push('UID inventory');
+        return checkedResult(command, `UID PID PPID NAME\n${uid} 15994 137 ${bundleName}\n`);
+      }
+    },
+    ...options,
+  });
+  return { context, calls };
+}
+
+test('remote install starts Reader once for a confirmed missing mount before using a fresh storage fence', t => {
+  const { context, calls } = remoteRecoveryFixture(t, { recoveryAccess: command => checkedResult(command, '') });
+  assert.throws(() => collectStorageDeviceEvidence(context), {
+    code: 'E003001',
+    message: 'official sandbox storage file observation failed (HDC E003001)',
+  });
+  const start = calls.indexOf('start installed Reader');
+  assert.ok(start > calls.indexOf('mount root'));
+  assert.ok(calls.slice(0, start).includes('UID inventory'));
+  assert.equal(calls.filter(call => call === 'start installed Reader').length, 1);
+  assert.deepEqual(calls.slice(start), ['start installed Reader', 'sandbox preflight', 'force-stop', 'UID inventory', 'storage files']);
+});
+
+test('remote install keeps the error when only stale, ambiguous or contradicted mount evidence exists', async t => {
+  const cases = [
+    ['only a stale daemon entry', { logs: () => missingMountLog }],
+    ['two different account roots in fresh daemon entries', {
+      logs: alreadyRead => alreadyRead ? `${missingMountLog}\n${missingMountLog.replace('/100/', '/101/')}` : '',
+    }],
+    ['the bundle is mounted', { mountOutput: `/mnt/debugtmp/100/debug_hap/${bundleName} on ${mountRoot}/${bundleName} type sharefs (rw,nodev)` }],
+    ['the path query is denied', { pathOutput: result('', `ls: ${mountRoot}: Permission denied\n`, 1) }],
+  ];
+  for (const [description, options] of cases) await t.test(description, t => {
+    const { context, calls } = remoteRecoveryFixture(t, options);
+    assert.throws(() => collectStorageDeviceEvidence(context), { code: 'E003001' });
+    assert.equal(calls.includes('start installed Reader'), false);
+    assert.equal(calls.includes('force-stop'), false);
+    assert.equal(calls.includes('storage files'), false);
+  });
+});
+
+test('sandbox recovery respects device scope, bundle state, and no-launch installs', async t => {
+  const cases = [
+    ['local VM', { vmLocation: 'local' }],
+    ['physical device', { targetKind: 'physical', vmLocation: undefined }],
+    ['disabled bundle', { applicationInfo: { enabled: false } }],
+    ['no-launch install', { noLaunch: true }],
+  ];
+  for (const [description, options] of cases) await t.test(description, t => {
+    const { context, calls } = remoteRecoveryFixture(t, options);
+    assert.throws(() => collectStorageDeviceEvidence(context), { code: 'E003001' });
+    assert.deepEqual(calls, ['bundle metadata', 'sandbox preflight']);
+  });
+});
+
+test('an unconfirmed HDC log read cannot establish that a mount refusal is new', t => {
+  const { context, calls } = remoteRecoveryFixture(t, { unframedLog: true });
+  assert.throws(() => collectStorageDeviceEvidence(context), /remote VM HDC daemon log did not return its success sentinel/);
+  assert.deepEqual(calls, ['bundle metadata', 'sandbox preflight', 'HDC daemon log']);
+});
+
+test('a remote storage inspection and an already running Reader never launch or stop the app', async t => {
+  const cases = [
+    ['read-only inspection', { mode: 'inspect' }, /official sandbox storage file observation failed/],
+    ['running Reader', { running: true }, /application UID still has a writer process/],
+  ];
+  for (const [description, options, message] of cases) await t.test(description, t => {
+    const { context, calls } = remoteRecoveryFixture(t, options);
+    assert.throws(() => collectStorageDeviceEvidence(context), message);
+    assert.equal(calls.includes('start installed Reader'), false);
+    assert.equal(calls.includes('force-stop'), false);
+  });
+});
+
+test('remote install stops before storage access when old Reader does not acknowledge startup', t => {
+  const { context, calls } = remoteRecoveryFixture(t, { launchOutput: result('unexpected launch output') });
+  assert.throws(() => collectStorageDeviceEvidence(context), /start of installed Reader was not acknowledged/);
+  assert.equal(calls.at(-1), 'start installed Reader');
+});
+
+test('remote install stops if the installed Reader identity changes during sandbox recovery', t => {
+  const { context, calls } = remoteRecoveryFixture(t, { recoveryAccess: command => checkedResult(command, '') });
+  context.observeInstalled = () => calls.includes('start installed Reader')
+    ? { ...context.installed, updateTime: 1796394996000 } : context.installed;
+  assert.throws(() => collectStorageDeviceEvidence(context), /installed application changed during storage admission/);
+  assert.deepEqual(calls.slice(calls.indexOf('start installed Reader')), ['start installed Reader', 'sandbox preflight']);
+});
+
+test('remote install bounds sandbox rechecks and stops if the mount stays unavailable after one startup', t => {
+  const { context, calls } = remoteRecoveryFixture(t);
+  assert.throws(() => collectStorageDeviceEvidence(context), {
+    code: 'E003001', message: 'remote VM debug sandbox is still unavailable after starting installed Reader',
+  });
+  assert.deepEqual(calls.slice(calls.indexOf('start installed Reader')), ['start installed Reader', 'sandbox preflight', 'sandbox preflight']);
 });
