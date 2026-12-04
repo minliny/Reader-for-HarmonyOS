@@ -84,6 +84,8 @@ function AppPrimarySearchResults(input: AppPrimaryRouteInput, key: string, owner
   LibrarySearchResults({
     presentation: input.presentations.search,
     coordinator: input.acquisition.coordinator(),
+    publicationRevision: input.presentations.search.publicationRevision,
+    headerBottom: input.presentations.search.headerBottom,
     isCurrent: (): boolean => {
       const current = input.actions.current();
       return resultsAttached(current.route, input.presentations.search, input.navigationOwner) &&
@@ -97,8 +99,6 @@ function AppPrimarySearchResults(input: AppPrimaryRouteInput, key: string, owner
     },
     reduceMotion: input.scope.reduceMotion,
     expandedLayout: input.scope.expanded,
-    onBack: (): void => { input.actions.onBack(); },
-    onQuery: (keyword: string, scopeSourceIds?: string[]): void => input.libraryJourney.search(keyword, scopeSourceIds),
     onResult: (book: SearchBook, variants: SearchBook[], cover?: string, focusKey?: string): void =>
       input.libraryJourney.selectResult(book, variants, cover, focusKey),
     onManageSources: input.actions.manageSourcesFromSearch,
@@ -117,7 +117,7 @@ export function AppPrimarySearchResultsSlot(input: AppPrimaryRouteInput) {
 @Builder
 function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibraryHeaderActions) {
   ReaderLibrarySearchSurface({
-    model: input.presentations.search.model, mode: input.presentations.search.mode, identity: input.presentations.search.identity,
+    presentation: input.presentations.search, mode: input.presentations.search.mode, identity: input.presentations.search.identity,
     navigationGeneration: input.scope.navigation, mounting: input.scope.mounting,
     // Search owns an opaque material. Keep the real List position so closing
     // search or returning from detail never flashes the idle tint at mid-list.
@@ -125,7 +125,8 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibr
       input.presentations.read.snapshot.visualAdmitted && input.presentations.read.headerScrolled,
     moreIdentity: input.presentations.search.shelfMoreIdentity(input.scope.navigation, input.scope.mounting),
     animateOnAppear: input.presentations.search.animateOnAppear, expandedLayout: input.scope.expanded,
-    reduceMotion: input.scope.reduceMotion,
+    publicationRevision: input.presentations.search.publicationRevision,
+    interactive: input.scope.foreground && !input.scope.covered,
     headerTopSafeInset: input.headerTopSafeInset ?? -1,
     continueCardRect: input.presentations.search.continueCardRect(input.scope.navigation, input.scope.mounting,
       input.presentations.read.snapshot.continueReading),
@@ -137,6 +138,15 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibr
     onMore: actions.onMore,
     onHeaderBottom: actions.onHeaderBottom,
     onSettled: actions.onSettled,
+    onQuery: (keyword: string): void => input.libraryJourney.search(keyword),
+    onManageSources: input.actions.manageSourcesFromSearch,
+    onStop: (): void => {
+      const current = input.actions.current();
+      if (current.route === 'search' && current.foreground && !current.covered) {
+        input.presentations.search.host.stop();
+        input.acquisition.coordinator()?.endSearch();
+      }
+    },
   })
     .customProperty('readerLayoutDebugExcluded', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
       input.scope.route !== 'bookshelf' && input.scope.route !== 'search')
