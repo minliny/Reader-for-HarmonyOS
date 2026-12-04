@@ -1,6 +1,6 @@
 import { ReaderContinuousViewport, type ReaderContinuousImageAnchor } from './ReaderContinuousReadingProjection';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { FrameCallback } from '@kit.ArkUI';
+import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import { LengthMetrics } from '@ohos.arkui.node';
 import { READER_ACTION_MIN_TARGET } from '../../../ui/controls/ReaderActionAccessibility';
@@ -30,14 +30,8 @@ import {
 import {
   ReadingSurface,
   ReadingSurfacePageFragment,
+  readerReadingImageSource,
 } from './ReadingSurface';
-
-class ContinuousLayoutFrame extends FrameCallback {
-  private action: () => void;
-  constructor(action: () => void) { super(); this.action = action; }
-  onFrame(_time: number): void { this.action(); }
-  onIdle(_remaining: number): void {}
-}
 
 const CONTINUOUS_TAP_SLOP = 12;
 const CONTINUOUS_TITLE_ID = 'continuous-title';
@@ -227,14 +221,8 @@ export struct ReaderContinuousReadingStage {
               if ((fragment.continuousSpaceBefore ?? (index > (this.hasTitleItem() ? 1 : 0))) && fragment.isParagraphStart) {
                 Blank().height(this.appearance.paragraphSpacing);
               }
-              if (fragment.fileUri !== undefined && fragment.fileUri.length > 0) {
-                Image(fragment.fileUri)
-                  .width(`${fragment.imageWidthBasisPoints / 100}%`)
-                  .height(fragment.imageHeight)
-                  .objectFit(ImageFit.Contain)
-                  .interpolation(ImageInterpolation.High);
-              } else if (fragment.imageSource !== undefined) {
-                Image(fragment.imageSource)
+              if (readerReadingImageSource(fragment) !== undefined) {
+                Image(readerReadingImageSource(fragment))
                   .width(`${fragment.imageWidthBasisPoints / 100}%`)
                   .height(fragment.imageHeight)
                   .objectFit(ImageFit.Contain)
@@ -609,7 +597,7 @@ export struct ReaderContinuousReadingStage {
         try {
           const rect = this.listScroller.getItemRect(this.viewport.visibleStart + (this.hasTitleItem() ? 1 : 0));
           const anchor = this.viewport.captureImageAnchor(fragment.id, rect, (): number => this.layout.contentTop);
-          this.getUIContext().postFrameCallback(new ContinuousLayoutFrame((): void => {
+          this.getUIContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
             this.restoreImageAnchor(anchor);
           }));
         } catch (_error) { /* A recycled row will report its next actual anchor. */ }
@@ -743,7 +731,7 @@ export struct ReaderContinuousReadingStage {
     this.listScroller.scrollToIndex(this.viewport.initialListIndex, false, ScrollAlign.START,
       { extraOffset: LengthMetrics.vp(this.viewport.initialOffset) });
     this.viewport.markInitialScrollIssued();
-    this.getUIContext().postFrameCallback(new ContinuousLayoutFrame((): void => {
+    this.getUIContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (this.confirmInitialScroll(generation)) this.onContentScrollStopped();
     }));
   }

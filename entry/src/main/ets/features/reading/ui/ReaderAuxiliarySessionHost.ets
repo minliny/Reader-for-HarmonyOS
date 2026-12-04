@@ -467,8 +467,9 @@ export class ReaderAuxiliarySessionHost {
         chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight, chrome.batteryPercent);
     } else {
       const page = ports.chrome.currentTurnPage();
-      this.flightChrome = new ReaderPageChromeSnapshot(page.chromeTopStartText, page.chromeTopEndText,
-        page.chromeBottomStartText, page.chromeBottomEndText, true, width, capsule.targetHeight, page.chromeBatteryPercent);
+      const chrome = page.chrome;
+      this.flightChrome = new ReaderPageChromeSnapshot(chrome.topStartText, chrome.topEndText,
+        chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight, chrome.batteryPercent);
     }
     this.flightSpeechState = ports.activity.speech();
     this.flightAutoStatus = ports.activity.automatic().status;

@@ -644,14 +644,8 @@ function BookTurnTextureBuilder(input: BookTurnTextureBuildInput) {
       facingChapter: input.page.facingChapter,
       bookmark: input.page.bookmark,
       bottomJustifyGap: input.page.bottomJustifyGap,
-      chromeTopStartText: input.page.chromeTopStartText,
-      chromeTopEndText: input.page.chromeTopEndText,
-      chromeBatteryPercent: input.page.chromeBatteryPercent,
-      chromeBottomStartText: input.page.chromeBottomStartText,
-      chromeBottomEndText: input.page.chromeBottomEndText,
-      chromeSessionVisible: false,
-      chromeSessionWidth: 0,
-      chromeSessionHeight: 0,
+      pageChrome: input.page.chrome,
+      showSessionChrome: false,
     });
   }
   .width(input.viewportWidth)
