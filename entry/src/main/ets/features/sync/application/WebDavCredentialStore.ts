@@ -2,12 +2,22 @@ import asset from '@ohos.security.asset';
 import util from '@ohos.util';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { StoredWebDavConfig } from './WebDavConfiguration';
 
 const MAX_PAYLOAD = 64 * 1024;
 const ASSET_SECRET_LIMIT = 1024;
 const RAW_BYTES_PER_CHUNK = 400;
 const MAX_CHUNKS = Math.ceil(MAX_PAYLOAD / RAW_BYTES_PER_CHUNK) + 2;
+
+export type StoredWebDavConfig = {
+  url: string;
+  user: string;
+  password: string;
+  backupPassword: string;
+  directory: string;
+  allowInsecureTls?: boolean;
+  /** Legacy migration input only. New Asset records never contain this field. */
+  bookshelfViewMode?: 'cover' | 'list';
+};
 
 export interface WebDavAssetEnvelope {
   formatVersion: number;

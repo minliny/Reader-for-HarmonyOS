@@ -8,7 +8,6 @@ import {
   zipOriginalSize,
 } from '../../../platform/backup/LocalRecoveryFile';
 import { HttpExecuteHost, type HttpBytesResponse } from '../../../platform/network/HttpExecuteHost';
-export { formatWebDavBackupDisplayTime as formatBackupDisplayTime } from './WebDavAutoBackupPolicy';
 
 export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;

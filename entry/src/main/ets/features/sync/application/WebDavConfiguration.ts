@@ -4,7 +4,9 @@ import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import preferences from '@ohos.data.preferences';
-import { WebDavCredentialStore, WebDavRecordFormatError, type WebDavAssetEnvelope, webDavUtf8 } from './WebDavCredentialStore';
+import { WebDavCredentialStore, WebDavRecordFormatError, type StoredWebDavConfig, type WebDavAssetEnvelope,
+  webDavUtf8 } from './WebDavCredentialStore';
+export type { StoredWebDavConfig } from './WebDavCredentialStore';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -43,17 +45,6 @@ export interface WebDavBackupJournal {
 }
 
 export type WebDavRestoreJournal = WebDavRestoreAnchor;
-
-export type StoredWebDavConfig = {
-  url: string;
-  user: string;
-  password: string;
-  backupPassword: string;
-  directory: string;
-  allowInsecureTls?: boolean;
-  /** Legacy migration input only. New Asset records never contain this field. */
-  bookshelfViewMode?: 'cover' | 'list';
-};
 
 export interface WebDavConfigIntent {
   version: 1;
