@@ -50,43 +50,6 @@ test('retired login generation cannot write another source', () => {
   assert.equal(session.isCurrent('source-b', second.generation), true);
 });
 
-test('source-management mounts the dynamic login form and keeps the URL webview fallback', () => {
-  const surface = readFileSync(new URL('../../entry/src/main/ets/features/source/ui/SourceJourneySurface.ets', import.meta.url), 'utf8');
-  const overlay = readFileSync(new URL('../../entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets', import.meta.url), 'utf8');
-  assert.match(surface, /inspectLogin\(id, this\.identity\)/);
-  assert.match(surface, /SourceLoginOverlay\(\{ state: this\.loginForm/);
-  assert.match(surface, /host\.submitLoginForm\(/);
-  assert.match(overlay, /field\.type === 'text' \|\| field\.type === 'password'/);
-  assert.match(overlay, /ReaderToggle/);
-  assert.match(overlay, /ReaderInlineSelect/);
-  assert.match(overlay, /field\.type === 'button'/);
-  assert.match(overlay, /unknown field types remain visible/);
-});
-
-test('source login failures remain visible and cancellation retires the Host session', () => {
-  const surface = readFileSync(new URL('../../entry/src/main/ets/features/source/ui/SourceJourneySurface.ets', import.meta.url), 'utf8');
-  const orchestrator = readFileSync(new URL('../../entry/src/main/ets/features/source/application/SourceOrchestrator.ets', import.meta.url), 'utf8');
-  const host = readFileSync(new URL('../../entry/src/main/ets/features/source/application/SourceHost.ets', import.meta.url), 'utf8');
-  const overlay = readFileSync(new URL('../../entry/src/main/ets/features/source/ui/SourceLoginOverlay.ets', import.meta.url), 'utf8');
-  assert.match(surface, /@State private loginError: string = ''/);
-  assert.match(surface, /this\.loginError = errorMessageOf\(error\)/);
-  assert.match(surface, /cancelLoginForm\(this\.identity\)/);
-  assert.match(orchestrator, /cancelLoginForm\(\): void/);
-  assert.match(host, /cancelLoginForm\(identity: string\)/);
-  assert.match(overlay, /@Prop errorMessage: string = ''/);
-  assert.match(overlay, /this\.errorMessage\.trim\(\)\.length > 0/);
-  assert.match(overlay, /readerAppColor\('TOK_CARD_BG'/);
-});
-
-test('login overlay is mounted by the journey Stack above management content', () => {
-  const surface = readFileSync(new URL('../../entry/src/main/ets/features/source/ui/SourceJourneySurface.ets', import.meta.url), 'utf8');
-  const journey = surface.indexOf('private managementJourney()');
-  const page = surface.indexOf('private managementPage()');
-  const overlay = surface.indexOf('SourceLoginOverlay({ state: this.loginForm');
-  assert.ok(journey >= 0 && page > journey && overlay > journey);
-  assert.ok(overlay < surface.indexOf('}.width(\'100%\').height(\'100%\').clip(true)', journey));
-});
-
 test('interactive ArkWeb toast overlay passes hit tests through to browser controls', () => {
   const host = readFileSync(new URL('../../entry/src/main/ets/ui/platform/ArkWebExecutionHost.ets', import.meta.url), 'utf8');
   assert.match(

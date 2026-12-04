@@ -10,7 +10,19 @@ import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabil
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
-import { SourceSwitchWindow } from './SourceSwitchWindow';
+import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
+import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
+import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { sourceSwitchCandidateKey } from '../../../common/SourceSwitchContracts';
+import { SourceSwitchProgress } from './SourceSwitchProgress';
+import { sourceSwitchCandidateMatches, sourceSwitchNovelChapter, sourceSwitchNovelDrawerHeight, sourceSwitchNovelLatency,
+  sourceSwitchNovelRowHeight, sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
 import { FrameCallback } from '@kit.ArkUI';
 
 class SourceSwitchSurfaceFrame extends FrameCallback {
@@ -34,11 +46,17 @@ export struct SourceSwitchPanel {
   private attachedScope: number = -1;
   private attachedSurface: SourceSwitchPresentation | undefined = undefined;
   private surfaceRevision: number = 0;
-  @Prop state: SourceSwitchPanelState;
+  @Prop @Watch('refreshRows') state: SourceSwitchPanelState;
+  @State private query: string = '';
+  @State private latestFirst: boolean = false;
+  private readonly rows = new ReaderArrayDataSource<SourceSwitchCandidate>();
   @Prop currentSourceId: string = '';
   @Prop bookTitle: string = '';
   @Prop author: string = '';
-  @Prop coverUrl: string = '';
+  @Prop @Watch('resetCover') coverUrl: string = '';
+  @State private coverFailed: boolean = false;
+  @State private pressed: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((id: string): void => { this.pressed = id; });
   @Prop currentSourceName: string = '';
   @Prop latestChapterTitle: string = '';
   @Prop currentChapterTitle: string = '';
@@ -56,9 +74,10 @@ export struct SourceSwitchPanel {
     (_candidate: SourceSwitchCandidate, _scopeId: number): void => {};
   onRollback: (scopeId: number) => void = (_scopeId: number): void => {};
 
-  aboutToAppear(): void { this.mounted = true; this.surfaceChanged(); }
+  aboutToAppear(): void { this.mounted = true; this.surfaceChanged(); this.refreshRows(); }
   aboutToDisappear(): void {
     this.mounted = false;
+    this.rowPress.cancel();
     this.surfaceRevision += 1;
     const surface = this.attachedSurface, attachment = this.attachment, scope = this.attachedScope;
     this.postSurfaceAction((): void => surface?.detachSurface(attachment, scope));
@@ -131,25 +150,29 @@ export struct SourceSwitchPanel {
         .onDisAppear((): void => this.surface?.surfacePartDisappeared(attachment, scopeId, 'scrim'))
         .onClick((): void => { if (this.isCurrent(scopeId)) this.onClose(scopeId); });
       }
-      SourceSwitchWindow({
-        showing: this.showing, surface: this.surface, surfaceAttachment: attachment, surfaceScope: scopeId,
-        state: this.state,
-        currentSourceId: this.currentSourceId,
-        bookTitle: this.bookTitle, author: this.author, coverUrl: this.coverUrl,
-        currentSourceName: this.currentSourceName, latestChapterTitle: this.latestChapterTitle,
-        currentChapterTitle: this.currentChapterTitle,
-        contentKind: this.contentKind,
-        allowCancelWhileSwitching: this.allowCancelWhileSwitching,
-        reduceMotion: this.reduceMotion, consumeTopInset: this.consumeTopInset,
-        onStop: (): void => { if (this.isCurrent(scopeId)) this.onStop(scopeId); },
-        onClose: (): void => { if (this.isCurrent(scopeId)) this.onClose(scopeId); },
-        onRetry: (): void => { if (this.isCurrent(scopeId)) this.onRetry(scopeId); },
-        onRefresh: (): void => { if (this.isCurrent(scopeId)) this.onRefresh(scopeId); },
-        onSelectCandidate: (candidate: SourceSwitchCandidate): void => {
-          if (this.isCurrent(scopeId)) this.onSelectCandidate(candidate, scopeId);
-        },
-        onRollback: (): void => { if (this.isCurrent(scopeId)) this.onRollback(scopeId); },
-      });
+      if (this.showing && this.state.kind === 'switching') {
+        SourceSwitchProgress({
+          sourceName: this.currentSourceName,
+          chapterTitle: this.currentChapterTitle,
+          reduceMotion: this.reduceMotion,
+          allowCancel: this.allowCancelWhileSwitching,
+          onCancel: (): void => { if (this.isCurrent(scopeId)) this.onClose(scopeId); },
+        }).transition(TransitionEffect.OPACITY.animation(motionAnimateParam('app.sheet.close')),
+          (entering: boolean): void => this.surface?.surfaceTransitionFinished(attachment, scopeId, 'progress', entering))
+          .onAppear((): void => this.surface?.surfacePartAppeared(attachment, scopeId, 'progress'))
+          .onDisAppear((): void => this.surface?.surfacePartDisappeared(attachment, scopeId, 'progress'));
+      } else if (this.showing) {
+        ReaderBoundedSurface({ specId: 'source-switch-drawer', surfaceWidth: this.drawerWidth(),
+          surfaceHeight: this.drawerHeight(), placement: this.sideDrawer() ? 'side' : 'bottom',
+          body: (): void => this.drawer(scopeId, attachment) })
+          .transition(this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) :
+            TransitionEffect.asymmetric(
+              TransitionEffect.move(this.sideDrawer() ? TransitionEdge.END : TransitionEdge.BOTTOM).animation(motionAnimateParam('app.sheet.open')),
+              TransitionEffect.move(this.sideDrawer() ? TransitionEdge.END : TransitionEdge.BOTTOM).animation(motionAnimateParam('app.sheet.close'))),
+            (entering: boolean): void => this.surface?.surfaceTransitionFinished(attachment, scopeId, 'drawer', entering))
+          .onAppear((): void => this.surface?.surfacePartAppeared(attachment, scopeId, 'drawer'))
+          .onDisAppear((): void => this.surface?.surfacePartDisappeared(attachment, scopeId, 'drawer'));
+      }
     }.width('100%').height('100%')
       .focusScopeId(`reader-source-scope:${scopeId}:${attachment}`, true, false)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
@@ -157,5 +180,121 @@ export struct SourceSwitchPanel {
           intercepts: this.acceptsInput(), closeDurationMs: this.reduceMotion ? READER_REDUCED_FADE_MS : READER_SHEET_CLOSE_MS } as LayoutInvariantTag : undefined)
       .accessibilityLevel(this.acceptsInput() ? 'auto' : 'no-hide-descendants')
       .hitTestBehavior(this.acceptsInput() ? HitTestMode.Default : HitTestMode.None);
+  }
+
+  private sideDrawer(): boolean {
+    const window = ReaderWindowCoordinator.metrics().windowRect;
+    return window.width > 780 && window.width > window.height;
+  }
+
+  private drawerWidth(): number {
+    const width = ReaderWindowCoordinator.metrics().windowRect.width;
+    return this.sideDrawer() ? Math.min(520, width * .48) : width;
+  }
+
+  private drawerHeight(): number {
+    const metrics = ReaderWindowCoordinator.metrics();
+    return sourceSwitchNovelDrawerHeight(metrics.windowRect.height,
+      this.consumeTopInset ? readerStableInteractiveSafeTop(metrics) : 0, this.sideDrawer());
+  }
+
+  private resetCover(): void { this.coverFailed = false; }
+
+  private coverFailure(attachment: number, scopeId: number): () => void {
+    const url = this.coverUrl;
+    return (): void => {
+      if (this.isCurrent(scopeId) && this.attachment === attachment && this.coverUrl === url) this.coverFailed = true;
+    };
+  }
+
+  private refreshRows(): void {
+    if (this.state.kind !== 'candidates') {
+      this.rows.replaceRows([]);
+      return;
+    }
+    const matching = this.state.candidates.filter((row: SourceSwitchCandidate): boolean => sourceSwitchCandidateMatches(row, this.query));
+    this.rows.replaceRows(this.latestFirst ? sourceSwitchOrderByChapter(matching, this.state.allowCachedLatency) :
+      sourceSwitchOrderByLatency(matching, this.state.allowCachedLatency));
+  }
+
+  @Builder
+  private drawer(scopeId: number, attachment: number) {
+    Column({ space: 8 }) {
+      Row() {
+        Text('更换书源').id(`reader-source-heading:${scopeId}:${attachment}:0`)
+          .fontSize(20).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
+        ReaderButton({ label: '关闭', focusId: `reader-source-close:${scopeId}:${attachment}:0`, variant: 'tonal',
+          actionEnabled: this.isCurrent(scopeId),
+          onAction: (): void => { if (this.isCurrent(scopeId)) this.onClose(scopeId); } });
+      }.width('100%');
+      Row({ space: 10 }) {
+        if (!this.coverFailed && bookCoverDisplayUrl(this.coverUrl) !== undefined) {
+          Image(bookCoverDisplayUrl(this.coverUrl) ?? '').width(45).height(60).objectFit(ImageFit.Cover)
+            .borderRadius(6).onError(this.coverFailure(attachment, scopeId));
+        } else {
+          NoCoverCover({ coverWidth: 45, coverHeight: 60, glyph: this.bookTitle, author: this.author,
+            kindLabel: this.contentKind === 'manga' ? '漫画' : '小说' });
+        }
+        Column({ space: 4 }) {
+          Text(this.author.length > 0 ? `${this.bookTitle} · ${this.author}` : this.bookTitle)
+            .fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(2).width('100%');
+          Text(this.currentChapterTitle || this.latestChapterTitle).fontSize(12)
+            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).maxLines(1).width('100%');
+        }.layoutWeight(1);
+      }.width('100%');
+      if (this.state.kind === 'candidates') {
+        TextInput({ text: this.query, placeholder: '筛选书源或章节' }).onChange((value: string): void => {
+          if (this.isCurrent(scopeId)) { this.query = value; this.refreshRows(); }
+        });
+        Row({ space: 8 }) {
+          ReaderButton({ label: this.latestFirst ? '最新章优先' : '延迟优先', variant: 'tonal',
+            onAction: (): void => { if (this.isCurrent(scopeId)) { this.latestFirst = !this.latestFirst; this.refreshRows(); } } });
+          ReaderButton({ label: this.state.refreshing ? '停止' : '重查', variant: 'tonal',
+            onAction: (): void => {
+              if (!this.isCurrent(scopeId)) return;
+              if (this.state.kind === 'candidates' && this.state.refreshing) this.onStop(scopeId); else this.onRefresh(scopeId);
+            } });
+        }.width('100%');
+        if (this.state.sweep !== undefined && this.state.refreshing) {
+          ReaderPageState({ variant: 'inline', loading: true, padded: false, message: `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` });
+        }
+        if (this.state.refreshError !== undefined) ReaderPageState({ variant: 'inline', message: this.state.refreshError, padded: false });
+        List({ space: 4 }) {
+          LazyForEach(this.rows, (source: SourceSwitchCandidate): void => {
+            ListItem() {
+              Row() {
+                Column() {
+                  Text(source.sourceName || source.sourceId).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).maxLines(1);
+                  Text(`${sourceSwitchNovelChapter(source)} · ${sourceSwitchNovelLatency(source, this.state.kind === 'candidates' && this.state.allowCachedLatency === true)}`)
+                    .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).fontSize(11).maxLines(1);
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+              }.width('100%').padding({ left: 12, right: 10 }).constraintSize({ minHeight: sourceSwitchNovelRowHeight(1) })
+                .accessibilityGroup(true).accessibilityText(source.sourceName || source.sourceId).accessibilitySelected(source.isCurrent === true)
+                .enabled(this.isCurrent(scopeId) && source.isCurrent !== true)
+                .backgroundColor(this.pressed === sourceSwitchCandidateKey(source.sourceId, source.bookUrl)
+                  ? readerAppColor('app.sourceSwitch.selectedRow', this.appThemeScheme) : Color.Transparent)
+                .onTouch((event: TouchEvent): void => this.rowPress.observe(event, sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
+                  this.isCurrent(scopeId) && source.isCurrent !== true))
+                .onClick((): void => {
+                  if (this.isCurrent(scopeId) && source.isCurrent !== true) this.onSelectCandidate(source, scopeId);
+                });
+            }
+          }, (source: SourceSwitchCandidate): string => sourceSwitchCandidateKey(source.sourceId, source.bookUrl));
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Off).onScrollStart((): void => this.rowPress.cancel());
+      } else if (this.state.kind === 'discovering') {
+        ReaderPageState({ title: '正在查找书源', loading: true,
+          message: this.state.sweep === undefined ? '' : `已检查 ${this.state.sweep.checked} / ${this.state.sweep.total}` });
+        ReaderButton({ label: '停止', variant: 'tonal', onAction: (): void => { if (this.isCurrent(scopeId)) this.onStop(scopeId); } });
+      } else if (this.state.kind === 'failure' || this.state.kind === 'discoveryError') {
+        ReaderPageState({ title: this.state.kind === 'failure' ? '请核对换源结果' : '查找书源失败', message: this.state.message,
+          actionLabel: this.state.kind === 'failure' && this.state.reconcile ? '核对结果' : '重试',
+          secondaryActionLabel: this.state.kind === 'failure' && this.state.transactionId !== undefined ? '换回原书源' : '',
+          onAction: (): void => { if (this.isCurrent(scopeId)) this.onRetry(scopeId); },
+          onSecondaryAction: (): void => { if (this.isCurrent(scopeId)) this.onRollback(scopeId); } });
+      } else {
+        ReaderPageState({ title: this.state.kind === 'success' ? '换源已确认' : '暂无可用书源', actionLabel: '重查',
+          onAction: (): void => { if (this.isCurrent(scopeId)) this.onRetry(scopeId); } });
+      }
+    }.width('100%').height('100%').padding({ left: 16, top: 12, right: 16, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) + 12 });
   }
 }

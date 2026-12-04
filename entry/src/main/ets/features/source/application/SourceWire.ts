@@ -1,5 +1,10 @@
+import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import type { SourceSwitchCommitParams, SourceSwitchCommittedOutcome, SourceSwitchNewTocEntry,
+  SourceSwitchRollbackResult } from '../../../common/SourceSwitchContracts';
 import type { JsonObject } from '@reader/core-harmony';
 import type { SourceHttpDiagnosticRecord } from '../../../platform/network/HttpExecuteHost';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import { httpUrlHostname, isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
 import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from '../../../common/SourceLoginSession';
 import type {
@@ -18,33 +23,31 @@ import type {
   SourceGroupCatalogData,
   SourceGroupMembership,
   SourceGroupMutateData,
+  SourceGroupMutateParams,
   SourceGroupRecord,
   SourceGroupedImportOutcome,
   SourceGroupedImportPlan,
   SourceGroupedImportRow,
   SourceImportFailure,
+  SourceGroupedImportPreview,
+  SourceImportCandidate,
+  SourceSubscriptionDocument,
+  SourceSubscriptionItem,
 } from '../../../common/SourceContracts';
 
-export interface OfflineDetectSourceLike {
-  readonly sourceId: string;
-  readonly baseUrl: string;
-  readonly name: string;
-  readonly group?: string;
-  readonly enabled: boolean;
-  readonly enabledExplore: boolean;
-  readonly sourceVersion?: string;
-}
+export const PUBLIC_OFFLINE_DETECT_SOURCE_URL: string = 'https://offline-detect.reader-phase1.invalid/';
+const PUBLIC_OFFLINE_DETECT_SOURCE_NAME: string = 'Reader Phase 1 Offline Detect';
+const PUBLIC_OFFLINE_DETECT_GROUP: string = 'Phase1 Offline Detect';
+export const OFFLINE_DETECT_CORE_REASON: string =
+  'L2: cannot build search request: cannot auto-build searchRequest: source.searchUrl is empty';
 
-export type SourceOfflineDetectMatcher = (source: OfflineDetectSourceLike, raw: JsonObject) => boolean;
-
-let offlineDetectMatcher: SourceOfflineDetectMatcher | undefined;
-
-export function registerSourceOfflineDetectMatcher(matcher: SourceOfflineDetectMatcher): void {
-  offlineDetectMatcher = matcher;
-}
-
-function matchesSourceOfflineDetectFixture(source: OfflineDetectSourceLike, raw: JsonObject): boolean {
-  return offlineDetectMatcher !== undefined ? offlineDetectMatcher(source, raw) : false;
+export function sourceVerificationOfflineDetectFixture(source: BookSource, raw: JsonObject): boolean {
+  return source.sourceId === PUBLIC_OFFLINE_DETECT_SOURCE_URL && source.baseUrl === PUBLIC_OFFLINE_DETECT_SOURCE_URL &&
+    source.name === PUBLIC_OFFLINE_DETECT_SOURCE_NAME && source.group === PUBLIC_OFFLINE_DETECT_GROUP &&
+    !source.enabled && !source.enabledExplore && (source.sourceVersion?.length ?? 0) > 0 &&
+    raw['bookSourceUrl'] === PUBLIC_OFFLINE_DETECT_SOURCE_URL && raw['bookSourceName'] === PUBLIC_OFFLINE_DETECT_SOURCE_NAME &&
+    raw['bookSourceGroup'] === PUBLIC_OFFLINE_DETECT_GROUP && raw['bookSourceType'] === 0 &&
+    raw['enabled'] === false && raw['enabledExplore'] === false && Object.keys(raw).length === 6;
 }
 
 export function requireKeys(value: JsonObject, allowed: string[], label: string): void {
@@ -235,7 +238,7 @@ export function decodeSourceList(
     if (sourceVersion !== undefined) entry.sourceVersion = sourceVersion;
     if (sourceId === 'https://offline-detect.reader-phase1.invalid/' && probeEnabled &&
       rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource) &&
-      matchesSourceOfflineDetectFixture(entry, rawBookSource as JsonObject) &&
+      sourceVerificationOfflineDetectFixture(entry, rawBookSource as JsonObject) &&
       supportsCheckModeV1) {
       entry.offlineDetectReportVersion = supportedReportVersion;
     }
@@ -292,6 +295,16 @@ export function decodeSourceGroupCatalog(data: JsonObject): SourceGroupCatalogDa
     memberships.push({ sourceId, groupId, locallyAssigned });
   }
   return { version: 1, revision: revision as number, groups, memberships };
+}
+
+export function encodeGroupMutation(input: SourceGroupMutateParams): JsonObject {
+  const params: JsonObject = { expectedRevision: input.expectedRevision, action: input.action };
+  if ((input.action === 'rename' || input.action === 'delete') && input.groupId !== undefined) params['groupId'] = input.groupId;
+  if ((input.action === 'create' || input.action === 'rename') && input.name !== undefined) params['name'] = input.name.trim();
+  if (input.action === 'assign' && input.sourceIds !== undefined) params['sourceIds'] = input.sourceIds.slice();
+  if (input.action === 'delete') params['targetGroupId'] = '';
+  else if (input.action === 'assign' && input.targetGroupId !== undefined) params['targetGroupId'] = input.targetGroupId;
+  return params;
 }
 
 export function readGroupMutation(params: JsonObject, data: JsonObject): SourceGroupMutateData {
@@ -768,5 +781,217 @@ function readCheckReport(
     steps: parsed,
     executionOptions,
     executionOptionsDigest,
+  };
+}
+
+export const MAX_BOOK_SOURCE_DOCUMENT_ENTRIES = 5000;
+
+export interface SourceParsedUrl {
+  protocol: string;
+  hostname: string;
+}
+
+export function parseBookSourceDocument(text: string): unknown[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (error) {
+    const message = errorMessageOf(error);
+    throw new Error(`Book-source document is not valid JSON: ${message}`);
+  }
+  const rawSources: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  if (rawSources.length === 0) {
+    throw new Error('Book-source document contains no sources');
+  }
+  if (rawSources.length > MAX_BOOK_SOURCE_DOCUMENT_ENTRIES) {
+    throw new Error(
+      `Book-source document exceeds ${MAX_BOOK_SOURCE_DOCUMENT_ENTRIES} source limit`,
+    );
+  }
+  return rawSources;
+}
+
+export function requireBookSourceObject(value: unknown, index: number): JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`Book-source document item ${index + 1} must be a JSON object`);
+  }
+  const source = value as JsonObject;
+  for (const field of ['bookSourceName', 'searchUrl', 'bookSourceGroup']) {
+    if (source[field] !== undefined && source[field] !== null && typeof source[field] !== 'string') {
+      throw new Error(`第 ${index + 1} 项的 ${field} 应为文字`);
+    }
+  }
+  for (const field of ['ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent']) {
+    let rule: unknown = source[field];
+    // Legacy exports encode a rule object as JSON text, or use [] for an
+    // absent rule. Validate that envelope without rewriting the source.
+    if (typeof rule === 'string') {
+      try {
+        rule = JSON.parse(rule) as unknown;
+      } catch (_) {
+        throw new Error(`第 ${index + 1} 项的 ${field} 包含无效 JSON`);
+      }
+    }
+    if (Array.isArray(rule) && rule.length === 0) continue;
+    if (rule !== undefined && rule !== null &&
+      (typeof rule !== 'object' || Array.isArray(rule))) {
+      throw new Error(`第 ${index + 1} 项的 ${field} 应为规则对象`);
+    }
+  }
+  return value as JsonObject;
+}
+
+export function requireBookSourceUrl(bookSource: JsonObject, index: number): string {
+  const value = bookSource['bookSourceUrl'];
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(
+      `Book-source document item ${index + 1} requires a non-empty bookSourceUrl`,
+    );
+  }
+  // Import-time SSRF gate (P1-5): a source primary key must be an http(s)
+  // URL on a public host, judged by the shared HttpTransportPolicy byte
+  // rules. IP literals (private/loopback/link-local, and non-canonical
+  // numeric forms) are rejected here; domains are only shape-checked — the
+  // authoritative per-request gate lives in HttpExecuteHost, which resolves
+  // DNS before every fetch.
+  const hostname = httpUrlHostname(value);
+  if (hostname === undefined || isPrivateNetworkTarget(hostname)) {
+    throw new Error(
+      `Book-source document item ${index + 1} bookSourceUrl must be an http(s) URL on a public host`,
+    );
+  }
+  return value;
+}
+
+export function prepareImportCandidate(
+  value: unknown,
+  index: number,
+  parseUrl: (rawUrl: string) => SourceParsedUrl,
+): SourceImportCandidate {
+  const bookSource = requireBookSourceObject(value, index);
+  const sourceId = requireBookSourceUrl(bookSource, index).trim();
+  // The Legado remark belongs to the published identity, not the network URL.
+  const networkUrl = sourceId.split('#')[0];
+  try {
+    if (/\s/.test(networkUrl)) throw new Error('invalid address');
+    const parsed = parseUrl(networkUrl);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      isPrivateNetworkTarget(parsed.hostname)) {
+      throw new Error('invalid address');
+    }
+  } catch (_) {
+    throw new Error(`第 ${index + 1} 项的 bookSourceUrl 需要有效的公开 HTTP(S) 地址`);
+  }
+  const name = optionalString(bookSource, 'bookSourceName')?.trim() ?? '';
+  const category = classifyReaderSource({
+    bookSourceType: bookSource['bookSourceType'],
+    name,
+    group: optionalString(bookSource, 'bookSourceGroup'),
+    sourceId,
+    baseUrl: sourceId,
+  });
+  const supported = category === 'novel' || category === 'comic';
+  if (supported && name.length === 0) throw new Error(`第 ${index + 1} 项需要书源名称`);
+  return { index, sourceId, bookSource, name: name.length > 0 ? name : sourceId, category, supported };
+}
+
+interface SourceDocumentRows<T> { items: T[]; failures: SourceImportFailure[]; }
+
+function readSourceDocument<T>(text: string, read: (value: unknown, index: number) => T): SourceDocumentRows<T> {
+  const document = parseBookSourceDocument(text), items: T[] = [], failures: SourceImportFailure[] = [];
+  for (let index = 0; index < document.length; index++) {
+    try { items.push(read(document[index], index)); }
+    catch (error) { failures.push({ index, sourceId: '', message: errorMessageOf(error) }); }
+  }
+  return { items, failures };
+}
+
+export function prepareGroupedSourceDocument(text: string, parseUrl: (rawUrl: string) => SourceParsedUrl): SourceGroupedImportPreview {
+  const rows = readSourceDocument(text, (value: unknown, index: number): SourceImportCandidate => prepareImportCandidate(value, index, parseUrl));
+  return { items: rows.items, failures: rows.failures,
+    filteredUnsupportedCount: rows.items.filter((row: SourceImportCandidate): boolean => !row.supported).length };
+}
+
+export function prepareSubscriptionDocument(text: string): SourceSubscriptionDocument {
+  return readSourceDocument(text, (value: unknown, index: number): SourceSubscriptionItem => {
+    const bookSource = requireBookSourceObject(value, index);
+    return { index, sourceId: requireBookSourceUrl(bookSource, index), bookSource };
+  });
+}
+
+export function decodeShelfBook(value: unknown): ShelfBook {
+  const book = requireObject(value, 'source.switch book');
+  return {
+    sourceId: requiredString(book, 'sourceId'),
+    bookId: requiredString(book, 'bookId'),
+    title: requiredString(book, 'title'),
+    // Core permits an empty author when it has no metadata.
+    author: requiredString(book, 'author', true),
+    addedAt: requiredNumber(book, 'addedAt'),
+    coverUrl: optionalString(book, 'coverUrl'),
+    intro: optionalString(book, 'intro'),
+    lastChapter: optionalString(book, 'lastChapter'),
+    lastReadAt: typeof book['lastReadAt'] === 'number' ? book['lastReadAt'] as number : undefined,
+  };
+}
+
+export function requiredString(value: JsonObject, key: string, allowEmpty: boolean = false): string {
+  const candidate = value[key];
+  if (typeof candidate !== 'string' || (!allowEmpty && candidate.length === 0)) {
+    throw new Error(`source.switch protocol returned invalid ${key}`);
+  }
+  return candidate;
+}
+
+export function requiredNumber(value: JsonObject, key: string): number {
+  const candidate = value[key];
+  if (typeof candidate !== 'number' || !Number.isInteger(candidate)) {
+    throw new Error(`source.switch protocol returned invalid ${key}`);
+  }
+  return candidate;
+}
+
+export function decodeMatchedChapter(value: unknown): SourceSwitchNewTocEntry {
+  const chapter = requireObject(value, 'source.switch matchedChapter');
+  return {
+    chapterId: requiredString(chapter, 'chapterId'),
+    chapterTitle: requiredString(chapter, 'chapterTitle'),
+    chapterUrl: requiredString(chapter, 'chapterUrl'),
+    order: requiredNumber(chapter, 'order'),
+  };
+}
+
+
+export function decodeSwitchCommitReceipt(data: JsonObject, params: SourceSwitchCommitParams): SourceSwitchCommittedOutcome {
+  const transactionId = requiredString(data, 'transactionId');
+  if (params.operationId !== undefined && transactionId !== params.operationId) throw new Error('source switch returned another caller identity');
+  if (data['phase'] !== 'pending') {
+    throw new Error('source.switch.commit returned an invalid phase');
+  }
+  const matchedChapter = decodeMatchedChapter(data['matchedChapter']);
+  const book = decodeShelfBook(data['book']);
+  if (book.sourceId !== params.target.sourceId || book.bookId !== params.target.bookId ||
+    !params.newToc.some((entry): boolean => entry.chapterId === matchedChapter.chapterId &&
+      entry.chapterTitle === matchedChapter.chapterTitle && entry.chapterUrl === matchedChapter.chapterUrl &&
+      entry.order === matchedChapter.order)) {
+    throw new Error('source.switch.commit returned another book or an unadmitted chapter');
+  }
+  return {
+    status: 'success',
+    book,
+    matchedChapter,
+    transactionId,
+  };
+}
+
+export function decodeSwitchRollbackReceipt(data: JsonObject, transactionId: string): SourceSwitchRollbackResult {
+  if (data['transactionId'] !== transactionId || data['phase'] !== 'rolledBack' ||
+    typeof data['changed'] !== 'boolean') {
+    throw new Error('source.switch.rollback returned an invalid transaction result');
+  }
+  return {
+    transactionId,
+    changed: data['changed'] as boolean,
+    restoredBook: decodeShelfBook(data['restoredBook']),
   };
 }

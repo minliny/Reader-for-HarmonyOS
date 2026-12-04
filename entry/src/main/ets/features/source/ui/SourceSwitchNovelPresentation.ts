@@ -1,21 +1,7 @@
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import { SOURCE_SWITCH_VISUAL as visual } from '../../../ui/patterns/SourceSwitchVisual.ts';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming.ts';
-import { readerCompactSearchHeight, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';
-
-export { sourceSwitchSearchLatency };
-
-/** The approved native two-glyph refresh/stop variant uses the base visual
- * typography, icon and padding. The older reference uses a four-glyph slot. */
-export const SOURCE_SWITCH_DISCOVERY_ACTION = {
-  refreshLabel: '重查',
-  stopLabel: '停止',
-  minimumWidth: 58,
-  compactMinimumWidth: 52,
-  labelReserve: 4,
-};
-
-export const SOURCE_SWITCH_FILTER_GAP = 4;
+import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 
 export function sourceSwitchNovelFilterRowHeight(fontScale: number): number {
   return readerCompactSearchHeight(32, visual.discoveryActionLineHeight, fontScale);
@@ -37,11 +23,8 @@ export function sourceSwitchNovelLatency(candidate: SourceSwitchCandidate, allow
   const latency = sourceSwitchSearchLatency(candidate, allowCachedLatency);
   return latency === undefined ? '—' : `${Math.round(latency)} ms`;
 }
-export function sourceSwitchNovelScale(fontScale: number): number {
+function sourceSwitchNovelScale(fontScale: number): number {
   return Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
-}
-export function sourceSwitchNovelCompact(height: number): boolean {
-  return Number.isFinite(height) && height > 0 && height < visual.shortHeightThreshold;
 }
 export function sourceSwitchNovelDrawerHeight(height: number, safeTop: number, side: boolean = false): number {
   const available = Number.isFinite(height) ? Math.max(0, height) : 0;
@@ -57,7 +40,7 @@ export function sourceSwitchCandidateMatches(candidate: SourceSwitchCandidate, q
 
 /** Recognize a chapter number only when it is marked as a chapter. A date or
  * bare number inside prose does not give the candidate a fabricated rank. */
-export function sourceSwitchChapterOrdinal(title: string): number {
+function sourceSwitchChapterOrdinal(title: string): number {
   const match = /(?:第\s*)?([0-9]+|[零〇一二两兩三四五六七八九十百千万萬]+)\s*[章话話回节節]/u.exec(title.normalize('NFKC'));
   if (match === null) return 0;
   const numeric = Number(match[1]);
@@ -100,53 +83,4 @@ export function sourceSwitchNovelBookHeight(fontScale: number): number {
   return scale === 1 ? visual.bookHeight : Math.max(visual.bookHeight,
     visual.bookPaddingY * 2 + (visual.bookTitleLineHeight + visual.authorLineHeight + visual.metadataLineHeight + 6) * scale +
     sourceSwitchNovelFilterRowHeight(scale) + 8);
-}
-export function sourceSwitchNovelHeadingHeight(fontScale: number): number {
-  return Math.max(visual.headingHeight, visual.titleLineHeight * sourceSwitchNovelScale(fontScale));
-}
-export function sourceSwitchNovelDiscoveryCompact(width: number, fontScale: number): boolean {
-  return width / Math.max(1, sourceSwitchNovelScale(fontScale)) <= visual.discoveryCompactWidthThreshold;
-}
-export function sourceSwitchNovelDiscoveryPrefixVisible(width: number, fontScale: number): boolean {
-  return width / Math.max(1, sourceSwitchNovelScale(fontScale)) > visual.discoveryPrefixWidthThreshold;
-}
-export function sourceSwitchNovelDiscoveryActionWidth(width: number, fontScale: number): number {
-  const compact = sourceSwitchNovelDiscoveryCompact(width, fontScale);
-  const scale = sourceSwitchNovelScale(fontScale);
-  const fontSize = compact ? visual.compactDiscoveryActionFontSize : visual.discoveryActionFontSize;
-  const paddingX = compact ? visual.compactDiscoveryActionPaddingX : visual.discoveryActionPaddingX;
-  const action = SOURCE_SWITCH_DISCOVERY_ACTION;
-  const labelWidth = Math.max(action.refreshLabel.length, action.stopLabel.length) * fontSize * scale;
-  const minimum = compact ? action.compactMinimumWidth : action.minimumWidth;
-  return Math.ceil(Math.max(minimum,
-    labelWidth + visual.discoveryActionIconSize + visual.discoveryActionGap + 2 * paddingX + action.labelReserve));
-}
-export function sourceSwitchNovelDiscoveryActionVisibleHeight(fontScale: number): number {
-  const scale = sourceSwitchNovelScale(fontScale);
-  return Math.max(visual.discoveryActionVisibleHeight, Math.ceil(visual.discoveryActionLineHeight * scale + 8));
-}
-export function sourceSwitchNovelDiscoveryActionHitHeight(fontScale: number): number {
-  return Math.max(visual.discoveryActionMinHeight,
-    sourceSwitchNovelDiscoveryActionVisibleHeight(fontScale) + visual.discoveryActionInsetY * 2);
-}
-export function sourceSwitchNovelDiscoveryToolbarHeight(fontScale: number, narrow: boolean): number {
-  const scale = sourceSwitchNovelScale(fontScale);
-  const countLine = Math.max(visual.discoveryCountLineHeight,
-    narrow ? visual.narrowDiscoveryStatusLineHeight : visual.discoveryStatusLineHeight);
-  return Math.max(visual.discoveryHeight, (countLine + visual.discoveryPhaseLineHeight) * scale,
-    sourceSwitchNovelDiscoveryActionHitHeight(scale));
-}
-export function sourceSwitchNovelDiscoveryHeight(fontScale: number, narrow: boolean): number {
-  return sourceSwitchNovelDiscoveryToolbarHeight(fontScale, narrow) + visual.discoveryBottomGap;
-}
-export function sourceSwitchNovelColumnHeight(fontScale: number, compact: boolean): number {
-  return Math.max(compact ? visual.compactColumnHeight : visual.columnHeight,
-    visual.columnLineHeight * sourceSwitchNovelScale(fontScale) + visual.columnTextPaddingY);
-}
-export function sourceSwitchNovelFooterHeight(fontScale: number, compact: boolean): number {
-  return Math.max(compact ? visual.compactFooterHeight : visual.footerHeight,
-    visual.footerLineHeight * sourceSwitchNovelScale(fontScale) + visual.footerTextPaddingY);
-}
-export function sourceSwitchNovelTimingWidth(fontScale: number, narrow: boolean): number {
-  return (narrow ? visual.narrowTimingColumnWidth : visual.timingColumnWidth) * Math.max(1, sourceSwitchNovelScale(fontScale));
 }

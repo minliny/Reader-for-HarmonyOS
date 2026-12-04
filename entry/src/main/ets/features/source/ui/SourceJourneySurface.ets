@@ -1,861 +1,962 @@
-import type { AnimatorResult } from '@ohos.animator';
 import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
-import { motionSpecGet, readerMotionStandardCurve } from '../../../ui/foundation/MotionSpec';
-import { SourceManagementPage } from './SourceManagementPage';
-import { SourceToolsPage } from './SourceToolsPage';
-import { SourceV9TransferPage } from './SourceV9TransferPage';
-import { SourceV9GroupsPage } from './SourceV9GroupsPage';
-import { SourceV9CheckDialog } from './SourceV9CheckDialog';
+import { TOK_CONTENT_MAX_W_TABLET } from '../../../ui/foundation/ReaderLayoutTokens';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
-import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
+import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
+import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition,
-  readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
+import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
+import { readerBeginTransition } from '../../../ui/foundation/ReaderTransitionSignals';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
+import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { readerDetailSceneOpacity, readerRouteMotionPose } from '../../../app/navigation/ReaderRouteMotionModel';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookSource, SourceCheckOutcome, SourceGroupCatalogData,
-  SourceGroupMutateParams, SourceGroupRecord } from '../../../common/SourceContracts';
-import type { SourceV9CheckOptions } from '../application/SourceOrchestrator';
-import type { SourceV9ImportedReport } from '../application/SourceV9TransferState';
-import type { SourceV9ConfirmedImport } from '../application/SourceV9TransferOwner';
-import { sourceV9BlocksOuterBackPreview, sourceV9ForegroundPane, sourceV9GroupRows, sourceV9PaneTransition,
-  sourceV9ParentView, sourceV9Supports, type SourceV9ForegroundPane, type SourceV9ListAction,
-  type SourceV9View } from '../presentation/SourceManagementV9';
-import type { SourceToolsSelection } from '../application/SourceToolsOrchestrator';
-import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
-import { SourceLoginOverlay } from './SourceLoginOverlay';
+import type { BookSource, SourceCheckOutcome, SourceGroupRecord, SourceGroupMutateParams,
+  SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceLoginField, SourceCheckReportStep, SourceDebugLog } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
+import type { ManagedRuleSubscription, RuleSourceChange, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
+import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
+  type SourceManagementSnapshot } from '../application/SourceOrchestrator';
+import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
-import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
-interface SourceJourneyPaneOpening {
-  readonly pane: SourceV9ForegroundPane;
-  readonly generation: number;
-  readonly importSearchAction?: () => void;
-}
-
-interface SourceJourneyPaneMotion {
-  readonly actor: SourceV9View;
-  readonly popping: boolean;
-  readonly coverage: number;
-  readonly width: number;
-  readonly reduced: boolean;
-}
-
-let sourceJourneySurfaceChromeSeq: number = 0;
+type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
+let sourceFocusGeneration: number = 0;
 
 @Component
 export struct SourceJourneySurface {
-  @StorageLink('readerAppScheme') @Watch('syncOverlayChrome') private scheme: string = 'day';
+  @StorageLink('readerAppScheme') private scheme: string = 'day';
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop reduceMotion: boolean = false;
   @Prop inputEnabled: boolean = true;
   presentation: SourceJourneyPresentation = new SourceJourneyPresentation();
-  /** Captured by the opening's keyed root builder. Stale nodes keep the old lease. */
   identity: string = '';
   showingTools: boolean = false;
   isInputAllowed: (() => boolean) | undefined = undefined;
   onBack: () => void = (): void => {};
-  onBackPreviewBlocked: (blocked: boolean) => void = (): void => {};
+  onBackPreviewBlocked: (blocked: boolean) => void = (_blocked: boolean): void => {};
   captureImportSearchAction: (() => (() => void) | undefined) | undefined = undefined;
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string) => void =
     (_handler: (() => boolean) | undefined, _identity: string): void => {};
   onToolsTemporaryBackBridge: ((handler: (() => boolean) | undefined, identity: string) => void) | undefined = undefined;
   onShowDeleteAlert: (options: ReaderNativeAlertOptions, current: () => boolean) => void =
     (_options: ReaderNativeAlertOptions, _current: () => boolean): void => {};
-  @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
-  @State @Watch('publishBackPreviewOwnership') private pane: SourceV9View = 'list';
-  @State private paneOpening: SourceJourneyPaneOpening | undefined = undefined;
-  @State private paneMotion: SourceJourneyPaneMotion | undefined = undefined;
-  @State private catalog: SourceGroupCatalogData | undefined = undefined;
-  @State private catalogError: string = '';
-  @State private projectedRows: BookSource[] = [];
-  @State private detailGroupId: string | undefined = undefined;
-  @State @Watch('publishBackPreviewOwnership') private moveSourceIds: string[] = [];
-  @State @Watch('syncOverlayChrome') private moveCatalogLoading: boolean = false;
-  @State @Watch('syncOverlayChrome') private moveCatalogError: boolean = false;
-  @State @Watch('publishBackPreviewOwnership') private deleteSourceIds: string[] = [];
-  @State private listDialogGeneration: number = 0;
-  @State private paneRect: ReaderRectVp | undefined = undefined;
-  @State @Watch('publishBackPreviewOwnership') private checkSourceIds: string[] = [];
-  @State private checkTitle: string = '';
-  @State private checkBatch: boolean = false;
-  @State @Watch('publishBackPreviewOwnership') private loginForm: SourceLoginFormState | undefined = undefined;
-  @State private loginError: string = '';
-  @State private batchApplied: number = 0;
-  @State private ungroupedBatchIds: string[] = [];
-  private catalogGeneration: number = 0;
-  private listBack: (() => boolean) | undefined = undefined;
-  private listOwnsBackPreview: boolean = false;
-  private paneBack: (() => boolean) | undefined = undefined;
-  private moveBack: (() => boolean) | undefined = undefined;
-  private paneGeneration: number = 0;
-  private motionGeneration: number = 0;
-  private paneAnimator: AnimatorResult | undefined = undefined;
-  private paneMotionDeadline: number = -1;
-  private checkBack: (() => boolean) | undefined = undefined;
-  private unsubscribe: (() => void) | undefined;
-  private mounted: boolean = false;
-  private lastGroupSourcesRef: BookSource[] | undefined = undefined;
-  private lastGroupCatalogRef: SourceGroupCatalogData | undefined = undefined;
-  private readonly chromeClaimToken: string = `source-journey-surface:${++sourceJourneySurfaceChromeSeq}`;
 
-  private updateProjectedRows(sources: BookSource[], catalog: SourceGroupCatalogData | undefined): void {
-    if (sources === this.lastGroupSourcesRef && catalog === this.lastGroupCatalogRef) return;
-    this.lastGroupSourcesRef = sources;
-    this.lastGroupCatalogRef = catalog;
-    this.projectedRows = sourceV9GroupRows(sources, catalog);
-  }
+  @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
+  @State private pane: SourcePane = 'catalog';
+  @State private paneCoverage: number = 1;
+  private paneRevision: number = 0;
+  private paneMoving: boolean = false;
+  @State private query: string = '';
+  @State private statusIndex: number = 0;
+  @State private typeIndex: number = 0;
+  @State private group: string = '';
+  @State private addingGroupMembers: boolean = false;
+  @State private selection: string[] = [];
+  @State private groupPanel: boolean = false;
+  @State private more: boolean = false;
+  @State private groupQuery: string = '';
+  @State private pressed: string = '';
+  @State private importResult: SourceGroupedImportOutcome | undefined = undefined;
+  @State private batch: boolean = false;
+  @State private visibleCount: number = 0;
+  @State private focused: BookSource | undefined = undefined;
+  @State private groupDraft: string = '';
+  @State private editingGroup: string | undefined = undefined;
+  @State private url: string = '';
+  @State private draft: string = '';
+  @State private candidates: SourceImportCandidate[] = [];
+  @State private includedRows: number[] = [];
+  @State private importMode: number = 0;
+  @State private subscribeImport: boolean = false;
+  private importedUrl: string = '';
+  @State private importStrategy: number = 0;
+  @State private importGroup: string = '';
+  @State private name: string = '';
+  @State private replacementSubscription: boolean = false;
+  @State private subscription: ManagedRuleSubscription | undefined = undefined;
+  @State private reviews: SourceSubscriptionReview[] = [];
+  @State private reviewIndex: number = 0;
+  @State private reviewIds: string[] = [];
+  @State private error: string = '';
+  @State private busy: boolean = false;
+  @State private checkIds: string[] = [];
+  @State private checking: boolean = false;
+  @State private checkStage: string = '';
+  @State private checkDepth: number = 1;
+  @State private checkMode: number = 0;
+  @State private checkKeyword: string = '';
+  @State private reports: SourceCheckOutcome[] = [];
+  @State private login: SourceLoginFormState | undefined = undefined;
+  private checkGeneration: number = 0;
+  private mounted: boolean = false;
+  private unsubscribe: (() => void) | undefined;
+  private readonly rows = new ReaderArrayDataSource<BookSource>();
+  private readonly focus = `source-back:${++sourceFocusGeneration}`;
+  private readonly rowPress = new ReaderDelayedRowPress((id: string): void => { this.pressed = id; });
 
   aboutToAppear(): void {
     this.mounted = true;
     this.unsubscribe = this.presentation.observe((view: SourceJourneySnapshot): void => {
-      if (this.showingTools ? this.presentation.tools(this.identity) !== undefined : this.presentation.isManagementCurrent(this.identity)) {
-        const original = this.view.operation.original;
-        this.view = view;
-        this.updateProjectedRows(view.sources, this.catalog);
-        if (!this.showingTools && original?.method === 'source.group.mutate' && original.blocked &&
-          view.operation.original?.blocked !== true) void this.refreshCatalog();
-      }
+      if (this.host() === undefined) return;
+      this.view = view;
+      this.projectRows();
     });
-    if (!this.showingTools) {
-      this.onTemporaryBackBridge((): boolean => this.consumeBack(), this.identity);
-      this.publishBackPreviewOwnership();
-      void this.refreshCatalog();
-    }
+    const back = (): boolean => this.consumeBack();
+    if (this.showingTools) this.onToolsTemporaryBackBridge?.(back, this.identity);
+    else this.onTemporaryBackBridge(back, this.identity);
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    this.releaseOverlayLease();
-    this.stopPaneAnimation();
+    ++this.checkGeneration;
+    ++this.paneRevision;
     this.unsubscribe?.();
-    this.unsubscribe = undefined;
-    if (!this.showingTools) {
+    this.rowPress.cancel();
+    if (this.showingTools) this.onToolsTemporaryBackBridge?.(undefined, this.identity);
+    else {
       this.onTemporaryBackBridge(undefined, this.identity);
       this.onBackPreviewBlocked(false);
     }
   }
 
-  private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
-
-  private releaseOverlayLease(): void {
-    const lease = this.chromeClaimLease;
-    this.chromeClaimLease = undefined;
-    lease?.release();
+  private host(): SourceOrchestrator | undefined {
+    return this.showingTools ? this.presentation.tools(this.identity) : this.presentation.management(this.identity);
   }
 
-  private syncOverlayChrome(): void {
-    if (this.mounted && !this.showingTools && this.listDialogVisible()) {
-      const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken,
-        readerAppScrimmedStatusChrome(this.scheme, readerAppColor('app.scrim.warmModal', this.scheme)), {
-          owner: 'source-journey',
-          mountId: this.chromeClaimToken,
-          accepts: (): boolean => this.mounted && !this.showingTools && this.listDialogVisible(),
-        });
-      const previousLease = this.chromeClaimLease;
-      this.chromeClaimLease = nextLease;
-      previousLease?.release();
-    } else {
-      this.releaseOverlayLease();
-    }
+  private current(): boolean {
+    return this.mounted && this.inputEnabled && this.isInputAllowed?.() !== false && this.host() !== undefined;
   }
 
-  private publishBackPreviewOwnership(): void {
-    if (!this.mounted || this.showingTools) return;
-    this.syncOverlayChrome();
-    this.onBackPreviewBlocked(sourceV9BlocksOuterBackPreview(this.pane,
-      this.listOwnsBackPreview || this.loginForm !== undefined || this.checkSourceIds.length > 0 || this.moveSourceIds.length > 0 || this.deleteSourceIds.length > 0));
+  private snapshot(): SourceManagementSnapshot { return this.showingTools ? this.view.tools : this.view.management; }
+
+  private projectRows(): void {
+    const state = this.snapshot(), query = this.query.trim().toLocaleLowerCase();
+    const groupIds = new Set(state.catalog?.memberships.filter((row): boolean => row.groupId === this.group)
+      .map((row): string => row.sourceId) ?? []);
+    const visible = state.sources.filter((row: BookSource): boolean =>
+      (query.length === 0 || [row.name, row.baseUrl, row.group ?? ''].some((value: string): boolean => value.toLocaleLowerCase().includes(query))) &&
+      (this.statusIndex === 0 || this.statusIndex === 1 && row.enabled || this.statusIndex === 2 && !row.enabled ||
+        this.statusIndex === 3 && row.checkState === 'failed' || this.statusIndex === 4 && (row.checkState ?? 'unchecked') === 'unchecked') &&
+      (this.typeIndex === 0 || this.typeIndex === 1 && row.category === 'novel' || this.typeIndex === 2 && row.category === 'comic') &&
+      (this.addingGroupMembers ? !groupIds.has(row.sourceId) : this.group === '' || this.group === 'ungrouped' &&
+        state.catalog?.memberships.some((member): boolean => member.sourceId === row.sourceId && member.groupId.length > 0) !== true ||
+        groupIds.has(row.sourceId)));
+    const accepted = new Set(visible.map((row: BookSource): string => row.sourceId));
+    this.selection = this.selection.filter((id: string): boolean => accepted.has(id));
+    this.visibleCount = visible.length;
+    this.rows.replaceRows(visible);
   }
 
-  private async refreshCatalog(): Promise<void> {
-    const generation = ++this.catalogGeneration;
-    const host = this.presentation.management(this.identity);
-    if (host === undefined) return;
-    try {
-      const catalog = await host.loadGroups(this.identity);
-      if (!this.mounted || generation !== this.catalogGeneration) return;
-      this.catalogError = '';
-      this.publishCatalog(catalog);
-    } catch (error) {
-      if (this.mounted && generation === this.catalogGeneration) this.catalogError = errorMessageOf(error);
-    } finally {
-      if (this.mounted && generation === this.catalogGeneration && this.moveCatalogLoading) {
-        this.moveCatalogError = this.catalogError.length > 0 || this.catalog === undefined;
-        this.moveCatalogLoading = false;
-      }
-    }
-  }
-
-  private publishCatalog(catalog: SourceGroupCatalogData): void {
-    if (this.catalog !== undefined && catalog.revision < this.catalog.revision) return;
-    this.catalog = catalog;
-    this.updateProjectedRows(this.view.sources, catalog);
-  }
-
-  private async mutateGroup(params: SourceGroupMutateParams): Promise<void> {
-    const host = this.presentation.management(this.identity);
-    if (!this.managementInputIsCurrent() || host === undefined) throw new Error('书源页面已关闭');
-    try {
-      const catalog = await host.mutateGroup(params, this.identity);
-      if (!this.mounted || this.presentation.management(this.identity) !== host) return;
-      this.catalogError = '';
-      this.publishCatalog(catalog);
-    } catch (error) {
-      if (this.mounted && this.presentation.management(this.identity) === host) await this.refreshCatalog();
-      throw error as Error;
-    }
-  }
-
-  private consumeBack(): boolean {
-    if (!this.managementInputIsCurrent()) return false;
-    if (this.paneMotion?.popping === true) return true;
-    if (this.checkSourceIds.length > 0) {
-      if (this.checkBack?.() !== true) this.checkSourceIds = [];
-      return true;
-    }
-    if (this.loginForm !== undefined) {
-      this.loginForm = undefined;
-      this.loginError = '';
-      this.presentation.management(this.identity)?.cancelLoginForm(this.identity);
-      this.publishBackPreviewOwnership();
-      return true;
-    }
-    if (this.listDialogVisible()) {
-      this.chooseListDialog(this.listDialogGeneration, 'cancel');
-      return true;
-    }
-    if (this.moveSourceIds.length > 0) {
-      if (this.moveBack?.() === true) return true;
-      this.moveSourceIds = [];
-      return true;
-    }
-    if (this.paneBack?.() === true) return true;
-    const parent = sourceV9ParentView(this.pane);
-    if (parent !== undefined) {
-      this.openPane(parent);
-      return true;
-    }
-    return this.listBack?.() === true;
-  }
-
-  private openPane(pane: SourceV9View, groupId?: string): void {
-    if (!this.managementInputIsCurrent() || pane === this.pane || this.paneMotion?.popping === true) return;
-    const routeMotion = sourceV9PaneTransition(this.pane, pane);
-    const prior = this.paneMotion;
-    this.stopPaneAnimation();
-    if (routeMotion === undefined) { this.paneMotion = undefined; this.applyPane(pane, groupId); return; }
-    const popping = routeMotion.popping;
-    const width = routeMotion.actor === 'group-detail' ? 12 : this.paneRect?.width ?? 0;
-    const from = popping ? (prior?.actor === routeMotion.actor ? prior.coverage : 1) : 0;
-    if (width <= 0 || (popping && from <= .001)) { this.paneMotion = undefined; this.applyPane(pane, groupId); return; }
-    const motion: SourceJourneyPaneMotion = { actor: routeMotion.actor, popping, width, coverage: from, reduced: this.reduceMotion };
-    const generation = this.motionGeneration;
-    this.paneMotion = motion;
-    // A pop keeps its actual foreground mounted until the last painted frame.
-    if (!popping) this.applyPane(pane, groupId);
-    const context = this.getUIContext();
-    const current = (): boolean => this.mounted && generation === this.motionGeneration;
+  private open(next: SourcePane): void {
+    if (!this.current() || this.busy || this.paneMoving || this.pane === next) return;
+    this.more = false;
+    this.error = '';
+    const previous = this.pane;
+    const popping = next === 'catalog' || previous === 'group-detail' && next === 'groups' ||
+      previous === 'review' && next === 'subscriptions';
+    const actor = popping ? previous : next;
+    if (actor !== 'groups' && actor !== 'group-detail' && actor !== 'import') { this.setPane(next); return; }
+    const revision = ++this.paneRevision;
+    const active = (): boolean => this.mounted && revision === this.paneRevision;
     const finish = (): void => {
-      if (!current()) return;
-      this.stopPaneAnimation();
-      if (popping) this.applyPane(pane, groupId);
-      this.paneMotion = undefined;
+      if (!active() || !this.paneMoving) return;
+      this.paneMoving = false;
+      this.paneCoverage = 1;
+      if (popping) this.setPane(next);
     };
-    const spec = motion.reduced ? 'app.motion.reduced.fade' : popping ? 'app.navigation.pop' : 'app.navigation.push';
-    const duration = Math.max(1, Math.round((motionSpecGet(spec)?.durationMs ?? 200) * (popping ? from : 1)));
-    this.paneMotionDeadline = setTimeout(finish, duration + 300);
+    this.paneMoving = true;
+    this.paneCoverage = popping ? 1 : 0;
+    if (!popping) this.setPane(next);
+    const ui = this.getUIContext();
+    setTimeout(finish, 700);
     try {
-      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
-        if (!current()) return;
-        if (readerTransitionsEnabled()) readerBeginTransition({ kind: 'route', action: popping ? 'pop' : 'push',
-          subject: `source-${motion.actor}`, scope: `source-${this.identity}`,
-          nodes: [routeMotion.nodeId], staticMotion: motion.reduced });
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (!active() || !this.paneMoving) return;
+        readerBeginTransition({ kind: 'route', action: popping ? 'pop' : 'push', subject: `source-${actor}`,
+          scope: `source-${this.identity}`, nodes: [`reader-source-v9-${actor}-motion`], staticMotion: this.reduceMotion });
         try {
-          if (readerTransitionFrameSamplingEnabled()) {
-            const animator = context.createAnimator({ duration, easing: motion.reduced ? 'ease-out' : 'linear',
-              delay: 0, fill: 'forwards', direction: 'normal', iterations: 1, begin: 0, end: 1 });
-            this.paneAnimator = animator;
-            animator.onFrame = (fraction: number): void => {
-              if (!current() || this.paneAnimator !== animator) return;
-              const progress = motion.reduced ? fraction : readerMotionStandardCurve().interpolate(fraction);
-              this.paneMotion = { actor: motion.actor, popping, width, reduced: motion.reduced,
-                coverage: popping ? from * (1 - progress) : progress };
-            };
-            animator.onFinish = (): void => { if (this.paneAnimator === animator) finish(); };
-            animator.play();
-          } else {
-            context.animateTo({ duration, curve: motion.reduced ? Curve.EaseOut : readerMotionStandardCurve(), onFinish: finish }, (): void => {
-              if (current()) {
-                this.paneMotion = { actor: motion.actor, popping, width, reduced: motion.reduced,
-                  coverage: popping ? 0 : 1 };
-              }
-            });
-          }
+          ui.animateTo(motionAnimateParam(this.reduceMotion ? 'app.motion.reduced.fade' :
+            popping ? 'app.navigation.pop' : 'app.navigation.push', finish), (): void => { this.paneCoverage = popping ? 0 : 1; });
         } catch (_) { finish(); }
       }));
     } catch (_) { finish(); }
   }
 
-  private stopPaneAnimation(): void {
-    this.motionGeneration += 1;
-    if (this.paneMotionDeadline >= 0) clearTimeout(this.paneMotionDeadline);
-    this.paneMotionDeadline = -1;
-    const animator = this.paneAnimator;
-    this.paneAnimator = undefined;
-    try { animator?.cancel(); } catch (_) { /* The finished animator may already be retired. */ }
+  private setPane(next: SourcePane): void {
+    if (this.pane === 'import' && next !== 'import') this.clearImport();
+    if (this.pane === 'groups' && next !== 'groups') this.editingGroup = undefined;
+    if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
+    if (this.pane === 'review' && next !== 'review') this.reviews = [];
+    this.pane = next;
+    this.publishBack();
+    if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity);
   }
 
-  private paneTranslation(actor: SourceV9View): number {
-    const motion = this.paneMotion;
-    return motion?.actor === actor ? readerRouteMotionPose('push', 'child', motion.width, motion.coverage, motion.reduced) : 0;
+  private publishBack(): void {
+    if (!this.showingTools) this.onBackPreviewBlocked(this.pane !== 'catalog' || this.groupPanel || this.more || this.batch || this.checkIds.length > 0 || this.login !== undefined);
   }
 
-  private paneOpacity(actor: SourceV9View): number {
-    const motion = this.paneMotion;
-    return motion?.actor === actor ? readerDetailSceneOpacity(motion.coverage, motion.reduced) : 1;
-  }
-
-  private applyPane(pane: SourceV9View, groupId?: string): void {
-    if (pane === 'groups') this.detailGroupId = undefined;
-    else if (pane === 'group-detail') this.detailGroupId = groupId;
-    const scene = sourceV9ForegroundPane(pane);
-    if (scene !== this.paneOpening?.pane) {
-      let importSearchAction: (() => void) | undefined;
-      if (scene === 'import') {
-        this.presentation.retireImportSearchAction(this.identity);
-        importSearchAction = this.captureImportSearchAction?.();
-      }
-      this.paneBack = undefined;
-      this.paneOpening = scene === undefined ? undefined : { pane: scene, generation: ++this.paneGeneration, importSearchAction };
+  private consumeBack(): boolean {
+    if (!this.current()) return false;
+    if (this.login !== undefined) { this.closeLogin(); return true; }
+    if (this.checkIds.length > 0) { this.closeCheck(); return true; }
+    if (this.groupPanel || this.more) {
+      this.groupPanel = false;
+      this.more = false;
+      this.publishBack();
+      return true;
     }
-    this.pane = pane;
-    if (pane === 'groups' || pane === 'import') void this.refreshCatalog();
+    if (this.busy || this.paneMoving) return true;
+    if (this.editingGroup !== undefined) { this.editingGroup = undefined; return true; }
+    if (this.addingGroupMembers) { this.editGroupMembers(false); return true; }
+    if (this.pane !== 'catalog') {
+      this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
+      return true;
+    }
+    if (this.batch) {
+      this.batch = false;
+      this.selection = [];
+      this.publishBack();
+      return true;
+    }
+    return false;
   }
 
-  private openCheck(ids: string[], title: string, batch: boolean): void {
-    if (!this.managementInputIsCurrent()) return;
-    const selected = new Set(ids);
-    this.checkTitle = title;
-    this.checkBatch = batch;
-    this.checkSourceIds = this.projectedRows.filter((source: BookSource): boolean =>
-      sourceV9Supports(source) && selected.has(source.sourceId)).map((source: BookSource): string => source.sourceId);
-  }
-
-  private async openLogin(id: string, loginUrl: string): Promise<void> {
-    if (!this.managementInputIsCurrent()) return;
-    const host = this.presentation.management(this.identity);
-    if (host === undefined) return;
-    this.loginError = '';
-    try {
-      const form = await host.inspectLogin(id, this.identity);
-      if (!this.managementInputIsCurrent()) return;
-      if (form.mode === 'webview') host.loginSource(id, form.loginUrl ?? loginUrl, this.identity);
-      else if (form.mode === 'form') this.loginForm = form;
-      else if ((form.loginUrl ?? loginUrl).trim().length > 0) host.loginSource(id, form.loginUrl ?? loginUrl, this.identity);
-      else this.loginError = '此书源没有可用的登录入口';
-    } catch (_) {
-      if (this.managementInputIsCurrent()) {
-        if (loginUrl.trim().length > 0) host.loginSource(id, loginUrl, this.identity);
-        else this.loginError = '此书源没有可用的登录入口';
-      }
+  private title(): string {
+    switch (this.pane) {
+      case 'groups': return '分组管理';
+      case 'group-detail': return this.group === 'ungrouped' ? '未分组' :
+        this.snapshot().catalog?.groups.find((row: SourceGroupRecord): boolean => row.groupId === this.group)?.name ?? '分组书源';
+      case 'import': return '导入书源';
+      case 'subscriptions': return '规则订阅';
+      case 'review': return '订阅差异';
+      case 'editor': return '编辑书源';
+      default: return this.showingTools ? '书源工具' : '书源管理';
     }
   }
 
-  private updateLoginValue(name: string, value: string): void {
-    const form = this.loginForm;
-    const host = this.presentation.management(this.identity);
-    if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
-    try {
-      this.loginForm = host.updateLoginFormValue(form.sourceId, form.generation, name, value, this.identity);
-    } catch (error) {
-      this.loginForm = undefined;
-      this.loginError = errorMessageOf(error);
-    }
+  private async run(action: (host: SourceOrchestrator) => Promise<void>): Promise<void> {
+    const host = this.host();
+    if (!this.current() || host === undefined || this.busy) return;
+    this.busy = true;
+    this.error = '';
+    try { await action(host); }
+    catch (error) { if (this.mounted && this.host() === host) this.error = errorMessageOf(error); }
+    finally { if (this.mounted) this.busy = false; }
   }
 
-  private submitLogin(action?: string): void {
-    const form = this.loginForm;
-    const host = this.presentation.management(this.identity);
-    if (form === undefined || host === undefined || !this.managementInputIsCurrent()) return;
-    this.loginError = '';
-    this.loginForm = {
-      sourceId: form.sourceId,
-      mode: form.mode,
-      loginUrl: form.loginUrl,
-      fields: form.fields.slice(),
-      values: form.values,
-      generation: form.generation,
-      submitting: true,
-    };
-    void host.submitLoginForm(form.sourceId, form.generation, action, this.identity).then((): void => {
-      if (!this.managementInputIsCurrent()) return;
-      this.loginForm = undefined;
-      this.loginError = '';
-      host.cancelLoginForm(this.identity);
-      host.checkSource(form.sourceId, this.identity);
-    }).catch((error: Error): void => {
-      if (this.managementInputIsCurrent()) this.loginForm = {
-        sourceId: form.sourceId,
-        mode: form.mode,
-        loginUrl: form.loginUrl,
-        fields: form.fields.slice(),
-        values: form.values,
-        generation: form.generation,
-        submitting: false,
-      };
-      if (this.managementInputIsCurrent()) this.loginError = errorMessageOf(error);
+  private ids(): string[] { return this.selection.slice(); }
+
+  private toggleSelected(id: string): void {
+    const next = new Set(this.selection);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    this.selection = Array.from(next);
+  }
+
+  private deleteSources(ids: string[]): void {
+    if (!this.current() || ids.length === 0) return;
+    const revision = this.snapshot().revision;
+    const selected = ids.slice();
+    const current = (): boolean => this.current() && revision === this.snapshot().revision;
+    this.onShowDeleteAlert({
+      title: '删除书源', message: `确定删除所选 ${selected.length} 个书源及其登录会话？`,
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: { value: '删除', fontColor: readerAppColor('app.action.nativeDestructive', this.scheme),
+        action: (): void => { if (current()) void this.run((host): Promise<void> => host.deleteSources(this.identity, selected)); } },
+    }, current);
+  }
+
+  private openEditor(source: BookSource): void {
+    void this.run(async (host): Promise<void> => {
+      const draft = await host.loadEditor(this.identity, source.sourceId);
+      if (this.host() !== host) return;
+      this.focused = source;
+      this.draft = draft;
+      this.pane = 'editor';
+      this.publishBack();
     });
   }
 
-  private listAction(action: SourceV9ListAction, ids: string[]): void {
-    if (!this.managementInputIsCurrent() || !this.listIsInteractive()) return;
-    const host = this.presentation.management(this.identity);
-    if (action === 'subscriptions' || action === 'groups') this.openPane(action);
-    else if (action === 'detect') this.openCheck(ids, '批量检测', true);
-    else if (action === 'export') host?.exportAll(this.identity);
-    else if (action === 'enable' || action === 'disable') {
-      host?.toggleSources(ids, action === 'enable', this.identity, (): void => {
-        if (this.mounted && this.presentation.isManagementCurrent(this.identity)) this.batchApplied += 1;
-      });
-    } else if (action === 'move') {
-      if (ids.length === 0) return;
-      this.listDialogGeneration += 1;
-      this.moveBack = undefined;
-      this.moveCatalogError = false;
-      this.moveCatalogLoading = this.catalog === undefined;
-      this.moveSourceIds = ids.slice();
-      void this.refreshCatalog();
-    } else if (action === 'delete') {
-      this.confirmSourceDeletion(ids);
-    }
-  }
-
-  private confirmSourceDeletion(ids: string[]): void {
-    if (ids.length === 0) return;
-    this.listDialogGeneration += 1;
-    this.deleteSourceIds = ids.slice();
-  }
-
-  private moveCatalogDialogVisible(): boolean {
-    return this.moveSourceIds.length > 0 && (this.moveCatalogLoading || this.moveCatalogError);
-  }
-
-  private listDialogVisible(): boolean {
-    return this.pane === 'list' && (this.deleteSourceIds.length > 0 || this.moveCatalogDialogVisible());
-  }
-
-  private listDialogActions(): DialogActionView[] {
-    const actions = [new DialogActionView('cancel', '取消', 'default', this.inputEnabled, true)];
-    if (this.deleteSourceIds.length > 0) {
-      actions.push(new DialogActionView('delete', '删除', 'danger', this.inputEnabled));
-    } else if (!this.moveCatalogLoading) {
-      actions.push(new DialogActionView('retry', '重试', 'primary', this.inputEnabled));
-    }
-    return actions;
-  }
-
-  private chooseListDialog(generation: number, action: string): void {
-    if (!this.managementInputIsCurrent() || generation !== this.listDialogGeneration || !this.listDialogVisible()) return;
-    if (this.deleteSourceIds.length > 0) {
-      if (action !== 'cancel' && action !== 'delete') return;
-      const ids = this.deleteSourceIds.slice();
-      this.deleteSourceIds = [];
-      if (action === 'delete') {
-        this.presentation.management(this.identity)?.deleteSources(ids, this.identity, (): void => {
-          if (this.mounted && this.presentation.isManagementCurrent(this.identity)) this.batchApplied += 1;
-        });
+  private loginSource(source: BookSource): void {
+    void this.run(async (host): Promise<void> => {
+      const login = await host.login(this.identity, source);
+      if (login?.mode === 'form') {
+        this.login = login;
+        this.publishBack();
+      } else if (login?.mode === 'webview') {
+        await host.openLoginPage(this.identity, source, login.loginUrl ?? source.loginUrl ?? '');
       }
-    } else if (action === 'cancel') {
-      this.moveSourceIds = [];
-      this.moveCatalogLoading = false;
-      this.moveCatalogError = false;
-    } else if (action === 'retry' && !this.moveCatalogLoading) {
-      this.moveCatalogLoading = true;
-      void this.refreshCatalog();
+    });
+  }
+
+  private closeLogin(): void {
+    this.host()?.cancelLogin();
+    this.login = undefined;
+    this.publishBack();
+  }
+
+  private openCheck(ids: string[]): void {
+    if (!this.current() || ids.length === 0) return;
+    this.checkIds = ids.slice();
+    this.reports = [];
+    this.publishBack();
+  }
+
+  private closeCheck(): void {
+    ++this.checkGeneration;
+    this.checking = false;
+    this.checkIds = [];
+    this.publishBack();
+  }
+
+  private async runChecks(importing: boolean = false): Promise<void> {
+    const host = this.host();
+    if (!this.current() || host === undefined || this.checking) return;
+    const generation = ++this.checkGeneration;
+    const active = (): boolean => this.mounted && this.host() === host && this.checkGeneration === generation;
+    const options: SourceV9CheckOptions = { mode: this.checkMode === 0 ? 'search' : 'explore',
+      levels: ['L1', 'L2', 'L3', 'L4', 'L5'].slice(0, this.checkDepth + 1), keyword: this.checkKeyword };
+    this.checking = true;
+    this.error = '';
+    this.reports = [];
+    const ids = importing ? this.candidates.filter((candidate: SourceImportCandidate): boolean =>
+      candidate.supported && this.includedRows.includes(candidate.index)).map((candidate: SourceImportCandidate): string =>
+      candidate.sourceId) : this.checkIds.slice();
+    try {
+      for (const id of ids) {
+        if (!active()) break;
+        try {
+          const candidate = importing ? this.candidates.find((row: SourceImportCandidate): boolean => row.sourceId === id) : undefined;
+          const result = await host.check(this.identity, id, options, active,
+            (stage: string): void => { if (active()) this.checkStage = `${this.reports.length + 1}/${ids.length} · ${stage}`; },
+            candidate?.bookSource);
+          if (result !== undefined && active()) this.reports = this.reports.concat([result]);
+        } catch (error) {
+          if (active()) this.error = `${id} · ${errorMessageOf(error)}`;
+        }
+      }
+      if (active() && !importing) await host.reload(this.identity);
+    } finally {
+      if (active()) { this.checking = false; this.checkStage = ''; }
     }
   }
 
-  private listIsInteractive(): boolean {
-    return this.pane === 'list' && this.loginForm === undefined && this.checkSourceIds.length === 0 && this.moveSourceIds.length === 0 &&
-      this.deleteSourceIds.length === 0;
+  private editGroupMembers(adding: boolean): void {
+    this.addingGroupMembers = adding;
+    this.batch = adding;
+    this.selection = [];
+    this.projectRows();
   }
 
-  private managementInputIsCurrent(): boolean {
-    return this.mounted && this.inputEnabled && (this.isInputAllowed?.() ?? true) && this.presentation.isManagementCurrent(this.identity);
+  private moveGroupMembers(sourceIds: string[]): void {
+    if (!this.current() || this.busy) return;
+    this.selection = sourceIds;
+    this.open('groups');
   }
 
-  private toolsInputIsCurrent(): boolean {
-    return this.mounted && (this.isInputAllowed?.() ?? true) && this.presentation.tools(this.identity) !== undefined;
+  private groupMutation(action: SourceGroupMutateParams['action'], groupId?: string, sourceIds: string[] = this.ids()): void {
+    const catalog = this.snapshot().catalog;
+    if (catalog === undefined) return;
+    const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
+      groupId: action === 'rename' || action === 'delete' ? groupId : undefined,
+      name: action === 'create' || action === 'rename' ? this.groupDraft.trim() : undefined,
+      targetGroupId: action === 'assign' ? groupId : undefined, sourceIds: action === 'assign' ? sourceIds : undefined };
+    void this.run(async (host): Promise<void> => {
+      if (await host.editGroup(this.identity, input) && this.host() === host && action === 'assign') {
+        if (this.addingGroupMembers) this.editGroupMembers(false);
+        else this.selection = [];
+      }
+    });
   }
 
-  private paneInputCurrent(opening: SourceJourneyPaneOpening): boolean {
-    return this.managementInputIsCurrent() && this.checkSourceIds.length === 0 &&
-      this.paneOpening?.generation === opening.generation && this.paneMotion?.popping !== true;
+  private async previewImport(host: SourceOrchestrator): Promise<void> {
+    const provider = this.importMode === 1 ? this.url.trim() : '';
+    const text = this.importMode === 2 ? this.draft : await host.fetchDocument(this.identity, provider);
+    if (text === undefined || host !== this.host()) return;
+    this.candidates = host.sourceDocument(text);
+    this.importedUrl = provider;
+    this.includedRows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported)
+      .map((row: SourceImportCandidate): number => row.index);
   }
 
-  private moveInputCurrent(generation: number): boolean {
-    return this.managementInputIsCurrent() && this.pane === 'list' && this.moveSourceIds.length > 0 &&
-      generation === this.listDialogGeneration;
+  private async finishImport(host: SourceOrchestrator): Promise<void> {
+    const catalog = this.snapshot().catalog;
+    if (catalog === undefined) throw new Error('请先读取分组目录');
+    const strategy: SourceImportGroupStrategy = this.importStrategy === 0 ? 'preserve' : this.importStrategy === 1 ? 'fill' : 'all';
+    const rows = this.candidates.filter((row: SourceImportCandidate): boolean => row.supported && this.includedRows.includes(row.index));
+    const search = this.captureImportSearchAction?.();
+    const result = await host.saveImport(this.identity, rows, catalog.revision, strategy,
+      strategy === 'preserve' ? undefined : { groupId: this.importGroup.length > 0 ? this.importGroup : undefined,
+        groupName: this.importGroup.length === 0 ? this.groupDraft.trim() : undefined });
+    if (result === undefined || host !== this.host()) return;
+    this.importResult = result;
+    this.presentation.offerSearchAction(this.identity, result.sourceIds.length > 0 ? search : undefined);
+    if (this.subscribeImport && this.importedUrl !== '' && result.sourceIds.length > 0 &&
+      !await host.saveSubscription(this.identity, { name: this.name.trim() || '在线书源订阅',
+        url: this.importedUrl, type: 0, autoUpdate: true, customOrder: 0 },
+        rows.filter((row: SourceImportCandidate): boolean => result.sourceIds.includes(row.sourceId))) && this.host() === host)
+      this.error = '书源已导入，订阅保存未确认';
   }
 
-  private overlayAbovePane(): boolean {
-    return this.listDialogVisible() || this.checkSourceIds.length > 0;
+  private clearImport(): void {
+    this.subscribeImport = false;
+    this.importedUrl = '';
+    this.name = '';
+    this.candidates = [];
+    this.includedRows = [];
+    this.importResult = undefined;
+    this.reports = [];
+    this.checking = false;
+    ++this.checkGeneration;
   }
 
-  private managementCovered(): boolean {
-    return this.paneOpening !== undefined || this.loginForm !== undefined ||
-      (this.pane === 'list' && this.moveSourceIds.length > 0) || this.overlayAbovePane();
+  private async saveSubscription(host: SourceOrchestrator): Promise<void> {
+    const original = this.subscription;
+    const draft: RuleSubscriptionDraft = { name: this.name.trim(), url: this.url.trim(),
+      type: original?.type ?? (this.replacementSubscription ? 2 : 0), id: original?.id, autoUpdate: original?.autoUpdate ?? false, customOrder: original?.customOrder ?? 0 };
+    if (!await host.saveSubscription(this.identity, draft) || host !== this.host()) return;
+    this.subscription = undefined;
+    this.name = '';
+    this.url = '';
   }
 
-  private groupsInputCurrent(opening: SourceJourneyPaneOpening | undefined, moveGeneration: number): boolean {
-    return opening === undefined ? this.moveInputCurrent(moveGeneration) : this.paneInputCurrent(opening);
+  private checkSubscriptions(rows: ManagedRuleSubscription[]): void {
+    void this.run(async (host): Promise<void> => {
+      const reviews: SourceSubscriptionReview[] = [], failed: string[] = [];
+      for (const row of rows) {
+        if (!this.current() || this.host() !== host) return;
+        try { reviews.push(await host.previewSubscription(this.identity, row)); }
+        catch (error) { failed.push(`${row.name}：${errorMessageOf(error)}`); }
+      }
+      if (!this.current() || this.host() !== host) return;
+      this.error = failed.join('；');
+      if (reviews.length === 0) return;
+      this.reviews = reviews;
+      this.selectReview(0);
+      this.setPane('review');
+    });
+  }
+
+  private selectReview(index: number): void {
+    const review = this.reviews[index];
+    if (review === undefined) return;
+    this.reviewIndex = index;
+    this.reviewIds = review.changes.filter((row: RuleSourceChange): boolean => row.kind === 'added' || row.kind === 'update')
+      .map((row: RuleSourceChange): string => row.sourceId);
+  }
+
+  @Builder
+  private action(label: string, act: () => void, enabled: boolean = true, id: string = '') {
+    ReaderButton({ label, focusId: id, variant: 'tonal', scheme: this.scheme, actionEnabled: enabled && this.current() && !this.busy,
+      onAction: act });
+  }
+
+  @Builder
+  private row(source: BookSource) {
+    Column({ space: 7 }) {
+      Row({ space: 10 }) {
+        if (this.batch) {
+          ReaderButton({ label: source.name, focusId: 'reader-source-batch-row:' + source.sourceId, variant: 'tonal',
+            layout: 'full', selectionSemantic: true, primary: this.selection.includes(source.sourceId),
+            actionEnabled: this.current() && !this.busy,
+            onAction: (): void => { if (this.current()) this.toggleSelected(source.sourceId); } });
+        } else {
+          Text(source.name).fontSize(16).maxLines(2).fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1);
+          this.action('检测', (): void => this.openCheck([source.sourceId]));
+          ReaderToggle({ value: source.enabled, accessibilityLabel: source.name, inputIdentity: `${this.focus}:${source.sourceId}`,
+            actionEnabled: this.current() && !this.busy && this.snapshot().original?.blocked !== true,
+            onToggle: (value: boolean): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, [source.sourceId], value)); } });
+        }
+      }.width('100%');
+      Text(source.lastCheckSummary ?? source.group ?? source.baseUrl).maxLines(2).fontSize(12)
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme)).width('100%');
+      if (!this.batch) {
+        Row({ space: 8 }) {
+          if (this.pane === 'group-detail') {
+            this.action(this.group === 'ungrouped' ? '归组' : '移动', (): void => this.moveGroupMembers([source.sourceId]),
+              true, `reader-source-v9-group-source-move-${source.sourceId}`);
+            if (this.group !== 'ungrouped') this.action('移出', (): void => this.groupMutation('assign', '', [source.sourceId]),
+              true, `reader-source-v9-group-source-remove-${source.sourceId}`);
+          }
+          this.action('编辑', (): void => this.openEditor(source));
+          if (source.loginUrl !== undefined) this.action('登录', (): void => this.loginSource(source));
+          this.action('删除', (): void => this.deleteSources([source.sourceId]));
+        }.width('100%');
+      }
+    }.width('100%').padding(12).backgroundColor(readerAppColor(this.pressed === source.sourceId ? 'app.sourceUi.selected' : 'TOK_CARD_BG', this.scheme))
+      .borderRadius(12).onTouch((event: TouchEvent): void => {
+        this.rowPress.observe(event, source.sourceId, this.current() && !this.busy);
+      });
+  }
+
+  @Builder
+  private catalog() {
+    Column({ space: 8 }) {
+      TextInput({ text: this.query, placeholder: '搜索书源' }).id('reader-source-search').onChange((value: string): void => {
+        this.query = value;
+        this.projectRows();
+      });
+      Row({ space: 8 }) {
+        ReaderInlineSelect({ options: ['全部状态', '已启用', '已停用', '异常', '未检测'], selectedIndex: this.statusIndex,
+          onSelect: (index: number): void => { this.statusIndex = index; this.projectRows(); } });
+        ReaderInlineSelect({ options: ['全部类型', '小说', '漫画'], selectedIndex: this.typeIndex,
+          onSelect: (index: number): void => { this.typeIndex = index; this.projectRows(); } });
+        if (this.pane !== 'group-detail') this.action('分组', (): void => { this.groupPanel = !this.groupPanel; this.publishBack(); }, true, 'reader-source-group-trigger');
+        else if (this.group !== 'ungrouped') this.action(this.addingGroupMembers ? '取消添加' : '添加',
+          (): void => this.editGroupMembers(!this.addingGroupMembers), true, 'reader-source-v9-group-add');
+      }.width('100%');
+      Row({ space: 8 }) {
+        this.action('导入', (): void => { this.url = ''; this.importMode = 0; this.clearImport(); this.open('import'); }, true, `${this.focus}:import:footer`);
+        this.action('导出', (): void => { void this.run((host): Promise<void> => host.exportSources(this.identity, this.batch ? this.ids() : undefined)); },
+          !this.batch || this.selection.length > 0);
+        this.action('订阅', (): void => { this.url = ''; this.open('subscriptions'); });
+        if (!this.addingGroupMembers) this.action(this.batch ? '取消选择' : this.pane === 'group-detail' && this.group === 'ungrouped' ? '批量归组' : '批量',
+          (): void => { this.batch = !this.batch; this.selection = []; this.publishBack(); }, true,
+          this.pane === 'group-detail' && this.group === 'ungrouped' ? 'reader-source-v9-group-batch-ungrouped' : `${this.focus}:tools:footer`);
+        this.action('更多', (): void => { this.more = !this.more; this.publishBack(); }, true, `${this.focus}:tools:header`);
+      }.id('reader-source-header-tools').width('100%');
+      if (this.more) this.action('分组管理', (): void => this.open('groups'), true, 'reader-source-v9-open-groups');
+      if (this.groupPanel) this.groupSelector();
+      if (this.pane !== 'group-detail' && this.group.length > 0) this.action('清除分组筛选', (): void => { this.group = ''; this.projectRows(); });
+      if (this.batch) {
+        Row({ space: 8 }) {
+          this.action(`全选 ${this.visibleCount}`, (): void => {
+            const ids: string[] = [];
+            for (let index = 0; index < this.rows.totalCount(); index++) ids.push(this.rows.getData(index).sourceId);
+            this.selection = ids;
+          });
+          if (this.addingGroupMembers) this.action('添加所选', (): void => this.groupMutation('assign', this.group), this.selection.length > 0);
+          else if (this.pane === 'group-detail') {
+            this.action('归组所选', (): void => this.moveGroupMembers(this.ids()), this.selection.length > 0);
+            if (this.group !== 'ungrouped') this.action('移出所选', (): void => this.groupMutation('assign', ''), this.selection.length > 0);
+          } else {
+            this.action('启用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), true)); }, this.selection.length > 0);
+            this.action('停用', (): void => { void this.run((host): Promise<void> => host.setEnabled(this.identity, this.ids(), false)); }, this.selection.length > 0);
+            this.action('检测', (): void => this.openCheck(this.ids()), this.selection.length > 0);
+            this.action('删除', (): void => this.deleteSources(this.ids()), this.selection.length > 0, 'reader-source-batch-delete');
+          }
+        }.id('reader-source-footer').width('100%');
+      }
+      if (this.visibleCount > 0) {
+        List({ space: 8 }) {
+          LazyForEach(this.rows, (source: BookSource): void => {
+            ListItem() { this.row(source); }
+          }, (source: BookSource): string => source.sourceId);
+        }.id('reader-source-content').layoutWeight(1).width('100%');
+      } else {
+        ReaderPageState({ variant: 'inline', loading: this.snapshot().statusKind === 'loading',
+          title: this.snapshot().statusKind === 'error' ? '书源读取失败' : '没有符合条件的书源',
+          actionLabel: this.snapshot().statusKind === 'error' ? '重新读取' : '',
+          onAction: (): void => { void this.host()?.reload(this.identity); } });
+      }
+    }.width('100%').layoutWeight(1);
+  }
+
+  @Builder
+  private groupSelector() {
+    Column({ space: 6 }) {
+      TextInput({ text: this.groupQuery, placeholder: '搜索分组' }).id('reader-source-group-search')
+        .onChange((value: string): void => { this.groupQuery = value; });
+      this.action('全部分组', (): void => { this.group = ''; this.groupPanel = false; this.projectRows(); this.publishBack(); });
+      this.action('未分组', (): void => { this.group = 'ungrouped'; this.groupPanel = false; this.projectRows(); this.publishBack(); });
+      ForEach(this.snapshot().catalog?.groups.filter((row: SourceGroupRecord): boolean => row.name.toLowerCase().includes(this.groupQuery.toLowerCase())) ?? [],
+        (row: SourceGroupRecord): void => {
+          this.action(row.name, (): void => { this.group = row.groupId; this.groupPanel = false; this.projectRows(); this.publishBack(); });
+        }, (row: SourceGroupRecord): string => row.groupId);
+    }.id('reader-source-group-panel').width('100%');
+  }
+
+  @Builder
+  private groups() {
+    if (this.editingGroup === undefined) {
+      this.action('新建分组', (): void => {
+        this.groupDraft = '';
+        this.editingGroup = '';
+      }, true, 'reader-source-v9-group-create');
+    } else {
+      TextInput({ text: this.groupDraft, placeholder: '分组名称' }).id('reader-source-v9-group-name')
+        .onChange((value: string): void => { this.groupDraft = value; });
+      Row({ space: 8 }) {
+        this.action('取消', (): void => { this.editingGroup = undefined; });
+        this.action(this.editingGroup === '' ? '创建分组' : '保存新名称', (): void => {
+          const groupId = this.editingGroup;
+          if (groupId === undefined) return;
+          this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined);
+          this.editingGroup = undefined;
+        }, this.groupDraft.trim().length > 0, 'reader-source-v9-group-save');
+      }
+    }
+    this.action('未分组', (): void => { this.group = 'ungrouped'; this.projectRows(); this.open('group-detail'); },
+      true, 'reader-source-v9-group-row-ungrouped');
+    ForEach(this.snapshot().catalog?.groups ?? [], (group: SourceGroupRecord): void => {
+      Row({ space: 8 }) {
+        Text(group.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
+        this.action('查看', (): void => { this.group = group.groupId; this.projectRows(); this.open('group-detail'); });
+        this.action('重命名', (): void => { this.editingGroup = group.groupId; this.groupDraft = group.name; });
+        this.action('移入', (): void => this.groupMutation('assign', group.groupId), this.selection.length > 0);
+        this.action('删除', (): void => this.groupMutation('delete', group.groupId));
+      }.width('100%');
+    }, (group: SourceGroupRecord): string => group.groupId);
+    this.action('移到未分组', (): void => this.groupMutation('assign', ''), this.selection.length > 0);
+  }
+
+  @Builder
+  private importForm() {
+    if (this.importResult !== undefined) {
+      Column() {
+        ReaderPageState({ variant: 'inline', title: '导入完成',
+          message: `新增 ${this.importResult.addedCount} · 更新 ${this.importResult.updatedCount} · 失败 ${this.importResult.failedCount}` });
+        this.action('返回书源列表', (): void => this.open('catalog'), true, 'reader-source-v9-import-return');
+      }.id('reader-source-v9-import-result').width('100%');
+    } else if (this.candidates.length === 0) {
+      Row({ space: 8 }) {
+        this.origin('本地文件', 'file', 0);
+        this.origin('在线链接', 'url', 1);
+        this.origin('粘贴 JSON', 'paste', 2);
+      }.width('100%');
+      if (this.importMode === 1) {
+        TextInput({ text: this.url, placeholder: 'https://…' }).enabled(!this.busy).onChange((value: string): void => { this.url = value; });
+        Row() {
+          Text('保存为订阅').layoutWeight(1);
+          ReaderToggle({ value: this.subscribeImport, accessibilityLabel: '保存为订阅', actionEnabled: this.current() && !this.busy,
+            onToggle: (value: boolean): void => { this.subscribeImport = value; } });
+        }.width('100%');
+        if (this.subscribeImport) TextInput({ text: this.name, placeholder: '订阅名称（选填）' })
+          .onChange((value: string): void => { this.name = value; });
+      } else if (this.importMode === 2) {
+        TextArea({ text: this.draft, placeholder: '书源 JSON' }).height(180).onChange((value: string): void => { this.draft = value; });
+      }
+      if (this.importMode === 0 || (this.importMode === 1 ? this.url.trim().length > 0 : this.draft.trim().length > 0)) this.action(this.importMode === 0 ? '选择文件' : '预览书源', (): void => {
+        void this.run((host): Promise<void> => this.previewImport(host));
+      }, true, this.importMode === 0 ? 'reader-source-v9-import-file' : 'reader-source-v9-import-parse');
+    } else {
+      Text(`静态校验 · 共 ${this.candidates.length} 项`).id('reader-source-v9-import-review')
+        .fontColor(readerAppColor('TOK_INK', this.scheme));
+      ForEach(this.candidates, (row: SourceImportCandidate): void => {
+        Row() {
+          Checkbox({ name: row.index.toString(), group: 'source-import' }).enabled(row.supported)
+            .select(this.includedRows.includes(row.index)).onChange((checked: boolean): void => {
+              this.includedRows = checked ? this.includedRows.concat([row.index]) :
+                this.includedRows.filter((index: number): boolean => index !== row.index);
+            });
+          Text(row.supported ? row.name : `${row.name} · 不支持`).fontColor(readerAppColor('TOK_INK', this.scheme));
+        }.width('100%');
+      }, (row: SourceImportCandidate): string => row.index.toString());
+      ReaderInlineSelect({ options: ['保留原分组', '补齐空分组', '全部移入分组'], selectedIndex: this.importStrategy,
+        onSelect: (index: number): void => { this.importStrategy = index; } });
+      if (this.importStrategy > 0) {
+        TextInput({ text: this.groupDraft, placeholder: '新分组名称' }).onChange((value: string): void => { this.groupDraft = value; });
+        ForEach(this.snapshot().catalog?.groups ?? [], (group: SourceGroupRecord): void => {
+          this.action(this.importGroup === group.groupId ? `已选 · ${group.name}` : group.name,
+            (): void => { this.importGroup = this.importGroup === group.groupId ? '' : group.groupId; });
+        }, (group: SourceGroupRecord): string => group.groupId);
+      }
+      this.action('导入前检测', (): void => { void this.runChecks(true); }, this.includedRows.length > 0 && !this.checking);
+      this.checkReports();
+      this.action('导入所选', (): void => { void this.run((host): Promise<void> => this.finishImport(host)); },
+        this.includedRows.length > 0 && !this.checking, 'reader-source-v9-import-commit');
+      this.action('返回预览入口', (): void => { this.candidates = []; this.includedRows = []; });
+    }
+  }
+
+  @Builder
+  private origin(label: string, id: string, index: number) {
+    ReaderButton({ label, focusId: `reader-source-v9-import-origin-${id}`, variant: 'tonal',
+      selectionSemantic: true, primary: this.importMode === index, actionEnabled: this.current() && !this.busy,
+      onAction: (): void => { if (this.current()) this.importMode = index; } });
+  }
+
+  @Builder
+  private subscriptions() {
+    this.action('检查启用的订阅', (): void => {
+      this.checkSubscriptions(this.snapshot().subscriptions.filter((sub: ManagedRuleSubscription): boolean => sub.autoUpdate));
+    }, this.snapshot().subscriptions.some((sub: ManagedRuleSubscription): boolean => sub.autoUpdate), 'reader-source-v9-subscription-check-all');
+    ForEach(this.snapshot().subscriptions, (sub: ManagedRuleSubscription): void => {
+      Row({ space: 8 }) {
+        Text(sub.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.scheme));
+        ReaderToggle({ value: sub.autoUpdate, accessibilityLabel: `启用订阅 ${sub.name}`, inputIdentity: `${this.focus}:subscription:${sub.id}`,
+          actionEnabled: this.current() && !this.busy && this.snapshot().original?.blocked !== true,
+          onToggle: (autoUpdate: boolean): void => { void this.run(async (host): Promise<void> => {
+            await host.saveSubscription(this.identity, { id: sub.id, name: sub.name, url: sub.url, type: sub.type,
+              customOrder: sub.customOrder, autoUpdate });
+          }); } });
+        this.action('查看更新', (): void => this.checkSubscriptions([sub]));
+        this.action('编辑', (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; });
+        this.action('删除', (): void => { void this.run((host): Promise<void> => host.deleteSubscription(this.identity, sub.id)); });
+      }.width('100%');
+    }, (sub: ManagedRuleSubscription): string => sub.id.toString());
+    if (this.subscription === undefined) ReaderInlineSelect({ options: ['书源', '替换规则'],
+      selectedIndex: this.replacementSubscription ? 1 : 0, onSelect: (index: number): void => { this.replacementSubscription = index === 1; } });
+    TextInput({ text: this.name, placeholder: '订阅名称' }).onChange((value: string): void => { this.name = value; });
+    TextInput({ text: this.url, placeholder: '订阅链接' }).onChange((value: string): void => { this.url = value; });
+    this.action(this.subscription === undefined ? '添加订阅' : '保存订阅', (): void => {
+      void this.run((host): Promise<void> => this.saveSubscription(host));
+    }, this.name.trim().length > 0 && this.url.trim().length > 0);
+  }
+
+  @Builder
+  private reviewRows(review: SourceSubscriptionReview) {
+    if (this.reviews.length > 1) ReaderInlineSelect({
+      options: this.reviews.map((row: SourceSubscriptionReview): string => row.subscription.name), selectedIndex: this.reviewIndex,
+      onSelect: (index: number): void => { if (this.current() && !this.busy) this.selectReview(index); } });
+    if (review.replacementDocument !== undefined) {
+      Text(review.replacementDocument).maxLines(10).textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
+        .fontColor(readerAppColor('TOK_INK', this.scheme));
+    }
+    ForEach(review.changes, (row: RuleSourceChange): void => {
+      Row() {
+        if (row.kind === 'added' || row.kind === 'update' ||
+          review.conflicts.some((conflict): boolean => conflict.sourceId === row.sourceId)) {
+          Checkbox({ name: row.sourceId, group: 'source-subscription-review' }).select(this.reviewIds.includes(row.sourceId))
+            .onChange((checked: boolean): void => { this.reviewIds = checked ? this.reviewIds.concat([row.sourceId]) :
+              this.reviewIds.filter((id: string): boolean => id !== row.sourceId); });
+        }
+        Text(`${row.name} · ${this.reviewLabel(row.kind)}`).fontColor(readerAppColor('TOK_INK', this.scheme));
+      }.width('100%');
+    }, (row: RuleSourceChange): string => row.sourceId);
+    this.action('应用所选更新', (): void => { void this.run(async (host): Promise<void> => {
+      const id = review.subscription.id;
+      if (this.reviews[this.reviewIndex]?.subscription.id !== id ||
+        !await host.applySubscription(this.identity, review, this.reviewIds.slice()) || this.host() !== host) return;
+      this.reviews = this.reviews.filter((row: SourceSubscriptionReview): boolean => row.subscription.id !== id);
+      if (this.reviews.length === 0) this.setPane('subscriptions');
+      else this.selectReview(Math.min(this.reviewIndex, this.reviews.length - 1));
+    }); }, this.reviewIds.length > 0 || review.replacementDocument !== undefined);
+  }
+
+  private reviewLabel(kind: RuleSourceChange['kind']): string {
+    switch (kind) {
+      case 'added': return '新增';
+      case 'update': return '可更新';
+      case 'conflict': return '冲突';
+      case 'removedRemote': return '远端已移除';
+      case 'localOnly': return '仅本地';
+      default: return '无变化';
+    }
+  }
+
+  @Builder
+  private checkReports() {
+    if (this.checkStage.length > 0) ReaderPageState({ variant: 'inline', loading: true, message: this.checkStage, padded: false });
+    ForEach(this.reports, (result: SourceCheckOutcome): void => {
+      Column() {
+        Text(`${result.sourceId} · ${result.available ? '通过' : result.failureReason ?? '失败'}`).width('100%');
+        ForEach(result.report?.steps ?? [], (step: SourceCheckReportStep): void => {
+          Text(`${step.level} · ${step.status} ${step.reason ?? ''}`).fontSize(12).width('100%');
+        }, (step: SourceCheckReportStep): string => step.level);
+        ForEach(result.logs, (log: SourceDebugLog): void => {
+          Text(log.message).fontSize(12).width('100%').textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE);
+        }, (log: SourceDebugLog, index: number): string => `${log.timestampMs}:${index}`);
+      }.width('100%').padding(8);
+    }, (result: SourceCheckOutcome): string => `${result.sourceId}:${result.traceId}`);
+  }
+
+  @Builder
+  private checkDialog(_width: number, _height: number) {
+    Column({ space: 12 }) {
+      Text('书源检测报告').fontSize(18).fontColor(readerAppColor('TOK_INK', this.scheme));
+      ReaderInlineSelect({ options: ['搜索', '发现'], selectedIndex: this.checkMode,
+        onSelect: (index: number): void => { if (!this.checking) this.checkMode = index; } });
+      ReaderInlineSelect({ options: ['L1', 'L1–L2', 'L1–L3', 'L1–L4', 'L1–L5'], selectedIndex: this.checkDepth,
+        onSelect: (index: number): void => { if (!this.checking) this.checkDepth = index; } });
+      TextInput({ text: this.checkKeyword, placeholder: '检测关键字（可选）' }).enabled(!this.checking && this.checkMode === 0)
+        .onChange((value: string): void => { this.checkKeyword = value; });
+      ForEach(this.snapshot().sources.filter((row: BookSource): boolean => this.checkIds.includes(row.sourceId)),
+        (row: BookSource): void => { Text(row.name).fontColor(readerAppColor('TOK_INK', this.scheme)); },
+        (row: BookSource): string => row.sourceId);
+      this.checkReports();
+      if (this.error.length > 0) ReaderPageState({ variant: 'inline', message: this.error, padded: false });
+      Row({ space: 12 }) {
+        this.action(this.checking ? '停止并关闭' : '关闭', (): void => this.closeCheck());
+        this.action(this.reports.length > 0 ? '重新检测' : '开始检测', (): void => { void this.runChecks(); },
+          !this.checking, 'reader-source-v9-check-run');
+      }
+    }.width('100%').constraintSize({ maxWidth: 680 }).padding(18).borderRadius(16)
+      .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme));
+  }
+
+  @Builder
+  private details() {
+    Scroll() {
+      Column({ space: 10 }) {
+        if (this.pane === 'groups') this.groups();
+        else if (this.pane === 'import') this.importForm();
+        else if (this.pane === 'subscriptions') this.subscriptions();
+        else if (this.pane === 'review' && this.reviews.length > 0) this.reviewRows(this.reviews[this.reviewIndex]);
+        else if (this.pane === 'editor' && this.focused !== undefined) {
+          TextArea({ text: this.draft, placeholder: '原始书源 JSON' }).height(340)
+            .onChange((value: string): void => { this.draft = value; });
+          this.action('保存', (): void => { void this.run(async (host): Promise<void> => {
+            if (this.focused !== undefined && await host.saveEditor(this.identity, this.focused.sourceId, this.draft) &&
+              this.host() === host) { this.pane = 'catalog'; this.publishBack(); }
+          }); });
+        }
+      }.width('100%').padding({ bottom: 16 });
+    }.id(this.pane === 'groups' ? 'reader-source-v9-groups' : this.pane === 'import' ? 'reader-source-v9-import' : '')
+      .width('100%').layoutWeight(1);
   }
 
   build() {
-    if (this.showingTools) {
-      this.toolsPage();
-    } else {
-      this.managementJourney();
-    }
-  }
-
-  @Builder
-  private managementJourney() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
-        this.managementPage();
-      }.width('100%').height('100%')
-        .hitTestBehavior(this.managementCovered() ? HitTestMode.None : HitTestMode.Default)
-        .accessibilityLevel(this.managementCovered() ? 'no-hide-descendants' : 'auto');
-      ForEach(this.paneOpening === undefined ? [] : [this.paneOpening], (opening: SourceJourneyPaneOpening): void => {
-        Stack({ alignContent: Alignment.TopStart }) {
-          if (opening.pane === 'groups') this.groupsPage(opening, -1);
-          else this.transferPage(opening);
-        }.id(readerTransitionsEnabled() ? `reader-source-v9-${opening.pane}-motion` : undefined).width('100%').height('100%')
-          .renderGroup(this.paneMotion?.actor === opening.pane)
-          .translate({ x: this.paneTranslation(opening.pane) }).opacity(this.paneOpacity(opening.pane))
-          .hitTestBehavior(this.paneMotion?.popping === true || this.overlayAbovePane() ? HitTestMode.None : HitTestMode.Default)
-          .accessibilityLevel(this.paneMotion?.popping === true || this.overlayAbovePane() ? 'no-hide-descendants' : 'auto');
-      }, (opening: SourceJourneyPaneOpening): string => `${opening.pane}:${opening.generation}`);
-      if (this.pane === 'list' && this.moveSourceIds.length > 0 && !this.moveCatalogDialogVisible()) {
-        ForEach([this.listDialogGeneration], (generation: number): void => {
-          this.groupsPage(undefined, generation);
-        }, (generation: number): string => generation.toString());
-      }
-      if (this.listDialogVisible()) {
-        ForEach([this.listDialogGeneration], (generation: number): void => {
-          ReaderDialogHost({
-            scheme: this.scheme,
-            scrimRole: 'warmModal',
-            host: this.paneRect,
-            cardTransition: readerDialogCardTransition(this.reduceMotion),
-            onDismiss: (): void => this.chooseListDialog(generation, 'cancel'),
-            content: (width: number, _height: number): void => { this.listDialogCard(width, generation); },
-          }).transition(readerDialogScrimTransition(this.reduceMotion));
-        }, (generation: number): string => generation.toString());
-      }
-      if (this.checkSourceIds.length > 0) {
-        SourceV9CheckDialog({
-          sources: this.checkRows(), title: this.checkBatch ? this.checkTitle : '书源检测', batch: this.checkBatch,
-          inputEnabled: this.inputEnabled, modalHost: this.paneRect,
-          onCheck: (id: string, options: SourceV9CheckOptions, current: () => boolean,
-            onStage: (stage: string) => void): Promise<SourceCheckOutcome | undefined> =>
-            this.presentation.management(this.identity)?.runSourceCheck(id, options,
-              (): boolean => this.mounted && current(), onStage, this.identity) ?? Promise.resolve(undefined),
-          onToggleSources: (ids: string[], enabled: boolean, onApplied?: () => void): void => {
-            if (this.mounted && this.presentation.isManagementCurrent(this.identity)) {
-              this.presentation.management(this.identity)?.toggleSources(ids, enabled, this.identity, onApplied, true);
-            }
-          },
-          onClose: (): void => { this.checkSourceIds = []; },
-          onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => { this.checkBack = handler; },
-        });
-      }
-      if (this.loginForm !== undefined) {
-        SourceLoginOverlay({ state: this.loginForm, errorMessage: this.loginError, reduceMotion: this.reduceMotion,
-          inputEnabled: this.managementInputIsCurrent(),
-          onValueChange: (name: string, value: string): void => this.updateLoginValue(name, value),
-          onSubmit: (action?: string): void => this.submitLogin(action),
-          onCancel: (): void => {
-            this.loginForm = undefined;
-            this.loginError = '';
-            this.presentation.management(this.identity)?.cancelLoginForm(this.identity);
-          } });
-      }
-    }.width('100%').height('100%').clip(true)
-      .onAreaChange((_previous: Area, next: Area): void => {
-        if (this.mounted) this.recordPane(next);
-      });
-  }
-
-  @Builder
-  private listDialogCard(width: number, generation: number) {
-    ReaderDialogSurface({ specId: 'source-batch-confirm', containerWidthVp: width,
-      title: this.deleteSourceIds.length > 0 ? '删除书源' : '移动书源', actions: this.listDialogActions(),
-      onAction: (action: string): void => this.chooseListDialog(generation, action),
-      body: (): void => { this.listDialogBody(); },
-    });
-  }
-
-  @Builder
-  private listDialogBody() {
-    if (this.deleteSourceIds.length > 0) {
-      this.deleteDialogBody();
-    } else {
-      ReaderPageState({ variant: 'inline', padded: false, loading: this.moveCatalogLoading,
-        loadingActive: this.inputEnabled,
-        message: this.moveCatalogLoading ? '正在读取书源分组' : '无法读取书源分组，请重试。' });
-    }
-  }
-
-  private recordPane(area: Area): void {
-    const left = readerPageAreaLength(area.globalPosition.x);
-    const top = readerPageAreaLength(area.globalPosition.y);
-    const width = readerPageAreaLength(area.width);
-    const height = readerPageAreaLength(area.height);
-    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) || !Number.isFinite(height) ||
-      width <= 0 || height <= 0) return;
-    const old = this.paneRect;
-    if (old === undefined || old.left !== left || old.top !== top || old.width !== width || old.height !== height) {
-      this.paneRect = new ReaderRectVp(left, top, width, height);
-    }
-  }
-
-  @Builder
-  private deleteDialogBody() {
-    Scroll() {
-      Text(`确定删除所选 ${this.deleteSourceIds.length} 个书源吗？将同时清除相关登录会话，删除后无法恢复。`)
-        .width('100%').fontFamily(MESSAGE_BODY.fontFamily).fontWeight(MESSAGE_BODY.fontWeight)
-        .fontSize(MESSAGE_BODY.fontSizeFp).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
-        .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
-    }.width('100%').constraintSize({ maxHeight: '45%' }).scrollBar(BarState.Auto);
-  }
-
-  private checkRows(): BookSource[] {
-    return this.projectedRows.filter((row: BookSource): boolean => this.checkSourceIds.includes(row.sourceId));
-  }
-
-  private catalogGroupNames(): string[] {
-    return (this.catalog?.groups ?? []).map((group: SourceGroupRecord): string => group.name);
-  }
-
-  @Builder
-  private transferPage(opening: SourceJourneyPaneOpening) {
-    SourceV9TransferPage({
-      pane: opening.pane === 'import' ? 'import' : 'subscriptions', embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      modalHost: this.paneRect, owner: this.presentation.runtime(this.identity),
-      isInputAllowed: (): boolean => this.paneInputCurrent(opening),
-      onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => {
-        if (this.paneOpening?.generation === opening.generation) this.paneBack = handler;
-      },
-      onBack: (): void => { if (this.paneInputCurrent(opening)) this.openPane('list'); },
-      onReadBack: (reports: SourceV9ImportedReport[], imported?: SourceV9ConfirmedImport): void => {
-        void this.presentation.readBackTransfer(this.identity, reports, imported,
-          imported === undefined ? undefined : opening.importSearchAction);
-        void this.refreshCatalog();
-      },
-    });
-  }
-
-  @Builder
-  private groupsPage(opening: SourceJourneyPaneOpening | undefined, moveGeneration: number) {
-    SourceV9GroupsPage({
-      catalog: this.catalog, sources: this.projectedRows, detailGroupId: opening === undefined ? undefined : this.detailGroupId,
-      detailTransitionActive: opening !== undefined && this.paneMotion?.actor === 'group-detail',
-      detailTranslation: this.paneTranslation('group-detail'), detailOpacity: this.paneOpacity('group-detail'),
-      modalHost: this.paneRect,
-      catalogError: this.catalogError, onRetryCatalog: (): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration)) void this.refreshCatalog();
-      },
-      embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      moveOnly: opening === undefined,
-      moveSourceIds: opening === undefined ? this.moveSourceIds : [],
-      // The group list can mount underneath the outgoing detail. Publish pop
-      // completion as an observed prop so retained buttons regain input.
-      inputEnabled: this.inputEnabled && this.checkSourceIds.length === 0 && this.paneMotion?.popping !== true,
-      isInputAllowed: (): boolean => this.groupsInputCurrent(opening, moveGeneration),
-      onBack: (): void => { if (this.groupsInputCurrent(opening, moveGeneration)) this.consumeBack(); },
-      onOpenGroup: (groupId: string): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration)) {
-          this.openPane('group-detail', groupId);
+    Stack({ alignContent: Alignment.Center }) {
+      Column({ space: 10 }) {
+        PageBackBar({ title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
+          backFocusId: 'reader-source-back', balancedCenteredSlots: true,
+          onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); } });
+        if (this.snapshot().original?.blocked === true) {
+          ReaderPageState({ variant: 'inline', title: '核对上次操作', message: this.snapshot().original?.message ?? '',
+            actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal === true ? '继续原操作' : '',
+            actionEnabled: !this.busy, secondaryActionEnabled: !this.busy,
+            onAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, false)); },
+            onSecondaryAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, true)); } });
+        } else if (this.error.length > 0 || this.snapshot().statusMessage.length > 0) {
+          ReaderPageState({ variant: 'inline', message: this.error || this.snapshot().statusMessage, padded: false,
+            actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
+            onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
+        } else if (this.view.searchActionLabel.length > 0) {
+          this.action(this.view.searchActionLabel, (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision));
         }
-      },
-      onCloseMove: (applied?: boolean): void => {
-        if (!this.moveInputCurrent(moveGeneration)) return;
-        this.moveSourceIds = [];
-        if (applied === true) this.batchApplied += 1;
-      },
-      operation: this.view.operation, statusKind: this.view.statusKind, statusMessage: this.view.statusMessage,
-      onReconcile: (generation: number): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration)) this.presentation.management(this.identity)?.reconcile(generation, this.identity);
-      },
-      onContinueOriginal: (generation: number): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration)) this.presentation.management(this.identity)?.continueOriginal(generation, this.identity);
-      },
-      onMutate: (params: SourceGroupMutateParams): Promise<void> => this.mutateGroup(params),
-      onToggle: (ids: string[], enabled: boolean): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration))
-          this.presentation.management(this.identity)?.toggleSources(ids, enabled, this.identity);
-      },
-      onCheck: (ids: string[], group?: boolean): void => {
-        if (this.groupsInputCurrent(opening, moveGeneration))
-          this.openCheck(ids, group === true ? '整组检测' : '书源检测报告', group === true);
-      },
-      onBatchUngrouped: (ids: string[]): void => {
-        if (!this.groupsInputCurrent(opening, moveGeneration)) return;
-        this.ungroupedBatchIds = ids.slice();
-        this.openPane('list');
-      },
-      onTemporaryBackBridge: (handler: (() => boolean) | undefined): void => {
-        if (opening !== undefined && this.paneOpening?.generation === opening.generation) this.paneBack = handler;
-        if (opening === undefined && moveGeneration === this.listDialogGeneration) this.moveBack = handler;
-      },
-    });
+        if (this.pane === 'catalog') this.catalog();
+        else {
+          Column() {
+            if (this.pane === 'group-detail') {
+              Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
+            } else {
+              this.details();
+            }
+          }.id(`reader-source-v9-${this.pane}-motion`).width('100%').layoutWeight(1)
+            .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) *
+              (this.pane === 'group-detail' ? 12 : ReaderWindowCoordinator.metrics().windowRect.width) })
+            .opacity(this.reduceMotion ? this.paneCoverage : 1)
+            .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
+        }
+      }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
+        .padding({ left: 14, right: 14, top: this.headerTopSafeInset, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) })
+        .accessibilityLevel(this.checkIds.length > 0 || this.login !== undefined ? 'no-hide-descendants' : 'auto')
+        .hitTestBehavior(this.checkIds.length > 0 || this.login !== undefined ? HitTestMode.None : HitTestMode.Default);
+      if (this.checkIds.length > 0) {
+        ReaderDialogHost({ transitionSubject: 'source-check', dismissible: !this.checking,
+          overlayChromeToken: `source-check:${this.identity}`, overlayChromeOwner: 'source-journey',
+          onDismiss: (): void => this.closeCheck(), content: (width: number, height: number): void => this.checkDialog(width, height) });
+      }
+      if (this.login !== undefined) {
+        SourceLoginOverlay({ state: this.login, reduceMotion: this.reduceMotion, inputEnabled: this.current() && !this.busy,
+          errorMessage: this.error, onCancel: (): void => this.closeLogin(),
+          onValueChange: (name: string, value: string): void => {
+            const snapshot = this.login, host = this.host();
+            if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
+          },
+          onSubmit: (action?: string): void => { void this.run(async (host): Promise<void> => {
+            const snapshot = this.login;
+            if (snapshot !== undefined && await host.submitLogin(this.identity, snapshot, action) !== undefined &&
+              this.host() === host) this.closeLogin();
+          }); } });
+      }
+    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+  }
+}
+
+@Component
+struct SourceLoginOverlay {
+  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @Prop state: SourceLoginFormState;
+  @Prop reduceMotion: boolean = false;
+  @Prop inputEnabled: boolean = true;
+  @Prop errorMessage: string = '';
+  onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
+  onSubmit: (action?: string) => void = (_action?: string): void => {};
+  onCancel: () => void = (): void => {};
+
+  private value(field: SourceLoginField): string {
+    return this.state.values[field.name] ?? field.default ?? '';
+  }
+
+  private boolValue(field: SourceLoginField): boolean {
+    return ['true', '1', 'yes', 'on'].includes(this.value(field).toLowerCase());
+  }
+
+  private options(field: SourceLoginField): string[] {
+    return field.options ?? [];
+  }
+
+  private selectedIndex(field: SourceLoginField): number {
+    const options = this.options(field);
+    return Math.max(0, options.indexOf(this.value(field)));
   }
 
   @Builder
-  private managementPage() {
-    SourceManagementPage({
-      embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      v9Pane: this.pane,
-      verificationOpening: this.identity,
-      inputEnabled: this.inputEnabled && this.listIsInteractive(),
-      isOpeningCurrent: (): boolean => this.presentation.isManagementCurrent(this.identity),
-      isInputAllowed: (): boolean => this.managementInputIsCurrent() && this.listIsInteractive(),
-      onTemporaryBackBridge: (handler: (() => boolean) | undefined, _identity: string): void => { this.listBack = handler; },
-      onBackPreviewBlocked: (blocked: boolean): void => {
-        this.listOwnsBackPreview = blocked;
-        this.publishBackPreviewOwnership();
-      },
-      sources: this.projectedRows, catalogGroupNames: this.catalogGroupNames(), ungroupedBatchIds: this.ungroupedBatchIds, batchApplied: this.batchApplied,
-      initialViewState: this.presentation.initialManagementViewState(this.identity),
-      operation: this.view.operation,
-      statusKind: this.view.statusKind,
-      statusMessage: this.view.statusMessage,
-      statusActionLabel: this.view.searchActionLabel,
-      statusActionGeneration: this.view.searchActionRevision,
-      expandedLayout: this.expandedLayout,
-      reduceMotion: this.reduceMotion,
-      onReconcile: (expected: number): void => {
-        if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.reconcile(expected, this.identity);
-      },
-      onContinueOriginal: (expected: number): void => {
-        if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.continueOriginal(expected, this.identity);
-      },
-      onStatusAction: (revision: number): void => {
-        if (this.managementInputIsCurrent()) this.presentation.runSearchAction(this.identity, revision);
-      },
-      onBack: (): void => { if (this.managementInputIsCurrent() && this.listIsInteractive()) this.onBack(); },
-      onToggleSource: (id: string, enabled: boolean): void => {
-        if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.toggleSource(id, enabled, this.identity);
-      },
-      onDetectSource: (id: string): void => {
-        this.openCheck([id], '书源检测报告', false);
-      },
-      onLoginSource: (id: string, loginUrl: string): void => {
-        void this.openLogin(id, loginUrl);
-      },
-      onAddSource: (): void => this.openPane('import'),
-      onV9Action: (action: SourceV9ListAction, ids: string[]): void => this.listAction(action, ids),
-      onRetryLoad: (): void => {
-        if (this.managementInputIsCurrent()) this.presentation.management(this.identity)?.retryLoad(this.identity);
-      },
-    }).hitTestBehavior(this.listIsInteractive() ? HitTestMode.Default : HitTestMode.None)
-      .customProperty('readerLayoutDebugExcluded', this.pane !== 'list')
-      .accessibilityLevel(this.listIsInteractive() ? 'auto' : 'no-hide-descendants');
+  private fieldView(field: SourceLoginField) {
+    if (field.type === 'text' || field.type === 'password') {
+      Column() {
+        Text(field.label ?? field.name).fontSize(14).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).width('100%');
+        TextInput({ text: this.value(field), placeholder: field.hint ?? '' })
+          .type(field.type === 'password' ? InputType.Password : InputType.Normal)
+          .enabled(!this.state.submitting)
+          .hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)
+          .width('100%')
+          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+          .placeholderColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+          .backgroundColor(readerAppColor('app.sourceUi.field', this.appThemeScheme))
+          .onChange((value: string): void => {
+            if (this.inputEnabled) {
+              this.onValueChange(field.name, value);
+            }
+          });
+      }.width('100%').margin({ bottom: 10 });
+    } else if (field.type === 'toggle') {
+      Row() {
+        Text(field.label ?? field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
+        ReaderToggle({ value: this.boolValue(field), actionEnabled: this.inputEnabled && !this.state.submitting,
+          inputIdentity: `${this.state.sourceId}:${this.state.generation}:${field.name}`, accessibilityLabel: field.label ?? field.name,
+          onToggle: (value: boolean): void => this.onValueChange(field.name, value ? 'true' : 'false') });
+      }.width('100%').margin({ bottom: 10 });
+    } else if (field.type === 'select' && this.options(field).length > 0) {
+      Row() {
+        Text(field.label ?? field.name).layoutWeight(1).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
+        ReaderInlineSelect({ value: this.options(field)[this.selectedIndex(field)] ?? this.options(field)[0],
+          options: this.options(field), selectedIndex: this.selectedIndex(field),
+          reduceMotion: this.reduceMotion, actionEnabled: this.inputEnabled && !this.state.submitting,
+          onSelect: (_index: number, value: string): void => this.onValueChange(field.name, value) });
+      }.width('100%').margin({ bottom: 10 });
+    } else if (field.type === 'button') {
+      ReaderButton({ label: field.label ?? field.name, variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
+        actionEnabled: this.inputEnabled && !this.state.submitting,
+        onAction: (): void => this.onSubmit(field.action) });
+    } else {
+      // Auxiliary/unknown field types remain visible as a harmless label.
+      Text(field.label ?? field.name).fontSize(13).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).width('100%');
+    }
   }
 
-  @Builder
-  private toolsPage() {
-    SourceToolsPage({ reduceMotion: this.reduceMotion, embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      snapshot: this.view.tools,
-      isOpeningCurrent: (): boolean => this.presentation.tools(this.identity) !== undefined,
-      isInputAllowed: (): boolean => this.toolsInputIsCurrent(),
-      onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string): void => {
-        if (handler === undefined || this.presentation.tools(this.identity) !== undefined)
-          this.onToolsTemporaryBackBridge?.(handler, identity);
-      },
-      onReconcile: (expected: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.reconcile(expected);
-      },
-      onContinueOriginal: (expected: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.continueOriginal(expected);
-      },
-      onSetVisibleSelection: (query: string, selected: boolean): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.setVisibleSelection(query, selected);
-      },
-      onToggleSelection: (sourceId: string): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.toggleSelection(sourceId);
-      },
-      onBack: (): void => { if (this.toolsInputIsCurrent()) this.onBack(); },
-      onExportAll: (): void => { if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.exportAll(); },
-      onExportSelected: (selection: SourceToolsSelection): void => {
-        if (!this.toolsInputIsCurrent()) return;
-        const host = this.presentation.toolsForSelection(this.identity, selection);
-        host?.exportSelected(host.consumeSelection(selection.sourceIds));
-      },
-      onCheckSelected: (selection: SourceToolsSelection): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.toolsForSelection(this.identity, selection)?.checkSelected(selection.sourceIds);
-      },
-      onStopCheck: (): void => { if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.stopCheckSelected(); },
-      onSetSelectedEnabled: (selection: SourceToolsSelection, enabled: boolean): void => {
-        if (!this.toolsInputIsCurrent()) return;
-        const host = this.presentation.toolsForSelection(this.identity, selection);
-        host?.setSelectedEnabled(host.consumeSelection(selection.sourceIds), enabled);
-      },
-      onDeleteSelected: (selection: SourceToolsSelection): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.requestDelete(this.identity, selection,
-          (count: number, confirm: () => void, current: () => boolean): void => this.confirmDeletion(count, confirm, current));
-      },
-      onOpenEditor: (sourceId: string): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.openEditor(sourceId);
-      },
-      onEditorDraftChanged: (value: string, revision: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.updateEditorDraft(value, revision);
-      },
-      onSaveEditor: (revision: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.saveEditor(revision);
-      },
-      onReconcileEditor: (revision: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.reconcileEditor(revision);
-      },
-      onCancelEditor: (revision: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.cancelEditor(revision);
-      },
-      onDebugKeyChanged: (value: string): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.updateDebugKey(value);
-      },
-      onCheckSelectionChanged: (mode: 'search' | 'explore', depth: number): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.updateCheckSelection(mode, depth);
-      },
-      onDebugSource: (sourceId: string): void => {
-        if (this.toolsInputIsCurrent()) this.presentation.tools(this.identity)?.debugSource(sourceId);
-      },
-    });
-  }
-
-  private confirmDeletion(count: number, confirm: () => void, current: () => boolean): void {
-    const inputCurrent = (): boolean => this.toolsInputIsCurrent() && current();
-    if (!inputCurrent()) return;
-    this.onShowDeleteAlert({
-      title: '删除书源',
-      message: `确定删除所选 ${count} 个书源吗？相关登录会话也会清除，删除后无法恢复。`,
-      primaryButton: { value: '取消', action: (): void => {} },
-      secondaryButton: { value: '删除', fontColor: readerAppColor('app.action.nativeDestructive', this.scheme),
-        action: (): void => { if (inputCurrent()) confirm(); } },
-    }, inputCurrent);
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {
+        Row() {
+          Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
+          Button('取消', { type: ButtonType.Normal, stateEffect: false }).onClick((): void => this.onCancel());
+        }.width('100%').margin({ bottom: 14 });
+        if (this.errorMessage.trim().length > 0) {
+          Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
+            .width('100%').margin({ bottom: 10 });
+        }
+        Scroll() {
+          Column() {
+            ForEach(this.state.fields, (field: SourceLoginField): void => this.fieldView(field),
+              (field: SourceLoginField): string => `${field.name}:${field.type}`);
+          }.width('100%');
+        }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
+        if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
+          ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
+            actionEnabled: this.inputEnabled && !this.state.submitting,
+            onAction: (): void => this.onSubmit(undefined) });
+        }
+      }.width('92%').padding(18).backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+        .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) }).borderRadius(14);
+    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_SURFACE_TRANSLUCENT', this.appThemeScheme));
   }
 }

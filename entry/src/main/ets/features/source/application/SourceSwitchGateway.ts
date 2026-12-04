@@ -1,37 +1,31 @@
-import { BookSearchPageProgress } from '../../../app/library/BookSearchPageProgress';
-import { readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
-import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
-import type { JsonObject } from '@reader/core-harmony';
+import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
+import { bookAuthorIdentity, readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
+import { isReaderCoreTransactionPendingError, type JsonObject, type RequestOptions } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
-import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
-import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
+import { runBookSourceWorkers, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { errorMessageOf, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
+import { decodeBookSearchResult, type SearchSource } from '../../../app/services/SearchService';
+import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
+import { decodeSwitchCommitReceipt, decodeSwitchRollbackReceipt, decodeMatchedChapter, decodeShelfBook, optionalString, requireObject } from './SourceWire';
+import { acquisitionAttemptFailureCurrent, acquisitionBookFailureCurrent, acquisitionCandidateRank,
+  acquisitionReadableCurrent } from '../../../app/library/BookAcquisitionPresentation';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
-  classifyReaderSource, readerSourceCategoryIsText, readerSourceCategoryIsReadable,
+  classifyReaderSource, readerSourceCategoryIsReadable,
 } from '../../../common/ReaderSourceCategory';
-import { SourceSwitchPublicationFlush } from './SourceSwitchPublicationFlush';
 import {
-  buildSourceSwitchCommitParams, deduplicateSourceSwitchCandidates, type PendingSourceSwitch,
-  readSourceSwitchSearchTiming, type RemoteReadingSession, retainSourceSwitchSearchTiming,
+  buildSourceSwitchCommitParams, type PendingSourceSwitch,
+  readSourceSwitchSearchTiming, type RemoteReadingSession, type RemoteReadingBookSeed, type RemoteReadingVariable, retainSourceSwitchSearchTiming,
   SOURCE_SWITCH_CACHE_TTL_MS, SOURCE_SWITCH_DISCOVERY_CONCURRENCY, type SourceSwitchCandidate,
   sourceSwitchCandidateKey, type SourceSwitchCommitOutcome, type SourceSwitchCommitParams,
   type SourceSwitchCommittedOutcome, type SourceSwitchDiscoveryOutcome, sourceSwitchIsAlternative,
   type SourceSwitchNewTocEntry, type SourceSwitchOperationHead, type SourceSwitchOperationQuery,
   type SourceSwitchProbeQuery, type SourceSwitchRegistryEntry, type SourceSwitchRollbackResult,
-  type SourceSwitchSearchSample, sourceSwitchSourceCount, type SourceSwitchSweepProgress, type SourceSwitchTarget,
+  type SourceSwitchCachedChapter, sourceSwitchSourceCount, type SourceSwitchSweepProgress, type SourceSwitchTarget,
   type SourceSwitchTargetToc, type SourceSwitchTargetTocEntry, type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
 } from '../../../common/SourceSwitchContracts';
-import {
-  assertNonBlankString, decodeCachedCandidate, matchesCandidateBook, normalizeBookName, optionalNumber,
-  optionalString, requestOptions, requireObject, requireString, sortCandidates, validateProbeQuery,
-} from './SourceSwitchWireDecoders';
-import {
-  commitSwitch, discoverFromSource, discoveryHttpStatus, fetchTargetToc, listPendingSwitches, queryTransaction,
-  rollbackSwitch,
-} from './SourceSwitchOperations';
-
 /**
  * Display-only provider family normalization for source switching.
  *
@@ -80,28 +74,16 @@ export {
   type SourceSwitchTransactionProjection,
 };
 export class SourceSwitchGateway {
-  private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly normalizedMatchText = new Map<string, string>();
   private cachedSources: Map<string, SourceSwitchRegistryEntry> | undefined;
   private cachedNonReadableSourceIds = new Set<string>();
   private cachedSourceRevision: number | undefined;
-  private confirmedScope: string = '';
-  private confirmedCandidates = new Set<string>();
-  private discoveryGeneration: number = 0;
-  private discoveryFlush: SourceSwitchPublicationFlush | undefined;
-  private discoveryScope: string = '';
-  private discoverySamplesCurrent: boolean = false;
-  private readonly discoveryPages: Map<string, BookSearchPageProgress> = new Map();
-  private discoveryPageScope: string = '';
-  private discoverySamples = new Map<string, SourceSwitchSearchSample>();
+  private sweepGeneration: number = 0;
+  private pageScope: string = '';
+  private readonly pages = new Map<string, BookSearchPageProgress>();
 
-  constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
-    this.runtimeOwner = runtimeOwner;
-  }
+  constructor(private readonly runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {}
 
-  /** Historical aliases can be polluted by a source misparsing another book
-   * at the same URL. A relation snapshot scopes the read, but only current
-   * exact title/author metadata authorizes a selectable source. */
   admitsCandidate(candidate: SourceSwitchCandidate, query: SourceSwitchProbeQuery): boolean {
     return matchesCandidateBook(candidate, query, this.normalizedMatchText);
   }
@@ -144,11 +126,11 @@ export class SourceSwitchGateway {
     const currentVersion = source?.sourceVersion;
     const currentProof = readBookAuthorIdentity(query.authorIdentity, query.author, currentVersion);
     if (currentProof !== undefined) return query.sourceVersion === currentVersion ? query :
-      { ...query, sourceVersion: currentVersion };
+      this.queryVersion(query, currentVersion, query.authorIdentity);
     // A proof bound only to the caller's old source hash cannot authorize an
     // author conversion after the registry changed or the source disappeared.
     const unproved = query.authorIdentity === undefined ? query :
-      { ...query, authorIdentity: undefined, sourceVersion: currentVersion };
+      this.queryVersion(query, currentVersion);
     if (currentVersion === undefined || currentVersion.length === 0) return unproved;
     let data: JsonObject;
     try {
@@ -172,7 +154,7 @@ export class SourceSwitchGateway {
     const facts = acquisition as JsonObject;
     if (facts['sourceVersion'] !== currentVersion) return unproved;
     const proof = readBookAuthorIdentity(facts['authorIdentity'], query.author, currentVersion);
-    return proof === undefined ? unproved : { ...query, authorIdentity: proof, sourceVersion: currentVersion };
+    return proof === undefined ? unproved : this.queryVersion(query, currentVersion, proof);
   }
 
   /** A rule can return another book's detail at the requested URL. Compare
@@ -181,130 +163,63 @@ export class SourceSwitchGateway {
    * title/author; an unobserved alias cannot authorize changing books. */
   assertAcquiredBook(candidate: SourceSwitchCandidate, session: RemoteReadingSession,
     query: SourceSwitchProbeQuery): void {
-    const resolved: SourceSwitchCandidate = { ...candidate, bookName: session.book.title,
-      author: session.book.author, authorIdentity: session.book.authorIdentity, sourceVersion: session.sourceVersion };
-    const expected: SourceSwitchProbeQuery = { ...query, bookName: candidate.bookName,
-      author: candidate.author ?? '', authorIdentity: candidate.authorIdentity, sourceVersion: candidate.sourceVersion };
+    const resolved: SourceSwitchCandidate = { sourceId: candidate.sourceId, bookUrl: candidate.bookUrl,
+      category: candidate.category, bookName: session.book.title, author: session.book.author,
+      authorIdentity: session.book.authorIdentity, sourceVersion: session.sourceVersion };
+    const expected: SourceSwitchProbeQuery = { sourceId: query.sourceId, bookId: query.bookId, bookName: candidate.bookName,
+      author: candidate.author ?? '', authorIdentity: candidate.authorIdentity, sourceVersion: candidate.sourceVersion,
+      currentChapterIndex: query.currentChapterIndex, currentChapterTitle: query.currentChapterTitle };
     if (!matchesCandidateBook(resolved, expected, this.normalizedMatchText) && !matchesCandidateBook(resolved, query, this.normalizedMatchText)) {
       throw new Error('书源返回的书名或作者与当前书籍不一致，已阻止换源');
     }
   }
 
-  /**
-   * Legado-compatible first paint: read durable SearchBook rows, hide disabled
-   * sources, and retain expired successes with an explicit stale state. No
-   * source HTTP is attempted from this path.
-   */
-  async loadCachedCandidates(
-    query: SourceSwitchProbeQuery,
-    isCurrent: (() => boolean) | undefined = undefined,
-    known: SourceSwitchCandidate[] = [],
-    _change: BookAcquisitionChange | undefined = undefined,
-  ): Promise<SourceSwitchCandidate[]> {
+  private queryVersion(query: SourceSwitchProbeQuery, sourceVersion: string | undefined,
+    authorIdentity?: SourceSwitchProbeQuery['authorIdentity']): SourceSwitchProbeQuery {
+    return { sourceId: query.sourceId, bookId: query.bookId, bookName: query.bookName, author: query.author,
+      contentKind: query.contentKind, currentChapterIndex: query.currentChapterIndex,
+      currentChapterTitle: query.currentChapterTitle, sourceVersion, authorIdentity };
+  }
+
+  async loadCachedCandidates(query: SourceSwitchProbeQuery, current?: () => boolean,
+    known: SourceSwitchCandidate[] = [], _change?: BookAcquisitionChange): Promise<SourceSwitchCandidate[]> {
     validateProbeQuery(query);
-    const enabledSources = new Map(await this.loadEnabledSources(isCurrent));
-    for (const [id, source] of enabledSources) {
-      if ((source.category === 'comic') !== (query.contentKind === 'manga')) enabledSources.delete(id);
+    const version = this.runtimeOwner.bookAcquisitions().sourceRegistryRevision();
+    const sources = new Map(await this.loadEnabledSources(current));
+    const matches = new Map<string, SourceSwitchCandidate>();
+    const acceptsMedia = (source: SourceSwitchRegistryEntry): boolean =>
+      (source.category === 'comic') === (query.contentKind === 'manga');
+    for (const row of await this.loadRelatedBooks(query, sources, current)) {
+      const source = sources.get(requireString(row, 'origin', 'search-book.related'));
+      if (source === undefined || !acceptsMedia(source)) continue;
+      const candidate = decodeCachedCandidate(row, query, optionalNumber(row, 'time') ?? 0, source);
+      if (this.admitsCandidate(candidate, query)) matches.set(switchKey(candidate), candidate);
     }
-    const scope = sourceSwitchCandidateKey(query.sourceId, query.bookId);
-    const confirmed = new Set(this.confirmedScope === scope ? this.confirmedCandidates : []);
-    const revision = this.runtimeOwner.bookAcquisitions?.().sourceRegistryRevision();
-    const knownByKey = new Map<string, SourceSwitchCandidate>();
-    for (const candidate of known) {
-      knownByKey.set(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl), candidate);
-    }
-    // Core owns the indexed alias closure. Stage a complete, version-consistent
-    // relation before replacing the pane; a partial page never means deletion.
-    const records = await this.loadRelatedBooks(query, enabledSources, isCurrent);
-    if (isCurrent?.() === false) return [];
-    const candidates: SourceSwitchCandidate[] = [];
-    for (const book of records) {
-      const sourceId = requireString(book, 'origin', 'search-book.related');
-      const source = enabledSources.get(sourceId);
-      confirmed.add(sourceSwitchCandidateKey(sourceId, requireString(book, 'bookUrl', 'search-book.related')));
-      if (source !== undefined) {
-        const decoded = decodeCachedCandidate(book, query, optionalNumber(book, 'time') ?? 0, source);
-        if (!this.admitsCandidate(decoded, query)) continue;
-        const previous = knownByKey.get(sourceSwitchCandidateKey(decoded.sourceId, decoded.bookUrl));
-        // Preserve an in-memory timing while Core persistence catches up. A
-        // source-version mismatch must never display timing from another rule.
-        const previousLatency = previous === undefined ? undefined : bookSearchDuration(previous, true);
-        candidates.push(previous !== undefined && decoded.latencyMs === undefined &&
-          previousLatency !== undefined && previous.sourceVersion === source.sourceVersion ?
-          retainSourceSwitchSearchTiming({ ...decoded, latencyMs: previousLatency, latencyKind: 'search',
-            latencyMeasuredAt: previous.latencyMeasuredAt }) : decoded);
-      }
-    }
-    const keys = new Set(candidates.map((candidate: SourceSwitchCandidate): string =>
-      sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl)));
-    // A live Search seed may lead its durable publication. Explicitly missing
-    // rows may survive that race; persisted rows outside this relation may not.
-    const unpersisted = new Set<string>();
-    const extras = known.filter((candidate: SourceSwitchCandidate): boolean =>
-      enabledSources.has(query.sourceId) && enabledSources.has(candidate.sourceId) &&
-      matchesCandidateBook(candidate, query, this.normalizedMatchText) &&
-      !keys.has(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl)));
-    for (let start = 0; start < extras.length; start += 128) {
-      const batch = extras.slice(start, start + 128);
-      const expected = new Set(batch.map((candidate: SourceSwitchCandidate): string =>
-        sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl)));
+    // Live seeds may precede Core publication. A persisted row outside this
+    // exact relation is never admitted as a live seed.
+    const extra = known.filter((candidate: SourceSwitchCandidate): boolean => {
+      const source = sources.get(candidate.sourceId);
+      return source !== undefined && acceptsMedia(source) && source.sourceVersion === candidate.sourceVersion &&
+        !matches.has(switchKey(candidate)) && this.admitsCandidate(candidate, query);
+    });
+    const unique = new Map<string, SourceSwitchCandidate>();
+    for (const candidate of extra) unique.set(switchKey(candidate), candidate);
+    const pending = Array.from(unique.values());
+    for (let start = 0; start < pending.length; start += 128) {
+      if (current?.() === false) return [];
+      const batch = pending.slice(start, start + 128);
+      const expected = new Set(batch.map(switchKey));
       const result = await this.runtimeOwner.request('search-book.batch.get', { identities: batch.map(
         (candidate: SourceSwitchCandidate): JsonObject => ({ sourceId: candidate.sourceId, bookId: candidate.bookUrl })) },
-        requestOptions(isCurrent));
-      if (isCurrent?.() === false) return [];
-      if (result.data['complete'] !== true || !Array.isArray(result.data['books']) || !Array.isArray(result.data['missing'])) {
-        throw new Error('候选身份快照不完整');
+        requestOptions(current));
+      for (const key of unpersistedKeys(result.data, expected)) {
+        const candidate = unique.get(key);
+        if (candidate !== undefined) matches.set(key, retainSourceSwitchSearchTiming(candidate));
       }
-      const returned = new Set<string>();
-      for (const raw of result.data['books']) {
-        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('候选身份无效');
-        const row = raw as JsonObject;
-        const key = sourceSwitchCandidateKey(requireString(row, 'origin', 'search-book.batch.get'),
-          requireString(row, 'bookUrl', 'search-book.batch.get'));
-        if (!expected.has(key) || returned.has(key)) throw new Error('候选身份不匹配');
-        returned.add(key); confirmed.add(key);
-      }
-      for (const raw of result.data['missing']) {
-        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('候选身份无效');
-        const row = raw as JsonObject;
-        const key = sourceSwitchCandidateKey(requireString(row, 'sourceId', 'search-book.batch.get'),
-          requireString(row, 'bookId', 'search-book.batch.get'));
-        if (!expected.has(key) || returned.has(key)) throw new Error('候选身份不匹配');
-        returned.add(key); if (!confirmed.has(key)) unpersisted.add(key);
-      }
-      if (returned.size !== expected.size) throw new Error('候选身份快照缺失');
     }
-    for (const candidate of known) {
-      const source = enabledSources.get(candidate.sourceId);
-      const key = sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl);
-      if (source === undefined || keys.has(key) || !unpersisted.has(key)) continue;
-      candidates.push({ ...candidate, sourceName: source.sourceName, sourceOrder: source.sourceOrder,
-        providerFamily: source.providerFamily,
-        acquisitionState: candidate.sourceVersion === source.sourceVersion ? candidate.acquisitionState : 'stale',
-        isCurrent: candidate.sourceId === query.sourceId && candidate.bookUrl === query.bookId });
-      keys.add(key);
-    }
-    if (isCurrent?.() === false) return [];
-    if (revision !== this.runtimeOwner.bookAcquisitions?.().sourceRegistryRevision()) throw new Error('书源配置已变更，请重试');
-    this.confirmedScope = scope; this.confirmedCandidates = confirmed;
-    return sortCandidates(candidates.map((candidate: SourceSwitchCandidate): SourceSwitchCandidate =>
-      this.withSweepTiming(scope, candidate, enabledSources.get(candidate.sourceId)?.sourceVersion)), !this.discoverySamplesCurrent);
-  }
-
-  private withSweepTiming(scope: string, candidate: SourceSwitchCandidate, version?: string): SourceSwitchCandidate {
-    const sample = this.discoveryScope === scope ?
-      this.discoverySamples.get(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl)) : undefined;
-    if (sample !== undefined && sample.sourceVersion === version &&
-      (this.discoverySamplesCurrent || sample.measuredAt >= (candidate.latencyMeasuredAt ?? 0))) {
-      const measured: SourceSwitchCandidate = { ...candidate, latencyMs: sample.latencyMs, latencyKind: 'search',
-        latencyMeasuredAt: sample.measuredAt, latencyFromCache: false };
-      return this.discoverySamplesCurrent ? measured : retainSourceSwitchSearchTiming(measured);
-    }
-    return retainSourceSwitchSearchTiming(candidate);
-  }
-
-  retainPreviousSearchTimings(): void {
-    this.discoverySamplesCurrent = false;
+    if (current?.() === false) return [];
+    if (version !== this.runtimeOwner.bookAcquisitions().sourceRegistryRevision()) throw new Error('书源配置已变更，请重试');
+    return sortCandidates(Array.from(matches.values()), true);
   }
 
   private async loadRelatedBooks(
@@ -385,377 +300,76 @@ export class SourceSwitchGateway {
     throw new Error('同书候选快照已过期，请重试');
   }
 
-  /**
-   * Explicit refresh discovers missing candidates without deleting successes.
-   * Each completed source and existing acquisition publication can update the
-   * pane before the sweep ends. Search timing never promotes readability.
-   */
-  async refreshCandidates(
-    query: SourceSwitchProbeQuery,
-    isCurrent: (() => boolean) | undefined = undefined,
-    onProgress: ((candidates: SourceSwitchCandidate[], sweep?: SourceSwitchSweepProgress) => void) | undefined = undefined,
-    initialCandidates: SourceSwitchCandidate[] = [],
-    restartSweep: boolean = false,
-    notification: SourceSwitchPublicationFlush = new SourceSwitchPublicationFlush(),
-  ): Promise<SourceSwitchDiscoveryOutcome> {
+  async refreshCandidates(query: SourceSwitchProbeQuery, current?: () => boolean,
+    onProgress?: (candidates: SourceSwitchCandidate[], sweep?: SourceSwitchSweepProgress) => void,
+    initial: SourceSwitchCandidate[] = [], restart: boolean = false): Promise<SourceSwitchDiscoveryOutcome> {
     validateProbeQuery(query);
-    if (isCurrent?.() === false) return { kind: 'noSources' };
-    this.discoveryFlush?.cancel();
-    this.discoveryFlush = notification;
-    const generation = ++this.discoveryGeneration;
-    if (restartSweep) this.discoveryPages.clear();
-    const scope = sourceSwitchCandidateKey(query.sourceId, query.bookId);
-    this.discoverySamples.clear();
-    this.discoverySamplesCurrent = true;
-    this.discoveryScope = scope;
-    let finished = false;
-    const current = (): boolean => !finished && !notification.isRetired() &&
-      generation === this.discoveryGeneration && isCurrent?.() !== false;
-    const candidateMap = new Map<string, SourceSwitchCandidate>();
-    for (const candidate of initialCandidates) {
-      if (!this.admitsCandidate(candidate, query)) continue;
-      candidateMap.set(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl), candidate);
-    }
-    let candidates: SourceSwitchCandidate[] = sortCandidates(Array.from(candidateMap.values()));
-    let enabledSources: Map<string, SourceSwitchRegistryEntry> | undefined;
-    const pendingIdentityKeys = new Set<string>();
-    const pendingIdentityValues = new Map<string, { sourceId: string; bookId: string }>();
-    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-    let flushInFlight: Promise<void> = Promise.resolve();
-    let queuedFlushes = 0;
-    let sweep: SourceSwitchSweepProgress | undefined;
-
-    const publish = (): void => {
-      if (!current()) return;
-      candidates = sortCandidates(Array.from(candidateMap.values()).map((candidate: SourceSwitchCandidate): SourceSwitchCandidate =>
-        this.withSweepTiming(scope, candidate, candidate.sourceVersion)));
-      onProgress?.(candidates, sweep);
-    };
-
-    const mergeCandidate = (candidate: SourceSwitchCandidate, queueProjection: boolean = true): void => {
-      if (!this.admitsCandidate(candidate, query)) return;
-      const key = sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl);
-      const previous = candidateMap.get(key);
-      if (previous === undefined && candidate.acquisitionState === undefined) {
-        candidate = { ...candidate, acquisitionState: 'discovered' };
-      }
-      // Discovery and acquisition updates are partial facts. Preserve fields
-      // already proven by the cache when a later event only carries identity
-      // or timing, while allowing a newer failure/readability state through.
-      candidateMap.set(key, previous === undefined ? candidate : { ...previous, ...candidate,
-        acquisitionState: candidate.acquisitionState === undefined ? previous.acquisitionState : candidate.acquisitionState,
-        latencyMs: candidate.latencyMs === undefined ? previous.latencyMs : candidate.latencyMs,
-        latencyKind: candidate.latencyKind === undefined ? previous.latencyKind : candidate.latencyKind,
-        latencyMeasuredAt: candidate.latencyMeasuredAt === undefined ? previous.latencyMeasuredAt : candidate.latencyMeasuredAt,
-        searchVariables: candidate.searchVariables === undefined ? previous.searchVariables : candidate.searchVariables,
-        authorIdentity: candidate.authorIdentity === undefined ? previous.authorIdentity : candidate.authorIdentity });
-      if (queueProjection) {
-        pendingIdentityKeys.add(key);
-        pendingIdentityValues.set(key, { sourceId: candidate.sourceId, bookId: candidate.bookUrl });
-      }
-    };
-
-    const mergeIdentities = (identities: { sourceId: string; bookId: string }[]): void => {
-      for (const identity of identities) {
-        if (typeof identity.sourceId !== 'string' || typeof identity.bookId !== 'string' ||
-          identity.sourceId.trim().length === 0 || identity.bookId.trim().length === 0) continue;
-        const key = sourceSwitchCandidateKey(identity.sourceId, identity.bookId);
-        pendingIdentityKeys.add(key);
-        pendingIdentityValues.set(key, { sourceId: identity.sourceId, bookId: identity.bookId });
-      }
-    };
-
-    // A source sweep can be retired while the debounce timer or a batch RPC is
-    // pending. Clear queued identities and release every waiter immediately;
-    // the in-flight request still observes requestOptions(current) and is
-    // allowed to settle independently.
-    notification.onCancel((): void => {
-      if (debounceTimer !== undefined) { clearTimeout(debounceTimer); debounceTimer = undefined; }
-      pendingIdentityKeys.clear(); pendingIdentityValues.clear();
-    });
-
-    const flushDelta = async (): Promise<void> => {
-      if (!current() || pendingIdentityKeys.size === 0) return;
-      const keys = Array.from(pendingIdentityKeys);
-      pendingIdentityKeys.clear();
-      if (enabledSources === undefined) enabledSources = new Map(await this.loadEnabledSources(current));
-      for (let start = 0; start < keys.length; start += 128) {
-        if (!current()) return;
-        const batch = keys.slice(start, start + 128);
-        const result = await this.runtimeOwner.request('search-book.batch.get', {
-          identities: batch.map((key: string): JsonObject => {
-            const identity = pendingIdentityValues.get(key);
-            if (identity !== undefined) return { sourceId: identity.sourceId, bookId: identity.bookId };
-            const candidate = candidateMap.get(key);
-            if (candidate !== undefined) return { sourceId: candidate.sourceId, bookId: candidate.bookUrl };
-            throw new Error('候选身份索引缺失');
-          }),
-        }, requestOptions(current));
-        if (!current()) return;
-        if (result.data['complete'] !== true || !Array.isArray(result.data['books']) ||
-          !Array.isArray(result.data['missing'])) throw new Error('候选身份快照不完整');
-        const expected = new Set(batch);
-        const returned = new Set<string>();
-        for (const raw of result.data['books']) {
-          if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('候选身份无效');
-          const row = raw as JsonObject;
-          const sourceId = requireString(row, 'origin', 'search-book.batch.get');
-          const bookId = requireString(row, 'bookUrl', 'search-book.batch.get');
-          const key = sourceSwitchCandidateKey(sourceId, bookId);
-          if (!expected.has(key) || returned.has(key)) throw new Error('候选身份不匹配');
-          returned.add(key);
-          const source = enabledSources.get(sourceId);
-          if (source !== undefined && (source.category === 'comic') === (query.contentKind === 'manga')) mergeCandidate(decodeCachedCandidate(row, query,
-            optionalNumber(row, 'time') ?? Date.now(), source), false);
-          if (!pendingIdentityKeys.has(key)) pendingIdentityValues.delete(key);
-        }
-        for (const raw of result.data['missing']) {
-          if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('候选身份无效');
-          const row = raw as JsonObject;
-          const key = sourceSwitchCandidateKey(requireString(row, 'sourceId', 'search-book.batch.get'),
-            requireString(row, 'bookId', 'search-book.batch.get'));
-          if (!expected.has(key) || returned.has(key)) throw new Error('候选身份不匹配');
-          returned.add(key);
-          if (!pendingIdentityKeys.has(key)) pendingIdentityValues.delete(key);
-        }
-        if (returned.size !== expected.size) throw new Error('候选身份快照缺失');
-        publish();
-      }
-    };
-
-    let scheduleFlush: () => void = (): void => {};
-    const runFlush = (): void => {
-      queuedFlushes += 1;
-      flushInFlight = flushInFlight.then(flushDelta).catch((): void => {
-        // Partial acquisition failures retain the last known candidate. The
-        // final complete relation check remains authoritative for deletion.
-      }).finally((): void => {
-        queuedFlushes -= 1;
-        if (current() && pendingIdentityKeys.size > 0) scheduleFlush();
-        notification.changed();
-      });
-    };
-
-    scheduleFlush = (): void => {
-      if (!current() || debounceTimer !== undefined || pendingIdentityKeys.size === 0) return;
-      debounceTimer = setTimeout((): void => {
-        debounceTimer = undefined;
-        runFlush();
-      }, 100);
-    };
-
-    const awaitFlush = async (): Promise<void> => {
-      while (current() && (debounceTimer !== undefined || pendingIdentityKeys.size > 0 || queuedFlushes > 0)) {
-        await notification.waitForChange();
-      }
-      if (!current()) notification.cancel();
-    };
-
-    const projectInitial = async (): Promise<void> => {
-      const updated = await this.loadCachedCandidates(query, current, initialCandidates);
-      if (!current()) return;
-      candidateMap.clear();
-      for (const candidate of updated) candidateMap.set(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl), candidate);
-      candidates = updated;
-      onProgress?.(candidates);
-    };
-    const coordinator = this.runtimeOwner.bookAcquisitions?.();
-    const unsubscribe = onProgress === undefined ? undefined : coordinator?.subscribe?.((change: BookAcquisitionChange): void => {
-      if (!current() || (!change.reset && change.identities.length === 0)) return;
-      if (change.reset) mergeIdentities(Array.from(candidateMap.values()).map((candidate): { sourceId: string; bookId: string } =>
-        ({ sourceId: candidate.sourceId, bookId: candidate.bookUrl })));
-      mergeIdentities(change.identities);
-      publish();
-      scheduleFlush();
-    });
-    try {
-      if (!current()) return { kind: 'noSources' };
-      await projectInitial();
-      const discovery = await this.discoverCandidates(query.sourceId, query.bookId, query.bookName, current, query.contentKind,
-        async (discovered: SourceSwitchCandidate[]): Promise<void> => {
-          if (!current()) return;
-          for (const candidate of discovered) {
-            const latency = bookSearchDuration(candidate);
-            if (latency !== undefined && candidate.latencyMeasuredAt !== undefined) {
-              this.discoverySamples.set(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl), {
-                sourceVersion: candidate.sourceVersion, latencyMs: latency, measuredAt: candidate.latencyMeasuredAt });
-            }
-            mergeCandidate(candidate);
-          }
-          publish();
-          scheduleFlush();
-        }, query, (next: SourceSwitchSweepProgress): void => {
-          if (!current()) return;
-          sweep = next;
-          onProgress?.(candidates, sweep);
-        });
-      if (!current()) return { kind: 'noSources' };
-      await awaitFlush();
-      if (!current()) return { kind: 'noSources' };
-      // One complete relation read at the end owns membership/deletion. A
-      // source completion never performs this read, so N source results do not
-      // become N full relation scans.
-      const finalCandidates = await this.loadCachedCandidates(query, current, Array.from(candidateMap.values()));
-      if (!current()) return { kind: 'noSources' };
-      candidateMap.clear();
-      for (const candidate of finalCandidates) candidateMap.set(sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl), candidate);
-      candidates = finalCandidates;
-      onProgress?.(candidates, sweep);
-      return candidates.length === 0 ? { kind: 'noSources', incompleteSourceCount: discovery.incompleteSourceCount } :
-        { kind: 'sources', candidates, incompleteSourceCount: discovery.incompleteSourceCount };
-    } catch (error) {
-      if (!current()) return { kind: 'noSources' };
-      throw error;
-    } finally {
-      finished = true;
-      notification.cancel();
-      if (this.discoveryFlush === notification) this.discoveryFlush = undefined;
-      unsubscribe?.();
-    }
-  }
-
-  /**
-   * Search each enabled source through the shared `book.search` decoder.
-   * Core's multi-source command soft-skips HTTP/parse failures, so a single
-   * source search is required to distinguish failures from a valid empty list.
-   */
-  async discoverCandidates(
-    sourceId: string,
-    bookId: string,
-    keyword: string,
-    isCurrent: (() => boolean) | undefined = undefined,
-    contentKind: 'text' | 'manga' = 'text',
-    onSourceComplete: ((candidates: SourceSwitchCandidate[]) => Promise<void>) | undefined = undefined,
-    expectedBook: SourceSwitchProbeQuery | undefined = undefined,
-    onSweep: ((progress: SourceSwitchSweepProgress) => void) | undefined = undefined,
-  ): Promise<SourceSwitchDiscoveryOutcome> {
-    assertNonBlankString(sourceId, 'sourceId');
-    assertNonBlankString(bookId, 'bookId');
-    assertNonBlankString(keyword, 'keyword');
-    const list = await this.runtimeOwner.request(
-      'source.list',
-      { enabledOnly: true },
-      requestOptions(isCurrent),
-    );
-    if (isCurrent?.() === false) return { kind: 'noSources' };
-    const rawSources = list.data['sources'];
-    if (!Array.isArray(rawSources)) {
-      throw new Error('source.list returned invalid data');
-    }
-    const sources: SourceSwitchRegistryEntry[] = [];
-    for (let sourceOrder = 0; sourceOrder < rawSources.length; sourceOrder += 1) {
-      const raw = rawSources[sourceOrder];
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-        continue;
-      }
-      const source = raw as JsonObject;
-      if (source['enabled'] !== true) {
-        continue;
-      }
-      const sourceId = optionalString(source, 'sourceId');
-      if (sourceId !== undefined && sourceId.length > 0) {
-        const sourceName = optionalString(source, 'name');
-        const rawBookSource = source['bookSource'];
-        let bookSourceType: unknown = undefined;
-        let group: string | undefined = undefined;
-        if (rawBookSource !== null && typeof rawBookSource === 'object' && !Array.isArray(rawBookSource)) {
-          const bookSource = rawBookSource as JsonObject;
-          bookSourceType = bookSource['bookSourceType'];
-          group = optionalString(bookSource, 'bookSourceGroup');
-        }
-        const category = classifyReaderSource({ bookSourceType, name: sourceName, group, sourceId,
-          baseUrl: optionalString(source, 'baseUrl') });
-        if (contentKind === 'manga' ? category !== 'comic' : !readerSourceCategoryIsText(category)) continue;
-        const baseUrl = optionalString(source, 'baseUrl');
-        sources.push({
-          sourceId,
-          sourceName: sourceName === undefined || sourceName.trim().length === 0 ? sourceId : sourceName,
-          sourceOrder,
-          sourceVersion: optionalString(source, 'sourceVersion'),
-          category,
-          baseUrl,
-          providerFamily: sourceSwitchProviderFamilyKey(sourceName, baseUrl),
-        });
+    const generation = ++this.sweepGeneration;
+    const scope = JSON.stringify([query.sourceId, query.bookId, query.author, query.sourceVersion]);
+    if (restart || scope !== this.pageScope) { this.pages.clear(); this.pageScope = scope; }
+    const revision = this.runtimeOwner.bookAcquisitions().sourceRegistryRevision();
+    const active = (): boolean => generation === this.sweepGeneration && current?.() !== false &&
+      revision === this.runtimeOwner.bookAcquisitions().sourceRegistryRevision();
+    const sources = Array.from((await this.loadEnabledSources(active)).values()).filter((source: SourceSwitchRegistryEntry): boolean =>
+      (source.category === 'comic') === (query.contentKind === 'manga'));
+    const candidates = new Map<string, SourceSwitchCandidate>();
+    for (const candidate of initial) {
+      if (this.admitsCandidate(candidate, query) && sources.some((source: SourceSwitchRegistryEntry): boolean =>
+        source.sourceId === candidate.sourceId && source.sourceVersion === candidate.sourceVersion)) {
+        candidates.set(switchKey(candidate), retainSourceSwitchSearchTiming(candidate));
       }
     }
-    if (sources.length === 0) {
-      return { kind: 'noSources' };
-    }
-    const pageScope = JSON.stringify([sourceId, bookId, keyword, contentKind, expectedBook?.author, expectedBook?.sourceVersion]);
-    if (this.discoveryPageScope !== pageScope) { this.discoveryPages.clear(); this.discoveryPageScope = pageScope; }
-    const progressFor = (source: SourceSwitchRegistryEntry): BookSearchPageProgress => {
+    const progress = (source: SourceSwitchRegistryEntry): BookSearchPageProgress => {
       const key = JSON.stringify([source.sourceId, source.sourceVersion]);
-      let progress = this.discoveryPages.get(key);
-      if (progress === undefined) { progress = new BookSearchPageProgress(); this.discoveryPages.set(key, progress); }
-      return progress;
+      const previous = this.pages.get(key);
+      if (previous !== undefined) return previous;
+      const page = new BookSearchPageProgress();
+      this.pages.set(key, page);
+      return page;
     };
-    const activePageKeys = new Set(sources.map((source: SourceSwitchRegistryEntry): string => JSON.stringify([source.sourceId, source.sourceVersion])));
-    for (const key of this.discoveryPages.keys()) if (!activePageKeys.has(key)) this.discoveryPages.delete(key);
-    const candidates: SourceSwitchCandidate[] = [];
-    let domainFailures = 0;
-    let sourceFailures = 0;
-    const httpStatuses = new Map<number, number>();
-    let pending = sources.filter((source: SourceSwitchRegistryEntry): boolean => progressFor(source).state === 'ready' || progressFor(source).state === 'unknown');
+    let pending = sources.filter((source: SourceSwitchRegistryEntry): boolean =>
+      progress(source).state === 'ready' || progress(source).state === 'unknown');
     const failed = new Set<string>();
-    let checked = sources.length - pending.length;
-    onSweep?.({ checked, total: sources.length });
-    while (pending.length > 0 && isCurrent?.() !== false) {
-    await runBookSourceWorkers(pending, SOURCE_SWITCH_DISCOVERY_CONCURRENCY,
-      async (source: SourceSwitchRegistryEntry): Promise<void> => {
-        let group: SourceSwitchCandidate[];
+    let done = sources.length - pending.length;
+    onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: done, total: sources.length });
+    while (pending.length > 0 && active()) {
+      await runBookSourceWorkers(pending, SOURCE_SWITCH_DISCOVERY_CONCURRENCY, async (source: SourceSwitchRegistryEntry): Promise<void> => {
+        const page = progress(source);
         try {
-          group = await discoverFromSource(this.runtimeOwner, this.normalizedMatchText, keyword, source, isCurrent, expectedBook, progressFor(source));
+          const rows = await discoverFromSource(this.runtimeOwner, this.normalizedMatchText, query.bookName, source, active, query, page);
+          if (!active()) return;
+          for (const row of rows) {
+            row.isCurrent = row.sourceId === query.sourceId && row.bookUrl === query.bookId;
+            candidates.set(switchKey(row), row);
+          }
         } catch (error) {
-          if (isCurrent?.() === false) return;
+          if (!active()) return;
+          if (isNetworkEnvironmentFailure(error)) throw error;
           failed.add(source.sourceId);
-          if (!isDomainResolutionFailure(error)) {
-            if (isNetworkEnvironmentFailure(error)) throw error;
-            sourceFailures += 1;
-            const status = discoveryHttpStatus(error);
-            if (status !== undefined) httpStatuses.set(status, (httpStatuses.get(status) ?? 0) + 1);
-            return;
-          }
-          // A failed candidate hostname must not cancel independent sources.
-          // Route/proxy configuration failures still stop the shared batch.
-          domainFailures += 1;
-          return;
         } finally {
-          if (isCurrent?.() !== false && (failed.has(source.sourceId) || progressFor(source).state !== 'ready')) {
-            onSweep?.({ checked: ++checked, total: sources.length });
+          if (active() && (page.state !== 'ready' || failed.has(source.sourceId))) {
+            onProgress?.(sortCandidates(Array.from(candidates.values())), { checked: ++done, total: sources.length });
           }
         }
-        if (isCurrent?.() !== false) {
-          candidates.push(...group);
-          await onSourceComplete?.(group);
-        }
-      }, async (): Promise<boolean> => isCurrent?.() !== false);
-      pending = sources.filter((source: SourceSwitchRegistryEntry): boolean =>
-        !failed.has(source.sourceId) && progressFor(source).state === 'ready');
+      }, async (): Promise<boolean> => active());
+      pending = pending.filter((source: SourceSwitchRegistryEntry): boolean =>
+        !failed.has(source.sourceId) && progress(source).state === 'ready');
     }
-    if (isCurrent?.() === false) return { kind: 'noSources' };
-    const statuses = Array.from(httpStatuses.keys()).sort((left: number, right: number): number => left - right)
-      .slice(0, 4).map((status: number): string => `HTTP ${status}：${httpStatuses.get(status)}个`);
-    const responseSummary = statuses.length === 0 ? '' : `（${statuses.join('，')}）`;
-    if (candidates.length === 0 && domainFailures > 0) {
-      throw new Error(domainFailures === sources.length
-        ? '本次换源搜索的书源均出现域名解析失败，请稍后重试或调整书源。'
-        : `本次换源搜索未找到可用候选，其中${domainFailures}个书源域名解析失败${sourceFailures > 0 ? `，${sourceFailures}个书源请求或规则执行失败${responseSummary}` : ''}，请稍后重试或调整书源。`);
-    }
-    if (candidates.length === 0 && sourceFailures > 0) {
-      throw new Error(`本次换源搜索未找到可用候选，${sourceFailures}个书源请求或规则执行失败${responseSummary}，请重试或调整书源。`);
-    }
-    candidates.sort((left: SourceSwitchCandidate, right: SourceSwitchCandidate): number =>
-      (left.sourceOrder ?? 0) - (right.sourceOrder ?? 0));
-    const uniqueCandidates = deduplicateSourceSwitchCandidates(candidates);
-    const currentCandidateKey = sourceSwitchCandidateKey(sourceId, bookId);
-    for (const candidate of uniqueCandidates) {
-      candidate.isCurrent = sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl) === currentCandidateKey;
-    }
-    return { kind: 'sources', candidates: uniqueCandidates,
-      incompleteSourceCount: sources.filter((source: SourceSwitchRegistryEntry): boolean =>
-        failed.has(source.sourceId) || progressFor(source).state === 'unknown').length };
+    if (!active()) return { kind: 'noSources' };
+    const incompleteSourceCount = sources.filter((source: SourceSwitchRegistryEntry): boolean =>
+      failed.has(source.sourceId) || progress(source).state === 'unknown').length;
+    return { kind: 'sources', candidates: sortCandidates(Array.from(candidates.values())), incompleteSourceCount };
   }
 
+  async discoverCandidates(sourceId: string, bookId: string, keyword: string, current?: () => boolean,
+    contentKind: 'text' | 'manga' = 'text', onSourceComplete?: (candidates: SourceSwitchCandidate[]) => Promise<void>,
+    expectedBook?: SourceSwitchProbeQuery, onSweep?: (progress: SourceSwitchSweepProgress) => void): Promise<SourceSwitchDiscoveryOutcome> {
+    const query: SourceSwitchProbeQuery = expectedBook ?? { sourceId, bookId, bookName: keyword, author: '',
+      contentKind, currentChapterIndex: 0, currentChapterTitle: '' };
+    const result = await this.refreshCandidates(query, current, (_rows, sweep): void => { if (sweep !== undefined) onSweep?.(sweep); });
+    if (result.kind === 'sources') await onSourceComplete?.(result.candidates);
+    return result;
+  }
   private async loadEnabledSources(
     isCurrent: (() => boolean) | undefined,
   ): Promise<Map<string, SourceSwitchRegistryEntry>> {
@@ -849,5 +463,544 @@ export class SourceSwitchGateway {
   async queryTransaction(operationId: string, expected?: SourceSwitchCommitParams,
     isCurrent?: () => boolean): Promise<SourceSwitchOperationQuery> {
     return queryTransaction(this.runtimeOwner, operationId, expected, isCurrent);
+  }
+}
+
+function switchKey(candidate: SourceSwitchCandidate): string { return sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl); }
+function unpersistedKeys(data: JsonObject, expected: Set<string>): string[] {
+  const books = data['books'], missing = data['missing'];
+  if (data['complete'] !== true || !Array.isArray(books) || !Array.isArray(missing)) throw new Error('候选身份快照不完整');
+  const take = (raw: unknown, sourceKey: string, bookKey: string): string => {
+    const row = requireObject(raw, 'search-book.batch.get');
+    const key = sourceSwitchCandidateKey(requireString(row, sourceKey, 'search-book.batch.get'),
+      requireString(row, bookKey, 'search-book.batch.get'));
+    if (!expected.delete(key)) throw new Error('候选身份不匹配');
+    return key;
+  };
+  for (const row of books) take(row, 'origin', 'bookUrl');
+  const keys = missing.map((row: unknown): string => take(row, 'sourceId', 'bookId'));
+  if (expected.size > 0) throw new Error('候选身份快照缺失');
+  return keys;
+}
+
+export async function fetchTargetToc(
+  runtimeOwner: ReaderRuntimeOwner,
+  sourceId: string,
+  bookId: string,
+  isCurrent: (() => boolean) | undefined = undefined,
+  candidate: SourceSwitchCandidate | undefined = undefined,
+): Promise<SourceSwitchTargetToc> {
+  assertNonBlankString(sourceId, 'sourceId');
+  assertNonBlankString(bookId, 'bookId');
+
+  const coordinator = runtimeOwner.bookAcquisitions();
+  if (candidate !== undefined && (candidate.sourceId !== sourceId || candidate.bookUrl !== bookId)) {
+    throw new Error('source switch candidate identity mismatch');
+  }
+  // Live candidates can precede their durable search row. The shared
+  // coordinator already reconciles that row and its rule-bound variables.
+  let seed: RemoteReadingBookSeed;
+  if (candidate !== undefined) {
+    seed = { sourceId, bookId, detailUrl: bookId, title: candidate.bookName,
+      contentKind: candidate.category === 'comic' ? 'manga' : 'text',
+      author: candidate.author ?? '', authorIdentity: candidate.authorIdentity,
+      sourceVersion: candidate.sourceVersion, searchVariables: candidate.searchVariables,
+      coverUrl: candidate.coverUrl, lastChapter: candidate.latestChapterTitle };
+  } else {
+    const stored = await runtimeOwner.request('search-book.get', { origin: sourceId, bookUrl: bookId });
+    const book = requireObject(stored.data['book'], 'search-book.get');
+    seed = { sourceId, bookId, detailUrl: bookId,
+      title: requireString(book, 'name', 'search-book.get'), author: optionalString(book, 'author') ?? '' };
+  }
+  if (isCurrent?.() === false) throw new Error('source switch aborted');
+  const session = await coordinator.acquireBook(seed, { isCurrent });
+  if (session.identity.sourceId !== sourceId || session.identity.bookId !== bookId) {
+    throw new Error('source switch returned a mismatched reading session');
+  }
+  const variables: JsonObject = {};
+  for (const variable of session.continuationVariables) variables[variable.name] = variable.value;
+  return { readingSession: session, sourceId, bookId, bookName: session.book.title, author: session.book.author,
+    coverUrl: session.book.coverUrl, latestChapterTitle: session.book.lastChapter,
+    intro: session.book.intro, kind: session.book.kind,
+    tocUrl: session.tocUrl, variables,
+    entries: session.entries.map((entry): SourceSwitchTargetTocEntry => {
+      const entryVariables: JsonObject = {};
+      for (const variable of entry.variables) entryVariables[variable.name] = variable.value;
+      return { index: entry.index, title: entry.title, url: entry.url, variables: entryVariables };
+    }) };
+}
+export async function commitSwitch(
+  runtimeOwner: ReaderRuntimeOwner,
+  params: SourceSwitchCommitParams,
+  isCurrent: (() => boolean) | undefined = undefined,
+  evidence: ReaderWriteEvidence | undefined = undefined,
+): Promise<SourceSwitchCommitOutcome> {
+  assertNonBlankString(params.from.sourceId, 'from.sourceId');
+  assertNonBlankString(params.from.bookId, 'from.bookId');
+  assertNonBlankString(params.target.sourceId, 'target.sourceId');
+  assertNonBlankString(params.target.bookId, 'target.bookId');
+  assertNonBlankString(params.target.title, 'target.title');
+  if ((params.operationId === undefined) !== (params.sequence === undefined)) throw new Error('source switch caller identity must be complete');
+  if (params.operationId !== undefined && (params.operationId.trim().length === 0 ||
+    typeof params.sequence !== 'number' || !Number.isSafeInteger(params.sequence) || params.sequence <= 0)) {
+    throw new Error('source switch caller identity is invalid');
+  }
+  // A durable chapter index remains usable when the old body's processing
+  // context is stale and its title cannot be proven. Core owns index matching.
+  if (typeof params.currentChapterTitle !== 'string') {
+    throw new Error('currentChapterTitle must be a string');
+  }
+  if (params.newToc.length === 0) {
+    throw new Error('source.switch.commit requires a non-empty newToc');
+  }
+  if (!Number.isSafeInteger(params.currentChapterIndex) || params.currentChapterIndex < 0) {
+    throw new Error('source.switch.commit requires a non-negative currentChapterIndex');
+  }
+  let transactionId: string | undefined = undefined;
+  try {
+    const result = await runtimeOwner.request(
+      'source.switch.commit',
+      params as unknown as JsonObject,
+      evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(runtimeOwner, isCurrent, evidence),
+    );
+    transactionId = optionalString(result.data, 'transactionId');
+    const outcome = decodeSwitchCommitReceipt(result.data, params);
+    evidence?.confirmed();
+    return outcome;
+  } catch (error) {
+    if (isReaderCoreTransactionPendingError(error)) evidence?.rejectedBeforeExecution();
+    const message = errorMessageOf(error);
+    return transactionId === undefined
+      ? { status: 'failed', error: message }
+      : { status: 'failed', error: message, transactionId };
+  }
+}
+
+/**
+ * Compensates a previous commit via its opaque durable transaction id.
+ * Finalized or stale transactions are rejected without overwriting progress.
+ */
+export async function rollbackSwitch(
+  runtimeOwner: ReaderRuntimeOwner,
+  transactionId: SourceSwitchTransactionId,
+  isCurrent: (() => boolean) | undefined = undefined,
+  evidence: ReaderWriteEvidence | undefined = undefined,
+): Promise<SourceSwitchRollbackResult> {
+  assertNonBlankString(transactionId, 'transactionId');
+  const result = await runtimeOwner.request(
+    'source.switch.rollback',
+    { transactionId },
+    evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(runtimeOwner, isCurrent, evidence),
+  );
+  const outcome = decodeSwitchRollbackReceipt(result.data, transactionId);
+  evidence?.confirmed();
+  return outcome;
+}
+
+/**
+ * Reads Core's opaque pending-transaction projection for lifecycle
+ * reconciliation. Harmony receives only the exact from/target identities
+ * and transaction id; the durable journal remains owned by Core.
+ */
+export async function listPendingSwitches(
+  runtimeOwner: ReaderRuntimeOwner,
+  isCurrent: (() => boolean) | undefined = undefined,
+): Promise<PendingSourceSwitch[]> {
+  const result = await runtimeOwner.request(
+    'source.switch.pending.list',
+    {},
+    requestOptions(isCurrent),
+  );
+  const rawPending = result.data['pending'];
+  if (!Array.isArray(rawPending)) {
+    throw new Error('source.switch.pending.list returned invalid pending');
+  }
+  const pending: PendingSourceSwitch[] = [];
+  const transactionIds = new Set<string>();
+  for (const value of rawPending) {
+    const row = requireObject(value, 'source.switch.pending.list row');
+    const transactionId = requireString(row, 'transactionId', 'source.switch.pending.list');
+    if (row['phase'] !== 'pending' || transactionIds.has(transactionId)) {
+      throw new Error('source.switch.pending.list returned an invalid transaction row');
+    }
+    const from = requireObject(row['from'], 'source.switch.pending.list from');
+    const target = requireObject(row['target'], 'source.switch.pending.list target');
+    transactionIds.add(transactionId);
+    pending.push({
+      transactionId,
+      fromSourceId: requireString(from, 'sourceId', 'source.switch.pending.list from'),
+      fromBookId: requireString(from, 'bookId', 'source.switch.pending.list from'),
+      targetSourceId: requireString(target, 'sourceId', 'source.switch.pending.list target'),
+      targetBookId: requireString(target, 'bookId', 'source.switch.pending.list target'),
+    });
+  }
+  return pending;
+}
+
+/** Pure exact caller-lineage query. expected is the originally fixed full
+ * payload; Core owns its SHA-256 comparison and all durable phase proof. */
+export async function queryTransaction(runtimeOwner: ReaderRuntimeOwner, operationId: string, expected?: SourceSwitchCommitParams,
+  isCurrent?: () => boolean): Promise<SourceSwitchOperationQuery> {
+  assertNonBlankString(operationId, 'operationId');
+  const params: JsonObject = { operationId };
+  if (expected !== undefined) params['expected'] = expected as unknown as JsonObject;
+  const result = await runtimeOwner.request('source.switch.transaction.query', params, requestOptions(isCurrent));
+  const rawHead = result.data['head'];
+  const head: SourceSwitchOperationHead | undefined = rawHead === null ? undefined : {
+    operationId: requireString(requireObject(rawHead, 'source.switch.transaction.query head'), 'operationId', 'source.switch.transaction.query'),
+    sequence: requirePositiveSequence(requireObject(rawHead, 'source.switch.transaction.query head'), 'sequence'),
+  };
+  const raw = result.data['transaction'];
+  if (raw === null) return { head };
+  const row = requireObject(raw, 'source.switch.transaction.query transaction');
+  const sequence = requirePositiveSequence(row, 'sequence');
+  const from = requireObject(row['from'], 'source.switch.transaction.query from');
+  const target = requireObject(row['target'], 'source.switch.transaction.query target');
+  const phase = row['phase'];
+  const fingerprint = requireString(row, 'payloadFingerprint', 'source.switch.transaction.query');
+  if (row['operationId'] !== operationId || !/^[0-9a-f]{64}$/.test(fingerprint) ||
+    (phase !== 'pending' && phase !== 'finalized' && phase !== 'rolledBack') ||
+    head === undefined || head.sequence < sequence ||
+    (head.sequence === sequence && head.operationId !== operationId)) {
+    throw new Error('source.switch.transaction.query returned invalid exact lineage');
+  }
+  const commit = requireObject(row['commit'], 'source.switch.transaction.query commit');
+  const book = decodeShelfBook(commit['book']);
+  const matchedChapter = decodeMatchedChapter(commit['matchedChapter']);
+  const fromIdentity = { sourceId: requireString(from, 'sourceId', 'source.switch.transaction.query'),
+    bookId: requireString(from, 'bookId', 'source.switch.transaction.query') };
+  const targetIdentity = { sourceId: requireString(target, 'sourceId', 'source.switch.transaction.query'),
+    bookId: requireString(target, 'bookId', 'source.switch.transaction.query') };
+  if (commit['transactionId'] !== operationId || book.sourceId !== targetIdentity.sourceId || book.bookId !== targetIdentity.bookId ||
+    (expected !== undefined && (expected.operationId !== operationId || expected.sequence !== sequence ||
+      expected.from.sourceId !== fromIdentity.sourceId || expected.from.bookId !== fromIdentity.bookId ||
+      expected.target.sourceId !== targetIdentity.sourceId || expected.target.bookId !== targetIdentity.bookId ||
+      !expected.newToc.some((entry): boolean => entry.chapterId === matchedChapter.chapterId &&
+        entry.chapterTitle === matchedChapter.chapterTitle && entry.chapterUrl === matchedChapter.chapterUrl && entry.order === matchedChapter.order)))) {
+    throw new Error('source.switch.transaction.query returned mismatched exact payload');
+  }
+  const restoredBook = phase === 'rolledBack' ? decodeShelfBook(row['restoredBook']) : undefined;
+  if (restoredBook !== undefined && (restoredBook.sourceId !== fromIdentity.sourceId || restoredBook.bookId !== fromIdentity.bookId)) {
+    throw new Error('source.switch.transaction.query returned another restored identity');
+  }
+  return { head, transaction: { operationId, sequence, payloadFingerprint: fingerprint, from: fromIdentity,
+    target: targetIdentity, phase, commit: { status: 'success', transactionId: operationId, book, matchedChapter }, restoredBook } };
+}
+export async function discoverFromSource(
+  runtimeOwner: ReaderRuntimeOwner,
+  normalizedMatchText: Map<string, string>,
+  keyword: string,
+  source: SourceSwitchRegistryEntry,
+  isCurrent: (() => boolean) | undefined,
+  expectedBook: SourceSwitchProbeQuery | undefined,
+  progress: BookSearchPageProgress = new BookSearchPageProgress(),
+): Promise<SourceSwitchCandidate[]> {
+  if (isCurrent?.() === false) return [];
+  const startedAt = Date.now();
+  const negotiated = runtimeOwner.supportsCoreCapability?.('book.search.page-receipt.v1') === true;
+  const params: JsonObject = { sourceId: source.sourceId, keyword, page: progress.page };
+  if (negotiated) { params['pageReceipt'] = true; if (source.sourceVersion !== undefined) params['expectedSourceVersion'] = source.sourceVersion; }
+  const result = await runtimeOwner.request(
+    'book.search', params,
+    requestOptions(isCurrent),
+  );
+  if (isCurrent?.() === false) return [];
+  const latencyMs = Math.max(0, Date.now() - startedAt);
+  const measuredAt = Date.now();
+  const decoded = await decodeDiscoveryCandidates(result.data, source, isCurrent);
+  const receipt = negotiated ? readBookSearchPageReceipt(result.data['pageReceipt'], source.sourceId, source.sourceVersion, keyword, progress.page) : undefined;
+  progress.accept(receipt, decoded.map((candidate: SourceSwitchCandidate): string => candidate.bookUrl));
+  const candidates = decoded.filter((candidate): boolean =>
+    expectedBook !== undefined ? matchesCandidateBook(candidate, expectedBook, normalizedMatchText) :
+      normalizeBookName(candidate.bookName, normalizedMatchText) === normalizeBookName(keyword, normalizedMatchText));
+  for (const candidate of candidates) {
+    candidate.latencyMs = latencyMs;
+    candidate.latencyKind = 'search';
+    candidate.latencyMeasuredAt = measuredAt;
+  }
+  if (candidates.length > 0) progress.state = 'satisfied';
+  for (const candidate of candidates) {
+    await persistSearchTiming(runtimeOwner, candidate, candidate.sourceVersion, latencyMs, measuredAt, isCurrent);
+  }
+  if (isCurrent?.() !== false) runtimeOwner.observeSourceSearchPage?.('switch', params['page'] as number, decoded.length, candidates.length);
+  return candidates;
+}
+
+async function persistSearchTiming(
+  runtimeOwner: ReaderRuntimeOwner,
+  candidate: SourceSwitchCandidate,
+  sourceVersion: string | undefined,
+  latencyMs: number,
+  measuredAt: number,
+  isCurrent: (() => boolean) | undefined,
+): Promise<void> {
+  if (sourceVersion === undefined || sourceVersion.trim().length === 0 || isCurrent?.() === false) return;
+  try {
+    await runtimeOwner.request('search-book.put', {
+      bookUrl: candidate.bookUrl,
+      origin: candidate.sourceId,
+      acquisition: {
+        schemaVersion: 2,
+        sourceVersion,
+        stage: 'search',
+        checkedAt: measuredAt,
+        searchTiming: { kind: 'search', sourceVersion, durationMs: latencyMs, measuredAt },
+      },
+    }, requestOptions(isCurrent));
+  } catch (_error) {
+    // Timing is an enrichment. Discovery remains usable when Core is an
+    // older build, a legacy row is missing, or persistence is unavailable.
+  }
+}
+
+async function decodeDiscoveryCandidates(
+  data: JsonObject,
+  source: SourceSwitchRegistryEntry,
+  isCurrent: (() => boolean) | undefined,
+): Promise<SourceSwitchCandidate[]> {
+  if (data['sourceId'] !== source.sourceId) throw new Error('book.search returned a mismatched sourceId');
+  const returnedVersion = data['sourceVersion'];
+  if (returnedVersion !== undefined && (typeof returnedVersion !== 'string' || returnedVersion.length === 0 ||
+    (source.sourceVersion !== undefined && returnedVersion !== source.sourceVersion))) {
+    throw new Error('book.search returned a mismatched sourceVersion');
+  }
+  if ((source.category === 'comic' && data['contentKind'] !== 'manga') ||
+    (source.category === 'novel' && data['contentKind'] !== undefined && data['contentKind'] !== 'text')) {
+    throw new Error('book.search returned a mismatched contentKind');
+  }
+  const rawCandidates = data['books'];
+  if (!Array.isArray(rawCandidates)) {
+    throw new Error('book.search returned invalid books');
+  }
+  const searchSource: SearchSource = { sourceId: source.sourceId, name: source.sourceName,
+    enabled: true, category: source.category, baseUrl: source.baseUrl, sourceVersion: source.sourceVersion };
+  const version = typeof returnedVersion === 'string' ? returnedVersion : source.sourceVersion ?? '';
+  const candidates: SourceSwitchCandidate[] = [];
+  let discarded = 0;
+  let processed = 0;
+  for (const raw of rawCandidates) {
+    if (++processed % 32 === 0) {
+      await new Promise<void>((resolve): void => { setTimeout(resolve, 0); });
+      if (isCurrent?.() === false) return [];
+    }
+    try {
+      const book = decodeBookSearchResult(raw, searchSource, { searchRequestId: `source-switch-${source.sourceId}`,
+        bookSourceUrl: source.baseUrl ?? source.sourceId, sourceRuleVersion: version });
+      candidates.push({
+        sourceId: book.sourceId,
+        sourceName: source.sourceName,
+        category: source.category,
+        sourceOrder: source.sourceOrder,
+        sourceVersion: version.length > 0 ? version : undefined,
+        providerFamily: source.providerFamily,
+        bookUrl: book.bookId,
+        bookName: book.title,
+        author: book.author,
+        authorIdentity: book.authorIdentity,
+        coverUrl: book.coverUrl,
+        latestChapterTitle: book.latestChapterTitle,
+        searchVariables: book.variables,
+      });
+    } catch (_error) {
+      discarded += 1;
+    }
+  }
+  if (candidates.length === 0 && discarded > 0) throw new Error('book.search returned invalid books');
+  return candidates;
+}
+export function requirePositiveSequence(row: JsonObject, key: string): number {
+  const value = row[key];
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new Error('source switch sequence is invalid');
+  return value;
+}
+
+export function requestOptions(isCurrent: (() => boolean) | undefined): RequestOptions {
+  if (isCurrent === undefined) {
+    return {};
+  }
+  return {
+    shouldCancel: (): boolean => !isCurrent(),
+  };
+}
+
+export function durableRequestOptions(runtimeOwner: ReaderRuntimeOwner, isCurrent: (() => boolean) | undefined,
+  evidence: ReaderWriteEvidence): BookRequestOptions {
+  // Runtime checks these after startup, immediately before the real SDK send.
+  // shouldCancel is deliberately absent: UI retirement cannot cancel an
+  // accepted storage transaction or discard its late exact ACK.
+  const admitted = (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner) && isCurrent?.() !== false;
+  return { canContinue: admitted, canDispatch: admitted, onDispatch: (): void => evidence.dispatched() };
+}
+
+export function optionalNumber(value: JsonObject, key: string): number | undefined {
+  const candidate = value[key];
+  if (candidate === undefined || candidate === null) {
+    return undefined;
+  }
+  if (typeof candidate !== 'number') {
+    throw new Error(`source.switch protocol returned invalid ${key}`);
+  }
+  return candidate;
+}
+
+export function requireString(value: JsonObject, key: string, command: string): string {
+  const candidate = value[key];
+  if (typeof candidate !== 'string' || candidate.trim().length === 0) {
+    throw new Error(`${command} returned an invalid ${key}`);
+  }
+  return candidate;
+}
+
+export function matchesCandidateBook(
+  candidate: SourceSwitchCandidate,
+  query: SourceSwitchProbeQuery,
+  normalizedMatchText: Map<string, string>,
+): boolean {
+  return normalizeBookName(candidate.bookName, normalizedMatchText) === normalizeBookName(query.bookName, normalizedMatchText) &&
+    bookAuthorIdentity(candidate.author ?? '', candidate.authorIdentity, candidate.sourceVersion) ===
+      bookAuthorIdentity(query.author, query.authorIdentity, query.sourceVersion);
+}
+
+export function decodeCachedCandidate(
+  book: JsonObject,
+  query: SourceSwitchProbeQuery,
+  checkedAt: number,
+  source: SourceSwitchRegistryEntry,
+): SourceSwitchCandidate {
+  const sourceId = requireString(book, 'origin', 'search-book.related');
+  const bookUrl = requireString(book, 'bookUrl', 'search-book.related');
+  const bookName = requireString(book, 'name', 'search-book.related');
+  const candidate: SourceSwitchCandidate = {
+    sourceId,
+    sourceName: source.sourceName,
+    category: source.category,
+    sourceOrder: source.sourceOrder,
+    providerFamily: source.providerFamily,
+    bookUrl,
+    bookName,
+    checkedAt,
+    isCurrent: sourceSwitchCandidateKey(sourceId, bookUrl) ===
+      sourceSwitchCandidateKey(query.sourceId, query.bookId),
+  };
+  const facts = book['acquisition'] as JsonObject | undefined;
+  const version = facts === undefined ? undefined : optionalString(facts, 'sourceVersion');
+  candidate.sourceVersion = version;
+  const timing = readSourceSwitchSearchTiming(facts, source.sourceVersion);
+  if (timing !== undefined) {
+    candidate.latencyMs = timing.latencyMs;
+    candidate.latencyKind = 'search';
+    candidate.latencyMeasuredAt = timing.latencyMeasuredAt;
+  }
+  const catalogAt = facts === undefined ? checkedAt : optionalNumber(facts, 'catalogAt') ?? checkedAt;
+  const stale = catalogAt <= 0 || Date.now() < catalogAt || Date.now() - catalogAt >= SOURCE_SWITCH_CACHE_TTL_MS ||
+    facts?.['stale'] === true || (source.sourceVersion !== undefined && version !== source.sourceVersion);
+  const failure = facts?.['failure'] as JsonObject | undefined;
+  const rank = acquisitionCandidateRank(facts, source.sourceVersion ?? '');
+  const unconfirmedFailure = acquisitionAttemptFailureCurrent(facts, source.sourceVersion ?? '') && rank !== 3;
+  candidate.acquisitionState = stale ? 'stale' : rank === 3 ? 'failed' : unconfirmedFailure ? 'attemptFailed' : rank === 0 ? 'readable' :
+    rank === 1 ? 'catalogReady' : 'discovered';
+  candidate.verifiedChapterUrl = acquisitionReadableCurrent(facts, source.sourceVersion ?? '') && facts !== undefined ?
+    optionalString(facts, 'readableChapterUrl') : undefined;
+  candidate.acquisitionMessage = acquisitionBookFailureCurrent(facts, source.sourceVersion ?? '') && failure !== undefined ?
+    optionalString(failure, 'message') : unconfirmedFailure ? '上次读取失败' : undefined;
+  const variable = optionalString(book, 'variable');
+  if (variable !== undefined) {
+    try {
+      const parsed = JSON.parse(variable) as JsonObject;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const variables: RemoteReadingVariable[] = [];
+        for (const name of Object.keys(parsed)) {
+          if (typeof parsed[name] !== 'string') throw new Error('候选续传变量无效');
+          variables.push({ name, value: parsed[name] as string });
+        }
+        candidate.searchVariables = variables;
+      }
+    } catch (_error) { /* Legacy invalid variable JSON cannot authorize a request context. */ }
+  }
+  const author = optionalString(book, 'author');
+  const coverUrl = optionalString(book, 'coverUrl');
+  const latestChapterTitle = optionalString(book, 'latestChapterTitle');
+  const chapterWordCount = optionalNumber(book, 'chapterWordCount');
+  const cachedChapter = parseCachedChapter(optionalString(book, 'chapterWordCountText'));
+  if (author !== undefined && author.length > 0) {
+    candidate.author = author;
+    candidate.authorIdentity = readBookAuthorIdentity(facts?.['authorIdentity'], author, source.sourceVersion);
+  }
+  if (coverUrl !== undefined && coverUrl.length > 0) {
+    candidate.coverUrl = coverUrl;
+  }
+  if (latestChapterTitle !== undefined && latestChapterTitle.length > 0) {
+    candidate.latestChapterTitle = latestChapterTitle;
+  }
+  if (chapterWordCount !== undefined && chapterWordCount >= 0) {
+    candidate.chapterWordCount = chapterWordCount;
+  }
+  if (cachedChapter !== undefined) {
+    candidate.currentChapterTitle = cachedChapter.title;
+    if (cachedChapter.index !== undefined) {
+      candidate.currentChapterIndex = cachedChapter.index;
+    }
+  }
+  return retainSourceSwitchSearchTiming(candidate);
+}
+
+export function parseCachedChapter(value: string | undefined): SourceSwitchCachedChapter | undefined {
+  if (value === undefined || value.trim().length === 0) {
+    return undefined;
+  }
+  const firstLine = value.split('\n')[0].trim();
+  const match = /^\[(\d+)]\s*(.*)$/.exec(firstLine);
+  if (match === null) {
+    return { title: firstLine };
+  }
+  const oneBasedIndex = Number(match[1]);
+  const title = match[2].trim();
+  if (!Number.isInteger(oneBasedIndex) || oneBasedIndex <= 0 || title.length === 0) {
+    return { title: firstLine };
+  }
+  return { title, index: oneBasedIndex - 1 };
+}
+
+export function sortCandidates(candidates: SourceSwitchCandidate[], allowCachedLatency: boolean = false): SourceSwitchCandidate[] {
+  return candidates.slice().sort((left: SourceSwitchCandidate, right: SourceSwitchCandidate): number => {
+    const leftLatency = bookSearchDuration(left, allowCachedLatency) ?? Number.POSITIVE_INFINITY;
+    const rightLatency = bookSearchDuration(right, allowCachedLatency) ?? Number.POSITIVE_INFINITY;
+    if (leftLatency !== rightLatency) return leftLatency < rightLatency ? -1 : 1;
+    const order = (left.sourceOrder ?? 0) - (right.sourceOrder ?? 0);
+    if (order !== 0) {
+      return order;
+    }
+    const leftKey = sourceSwitchCandidateKey(left.sourceId, left.bookUrl);
+    const rightKey = sourceSwitchCandidateKey(right.sourceId, right.bookUrl);
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+}
+
+export function normalizeBookName(value: string, normalizedMatchText: Map<string, string>): string {
+  const cached = normalizedMatchText.get(value);
+  if (cached !== undefined) return cached;
+  const normalized = value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  if (value.length <= 2048) {
+    if (normalizedMatchText.size >= 2048) {
+      for (const oldest of normalizedMatchText.keys()) { normalizedMatchText.delete(oldest); break; }
+    }
+    normalizedMatchText.set(value, normalized);
+  }
+  return normalized;
+}
+
+export function validateProbeQuery(query: SourceSwitchProbeQuery): void {
+  assertNonBlankString(query.sourceId, 'sourceId');
+  assertNonBlankString(query.bookId, 'bookId');
+  assertNonBlankString(query.bookName, 'bookName');
+
+  if (!Number.isInteger(query.currentChapterIndex) || query.currentChapterIndex < 0) {
+    throw new Error('currentChapterIndex must be a non-negative integer');
+  }
+}
+
+export function assertNonBlankString(value: string, field: string): void {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(`${field} must be a non-blank string`);
   }
 }

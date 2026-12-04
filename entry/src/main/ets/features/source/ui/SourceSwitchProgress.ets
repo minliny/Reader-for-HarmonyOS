@@ -7,7 +7,7 @@ import { TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_
   TYPE_SOURCE_SWITCH_NOVEL_SWITCH_STATUS, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_CAPTION,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import { SourceSwitchSpinner } from './SourceSwitchSpinner';
+
 import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 
 /** One preparation surface spans the transaction and actual first-page
@@ -64,8 +64,9 @@ export struct SourceSwitchProgress {
         if (this.novelFontsReady) {
         Column() {
           Row() {
-            SourceSwitchSpinner({ active: this.active, diameter: SOURCE_SWITCH_VISUAL.switchSpinnerSize,
-              reduceMotion: this.reduceMotion });
+            LoadingProgress().width(SOURCE_SWITCH_VISUAL.switchSpinnerSize).height(SOURCE_SWITCH_VISUAL.switchSpinnerSize)
+              .color(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme)).enableLoading(this.active && !this.reduceMotion)
+              .accessibilityLevel('no');
           }.width(SOURCE_SWITCH_VISUAL.switchSpinnerSlotSize).height(SOURCE_SWITCH_VISUAL.switchSpinnerSlotSize)
             .justifyContent(FlexAlign.Center).margin({ bottom: SOURCE_SWITCH_VISUAL.switchSpinnerBottomGap });
           Text('正在切换书源').fontFamily(TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE.fontFamily)
