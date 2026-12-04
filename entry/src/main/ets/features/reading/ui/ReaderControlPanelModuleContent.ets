@@ -19,13 +19,11 @@ import type { ReaderControlModuleFacts, ReaderControlPreparedModuleProfile } fro
 import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 import { defaultReaderControlIntent, type ReaderControlIntent, type ReaderControlIntentHandler,
   type ReaderControlIntentResult, type ReaderControlLaunchSnapshot, type ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
-import type { ReaderControlPlaybackProfileReader } from './ReaderControlTtsMinimum';
 import { ReaderControlReplaceContent } from './ReaderControlReplaceContent';
 import { ReaderControlSearchContent } from './ReaderControlSearchContent';
 import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import { ReaderControlSettingsContent } from './ReaderControlSettingsContent';
 import { ReaderControlTtsContent } from './ReaderControlTtsContent';
-import type { ReaderControlContentModule, ReaderControlModuleMeasurer } from './ReaderLayoutGeometry';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 export interface ReaderControlPanelModuleGeometry {
@@ -42,8 +40,6 @@ export interface ReaderControlPanelModuleMinimum {
   readonly identity: () => string;
   readonly key: () => string;
   readonly prepared: () => ReaderControlPreparedModuleProfile | undefined;
-  readonly bind: (module: ReaderControlContentModule, identity: string, measurer: ReaderControlModuleMeasurer | undefined,
-    profileReader?: ReaderControlPlaybackProfileReader) => void;
   readonly factsChanged: (identity: string, facts: ReaderControlModuleFacts) => void;
 }
 
@@ -127,25 +123,8 @@ export interface ReaderControlPlaybackModuleProps extends ReaderControlPanelModu
   readonly launch: ReaderControlLaunchSnapshot;
 }
 
-export interface ReaderControlSingleModuleProps extends ReaderControlPlaybackModuleProps {
-  readonly module: 'autoPage' | 'tts' | 'appearance' | 'settings';
-}
-
 function sourceDetached(launch: ReaderControlLaunchSnapshot, module: 'tts' | 'autoPage'): boolean {
   return launch.sample?.type === module && (launch.ownsControls || launch.recovering);
-}
-
-@Builder
-export function ReaderControlPanelSingleModule($$: ReaderControlSingleModuleProps) {
-  if ($$.module === 'settings') {
-    ReaderControlModuleSettings({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
-  } else if ($$.module === 'tts') {
-    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
-  } else if ($$.module === 'autoPage') {
-    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
-  } else {
-    ReaderControlModuleAppearance({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
-  }
 }
 
 @Builder
@@ -174,8 +153,6 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined): void =>
-      $$.scene.minimum.bind('directory', identity, measurer),
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,
@@ -222,8 +199,6 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined): void =>
-      $$.scene.minimum.bind('search', identity, measurer),
     fullContentHeight: $$.scene.geometry.endpointHeight(true), quickContentHeight: $$.scene.geometry.endpointHeight(false),
     motionProgress: $$.scene.geometry.progress(),
     availableWidth: $$.scene.geometry.width(),
@@ -252,18 +227,8 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
   ReaderControlSettingsContent({
-    fixedIsland: $$.scene.facts().geometry.fixedIsland,
-    moreSheetMode: $$.moreSheetMode ?? false,
-    fontScale: $$.scene.facts().geometry.fontScale,
-    onOpenMore: (): void => { $$.scene.input.openMore?.('settings'); },
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
+    minimumIdentity: $$.scene.minimum.identity(),
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined): void =>
-      $$.scene.minimum.bind('settings', identity, measurer),
-    fullViewportHeight: $$.scene.geometry.endpointHeight(true),
-    motionProgress: $$.scene.geometry.progress(),
-    availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('settings'),
     inputCurrent: (): boolean => $$.scene.input.active('settings'),
@@ -303,8 +268,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined,
-      profileReader?: ReaderControlPlaybackProfileReader): void => $$.scene.minimum.bind('tts', identity, measurer, profileReader),
     sourceDetached: sourceDetached($$.launch, 'tts'),
     sourceHandoffPending: $$.launch.recovering,
     sourceTransferGeneration: $$.launch.generation,
@@ -385,8 +348,6 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined,
-      profileReader?: ReaderControlPlaybackProfileReader): void => $$.scene.minimum.bind('autoPage', identity, measurer, profileReader),
     sourceDetached: sourceDetached($$.launch, 'autoPage'),
     sourceHandoffPending: $$.launch.recovering,
     sourceTransferGeneration: $$.launch.generation,
@@ -435,8 +396,6 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined): void =>
-      $$.scene.minimum.bind('replace', identity, measurer),
     fullContentHeight: $$.scene.geometry.endpointHeight(true), quickContentHeight: $$.scene.geometry.endpointHeight(false),
     state: $$.scene.facts().document.replace, motionProgress: $$.scene.geometry.progress(),
     availableWidth: $$.scene.geometry.width(), availableHeight: $$.scene.geometry.height(),
@@ -461,26 +420,14 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleAppearance($$: ReaderControlPanelModuleProps) {
   ReaderControlAppearanceContent({
-    fixedIsland: $$.scene.facts().geometry.fixedIsland,
-    moreSheetMode: $$.moreSheetMode ?? false,
-    fontScale: $$.scene.facts().geometry.fontScale,
-    onOpenMore: (): void => { $$.scene.input.openMore?.('appearance'); },
-    verificationSession: $$.scene.facts().geometry.verification,
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
+    minimumIdentity: $$.scene.minimum.identity(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined): void =>
-      $$.scene.minimum.bind('appearance', identity, measurer),
     expandedLayout: $$.scene.geometry.expanded(),
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
-    fullContentHeight: $$.scene.geometry.endpointHeight(true),
     interactionEnabled: $$.scene.input.active('appearance'),
     inputCurrent: (): boolean => $$.scene.input.active('appearance'),
-    dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
-    onTemporaryLayerChange: $$.scene.input.temporaryLayer('appearance'),
-    reduceMotion: $$.scene.facts().geometry.reduceMotion,
-    motionProgress: $$.scene.geometry.progress(),
     snapshot: $$.scene.facts().preferences.appearance,
     chineseConversionMode: $$.scene.facts().preferences.conversion.mode,
     pageTurnStyle: readerPageTurnStyle($$.scene.facts().preferences.settings),

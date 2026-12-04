@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  defaultReaderControlIntent, ReaderControlFactDelivery,
+  defaultReaderControlIntent, readerControlAutoPageTimerEditable, ReaderControlFactDelivery,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelContract.ts';
 import type { ReaderControlPanelFacts, ReaderControlNativeFactDelivery } from
   '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelNativeContract.ets';
@@ -386,14 +386,9 @@ test('control delivery emits progress watch when chapterSelectionPending transit
   ]);
 });
 
-test('automatic page timer controls share the stopped-state edit gate', () => {
-  const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),
-    '../../entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets'), 'utf8');
-  assert.match(source, /private timerEditable\(\): boolean\s*\{[\s\S]*?this\.currentInputEnabled\(\) && this\.status === 'stopped'/);
-  const timerStart = source.indexOf("Text('定时停止')");
-  const timerEnd = source.indexOf("Text('当前翻页方式')", timerStart);
-  const timerRegion = timerStart >= 0 && timerEnd > timerStart ? source.slice(timerStart, timerEnd) : '';
-  assert.match(timerRegion, /停止后可调整/);
-  assert.match(timerRegion, /enabled\(this\.status === 'stopped'\)/);
-  assert.match(timerRegion, /enabledInput: this\.timerEditable\(\)/);
+test('automatic paging timer changes require a stopped session and an active surface', () => {
+  assert.equal(readerControlAutoPageTimerEditable('stopped', true), true);
+  assert.equal(readerControlAutoPageTimerEditable('stopped', false), false);
+  assert.equal(readerControlAutoPageTimerEditable('running', true), false);
+  assert.equal(readerControlAutoPageTimerEditable('paused', true), false);
 });

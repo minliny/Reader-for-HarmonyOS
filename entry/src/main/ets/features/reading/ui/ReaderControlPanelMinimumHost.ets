@@ -1,6 +1,4 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import hilog from '@ohos.hilog';
-import { DEBUG } from '../../../common/BuildProfileFacade';
 import { readerReadingTopBarHeight } from '../../../ui/chrome/ReaderReadingTopBar';
 import { prepareReaderFontFamily, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -15,11 +13,8 @@ import {
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import {
-  readerControlAppearanceMinimumFacts, readerControlSettingsMinimumFacts,
-} from './ReaderControlAppearanceMinimum';
-import {
   readerControlAutoPageMinimumFacts, readerControlPlaybackProfileMatches,
-  type ReaderControlPlaybackProfileData, type ReaderControlPlaybackProfileReader,
+  type ReaderControlPlaybackProfileData,
   type ReaderControlPlaybackProfileReceipt, readerControlTtsMinimumFacts,
 } from './ReaderControlTtsMinimum';
 import {
@@ -35,6 +30,7 @@ import {
 import { readerControlIsDirectSheet } from './ReaderControlHostSession';
 import {
   measureReaderControlMinimum, readerControlModuleFactsDisplayEqual, readerControlModuleFactsGeometryKey,
+  readerControlAppearanceMinimumFacts, readerControlSettingsMinimumFacts,
   type ReaderControlHomeFormProfile, type ReaderControlMeasuredProfile, type ReaderControlMeasuredProfileReader,
   type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile, type ReaderControlPresentationReceipt,
 } from './ReaderControlMinimumMeasurement';
@@ -43,7 +39,7 @@ import { readerControlContentLocation, type ReaderControlLocation, type ReaderCo
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import {
   READER_FULL_PANEL_TOP, resolveReaderControlLayout, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
-  type ReaderControlCandidateWidths, type ReaderControlContentModule, type ReaderControlModuleMeasurer,
+  type ReaderControlCandidateWidths, type ReaderControlContentModule,
 } from './ReaderLayoutGeometry';
 
 export interface ReaderControlPanelMinimumView {
@@ -75,10 +71,7 @@ export interface ReaderControlPanelMinimumView {
  * the lexical control session. */
 export class ReaderControlPanelMinimumHost {
   private readonly view: ReaderControlPanelMinimumView;
-  private moduleMinimumMeasurer: ReaderControlModuleMeasurer | undefined = undefined;
-  private moduleMinimumProfileReader: ReaderControlPlaybackProfileReader | undefined = undefined;
   private moduleMinimumIdentity: string = '';
-  private moduleMinimumModule: string = '';
   private minimumFontsReady: boolean = false;
   private minimumFontsPreparingLifecycle: number = -1;
   private readonly minimumProfiles: Map<string, ReaderControlMeasuredProfile> = new Map();
@@ -101,11 +94,6 @@ export class ReaderControlPanelMinimumHost {
   private directoryMinimumInputs: string = '';
   private baseControlReceipt: ReaderControlPresentationReceipt | undefined = undefined;
   private directSheetReceipt: ReaderControlPresentationReceipt | undefined = undefined;
-  private diagnosticMinimumIdentity: string = '';
-  private diagnosticMinimumModule: string = '';
-  private diagnosticMinimumMeasurer: ReaderControlModuleMeasurer | undefined = undefined;
-  private diagnosticBindGeneration: number = 0;
-  private diagnosticReadyEvents: number = 0;
   private readonly minimumProfileReader: ReaderControlMeasuredProfileReader =
     (key: string): ReaderControlMeasuredProfile | undefined => this.minimumProfiles.get(key);
 
@@ -157,7 +145,7 @@ export class ReaderControlPanelMinimumHost {
   retireDirectSheetReceipt(): void { this.directSheetReceipt = undefined; }
 
   private minimumModule(): ReaderControlContentModule {
-    const location = this.view.facts().geometry.minimum.preparedRequired ? this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession()) : this.view.contentLocation();
+    const location = this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession());
     return location.level === 'secondary' ? location.module : 'home';
   }
 
@@ -217,12 +205,10 @@ export class ReaderControlPanelMinimumHost {
   }
 
   presentedHomeChapterTitle(): string {
-    if (!this.view.facts().geometry.minimum.preparedRequired) return this.view.facts().document.chapterTitle;
     return this.baseReceipt()?.facts?.home?.chapterTitle ?? this.view.facts().geometry.minimum.receipt?.facts?.home?.chapterTitle ?? '';
   }
 
   presentedHomeTotalChapters(): number {
-    if (!this.view.facts().geometry.minimum.preparedRequired) return this.view.facts().document.totalChapters;
     return this.baseReceipt()?.facts?.home?.totalChapters ?? this.view.facts().geometry.minimum.receipt?.facts?.home?.totalChapters ?? 0;
   }
 
@@ -251,13 +237,12 @@ export class ReaderControlPanelMinimumHost {
   }
 
   hasBasePresentation(): boolean {
-    if (!this.view.facts().geometry.minimum.preparedRequired) return true;
     return this.isReceiptValid(this.baseReceipt());
   }
 
   baseLayout(): ReaderControlLayoutSnapshot {
     const receipt = this.baseReceipt();
-    if (this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined &&
+    if (receipt !== undefined &&
       receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey) {
       if (receipt.environmentKey === this.view.facts().geometry.minimum.environmentKey) {
         return receipt.layout;
@@ -270,18 +255,15 @@ export class ReaderControlPanelMinimumHost {
   }
 
   baseSelectedMinimumProfile(): ReaderControlMeasuredProfile | undefined {
-    if (this.view.facts().geometry.minimum.preparedRequired) {
-      return this.hasBasePresentation() ? this.baseReceipt()?.profile : undefined;
-    }
-    return this.selectedMinimumProfile();
+    return this.hasBasePresentation() ? this.baseReceipt()?.profile : undefined;
   }
 
   baseMinimumKey(): string {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.baseReceipt()?.key ?? '' : this.view.facts().geometry.minimum.key;
+    return this.baseReceipt()?.key ?? '';
   }
 
   baseMinimumIdentity(): string {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.baseReceipt()?.identity ?? '' : this.view.facts().geometry.minimum.identity;
+    return this.baseReceipt()?.identity ?? '';
   }
 
   basePreparedMinimum(): ReaderControlPreparedModuleProfile | undefined {
@@ -299,7 +281,7 @@ export class ReaderControlPanelMinimumHost {
 
   directSheetLayout(): ReaderControlLayoutSnapshot {
     const receipt = this.directSheetReceipt;
-    if (this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined &&
+    if (receipt !== undefined &&
       receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey) {
       return receipt.layout;
     }
@@ -308,7 +290,7 @@ export class ReaderControlPanelMinimumHost {
 
   currentLayout(): ReaderControlLayoutSnapshot {
     const receipt = this.paintedPresentationReceipt();
-    return this.view.facts().geometry.minimum.preparedRequired && receipt !== undefined && receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey ? receipt.layout : this.view.facts().geometry.layout;
+    return receipt !== undefined && receipt.ownerKey === this.view.facts().geometry.minimum.ownerKey ? receipt.layout : this.view.facts().geometry.layout;
   }
 
   private paintedPresentationReceipt(): ReaderControlPresentationReceipt | undefined {
@@ -316,11 +298,11 @@ export class ReaderControlPanelMinimumHost {
   }
 
   currentMinimumKey(): string {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.paintedPresentationReceipt()?.key ?? '' : this.view.facts().geometry.minimum.key;
+    return this.paintedPresentationReceipt()?.key ?? '';
   }
 
   currentMinimumIdentity(): string {
-    return this.view.facts().geometry.minimum.preparedRequired ? this.paintedPresentationReceipt()?.identity ?? '' : this.view.facts().geometry.minimum.identity;
+    return this.paintedPresentationReceipt()?.identity ?? '';
   }
 
   committedMinimumIdentity(): string {
@@ -341,7 +323,6 @@ export class ReaderControlPanelMinimumHost {
   }
 
   minimumPresentationAvailable(): boolean {
-    if (!this.view.facts().geometry.minimum.preparedRequired) return true;
     return this.isReceiptValid(this.paintedPresentationReceipt());
   }
 
@@ -395,7 +376,6 @@ export class ReaderControlPanelMinimumHost {
 
   onMinimumIdentityChanged(): void {
     if (this.moduleMinimumIdentity !== this.view.facts().geometry.minimum.identity) {
-      this.moduleMinimumMeasurer = undefined;
       this.localMinimumFacts = undefined;
       this.minimumOwnerFactsSignature = '';
       this.minimumOwnerFacts = undefined;
@@ -413,96 +393,46 @@ export class ReaderControlPanelMinimumHost {
   }
 
   minimumInputReady(): boolean {
-    if (this.view.facts().geometry.minimum.preparedRequired) {
-      const receipt = this.view.facts().geometry.minimum.receipt;
-      const budget = receipt?.layout.contentBudget;
-      const viewport = this.view.contentMotionProgress() === 1 ? budget?.fullContentHeightVp : budget?.quickContentHeightVp;
-      return this.minimumPresentationAvailable() && receipt !== undefined && receipt.identity === this.committedMinimumIdentity() &&
-        receipt.environmentKey === this.view.facts().geometry.minimum.environmentKey &&
-        ((this.view.onIntent({ kind: 'minimumReceiptCurrent', key: receipt.key }) as boolean | undefined) ?? false) && viewport !== undefined && Number.isFinite(viewport) && viewport > 0;
-    }
-    const ready = this.view.facts().geometry.minimum.identity.length === 0 ||
-      (this.view.facts().geometry.minimum.ready && this.view.facts().geometry.minimum.key.startsWith(`${this.view.facts().geometry.minimum.identity}|`) &&
-        ((this.view.onIntent({ kind: 'minimumReceiptCurrent', key: this.view.facts().geometry.minimum.key }) as boolean | undefined) ?? true));
-    const budget = this.currentLayout().contentBudget;
+    const receipt = this.view.facts().geometry.minimum.receipt;
+    if (receipt === undefined || !this.minimumPresentationAvailable() || receipt.identity !== this.committedMinimumIdentity() ||
+      receipt.environmentKey !== this.view.facts().geometry.minimum.environmentKey) return false;
+    const budget = receipt.layout.contentBudget;
     const viewport = this.view.contentMotionProgress() === 1 ? budget?.fullContentHeightVp : budget?.quickContentHeightVp;
-    return ready && (viewport === undefined || Number.isFinite(viewport) && viewport > 0);
+    return viewport !== undefined && Number.isFinite(viewport) && viewport > 0 &&
+      this.view.onIntent({ kind: 'minimumReceiptCurrent', key: receipt.key }) === true;
   }
 
   onMinimumAvailabilityChanged(): void {
-    if (DEBUG && this.diagnosticReadyEvents < 32) {
-      this.diagnosticReadyEvents += 1;
-      hilog.info(0xD004, 'ReaderControlDiagnostic',
-        'stage=ready-changed ready=%{public}s prefix=%{public}s effective=%{public}s input=%{public}s obscured=%{public}s',
-        String(this.view.facts().geometry.minimum.ready), String(this.view.facts().geometry.minimum.key.startsWith(`${this.view.facts().geometry.minimum.identity}|`)),
-        String(this.minimumInputReady()), String(this.view.facts().geometry.inputEnabled), String(this.view.facts().geometry.obscured));
-    }
     if (!this.minimumInputReady() || this.view.brightnessDragInvalid()) this.view.cancelBrightnessDrag();
     this.view.syncProgressInput();
     this.publishSelectedPlaybackProfile();
   }
 
-  bindModuleMinimum(module: ReaderControlContentModule, identity: string,
-    measurer: ReaderControlModuleMeasurer | undefined, profileReader?: ReaderControlPlaybackProfileReader): void {
-    if (this.view.facts().geometry.minimum.preparedRequired) return;
-    if (DEBUG && this.diagnosticBindGeneration < 32 && (identity !== this.diagnosticMinimumIdentity || module !== this.diagnosticMinimumModule ||
-      measurer !== this.diagnosticMinimumMeasurer)) {
-      this.diagnosticMinimumIdentity = identity;
-      this.diagnosticMinimumModule = module;
-      this.diagnosticMinimumMeasurer = measurer;
-      this.diagnosticBindGeneration += 1;
-      hilog.info(0xD004, 'ReaderControlDiagnostic',
-        'stage=module-bind generation=%{public}d mounted=%{public}s identityMatch=%{public}s moduleMatch=%{public}s hasDelegate=%{public}s',
-        this.diagnosticBindGeneration, String(this.view.mounted()), String(identity === this.view.facts().geometry.minimum.identity),
-        String(module === this.minimumModule()), String(measurer !== undefined));
-    }
-    if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || module !== this.minimumModule()) return;
-    this.moduleMinimumMeasurer = measurer;
-    this.moduleMinimumProfileReader = profileReader;
-    this.moduleMinimumIdentity = identity;
-    this.moduleMinimumModule = module;
-    this.publishMinimumMeasurer();
-  }
-
   publishMinimumMeasurer(): void {
-    if (!this.view.mounted() || !this.minimumFontsReady || this.view.facts().geometry.minimum.identity.length === 0) return;
-    const identity = this.view.facts().geometry.minimum.identity;
+    const geometry = this.view.facts().geometry;
+    const identity = geometry.minimum.identity;
+    if (!this.view.mounted() || !this.minimumFontsReady || identity.length === 0) return;
     const module = this.minimumModule();
-    if (this.view.facts().geometry.minimum.preparedRequired) {
-      const defaults = this.defaultMinimumFacts();
-      const ownerSignature = readerControlModuleFactsGeometryKey(defaults);
-      if (ownerSignature !== this.minimumOwnerFactsSignature || !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
-        this.localMinimumFacts = undefined;
-        this.minimumOwnerFactsSignature = ownerSignature;
-        this.minimumOwnerFacts = defaults;
-      }
-      const facts = this.localMinimumFacts ?? defaults;
-      const signature = JSON.stringify([identity, this.view.facts().geometry.minimum.environmentKey, this.view.facts().document.chapterTitle, this.view.facts().document.totalChapters,
-        readerControlModuleFactsGeometryKey(facts)]);
-      if (signature === this.minimumFactsSignature && readerControlModuleFactsDisplayEqual(facts, this.publishedMinimumFacts)) return;
-      this.minimumFactsSignature = signature;
-      this.publishedMinimumFacts = facts;
-      this.moduleMinimumIdentity = identity;
-      this.moduleMinimumModule = module;
-      this.view.onIntent({ kind: 'minimumMeasurerReady', identity, measurer: (widths: ReaderControlCandidateWidths, key: string): ReaderControlCandidateMinimum | undefined => {
-          if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || signature !== this.minimumFactsSignature ||
-            facts !== this.publishedMinimumFacts ||
-            module !== this.minimumModule()) return undefined;
-          return this.measureControlMinimum(module, widths, key, undefined, undefined, facts);
-        }, profileReader: this.minimumProfileReader, facts, factsGeometryKey: signature });
-      return;
+    const defaults = this.defaultMinimumFacts();
+    const ownerSignature = readerControlModuleFactsGeometryKey(defaults);
+    if (ownerSignature !== this.minimumOwnerFactsSignature || !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
+      this.localMinimumFacts = undefined;
+      this.minimumOwnerFactsSignature = ownerSignature;
+      this.minimumOwnerFacts = defaults;
     }
-    const delegate = this.moduleMinimumIdentity === identity && this.moduleMinimumModule === module ?
-      this.moduleMinimumMeasurer : undefined;
-    const profileReader = this.moduleMinimumIdentity === identity && this.moduleMinimumModule === module ?
-      this.moduleMinimumProfileReader : undefined;
-    if (module !== 'home' && delegate === undefined) {
-      this.view.onIntent({ kind: 'minimumMeasurerReady', identity, measurer: undefined });
-      return;
-    }
-    this.view.onIntent({ kind: 'minimumMeasurerReady', identity, measurer: (widths: ReaderControlCandidateWidths, key: string): ReaderControlCandidateMinimum | undefined => {
-        if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || module !== this.minimumModule()) return undefined;
-        return this.measureControlMinimum(module, widths, key, delegate, profileReader);
+    const facts = this.localMinimumFacts ?? defaults;
+    const document = this.view.facts().document;
+    const signature = JSON.stringify([identity, geometry.minimum.environmentKey, document.chapterTitle,
+      document.totalChapters, readerControlModuleFactsGeometryKey(facts)]);
+    if (signature === this.minimumFactsSignature && readerControlModuleFactsDisplayEqual(facts, this.publishedMinimumFacts)) return;
+    this.minimumFactsSignature = signature;
+    this.publishedMinimumFacts = facts;
+    this.moduleMinimumIdentity = identity;
+    this.view.onIntent({ kind: 'minimumMeasurerReady', identity, facts, factsGeometryKey: signature, profileReader: this.minimumProfileReader,
+      measurer: (widths: ReaderControlCandidateWidths, key: string): ReaderControlCandidateMinimum | undefined => {
+        if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || signature !== this.minimumFactsSignature ||
+          facts !== this.publishedMinimumFacts || module !== this.minimumModule()) return undefined;
+        return this.measureControlMinimum(module, widths, key, facts);
       } });
   }
 
@@ -539,18 +469,17 @@ export class ReaderControlPanelMinimumHost {
   }
 
   private measureControlMinimum(module: ReaderControlContentModule, widths: ReaderControlCandidateWidths,
-    key: string, delegate: ReaderControlModuleMeasurer | undefined,
-    profileReader?: ReaderControlPlaybackProfileReader, facts?: ReaderControlModuleFacts): ReaderControlCandidateMinimum | undefined {
+    key: string, facts: ReaderControlModuleFacts): ReaderControlCandidateMinimum | undefined {
     const topBarHeight = readerReadingTopBarHeight(this.view.uiContext(), 'reading', READER_CONTROL_TOP_BAR_HEIGHT);
     const availableWithTopBar = this.view.facts().geometry.layout.fullPanelHeight + this.view.facts().geometry.layout.fullPanelTop -
       Math.max(READER_FULL_PANEL_TOP, this.view.facts().geometry.layout.topBarTop + topBarHeight + 8);
-    const location = this.view.facts().geometry.minimum.preparedRequired ? this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession()) : this.view.contentLocation();
+    const location = this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession());
     const measured = measureReaderControlMinimum({ context: this.view.uiContext(), headerInter: this.minimumHeaderInter(module),
       title: this.minimumTitle(module, location.directoryTab), identity: this.view.facts().geometry.minimum.identity, metricsRevision: this.view.facts().geometry.minimum.metricsRevision,
       topBarHeightVp: topBarHeight, availableWithTopBarHeightVp: availableWithTopBar,
-      moduleFacts: facts, preparedMinimumRequired: this.view.facts().geometry.minimum.preparedRequired,
+      moduleFacts: facts,
       measureHomeForm: (width: number): ReaderControlHomeFormProfile | undefined => this.measureHomeForm(width) },
-      module, widths, key, delegate, profileReader);
+      module, widths, key);
     if (measured === undefined) return undefined;
     const ticket = key.slice(0, key.lastIndexOf('|'));
     if (ticket !== this.minimumProfileTicket) {
@@ -565,31 +494,29 @@ export class ReaderControlPanelMinimumHost {
   }
 
   selectedMinimumProfile(): ReaderControlMeasuredProfile | undefined {
-    if (this.view.facts().geometry.minimum.preparedRequired) return this.minimumPresentationAvailable() ? this.view.facts().geometry.minimum.receipt?.profile : undefined;
-    return this.view.facts().geometry.minimum.key.length > 0 ? this.minimumProfiles.get(this.view.facts().geometry.minimum.key) : undefined;
+    return this.minimumPresentationAvailable() ? this.view.facts().geometry.minimum.receipt?.profile : undefined;
   }
 
   publishSelectedPlaybackProfile(): void {
     const profile = this.selectedMinimumProfile();
-    const module = this.view.facts().geometry.minimum.preparedRequired ? profile?.module : this.minimumModule();
-    const identity = this.view.facts().geometry.minimum.preparedRequired ? this.committedMinimumIdentity() : this.view.facts().geometry.minimum.identity;
+    const module = profile?.module;
+    const identity = this.committedMinimumIdentity();
     const key = this.currentMinimumKey();
     if (!this.view.mounted() || !this.view.facts().geometry.minimum.ready ||
       (module !== 'tts' && module !== 'autoPage') || profile === undefined || profile.playbackData === undefined ||
       profile.module !== module || profile.identity !== identity ||
-      (this.view.facts().geometry.minimum.preparedRequired && (!this.minimumInputReady() || !this.minimumPresentationAvailable())) ||
-      (!this.view.facts().geometry.minimum.preparedRequired && profile.metricsRevision !== this.view.facts().geometry.minimum.metricsRevision) || this.currentLayout().minimumKey !== key ||
+      !this.minimumInputReady() || this.currentLayout().minimumKey !== key ||
       !key.startsWith(`${identity}|`) ||
       profile.widths.panelWidthVp !== this.currentLayout().fullPanelWidth) return;
     const facts = this.view.facts().geometry.minimum.receipt?.facts;
     const layout = this.currentLayout();
     const budget = layout.contentBudget;
     if (budget === undefined) return;
-    const data: ReaderControlPlaybackProfileData = this.view.facts().geometry.minimum.preparedRequired ? {
+    const data: ReaderControlPlaybackProfileData = {
       tts: profile.playbackData.tts, autoPage: profile.playbackData.autoPage,
       ttsPlaybackErrorHeight: profile.playbackData.ttsPlaybackErrorHeight,
       ttsFacts: facts?.tts, autoPageFacts: facts?.autoPage,
-    } : profile.playbackData;
+    };
     const receipt: ReaderControlPlaybackProfileReceipt = { module: module, identity: profile.identity,
       key: key, metricsRevision: this.view.facts().geometry.minimum.metricsRevision, widths: profile.widths,
       data: data, layout: layout,

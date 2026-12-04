@@ -2,7 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import {
   type ReaderControlTemporaryInputKind, copyReaderControlSessionState, createReaderControlSessionState,
   readerControlContentLocation, readerControlTargetLocation, readerControlSessionStateEquals,
-  sampleReaderControlSession, collapseReaderControlSession, toggleReaderControlSession,
+  sampleReaderControlSession,
   setReaderControlDirectoryTab, expandReaderControlSession, type ReaderControlLocation,
   type ReaderControlSessionState,
 } from './ReaderControlSessionState';
@@ -60,7 +60,6 @@ import {
 import {
   ReaderControlVerificationMotion, type ReaderControlVerificationLayoutInputs,
 } from './ReaderControlVerificationMotion';
-import { ReaderPageInputClock } from './ReaderPageGestureState';
 
 export interface ReaderControlMotionEnvironment {
   readonly editingOffset: () => number;
@@ -224,8 +223,6 @@ export class ReaderControlPanelRuntimeHost {
       runtimeLifecycle: (): number => this.runtimeLifecycle,
       visualSession: (): ReaderControlSessionState => this.visualSession,
       contentLocation: (): ReaderControlLocation => this.contentLocation(),
-      acceptRuntime: (update: ReaderControlRuntimeUpdate): void => this.acceptRuntime(update),
-      currentMoreMenuOwnerScope: (): string => this.currentMoreMenuOwnerScope(),
     });
   }
 
@@ -322,13 +319,6 @@ export class ReaderControlPanelRuntimeHost {
     this.host.intent({ kind: 'inputActivity' });
     this.applySemanticSession(expandReaderControlSession(this.host.linkedSession(),
       readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, this.host.facts().geometry.reduceMotion)), 'replace-expand');
-  }
-
-  activateAccessibleGrabber(): void {
-    if (!this.controlActionInputEnabled() || !this.contentInputEnabled()) return;
-    this.host.intent({ kind: 'inputActivity' });
-    this.applySemanticSession(toggleReaderControlSession(this.visualSession,
-      readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, this.host.facts().geometry.reduceMotion)), 'grabber-accessibility');
   }
 
   onEditingWindowChanged(): void {
@@ -1035,18 +1025,7 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   collapseControl(): void {
-    if (!this.controlActionInputEnabled() || this.contentLocation().level !== 'secondary') return;
-    if (this.host.facts().geometry.fixedIsland || this.host.facts().geometry.directSheet && readerControlIsDirectSheet(this.contentLocation().module)) {
-      this.requestPage('home');
-      return;
-    }
-    this.host.intent({ kind: 'inputActivity' });
-    // A collapse button can be tapped while a handle transition is still in
-    // flight. Retarget from the exact local visual sample, not the sparse host
-    // snapshot, so the shape/visibility path never jumps back to its command
-    // origin before the runtime applies the module-specific settle timing.
-    this.applySemanticSession(collapseReaderControlSession(this.visualSession,
-      readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, this.host.facts().geometry.reduceMotion)), 'header-collapse');
+    if (this.controlActionInputEnabled() && this.contentLocation().level === 'secondary') this.requestPage('home');
   }
 
   async activateModule(module: string): Promise<void> {
@@ -1146,7 +1125,6 @@ export class ReaderControlPanelRuntimeHost {
 
   dockLeft(): number { return this.layoutGeometry.dockLeft(); }
   directSheetVisible(): boolean { return this.layoutGeometry.directSheetVisible(); }
-  directSheetTranslation(): number { return this.layoutGeometry.directSheetTranslation(); }
 
   closeDirectSheet(): void {
     if (this.directSheetVisible() && !this.host.paint().directSheetClosing && this.controlActionInputEnabled()) this.requestPage('home');
@@ -1170,9 +1148,6 @@ export class ReaderControlPanelRuntimeHost {
     return (): void => { if (current()) action(); };
   }
 
-  controlTouchHandler(): (event: TouchEvent) => void {
-    return this.touchVerification.controlTouchHandler();
-  }
 
   navigationInputEnabled(forAppearance: boolean = false): boolean {
     if (this.directSheetVisible()) return false;
@@ -1415,23 +1390,13 @@ interface ReaderControlTouchVerificationHost {
   readonly runtimeLifecycle: () => number;
   readonly visualSession: () => ReaderControlSessionState;
   readonly contentLocation: () => ReaderControlLocation;
-  readonly acceptRuntime: (update: ReaderControlRuntimeUpdate) => void;
-  readonly currentMoreMenuOwnerScope: () => string;
 }
 
 class ReaderControlPanelTouchVerification {
   private readonly panel: ReaderControlPanelRuntimeEnvironment;
   private readonly geometry: ReaderControlPanelLayoutGeometry;
   private readonly host: ReaderControlTouchVerificationHost;
-  private inputClock: ReaderPageInputClock = new ReaderPageInputClock();
-  private inputMoveCount: number = 0;
-  private inputResetCount: number = 0;
-  private inputDownTime: number = 0;
-  private inputLastMoveTime: number = 0;
-  private diagnosticControlMoveLogged: boolean = false;
   private verificationMotion: ReaderControlVerificationMotion | undefined = undefined;
-  private verificationPointerFramePending: boolean = false;
-  private verificationPointerStartY: number | undefined = undefined;
   private verificationLayerGeneration: number = 0;
 
   constructor(panel: ReaderControlPanelRuntimeEnvironment,
@@ -1443,7 +1408,6 @@ class ReaderControlPanelTouchVerification {
 
   resetOnUnmount(): void {
     this.verificationMotion?.finish('unmounted');
-    this.verificationPointerFramePending = false;
   }
 
   finishOnEpochChange(observed: ReaderControlVerificationRequest | undefined): void {
@@ -1503,7 +1467,6 @@ class ReaderControlPanelTouchVerification {
   ): void {
     if (this.verificationMotion === undefined) this.verificationMotion = new ReaderControlVerificationMotion();
     const layout = this.panel.minimum.layout();
-    const runtime = this.host.runtime();
     const layoutInputs: ReaderControlVerificationLayoutInputs = {
       dockLeftVp: this.geometry.dockLeft(), dockTopVp: this.geometry.presentedDockTop(), widthVp: layout.fullPanelWidth,
       fullHeightVp: this.geometry.controlPanelHeight(), quickHeightVp: this.geometry.controlQuickHeight(),
@@ -1512,114 +1475,7 @@ class ReaderControlPanelTouchVerification {
     };
     this.verificationMotion.sample(request, this.panel.context(), state, this.host.contentLocation(),
       frameTimeNs, runtimeTickMs, ticket, this.panel.paint().motionOffsetY, endpoint, layoutInputs,
-      runtime?.verificationContinuationSlope(),
-      state.heldPointerId >= 0 ? runtime?.lastPointerY() : undefined,
-      state.heldPointerId >= 0 ? this.verificationPointerStartY : undefined,
       this.panel.minimum.presentationAvailable());
   }
 
-  acceptVerificationGesture(update: ReaderControlRuntimeUpdate, origin: ReaderControlVerificationOrigin): void {
-    const previous = this.host.visualSession();
-    const verification = this.panel.facts().geometry.verification;
-    if (origin === 'grabber-down' && update.session.heldPointerId >= 0) {
-      this.verificationPointerStartY = this.host.runtime()?.lastPointerY();
-    }
-    verification?.accept(origin, previous, update.session, this.panel.facts().geometry.openRevision,
-      update.releaseMotion, update.cancelMotion);
-    this.host.acceptRuntime(update);
-    const request = verification?.current(update.session);
-    if (request === undefined || update.session.heldPointerId < 0 || this.verificationPointerFramePending) return;
-    const lifecycle = this.host.runtimeLifecycle();
-    this.verificationPointerFramePending = true;
-    this.panel.context().postFrameCallback(new ReaderUIFrameCallback((frameTimeNs: number): void => {
-      this.verificationPointerFramePending = false;
-      const state = this.host.visualSession();
-      const ticket = this.host.runtime()?.ticket();
-      if (!this.host.mounted() || lifecycle !== this.host.runtimeLifecycle() || ticket === undefined ||
-        verification?.current(state)?.transitionId !== request.transitionId || state.heldPointerId < 0) return;
-      this.recordVerificationFrame(request, state, frameTimeNs, readerMotionNowMs(), ticket, false);
-    }));
-  }
-
-  controlTouchHandler(): (event: TouchEvent) => void {
-    const runtime = this.host.runtime();
-    const lifecycle = this.host.runtimeLifecycle();
-    const owner = this.panel.facts().geometry.minimum.ownerKey;
-    const identity = this.panel.minimum.currentIdentity();
-    const scope = this.host.currentMoreMenuOwnerScope();
-    return (event: TouchEvent): void => {
-      if (runtime !== this.host.runtime() || lifecycle !== this.host.runtimeLifecycle() ||
-        owner !== this.panel.facts().geometry.minimum.ownerKey ||
-        scope !== this.host.currentMoreMenuOwnerScope()) return;
-      if (event.type === TouchType.Down && (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet ||
-        this.panel.facts().geometry.minimum.preparedRequired && identity !== this.panel.minimum.currentIdentity())) return;
-      this.handleControlTouch(event);
-    };
-  }
-
-  private handleControlTouch(event: TouchEvent): void {
-    if (this.panel.facts().geometry.fixedIsland) return;
-    const runtime = this.host.runtime();
-    if (DEBUG) {
-      if (event.type === TouchType.Down) this.diagnosticControlMoveLogged = false;
-      if (event.type === TouchType.Down || event.type === TouchType.Up || event.type === TouchType.Cancel ||
-        (event.type === TouchType.Move && !this.diagnosticControlMoveLogged)) {
-        if (event.type === TouchType.Move) this.diagnosticControlMoveLogged = true;
-        hilog.info(0xD004, 'ReaderControlDiagnostic',
-          'stage=control-touch type=%{public}d ready=%{public}s owner=%{public}d input=%{public}s obscured=%{public}s',
-          event.type, String(this.panel.minimum.inputReady()), runtime?.owner() ?? -1,
-          String(this.panel.facts().geometry.inputEnabled), String(this.panel.facts().geometry.obscured));
-      }
-    }
-    if (!this.host.mounted() || runtime === undefined || !this.panel.facts().geometry.inputEnabled ||
-      this.panel.facts().geometry.obscured) return;
-    if (event.type === TouchType.Cancel) {
-      if (runtime.owner() >= 0) event.stopPropagation();
-      this.acceptVerificationGesture(
-        runtime.cancel(this.panel.facts().geometry.verification?.observing() === true), 'grabber-cancel');
-      return;
-    }
-    const pointers = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
-    if (event.type === TouchType.Down) {
-      // A successor measurement fences new gestures, not the original
-      // pointer's Move/Up/Cancel while its accepted runtime rebases the axis.
-      if ((this.panel.intent({ kind: 'inputCurrent' }) as boolean | undefined) === false || !this.panel.minimum.inputReady()) return;
-      if (pointers.length > 0 && runtime.owner() < 0 && this.panel.facts().geometry.temporary.layer === '') {
-        this.panel.intent({ kind: 'inputActivity' });
-        this.inputClock = new ReaderPageInputClock();
-        const time = this.inputClock.sample(event.timestamp, readerMotionNowMs());
-        if (DEBUG) {
-          this.inputMoveCount = 0;
-          this.inputResetCount = 0;
-          this.inputDownTime = event.timestamp;
-          this.inputLastMoveTime = event.timestamp;
-        }
-        this.acceptVerificationGesture(runtime.down(pointers[0].id, pointers[0].windowY, time), 'grabber-down');
-      }
-      event.stopPropagation();
-      return;
-    }
-    for (const pointer of pointers) {
-      if (pointer.id !== runtime.owner()) continue;
-      event.stopPropagation();
-      const time = this.inputClock.sample(event.timestamp, readerMotionNowMs());
-      if (this.inputClock.resetVelocity) runtime.resetInputVelocity(pointer.id, time);
-      if (DEBUG) {
-        if (this.inputClock.resetVelocity) this.inputResetCount += 1;
-        if (event.type === TouchType.Move) {
-          this.inputMoveCount += 1;
-          this.inputLastMoveTime = event.timestamp;
-        }
-        if (event.type === TouchType.Up) hilog.info(0xD004, 'ReaderControlInput',
-          'UP id=%{public}d y=%{public}f lastY=%{public}f moves=%{public}d resets=%{public}d downNs=%{public}f moveNs=%{public}f upNs=%{public}f progress=%{public}f',
-          pointer.id, pointer.windowY, runtime.lastPointerY(), this.inputMoveCount, this.inputResetCount,
-          this.inputDownTime, this.inputLastMoveTime, event.timestamp, this.panel.paint().visualExpansionProgress);
-      }
-      if (event.type === TouchType.Move) this.acceptVerificationGesture(runtime.move(pointer.id, pointer.windowY, time), 'grabber-move');
-      if (event.type === TouchType.Up) this.acceptVerificationGesture(
-        runtime.up(pointer.id, pointer.windowY, time, this.panel.facts().geometry.verification?.observing() === true), 'grabber-release');
-      return;
-    }
-    if (runtime.owner() >= 0) event.stopPropagation();
-  }
 }

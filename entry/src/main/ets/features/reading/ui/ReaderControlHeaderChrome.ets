@@ -11,7 +11,7 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, T
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
-  readerControlHeaderActionLabel, readerControlHeaderGrabRegions, readerControlHeaderLayout,
+  readerControlHeaderLayout,
   readerControlHeaderRole, readerControlHeaderTargetFrame, readerControlHeaderTitle,
   type ReaderControlHeaderLayout, type ReaderControlHeaderPaintProfile, type ReaderControlHeaderRole,
   type ReaderControlMotionFrame,
@@ -26,7 +26,6 @@ export interface ReaderControlHeaderRead {
   readonly headerPaint: () => ReaderControlHeaderPaintProfile | undefined;
   readonly scheme: () => string;
   readonly frostedInner?: () => boolean;
-  readonly fixedIsland: () => boolean;
   readonly surfaceHeight: () => number;
   readonly directSheetVisible: () => boolean;
   readonly directSheetClosing: () => boolean;
@@ -36,7 +35,6 @@ export interface ReaderControlHeaderRead {
 export interface ReaderControlHeaderActions {
   readonly guard: (action: () => void) => () => void;
   readonly collapse: () => void;
-  readonly grabTouch: () => (event: TouchEvent) => void;
 }
 
 /** The enclosing Panel still owns the gesture and presentation receipt.
@@ -45,7 +43,6 @@ export class ReaderControlHeaderScene {
   private readonly facts: ReaderControlHeaderRead;
   private readonly actions: ReaderControlHeaderActions;
   private cachedModule: string = '';
-  private cachedProgress: number = -1;
   private cachedWidth: number = -1;
   private cachedPaint: ReaderControlHeaderPaintProfile | undefined = undefined;
   private cachedLayout: ReaderControlHeaderLayout | undefined = undefined;
@@ -58,21 +55,18 @@ export class ReaderControlHeaderScene {
   read(): ReaderControlHeaderRead { return this.facts; }
   guard(action: () => void): () => void { return this.actions.guard(action); }
   collapse(): void { this.actions.collapse(); }
-  grabTouch(): (event: TouchEvent) => void { return this.actions.grabTouch(); }
 
   paintLayout(): ReaderControlHeaderLayout {
     const read = this.facts;
     const module = read.location().module;
-    const progress = read.fixedIsland() ? 1 : read.frame().progress;
     const width = read.frame().header.width;
     const paint = read.headerPaint();
     if (this.cachedLayout === undefined || this.cachedModule !== module ||
-      this.cachedProgress !== progress || this.cachedWidth !== width || this.cachedPaint !== paint) {
+      this.cachedWidth !== width || this.cachedPaint !== paint) {
       this.cachedModule = module;
-      this.cachedProgress = progress;
       this.cachedWidth = width;
       this.cachedPaint = paint;
-      this.cachedLayout = readerControlHeaderLayout(module, progress, width, paint);
+      this.cachedLayout = readerControlHeaderLayout(module, 1, width, paint);
     }
     return this.cachedLayout;
   }
@@ -80,14 +74,6 @@ export class ReaderControlHeaderScene {
 
 export interface ReaderControlHeaderInput {
   readonly scene: ReaderControlHeaderScene;
-}
-
-class ReaderControlHeaderLineHeight implements AttributeModifier<TextAttribute> {
-  private readonly height: number | undefined;
-  constructor(height: number | undefined) { this.height = height; }
-  applyNormalAttribute(instance: TextAttribute): void {
-    if (this.height !== undefined) instance.lineHeight(`${this.height}fp`);
-  }
 }
 
 function headerPaintLayout(scene: ReaderControlHeaderScene): ReaderControlHeaderLayout {
@@ -133,21 +119,6 @@ function headerClick(scene: ReaderControlHeaderScene): () => void {
   return scene.guard((): void => { if (headerActionInputEnabled(scene)) scene.collapse(); });
 }
 
-function grabCapFrame(scene: ReaderControlHeaderScene): ReaderControlActorFrame {
-  const read = scene.read();
-  return { x: 0, y: read.frame().shell.y, width: read.layout().fullPanelWidth,
-    height: Math.max(0, Math.min(19, read.frame().shell.height,
-      read.frame().header.y - read.frame().shell.y, read.frame().content.y - read.frame().shell.y)), opacity: 1 };
-}
-
-function grabResponseRegions(scene: ReaderControlHeaderScene): Rectangle[] {
-  const cap = grabCapFrame(scene);
-  const regions = readerControlHeaderGrabRegions(cap, headerActionInputEnabled(scene) ? headerActionFrame(scene) : undefined);
-  return regions.map((region: ReaderControlActorFrame): Rectangle => ({
-    x: region.x - cap.x, y: region.y - cap.y, width: region.width, height: region.height,
-  }));
-}
-
 function headerIcon(scene: ReaderControlHeaderScene): Resource {
   const read = scene.read();
   const location = read.location();
@@ -160,24 +131,6 @@ function headerIcon(scene: ReaderControlHeaderScene): Resource {
   if (location.module === 'settings') return $r(night ? 'app.media.reader_settings_header_theme_night' : 'app.media.reader_settings_header');
   if (location.module === 'autoPage') return $r(night ? 'app.media.rc_autopage_theme_night' : 'app.media.rc_autopage');
   return $r(night ? 'app.media.rc_search_theme_night' : 'app.media.rc_search');
-}
-
-@Builder
-export function ReaderControlHeaderGrabCap($$: ReaderControlHeaderInput) {
-  Stack({ alignContent: Alignment.Center }) {
-    if (grabCapFrame($$.scene).height >= 8) {
-      Row()
-        .width(36).height(4).borderRadius(2)
-        .backgroundColor(readerAppColor('TOK_READ_HANDLE', $$.scene.read().scheme()))
-        .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-    }
-  }
-    .id('reader-control-motion-grab-cap')
-    .width(grabCapFrame($$.scene).width).height(grabCapFrame($$.scene).height)
-    .position({ x: grabCapFrame($$.scene).x, y: grabCapFrame($$.scene).y })
-    .responseRegion(grabResponseRegions($$.scene))
-    .zIndex(3).hitTestBehavior(HitTestMode.Block).accessibilityLevel('no')
-    .onTouch($$.scene.grabTouch());
 }
 
 @Builder
@@ -201,13 +154,12 @@ export function ReaderControlHeaderChrome($$: ReaderControlHeaderInput) {
   }
 }
 
-function headerActionFill(kind: 'soft' | 'elevated' | 'emphasis', scene: ReaderControlHeaderScene): string {
+function headerActionFill(kind: 'soft' | 'elevated', scene: ReaderControlHeaderScene): string {
   const scheme = scene.read().scheme();
   const frosted = scene.read().frostedInner?.() ?? isReaderFrostedInnerSurfaceActive();
   if (frosted) return readerFrostedInnerSurfaceColor(kind, scheme);
   if (kind === 'soft') return readerAppColor('TOK_SURFACE_FIELD', scheme);
-  if (kind === 'elevated') return readerAppColor('app.readerIsland.controlSurface', scheme);
-  return readerAppColor('TOK_READ_ACTIVE_SOFT', scheme);
+  return readerAppColor('app.readerIsland.controlSurface', scheme);
 }
 
 @Builder
@@ -219,7 +171,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
       .backgroundColor(headerActionFill('soft', $$.scene))
       .position({ x: headerPaintLayout($$.scene).actionPaint.x + Math.max(0, (headerPaintLayout($$.scene).actionPaint.width - 32) / 2),
         y: headerPaintLayout($$.scene).actionPaint.y }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-  } else if ($$.scene.read().fixedIsland()) {
+  } else {
     Stack({ alignContent: Alignment.Center }) {
       Text('返回').fontFamily(headerActionStyle($$.scene).fontFamily).fontWeight(headerActionStyle($$.scene).fontWeight)
         .fontSize(headerActionStyle($$.scene).fontSizeFp).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -229,28 +181,7 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
       .backgroundColor(headerActionFill('elevated', $$.scene))
       .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read().scheme()) }).borderRadius(8)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-  } else {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Text(readerControlHeaderActionLabel($$.scene.read().location().module))
-        .width(headerPaintLayout($$.scene).actionLabel.width).height(headerPaintLayout($$.scene).actionLabel.height)
-        .position({ x: headerPaintLayout($$.scene).actionLabel.x - headerPaintLayout($$.scene).actionPaint.x,
-          y: headerPaintLayout($$.scene).actionLabel.y - headerPaintLayout($$.scene).actionPaint.y })
-        .fontFamily(headerActionStyle($$.scene).fontFamily)
-        .fontWeight(headerActionStyle($$.scene).fontWeight, { enableVariableFontWeight: headerRole($$.scene) !== 'replace' })
-        .fontSize(headerActionStyle($$.scene).fontSizeFp)
-        .attributeModifier(new ReaderControlHeaderLineHeight(headerActionStyle($$.scene).lineHeightFp))
-        .fontColor(readerAppColor('TOK_READ_PRIMARY', $$.scene.read().scheme())).textAlign(TextAlign.Center);
-      if (headerRole($$.scene) === 'ttsMake') {
-        Image($r($$.scene.read().scheme() === 'night' ? 'app.media.reader_control_header_chevron_theme_night' : 'app.media.reader_control_header_chevron'))
-          .width(headerPaintLayout($$.scene).chevron.width).height(headerPaintLayout($$.scene).chevron.height)
-          .position({ x: headerPaintLayout($$.scene).chevron.x - headerPaintLayout($$.scene).actionPaint.x,
-            y: headerPaintLayout($$.scene).chevron.y - headerPaintLayout($$.scene).actionPaint.y });
-      }
-    }.width(headerPaintLayout($$.scene).actionPaint.width).height(headerPaintLayout($$.scene).actionPaint.height)
-      .position({ x: headerPaintLayout($$.scene).actionPaint.x, y: headerPaintLayout($$.scene).actionPaint.y })
-      .opacity(headerPaintLayout($$.scene).actionPaint.opacity)
-      .backgroundColor(headerActionFill('emphasis', $$.scene)).borderRadius(8)
-      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+
   }
 }
 
@@ -264,9 +195,7 @@ export function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
     .id('reader-control-collapse')
     .enabled(headerActionInputEnabled($$.scene))
     .hitTestBehavior(headerActionInputEnabled($$.scene) ? HitTestMode.Block : HitTestMode.None)
-    .accessibilityText($$.scene.read().directSheetVisible() ? `关闭${headerTitle($$.scene)}` :
-      $$.scene.read().fixedIsland() ? '返回阅读主控' :
-        headerRole($$.scene) === 'replace' ? '完成替换规则管理，收起到快捷态' : `收起${headerTitle($$.scene)}`)
+    .accessibilityText($$.scene.read().directSheetVisible() ? `关闭${headerTitle($$.scene)}` : '返回阅读主控')
     .accessibilityLevel(headerActionInputEnabled($$.scene) ? 'auto' : 'no-hide-descendants')
     .onClick(headerClick($$.scene));
 }

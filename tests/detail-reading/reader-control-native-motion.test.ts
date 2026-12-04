@@ -82,14 +82,13 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets', import.meta.url),
     'utf8',
   );
-  const dockIndex = controlPanel.indexOf(".id('reader-control-motion-dock')");
-  const scrimIndex = controlPanel.indexOf(".id('reader-control-direct-sheet-scrim')");
-  const sheetIndex = controlPanel.indexOf(".id('reader-control-direct-sheet-host')");
-  assert.ok(dockIndex >= 0 && scrimIndex > dockIndex && sheetIndex > scrimIndex,
-    'ReaderControlPanel must layer reader-control-motion-dock -> scrim -> reader-control-direct-sheet-host');
-  const dockBlock = controlPanel.slice(dockIndex, scrimIndex);
-  assert.equal(/directSheetTranslate[XY]/.test(dockBlock), false,
-    'reader-control-motion-dock must not apply directSheetTranslateX/Y');
+  const dock = controlPanel.match(/private Dock\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
+  const scrim = controlPanel.match(/private SheetScrim\([\s\S]*?(?=  build)/)?.[0] ?? '';
+  const sheet = controlPanel.match(/private DirectSheet\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
+  assert.match(dock, /\.zIndex\(2\)/);
+  assert.match(scrim, /\.zIndex\(this\.motion\.directSheetVisible\(\) \? 3 : 1\)/);
+  assert.match(sheet, /\.zIndex\(4\)/);
+  assert.doesNotMatch(dock, /directSheetTranslate[XY]/);
 
   const runtimeHost = readFileSync(
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelRuntimeHost.ets', import.meta.url),
