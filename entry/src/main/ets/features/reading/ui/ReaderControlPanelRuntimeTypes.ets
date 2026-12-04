@@ -3,7 +3,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
 import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y, READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y } from './ReaderControlMotionGeometry';
 import type { ReaderControlPanelFacts, ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
-import type { ReaderControlAlignment } from './ReaderControlPlacement';
+import type { ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import type { ReaderControlLocation, ReaderControlSessionState } from './ReaderControlSessionState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 

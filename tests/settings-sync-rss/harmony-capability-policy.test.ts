@@ -16,7 +16,7 @@ import {
   type HarmonyCapabilityPort,
   type ReaderNavigationPreferences,
   type ReaderSurfaceMaterialRole,
-} from '../../entry/src/main/ets/app/HarmonyCapabilityPolicy.ts';
+} from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 
 const api26Port: HarmonyCapabilityPort = {
   distributionVersion: () => 260000,

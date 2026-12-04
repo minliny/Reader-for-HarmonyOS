@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderEditableTarget } from '../../../ui/layout/ReaderEditableTarget';
 import type { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';

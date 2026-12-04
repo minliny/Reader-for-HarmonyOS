@@ -5,7 +5,7 @@ import { ReaderControlGeometry } from './ReaderControlGeometry';
 import { ReaderControlMotionFrameCache, type ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 import type { ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
 import type { ReaderControlMotionMinimum, ReaderControlPanelMotionPaint } from './ReaderControlPanelRuntimeTypes';
-import { readerControlDockLeft } from './ReaderControlPlacement';
+import { readerControlDockLeft } from '../../../common/reading/ReaderControlPlacement';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import { readerControlIslandHeight, type ReaderControlContentBudget, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 

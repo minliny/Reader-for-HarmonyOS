@@ -1,4 +1,4 @@
-import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -11,7 +11,7 @@ import {
   type ReaderSettingsSnapshotV2,
   type ReaderSettingsSnapshotV3,
   type ReaderSettingsSnapshotV4,
-} from './ReaderSettingsState';
+} from '../../../common/reading/ReaderSettingsState';
 
 export interface ReaderMangaPreferences {
   mangaDirection?: 'vertical' | 'horizontal';

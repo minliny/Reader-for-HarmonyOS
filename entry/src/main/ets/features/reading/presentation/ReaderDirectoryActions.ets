@@ -1,7 +1,7 @@
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from './ReaderDirectoryMarkerState';
-import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
-import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryOperations } from './ReaderDirectoryOperations';
 import type { ReadingDirectoryNavigationPorts, ReadingEntryPresentation } from './ReadingEntryPresentation';
 

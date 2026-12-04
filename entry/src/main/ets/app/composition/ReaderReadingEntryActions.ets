@@ -1,13 +1,13 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from '../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { ReaderEntryStartupTrace } from '../ReaderStartupTrace';
+import type { ReaderEntryStartupTrace } from '../../common/ReaderStartupTrace';
 import type { DetailReturnRoute, ReaderNavigation, ReaderReturnContext, ReaderRoute } from '../navigation/ReaderNavigation';
 import type { DownloadReadingEntry } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { SharedDownloadOpeningIntent } from '../../features/downloads/presentation/SharedDownloadUiContract';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
-import type { ReaderDirectoryTargetProof } from '../../features/reading/application/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingEntryInput } from '../../features/reading/application/ReadingEntryHost';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
 import { readingEntryInputForSearchContext, readingEntryInputForShelfSnapshot } from '../../features/reading/presentation/ReadingEntryDto';

@@ -1,4 +1,4 @@
-import { ReaderStartupTrace } from '../../../app/ReaderStartupTrace.ts';
+import { ReaderStartupTrace } from '../../../common/ReaderStartupTrace.ts';
 
 /** Reuse the debug-only monotonic trace. No books, queries, nodes or samples
  * are retained. Frame callbacks are application milestones, not display FPS. */

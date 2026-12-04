@@ -1,4 +1,4 @@
-import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgressState } from './LocalReadingFlowTypes';
+import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 
 export interface ReadingProgressCheckpointIntent {
   sequence: number;

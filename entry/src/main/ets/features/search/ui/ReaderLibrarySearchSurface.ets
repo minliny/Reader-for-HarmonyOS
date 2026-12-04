@@ -15,7 +15,7 @@ import {
   isReaderRealtimeBlurEnabled,
   type ReaderCustomSurfacePaint,
   type ReaderNavigationPreferences,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import { readerVisualSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
 import { ReaderHeaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';

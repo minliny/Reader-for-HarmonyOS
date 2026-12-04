@@ -1,4 +1,4 @@
-import type { LocalReadingProgress, LocalReadingProgressState } from './LocalReadingFlowTypes';
+import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import { observeReaderProgressOperation, reconcileReaderControlSelectionProgress } from './ReaderControlSelectionTransaction.ts';
 
 // A lost visual endpoint, slot receipt, or frame callback must leave a

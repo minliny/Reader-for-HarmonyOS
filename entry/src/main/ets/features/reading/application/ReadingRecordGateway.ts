@@ -1,4 +1,4 @@
-import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';

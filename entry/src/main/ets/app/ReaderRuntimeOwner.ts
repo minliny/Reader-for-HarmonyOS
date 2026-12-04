@@ -22,7 +22,7 @@ import {
   type LocalBookPreparation,
   ReaderHostRegistry,
 } from './ReaderHostRegistry';
-import { errorMessageOf } from './ErrorMessage';
+import { errorMessageOf } from '../common/ErrorMessage';
 import { HarmonySystemTtsHost } from '../platform/tts/HarmonySystemTtsHost';
 import { HarmonyHttpTtsHost } from '../platform/tts/HarmonyHttpTtsHost';
 import { HarmonyTtsHostRouter } from '../platform/tts/HarmonyTtsHostRouter';
@@ -43,7 +43,7 @@ import { ReaderAppearancePreferences } from './ReaderAppearancePreferences';
 import { ReadingEntryPreparation } from '../features/reading/application/ReadingEntryPreparation';
 import { releaseReadingEntryMemory } from '../features/reading/application/ReadingEntryHandoff';
 import { ReaderPreparationNetworkHost } from './ReaderPreparationNetworkHost';
-import { ReaderStartupTrace } from './ReaderStartupTrace';
+import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import type { MangaOfflineProbeScope, MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
 import { MangaChapterPreparationCoordinator } from '../features/manga/application/MangaChapterPreparationCoordinator';
 import { MangaRetainedTileCache } from '../features/manga/application/MangaRetainedTileCache';
@@ -63,7 +63,7 @@ import { ReadingRecordGateway } from '../features/reading/application/ReadingRec
 import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
 import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
 import { recoverReadingProgress } from '../features/reading/application/ReadingSessionFlowGateway';
-import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';

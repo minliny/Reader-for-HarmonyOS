@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReaderSourceSwitchReveal } from '../../entry/src/main/ets/features/reading/presentation/ReaderSourceSwitchReveal.ts';
 import { SourceSwitchCompletionPresentation }
-  from '../../entry/src/main/ets/features/source/presentation/SourceSwitchCompletionPresentation.ts';
+  from '../../entry/src/main/ets/common/SourceSwitchCompletionPresentation.ts';
 
 test('a source-switch reveal follows the exact rendered selection through same-selection reflow', () => {
   const reveal = new ReaderSourceSwitchReveal();

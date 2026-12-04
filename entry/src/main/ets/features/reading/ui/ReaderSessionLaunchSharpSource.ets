@@ -1,4 +1,4 @@
-import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';

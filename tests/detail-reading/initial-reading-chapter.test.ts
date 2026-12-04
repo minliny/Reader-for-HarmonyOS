@@ -8,7 +8,7 @@ import {
 import type { LocalReadingProgressState, LocalReadingToc } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
 import type { ReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
 import type { ReadingInitialEntryGateway } from '../../entry/src/main/ets/features/reading/application/ReadingSessionFlowGateway.ts';
-import { RemoteReadingGatewayError } from '../../entry/src/main/ets/features/reading/application/RemoteReadingContract.ts';
+import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 import { remoteReadingFailureKindOf } from '../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts';
 import {
   LOCAL_REMATERIALIZE_MIGRATION_MESSAGE,
@@ -16,7 +16,7 @@ import {
   clearLocalBookRematerializeFailureMessage,
 } from '../../entry/src/main/ets/common/LocalBookImportContracts.ts';
 import { readingFailureHint } from '../../entry/src/main/ets/features/reading/presentation/ReadingFailurePresentation.ts';
-import { createRequestedRemoteReadingPositionContext } from '../../entry/src/main/ets/features/reading/application/RemoteReadingPositionMigration.ts';
+import { createRequestedRemoteReadingPositionContext } from '../../entry/src/main/ets/common/reading/RemoteReadingPositionMigration.ts';
 import { ReaderBookmarkAnchorRequest } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkAnchorRequest.ts';
 
 const missing: LocalReadingProgressState = { kind: 'missing' };

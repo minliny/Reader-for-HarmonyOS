@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { SourceLoginScopedState, SourceLoginSession } from '../../entry/src/main/ets/features/source/application/SourceLoginSession.ts';
+import { SourceLoginScopedState, SourceLoginSession } from '../../entry/src/main/ets/common/SourceLoginSession.ts';
 
 test('dynamic login form keeps text/password values and routes button action', () => {
   const session = new SourceLoginSession();

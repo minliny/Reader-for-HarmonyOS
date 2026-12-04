@@ -1,4 +1,4 @@
-import { readerHostFilesDirectory } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { loadReaderFontChecked } from '../ui/platform/ReaderFontLoadHost';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';

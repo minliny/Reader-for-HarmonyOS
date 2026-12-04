@@ -7,7 +7,7 @@ import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionServi
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { errorMessageOf, isDomainResolutionFailure } from '../../../app/ErrorMessage';
+import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from './RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
@@ -18,20 +18,20 @@ import {
 } from './RemoteReadingFlowGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible, remoteReadingFailureRecord,
-  type RemoteReadingFailureRecord, type RemoteReadingIdentity } from './RemoteReadingContract';
+  type RemoteReadingFailureRecord, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 
 import type {
   BookAcquisitionAdmission,
   BookAcquisitionCandidate,
   BookAcquisitionChange,
   BookPreparationOpenOptions,
-} from './ReadingFlowContracts';
+} from '../../../common/reading/ReadingFlowTypes';
 export type {
   BookAcquisitionAdmission,
   BookAcquisitionCandidate,
   BookAcquisitionChange,
   BookPreparationOpenOptions,
-} from './ReadingFlowContracts';
+} from '../../../common/reading/ReadingFlowTypes';
 
 const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;

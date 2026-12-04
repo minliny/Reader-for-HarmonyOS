@@ -2,14 +2,14 @@ import type {
   RemoteReadingBookSeed,
   RemoteReadingOpenOptions,
   RemoteReadingSession,
-} from './ReadingFlowContracts';
+} from '../../../common/reading/ReadingFlowTypes';
 import type {
   RemoteReadingCommand,
   RemoteReadingErrorCode,
   RemoteReadingFailureCategory,
-} from './RemoteReadingContract';
-import { RemoteReadingGatewayError } from './RemoteReadingContract';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+} from '../../../common/reading/RemoteReadingContract';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 
 /**
  * Stable failure taxonomy for the whole remote reading chain. Only the six

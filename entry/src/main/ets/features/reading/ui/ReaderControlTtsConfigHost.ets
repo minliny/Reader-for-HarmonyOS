@@ -9,7 +9,7 @@ import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
-import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import {
   readerTtsVoicePickerAuditionCurrent,
   type ReaderTtsVoicePickerAudition,

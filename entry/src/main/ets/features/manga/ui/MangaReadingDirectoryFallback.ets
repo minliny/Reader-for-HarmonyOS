@@ -1,15 +1,15 @@
-import { mangaDirectoryContextEntries, mangaDirectoryDownloadStatusWidth } from './MangaDirectoryState';
+import { mangaDirectoryContextEntries, mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale } from './MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryColor, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
 import { projectReaderDirectoryEntries } from '../../../app/services/ReaderDirectoryProjection';
 import { sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries,
-  type MangaDirectoryRowPresentation } from '../presentation/MangaDirectoryPresentation';
-import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from './MangaDirectoryLayout';
+  type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
+import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { MangaDirectoryEntryRow } from './MangaDirectoryEntryRow';
 import { LengthMetrics } from '@kit.ArkUI';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';

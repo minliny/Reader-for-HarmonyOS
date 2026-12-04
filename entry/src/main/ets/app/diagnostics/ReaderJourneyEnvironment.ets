@@ -1,5 +1,5 @@
 import { defaultNavigationPreferences, readerNativeHostMaterial } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import type { ReaderWindowMetricsSnapshot } from '../../ui/foundation/ReaderWindowMetrics';
 
 export interface ReaderJourneyEnvironment {

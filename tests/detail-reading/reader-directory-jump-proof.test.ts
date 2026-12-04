@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderDirectoryJumpProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryJumpProof.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryTargetProof.ts';
+import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/common/reading/ReaderDirectoryTargetProof.ts';
 
 const target: ReaderDirectoryTargetProof = {
   sourceId: 'source', bookId: 'book', chapterIndex: 3, nodeId: 'node-3',

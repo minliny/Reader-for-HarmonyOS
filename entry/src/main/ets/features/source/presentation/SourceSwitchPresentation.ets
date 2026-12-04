@@ -1,4 +1,4 @@
-import { SourceSwitchSurfaceLifecycle, type SourceSwitchSurfaceSnapshot } from './SourceSwitchSurfaceLifecycle';
+import { SourceSwitchSurfaceLifecycle, type SourceSwitchSurfaceSnapshot } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGateway';
 import { acquisitionCandidateRank } from '../../../app/library/BookAcquisitionPresentation';
@@ -11,7 +11,7 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../commo
 import type { ReadingEntryPresentation } from '../../../app/composition/ReadingEntryPresentationBridge';
 import { SourceSwitchHost, type SourceSwitchContext, type SourceSwitchEffect, type SourceSwitchLease,
   type SourceSwitchPendingTransaction, type SourceSwitchSnapshot, type SourceSwitchAnchor } from '../application/SourceSwitchHost';
-import type { SourceSwitchPanelState } from './SourceSwitchPresentationState';
+import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { sourceSwitchCandidateKey, type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../application/SourceSwitchGateway';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';

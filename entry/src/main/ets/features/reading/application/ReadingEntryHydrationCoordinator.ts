@@ -11,16 +11,16 @@ import {
 import { hasKnownReadingImageGeometry, type ReadingChapterWindow, type ReadingSessionChapter,
   type ReadingSessionImage } from './ReadingChapterWindow.ts';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap.ts';
-import { createRequestedRemoteReadingPositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration.ts';
+import { createRequestedRemoteReadingPositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration.ts';
 import type { ParagraphRange } from './ReadingMeasurementFacts';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
-import type { LocalReadingProgressState, LocalReadingTocEntry } from './LocalReadingFlowTypes';
+import type { LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import {
   loadInitialReading, restartPreparedReadingEntry, type InitialReadingSnapshot, type ReadingInitialChapterHost,
 } from './ReadingInitialChapter.ts';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
-import type { ReaderNavigationMode, ReaderScreenDirection } from './ReaderSettingsState';
+import type { ReaderNavigationMode, ReaderScreenDirection } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from './ReaderProgressProducerHost';
 
 export type ReadingFirstBuild = 'unavailable' | 'ready' | 'deferred' | 'failed';

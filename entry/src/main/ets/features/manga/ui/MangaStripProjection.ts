@@ -1,4 +1,4 @@
-import type { MangaManifest, MangaManifestPage } from '../application/MangaContract';
+import type { MangaManifest, MangaManifestPage } from '../../../common/MangaContracts';
 import type { MangaPageGeometry } from '../application/MangaSessionController';
 
 export interface MangaStripRow {

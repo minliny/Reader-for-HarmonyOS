@@ -3,7 +3,7 @@ import test from 'node:test';
 import { setImmediate as drainTasks } from 'node:timers/promises';
 import { ReaderBrightnessWriter } from '../../entry/src/main/ets/app/ReaderBrightnessWriter.ts';
 import { readerBrightnessControlPercent, readerBrightnessSystemValue, readerBrightnessWindowValue }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderBrightnessCurve.ts';
+  from '../../entry/src/main/ets/common/reading/ReaderBrightnessCurve.ts';
 import { ReaderBrightnessSession } from '../../entry/src/main/ets/features/reading/ui/ReaderBrightnessSession.ts';
 
 test('observing native automatic brightness cannot replace a newer manual intent', async () => {

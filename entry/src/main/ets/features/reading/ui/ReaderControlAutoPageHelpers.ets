@@ -1,5 +1,5 @@
 import { FrameCallback } from '@kit.ArkUI';
-import type { ReaderPageTurnStyle } from '../application/ReaderSettingsState';
+import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import {
   READER_AUTO_PAGE_FULL_MAX_MINUTES,

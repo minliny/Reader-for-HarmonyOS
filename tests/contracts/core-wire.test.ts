@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ReaderCoreGateway, type BookshelfListParams, type ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
 import { SearchGateway, type SearchBook, type SearchSource } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
-import { resolveBookshelfBook } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfBookIdentity.ts';
+import { resolveBookshelfBook } from '../../entry/src/main/ets/common/BookshelfBookIdentity.ts';
 import { SearchResultProjection } from '../../entry/src/main/ets/features/search/presentation/SearchResultProjection.ts';
 import { SearchViewState } from '../../entry/src/main/ets/features/search/presentation/SearchViewState.ts';
 

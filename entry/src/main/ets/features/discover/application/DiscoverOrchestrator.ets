@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { SourceGateway, type BookSource } from '../../../app/services/SourceService';
 import { DiscoverGateway, type DiscoverBook, type DiscoverKind, type DiscoverSource } from './DiscoverGateway';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';

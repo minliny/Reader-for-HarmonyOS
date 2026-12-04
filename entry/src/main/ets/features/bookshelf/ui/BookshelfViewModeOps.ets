@@ -3,7 +3,7 @@ import { READER_FEEDBACK_BRIEF_MS, ReaderTransientFeedback } from '../../../ui/f
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { type BookshelfViewMode } from '../application/BookshelfViewMode';
+import { type BookshelfViewMode } from '../../../common/BookshelfViewMode';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfViewModeHost';
 
 export function resolveBookshelfViewModeRecovery(snapshot: BookshelfViewModeSnapshot): ReaderRecoveryView {

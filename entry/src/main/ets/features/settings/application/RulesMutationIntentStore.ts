@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';

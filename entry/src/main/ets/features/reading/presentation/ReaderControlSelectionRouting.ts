@@ -2,12 +2,12 @@ import {
   readerControlSelectionOwnsReading, type ReaderControlSelectionOwner, type ReaderControlSelectionTicket,
 } from '../application/ReaderControlSelectionTransaction.ts';
 import { wholeBookAnchorForPercent } from '../application/LocalReadingWholeBookProgress.ts';
-import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
-import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
 import {
   createRequestedRemoteReadingPositionContext, type RemoteReadingPositionContext, type RemoteReadingPositionScope,
-} from '../application/RemoteReadingPositionMigration.ts';
+} from '../../../common/reading/RemoteReadingPositionMigration.ts';
 import { readerDirectoryProgressTarget } from './ReaderDirectoryProjection.ts';
 
 export interface ReaderControlBookmarkSelection {

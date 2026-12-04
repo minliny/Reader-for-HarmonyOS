@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { SourceCheckOutcome, SourceImportCandidate, SourceImportFailure } from './SourceGatewayTypes';
+import type { SourceCheckOutcome, SourceImportCandidate, SourceImportFailure } from '../../../common/SourceContracts';
 
 export type SourceV9TransferPane = 'import' | 'subscriptions';
 export type SourceV9ImportOrigin = 'file' | 'url' | 'paste';
