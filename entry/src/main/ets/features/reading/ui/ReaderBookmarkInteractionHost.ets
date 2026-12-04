@@ -17,7 +17,8 @@ import {
   READER_BOOKMARK_RIBBON_HEIGHT, READER_BOOKMARK_RIBBON_LATCH_ADD_SCALE,
   READER_BOOKMARK_RIBBON_LATCH_REMOVE_SCALE, READER_BOOKMARK_RIBBON_WIDTH,
   ReaderBookmarkRibbonFrame, ReaderPageBookmarkSnapshot, readerBookmarkHintAlpha,
-  readerBookmarkRibbonPull, readerBookmarkRibbonRest,
+  readerBookmarkRibbonPull, readerBookmarkRibbonRest, readerBookmarkInViewport, readerBookmarkPageStatus,
+  readerBookmarkMatchesChapter, type ReaderBookmarkStatus, type ReaderBookmarkChapterVersion,
 } from '../presentation/ReaderPageBookmarkModel';
 import { ReaderBookmarkPullFeedback, ReaderBookmarkQuietFeedback } from './ReaderBookmarkFeedbackPaint';
 import { readerAppearanceChromeTone } from './ReaderAppearanceRenderStyle';
@@ -29,7 +30,6 @@ import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 
 const LOCAL_READING_SOURCE_ID = 'local';
 
-type ReaderBookmarkStatus = 'unknown' | 'empty' | 'bookmarked';
 type ReaderBookmarkUnavailableReason = 'busy' | 'unavailable';
 export type ReaderBookmarkGestureFinish = 'stale' | 'rebound';
 export type ReaderBookmarkHintTone = 'meta' | 'primary' | 'accent';
@@ -118,9 +118,7 @@ export interface ReaderBookmarkInteractionPorts {
 }
 
 interface ReaderBookmarkGestureTicket {
-  readonly anchor: string;
-  readonly lifecycle: number;
-  readonly selection: number;
+  readonly owner: string;
   readonly pointer: ReaderBookmarkPointer;
 }
 
@@ -162,12 +160,10 @@ export class ReaderBookmarkInteractionHost {
       anchor.length === 0 || this.pendingAt(anchor)) return false;
     const status = this.currentStatus();
     if (status === 'unknown') return false;
-    const scope = this.ports.scope();
-    this.gesture = { anchor, lifecycle: scope.lifecycle, selection: scope.selection, pointer: this.ports.pointer() };
-    this.previewStatus = status;
     this.previewOwner = this.feedbackOwner();
-    this.ports.publishUnavailableMessage('');
-    this.unavailableGeneration += 1;
+    this.gesture = { owner: this.previewOwner, pointer: this.ports.pointer() };
+    this.previewStatus = status;
+    this.clearUnavailable();
     return true;
   }
 
@@ -180,9 +176,6 @@ export class ReaderBookmarkInteractionHost {
     const justArmed = state.bookmarkPreviewChanged && !projection.bookmarkPreviewChanged;
     const bookmarked = this.previewStatus === 'bookmarked';
     const pullMounted = !reduceMotion && (state.bookmarkOffsetY > 0 || projection.bookmarkPullMounted);
-    const hintText = state.bookmarkPreviewChanged ?
-      (bookmarked ? '松手移出书签' : '松手夹入书签') :
-      (bookmarked ? '下拉移出书签' : '下拉夹入书签');
     const hintTone: ReaderBookmarkHintTone = state.bookmarkPreviewChanged ?
       (bookmarked ? 'accent' : 'primary') : 'meta';
     this.ports.publishProjection({
@@ -191,7 +184,7 @@ export class ReaderBookmarkInteractionHost {
       bookmarkRibbonFrame: { value: readerBookmarkRibbonPull(state.bookmarkOffsetY, bookmarked, reduceMotion) },
       bookmarkPullHintOpacity: readerBookmarkHintAlpha(state.bookmarkOffsetY),
       bookmarkPreviewChanged: state.bookmarkPreviewChanged,
-      bookmarkPullHintText: hintText,
+      bookmarkPullHintText: this.gestureHint(state.bookmarkPreviewChanged),
       bookmarkPullHintTone: hintTone,
     });
     if (justArmed && !reduceMotion) {
@@ -255,7 +248,7 @@ export class ReaderBookmarkInteractionHost {
     } else {
       this.ports.publishProjection({
         bookmarkPreviewChanged: false,
-        bookmarkPullHintText: this.previewStatus === 'bookmarked' ? '下拉移出书签' : '下拉夹入书签',
+        bookmarkPullHintText: this.gestureHint(false),
         bookmarkPullHintTone: 'meta',
       });
     }
@@ -272,35 +265,25 @@ export class ReaderBookmarkInteractionHost {
     const finish = (): void => {
       if (owner === this.feedbackOwner()) this.finishRollback(generation);
     };
-    if (this.ports.reduceMotion()) {
-      this.ports.uiContext().animateTo(readerMotionReducedFadeParam(finish), (): void => {
-        this.ports.publishProjection({
-          bookmarkPageOffsetY: 0,
-          bookmarkRibbonFrame: { value: target },
-          bookmarkRibbonLatchScale: 1,
-          bookmarkPullHintOpacity: 0,
-        });
-      });
-    } else if (!readerTransitionFrameSamplingEnabled()) {
-      this.ports.uiContext().animateTo(motionAnimateParam('reader.bookmark.rollback', finish), (): void => {
-        this.ports.publishProjection({
-          bookmarkPageOffsetY: 0,
-          bookmarkRibbonFrame: { value: target },
-          bookmarkRibbonLatchScale: 1,
-          bookmarkPullHintOpacity: 0,
-        });
-      });
-    } else {
+    if (!this.ports.reduceMotion() && readerTransitionFrameSamplingEnabled()) {
       this.animateRollback(generation, finish, target);
+      return;
     }
+    const animation = this.ports.reduceMotion() ? readerMotionReducedFadeParam(finish) :
+      motionAnimateParam('reader.bookmark.rollback', finish);
+    this.ports.uiContext().animateTo(animation, (): void => {
+      this.ports.publishProjection({
+        bookmarkPageOffsetY: 0, bookmarkRibbonFrame: { value: target },
+        bookmarkRibbonLatchScale: 1, bookmarkPullHintOpacity: 0,
+      });
+    });
   }
 
   private gestureCurrent(): boolean {
     const scope = this.ports.scope();
     const gesture = this.gesture;
     return scope.mounted && !scope.exitRequested && gesture !== undefined &&
-      gesture.anchor === this.feedbackAnchor() && gesture.lifecycle === scope.lifecycle &&
-      gesture.selection === scope.selection && this.ownsPointer(gesture) &&
+      gesture.owner === this.feedbackOwner() && this.ownsPointer(gesture) &&
       this.ports.interactionEnabled() && !this.ports.tapOnlyInput() && this.ports.canTurnPage();
   }
 
@@ -388,8 +371,14 @@ export class ReaderBookmarkInteractionHost {
     this.rollbackGeneration += 1;
     this.latchGeneration += 1;
     this.gesture = undefined;
-    this.ports.publishUnavailableMessage('');
+    this.clearUnavailable();
+  }
+
+  private clearUnavailable(): void {
     this.unavailableGeneration += 1;
+    if (this.unavailableTimer >= 0) clearTimeout(this.unavailableTimer);
+    this.unavailableTimer = -1;
+    this.ports.publishUnavailableMessage('');
   }
 
   interruptPageTurnGesture(): void {
@@ -413,14 +402,8 @@ export class ReaderBookmarkInteractionHost {
   }
 
   retire(): void {
-    this.rollbackGeneration += 1;
-    this.latchGeneration += 1;
+    this.invalidatePageTurn();
     this.mutationGeneration += 1;
-    this.gesture = undefined;
-    this.unavailableGeneration += 1;
-    if (this.unavailableTimer >= 0) clearTimeout(this.unavailableTimer);
-    this.unavailableTimer = -1;
-    this.ports.publishUnavailableMessage('');
     this.ports.publishProjection({ bookmarkPendingTarget: '' });
   }
 
@@ -441,14 +424,10 @@ export class ReaderBookmarkInteractionHost {
     return this.ports.recovery().bookmarkWriteEnabled === true;
   }
 
-  matchesCurrentChapter(mark: LocalReadingBookmark): boolean {
-    if (this.ports.scope().sourceId === LOCAL_READING_SOURCE_ID) return true;
+  private matchesCurrentChapter(mark: LocalReadingBookmark): boolean {
     const chapter = this.ports.chapter();
-    const scope = mark.positionScope;
-    return chapter !== undefined && scope !== undefined &&
-      scope.sourceId === chapter.sourceId && scope.bookId === chapter.bookId &&
-      scope.chapterIndex === chapter.chapterIndex && mark.chapterIndex === chapter.chapterIndex &&
-      scope.bodyVersion === chapter.bodyVersion && scope.processingVersion === chapter.processingVersion;
+    return this.ports.scope().sourceId === LOCAL_READING_SOURCE_ID ||
+      chapter !== undefined && readerBookmarkMatchesChapter(mark, chapter);
   }
 
   controlStatus(_revision: number): ReaderBookmarkStatus {
@@ -464,25 +443,14 @@ export class ReaderBookmarkInteractionHost {
     const page = this.ports.viewport();
     if (page === undefined) return 'unknown';
     const entries = this.ports.directory();
-    const chapter = this.ports.chapter();
-    const anchor = `${this.chapterIndex()}:${chapter?.contentVersion}:${chapter?.bodyVersion}:${chapter?.processingVersion}:${page.startScalar}:${page.endScalar}`;
+    const anchor = this.feedbackAnchor();
     if (entries === this.statusEntries && anchor === this.statusAnchor) return this.status;
     this.statusEntries = entries;
     this.statusAnchor = anchor;
-    const entry = entries.find((candidate: LocalReadingTocEntry): boolean => candidate.index === this.chapterIndex());
-    this.status = entry?.bookmarks === undefined ? 'unknown' : 'empty';
-    if (entry?.bookmarks === undefined) return this.status;
-    for (const bookmark of entry.bookmarks) {
-      if (this.matchesCurrentChapter(bookmark) && this.containsOffset(page, bookmark.chapterOffset)) {
-        this.status = 'bookmarked';
-        break;
-      }
-    }
+    const bookmarks = entries.find((entry: LocalReadingTocEntry): boolean => entry.index === this.chapterIndex())?.bookmarks;
+    this.status = readerBookmarkPageStatus(bookmarks, page.startScalar, page.endScalar,
+      (mark: LocalReadingBookmark): boolean => this.matchesCurrentChapter(mark));
     return this.status;
-  }
-
-  private containsOffset(page: ReaderBookmarkViewport, offset: number): boolean {
-    return page.endScalar > page.startScalar ? offset >= page.startScalar && offset < page.endScalar : offset === page.startScalar;
   }
 
   private feedbackAnchor(): string {
@@ -490,7 +458,8 @@ export class ReaderBookmarkInteractionHost {
     if (page === undefined) return '';
     const scope = this.ports.scope();
     const chapter = this.ports.chapter();
-    return `${scope.sourceId}:${scope.bookId}:${this.chapterIndex()}:${chapter?.contentVersion}:${chapter?.bodyVersion}:${chapter?.processingVersion}:${page.startScalar}:${page.endScalar}`;
+    return JSON.stringify([scope.sourceId, scope.bookId, chapter?.chapterIndex, chapter?.contentVersion,
+      chapter?.bodyVersion, chapter?.processingVersion, page.startScalar, page.endScalar]);
   }
 
   private feedbackOwner(): string {
@@ -531,41 +500,24 @@ export class ReaderBookmarkInteractionHost {
       readerBookmarkRibbonPull(projection.bookmarkPageOffsetY, this.previewStatus === 'bookmarked', true) : frame;
   }
 
-  snapshotCurrent(renderRevision: number): ReaderPageBookmarkSnapshot {
-    const layout = this.cornerLayout();
-    const readingLayout = this.ports.layout();
-    const hideStatusBar = this.ports.chrome().settings.hideStatusBar === true;
-    return new ReaderPageBookmarkSnapshot(this.feedbackMode(renderRevision), this.feedbackOpacity(),
-      this.ports.geometry().bookmarkRibbonX(layout, readingLayout, hideStatusBar), this.ribbonPaperTop(readingLayout),
-      READER_BOOKMARK_RIBBON_WIDTH, READER_BOOKMARK_RIBBON_HEIGHT);
+  snapshotCurrent(_renderRevision: number): ReaderPageBookmarkSnapshot {
+    return this.snapshot(this.feedbackFilled());
   }
 
   snapshotPrepared(chapterIndex: number, sourceId: string, bookId: string, bodyVersion: string | undefined,
     processingVersion: string | undefined, startScalar: number, endScalar: number): ReaderPageBookmarkSnapshot {
-    const layout = this.cornerLayout();
-    const readingLayout = this.ports.layout();
-    const hideStatusBar = this.ports.chrome().settings.hideStatusBar === true;
-    const status = this.statusFor(chapterIndex, sourceId, bookId, bodyVersion, processingVersion, startScalar, endScalar);
-    return new ReaderPageBookmarkSnapshot(status === 'bookmarked' ? 'filled' : 'hidden', status === 'bookmarked' ? 1 : 0,
-      this.ports.geometry().bookmarkRibbonX(layout, readingLayout, hideStatusBar), this.ribbonPaperTop(readingLayout),
-      READER_BOOKMARK_RIBBON_WIDTH, READER_BOOKMARK_RIBBON_HEIGHT);
+    const chapter: ReaderBookmarkChapterVersion = { chapterIndex, sourceId, bookId, bodyVersion, processingVersion };
+    const marks = this.ports.directory().find((entry: LocalReadingTocEntry): boolean => entry.index === chapterIndex)?.bookmarks;
+    const status = readerBookmarkPageStatus(marks, startScalar, endScalar, (mark: LocalReadingBookmark): boolean =>
+      mark.chapterIndex === chapterIndex && (sourceId === LOCAL_READING_SOURCE_ID || readerBookmarkMatchesChapter(mark, chapter)));
+    return this.snapshot(status === 'bookmarked');
   }
 
-  private statusFor(chapterIndex: number, sourceId: string, bookId: string, bodyVersion: string | undefined,
-    processingVersion: string | undefined, startScalar: number, endScalar: number): ReaderBookmarkStatus {
-    const entry = this.ports.directory().find((candidate: LocalReadingTocEntry): boolean => candidate.index === chapterIndex);
-    if (entry?.bookmarks === undefined) return 'unknown';
-    for (const mark of entry.bookmarks) {
-      if (mark.chapterIndex !== chapterIndex) continue;
-      const scope = mark.positionScope;
-      if (sourceId !== LOCAL_READING_SOURCE_ID && (scope === undefined || scope.sourceId !== sourceId ||
-        scope.bookId !== bookId || scope.chapterIndex !== chapterIndex ||
-        scope.bodyVersion !== bodyVersion || scope.processingVersion !== processingVersion)) continue;
-      const inside = endScalar > startScalar ?
-        mark.chapterOffset >= startScalar && mark.chapterOffset < endScalar : mark.chapterOffset === startScalar;
-      if (inside) return 'bookmarked';
-    }
-    return 'empty';
+  private snapshot(bookmarked: boolean): ReaderPageBookmarkSnapshot {
+    const layout = this.ports.layout(), hideStatusBar = this.ports.chrome().settings.hideStatusBar === true;
+    const x = this.ports.geometry().bookmarkRibbonX(this.cornerLayout(), layout, hideStatusBar);
+    return new ReaderPageBookmarkSnapshot(bookmarked ? 'filled' : 'hidden', bookmarked ? 1 : 0, x,
+      this.ports.geometry().bookmarkRibbonPaperTop(layout, hideStatusBar), READER_BOOKMARK_RIBBON_WIDTH, READER_BOOKMARK_RIBBON_HEIGHT);
   }
 
   private reconcile(): void {
@@ -598,7 +550,7 @@ export class ReaderBookmarkInteractionHost {
     if (currentEntry?.bookmarks === undefined) return;
     const bookmarkTimes: number[] = [];
     for (const bookmark of currentEntry.bookmarks) {
-      if (this.matchesCurrentChapter(bookmark) && this.containsOffset(page, bookmark.chapterOffset) &&
+      if (this.matchesCurrentChapter(bookmark) && readerBookmarkInViewport(bookmark.chapterOffset, page.startScalar, page.endScalar) &&
         Number.isSafeInteger(bookmark.time)) bookmarkTimes.push(bookmark.time);
     }
     const anchor = this.feedbackAnchor();
@@ -694,9 +646,11 @@ export class ReaderBookmarkInteractionHost {
   hintLabel(): string {
     const locked = this.ports.projection().bookmarkPullHintText;
     if (locked.length > 0) return locked;
-    return this.ports.projection().bookmarkPreviewChanged ? (this.previewStatus === 'bookmarked' ?
-      '松手移出书签' : '松手夹入书签') :
-      this.previewStatus === 'bookmarked' ? '下拉移出书签' : '下拉夹入书签';
+    return this.gestureHint(this.ports.projection().bookmarkPreviewChanged);
+  }
+
+  private gestureHint(armed: boolean): string {
+    return (armed ? '松手' : '下拉') + (this.previewStatus === 'bookmarked' ? '移出书签' : '夹入书签');
   }
 
   unavailableCurrent(_renderRevision: number): boolean {
@@ -729,10 +683,6 @@ export class ReaderBookmarkInteractionHost {
       this.ports.chrome().settings.hideStatusBar === true);
   }
 
-  private ribbonPaperTop(layout: ReaderReadingLayoutSnapshot): number {
-    return this.ports.geometry().bookmarkRibbonPaperTop(layout, this.ports.chrome().settings.hideStatusBar === true);
-  }
-
   private cornerLayout(): ReaderPageChromeLayoutSnapshot {
     const layout = this.ports.layout();
     const context = this.ports.uiContext();
@@ -751,15 +701,6 @@ export class ReaderBookmarkInteractionHost {
 
   ribbonLatchScale(): number {
     return this.ports.projection().bookmarkRibbonLatchScale;
-  }
-
-  continuousMarkerX(): number {
-    return this.ports.geometry().bookmarkRibbonX(this.cornerLayout(), this.ports.layout(),
-      this.ports.chrome().settings.hideStatusBar === true);
-  }
-
-  continuousMarkerTop(): number {
-    return this.ribbonPaperTop(this.ports.layout());
   }
 
   continuousMarkerFrame(renderRevision: number): ReaderBookmarkRibbonFrame {
@@ -805,8 +746,8 @@ export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInp
   if (!$$.paperWell && $$.visible && $$.continuous) {
     // Paged slots own their own ribbons; the continuous List uses this marker.
     ReaderPageBookmarkRibbon({
-      x: $$.host.continuousMarkerX(),
-      paperTop: $$.host.continuousMarkerTop(),
+      x: $$.host.spineRibbonX(),
+      paperTop: $$.host.pullPaperTop(),
       stretchY: $$.host.continuousMarkerFrame($$.revision).stretchY,
       latchScaleY: $$.host.ribbonLatchScale(),
       offsetY: $$.host.continuousMarkerFrame($$.revision).y,

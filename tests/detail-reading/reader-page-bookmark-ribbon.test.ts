@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { LocalReadingBookmark } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import {
   READER_BOOKMARK_MAX_PULL_VP,
   READER_BOOKMARK_RIBBON_HEIGHT,
@@ -9,6 +10,8 @@ import {
   READER_BOOKMARK_RIBBON_WIDTH,
   READER_BOOKMARK_TRIGGER_VP,
   readerBookmarkHintAlpha,
+  readerBookmarkMatchesChapter,
+  readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderPageBookmarkModel.ts';
@@ -97,4 +100,16 @@ test('reduceMotion keeps ribbon anchored at restY without stretch and hint alpha
   assert.equal(readerBookmarkHintAlpha(10), 0);
   assert.ok(readerBookmarkHintAlpha(22) > 0 && readerBookmarkHintAlpha(22) < 0.92);
   assert.equal(readerBookmarkHintAlpha(READER_BOOKMARK_TRIGGER_VP), 0.92);
+});
+
+test('bookmark paint waits for known rows and checks the exact visible range and body version', () => {
+  const chapter = { sourceId: 'source:catalog', bookId: 'book', chapterIndex: 2, bodyVersion: 'body', processingVersion: 'text' };
+  const mark = { time: 42, chapterIndex: 2, chapterOffset: 18, chapterTitle: 'Chapter', content: '', positionScope: chapter };
+  const onChapter = (candidate: LocalReadingBookmark): boolean => readerBookmarkMatchesChapter(candidate, chapter);
+
+  assert.equal(readerBookmarkPageStatus(undefined, 1, 21, onChapter), 'unknown');
+  assert.equal(readerBookmarkPageStatus([mark], 1, 18, onChapter), 'empty');
+  assert.equal(readerBookmarkPageStatus([mark], 18, 18, onChapter), 'bookmarked');
+  assert.equal(readerBookmarkPageStatus([mark], 18, 21, onChapter), 'bookmarked');
+  assert.equal(readerBookmarkPageStatus([{ ...mark, positionScope: { ...chapter, bodyVersion: 'previous' } }], 18, 21, onChapter), 'empty');
 });

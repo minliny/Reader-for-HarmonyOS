@@ -47,7 +47,7 @@ export function cachedDirectoryPage(
   };
 }
 
-export class ReaderDirectoryPageWindow {
+class ReaderDirectoryPageWindow {
   private prefix: string = '';
 
   bind(view: ReaderDirectoryNavigationReady): void {
@@ -99,6 +99,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   private view: ReaderDirectoryNavigationReady | undefined = undefined;
   private pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
   private pending: Set<number> = new Set<number>();
+  private failedOffsets: Set<number> = new Set<number>();
   /** Cache ownership and native publication are separate during motion. */
   private admittedPages: Set<number> = new Set<number>();
   private itemsById: Map<string, ReaderDirectoryNavigationItem> = new Map();
@@ -119,12 +120,12 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     return Number.isInteger(index) && index >= 0 && index < this.totalCount();
   }
 
-  private requestPage(index: number): void {
+  requestPage(index: number): void {
     if (!this.containsIndex(index)) return;
     const offset = Math.floor(index / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE;
     const cached = this.pages.get(offset);
     if (cached === undefined) this.admittedPages.delete(offset);
-    if (this.admittedPages.has(offset) && cached !== undefined || this.pending.has(offset)) return;
+    if (this.admittedPages.has(offset) && cached !== undefined || this.pending.has(offset) || this.failedOffsets.has(offset)) return;
     this.pending.add(offset);
     this.load(offset);
   }
@@ -226,13 +227,28 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
       prev.chapterIndex !== next.chapterIndex;
   }
 
+  clear(): void {
+    this.view = undefined;
+    this.pages.clear();
+    this.pending.clear();
+    this.failedOffsets.clear();
+    this.itemsById.clear();
+    this.admittedPages.clear();
+    this.deferredChanges.clear();
+    this.viewportFirst = 0;
+    this.viewportLast = 0;
+    this.notifyReload();
+  }
+
   replace(view: ReaderDirectoryNavigationReady): void {
     if (this.view?.viewId === view.viewId) return;
     const previousResident = this.residentOrderedNodes();
     this.itemsById.clear();
     this.deferredChanges.clear();
     this.view = view;
-    this.pages.bind(view); this.pending.clear();
+    this.pages.bind(view);
+    this.pending.clear();
+    this.failedOffsets.clear();
     if (view.nodes.length > 0) this.pages.put(0, view.nodes);
     for (const prepared of view.preparedPages ?? []) {
       if (prepared.offset <= 0 || prepared.page.viewId !== view.viewId ||
@@ -299,7 +315,19 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     } else if (needsNotification.size > 0) this.deferredChanges.set(offset, Array.from(needsNotification));
   }
 
-  failed(offset: number): void { this.pending.delete(offset); }
+  failed(offset: number, blocked: boolean = false): void {
+    this.pending.delete(offset);
+    if (blocked) this.failedOffsets.add(offset);
+  }
+
+  hasFailure(): boolean { return this.failedOffsets.size > 0; }
+
+  retryFailedPage(): void {
+    const next = this.failedOffsets.values().next();
+    if (next.done) return;
+    this.failedOffsets.delete(next.value);
+    this.requestPage(next.value);
+  }
 
   changedChapters(chapters: Set<number>): void {
     if (chapters.size === 0) return;

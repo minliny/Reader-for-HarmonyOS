@@ -275,7 +275,7 @@ export struct ReaderControlReplaceContent {
             const candidate = this.deleteCandidate;
             const current = this.state.rules.find((item: ReaderReplaceRule): boolean => item.id === candidate?.id);
             if (candidate !== undefined && current !== undefined && this.temporaryInputCurrent(opening) && this.readyInput()) {
-              void this.perform((): Promise<void> => this.onDelete(candidate), true);
+              void this.perform((): Promise<void> => this.onDelete(candidate), (): void => this.dismissTemporaryLayer());
             }
           } });
       } else if (this.layer === 'import-confirm') {
@@ -385,24 +385,23 @@ export struct ReaderControlReplaceContent {
 
   private async confirmImport(): Promise<void> {
     if (this.layer !== 'import-confirm' || !this.fullInput() || !this.readyInput()) return;
-    await this.perform(this.onImport, true);
+    await this.perform(this.onImport, (): void => this.dismissTemporaryLayer());
   }
 
-  private async perform(action: () => Promise<void>, closeAfter: boolean = false): Promise<void> {
+  private async perform<Result>(action: () => Promise<Result>, admit?: (result: Result) => void): Promise<void> {
     if (this.localPending || this.state.mutationPending || !this.currentInputEnabled()) return;
     const revision = this.presentationRevision;
     const key = this.state.sessionKey;
+    const current = (): boolean => revision === this.presentationRevision && key === this.state.sessionKey;
     this.localPending = true;
     this.localError = '';
     try {
-      await action();
-      if (revision === this.presentationRevision && key === this.state.sessionKey && closeAfter) {
-        this.dismissTemporaryLayer();
-      }
+      const result = await action();
+      if (current()) admit?.(result);
     } catch (error) {
-      if (revision === this.presentationRevision && key === this.state.sessionKey) this.localError = errorMessageOf(error);
+      if (current()) this.localError = errorMessageOf(error);
     } finally {
-      if (revision === this.presentationRevision && key === this.state.sessionKey) this.localPending = false;
+      if (current()) this.localPending = false;
     }
   }
 
@@ -416,17 +415,7 @@ export struct ReaderControlReplaceContent {
   private async loadPreview(revision: number): Promise<void> {
     if (this.layer !== 'preview' || revision !== this.presentationRevision ||
       this.previewResult !== undefined || !this.readyInput()) return;
-    const key = this.state.sessionKey;
-    this.localError = '';
-    this.localPending = true;
-    try {
-      const result = await this.onPreview();
-      if (revision === this.presentationRevision && key === this.state.sessionKey) this.previewResult = result;
-    } catch (error) {
-      if (revision === this.presentationRevision && key === this.state.sessionKey) this.localError = errorMessageOf(error);
-    } finally {
-      if (revision === this.presentationRevision && key === this.state.sessionKey) this.localPending = false;
-    }
+    await this.perform(this.onPreview, (preview: ReaderReplacePreview): void => { this.previewResult = preview; });
   }
 
   private reload(operationId?: string): void {
@@ -448,7 +437,7 @@ export struct ReaderControlReplaceContent {
 
   private async saveEditor(): Promise<void> {
     if (this.layer !== 'editor' || !this.fullInput() || !this.readyInput()) return;
-    await this.perform(async (): Promise<void> => this.onSave(this.draft), true);
+    await this.perform((): Promise<void> => this.onSave(this.draft), (): void => this.dismissTemporaryLayer());
   }
 
   private temporaryTitle(): string {

@@ -1,3 +1,4 @@
+import { readerBookmarkMatchesChapter } from '../presentation/ReaderPageBookmarkModel';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -310,11 +311,8 @@ export class ReaderControlDirectoryOperationsHost {
   bookmarkMatchesCurrentChapter(mark: LocalReadingBookmark): boolean {
     if (this.view.scope().sourceId === LOCAL_READING_SOURCE_ID) return true;
     const chapter = this.data.chapter();
-    const scope = mark.positionScope;
-    return chapter !== undefined && scope !== undefined &&
-      scope.sourceId === chapter.sourceId && scope.bookId === chapter.bookId &&
-      scope.chapterIndex === chapter.chapterIndex && mark.chapterIndex === chapter.chapterIndex &&
-      scope.bodyVersion === chapter.bodyVersion && scope.processingVersion === chapter.processingVersion;
+    return chapter !== undefined && readerBookmarkMatchesChapter(mark, chapter);
+
   }
 
   catalogPosition(): number {
