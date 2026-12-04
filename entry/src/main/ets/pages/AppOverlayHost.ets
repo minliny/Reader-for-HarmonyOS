@@ -3,9 +3,9 @@ import type { ReaderRoute } from '../app/navigation/ReaderNavigation';
 import { JsonImportDialog } from '../app/composition/JsonImportDialog';
 import { JsonImportPresentation, type JsonImportOpening } from '../app/composition/JsonImportPresentation';
 import { ReaderJourneyRecoveryNotices } from '../app/composition/ReaderJourneyRecoveryNotices';
-import { ReaderLayoutDebugOverlay } from '../app/composition/ReaderLayoutDebugOverlay';
 import type { ReaderSourceSwitchActions } from '../app/composition/ReaderSourceSwitchActions';
 import { ReaderSourceSwitchSurfaces } from '../app/composition/ReaderSourceSwitchSurfaces';
+import { ReaderVmLayoutObserver } from '../app/diagnostics/ReaderVmLayoutObserver';
 import {
   BookRemovalDialogHost,
   BookshelfGroupDialog,
@@ -163,9 +163,8 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
           if ($$.feedback.canRetryManga()) $$.sourceSwitch.source.retryMangaRecovery(generation);
         },
       });
-      // The geometry guide outlines mounted page surfaces without taking input.
       if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
-        ReaderLayoutDebugOverlay({ route: $$.route, requiresHeader: $$.route !== 'reading',
+        ReaderVmLayoutObserver({ route: $$.route, requiresHeader: $$.route !== 'reading',
           requiresControl: $$.route === 'bookshelf' || $$.route === 'detail',
           requiresFirstContent: $$.feedback.firstContentRequired(),
           mainInputEnabled: $$.feedback.pageInputEnabled });

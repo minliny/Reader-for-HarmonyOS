@@ -36,9 +36,7 @@ import { ReaderMangaPlatformDiagnostic } from '../app/ReaderMangaPlatformDiagnos
 import { ReaderStartupTrace, type ReaderStartupSample } from '../common/ReaderStartupTrace';
 import { readerMotionNowMs } from '../ui/foundation/ReaderMotionClock';
 import { DEBUG, BUILD_MODE_NAME } from '../common/BuildProfileFacade';
-import { WebDavCredentialStore } from '../features/sync/application/WebDavCredentialStore';
-import { ReaderFrameworkCapture } from '../app/diagnostics/ReaderFrameworkCapture';
-import { ReaderAppearancePixelProbe } from '../app/diagnostics/ReaderAppearancePixelProbe';
+import { WebDavConfiguration } from '../features/sync/application/WebDavConfiguration';
 import { ReaderUIVerificationProbe } from '../app/diagnostics/ReaderUIVerificationProbe';
 import { bindReaderNamedPublicStorage, buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture,
   READER_PUBLIC_FIXTURE_PARAMETER, readerHostCacheDirectory, readerHostFilesDirectory, selectReaderPublicFixture,
@@ -59,8 +57,6 @@ export default class EntryAbility extends UIAbility {
   private publicFixture: ReaderPublicFixtureScope | undefined = undefined;
   private fixtureAdmissionRejected: boolean = false;
   private windowStageGeneration: number = 0;
-  private readonly frameworkCapture: ReaderFrameworkCapture = new ReaderFrameworkCapture();
-  private cancelAppearancePixelProbe: (() => void) | undefined = undefined;
   private activeWindowStage: window.WindowStage | undefined = undefined;
   private startupContent: ReaderStartupContentOwner | undefined = undefined;
   private coldStartPage: string = 'pages/Index';
@@ -115,9 +111,9 @@ export default class EntryAbility extends UIAbility {
       CookieSessionStore.configurePublicFixture(this.publicFixture);
       ArkWebExecutor.instance.disableForPublicFixture();
     }
-    WebDavCredentialStore.instance.attachContext(this.context, this.publicFixture);
+    WebDavConfiguration.instance.attachContext(this.context, this.publicFixture);
     this.bookshelfModeReady = trace.measure('startup.bookshelf-mode',
-      (): Promise<'cover' | 'list'> => WebDavCredentialStore.instance.loadBookshelfViewMode())
+      (): Promise<'cover' | 'list'> => WebDavConfiguration.instance.loadBookshelfViewMode())
       .then((mode): void => {
         if (mode !== null) {
           AppStorage.setOrCreate('readerBookshelfViewMode', mode);
@@ -364,25 +360,6 @@ export default class EntryAbility extends UIAbility {
     }
     if (this.fixtureAdmissionRejected || this.publicFixture !== undefined ||
         want.parameters?.[READER_PUBLIC_FIXTURE_PARAMETER] !== undefined) return;
-    this.frameworkCapture.start(DEBUG, BUILD_MODE_NAME, want.parameters?.readerFrameworkCaptureSeconds, this.context.cacheDir);
-    if (DEBUG && BUILD_MODE_NAME === 'debug' && want.parameters?.readerAppearancePixelProbe === true &&
-      want.parameters?.readerFrameworkCaptureSeconds === undefined && want.action !== 'ohos.want.action.viewData' &&
-      this.coldStartPage === 'pages/Index' && ReaderUIVerificationProbe.enabled()) {
-      const stage = this.activeWindowStage;
-      const generation = this.windowStageGeneration;
-      if (stage !== undefined) {
-        try {
-          const win = stage.getMainWindowSync();
-          const windowId = win.getWindowProperties().id;
-          const cancel = ReaderAppearancePixelProbe.arm(win, generation, this.context.cacheDir, (): boolean =>
-            this.activeWindowStage === stage && this.windowStageGeneration === generation &&
-            ReaderWindowCoordinator.diagnosticWindowId() === windowId && ReaderUIVerificationProbe.enabled());
-          if (cancel !== undefined) this.cancelAppearancePixelProbe = cancel;
-        } catch (_) {
-          hilog.warn(DOMAIN, 'ReaderAppearancePixel', 'Could not bind current Reader window');
-        }
-      }
-    }
     const focusTrace = want.parameters?.readerToggleFocusTrace;
     if (DEBUG && BUILD_MODE_NAME === 'debug') {
       if (typeof focusTrace === 'boolean') AppStorage.setOrCreate('readerToggleFocusTrace', focusTrace);
@@ -540,8 +517,6 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     if (this.fixtureAdmissionRejected) return;
-    this.cancelAppearancePixelProbe?.();
-    this.cancelAppearancePixelProbe = undefined;
     this.startupContent?.close();
     this.startupContent = undefined;
     this.windowStageGeneration += 1;
@@ -577,8 +552,6 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     if (this.fixtureAdmissionRejected) return;
-    this.cancelAppearancePixelProbe?.();
-    this.cancelAppearancePixelProbe = undefined;
     AppStorage.setOrCreate('readerAppForeground', false);
     ReaderDocumentPickerActivity.setForeground(false);
     ReaderKnockShareHost.setForeground(false);
@@ -613,9 +586,6 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     if (this.fixtureAdmissionRejected) return;
-    this.frameworkCapture.close();
-    this.cancelAppearancePixelProbe?.();
-    this.cancelAppearancePixelProbe = undefined;
     this.mangaPlatformDiagnostic?.stop(); this.mangaPlatformDiagnostic = undefined;
     this.startupContent?.close();
     this.startupContent = undefined;
