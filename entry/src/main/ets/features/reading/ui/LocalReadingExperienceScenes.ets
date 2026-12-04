@@ -84,7 +84,7 @@ import type {
   ReaderControlFontOrderFacts, ReaderControlNavigation, ReaderControlNavigationIntent,
   ReaderControlNavigationScope,
 } from './ReaderControlPresentationCoordinator';
-import type { ReaderControlPage } from './ReaderControlRouting';
+import type { ReaderControlPage } from './ReaderControlHostSession';
 import type {
   ReaderControlLocation, ReaderControlSessionState, ReaderControlTemporaryInputKind,
 } from './ReaderControlSessionState';

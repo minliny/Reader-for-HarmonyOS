@@ -1,19 +1,43 @@
-import type { ReaderControlDirectorySnapshot } from './ReaderControlDirectoryModel';
+import type { ReaderControlDirectorySnapshot } from './ReaderControlListPositioning';
 import { readerBookmarkEmptyCopy } from '../presentation/ReaderBookmarkProjection';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchControlGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { ReaderInheritedTextStyle, TYPE_READER_DIRECTORY_SHEET_TAB, TYPE_READER_DIRECTORY_TITLE,
-  TYPE_SEARCH_DIRECTORY_SHEET_INPUT, TYPE_READER_DIRECTORY_CURRENT_TITLE, TYPE_READER_DIRECTORY_FOOTER_META,
-  TYPE_READER_BOOKMARK_SHEET_CHAPTER, TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_BOOKMARK_SHEET_META } from '../../../ui/foundation/ReaderTypography';
-import { MESSAGE_BODY, MESSAGE_TITLE, MESSAGE_ACTION, MESSAGE_INLINE_STATE_SPACING } from '../../../ui/foundation/ReaderMessageStyle';
-import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import {
+  ReaderInheritedTextStyle, TYPE_READER_DIRECTORY_SHEET_TAB, TYPE_READER_DIRECTORY_TITLE,
+  TYPE_SEARCH_DIRECTORY_SHEET_INPUT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
+  TYPE_READER_DIRECTORY_FOOTER_META, TYPE_READER_BOOKMARK_SHEET_CHAPTER,
+  TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_BOOKMARK_SHEET_META, ReaderTextStyle,
+  TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE,
+  TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET, TYPE_READER_SEARCH_RETAINED_QUICK_BACK_BACK,
+  TYPE_SEARCH_FIELD_ACTION, TYPE_READER_REPLACE_RULE_NAME, TYPE_READER_REPLACE_RETAINED_RULE_ROW_PATTERN,
+  TYPE_READER_REPLACE_RETAINED_RULE_ROW_META, TYPE_READER_REPLACE_RETAINED_TEXT_ACTION_LABEL,
+  TYPE_READER_REPLACE_RETAINED_TOOLBAR_BUTTON_LABEL, TYPE_READER_REPLACE_RETAINED_STATUS_CONTENT_STATUS,
+  TYPE_READER_REPLACE_RETAINED_QUICK_BACK_BACK, TYPE_READER_REPLACE_RETAINED_EDITOR_FLAG_LABEL,
+  TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_BACK,
+  TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE,
+} from '../../../ui/foundation/ReaderTypography';
+import {
+  MESSAGE_BODY, MESSAGE_TITLE, MESSAGE_ACTION, MESSAGE_INLINE_STATE_SPACING,
+} from '../../../ui/foundation/ReaderMessageStyle';
+import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_SM, TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderControlCandidateWidths, ReaderControlFormMinimum } from './ReaderLayoutGeometry';
-import type { ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
-import { measureReaderControlText } from './ReaderControlTextMeasurement';
-import { DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_SIDE_INSET,
-  readerDirectorySheetFieldChromeWidth, readerDirectorySheetToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
+import {
+  type ReaderControlBookmarkNaturalSize, READER_CONTROL_SEARCH_BORDER,
+  READER_CONTROL_SEARCH_COMPACT_PLACEHOLDER, READER_CONTROL_SEARCH_FULL_ACTION_PADDING,
+  READER_CONTROL_SEARCH_PLACEHOLDER, type ReaderControlSearchNaturalSize, readerControlSearchFieldChrome,
+  sampleReaderControlSearch, type ReaderControlReplaceMinimumProfile,
+  type ReaderControlReplaceEndpointMinimum,
+} from './ReaderControlDirectoryGeometry';
+import { measureReaderControlText, type ReaderControlTextExtent } from './ReaderControlTextMeasurement';
+import {
+  DIRECTORY_SHEET_FIELD_HEIGHT, DIRECTORY_SHEET_TOOL_SIDE_INSET, readerDirectorySheetFieldChromeWidth,
+  readerDirectorySheetToolbarBudget,
+} from '../presentation/ReaderFullDirectoryBudget';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
+import type { ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
+import type { ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 
 export interface ReaderDirectoryMinimumFactsInput {
   snapshot: ReaderControlDirectorySnapshot;
@@ -177,4 +201,258 @@ export function measureReaderDirectoryMinimum(context: UIContext, widths: Reader
   const quick = form(context, widths.quickContentWidthVp, false, facts);
   const full = form(context, widths.fullContentWidthVp, true, facts);
   return quick === undefined || full === undefined ? undefined : { quick, full };
+}
+
+export interface ReaderSearchMinimumFactsInput {
+  query: string;
+  state: ReaderQuickSearchState;
+  onlineBook?: boolean;
+  resultScope?: number;
+  retainedLoadMoreFailure: boolean;
+}
+export function readerControlSearchResultTitle(result: ReadingContentSearchResult | undefined): string {
+  return result === undefined ? '' : result.chapterTitle.trim().length > 0 ? result.chapterTitle : `第 ${result.chapterIndex + 1} 章`;
+}
+export function readerControlSearchStatusText(state: ReaderQuickSearchState, onlineBook: boolean = false): string {
+  const scope = state.kind === 'results' || state.kind === 'empty' ? state.cacheScope : undefined;
+  const cacheHint = !onlineBook ? '' : scope === undefined ? '仅搜索已缓存章节' :
+    `仅搜索已缓存章节（目录已缓存 ${scope.cachedChapters} / ${scope.totalChapters} 章）`;
+  if (state.kind === 'results') return cacheHint;
+  if (state.kind === 'idle') return cacheHint.length > 0 ? cacheHint : '输入关键词搜索正文内容';
+  const status = state.kind === 'loading' ? '正在搜索…' : state.kind === 'empty' ? `未找到“${state.keyword}”` : state.message;
+  return cacheHint.length > 0 ? `${status}\n${cacheHint}` : status;
+}
+export function readerControlSearchMinimumFacts(input: ReaderSearchMinimumFactsInput): ReaderSearchMinimumFacts {
+  const state = input.state;
+  const resultScope = input.resultScope ?? 0;
+  const first = state.kind === 'results' ? state.results[0] : undefined;
+  const pagination = state.kind === 'results' &&
+    (state.loadMoreError !== undefined || state.paginationRetired === true);
+  const retainedFailure = pagination;
+  return { readViewState: (): ReaderQuickSearchState => state,
+    resultScope: state.kind === 'results' && Number.isFinite(resultScope) && resultScope > 0 ? resultScope : 0,
+    query: input.query, title: readerControlSearchResultTitle(first), snippet: first?.snippet ?? '',
+    message: readerControlSearchStatusText(state, input.onlineBook === true),
+    hasResults: first !== undefined, resultsMode: state.kind === 'results', loading: state.kind === 'loading',
+    loadMoreLabel: !pagination ? '' : state.kind === 'results' && state.continuationRetryable === true ? '重试' : '重新搜索',
+    loadMoreMessage: retainedFailure ? state.kind === 'results' && state.paginationRetired === true ?
+      '需重新搜索才能加载更多' : '后续结果加载失败' : '' };
+}
+export interface ReaderSearchMinimumFacts {
+  readViewState: () => ReaderQuickSearchState;
+  resultScope: number;
+  query: string;
+  title: string;
+  snippet: string;
+  message: string;
+  hasResults: boolean;
+  resultsMode: boolean;
+  loading: boolean;
+  loadMoreLabel: string;
+  loadMoreMessage: string;
+}
+export interface ReaderSearchFormProfile {
+  minimum: ReaderControlFormMinimum;
+  natural: ReaderControlSearchNaturalSize;
+}
+export interface ReaderSearchMinimumProfile {
+  quick: ReaderSearchFormProfile;
+  full: ReaderSearchFormProfile;
+}
+
+function measureSearchForm(context: UIContext, width: number, full: boolean,
+  facts: ReaderSearchMinimumFacts): ReaderSearchFormProfile | undefined {
+  const original = sampleReaderControlSearch(full ? 1 : 0, width, full ? 666 : 190);
+  const hasQuery = facts.query.length > 0;
+  const fieldChrome = readerControlSearchFieldChrome(hasQuery);
+  if (original.field.width <= fieldChrome || original.firstResult.width <= 18) return undefined;
+  const fieldTextWidth = original.field.width - fieldChrome;
+  const placeholder = measureReaderControlText(context, READER_CONTROL_SEARCH_PLACEHOLDER,
+    TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, fieldTextWidth);
+  const field = hasQuery ? measureReaderControlText(context, facts.query, TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT,
+    fieldTextWidth) : placeholder;
+  const title = measureReaderControlText(context, facts.title, TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE,
+    original.firstResult.width - 18);
+  const snippetRole = TYPE_READER_SEARCH_RETAINED_RESULT_SNIPPET_SNIPPET;
+  const snippetStyle = new ReaderTextStyle(snippetRole.fontFamily ?? TYPE_READER_SEARCH_RETAINED_RESULT_ROW_TITLE.fontFamily,
+    400, snippetRole.fontSizeFp, snippetRole.lineHeightFp, snippetRole.letterSpacingFp, 'system', 'appBaseline');
+  const matchStyle = new ReaderTextStyle(snippetStyle.fontFamily, 700, snippetStyle.fontSizeFp,
+    snippetStyle.lineHeightFp, snippetStyle.letterSpacingFp, 'system', 'appBaseline');
+  const snippet = measureReaderControlText(context, facts.snippet, snippetStyle, original.firstResult.width - 18);
+  const match = measureReaderControlText(context, facts.snippet, matchStyle, original.firstResult.width - 18);
+  const backRole = TYPE_READER_SEARCH_RETAINED_QUICK_BACK_BACK;
+  const backStyle = new ReaderTextStyle(backRole.fontFamily, backRole.fontWeight, backRole.fontSizeFp,
+    backRole.lineHeightFp ?? Math.round(backRole.fontSizeFp * 1.5), backRole.letterSpacingFp, 'system', 'appBaseline');
+  const back = measureReaderControlText(context, '返回', backStyle, 51);
+  const glyph = measureReaderControlText(context, hasQuery ? '字' : READER_CONTROL_SEARCH_COMPACT_PLACEHOLDER,
+    TYPE_READER_SEARCH_RETAINED_SEARCH_FIELD_INPUT, fieldTextWidth);
+  const noAction: ReaderControlTextExtent = { widthVp: 0, heightVp: 0, singleLineWidthVp: 0, fitsWidth: true };
+  const searchAction = full ? measureReaderControlText(context, '搜索', TYPE_SEARCH_FIELD_ACTION, width) : noAction;
+  const loadAction = facts.loadMoreLabel.length > 0 ?
+    measureReaderControlText(context, facts.loadMoreLabel, MESSAGE_ACTION, Math.max(1, width - 36), 'wrap') : noAction;
+  // ReaderRecoveryAction's text variant keeps a 44vp native minimum and 2vp
+  // horizontal padding on each side, beside the weighted message Text.
+  const recoveryNativeMinimumWidth = 44;
+  const recoveryHorizontalPadding = 2 * 2;
+  const loadActionGap = 10;
+  const loadWidth = facts.loadMoreLabel.length === 0 || loadAction === undefined ? 0 : Math.max(facts.loadMoreMessage.length > 0 ? recoveryNativeMinimumWidth : 112,
+    loadAction.singleLineWidthVp + (facts.loadMoreMessage.length > 0 ? recoveryHorizontalPadding : 16));
+  const loadMessage = facts.loadMoreMessage.length === 0 ? noAction : measureReaderControlText(context, facts.loadMoreMessage,
+    new ReaderInheritedTextStyle(MESSAGE_BODY.fontFamily, undefined, MESSAGE_BODY.fontSizeFp,
+      MESSAGE_BODY.lineHeightFp, undefined, 'system', 'appBaseline'),
+    Math.max(1, original.results.width - loadWidth - loadActionGap), 'wrap');
+  const statusWidth = facts.resultsMode ? original.results.width : Math.max(1, width - 4);
+  const status = facts.message.length === 0 ? noAction :
+    measureReaderControlText(context, facts.message, MESSAGE_BODY, statusWidth, 'wrap');
+  if (field === undefined || placeholder === undefined || searchAction === undefined ||
+    title === undefined || snippet === undefined || match === undefined ||
+    loadAction === undefined || loadMessage === undefined || status === undefined || back === undefined || glyph === undefined) return undefined;
+  const inputHeight = Math.max(14, field.heightVp);
+  const backHeight = Math.max(24, back.heightVp + 8);
+  const fieldHeight = Math.max(original.field.height, inputHeight + READER_CONTROL_SEARCH_BORDER * 2,
+    full ? searchAction.heightVp : backHeight);
+  const actionWidth = Math.max(original.action.width, Math.ceil(searchAction.singleLineWidthVp +
+    READER_CONTROL_SEARCH_FULL_ACTION_PADDING * 2));
+  const titleHeight = Math.max(13, title.heightVp);
+  // The actual Text keeps maxLines(2); both real Span weights share this
+  // declared line-height upper bound, including short and long result rows.
+  const snippetHeight = Math.max(28, Math.max(snippet.heightVp, match.heightVp) * 2);
+  const rowHeight = Math.max(full ? 72 : 54, (full ? 72 : 54) + Math.max(0, titleHeight - 13) + Math.max(0, snippetHeight - 28));
+  const loadHeight = facts.loadMoreLabel.length > 0 ? Math.max(44,
+    loadAction.heightVp + 8, facts.loadMoreMessage.length > 0 ? loadMessage.heightVp : 0) : 0;
+  const cacheScopeHeight = facts.resultsMode && facts.message.length > 0 ? status.heightVp : 0;
+  const natural: ReaderControlSearchNaturalSize = { fieldHeightVp: fieldHeight, actionWidthVp: actionWidth,
+    placeholderWidthVp: Math.ceil(placeholder.singleLineWidthVp), inputHeightVp: inputHeight,
+    titleHeightVp: titleHeight, snippetHeightVp: snippetHeight, rowHeightVp: rowHeight, loadMoreHeightVp: loadHeight,
+    loadMoreWidthVp: loadWidth, cacheScopeHeightVp: cacheScopeHeight,
+    statusHeightVp: status.heightVp + (facts.loading ? 44 : 0), backHeightVp: backHeight,
+    backWidthVp: Math.max(51, Math.ceil(back.singleLineWidthVp + 23)) };
+  const actual = sampleReaderControlSearch(full ? 1 : 0, width, full ? 666 : 190, natural);
+  const viewport = facts.hasResults ? rowHeight + actual.firstResult.y + loadHeight + (loadHeight > 0 ? 4 : 0) +
+    actual.resultEndPadding + cacheScopeHeight :
+    facts.resultsMode ? Math.max(1, loadHeight + cacheScopeHeight) : natural.statusHeightVp;
+  const minWidth = Math.max(width - actual.field.width + fieldChrome + glyph.singleLineWidthVp,
+    facts.loadMoreLabel.length > 0 ? loadWidth + 4 : 0);
+  return { minimum: { heightVp: actual.results.y + Math.max(1, viewport) + 1, minWidthVp: minWidth,
+    fits: width + .1 >= minWidth && actual.field.width > fieldChrome }, natural };
+}
+
+export function measureReaderSearchMinimum(context: UIContext, widths: ReaderControlCandidateWidths,
+  facts: ReaderSearchMinimumFacts): ReaderSearchMinimumProfile | undefined {
+  const quick = measureSearchForm(context, widths.quickContentWidthVp, false, facts);
+  const full = measureSearchForm(context, widths.fullContentWidthVp, true, facts);
+  return quick === undefined || full === undefined ? undefined : { quick, full };
+}
+
+export interface ReaderControlReplaceFactsInput {
+  state: ReaderControlReplaceState;
+  localError: string;
+  layer: string;
+  temporaryTitle: string;
+  full: boolean;
+}
+export interface ReaderControlReplaceMinimumFacts {
+  readViewState: () => ReaderControlReplaceState;
+  viewLayer: string;
+  viewLocalError: string;
+  statusText: string;
+  recoveryLabel: string;
+  name: string;
+  pattern: string;
+  meta: string;
+  temporaryTitle: string;
+  editorOpen: boolean;
+  layerOpen: boolean;
+  ruleCount: number;
+  statusVisible: boolean;
+}
+export function readerControlReplaceMinimumFacts(input: ReaderControlReplaceFactsInput): ReaderControlReplaceMinimumFacts {
+  const state = input.state;
+  const first = state.rules[0];
+  return { readViewState: (): ReaderControlReplaceState => state, viewLayer: input.layer, viewLocalError: input.localError, statusText: state.errorMessage || input.localError || (state.status === 'loading' || state.status === 'idle' ? '规则载入中…' :
+      input.full ? '暂无替换规则，点击上方“新增规则”' : '暂无替换规则，可展开后新增'),
+    recoveryLabel: state.recoveryLabel || '核对原规则操作', name: first?.name ?? '',
+    pattern: first === undefined ? '' : `${first.pattern} → ${first.replacement}`,
+    meta: first === undefined ? '' : `${first.scope || '全部书籍'} · ${first.scopeTitle ? '标题 ' : ''}${first.scopeContent ? '正文 ' : ''}${first.scopeSource ? '书源 ' : ''}${first.isRegex ? '正则' : '纯文本'}`,
+    temporaryTitle: input.temporaryTitle, editorOpen: input.layer === 'editor', layerOpen: input.layer.length > 0,
+    ruleCount: state.rules.length, statusVisible: state.rules.length === 0 || state.errorMessage.length > 0 || input.localError.length > 0 };
+}
+export function measureReaderControlReplaceMinimum(context: UIContext, widths: ReaderControlCandidateWidths,
+  statusText: string, recoveryLabel: string, nameText: string, patternText: string, metaText: string, headerTitle: string, editorOpen: boolean): ReaderControlReplaceMinimumProfile | undefined {
+  const quick = measureEndpoint(context, widths.quickContentWidthVp, false, statusText, recoveryLabel, nameText, patternText, metaText, headerTitle, editorOpen);
+  const full = measureEndpoint(context, widths.fullContentWidthVp, true, statusText, recoveryLabel, nameText, patternText, metaText, headerTitle, editorOpen);
+  if (quick === undefined || full === undefined) return undefined;
+  return { quick, full, rowBorderWidth: TOK_BORDER_W };
+}
+function measureEndpoint(context: UIContext, width: number, full: boolean,
+  statusText: string, recoveryLabel: string, nameText: string, patternText: string, metaText: string, headerTitle: string, editorOpen: boolean): ReaderControlReplaceEndpointMinimum | undefined {
+  const listWidth = width - (full ? 28 : 36);
+  // Metadata keeps its existing one-line ellipsis contract. Heights still use native glyphs.
+  const name = measureReaderControlText(context, nameText || '字', TYPE_READER_REPLACE_RULE_NAME, Math.max(1, listWidth - 183));
+  const pattern = measureReaderControlText(context, patternText || '字', TYPE_READER_REPLACE_RETAINED_RULE_ROW_PATTERN, Math.max(1, listWidth - 183));
+  const meta = measureReaderControlText(context, metaText || '字', TYPE_READER_REPLACE_RETAINED_RULE_ROW_META, Math.max(1, listWidth - 183));
+  const back = measureReaderControlText(context, '返回', TYPE_READER_REPLACE_RETAINED_QUICK_BACK_BACK, width - 36);
+  const status = measureReaderControlText(context, statusText || '规则载入中…', TYPE_READER_REPLACE_RETAINED_STATUS_CONTENT_STATUS,
+    Math.max(1, listWidth), 'wrap');
+  if (name === undefined || pattern === undefined || meta === undefined || back === undefined || status === undefined) return undefined;
+  const editorFlag = measureReaderControlText(context, '作用于书源导入', TYPE_READER_REPLACE_RETAINED_EDITOR_FLAG_LABEL,
+    Math.max(1, width - 24 - 44 - 10), 'wrap');
+  const editorBack = measureReaderControlText(context, '返回', TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_BACK, width - 24);
+  if (editorFlag === undefined || editorBack === undefined) return undefined;
+  const toolbarLabels: string[] = ['新增规则', '导入', '导出'];
+  const weights: number[] = [100.66, 96.67, 96.67];
+  const toolbarIconWidth = 20;
+  const toolbarIconLabelGap = 6;
+  const toolbarHorizontalBorder = 2 * TOK_BORDER_W;
+  const toolbarLabelChrome = toolbarIconWidth + toolbarIconLabelGap + toolbarHorizontalBorder;
+  let toolbarHeight = 40; let toolbarFits = true;
+  for (let i = 0; i < toolbarLabels.length; i++) {
+    const text = measureReaderControlText(context, toolbarLabels[i], TYPE_READER_REPLACE_RETAINED_TOOLBAR_BUTTON_LABEL,
+      Math.max(1, (width - 28 - 16) * weights[i] / 294 - toolbarLabelChrome));
+    if (text === undefined) return undefined;
+    toolbarHeight = Math.max(toolbarHeight, text.heightVp + 12); toolbarFits = toolbarFits && text.fitsWidth;
+  }
+  // Keep all three original Native buttons; only their finite row allocation changes.
+  const columns = toolbarFits ? 3 : 1;
+  if (!toolbarFits) {
+    toolbarFits = true;
+    for (let i = 0; i < toolbarLabels.length; i++) {
+      const text = measureReaderControlText(context, toolbarLabels[i], TYPE_READER_REPLACE_RETAINED_TOOLBAR_BUTTON_LABEL,
+        Math.max(1, width - 28 - toolbarLabelChrome));
+      if (text === undefined) return undefined;
+      toolbarHeight = Math.max(toolbarHeight, text.heightVp + 12); toolbarFits = toolbarFits && text.fitsWidth;
+    }
+  }
+  const actionLabels = full ? ['预览当前章节已保存规则', recoveryLabel || '核对原规则操作', '确认删除', '选择文件并导入', '重试预览'] : ['预览效果', '完整管理', recoveryLabel || '核对原规则操作'];
+  let actionHeight = 28;
+  for (let i = 0; i < actionLabels.length; i++) {
+    const constraint = !full && i < 2 ? (width - 35.1 - 6) / 2 - 12 : listWidth - 12;
+    const text = measureReaderControlText(context, actionLabels[i], TYPE_READER_REPLACE_RETAINED_TEXT_ACTION_LABEL, Math.max(1, constraint), 'wrap');
+    if (text === undefined) return undefined;
+    actionHeight = Math.max(actionHeight, text.heightVp);
+  }
+  const editorBackHeight = Math.max(44, editorBack.heightVp + 10);
+  const editorBackWidth = Math.max(44, editorBack.singleLineWidthVp + 12);
+  const headerBodyWidth = Math.max(1, width - 24);
+  const cancelWidth = Math.max(1, (headerBodyWidth - 8) / 2);
+  const cancel = measureReaderControlText(context, '取消', TYPE_READER_REPLACE_RETAINED_TEXT_ACTION_LABEL,
+    Math.max(1, cancelWidth - 12), 'wrap');
+  const titleRole = TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE;
+  const titleStyle = new ReaderTextStyle(titleRole.fontFamily, titleRole.fontWeight, titleRole.fontSizeFp,
+    undefined, undefined, titleRole.scalePolicy, titleRole.source);
+  const title = measureReaderControlText(context, headerTitle, titleStyle,
+    editorOpen ? Math.max(1, headerBodyWidth - editorBackWidth - 8) : cancelWidth, 'wrap');
+  if (cancel === undefined || title === undefined) return undefined;
+  const editorHeaderHeight = Math.max(44, title.heightVp, editorOpen ? editorBackHeight : cancel.heightVp + 10);
+  if (full && !editorOpen) actionHeight = Math.max(actionHeight, cancel.heightVp + 10);
+  const nameHeight = Math.max(17, name.heightVp);
+  const metaHeight = Math.max(34, pattern.heightVp + meta.heightVp + 4);
+  return { width, nameHeight, metaHeight, actionHeight,
+    editorFlagHeight: Math.max(44, editorFlag.heightVp + 12), editorHeaderHeight,
+    editorBackHeight, editorBackWidth,
+    rowHeight: full ? Math.max(77, 11 + nameHeight + 4 + metaHeight + TOK_BORDER_W * 2) :
+      Math.max(28, nameHeight + TOK_BORDER_W * 2),
+    backHeight: Math.max(24, back.heightVp + 8), backWidth: Math.max(51, 11 + 5 + back.singleLineWidthVp + 8),
+    toolbarColumns: columns, toolbarCellHeight: toolbarHeight,
+    statusHeight: Math.max(76, status.heightVp + actionHeight + 4), fits: (full ? toolbarFits : true) && back.fitsWidth };
 }

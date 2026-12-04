@@ -4,7 +4,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
-import { readerControlThemeStyle, type ReaderControlThemeStyle } from './ReaderControlThemeStyle';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   consumeReaderControlKeyboardBack, hideReaderControlKeyboard, readerControlKeyboardVisible,
   type ReaderControlKeyboardHost,
@@ -14,10 +14,16 @@ import { readerControlStructureKey } from '../../../ui/layout/ReaderKeyboardGeom
 import type { ReaderAppearanceFontSlot, ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import {
-  createReaderControlBackdropTouchState, reduceReaderControlBackdropTouch,
-  type ReaderControlBackdropRect, type ReaderControlBackdropTouchEvent, type ReaderControlBackdropTouchState,
-} from './ReaderControlBackdropTouch';
-import { readerControlHostClosing, readerControlHostPage, readerControlHostVisible } from './ReaderControlHostSession';
+  createReaderControlBackdropTouchState, reduceReaderControlBackdropTouch, type ReaderControlBackdropRect,
+  type ReaderControlBackdropTouchEvent, type ReaderControlBackdropTouchState,
+} from './ReaderControlMotionGeometry';
+import {
+  readerControlHostClosing, readerControlHostPage, readerControlHostVisible, type ReaderControlPage,
+} from './ReaderControlHostSession';
+import {
+  readerControlPlaybackProfileMatches, type ReaderControlPlaybackProfileReceipt,
+  type ReaderControlPlaybackSourceMinimum,
+} from './ReaderControlTtsMinimum';
 import {
   adoptReaderControlPresentationFacts, readerControlModuleFactsMatch, readerControlPresentationGeometryMatches,
   readerControlPresentationProfileMatches, readerControlPresentationReceipt, refreshReaderControlPresentationEnvironment,
@@ -26,18 +32,42 @@ import {
 } from './ReaderControlMinimumMeasurement';
 import { ReaderControlMinimumState,
   type ReaderControlMinimumWindow, type ReaderDeferredControlMinimum } from './ReaderControlMinimumState';
-import { readerControlPlaybackProfileMatches, type ReaderControlPlaybackProfileReceipt } from './ReaderControlPlaybackProfile';
 import {
   ReaderControlFontOrder, type ReaderControlFontOrderFacts, type ReaderControlFontOrderHost, type ReaderControlFontOrderReadback,
   type ReaderControlNavigation, type ReaderControlNavigationIntent, type ReaderControlNavigationScope,
 } from './ReaderControlPresentationCoordinator';
-import type { ReaderControlPage } from './ReaderControlRouting';
 import { readerControlContentLocation,
   type ReaderControlLocation, type ReaderControlSessionState, type ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import type { ReaderControlCandidateMinimum, ReaderControlContentMeasurer, ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
+
+/**
+ * Control chrome palette contract. Values intentionally reference the
+ * existing Figma-backed Reader tokens; theme-specific replacements must be
+ * supplied by the design mapping before they are enabled at runtime.
+ */
+export interface ReaderControlThemeStyle {
+  ink: string;
+  muted: string;
+  primary: string;
+  panel: string;
+  panelSoft: string;
+  line: string;
+  lineStrong: string;
+}
+
+function readerControlThemeStyle(appScheme: string): ReaderControlThemeStyle {
+  return {
+    ink: readerAppColor('TOK_READ_INK', appScheme),
+    muted: readerAppColor('TOK_READ_MUTED', appScheme),
+    primary: readerAppColor('TOK_READ_PRIMARY', appScheme),
+    panel: readerAppColor('TOK_SURFACE_PANEL', appScheme),
+    panelSoft: readerAppColor('TOK_SURFACE_PANEL_SOFT', appScheme),
+    line: readerAppColor('TOK_LINE', appScheme),
+    lineStrong: readerAppColor('TOK_LINE_STRONG', appScheme),
+  };
+}
 
 export interface ReaderControlGeometryScene {
   readonly scope: () => ReaderControlNavigationScope;
@@ -93,7 +123,7 @@ export interface ReaderControlGeometryEffects {
   readonly fontOrderDisplayed: (facts: ReaderControlFontOrderFacts) => void;
 }
 
-export type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
+export type { ReaderControlPlaybackSourceMinimum } from './ReaderControlTtsMinimum';
 
 /** Owns measured control geometry, the pending provider generation and the
  * window-space input lease. The view applies accepted navigation using its

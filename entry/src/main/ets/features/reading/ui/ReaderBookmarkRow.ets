@@ -5,8 +5,9 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
-import { sampleReaderControlBookmark, type ReaderControlBookmarkFrame,
-  type ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
+import {
+  sampleReaderControlBookmark, type ReaderControlBookmarkFrame, type ReaderControlBookmarkNaturalSize,
+} from './ReaderControlDirectoryGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 

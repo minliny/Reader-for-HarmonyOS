@@ -16,14 +16,9 @@ import {
   enterReaderControlModule, openReaderControlSession, sampleReaderControlSession,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlSessionState.ts';
 import {
-  READER_CONTROL_REGULAR_DOCK_HEIGHT,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlGeometry.ts';
-import {
-  READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
-  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
-  READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
-  READER_CONTROL_MOTION_NAVIGATION_LEFT,
-  ReaderControlMotionFrameCache,
+  READER_CONTROL_REGULAR_DOCK_HEIGHT, READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT, READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
+  READER_CONTROL_MOTION_NAVIGATION_LEFT, ReaderControlMotionFrameCache,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
 import {
   buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch,

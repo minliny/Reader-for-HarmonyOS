@@ -7,9 +7,9 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
-import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
-import { READER_CONTROL_HOME_SHORT_ACTION_HEIGHT } from './ReaderControlGeometry';
-import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
+import {
+  type ReaderControlBackdropRect, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, type ReaderControlMotionFrame,
+} from './ReaderControlMotionGeometry';
 import type { ReaderControlIntent, ReaderControlIntentResult, ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
 import type { ReaderControlSessionState } from './ReaderControlSessionState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';

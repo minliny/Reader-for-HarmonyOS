@@ -14,14 +14,10 @@ import { readerCompactSearchHeight } from '../../../ui/foundation/ReaderSearchCo
 import { TYPE_READER_DIRECTORY_COLLAPSE, TYPE_READER_DIRECTORY_TAB, TYPE_SEARCH_DIRECTORY_INPUT } from '../../../ui/foundation/ReaderTypography';
 import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import { BOOKMARK_ROW_HEIGHT } from './ReaderBookmarkRow';
-import { sampleReaderControlBookmark } from './ReaderControlBookmarkGeometry';
+import { sampleReaderControlBookmark } from './ReaderControlDirectoryGeometry';
 import {
-  readerControlDirectoryTargetRow,
-  readerControlNearestBookmarkRow,
-  readerControlUniformListViewport,
-  type ReaderControlBookmarkPosition,
-  type ReaderControlDirectoryPosition,
-  type ReaderControlListViewport,
+  readerControlDirectoryTargetRow, readerControlNearestBookmarkRow, readerControlUniformListViewport,
+  type ReaderControlBookmarkPosition, type ReaderControlChapterPosition, type ReaderControlListViewport,
 } from './ReaderControlListPositioning';
 
 export interface FullDirectoryBaseGeometrySpec {
@@ -437,7 +433,7 @@ export function buildOpenListViewport(
   projectedEntries: LocalReadingTocEntry[],
   projectedBookmarks: ReaderBookmarkRowModel[],
 ): ReaderControlListViewport | undefined {
-  const directoryRows: ReaderControlDirectoryPosition[] = [];
+  const directoryRows: ReaderControlChapterPosition[] = [];
   const bookmarkRows: ReaderControlBookmarkPosition[] = [];
   if (tab === 'bookmarks') {
     for (const row of projectedBookmarks) {

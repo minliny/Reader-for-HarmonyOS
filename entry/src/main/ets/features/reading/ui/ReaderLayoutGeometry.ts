@@ -15,13 +15,11 @@ import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/fou
 import type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
 export type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
 import type { ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState.ts';
-import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry.ts';
-import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
 import {
-  READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
-  READER_CONTROL_MOTION_CONTENT_INSET_MAX,
-  READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
+  READER_CONTROL_TOP_BAR_HEIGHT, READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
+  READER_CONTROL_MOTION_CONTENT_INSET_MAX, READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
 } from './ReaderControlMotionGeometry.ts';
+import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
 
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementCoordinator.ts';

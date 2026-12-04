@@ -1,5 +1,5 @@
 import { PathShape } from '@ohos.arkui.shape';
-import { ReaderControlMotionPathCache, readerControlMotionClipPath } from './ReaderControlMotionPresentation';
+import { ReaderControlMotionPathCache, readerControlMotionClipPath } from './ReaderControlMotionGeometry';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';

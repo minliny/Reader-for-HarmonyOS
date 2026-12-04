@@ -19,7 +19,7 @@ import {
   TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { PathShape } from '@ohos.arkui.shape';
 import {
@@ -29,13 +29,8 @@ import {
   type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import {
-  readerControlAppearanceThemeLabel,
-  readerControlAppearanceThemeSwatch,
-} from './ReaderControlAppearanceStyle';
-import {
-  ReaderAppearanceTextMaximum,
-  type ReaderControlAppearancePoint,
-} from './ReaderControlAppearanceHelpers';
+  ReaderAppearanceTextMaximum, type ReaderControlAppearancePoint,
+} from './ReaderControlAppearanceMotionLogic';
 
 @Component
 export struct ReaderControlAppearanceThemeHeaders {
@@ -161,7 +156,7 @@ export struct ReaderControlAppearanceThemeShell {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Text(readerControlAppearanceThemeLabel(this.theme))
+      Text(readerThemeDefinition(this.theme).displayName)
         .width(Math.max(0, this.shellWidth - 10))
         .height(this.themeLabelHeight)
         .fontFamily(TYPE_READER_APPEARANCE_RETAINED_THEME_SHELL_VALUE.fontFamily)
@@ -219,7 +214,7 @@ export struct ReaderControlAppearanceThemeSwatch {
         Row()
           .width(46)
           .height(18)
-          .backgroundColor(readerControlAppearanceThemeSwatch(this.theme))
+          .backgroundColor(readerThemeDefinition(this.theme).swatch)
           .borderRadius(6)
           .border({
             width: this.active ? 2 : TOK_BORDER_W,
@@ -245,7 +240,7 @@ export struct ReaderControlAppearanceThemeSwatch {
       height: this.fullInputReady ? this.shellHeight : this.swatchHeight,
     })
     .accessibilityLevel(this.sharedInputReady ? 'auto' : 'no-hide-descendants')
-    .accessibilityText(`切换到${readerControlAppearanceThemeLabel(this.theme)}主题`)
+    .accessibilityText(`切换到${readerThemeDefinition(this.theme).displayName}主题`)
     .onClick((): void => {
       if (this.sharedInputReady) this.onSelectTheme(this.theme);
     });

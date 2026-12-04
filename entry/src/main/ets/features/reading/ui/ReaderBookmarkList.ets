@@ -9,7 +9,7 @@ import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { TOK_SPACE_CONTROL_INLINE } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import { BOOKMARK_ROW_HEIGHT, ReaderBookmarkRow, type ReaderStandaloneBookmarkSize } from './ReaderBookmarkRow';
-import { sampleReaderControlBookmark } from './ReaderControlBookmarkGeometry';
+import { sampleReaderControlBookmark } from './ReaderControlDirectoryGeometry';
 
 /**
  * Flat bookmark list: one row per bookmark, same-chapter bookmarks as separate

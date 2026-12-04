@@ -14,32 +14,33 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import { readerControlAppearanceMinimumFacts } from './ReaderControlAppearanceMinimum';
-import { readerControlAutoPageMinimumFacts } from './ReaderControlAutoPageMinimum';
-import { readerControlDirectoryMinimumFacts } from './ReaderControlDirectoryMinimum';
-import { readerControlDirectorySnapshot } from './ReaderControlDirectoryModel';
+import {
+  readerControlAppearanceMinimumFacts, readerControlSettingsMinimumFacts,
+} from './ReaderControlAppearanceMinimum';
+import {
+  readerControlAutoPageMinimumFacts, readerControlPlaybackProfileMatches,
+  type ReaderControlPlaybackProfileData, type ReaderControlPlaybackProfileReader,
+  type ReaderControlPlaybackProfileReceipt, readerControlTtsMinimumFacts,
+} from './ReaderControlTtsMinimum';
+import {
+  readerControlDirectoryMinimumFacts, readerControlReplaceMinimumFacts, readerControlSearchMinimumFacts,
+} from './ReaderControlDirectoryMinimum';
+import { readerControlDirectorySnapshot } from './ReaderControlListPositioning';
 import {
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, READER_CONTROL_HOME_CHAPTER_ROW_HEIGHT,
   READER_CONTROL_HOME_PROGRESS_ROW_HEIGHT, READER_CONTROL_HOME_QUICK_ACTION_HEIGHT,
-  READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_TOP_BAR_HEIGHT,
-} from './ReaderControlGeometry';
-import { readerControlHeaderRole, readerControlHeaderTitle } from './ReaderControlHeaderGeometry';
+  READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_TOP_BAR_HEIGHT, readerControlHeaderRole,
+  readerControlHeaderTitle, readerControlMotionBounds,
+} from './ReaderControlMotionGeometry';
 import { readerControlIsDirectSheet } from './ReaderControlHostSession';
 import {
   measureReaderControlMinimum, readerControlModuleFactsDisplayEqual, readerControlModuleFactsGeometryKey,
   type ReaderControlHomeFormProfile, type ReaderControlMeasuredProfile, type ReaderControlMeasuredProfileReader,
   type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile, type ReaderControlPresentationReceipt,
 } from './ReaderControlMinimumMeasurement';
-import { readerControlMotionBounds } from './ReaderControlMotionGeometry';
 import type { ReaderControlIntent, ReaderControlIntentResult, ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
-import { readerControlPlaybackProfileMatches, type ReaderControlPlaybackProfileData,
-  type ReaderControlPlaybackProfileReader, type ReaderControlPlaybackProfileReceipt } from './ReaderControlPlaybackProfile';
-import { readerControlReplaceMinimumFacts } from './ReaderControlReplaceMinimum';
-import { readerControlSearchMinimumFacts } from './ReaderControlSearchMinimum';
 import { readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
-import { readerControlSettingsMinimumFacts } from './ReaderControlSettingsMinimum';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
-import { readerControlTtsMinimumFacts } from './ReaderControlTtsMinimum';
 import {
   READER_FULL_PANEL_TOP, resolveReaderControlLayout, type ReaderControlLayoutSnapshot, type ReaderControlCandidateMinimum,
   type ReaderControlCandidateWidths, type ReaderControlContentModule, type ReaderControlModuleMeasurer,

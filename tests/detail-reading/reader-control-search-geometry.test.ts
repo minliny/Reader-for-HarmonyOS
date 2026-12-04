@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { READER_CONTROL_SEARCH_COMPACT_PLACEHOLDER, READER_CONTROL_SEARCH_PLACEHOLDER,
-  readerControlSearchFieldChrome, sampleReaderControlSearch,
-  type ReaderControlSearchNaturalSize } from '../../entry/src/main/ets/features/reading/ui/ReaderControlSearchGeometry.ts';
+import {
+  READER_CONTROL_SEARCH_COMPACT_PLACEHOLDER, READER_CONTROL_SEARCH_PLACEHOLDER,
+  readerControlSearchFieldChrome, sampleReaderControlSearch, type ReaderControlSearchNaturalSize,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import { readerControlCandidateWidths } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 

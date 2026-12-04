@@ -6,8 +6,9 @@ import {
   READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y,
   ReaderControlMotionFrameCache,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
-import { readerControlNativeMotionMode } from
-  '../../entry/src/main/ets/features/reading/ui/ReaderControlNativeMotionPolicy.ts';
+import {
+  readerControlNativeMotionMode,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlGestureDriver.ts';
 
 test('readerControlNativeMotionMode routes normal open/dismiss, morph, and directSheet off JS frame loop', () => {
   assert.equal(readerControlNativeMotionMode('open', false, false, false, -1, false), 'visibility');

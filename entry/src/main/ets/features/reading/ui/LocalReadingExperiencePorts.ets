@@ -83,10 +83,9 @@ import { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderAutoPageState, ReaderAutoPageStatus } from './ReaderAutoPageState';
 import type {
   ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification,
-} from './ReaderControlCapsuleVerification';
-import type { ReaderControlHostTiming } from './ReaderControlHostSession';
+} from './ReaderControlVerificationMotion';
+import type { ReaderControlHostTiming, ReaderControlPage } from './ReaderControlHostSession';
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
-import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderControlSessionState } from './ReaderControlSessionState';
 import { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderControlLayoutSnapshot, ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';

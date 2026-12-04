@@ -10,7 +10,9 @@ import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_PROGRE
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP } from './ReaderControlGeometry';
+import {
+  READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP,
+} from './ReaderControlMotionGeometry';
 
 /** The existing Home card surface. The panel provides measured extents, owns
  * press/preview state, and binds actions to the current control session. */

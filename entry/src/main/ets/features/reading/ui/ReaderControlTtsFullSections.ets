@@ -32,19 +32,10 @@ import { ReaderControlTtsTimerCard } from './ReaderControlTtsDetailSection';
 import type { ReaderTtsTextMinimum, ReaderTtsTimerCardLayout } from './ReaderControlTtsMinimum';
 import { sampleReaderControlTts, type ReaderControlTransportKind, type ReaderControlTtsFrame } from './ReaderControlPlaybackGeometry';
 import {
-  ttsTransportActor,
-  ttsTransportGlyphSize,
-  ttsTransportPaint,
-  ttsTransportResponse,
+  ttsTransportActor, ttsTransportGlyphSize, ttsTransportPaint, ttsTransportResponse,
+  ReaderTtsNaturalRangeFrame, ReaderTtsPresetModifier, ReaderTtsTransportModifier,
+  readerTtsPresetLabelColor, readerTtsShadow, type ReaderControlTtsSection,
 } from './ReaderControlTtsFormatting';
-import {
-  ReaderTtsNaturalRangeFrame,
-  ReaderTtsPresetModifier,
-  ReaderTtsTransportModifier,
-  readerTtsPresetLabelColor,
-  readerTtsShadow,
-  type ReaderControlTtsSection,
-} from './ReaderControlTtsModifiers';
 
 const RATE_PRESETS: number[] = [0.50, 0.75, 1.0, 1.25, 1.5];
 

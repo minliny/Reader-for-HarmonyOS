@@ -1,7 +1,17 @@
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
-import { readerControlReplaceMinimumFacts, measureReaderControlReplaceMinimum,
-  type ReaderControlReplaceMinimumFacts } from './ReaderControlReplaceMinimum';
+import {
+  readerControlReplaceMinimumFacts, measureReaderControlReplaceMinimum,
+  type ReaderControlReplaceMinimumFacts,
+} from './ReaderControlDirectoryMinimum';
+import {
+  sampleReaderControlMotionPresentation, readerControlMotionClipRects, readerControlMotionClipPath,
+  readerControlMotionVisibleRect, type ReaderControlMotionPresentation, type ReaderControlMotionClipRect,
+} from './ReaderControlMotionGeometry';
+import {
+  sampleReaderControlReplace, readerControlReplaceEndpoint, type ReaderControlReplaceFrame,
+  type ReaderControlReplaceMinimumProfile,
+} from './ReaderControlDirectoryGeometry';
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -27,8 +37,6 @@ import { ReaderBoundedSurfaceActions } from '../../../ui/surfaces/ReaderBoundedS
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { FrameCallback } from '@kit.ArkUI';
 import { PathShape } from '@ohos.arkui.shape';
-import { sampleReaderControlMotionPresentation, readerControlMotionClipRects, readerControlMotionClipPath,
-  readerControlMotionVisibleRect, type ReaderControlMotionPresentation, type ReaderControlMotionClipRect } from './ReaderControlMotionPresentation';
 import { createReaderControlMorphScroll, advanceReaderControlMorphScroll, observeReaderControlMorphScroll,
   readerControlMorphScrollTranslation, readerControlMorphScrollExtent, readerControlMorphScrollAllowsNative,
   type ReaderControlMorphScrollState } from './ReaderControlMorphScroll';
@@ -40,7 +48,6 @@ import { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import { createReaderControlReplaceDraft, createReaderControlReplaceState,
   type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { readerControlUnit } from './ReaderControlActorGeometry';
-import { sampleReaderControlReplace, readerControlReplaceEndpoint, type ReaderControlReplaceFrame, type ReaderControlReplaceMinimumProfile } from './ReaderControlReplaceGeometry';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 
 import { readerControlExtentFits, type ReaderControlCandidateWidths, type ReaderControlModuleMeasurer, type ReaderControlModuleMinimum } from './ReaderLayoutGeometry';

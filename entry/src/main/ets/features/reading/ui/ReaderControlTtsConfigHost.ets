@@ -22,13 +22,8 @@ import {
 } from '../presentation/ReaderTtsConfigOptions';
 import { ReaderTtsConfigOverlay } from './ReaderTtsConfigOverlay';
 import {
-  ReaderTtsConfigurationFocusFrame,
-  type ReaderTtsConfigurationReturnFocus,
-  type ReaderTtsInlineConfigurationGeometry,
-} from './ReaderControlTtsModifiers';
-import {
-  ttsConfigurationMessage,
-  ttsConfigurationSelectedId,
+  ReaderTtsConfigurationFocusFrame, type ReaderTtsConfigurationReturnFocus,
+  type ReaderTtsInlineConfigurationGeometry, ttsConfigurationMessage, ttsConfigurationSelectedId,
 } from './ReaderControlTtsFormatting';
 
 export function nativeTtsConfigurationRect(context: UIContext, id: string): ReaderRectVp | undefined {

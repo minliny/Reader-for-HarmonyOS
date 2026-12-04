@@ -1,4 +1,3 @@
-import type { ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryTypes';
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -10,10 +9,14 @@ import { readerTransitionLaunchNodes } from '../../../ui/layout/TransitionInvari
 import { ReadingAuxiliaryCapsuleMeasurements, type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
 import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
-import type { ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification } from './ReaderControlCapsuleVerification';
-import { readerControlMotionMs } from './ReaderControlMotionPolicy';
-import { type ReaderControlPlaybackLaunchProfile } from './ReaderControlPlaybackProfile';
-import type { ReaderControlPage } from './ReaderControlRouting';
+import type {
+  ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification,
+} from './ReaderControlVerificationMotion';
+import type {
+  ReaderControlPlaybackLaunchProfile, ReaderControlPlaybackSourceMinimum,
+} from './ReaderControlTtsMinimum';
+import type { ReaderControlPage } from './ReaderControlHostSession';
+import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { copyReaderControlSessionState, createReaderControlSessionState, dismissReaderControlSession,
   readerControlContentLocation, resumeReaderControlSessionTarget,
   type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
@@ -694,7 +697,7 @@ export class ReaderAuxiliarySessionHost {
         this.finishHandoff(launch.generation);
         return;
       }
-      const duration = readerControlMotionMs(READER_CONTROL_OPEN_MS, this.environment.reducedMotion());
+      const duration = readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.environment.reducedMotion());
       this.effects.armDeadline(duration, (): void => this.finishHandoff(launch.generation));
       this.control.restore(duration);
       this.environment.updateWindow();

@@ -1,9 +1,8 @@
-import type { ReaderControlPage } from './ReaderControlRouting.ts';
 import {
   backReaderControlSession, enterReaderControlModule, expandReaderControlSession,
   collapseReaderControlSession, readerControlContentLocation, readerControlTargetLocation,
-  resumeReaderControlSessionTarget, sampleReaderControlSession,
-  type ReaderControlBackResult, type ReaderControlModule, type ReaderControlSessionState,
+  resumeReaderControlSessionTarget, sampleReaderControlSession, type ReaderControlBackResult,
+  type ReaderControlModule, type ReaderControlSessionState,
 } from './ReaderControlSessionState.ts';
 
 /** Host-only policy; business state and the only motion clock live elsewhere. */
@@ -137,3 +136,18 @@ export function readerControlHostCloseCommitted(session: ReaderControlSessionSta
   return session.closeRevision > observedCloseRevision && session.location.level === 'hidden' &&
     session.transition === undefined && session.heldPointerId < 0;
 }
+
+export type ReaderControlPage =
+  | 'home'
+  | 'quickSearch'
+  | 'quickAutoPage'
+  | 'quickReplace'
+  | 'moduleDirectory'
+  | 'moduleTts'
+  | 'moduleAppearance'
+  | 'moduleSettings'
+  | 'fullSearch'
+  | 'fullAutoPage'
+  | 'fullTts'
+  | 'fullAppearance'
+  | 'fullSettings';

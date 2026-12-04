@@ -26,24 +26,23 @@ import {
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { readerControlUnit, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
-  ReaderAutoPageProfileFrame,
-  readerControlAutoPageAdjacentTimerValue,
-  readerControlAutoPageHasAdjacentTimerValue,
-  readerControlAutoPagePageTurnStyleName,
-  readerControlAutoPageSharedPaintRect,
-  readerControlAutoPageStepAvailable,
-  readerControlAutoPageTextMetric,
-  readerControlAutoPageTimerValue,
-  readerControlAutoPageTimerWheelWidth,
-} from './ReaderControlAutoPageHelpers';
-import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
+  ReaderAutoPageProfileFrame, readerControlAutoPageAdjacentTimerValue,
+  readerControlAutoPageHasAdjacentTimerValue, readerControlAutoPagePageTurnStyleName,
+  readerControlAutoPageSharedPaintRect, readerControlAutoPageStepAvailable,
+  readerControlAutoPageTextMetric, readerControlAutoPageTimerValue, readerControlAutoPageTimerWheelWidth,
+} from './ReaderControlTtsFormatting';
 import {
-  readerControlAutoPageMinimumFacts,
-  readerControlAutoPageMinimumFonts,
-  readerControlAutoPageStatusLabel,
-  measureReaderControlAutoPageMinimum,
-  type ReaderControlAutoPageMinimumProfile,
-} from './ReaderControlAutoPageMinimum';
+  readerControlAutoPageMinimumFacts, readerControlAutoPageMinimumFonts, readerControlAutoPageStatusLabel,
+  measureReaderControlAutoPageMinimum, type ReaderControlAutoPageMinimumProfile,
+  readerControlPlaybackProfileMatches, type ReaderControlPlaybackProfileData,
+  type ReaderControlPlaybackProfileReader, type ReaderControlPlaybackProfileReceipt,
+} from './ReaderControlTtsMinimum';
+import {
+  ReaderControlMotionPathCache, readerControlMotionClipPath, readerControlMotionClipRects,
+  sampleReaderControlMotionPresentation, type ReaderControlMotionClipRect,
+  type ReaderControlMotionPresentation,
+} from './ReaderControlMotionGeometry';
+import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
 import {
   ReaderControlAutoPageControlSection,
   ReaderControlAutoPageFollowRow,
@@ -57,28 +56,12 @@ import {
   type ReaderControlPreparedModuleProfile,
 } from './ReaderControlMinimumMeasurement';
 import {
-  createReaderControlMorphScroll,
-  readerControlMorphScrollExtent,
-  readerControlMorphScrollPath,
-  readerControlMorphScrollTranslation,
-  type ReaderControlMorphScrollPath,
-  type ReaderControlMorphScrollState,
+  createReaderControlMorphScroll, readerControlMorphScrollExtent, readerControlMorphScrollPath,
+  readerControlMorphScrollTranslation, type ReaderControlMorphScrollPath,
+  type ReaderControlMorphScrollState, observeReaderControlFullScrollOffset,
+  resolveReaderControlNativeScrollY, resolveReaderControlSharedScrollTranslation,
+  syncReaderControlMorphScrollState, type ReaderControlMorphScrollViewport,
 } from './ReaderControlMorphScroll';
-import {
-  observeReaderControlFullScrollOffset,
-  resolveReaderControlNativeScrollY,
-  resolveReaderControlSharedScrollTranslation,
-  syncReaderControlMorphScrollState,
-  type ReaderControlMorphScrollBridgeState,
-} from './ReaderControlMorphScrollBridge';
-import {
-  ReaderControlMotionPathCache,
-  readerControlMotionClipPath,
-  readerControlMotionClipRects,
-  sampleReaderControlMotionPresentation,
-  type ReaderControlMotionClipRect,
-  type ReaderControlMotionPresentation,
-} from './ReaderControlMotionPresentation';
 import {
   readerControlPlaybackMeasuredSource,
   readerControlPlaybackSourceKind,
@@ -86,12 +69,6 @@ import {
   type ReaderControlAutoPageFrame,
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlPlaybackGeometry';
-import {
-  readerControlPlaybackProfileMatches,
-  type ReaderControlPlaybackProfileData,
-  type ReaderControlPlaybackProfileReader,
-  type ReaderControlPlaybackProfileReceipt,
-} from './ReaderControlPlaybackProfile';
 import type { ReaderControlForm } from './ReaderControlSessionState';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
 import { ReaderIslandCapsuleStepper } from './ReaderIslandRefinedControls';
@@ -416,29 +393,26 @@ export struct ReaderControlAutoPageContent {
     this.syncMorphScroll();
     if (!this.sharedInput()) this.speedPreviewSeconds = -1;
   }
-  private morphScrollState(): ReaderControlMorphScrollBridgeState {
+  private morphScrollState(): ReaderControlMorphScrollViewport {
     return {
       scrollMotion: this.scrollMotion,
       minimumScrollPath: this.minimumScrollPath,
       minimumQuickScrollOffset: this.minimumQuickScrollOffset,
     };
   }
-  private applyMorphScrollState(state: ReaderControlMorphScrollBridgeState): void {
+  private applyMorphScrollState(state: ReaderControlMorphScrollViewport): void {
     this.scrollMotion = state.scrollMotion;
     this.minimumScrollPath = state.minimumScrollPath;
     this.minimumQuickScrollOffset = state.minimumQuickScrollOffset;
   }
   private syncMorphScroll(): void {
     const state = this.morphScrollState();
-    syncReaderControlMorphScrollState(state, {
-      offset: this.scroller.currentOffset()?.yOffset,
-      progress: this.p(),
-      motionProgress: this.motionProgress,
-      inputEnabled: this.currentInputEnabled(),
-      quickPresentation: this.quickMinimumScrollPresentation(),
-      scrollToY: (yOffset: number): void => this.scroller.scrollTo({ xOffset: 0, yOffset, animation: false }),
-      onFullDidScroll: (): void => this.onFullDidScroll(),
-    });
+    const handoff = syncReaderControlMorphScrollState(state, this.scroller.currentOffset()?.yOffset, this.p(),
+      this.motionProgress, this.currentInputEnabled(), this.quickMinimumScrollPresentation());
+    if (handoff !== undefined) {
+      this.scroller.scrollTo({ xOffset: 0, yOffset: handoff.targetOffset, animation: false });
+      if (handoff.readBackFullScroll) this.onFullDidScroll();
+    }
     this.applyMorphScrollState(state);
   }
   private onFullDidScroll(): void {

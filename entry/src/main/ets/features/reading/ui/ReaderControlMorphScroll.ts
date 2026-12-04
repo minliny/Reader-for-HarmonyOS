@@ -81,3 +81,75 @@ export function readerControlMorphScrollAllowsNative(state: ReaderControlMorphSc
   fullInput: boolean, programmatic: boolean): boolean {
   return fullInput || (state.resettingFullScroll && programmatic);
 }
+
+export interface ReaderControlMorphScrollViewport {
+  scrollMotion: ReaderControlMorphScrollState;
+  minimumScrollPath: ReaderControlMorphScrollPath | undefined;
+  minimumQuickScrollOffset: number;
+}
+
+export interface ReaderControlMorphScrollHandoff {
+  targetOffset: number;
+  readBackFullScroll: boolean;
+}
+
+export function syncReaderControlMorphScrollState(state: ReaderControlMorphScrollViewport,
+  offset: number | undefined, progress: number, motionProgress: number,
+  inputEnabled: boolean, quickPresentation: boolean): ReaderControlMorphScrollHandoff | undefined {
+  if (offset === undefined || !Number.isFinite(offset)) return undefined;
+  const path = state.minimumScrollPath;
+  if (path !== undefined) {
+    const target = sampleReaderControlMorphScrollPath(path, progress);
+    state.scrollMotion = observeReaderControlMorphScroll(state.scrollMotion, offset, false);
+    if (inputEnabled && (progress === 0 || progress === 1)) {
+      state.minimumQuickScrollOffset = progress === 0 ? path.quickOffset : 0;
+      state.minimumScrollPath = undefined;
+    }
+    return Math.abs(offset - target) > 0.1 ? { targetOffset: target, readBackFullScroll: false } : undefined;
+  }
+  if (quickPresentation) {
+    state.scrollMotion = observeReaderControlMorphScroll(state.scrollMotion, offset, false);
+    state.minimumQuickScrollOffset = offset;
+    return undefined;
+  }
+  const update = advanceReaderControlMorphScroll(state.scrollMotion, motionProgress, inputEnabled, offset);
+  state.scrollMotion = update.state;
+  return update.targetOffset !== undefined ? { targetOffset: update.targetOffset, readBackFullScroll: true } : undefined;
+}
+
+export function observeReaderControlFullScrollOffset(
+  state: ReaderControlMorphScrollViewport,
+  offset: number | undefined,
+  fullInput: boolean,
+  quickPresentation: boolean,
+): boolean {
+  if (offset === undefined || !Number.isFinite(offset)) return false;
+  state.scrollMotion = observeReaderControlMorphScroll(state.scrollMotion, offset, fullInput);
+  if (quickPresentation) state.minimumQuickScrollOffset = offset;
+  return true;
+}
+
+export function resolveReaderControlNativeScrollY(
+  state: ReaderControlMorphScrollViewport,
+  y: number,
+  isScrollerSource: boolean,
+  quickInput: boolean,
+  fullInput: boolean,
+): number {
+  if (quickInput || (state.minimumScrollPath !== undefined && isScrollerSource)) return y;
+  return readerControlMorphScrollAllowsNative(state.scrollMotion, fullInput, isScrollerSource) ? y : 0;
+}
+
+export function resolveReaderControlSharedScrollTranslation(
+  state: ReaderControlMorphScrollViewport,
+  progress: number,
+  motionProgress: number,
+  quickPresentation: boolean,
+): number {
+  if (state.minimumScrollPath !== undefined) {
+    return state.scrollMotion.nativeScrollOffset -
+      sampleReaderControlMorphScrollPath(state.minimumScrollPath, progress);
+  }
+  if (quickPresentation) return 0;
+  return readerControlMorphScrollTranslation(state.scrollMotion, motionProgress);
+}

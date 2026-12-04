@@ -30,12 +30,20 @@ import {
 import { defaultNavigationPreferences, READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI';
-import { sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
+import {
+  sampleReaderControlMotionPresentation, type ReaderControlMotionPresentation,
+} from './ReaderControlMotionGeometry';
+import {
+  readerControlDirectorySnapshot, ReaderControlDirectoryPosition, type ReaderControlDirectoryRow,
+  type ReaderControlDirectorySnapshot,
+} from './ReaderControlListPositioning';
+import {
+  resolveReaderControlDirectoryGeometry, type ReaderControlDirectoryGeometry, sampleReaderControlBookmark,
+  type ReaderControlBookmarkNaturalSize,
+} from './ReaderControlDirectoryGeometry';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity, ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
-import { readerControlDirectorySnapshot, ReaderControlDirectoryPosition,
-  type ReaderControlDirectoryRow, type ReaderControlDirectorySnapshot } from './ReaderControlDirectoryModel';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { ReaderBookmarkRow } from './ReaderBookmarkRow';
 import { ReaderBookmarkEmptyState } from './ReaderBookmarkEmptyState';
@@ -50,11 +58,9 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
-import { resolveReaderControlDirectoryGeometry, type ReaderControlDirectoryGeometry } from './ReaderControlDirectoryGeometry';
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
 import type { ReaderControlModuleMeasurer, ReaderControlCandidateWidths, ReaderControlModuleMinimum } from './ReaderLayoutGeometry';
 
-import { sampleReaderControlBookmark, type ReaderControlBookmarkNaturalSize } from './ReaderControlBookmarkGeometry';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { DIRECTORY_SHEET_FIELD_HEIGHT, readerDirectorySheetToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';

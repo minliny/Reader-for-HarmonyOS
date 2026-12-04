@@ -22,9 +22,11 @@ import type { ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionH
 import type { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
-import { admitReaderControlVisualSnapshot } from './ReaderControlVisualHostPort';
 import type { ReaderControlNavigationIntent } from './ReaderControlPresentationCoordinator';
-import { readerControlHostCloseCommitted, readerControlHostClosing, readerControlHostPage, readerControlHostVisible } from './ReaderControlHostSession';
+import {
+  readerControlHostCloseCommitted, readerControlHostClosing, readerControlHostPage,
+  readerControlHostVisible, type ReaderControlPage,
+} from './ReaderControlHostSession';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
@@ -33,7 +35,6 @@ import type { ReaderControlVerificationSession } from './ReaderControlVerificati
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import { copyReaderControlSessionState, createReaderControlSessionState, readerControlContentLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
@@ -118,12 +119,10 @@ export class ReaderControlDirectorySession implements ReaderControlDirectorySess
   copyVisual(session: ReaderControlSessionState): void { this.visual = copyReaderControlSessionState(session); }
 
   admitVisual(session: ReaderControlSessionState): void {
-    admitReaderControlVisualSnapshot(session, {
-      presentedForWindow: (): boolean => this.lifecycle.windowOwnedByControl(),
-      capture: (snapshot: ReaderControlSessionState): void => { this.visual = snapshot; },
-      closing: (closing: boolean): void => this.lifecycle.publishClosing(closing),
-      chromeOwnerChanged: (): void => this.lifecycle.preferences().applyWindowPolicyForChromeOwner(),
-    });
+    const wasPresented = this.lifecycle.windowOwnedByControl();
+    this.copyVisual(session);
+    this.lifecycle.publishClosing(readerControlHostClosing(session));
+    if (wasPresented !== this.lifecycle.windowOwnedByControl()) this.lifecycle.preferences().applyWindowPolicyForChromeOwner();
   }
 
   acceptMeasuredVisit(location: ReaderControlLocation, intent: ReaderControlNavigationIntent, source: ReaderControlSessionState,

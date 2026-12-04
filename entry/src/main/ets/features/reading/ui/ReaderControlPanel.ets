@@ -20,18 +20,20 @@ import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgress
 import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } from './ReaderControlModuleNavigation';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { type ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
+import type { ReaderControlPlaybackProfileReader } from './ReaderControlTtsMinimum';
+import {
+  READER_CONTROL_HOME_SECTION_GAP, type ReaderControlBackdropRect, readerControlHasFullContentSurface,
+  readerControlHasQuickContentSurface, type ReaderControlMotionFrame,
+  type ReaderControlHeaderPaintProfile,
+} from './ReaderControlMotionGeometry';
+import type { ReaderControlPage } from './ReaderControlHostSession';
 import hilog from '@ohos.hilog';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { TOK_BORDER_W, TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
-import { READER_CONTROL_HOME_SECTION_GAP } from './ReaderControlGeometry';
 import { ReaderControlLayoutSnapshot, readerControlExtentFits, type ReaderControlModuleMeasurer, type ReaderControlContentModule } from './ReaderLayoutGeometry';
 
 import curves from '@ohos.curves';
-import type { ReaderControlPage } from './ReaderControlRouting';
-import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
-import { readerControlHasFullContentSurface, readerControlHasQuickContentSurface, type ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 
 import {
   createReaderControlFactDelivery, defaultReaderControlIntent, type ReaderControlFactWatch,
@@ -40,7 +42,6 @@ import {
 import {
   ReaderControlHeaderChrome, ReaderControlHeaderAction, ReaderControlHeaderGrabCap, ReaderControlHeaderScene,
 } from './ReaderControlHeaderChrome';
-import type { ReaderControlHeaderPaintProfile } from './ReaderControlHeaderGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderControlTopBar, ReaderControlShortWindowActions, ReaderControlTopBarPaint, ReaderControlTopBarOwner,
   ReaderControlTopBarBack, ReaderControlTopBarActions,
@@ -55,7 +56,7 @@ import { ReaderControlPanelMinimumHost, type ReaderControlPanelMinimumView } fro
 import { ReaderControlPanelModuleContent, ReaderControlPanelModuleScene } from './ReaderControlPanelModuleContent';
 
 
-export type { ReaderControlPage } from './ReaderControlRouting';
+export type { ReaderControlPage } from './ReaderControlHostSession';
 
 @Component
 export struct ReaderControlPanel {

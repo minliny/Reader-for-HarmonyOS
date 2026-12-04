@@ -8,22 +8,28 @@ import {
   readerControlTtsPlaybackLabel, readerControlTtsStatusLabel, readerControlTtsTwoDigits,
   readerControlTtsTimerSummary, readerControlTtsTimerCaption, readerControlTtsVoiceLabel,
   readerControlTtsMinimumFacts, sampleReaderTtsTextMinimum, readerTtsTimerCardLayout,
-  type ReaderTtsTimerCardLayout, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile, type ReaderTtsTextMinimum,
+  type ReaderTtsTimerCardLayout, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile,
+  type ReaderTtsTextMinimum, readerControlPlaybackProfileMatches, type ReaderControlPlaybackProfileReader,
+  type ReaderControlPlaybackProfileReceipt,
 } from './ReaderControlTtsMinimum';
+import {
+  nextQuickTimerPreset, nextSteppedTimer, nextTtsIslandTimerPreset, ttsControlText, ttsFieldLabel,
+  ttsHasActiveQueue, ttsIsActivelySpeaking, ReaderTtsConfigurationFocusFrame, type ReaderControlTtsField,
+  type ReaderControlTtsSection, type ReaderControlTtsToggle, type ReaderTtsInlineConfigurationGeometry,
+  buildTtsActorMeasurementScope, computeTtsMeasuredMorphRect, computeTtsOutlineOpacity,
+  computeTtsPendingSettled, computeTtsSharedClipPath, computeTtsTimerPresetUpdate,
+  createTtsMinimumMeasurerBundle, isTtsMeasuredActorCurrent, isTtsQuickMinimumScrollPresentation,
+  roundTtsRate, sharedTtsScrollTranslation, stepTtsMorphScroll, type ReaderTtsMeasurerTicketState,
+} from './ReaderControlTtsFormatting';
+import {
+  sampleReaderControlMotionPresentation, ReaderControlMotionPathCache,
+  type ReaderControlMotionPresentation,
+} from './ReaderControlMotionGeometry';
 import {
   readerControlModuleProfileMatches, readerControlModuleFactsMatch,
   type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts,
 } from './ReaderControlMinimumMeasurement';
 import { ReaderControlTtsConfigSection } from './ReaderControlTtsDetailSection';
-import {
-  nextQuickTimerPreset, nextSteppedTimer, nextTtsIslandTimerPreset, ttsControlText, ttsFieldLabel,
-  ttsHasActiveQueue, ttsIsActivelySpeaking,
-} from './ReaderControlTtsFormatting';
-import {
-  ReaderTtsConfigurationFocusFrame,
-  type ReaderControlTtsField, type ReaderControlTtsSection, type ReaderControlTtsToggle,
-  type ReaderTtsInlineConfigurationGeometry,
-} from './ReaderControlTtsModifiers';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { PathShape } from '@ohos.arkui.shape';
@@ -43,19 +49,12 @@ import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import type { ReaderControlForm } from './ReaderControlSessionState';
 import type { ReaderControlModuleMeasurer } from './ReaderLayoutGeometry';
-import {
-  readerControlPlaybackProfileMatches,
-  type ReaderControlPlaybackProfileReader, type ReaderControlPlaybackProfileReceipt,
-} from './ReaderControlPlaybackProfile';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { readerControlUnit } from './ReaderControlActorGeometry';
 import {
   sampleReaderControlTts, readerControlPlaybackSourceKind,
   type ReaderControlTtsFrame, type ReaderControlTransportKind, type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlPlaybackGeometry';
-import {
-  sampleReaderControlMotionPresentation, ReaderControlMotionPathCache, type ReaderControlMotionPresentation,
-} from './ReaderControlMotionPresentation';
 import { ReaderControlTtsIslandPanel, ReaderControlTtsIslandStrip } from './ReaderControlTtsIslandPanel';
 import { ReaderControlTtsMoreSheet } from './ReaderControlTtsMoreSheet';
 import {
@@ -64,12 +63,6 @@ import {
 import {
   ReaderControlTtsInlineOverlay, ReaderControlTtsManagerOverlay, ReaderTtsConfigController,
 } from './ReaderControlTtsConfigHost';
-import {
-  buildTtsActorMeasurementScope, computeTtsMeasuredMorphRect, computeTtsOutlineOpacity,
-  computeTtsPendingSettled, computeTtsSharedClipPath, computeTtsTimerPresetUpdate,
-  createTtsMinimumMeasurerBundle, isTtsMeasuredActorCurrent, isTtsQuickMinimumScrollPresentation,
-  roundTtsRate, sharedTtsScrollTranslation, stepTtsMorphScroll, type ReaderTtsMeasurerTicketState,
-} from './ReaderControlTtsMotionHelpers';
 
 let ttsConfigurationFocusSequence = 0;
 
