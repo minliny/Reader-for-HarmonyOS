@@ -1,11 +1,11 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReaderFrozenPageTurnProjection, ReaderPageTurnGestureRenderer, ReaderPreparedNeighbourOwner,
   ReaderRapidPageTurnHost } from '../application/ReadingPageTurnCoordinator';
-import { readerPageTransitionUsesPreparedPages, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { readerPageTransitionUsesPreparedPages, type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
 import {
   BOOK_TURN_TEXTURE_CURRENT, BOOK_TURN_TEXTURE_NEXT, BOOK_TURN_TEXTURE_PREVIOUS,

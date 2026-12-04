@@ -1,7 +1,7 @@
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from './ReadingSurfaceLayoutMap.ts';
 
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 
 export const READER_MEASUREMENT_UNICODE_PROBE = 'A😀B';
 

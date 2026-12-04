@@ -4,7 +4,7 @@ import { RulesMutationOwner, RulesMutationError } from '../../../app/services/Ru
 import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import { RulesManagementGateway } from '../../../app/services/RulesManagementService';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderReplaceQuickGateway, ReaderReplaceQuickGatewayError } from './ReaderReplaceQuickGateway';
 import { copyReaderReplaceRule, orderedReaderControlReplaceRules, type ReaderReplaceRule,
   type ReaderControlReplaceDraft } from './ReaderReplaceQuickState';

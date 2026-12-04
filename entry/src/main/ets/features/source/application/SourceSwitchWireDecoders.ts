@@ -18,7 +18,7 @@ import {
   type SourceSwitchNewTocEntry,
   type SourceSwitchProbeQuery,
   type SourceSwitchRegistryEntry,
-} from '../../../common/SourceSwitchContracts';
+} from './SourceSwitchTypes';
 
 export function requirePositiveSequence(row: JsonObject, key: string): number {
   const value = row[key];

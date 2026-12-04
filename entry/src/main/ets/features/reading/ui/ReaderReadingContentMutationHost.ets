@@ -2,7 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { LocalReadingToc, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingToc, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { ReaderChineseConversionController as ReaderChineseConversionGateway } from '../application/ReadingControllers';
 import { ReadingAuxiliaryFlowBridge, type ReadingContentMutationGateway,
@@ -10,8 +10,8 @@ import { ReadingAuxiliaryFlowBridge, type ReadingContentMutationGateway,
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
+import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
+import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 
 export interface ReaderReadingContentScope {
   readonly lifecycleToken: number;

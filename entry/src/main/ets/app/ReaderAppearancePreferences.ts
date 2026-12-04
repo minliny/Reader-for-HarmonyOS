@@ -1,6 +1,6 @@
-import { openHostPreferences, enqueueHostPreferencesOperation } from '../common/persistence/HostPreferencesStore';
+import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
 import common from '@ohos.app.ability.common';
-import type preferences from '@ohos.data.preferences';
+import preferences from '@ohos.data.preferences';
 import {
   createDefaultReaderAppearanceSnapshot,
   normalizeReaderAppearanceSnapshot,
@@ -11,6 +11,7 @@ import type { ReaderAppearancePersistence } from '../features/reading/applicatio
 /** Existing v3 snapshot and preferences keys remain readable across upgrades. */
 export class ReaderAppearancePreferences implements ReaderAppearancePersistence {
   // One file/domain queue across Runtime replacements, not a UI task bus.
+  private static ioTail: Promise<void> = Promise.resolve();
   private static unconfirmedSave: boolean = false;
   private static unconfirmedSnapshot: ReaderAppearanceSnapshot | undefined = undefined;
   private readonly context: common.UIAbilityContext;
@@ -54,12 +55,14 @@ export class ReaderAppearancePreferences implements ReaderAppearancePersistence 
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    return enqueueHostPreferencesOperation(this.context.filesDir, 'reader_appearance_v1', operation);
+    const result = ReaderAppearancePreferences.ioTail.then(operation);
+    ReaderAppearancePreferences.ioTail = result.then((): void => {}, (): void => {});
+    return result;
   }
 
   private async ensureStore(): Promise<preferences.Preferences> {
     if (this.store === undefined) {
-      this.store = await openHostPreferences(this.context, 'reader_appearance_v1');
+      this.store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, 'reader_appearance_v1'));
     }
     return this.store;
   }

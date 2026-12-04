@@ -1,12 +1,12 @@
-import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
-import { decodeReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
+import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof.ts';
+import { decodeReaderDirectoryDisplayMetadata } from './ReaderDirectoryDisplayMetadata.ts';
 import type { BookmarkOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingReconciliationResult, ReadingRecoveredOperation } from './ReadingOperationIntents';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { appendExpectedPositionVersions, decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import { appendExpectedPositionVersions, decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from './RemoteReadingPositionMigration';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import type { RemoteReadingIdentity } from './RemoteReadingContract';
 import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
@@ -26,7 +26,7 @@ import {
   type LocalReadingRetainedProgressReceipt,
   type LocalReadingToc,
   type LocalReadingTocEntry,
-} from '../../../common/reading/LocalReadingFlowTypes';
+} from './LocalReadingFlowTypes';
 export {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
@@ -46,7 +46,7 @@ export {
   type LocalReadingRetainedProgressReceipt,
   type LocalReadingToc,
   type LocalReadingTocEntry,
-} from '../../../common/reading/LocalReadingFlowTypes';
+} from './LocalReadingFlowTypes';
 
 /**
  * A reader transaction supplies this guard instead of exposing NAPI request

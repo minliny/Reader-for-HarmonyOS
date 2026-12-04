@@ -1,5 +1,5 @@
 import { readerCompactSearchHeight, SEARCH_CONTROL_MIN_TARGET } from '../../../ui/foundation/ReaderSearchControlGeometry';
-import { MANGA_DIRECTORY_VISUAL, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL, mangaDirectoryScale } from './MangaDirectoryVisual';
 
 export const MANGA_DIRECTORY_UTILITY_ACTION_LINE = 18;
 

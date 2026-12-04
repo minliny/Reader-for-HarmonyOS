@@ -1,11 +1,11 @@
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import type {
   BookSource,
   SourceCheckOutcome,
   SourceDefinitionSnapshot,
   SourceLoginInspection,
-} from '../../../common/SourceContracts';
+} from './SourceGatewayTypes';
 import type {
   SourceCheckCapture,
   SourceLoginError,

@@ -3,7 +3,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { READER_CONTROL_DISMISS_MS, READER_CONTROL_EXPAND_MS, READER_CONTROL_LAYER_SWITCH_MS,
   READER_CONTROL_MODULE_SWITCH_MS, READER_CONTROL_OPEN_MS, READER_REDUCED_FADE_MS,
   READER_SHEET_CLOSE_MS, READER_SHEET_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
-import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
+import type { ReaderNavigationMode } from '../application/ReaderSettingsState';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';

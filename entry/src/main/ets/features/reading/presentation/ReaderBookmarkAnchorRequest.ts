@@ -1,5 +1,5 @@
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 
 /**
  * Host-originated bookmark jump (Full Directory bookmark row). The requestId

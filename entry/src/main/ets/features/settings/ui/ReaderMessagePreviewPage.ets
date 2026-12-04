@@ -2,7 +2,7 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { CategorySection } from './CategorySection';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';

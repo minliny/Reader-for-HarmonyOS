@@ -1,17 +1,17 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingProgress,
-  LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+  LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
-import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import type { ReaderControlSelectionCommit, ReaderControlSelectionDisplayAnchor, ReaderControlSelectionOwner,
   ReaderControlSelectionStoredProgress, ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
@@ -24,7 +24,7 @@ import { ReaderControlCatalogRouting, ReaderControlSelectionObservations, reader
   type ReaderControlCatalogRoutingHost, type ReaderControlCatalogTarget, type ReaderControlDeferredCatalogSelection,
   type ReaderControlObservedCommit, type ReaderControlSelectionObservationHost,
   type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts } from '../presentation/ReaderControlSelectionRouting';
-import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
+import { ReaderDirectoryDataPublication } from '../presentation/ReaderDirectoryDataSnapshot';
 import { projectReaderControlDirectoryTitles, readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';
 import { ReaderControlSelectionOrigin, type ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';

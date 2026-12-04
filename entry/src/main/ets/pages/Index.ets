@@ -67,7 +67,7 @@ import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation
 import { readerMainNavigationMode } from '../app/navigation/MainNavigationSpec';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
-import { type ReaderNavigationPreferences } from '../common/HarmonyCapabilityPolicy';
+import { type ReaderNavigationPreferences } from '../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry

@@ -2,7 +2,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';

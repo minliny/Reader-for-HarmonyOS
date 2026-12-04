@@ -150,14 +150,14 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import { ReadingCommit } from '../application/ReadingCommit';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { type ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
 import { type ReadingExitProgressCoordinator, type ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
 import { type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import { type ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
-import { type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { type RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import {
   type LocalReadingDownloadState,
   type LocalReadingAnchor,
@@ -166,7 +166,7 @@ import {
   type LocalReadingProgress,
   type LocalReadingProgressState,
   type LocalReadingTocEntry,
-} from '../../../common/reading/LocalReadingFlowTypes';
+} from '../application/LocalReadingFlowTypes';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
 import {
   ReadingRecordController as ReadingRecordGateway,
@@ -174,7 +174,7 @@ import {
 } from '../application/ReadingControllers';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { type ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
@@ -186,7 +186,7 @@ import {
 } from '../application/ReadingChapterWindow';
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import { type ReaderControlPlaybackPresentation, type ReaderTtsPauseWitness, type ReaderTtsPlaybackScope, type ReaderTtsStartPage } from '../application/ReaderTtsPlaybackOwner';
-import type { ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace';
+import type { ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace';
 import { type ReaderTtsState } from '../application/ReaderTtsState';
 import { type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';

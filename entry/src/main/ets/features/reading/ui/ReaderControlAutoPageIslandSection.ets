@@ -2,7 +2,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,

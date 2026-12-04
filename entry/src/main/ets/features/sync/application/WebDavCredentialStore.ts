@@ -3,15 +3,14 @@ import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import type preferences from '@ohos.data.preferences';
-import { openHostPreferences, reloadHostPreferences } from '../../../common/persistence/HostPreferencesStore';
+import preferences from '@ohos.data.preferences';
 import asset from '@ohos.security.asset';
 import util from '@ohos.util';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
-import { readerHostFilesDirectory, READER_PUBLIC_FIXTURE_IDS,
-  type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
+  type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 
 const ASSET_ALIAS = 'reader.webdav.config.v2';
 const CONFIG_RECORD_PREFIX = 'reader.webdav.config-save.';
@@ -360,7 +359,6 @@ export class WebDavCredentialStore {
     key: string,
     raw: preferences.ValueType,
     validate: (value: T) => void,
-    isCurrent?: () => boolean,
   ): Promise<T | undefined> {
     if (raw === '') return undefined;
     try {
@@ -371,9 +369,6 @@ export class WebDavCredentialStore {
       validate(value);
       return value;
     } catch (error) {
-      if (isCurrent !== undefined && !isCurrent()) {
-        throw new Error('本机配置所属窗口已变化，请重试');
-      }
       const detail = this.errorMessage(error);
       hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt %{public}s: %{public}s', key, detail);
       this.logLoadFailure('corrupt_journal_' + key, detail);
@@ -389,19 +384,13 @@ export class WebDavCredentialStore {
   }
 
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
-    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
-      const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       return await this.quarantineLocalJournal<WebDavRestoreJournal>(
         store,
         LOCAL_RESTORE_JOURNAL_KEY,
-        raw,
+        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
         (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
-        (): boolean => generation === this.contextGeneration,
       );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
@@ -411,9 +400,7 @@ export class WebDavCredentialStore {
   loadBackupJournal(): Promise<WebDavBackupJournal | undefined> {
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<WebDavBackupJournal | undefined> => {
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       return await this.quarantineLocalJournal<WebDavBackupJournal>(
@@ -421,7 +408,6 @@ export class WebDavCredentialStore {
         LOCAL_BACKUP_JOURNAL_KEY,
         raw,
         (value: WebDavBackupJournal): void => { this.validateBackupJournal(value); },
-        (): boolean => generation === this.contextGeneration,
       );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
@@ -432,9 +418,7 @@ export class WebDavCredentialStore {
     this.validateBackupJournal(value);
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const prior = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       if (prior !== '') {
@@ -454,9 +438,7 @@ export class WebDavCredentialStore {
   clearBackupJournal(operationId: string): Promise<void> {
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       if (raw === '') return;
@@ -478,13 +460,9 @@ export class WebDavCredentialStore {
 
   saveRestoreJournal(value: WebDavRestoreJournal): Promise<void> {
     this.validateRestoreJournal(value);
-    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const prior = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const encoded = JSON.stringify(value);
       if (prior !== '' && prior !== encoded) throw new Error('上一次恢复尚未完成');
       try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, encoded); await store.flush(); }
@@ -495,13 +473,9 @@ export class WebDavCredentialStore {
   }
 
   clearRestoreJournal(operationId: string): Promise<void> {
-    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       if (raw === '') return;
       if (typeof raw !== 'string') throw new Error('恢复记录无效');
       const prior = JSON.parse(raw) as WebDavRestoreJournal;
@@ -524,16 +498,15 @@ export class WebDavCredentialStore {
     const context = this.context;
     if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
     const generation = this.contextGeneration;
+    const name = readerHostPreferencesName(context.filesDir, LOCAL_PREFERENCES_NAME);
     if (this.localPreferencesNeedsReload) {
       this.localPreferences = undefined;
-      const reloaded = await reloadHostPreferences(context, LOCAL_PREFERENCES_NAME);
+      await preferences.removePreferencesFromCache(context, name);
       if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
       this.localPreferencesNeedsReload = false;
-      this.localPreferences = reloaded;
-      return this.localPreferences;
     }
     if (this.localPreferences !== undefined) return this.localPreferences;
-    const store = await openHostPreferences(context, LOCAL_PREFERENCES_NAME);
+    const store = await preferences.getPreferences(context, name);
     if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
     this.localPreferences = store;
     return this.localPreferences;

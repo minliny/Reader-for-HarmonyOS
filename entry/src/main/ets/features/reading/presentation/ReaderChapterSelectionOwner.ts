@@ -1,6 +1,6 @@
-import type { LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingProgressState } from '../application/LocalReadingFlowTypes';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import {
   readerControlSelectionMayClose, readerControlSelectionOwnsReading, readerControlSelectionRecoveryAction,
   reconcileReaderControlSelectionProgress, type ReaderControlSelectionCommit, type ReaderControlSelectionDisplayAnchor,

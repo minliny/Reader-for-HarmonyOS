@@ -7,8 +7,6 @@ import { BookAcquisitionCoordinator } from '../features/reading/application/Book
 import { type BookRequestOptions } from './BookRequestScheduler';
 export { BookRequestNotDispatchedError as ReaderCoreNotDispatchedError } from './BookRequestScheduler';
 import common from '@ohos.app.ability.common';
-import fileIo from '@ohos.file.fs';
-import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   readLibraryBackupIdentityAsync,
@@ -24,7 +22,7 @@ import {
   type LocalBookPreparation,
   ReaderHostRegistry,
 } from './ReaderHostRegistry';
-import { errorMessageOf } from '../common/ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import { HarmonySystemTtsHost } from '../platform/tts/HarmonySystemTtsHost';
 import { HarmonyHttpTtsHost } from '../platform/tts/HarmonyHttpTtsHost';
 import { HarmonyTtsHostRouter } from '../platform/tts/HarmonyTtsHostRouter';
@@ -32,13 +30,10 @@ import { HarmonyTtsMediaSession } from '../platform/tts/HarmonyTtsMediaSession';
 import { HarmonyTtsBackgroundSession } from '../platform/tts/HarmonyTtsBackgroundSession';
 import { ReadingBodyImageHost, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';
 import {
-  type ImageCacheAuxBackend,
   type ReadingImageCacheIdentity,
   type ReadingImageChapterIdentity,
   type ReadingTextStorageChapter,
 } from '../platform/reading-resources/ReadingImageDiskCache';
-import { ensureDirectory, performAtomicFileWrite } from '../platform/reading-resources/BlobFileStore';
-import { CookieSessionStore, type CookieAuxBackend } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
 import type { SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
@@ -48,7 +43,7 @@ import { ReaderAppearancePreferences } from './ReaderAppearancePreferences';
 import { ReadingEntryPreparation } from '../features/reading/application/ReadingEntryPreparation';
 import { releaseReadingEntryMemory } from '../features/reading/application/ReadingEntryHandoff';
 import { ReaderPreparationNetworkHost } from './ReaderPreparationNetworkHost';
-import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
+import { ReaderStartupTrace } from './ReaderStartupTrace';
 import type { MangaOfflineProbeScope, MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
 import { MangaChapterPreparationCoordinator } from '../features/manga/application/MangaChapterPreparationCoordinator';
 import { MangaRetainedTileCache } from '../features/manga/application/MangaRetainedTileCache';
@@ -68,7 +63,7 @@ import { ReadingRecordGateway } from '../features/reading/application/ReadingRec
 import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
 import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
 import { recoverReadingProgress } from '../features/reading/application/ReadingSessionFlowGateway';
-import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
@@ -134,8 +129,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
   private readingRecordGateway: ReadingRecordGateway | undefined;
   private readingProgressJournal: ReadingProgressJournal | undefined;
-  private auxCookieBackend: CookieAuxBackend | undefined;
-  private auxImageBackend: ImageCacheAuxBackend | undefined;
   private sourceManagementRevision: number = 0;
   private readonly sourceManagementObservers: Set<() => void> = new Set();
 
@@ -794,7 +787,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       // always release this slot in `finally`.
       await previousFlush;
       try {
-        await CookieSessionStore.instance.flush();
         const runtime = this.runtime;
         if (runtime !== undefined && this.state === 'ready') {
           await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
@@ -1004,20 +996,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       } catch (error) {
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Appearance teardown save failed: ${errorMessageOf(error)}`);
       }
-      try {
-        await CookieSessionStore.instance.flush();
-      } catch (error) {
-        hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Cookie teardown flush failed: ${errorMessageOf(error)}`);
-      }
       // Host callbacks must be invalidated before Core is released, otherwise
       // a late platform completion could attempt to advance a closed queue.
       try {
         await this.ttsHost.close();
       } finally {
-        CookieSessionStore.instance.detachAuxBackend(this.auxCookieBackend);
-        this.auxCookieBackend = undefined;
-        this.images.storage.detachAuxBackend(this.auxImageBackend);
-        this.auxImageBackend = undefined;
         const runtime = this.runtime;
         this.runtime = undefined;
         if (runtime !== undefined) {
@@ -1071,7 +1054,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
     this.state = 'ready';
-    this.attachAuxBackends(started.runtime, started.dataDirectory);
     this.backgroundStartupTasks.push(this.getReadingRecordGateway().recover().catch((error: Error): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
     }));
@@ -1123,48 +1105,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
           'Bundled source collection failed without blocking Reader: %{private}s',
           errorMessageOf(error));
       });
-  }
-
-  private attachAuxBackends(runtime: ReaderCoreRuntime, dataDirectory: string): void {
-    const requestAux = (method: string, params: JsonObject, options?: RequestOptions): Promise<ReaderCoreResultEvent> => {
-      if (this.runtime !== runtime || this.state === 'closed') {
-        return Promise.reject(new Error('Reader Core runtime is closed'));
-      }
-      return runtime.request(method, params, {
-        timeoutMs: options?.timeoutMs ?? DEFAULT_CORE_REQUEST_TIMEOUT_MS,
-        pollMs: options?.pollMs,
-        shouldCancel: options?.shouldCancel,
-      });
-    };
-    const cookieMarkerPath = `${dataDirectory}/.aux-cookie-migrated.v1`;
-    const cookieBackend: CookieAuxBackend = {
-      request: requestAux,
-      hasMigrationMarker: async (): Promise<boolean> => fileIo.access(cookieMarkerPath),
-      writeMigrationMarker: async (): Promise<void> => {
-        await ensureDirectory(dataDirectory);
-        await performAtomicFileWrite(
-          cookieMarkerPath,
-          `${cookieMarkerPath}.tmp-${Date.now()}`,
-          new util.TextEncoder().encodeInto('migrated-v1\n'),
-          (): boolean => this.runtime === runtime && this.state !== 'closed',
-        );
-      },
-    };
-    const imageBackend: ImageCacheAuxBackend = {
-      request: requestAux,
-      migrationMarkerPath: `${dataDirectory}/.aux-image-cache-backfilled.v1`,
-      pendingUnlinksPath: `${dataDirectory}/.aux-image-pending-unlinks.json`,
-    };
-    this.auxCookieBackend = cookieBackend;
-    this.auxImageBackend = imageBackend;
-    CookieSessionStore.instance.attachAuxBackend(cookieBackend);
-    this.images.storage.attachAuxBackend(imageBackend);
-    this.backgroundStartupTasks.push(CookieSessionStore.instance.ensureAuxReady().catch((error: Error): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Cookie aux migration: %{private}s', errorMessageOf(error));
-    }));
-    this.backgroundStartupTasks.push(this.images.storage.ensureAuxBackfilled().catch((error: Error): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Image cache aux backfill: %{private}s', errorMessageOf(error));
-    }));
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {

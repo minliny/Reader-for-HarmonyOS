@@ -17,7 +17,7 @@ import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 
 /** Persistent bookshelf preferences, shared by More and the settings route. */
-import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode';
+import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';
 
 const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
   new ReaderVisualChoiceOption('cover', '封面', 'bookshelf-cover'),

@@ -15,7 +15,7 @@ import {
   createDefaultReaderSettingsSnapshot,
   readerPageTurnStyle,
   type ReaderPageTurnStyle,
-} from '../../../common/reading/ReaderSettingsState';
+} from '../application/ReaderSettingsState';
 import {
   ReadingSurface,
   type ReadingSurfacePageFragment,

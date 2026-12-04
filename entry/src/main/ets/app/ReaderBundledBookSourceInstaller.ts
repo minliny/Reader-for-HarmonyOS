@@ -2,7 +2,7 @@ import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime } from '@read
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { BookRequestOptions } from './BookRequestScheduler';
-import { errorMessageOf } from '../common/ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import { supplyBundledSources } from './IncrementalBundledSourceSupply';
 import {
   BundledSourceLedger,

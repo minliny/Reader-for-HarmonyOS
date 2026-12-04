@@ -5,7 +5,7 @@ import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../
 import type { CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import { LocalReadingFlowGateway, type LocalReadingTocEntry,
   type LocalReadingPositionBookmarkInput } from './LocalReadingFlowGateway';
-import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import type { ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import { loadReaderControlBookmarkProjection } from '../presentation/ReaderControlBookmarkLoad';
 
 export interface ReaderDirectoryOperation {

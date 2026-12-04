@@ -1,5 +1,5 @@
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { LocalReadingBookmark, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import type { LocalReadingBookmark, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 
 /**
  * Stable book identity for bookmark ownership. The legacy "bookName+bookAuthor"

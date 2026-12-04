@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { BookSource } from '../../../common/SourceContracts';
+import type { BookSource } from './SourceGatewayTypes';
 import { registerSourceOfflineDetectMatcher, type OfflineDetectSourceLike } from './SourceOfflineDetectHook';
 
 /** Identity fields already owned by the source journey's normal page opening. */

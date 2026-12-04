@@ -5,7 +5,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import { isReaderLocalBookFileName } from '../../../app/ReaderLocalBookFormatAdmission';
 import {
   detectRecoveryFileFormat, LOCAL_RECOVERY_MAX_BYTES, LocalRecoveryFileError, openPlainRecoveryFile,
@@ -13,7 +13,7 @@ import {
   recoveryReserve, recoveryText, recoveryUtf8, recoveryVisitFile, recoveryWithFile, sealPlainRecoveryFile,
   sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
-import { resolveCoreRecoveryPassphrase } from '../../../common/LocalRecoveryFormat';
+import { resolveCoreRecoveryPassphrase } from '../../../platform/backup/LocalRecoveryFormat';
 
 export interface LocalRecoveryOutcome {
   state: 'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';

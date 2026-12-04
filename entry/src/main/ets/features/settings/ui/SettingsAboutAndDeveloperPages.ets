@@ -11,7 +11,7 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { CategorySection } from './CategorySection';
 
 const DEVELOPER_UNLOCK_TAPS: number = 5;
 const DEVELOPER_UNLOCK_MAX_GAP_MS: number = 1500;

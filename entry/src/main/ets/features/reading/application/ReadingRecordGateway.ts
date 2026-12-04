@@ -1,5 +1,5 @@
-import type preferences from '@ohos.data.preferences';
-import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
+import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import preferences from '@ohos.data.preferences';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
@@ -636,7 +636,10 @@ export class ReadingRecordGateway {
     if (this.store !== undefined) {
       return this.store;
     }
-    this.store = await openHostPreferences(this.runtimeOwner.getUIAbilityContext(), READING_RECORD_PREFERENCES_NAME);
+    this.store = await preferences.getPreferences(
+      this.runtimeOwner.getUIAbilityContext(),
+      readerHostPreferencesName(this.runtimeOwner.getUIAbilityContext().filesDir, READING_RECORD_PREFERENCES_NAME),
+    );
     return this.store;
   }
 

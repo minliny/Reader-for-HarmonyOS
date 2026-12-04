@@ -12,7 +12,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
@@ -38,7 +38,7 @@ import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffA
 import { bookshelfBookIdentityKey, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfRowReconciler';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { TOK_BORDER_W, TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
-import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode';
+import { DEFAULT_BOOKSHELF_VIEW } from '../application/BookshelfViewMode';
 
 const GRID_ROW_GAP = 12;
 

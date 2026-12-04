@@ -1,4 +1,4 @@
-import { isReaderRealtimeBlurEnabled, resolveReaderModalScrimSpec } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderRealtimeBlurEnabled, resolveReaderModalScrimSpec } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderWindowChromeStyle } from '../../../app/ReaderWindowCoordinator';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerActionIcon, readerActionSymbol } from '../../../ui/foundation/ReaderActionIconResources';

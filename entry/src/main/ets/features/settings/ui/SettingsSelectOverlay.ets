@@ -16,7 +16,7 @@ import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor,
   readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { defaultNavigationPreferences, readerCustomSurfacePaint, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerReadableFontScale, readerScaledBarHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 

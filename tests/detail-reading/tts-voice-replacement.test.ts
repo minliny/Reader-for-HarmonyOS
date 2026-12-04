@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ReaderTtsSessionCoordinator, type ReaderTtsCoordinatorGateway } from
   '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
 import type { ReaderTtsHost, ReaderTtsHostSpeakRequest } from
-  '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
+  '../../entry/src/main/ets/features/reading/application/ReaderTtsHostContract.ts';
 import type { ReaderTtsQueueSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderTtsGateway.ts';
 
 test('explicit voice replacement requires the chosen voice while startup keeps ordinary fallback', async () => {

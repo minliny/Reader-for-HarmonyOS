@@ -21,30 +21,15 @@ type CachedMetadataEntry<T> = { value: T; expiresAt: number };
 
 let cachedSelectedNetworkEntry: CachedMetadataEntry<SelectedNetwork> | undefined;
 let cachedDefaultHttpProxyEntry: CachedMetadataEntry<connection.HttpProxy> | undefined;
-let lastObservedPacFileUrl: string | undefined;
 const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<connection.ConnectionProperties>>();
 let retainedNetConnection: connection.NetConnection | undefined;
 let netMetadataObserverInstalled = false;
-const networkMetadataInvalidatedListeners = new Set<() => void>();
-
-export function registerNetworkMetadataInvalidatedListener(listener: () => void): () => void {
-  networkMetadataInvalidatedListeners.add(listener);
-  return (): void => {
-    networkMetadataInvalidatedListeners.delete(listener);
-  };
-}
 
 function invalidateNetworkMetadataCache(): void {
   cachedSelectedNetworkEntry = undefined;
   cachedDefaultHttpProxyEntry = undefined;
-  lastObservedPacFileUrl = undefined;
   cachedConnectionPropertiesByNetId.clear();
   networkDnsLookupCoordinator.clearCache();
-  for (const listener of networkMetadataInvalidatedListeners) {
-    try { listener(); } catch (_) {
-      hilog.warn(0x5244, 'Reader', 'Network metadata invalidation listener failed');
-    }
-  }
 }
 
 function readFreshPacFileUrl(): string {
@@ -96,19 +81,17 @@ type NetworkEnvironmentDetails = {
 
 export class NetworkEnvironmentError extends Error {
   readonly code: string = 'NETWORK_ERROR';
-  readonly retryable: boolean;
+  readonly retryable: boolean = true;
   readonly details: NetworkEnvironmentDetails;
-  constructor(phase: 'dns' | 'route' | 'transport', message: string, operation?: string, retryable: boolean = true) {
+  constructor(phase: 'dns' | 'route' | 'transport', message: string, operation?: string) {
     super(message);
     this.name = 'NetworkEnvironmentError';
-    this.retryable = retryable;
     this.details = { category: 'NETWORK_ENVIRONMENT', phase };
     if (operation !== undefined) this.details.operation = operation;
   }
   static fromPlatform(phase: 'dns' | 'route' | 'transport', message: string,
     operation: string, cause: unknown): NetworkEnvironmentError {
-    const retryable = !(cause instanceof TypeError || cause instanceof RangeError);
-    const failure = new NetworkEnvironmentError(phase, message, operation, retryable);
+    const failure = new NetworkEnvironmentError(phase, message, operation);
     // Native messages may contain a PAC URL, proxy endpoint or credentials.
     // Retain only the numeric platform code and a fixed language-level type.
     failure.details.platformType = cause instanceof TypeError ? 'TypeError' :
@@ -190,10 +173,10 @@ async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNe
   return selected;
 }
 
-async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<connection.HttpProxy> {
+async function cachedDefaultHttpProxy(): Promise<connection.HttpProxy> {
   ensureNetConnectionObserver();
   const now = Date.now();
-  if (!bypassCache && cachedDefaultHttpProxyEntry !== undefined && cachedDefaultHttpProxyEntry.expiresAt > now) {
+  if (cachedDefaultHttpProxyEntry !== undefined && cachedDefaultHttpProxyEntry.expiresAt > now) {
     return cachedDefaultHttpProxyEntry.value;
   }
   const proxy = await connection.getDefaultHttpProxy();
@@ -209,19 +192,6 @@ async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<con
   };
   cachedDefaultHttpProxyEntry = { value: normalized, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
   return normalized;
-}
-
-function parsePacProxyEndpoint(pacResult: string, exclusionList: string[]): connection.HttpProxy | undefined {
-  const firstDirective = pacResult.split(';')[0]?.trim() ?? '';
-  const match = /^(PROXY|HTTP|HTTPS)\s+(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/i.exec(firstDirective);
-  if (match === null) return undefined;
-  const scheme = match[1].toUpperCase();
-  const authorityHost = match[2].trim();
-  const bareHost = authorityHost.replace(/^\[/, '').replace(/\]$/, '').trim();
-  const port = Number(match[3]);
-  if (bareHost.length === 0 || !Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
-  const host = scheme === 'HTTPS' ? `https://${authorityHost}` : bareHost;
-  return { host, port, exclusionList: [...exclusionList] };
 }
 
 async function cachedConnectionProperties(network: connection.NetHandle): Promise<connection.ConnectionProperties> {
@@ -271,29 +241,26 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
   // A saved WebDAV endpoint may resolve to a NAS. Keep its credential-bearing
   // route direct and DNS-pinned, without delegating the private address to a proxy.
   if (!webDavOrigin) {
-    let operation = 'getPacFileUrl';
+    let operation = 'getDefaultHttpProxy';
     try {
+      const proxy = await cachedDefaultHttpProxy();
       // API 20+ getPacFileUrl reports the script used to enable system PAC and
       // returns '' when none is configured (Phone PAC support starts at API 23).
       // Legacy getPacUrl may throw 2100003 for an absent script; its setter only
       // stores an address and does not enable the system proxy. Do not query it.
       // Keep this read fresh: caching it without a configuration revision could
       // route a PAC DIRECT request through a proxy, bypassing DNS admission.
+      operation = 'getPacFileUrl';
       const pacFileUrl = readFreshPacFileUrl();
       const pacConfigured = pacFileUrl.length > 0;
-      const pacToggled = lastObservedPacFileUrl !== undefined && pacFileUrl !== lastObservedPacFileUrl;
-      lastObservedPacFileUrl = pacFileUrl;
-      operation = 'getDefaultHttpProxy';
-      let proxy = await cachedDefaultHttpProxy(pacToggled);
       operation = 'proxy.configuration';
-      let hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
-      if (pacConfigured && !hasProxy && !pacToggled) {
-        proxy = await cachedDefaultHttpProxy(true);
-        hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
+      const hasProxy = proxy.host.trim().length > 0 && proxy.port > 0;
+      if (pacConfigured && !hasProxy) {
+        throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', operation);
       }
       bypassSystemProxy = hasProxy;
       proxyScope = JSON.stringify([proxy.host, proxy.port, proxy.exclusionList, pacFileUrl]);
-      if ((hasProxy || pacConfigured) && !isSystemProxyExcluded(host, proxy.exclusionList)) {
+      if (hasProxy && !isSystemProxyExcluded(host, proxy.exclusionList)) {
         // Reuse the system PAC engine. For DIRECT, the transport must explicitly
         // bypass the local PAC proxy so the validated application DNS pin applies.
         operation = 'findProxyForUrl';
@@ -302,15 +269,8 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
           throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', operation);
         }
         if (!pacConfigured || !/^DIRECT(?:\s*;|$)/i.test(pac)) {
-          if (hasProxy) {
-            return { host, addresses: [], route: 'systemProxy',
-              systemProxy: { ...proxy, exclusionList: [...proxy.exclusionList] } };
-          }
-          const pacProxy = parsePacProxyEndpoint(pac, proxy.exclusionList);
-          if (pacProxy === undefined) {
-            throw new NetworkEnvironmentError('route', '系统代理配置尚未就绪，请稍后重试', 'proxy.configuration');
-          }
-          return { host, addresses: [], route: 'systemProxy', systemProxy: pacProxy };
+          return { host, addresses: [], route: 'systemProxy',
+            systemProxy: { ...proxy, exclusionList: [...proxy.exclusionList] } };
         }
       }
     } catch (error) {
@@ -366,13 +326,11 @@ export async function prepareNetworkTarget(requestUrl: string, webDavOrigin: boo
     try {
       const current = await selectedNetwork(true);
       if (current.handle.netId !== network.handle.netId || current.appBound !== network.appBound) {
-        invalidateNetworkMetadataCache();
-        cachedSelectedNetworkEntry = { value: current, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
-        throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
+        throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试');
       }
     } catch (error) {
       if (error instanceof NetworkEnvironmentError) throw error;
-      throw new NetworkEnvironmentError('route', '系统网络状态已变化，请稍后重试', 'networkSwitch');
+      throw new NetworkEnvironmentError('route', '系统网络状态已变化，请稍后重试');
     }
   }
   return { host, addresses, route: synthetic.length > 0 ? 'systemSynthetic' : 'direct', bypassSystemProxy,

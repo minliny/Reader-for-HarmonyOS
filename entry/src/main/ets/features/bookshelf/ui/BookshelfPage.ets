@@ -23,7 +23,7 @@ import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/
 import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
 import { BookshelfViewMotionContract, bookshelfViewMotionContract } from '../../../ui/foundation/MotionSpec';
-import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode';
+import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../application/BookshelfViewMode';
 import { bookshelfFileDropTypes, type BookshelfFileDrop } from '../application/BookshelfFileDrop';
 import { dispatchBookshelfFileDrop, showBookshelfFileDropFeedback } from './BookshelfFileDropEvent';
 import { BookshelfMotionFrameCallback, BookshelfRowDataSource, BookshelfRowSlot, bookshelfFileDropHint, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfPageDataSource';

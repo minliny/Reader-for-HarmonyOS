@@ -1,7 +1,7 @@
 import { MangaImageGraphicsHost } from '../platform/reading-resources/MangaImageGraphicsHost';
 import common from '@ohos.app.ability.common';
 import util from '@ohos.util';
-import { errorMessageOf } from '../common/ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import {
   CapabilityRouter,
   type JsonObject,
@@ -11,15 +11,15 @@ import {
 import { HttpExecuteHost, type SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor } from '../platform/network/ArkWebExecutor';
-import { SourceLoginScopedState } from '../common/SourceLoginSession';
+import { SourceLoginScopedState } from '../features/source/application/SourceLoginSession';
 import { MangaImageDecodeHost, type MangaImageDecodeTransport } from '../platform/reading-resources/MangaImageDecodeHost';
 import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
 import type { MangaOfflineNetworkProbe } from './MangaOfflineNetworkProbe';
-import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
 import { admitReaderPublicSearchHttpFixtureRequest, readerPublicSearchHttpFixtureMode,
   type ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
-import { readerVmJourneyImageDataUri, readerVmJourneyResponse } from '../common/diagnostics/ReaderVmJourneyData';
+import { readerVmJourneyImageDataUri, readerVmJourneyResponse } from './diagnostics/ReaderVmJourneyData';
 import { publishReaderSourceActionFromHost, publishReaderTransientFeedbackFromHost } from '../ui/feedback/ReaderTransientFeedback';
 import {
   READER_JSON_DOCUMENT_LIMIT_BYTES,

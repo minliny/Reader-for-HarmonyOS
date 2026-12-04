@@ -7,11 +7,11 @@ import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
-import { localImportFailure, LocalBookSelectionFailure, type LocalImportFailure } from '../common/LocalBookImportContracts';
+import { localImportFailure, LocalBookSelectionFailure, type LocalImportFailure } from './LocalImportFailure';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
-import { errorMessageOf } from '../common/ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import type { ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
-import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from '../common/diagnostics/ReaderVmJourneyData';
+import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from './diagnostics/ReaderVmJourneyData';
 import { READER_LOCAL_BOOK_PICKER_FILTER, isReaderLocalBookFileName } from './ReaderLocalBookFormatAdmission';
 import { ensureReaderHostDirectory, readBoundedUtf8Document, requireSelectedDocumentFileName, writeReaderAtomicUtf8File } from './ReaderHostJsonDocuments';
 

@@ -2,7 +2,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderSelect } from '../../../ui/controls/ReaderSelect';
 import { ReaderSelectPanel } from '../../../ui/controls/ReaderSelectPanel';
 import { APPEARANCE_SELECT_MENU_WIDTH } from '../../../ui/controls/ReaderSelectAppearanceStyle';

@@ -4,8 +4,8 @@ import type { ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics'
 import type {
   ReaderCustomSurfacePaint,
   ReaderSurfaceMaterialRole,
-} from '../../../common/HarmonyCapabilityPolicy';
-import type { MangaManifest } from '../../../common/MangaContracts';
+} from '../../../app/HarmonyCapabilityPolicy';
+import type { MangaManifest } from '../application/MangaContract';
 import type { MangaSessionController } from '../application/MangaSessionController';
 import type { RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaStripRow } from './MangaStripProjection';

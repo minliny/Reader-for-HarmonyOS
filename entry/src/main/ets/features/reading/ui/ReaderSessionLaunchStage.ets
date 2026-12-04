@@ -10,7 +10,7 @@ import type { ReaderSessionCapsuleState } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
 import { ReaderSessionLaunchSharpSource, type ReaderSessionLaunchSharpSourceInput } from './ReaderSessionLaunchSharpSource';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
-import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';

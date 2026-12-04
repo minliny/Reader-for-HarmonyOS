@@ -3,7 +3,7 @@ import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlo
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
-import type { LocalReadingTocEntry, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import type { PhysicalReadingPage } from './ReadingPhysicalPageModels';

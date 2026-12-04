@@ -1,4 +1,4 @@
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 
 export interface ReaderControlBookmarkProjectionHost {
   isCurrent: () => boolean;

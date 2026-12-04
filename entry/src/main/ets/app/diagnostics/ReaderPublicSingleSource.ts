@@ -4,7 +4,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import { canonicalRulePayloadJson, sha256Hex } from '../BundledBookSourceSupply';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
-import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from './ReaderPublicFixtureScope';
 
 const RAW_FILE = 'reader-public-fixture-single-source-v1.json';
 const SOURCE_BYTES = 475;

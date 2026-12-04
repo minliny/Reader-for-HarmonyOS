@@ -3,7 +3,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';

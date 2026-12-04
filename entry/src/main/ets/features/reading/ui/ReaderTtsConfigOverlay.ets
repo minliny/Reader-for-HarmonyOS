@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { AnimatorResult } from '@ohos.animator';
-import { resolveReaderModalScrimColor, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimColor, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerAppScrimmedStatusChrome } from '../../../app/ReaderOverlayChromeHelper';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';

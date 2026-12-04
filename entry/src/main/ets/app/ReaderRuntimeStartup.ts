@@ -7,7 +7,7 @@ import {
   type ReaderCoreRuntime,
   type ReaderCoreStorageProbe,
 } from '@reader/core-harmony';
-import { errorMessageOf } from '../common/ErrorMessage';
+import { errorMessageOf } from './ErrorMessage';
 import {
   requireCoreBuildIdentity,
   requireCoreStorageFormat,
@@ -18,10 +18,9 @@ import {
 import type { PendingLocalImportFinalize } from './ReaderHostLocalBookAssets';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
-import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
+import { ReaderStartupTrace } from './ReaderStartupTrace';
 import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
-import { loadOrCreateCookieMasterKeyHex } from '../platform/network/CookieMasterKeyStore';
 
 const LOG_DOMAIN = 0x5244;
 // Deferred local-import cleanup is best-effort during startup. A malformed or
@@ -33,7 +32,6 @@ export type ReaderLegacySnapshotRecovery =
 
 export interface ReaderRuntimeStartupResult {
   runtime: ReaderCoreRuntime;
-  dataDirectory: string;
   capabilities: string[];
   legacySnapshotRecovery: ReaderLegacySnapshotRecovery;
 }
@@ -61,27 +59,18 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
   void legacyMigration.catch((): void => {});
   let runtime: ReaderCoreRuntime;
   let admittedBuild: CoreBuildIdentity;
-  let dataDirectory: string;
   const isCurrent = params.isCurrentStarting;
   try {
     const filesDir = params.host.getContext().filesDir;
-    const resolvedDataDirectory = params.fixtures.dataDirectory(filesDir);
-    if (resolvedDataDirectory === undefined) throw new Error('PUBLIC_FIXTURE_STORAGE_NOT_ISOLATED');
-    dataDirectory = resolvedDataDirectory;
+    const dataDirectory = params.fixtures.dataDirectory(filesDir);
+    if (dataDirectory === undefined) throw new Error('PUBLIC_FIXTURE_STORAGE_NOT_ISOLATED');
     const storageProbe = await ReaderStartupTrace.measure('startup.storage-admission',
       (): Promise<ReaderCoreStorageProbe> => probeReaderCoreStorageAsync(dataDirectory, isCurrent));
     if (!isCurrent()) throw new Error('Reader Core startup cancelled after storage admission');
     admittedBuild = requireCoreBuildIdentity(storageProbe.buildIdentity);
     await requireStorageProbeIdentity(storageProbe, isCurrent,
       (): Promise<string> => params.host.readBundledRawFileText('reader-core-storage-identity.v1.json'));
-    const cookieMasterKeyHex = await loadOrCreateCookieMasterKeyHex(params.fixtures.fixtureId() ?? null);
-    if (!isCurrent()) throw new Error('Reader Core startup cancelled after cookie key admission');
-    const auxDbPath = `${dataDirectory}/device_aux.db`;
-    const startupConfig: JsonObject = {
-      dataDirectory: dataDirectory,
-      auxDbPath: auxDbPath,
-      cookieMasterKeyHex: cookieMasterKeyHex,
-    };
+    const startupConfig: JsonObject = { dataDirectory: dataDirectory };
     // Core owns the explicit migration plan and revalidates it on open.
     if (storageProbe.observation.requiresMigration && storageProbe.observation.explicitMigration !== null) {
       startupConfig['storageMigration'] = storageProbe.observation.explicitMigration;
@@ -167,7 +156,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
     if (!isCurrent()) {
       throw new Error('Reader Core runtime was closed during startup');
     }
-    return { runtime, dataDirectory, capabilities: parsedCapabilities, legacySnapshotRecovery };
+    return { runtime, capabilities: parsedCapabilities, legacySnapshotRecovery };
   } catch (error) {
     params.host.setResponseAssetBridge(undefined);
     try {

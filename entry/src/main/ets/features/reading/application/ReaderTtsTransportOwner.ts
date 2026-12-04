@@ -1,6 +1,6 @@
-import { ReaderHttpTtsGateway, type ReaderHttpTtsRuntime } from '../../../platform/tts/ReaderHttpTtsGateway.ts';
+import { ReaderHttpTtsGateway, type ReaderHttpTtsRuntime } from './ReaderHttpTtsGateway.ts';
 import { ReaderTtsGateway, type ReaderTtsChapterRef, type ReaderTtsRuntime } from './ReaderTtsGateway.ts';
-import type { ReaderTtsHost } from '../../../platform/contracts/ReaderTtsHostContract';
+import type { ReaderTtsHost } from './ReaderTtsHostContract';
 import {
   ReaderTtsSessionCoordinator, type ReaderTtsChapterAdvanceInput, type ReaderTtsChapterAdvanceRange,
   type ReaderTtsHostResumeOrigin, type ReaderTtsProgressCommit,

@@ -5,7 +5,7 @@ import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPrefer
 import { ReaderTtsCredentialStore } from '../application/ReadingPlatformBridge';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { LocalReadingLayout, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingLayout, LocalReadingProgress } from '../application/LocalReadingFlowTypes';
 import type { ReadingAutomaticSpeech } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
@@ -22,7 +22,7 @@ import { ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type Re
   type ReaderTtsPlaybackPresentation, type ReaderTtsPlaybackScope, type ReaderTtsStartPage } from '../application/ReaderTtsPlaybackOwner';
 import { ReaderTtsPreferenceHost, type ReaderTtsPreferenceAdmission } from '../application/ReaderTtsPreferenceHost';
 import { ReaderTtsPreferencesController as ReaderTtsPreferencesGateway } from '../application/ReadingControllers';
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type {
   HostTtsTransportState, ReaderTtsChapterAdvanceInput, ReaderTtsChapterAdvanceRange,
   ReaderTtsAuditionPhase, ReaderTtsAuditionReceipt, ReaderTtsProgressCommit, ReaderTtsSessionCoordinator, ReaderTtsStartInput,

@@ -6,7 +6,7 @@ import {
   type ReaderBookIdentity,
   type ReaderBookmarkRowModel,
 } from '../presentation/ReaderBookmarkProjection';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryPresentation } from '../../../common/MangaDirectoryPresentation';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';

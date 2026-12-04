@@ -9,7 +9,7 @@ import { ReaderScrollLayout, readerScrollLayout, readerScrollEndOffset, readerSc
 import { ReaderLibrarySearchModel } from '../presentation/ReaderLibrarySearchModel';
 import { SearchViewState, type SearchContentType } from '../presentation/SearchViewState';
 import { SearchPublication } from '../presentation/SearchPublication';
-import type { SearchBook } from '../../../common/SearchContracts';
+import type { SearchBook } from '../application/SearchTypes';
 import type { ShelfBook } from '@reader/foundation-contracts';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';

@@ -8,7 +8,7 @@ import { TYPE_SOURCE_SWITCH_NOVEL_SWITCH_TITLE, TYPE_SOURCE_SWITCH_NOVEL_SWITCH_
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { SourceSwitchSpinner } from './SourceSwitchSpinner';
-import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
+import { SOURCE_SWITCH_VISUAL } from './SourceSwitchVisual';
 
 /** One preparation surface spans the transaction and actual first-page
  * admission. Its owner supplies real state; a short viewport can scroll. */

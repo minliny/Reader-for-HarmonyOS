@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { LocalBookSelectionFailure } from '../../../common/LocalBookImportContracts';
+import { LocalBookSelectionFailure } from '../../../app/LocalImportFailure';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { BookshelfFlowGateway, type BookshelfDataState, type BookshelfFilter, type BookshelfRemovalTarget,
   type BookshelfRemoveOutcome, type BookshelfRemoveBatchOutcome, type BookshelfImportOutcome } from './BookshelfFlowGateway';

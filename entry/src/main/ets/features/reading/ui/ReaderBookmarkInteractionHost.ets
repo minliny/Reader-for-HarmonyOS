@@ -6,9 +6,9 @@ import { motionAnimateParam, readerMotionStandardCurve } from '../../../ui/found
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerAppColor, readerThemeDefinition, type ReaderThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import type { LocalReadingBookmark, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingBookmark, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
-import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import type { ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';

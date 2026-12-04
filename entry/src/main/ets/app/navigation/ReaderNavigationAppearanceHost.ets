@@ -1,11 +1,11 @@
-import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
+import { readerHarmonyCapabilities } from '../HarmonyCapabilityProbe';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { READER_LAYOUT_INVARIANT_PROPERTY } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import {
   adoptReaderNavigationAppearance, resolveReaderNavigationAppearance, type ReaderNavigationAppearance,
   type ReaderNavigationPreferences,
-} from '../../common/HarmonyCapabilityPolicy';
+} from '../HarmonyCapabilityPolicy';
 
 @Component
 export struct ReaderNavigationAppearanceHost {

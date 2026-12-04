@@ -7,8 +7,8 @@ import { ReaderCoreGateway, type BookshelfState } from '../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { LocalBookImportGateway } from '../../features/bookshelf/application/LocalBookImportGateway';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
-import { buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
-import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from '../../common/diagnostics/ReaderVmJourneyData';
+import { buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture, type ReaderPublicFixtureScope } from './ReaderPublicFixtureScope';
+import { READER_VM_LOCAL_SHA256, READER_VM_LOCAL_TITLE } from './ReaderVmJourneyData';
 
 interface PublicLocalBook {
   rawFile: string;

@@ -4,7 +4,7 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import type { ReaderExitRequest } from '../../../app/composition/ReadingEntryPresentationBridge';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -17,11 +17,11 @@ import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
 import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
-import type { MangaChapterResult } from '../../../common/MangaContracts';
+import type { MangaChapterResult } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaStripRow } from './MangaStripProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import { type ActionSheetSpecId } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MangaDirectoryDrawer, MangaDirectoryRenderState, MangaTabletDirectory, MangaDirectoryFallback } from './MangaDirectoryDrawer';

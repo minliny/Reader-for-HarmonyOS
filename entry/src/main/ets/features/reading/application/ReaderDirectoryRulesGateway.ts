@@ -21,8 +21,6 @@ export class ReaderDirectoryRulesGateway {
   private previewGeneration: number = 0;
   private previewContext: PreviewContext | undefined = undefined;
   private readonly nodeRanks: Map<string, number> = new Map();
-  // Keep capability gate: Core currently exposes reading.directory.rules.preview.v2 only and does not
-  // implement previewView / reading.directory.rules.preview.page.v2 / reading.directory.rules.preview.close.v2 yet.
   supportsPreview(): boolean { return this.runtime.supportsCoreCapability('reading.directory.rules.preview-view.v1'); }
   currentPreview(): ReaderDirectoryRulesPreview | undefined { return this.previewContext?.preview; }
   releasePreview(): void {

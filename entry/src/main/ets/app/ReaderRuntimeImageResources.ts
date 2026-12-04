@@ -3,7 +3,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
-import { readerHostCacheDirectory, readerHostFilesDirectory } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostCacheDirectory, readerHostFilesDirectory } from './diagnostics/ReaderPublicFixtureScope';
 import { canonicalReadingImageBaseUrl } from '../common/ReadingImageIdentity';
 import { LocalEpubResourceHost } from '../platform/reading-resources/LocalEpubResourceHost';
 import { ReadingBodyImageHost, ReadingImagePresentationPolicyError, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';

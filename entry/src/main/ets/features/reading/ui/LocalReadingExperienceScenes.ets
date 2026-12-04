@@ -128,14 +128,14 @@ import type {
   ReadingSurfacePageFragment,
 } from './ReadingStageModelsFacade';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
-import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderAppearanceFontSlot, ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import type { ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
-import type { ReaderNavigationMode, ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import type { ReaderNavigationMode, ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
@@ -145,7 +145,7 @@ import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import type { ReadingExperiencePortHost } from './LocalReadingExperiencePorts';
 
 export interface ReadingExperienceSceneExtras {

@@ -7,7 +7,7 @@ import {
   LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE,
   LOCAL_RECOVERY_PLAIN_MAGIC,
   resolveCoreRecoveryPassphrase,
-} from '../../entry/src/main/ets/common/LocalRecoveryFormat.ts';
+} from '../../entry/src/main/ets/platform/backup/LocalRecoveryFormat.ts';
 
 test('classifyRecoveryFileHeader distinguishes encrypted, plain, and invalid headers without overlap', () => {
   assert.equal(classifyRecoveryFileHeader(`${LOCAL_RECOVERY_ENCRYPTED_MAGIC}payload`), 'encrypted');

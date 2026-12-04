@@ -1,5 +1,5 @@
 import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
-import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
+import type { RemoteReadingVariable } from './RemoteReadingContract';
 
 /** One optional, confirmed reading handoff. This is not a persistent resume
  * cache or a general eviction policy; dropping it never prevents normal entry. */

@@ -4,7 +4,7 @@ import {
   type ReaderNavigationPreferenceChange,
   type ReaderNavigationPreferences,
   type ReaderRenderMode,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';

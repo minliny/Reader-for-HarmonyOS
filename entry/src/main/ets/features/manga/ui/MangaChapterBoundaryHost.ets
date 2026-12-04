@@ -3,13 +3,13 @@ import hilog from '@ohos.hilog';
 import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
-import type { MangaManifest } from '../../../common/MangaContracts';
+import type { MangaManifest } from '../application/MangaContract';
 import { MangaSessionController } from '../application/MangaSessionController';
 import { MangaChapterTransitionCoordinator, MangaChapterTransitionCandidate } from '../application/MangaChapterTransitionCoordinator';
 import { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import { MangaBoundaryTurnFeedback } from './MangaBoundaryTurnFeedback';
 import { MangaStripRow } from './MangaStripProjection';
-import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type {

@@ -1,9 +1,9 @@
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { LocalReadingContentMetrics, LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingContentMetrics, LocalReadingDownloadState, LocalReadingProgressState, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import { LocalReadingContentMetricIndex, validateContentMetricsAgainstToc } from '../application/LocalReadingWholeBookProgress';
 import { readMeasuredParagraphWindow, type ReadingChapterMeasurementProjection } from '../application/ReadingChapterMeasurementPreparation';
 import { prepareReadingChapterOpening, type ReadingChapterPositionUpdate } from '../application/ReadingChapterOpening';
@@ -15,9 +15,9 @@ import type { ReadingParagraphBoundaryMode } from '../application/ReadingParagra
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
-import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import { RemoteReadingGatewayError } from '../application/RemoteReadingContract';
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 

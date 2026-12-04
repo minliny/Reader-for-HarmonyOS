@@ -1,6 +1,6 @@
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
-import type { MangaChapterResult, MangaLocation, MangaProgressState, MangaManifestPage, MangaResourceRequest, MangaProgressMapping, MangaAnchorMapping } from '../../../common/MangaContracts';
+import type { MangaChapterResult, MangaLocation, MangaProgressState, MangaManifestPage, MangaResourceRequest, MangaProgressMapping, MangaAnchorMapping } from './MangaContract';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import type { MangaPreparedEntry } from './MangaSessionGateway';
 import { MangaResourceGateway } from './MangaResourceGateway';

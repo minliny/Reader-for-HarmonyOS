@@ -6,7 +6,7 @@ import { TYPE_APP_INHERITED_BODY } from '../../../ui/foundation/ReaderTypography
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
-import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { CategorySection } from './CategorySection';
 
 interface SettingsLicenseDocument {
   label: string;

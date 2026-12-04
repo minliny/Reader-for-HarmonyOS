@@ -5,7 +5,7 @@ import { layoutReceiptProblem, layoutReports, matchingTransitions, matchesVmEnvi
   transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane, vmJourneyMatrix } from '../../scripts/lib/vm-journey-evidence.mjs';
 import { READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE, READER_VM_MANGA_TITLE, READER_VM_NEW_TITLE,
   readerVmJourneyImportDocument, readerVmJourneyResponse, readerVmJourneySources }
-  from '../../entry/src/main/ets/common/diagnostics/ReaderVmJourneyData.ts';
+  from '../../entry/src/main/ets/app/diagnostics/ReaderVmJourneyData.ts';
 
 const log = (pid: string, marker: string, payload: string): string =>
   `11-27 15:42:00.001  ${pid}  401 I A05244/Reader: ${marker} ${payload}`;

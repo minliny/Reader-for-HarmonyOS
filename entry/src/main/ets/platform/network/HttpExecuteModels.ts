@@ -168,13 +168,13 @@ export class SourceHttpTransportError extends Error {
   readonly retryable: boolean;
   readonly details: JsonObject;
 
-  constructor(message: string, platformCode: number | undefined, retryableOverride?: boolean) {
+  constructor(message: string, platformCode: number | undefined) {
     super(message);
     this.name = 'SourceHttpTransportError';
-    this.retryable = retryableOverride ?? (platformCode !== undefined &&
+    this.retryable = platformCode !== undefined &&
       [2300006, 2300007, 2300028, 2300052, 2300055, 2300056, 2300999,
         1007900005, 1007900006, 1007900007, 1007900028, 1007900052,
-        1007900055, 1007900056, 1007900097, 1007900999].includes(platformCode));
+        1007900055, 1007900056, 1007900097, 1007900999].includes(platformCode);
     this.details = { category: 'SOURCE_HTTP_FAILED', phase: 'transport',
       stage: 'request.dispatch', transient: this.retryable };
     if (platformCode !== undefined) this.details['platformCode'] = platformCode;

@@ -10,7 +10,7 @@ import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from
 import {
   classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC,
   type LocalRecoveryFileFormat,
-} from '../../common/LocalRecoveryFormat';
+} from './LocalRecoveryFormat';
 
 export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;

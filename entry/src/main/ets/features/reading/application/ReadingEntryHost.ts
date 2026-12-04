@@ -2,9 +2,9 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import hilog from '@ohos.hilog';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { BookAcquisitionProjectionGateway, type BookAcquisitionDetailProjection } from './BookAcquisitionProjectionGateway';
-import type { BookAcquisitionCandidate, RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
-export type { RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { BookAcquisitionCandidate, RemoteReadingEntryInput } from './ReadingFlowContracts';
+export type { RemoteReadingEntryInput } from './ReadingFlowContracts';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
 import { SourceGateway } from '../../../app/services/SourceService';
@@ -14,12 +14,12 @@ import { RemoteReadingFlowGateway, RemoteChapterCacheRefreshError, type RemoteRe
 import { isLocalBookUnmaterializedError, remoteReadingFailureKindOf, verdictForFailureKind, type RemoteContentVerdict } from './RemoteContentAdmission';
 import { sameRemoteSessionEvidence, copyRemoteReadingSession, preparedRemoteChapterMatches,
   preparedRemoteChapterPositionMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
-import { captureRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { captureRemotePositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
-import { remoteReadingEntryKind, remoteReadingSeedForSession, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import { remoteReadingEntryKind, remoteReadingSeedForSession, type ReadingBookDetail } from '../presentation/ReadingBookDetail';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';

@@ -5,7 +5,7 @@ import { ReaderTtsPreferenceHost, type ReaderTtsPreferenceAdmission, type Reader
   '../../entry/src/main/ets/features/reading/application/ReaderTtsPreferenceHost.ts';
 import { createDefaultReaderTtsPreferencesSnapshot, type ReaderTtsPreferencesPatch,
   type ReaderTtsPreferencesSnapshot, type ReaderTtsVoiceOption } from
-  '../../entry/src/main/ets/common/tts/ReaderTtsPreferencesState.ts';
+  '../../entry/src/main/ets/features/reading/application/ReaderTtsPreferencesState.ts';
 
 const voices: ReaderTtsVoiceOption[] = [
   { language: 'en-US', person: 9, label: 'English' },

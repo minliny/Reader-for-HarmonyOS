@@ -1,11 +1,11 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
-import type preferences from '@ohos.data.preferences';
-import { enqueueHostPreferencesOperation, openHostPreferences } from '../common/persistence/HostPreferencesStore';
+import preferences from '@ohos.data.preferences';
+import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
 import {
   normalizeReaderNavigationPreferences, type ReaderNavigationPreferenceChange, type ReaderNavigationPreferences,
   type ReaderNavigationPreferencesSnapshot,
-} from '../common/HarmonyCapabilityPolicy';
+} from './HarmonyCapabilityPolicy';
 
 export const NAVIGATION_APPEARANCE_STORAGE_KEY = 'readerNavigationAppearancePreferences';
 export const NAVIGATION_APPEARANCE_SAVE_PENDING_KEY = 'readerNavigationAppearanceSavePending';
@@ -26,6 +26,7 @@ export class ReaderNavigationAppearancePreferences {
   private static pendingWrites: Map<string, ReaderNavigationPreferenceWrite> = new Map();
   private static publishedDirectory: string | undefined;
   private static generation: number = 0;
+  private static tail: Promise<void> = Promise.resolve();
 
   static attach(context: common.UIAbilityContext): void {
     const generation = ++this.generation;
@@ -137,7 +138,7 @@ export class ReaderNavigationAppearancePreferences {
     this.current(generation);
     if (this.store !== undefined) return this.store;
     const context = this.context!;
-    const store = await openHostPreferences(context, PREFERENCES_NAME);
+    const store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, PREFERENCES_NAME));
     this.current(generation);
     this.store = store;
     return store;
@@ -153,6 +154,8 @@ export class ReaderNavigationAppearancePreferences {
   }
 
   private static serialized(operation: () => Promise<void>): Promise<void> {
-    return enqueueHostPreferencesOperation(this.context?.filesDir, PREFERENCES_NAME, operation);
+    const result = this.tail.then(operation);
+    this.tail = result.then((): void => {}, (): void => {});
+    return result;
   }
 }

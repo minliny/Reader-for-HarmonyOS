@@ -1,7 +1,7 @@
 import { MainTabBar } from './MainTabBar';
 import { MAIN_TABS, MAIN_TAB_RAIL_WIDTH, mainTabRailHeight, readerMainRailLeft, readerMainRailTop } from './MainNavigationSpec';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
-import type { ReaderNavigationAppearance } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationAppearance } from '../HarmonyCapabilityPolicy';
 import { ReaderNavigationAppearanceHost } from './ReaderNavigationAppearanceHost';
 import { ReaderSystemNavigationBar } from './ReaderSystemNavigationBar';
 

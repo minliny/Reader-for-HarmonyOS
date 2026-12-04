@@ -4,10 +4,10 @@ import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
 import { canonicalRulePayloadJson } from '../BundledBookSourceSupply';
 import { prepareReaderPublicLongBook } from './ReaderPublicLongBook';
-import type { ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import type { ReaderPublicFixtureScope } from './ReaderPublicFixtureScope';
 import { READER_VM_AUTHOR, READER_VM_EXTRA_SHELF_TITLES, READER_VM_IMPORT_SOURCE, READER_VM_JOURNEY_SCOPE,
   READER_VM_LOCAL_TITLE, READER_VM_SHELF_SOURCE, READER_VM_SHELF_TITLE, readerVmJourneyBookId, readerVmJourneySources,
-  readerVmJourneyTitle } from '../../common/diagnostics/ReaderVmJourneyData';
+  readerVmJourneyTitle } from './ReaderVmJourneyData';
 
 /** Rebuild only the known public starting rows. Refuse an unexpected scope or
  * foreign records before any write to the isolated store. */

@@ -1,5 +1,5 @@
-import type { ReaderNavigationPreferenceChange } from '../../../common/HarmonyCapabilityPolicy';
-import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
+import type { ReaderNavigationPreferenceChange } from '../../../app/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../../app/HarmonyCapabilityProbe';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
@@ -23,7 +23,7 @@ import {
   type SettingsNavigationItem,
   type SettingsPane,
 } from '../presentation/SettingsNavigationItems';
-import { CategorySection } from '../../../ui/patterns/CategorySection';
+import { CategorySection } from './CategorySection';
 import { NavigationAppearanceSettings } from './NavigationAppearanceSettings';
 import { ReaderSmartGestureSettingsRows } from './ReaderSmartGestureSettingsRows';
 import {

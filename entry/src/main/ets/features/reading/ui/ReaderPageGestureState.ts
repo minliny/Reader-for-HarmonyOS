@@ -1,5 +1,5 @@
 import { READER_BOOKMARK_TRIGGER_VP } from '../presentation/ReaderPageBookmarkModel.ts';
-import { readerPaperPullOffset } from '../../../common/reading/ReaderPaperPullMotion.ts';
+import { readerPaperPullOffset } from '../presentation/ReaderPaperPullMotion.ts';
 import {
   createIdleReaderPageGestureState,
   createReaderPageGestureState,

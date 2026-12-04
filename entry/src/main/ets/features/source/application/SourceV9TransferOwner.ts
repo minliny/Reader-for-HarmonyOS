@@ -1,6 +1,6 @@
 import url from '@ohos.url';
 import type { JsonObject } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
 import { RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceChange, type RuleSourceSubscriptionPreview,
