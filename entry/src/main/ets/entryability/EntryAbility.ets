@@ -8,7 +8,7 @@ import { createDefaultReaderSettingsSnapshot } from '../common/reading/ReaderSet
 import { ReaderSettingsGateway } from '../features/reading/application/ReaderSettingsGateway';
 import { ReaderTtsPreferencesGateway } from '../features/reading/application/ReaderTtsPreferencesGateway';
 import { createDefaultReaderTtsPreferencesSnapshot } from '../common/tts/ReaderTtsPreferencesState';
-import { BookshelfViewModeHost } from '../app/BookshelfViewModeHost';
+import { BookshelfViewModeHost } from '../features/bookshelf/application/BookshelfViewModeHost';
 import { ReaderWriteEvidence } from '../app/ReaderWriteEvidence';
 import { SyncGateway } from '../features/sync/application/SyncGateway';
 import { HostConfigurationReset, type HostPreferenceOwnerContext } from '../common/persistence/HostPreferencesStore';
