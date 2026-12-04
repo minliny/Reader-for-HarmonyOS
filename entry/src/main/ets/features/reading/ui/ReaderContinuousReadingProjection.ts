@@ -1,6 +1,6 @@
 import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { readerTtsChapterKey, type ReaderTtsContentVersion, type ReaderTtsState } from '../application/ReaderTtsState';
-import type { ReaderParagraphLayoutRange } from './ReaderParagraphLayoutOwner';
+import type { ParagraphRange } from '../application/ReadingMeasurementFacts';
 
 export interface ReaderContinuousFragmentSpan {
   readonly text: string;
@@ -47,7 +47,7 @@ export class ReaderContinuousReadingProjection<T extends ReaderContinuousFragmen
   get visibleStart(): number { return this.firstVisible; }
   get visibleEnd(): number { return this.lastVisible; }
 
-  project(chapter: ReadingSessionChapter, ranges: ReaderParagraphLayoutRange[], retainExisting: boolean,
+  project(chapter: ReadingSessionChapter, ranges: ParagraphRange[], retainExisting: boolean,
     imageAtScalar: (startScalar: number) => ReadingSessionImage | undefined,
     createImage: (id: string, image: ReadingSessionImage) => T,
     createText: (id: string, text: string, startScalar: number, endScalar: number) => T): T[] {

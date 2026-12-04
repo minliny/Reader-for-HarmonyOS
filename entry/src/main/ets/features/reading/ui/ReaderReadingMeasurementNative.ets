@@ -21,7 +21,6 @@ import {
   readerNativeParagraphLineExtents,
 } from './ReaderNativeParagraph';
 import { ReaderNativeTextMeasurement, READER_CHAPTER_TITLE_FONT_SIZE_FP, type ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
-import { ReaderParagraphLayoutOwner } from './ReaderParagraphLayoutOwner';
 import type { ReaderMeasuredBatchResult, ReaderMeasuredParagraphResult, ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 
@@ -155,8 +154,10 @@ export class ReaderReadingMeasurementNative {
   private titleRecipe: ReaderNativeParagraphRecipe | undefined = undefined;
   private measuredTitleHeight: number = 0;
   private readonly nodes: ReaderNativeTextMeasurement = new ReaderNativeTextMeasurement();
-  private readonly paragraphs: ReaderParagraphLayoutOwner<ParagraphRange, MeasurementParagraph> =
-    new ReaderParagraphLayoutOwner<ParagraphRange, MeasurementParagraph>();
+  chapterRanges: ParagraphRange[] = [];
+  private readonly batch: MeasurementParagraph[] = [];
+  private nextRangeIndex: number = 0;
+  private firstRangeStartScalar: number = 0;
   private readonly surface: ReaderReadingMeasurementSurface;
   private readonly resources: ReaderNativeParagraphResources;
   private readonly run: ReaderMeasurementRun;
@@ -172,52 +173,88 @@ export class ReaderReadingMeasurementNative {
 
   clear(): void { this.nodes.clear(); }
 
-  get chapterRanges(): ParagraphRange[] { return this.paragraphs.ranges; }
-  set chapterRanges(ranges: ParagraphRange[]) { this.paragraphs.ranges = ranges; }
+  get hasBatch(): boolean { return this.batch.length > 0; }
+  get firstParagraph(): MeasurementParagraph | undefined { return this.batch[0]; }
 
-  get hasBatch(): boolean { return this.paragraphs.batch.length > 0; }
-  get firstParagraph(): MeasurementParagraph | undefined { return this.paragraphs.batch[0]; }
-
-  clearBatch(): void { this.paragraphs.batch.length = 0; }
+  clearBatch(): void { this.batch.length = 0; }
 
   retainBatchSuffix(index: number): void {
-    if (index > 0) this.paragraphs.batch.splice(0, index);
+    if (index > 0) this.batch.splice(0, index);
   }
 
   resetBatchCursor(): void {
-    this.paragraphs.nextRangeIndex = 0;
-    this.paragraphs.firstRangeStartScalar = 0;
+    this.nextRangeIndex = 0;
+    this.firstRangeStartScalar = 0;
   }
 
   startForward(ranges: ParagraphRange[], offset: number): void {
-    this.paragraphs.nextRangeIndex = this.paragraphs.rangeIndexForOffset(ranges, offset);
-    this.paragraphs.firstRangeStartScalar = offset;
+    let low = 0;
+    let high = Math.max(0, ranges.length - 1);
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (offset < ranges[mid].endScalar) high = mid;
+      else low = mid + 1;
+    }
+    this.nextRangeIndex = low;
+    this.firstRangeStartScalar = offset;
   }
 
   previousRangeIndex(ranges: ParagraphRange[], endScalar: number): number {
-    return this.paragraphs.previousRangeIndex(ranges, endScalar);
+    if (ranges.length === 0 || ranges[0].startScalar >= endScalar) return -1;
+    let low = 0;
+    let high = ranges.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (ranges[mid].startScalar < endScalar) low = mid;
+      else high = mid - 1;
+    }
+    return low;
   }
 
   prepareForward(content: string, ranges: ParagraphRange[]): boolean {
-    return this.paragraphs.prepareBatch(content, ranges, MAX_MEASUREMENT_BATCH_PARAGRAPHS, MAX_MEASUREMENT_BATCH_UTF16,
-      (): void => this.clear(),
-      (range: ParagraphRange, index: number, text: string, requestedStart: number): MeasurementParagraph =>
-        new MeasurementParagraph(`${range.id}:${requestedStart}`, index, text, range.startScalar,
-          new ReadingSurfaceLayoutMap(text), new TextController(), true, requestedStart));
+    this.clear();
+    this.clearBatch();
+    let totalUtf16 = 0;
+    while (this.nextRangeIndex < ranges.length && this.batch.length < MAX_MEASUREMENT_BATCH_PARAGRAPHS) {
+      const range = ranges[this.nextRangeIndex];
+      const startScalar = Math.max(range.startScalar, this.firstRangeStartScalar);
+      const utf16Length = range.endUtf16 - range.startUtf16;
+      if (startScalar >= range.endScalar || utf16Length <= 0) {
+        this.nextRangeIndex += 1;
+        this.firstRangeStartScalar = 0;
+        continue;
+      }
+      // Shape a large paragraph in full so bidi and grapheme context stay intact.
+      if (this.batch.length > 0 && totalUtf16 + utf16Length > MAX_MEASUREMENT_BATCH_UTF16) break;
+      this.batch.push(this.measurementParagraph(content, range, this.nextRangeIndex,
+        startScalar, `${range.id}:${startScalar}`));
+      totalUtf16 += utf16Length;
+      this.nextRangeIndex += 1;
+      this.firstRangeStartScalar = 0;
+    }
+    return this.hasBatch;
   }
 
   preparePrevious(content: string, ranges: ParagraphRange[], index: number): number | undefined {
-    return this.paragraphs.preparePrevious(content, ranges, index, (): void => this.clear(),
-      (range: ParagraphRange, rangeIndex: number, text: string, requested: number): MeasurementParagraph =>
-        new MeasurementParagraph(range.id, rangeIndex, text, range.startScalar,
-          new ReadingSurfaceLayoutMap(text), new TextController(), true, requested));
+    if (index < 0) return undefined;
+    const range = ranges[index];
+    this.clear();
+    this.batch.splice(0, this.batch.length, this.measurementParagraph(content, range, index, range.startScalar, range.id));
+    return index - 1;
+  }
+
+  private measurementParagraph(content: string, range: ParagraphRange, index: number,
+    requestedStart: number, id: string): MeasurementParagraph {
+    const text = content.substring(range.startUtf16, range.endUtf16);
+    return new MeasurementParagraph(id, index, text, range.startScalar, new ReadingSurfaceLayoutMap(text),
+      new TextController(), true, requestedStart);
   }
 
   advanceBatch(page: ReaderPhysicalPaginationOwner<ReadingSurfacePageFragment>,
     knownEnd: () => number | undefined,
     consume: (paragraph: MeasurementParagraph, index: number, end: number | undefined) => ReaderMeasuredParagraphResult,
     prepareNext: () => boolean): ReaderMeasuredBatchResult {
-    return page.advanceMeasuredReadingBatch(this.paragraphs.batch, {
+    return page.advanceMeasuredReadingBatch(this.batch, {
       paragraphStart: (paragraph: MeasurementParagraph): number => paragraph.chapterStartScalar,
       knownEnd,
       consumeParagraph: consume,
@@ -244,7 +281,7 @@ export class ReaderReadingMeasurementNative {
     }
     this.measureTitle(titleRequired, title);
     // Shape the paragraph lazily when page admission reaches it.
-    for (const paragraph of this.paragraphs.batch) paragraph.nativeMeasured = false;
+    for (const paragraph of this.batch) paragraph.nativeMeasured = false;
   }
 
   readUnicode(): ReaderUnicodeMeasurement {
