@@ -16,9 +16,13 @@ function imageFileExtension(bytes: Uint8Array): string | undefined {
   return undefined;
 }
 
+class ReaderDocumentSaveState {
+  busy: boolean = false;
+}
+
 /** System save picker plus one bounded copy into the selected empty document. */
 export class ReaderDocumentSaveHost {
-  private static busy: boolean = false;
+  private static readonly state: ReaderDocumentSaveState = new ReaderDocumentSaveState();
   private readonly context: common.UIAbilityContext;
 
   constructor(context: common.UIAbilityContext) { this.context = context; }
@@ -61,8 +65,8 @@ export class ReaderDocumentSaveHost {
 
   private async save(title: string, extension: string, current: () => boolean,
     chunks: ExportChunks): Promise<ReaderDocumentSaveResult> {
-    if (!current() || ReaderDocumentSaveHost.busy) return 'cancelled';
-    ReaderDocumentSaveHost.busy = true;
+    if (!current() || ReaderDocumentSaveHost.state.busy) return 'cancelled';
+    ReaderDocumentSaveHost.state.busy = true;
     try {
       const stem = Array.from(title.replace(/[\/\\:*?"<>|\u0000-\u001f\u007f]/g, '_').trim()).slice(0, 50).join('');
       const name = stem.length === 0 || stem === '.' || stem === '..' ? 'Reader' : stem;
@@ -110,7 +114,7 @@ export class ReaderDocumentSaveHost {
     } catch (_) {
       return current() ? 'failed' : 'cancelled';
     } finally {
-      ReaderDocumentSaveHost.busy = false;
+      ReaderDocumentSaveHost.state.busy = false;
     }
   }
 }

@@ -1,11 +1,12 @@
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReadingProgressJournalStorage } from './ReadingProgressJournal';
 
 /** Production IO only; the journal/CAS owner is independently testable. */
 export class ReadingProgressIntentFile implements ReadingProgressJournalStorage {
-  private static lane: Promise<void> = Promise.resolve();
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   private readonly parent: string;
   private readonly path: string;
   private readonly current: () => boolean;
@@ -26,9 +27,7 @@ export class ReadingProgressIntentFile implements ReadingProgressJournalStorage 
     });
   }
   private assertCurrent(): void { if (!this.current()) throw new Error('READING_PROGRESS_RUNTIME_RETIRED'); }
-  private async serial<T>(work: () => Promise<T>): Promise<T> {
-    const operation = ReadingProgressIntentFile.lane.then(work);
-    ReadingProgressIntentFile.lane = operation.then((): void => {}, (): void => {});
-    return operation;
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    return ReadingProgressIntentFile.ioLane.enqueue(work);
   }
 }

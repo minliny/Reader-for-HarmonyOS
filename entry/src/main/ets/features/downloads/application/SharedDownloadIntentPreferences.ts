@@ -1,4 +1,5 @@
 import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
@@ -10,7 +11,7 @@ import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './Sh
 /** Platform persistence for accepted complete download ranges. Core remains
  * the durable chapter queue; this file stores only Reader's user intent. */
 export class SharedDownloadIntentPreferences<TSession = unknown> implements SharedDownloadIntentPersistence<TSession> {
-  private static tail: Promise<void> = Promise.resolve();
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   private readonly context: common.UIAbilityContext;
   private store?: preferences.Preferences;
 
@@ -115,9 +116,7 @@ export class SharedDownloadIntentPreferences<TSession = unknown> implements Shar
   }
 
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    const result = SharedDownloadIntentPreferences.tail.then(operation);
-    SharedDownloadIntentPreferences.tail = result.then((): void => {}, (): void => {});
-    return result;
+    return SharedDownloadIntentPreferences.ioLane.enqueue(operation);
   }
 
   private async ensureStore(): Promise<preferences.Preferences> {

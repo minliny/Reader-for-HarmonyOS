@@ -10,32 +10,36 @@ export interface ReaderKnockSharePayload {
   readonly text: string;
 }
 
+class ReaderKnockShareRuntime {
+  payload: ReaderKnockSharePayload | undefined = undefined;
+  foreground: boolean = true;
+  listener: ((target: harmonyShare.SharableTarget) => void) | undefined = undefined;
+}
+
 /**
  * Device knock-to-share adapter (`@kit.ShareKit` `harmonyShare.on('knockShare')`).
  * Registers only while a shareable book/reading payload is active in the foreground.
  */
 export class ReaderKnockShareHost {
-  private static payload: ReaderKnockSharePayload | undefined = undefined;
-  private static foreground: boolean = true;
-  private static listener: ((target: harmonyShare.SharableTarget) => void) | undefined = undefined;
+  private static readonly runtime: ReaderKnockShareRuntime = new ReaderKnockShareRuntime();
 
   static setForeground(foreground: boolean): void {
-    ReaderKnockShareHost.foreground = foreground;
+    ReaderKnockShareHost.runtime.foreground = foreground;
     ReaderKnockShareHost.syncRegistration();
   }
 
   static setPayload(payload: ReaderKnockSharePayload | undefined): void {
-    ReaderKnockShareHost.payload = payload;
+    ReaderKnockShareHost.runtime.payload = payload;
     ReaderKnockShareHost.syncRegistration();
   }
 
   static clear(): void {
-    ReaderKnockShareHost.payload = undefined;
+    ReaderKnockShareHost.runtime.payload = undefined;
     ReaderKnockShareHost.unregister();
   }
 
   private static syncRegistration(): void {
-    if (ReaderKnockShareHost.foreground && ReaderKnockShareHost.payload !== undefined) {
+    if (ReaderKnockShareHost.runtime.foreground && ReaderKnockShareHost.runtime.payload !== undefined) {
       ReaderKnockShareHost.register();
     } else {
       ReaderKnockShareHost.unregister();
@@ -43,10 +47,10 @@ export class ReaderKnockShareHost {
   }
 
   private static register(): void {
-    if (ReaderKnockShareHost.listener !== undefined) return;
+    if (ReaderKnockShareHost.runtime.listener !== undefined) return;
     if (typeof harmonyShare?.on !== 'function') return;
     const listener = (target: harmonyShare.SharableTarget): void => {
-      const current = ReaderKnockShareHost.payload;
+      const current = ReaderKnockShareHost.runtime.payload;
       if (current === undefined) return;
       try {
         const record: systemShare.SharedRecord = {
@@ -65,17 +69,17 @@ export class ReaderKnockShareHost {
     };
     try {
       harmonyShare.on('knockShare', listener);
-      ReaderKnockShareHost.listener = listener;
+      ReaderKnockShareHost.runtime.listener = listener;
     } catch (error) {
-      ReaderKnockShareHost.listener = undefined;
+      ReaderKnockShareHost.runtime.listener = undefined;
       hilog.warn(LOG_DOMAIN, 'Reader', 'KnockShare listener unavailable: %{private}s', String(error));
     }
   }
 
   private static unregister(): void {
-    const listener = ReaderKnockShareHost.listener;
+    const listener = ReaderKnockShareHost.runtime.listener;
     if (listener === undefined) return;
-    ReaderKnockShareHost.listener = undefined;
+    ReaderKnockShareHost.runtime.listener = undefined;
     try {
       harmonyShare.off('knockShare', listener);
     } catch (error) {

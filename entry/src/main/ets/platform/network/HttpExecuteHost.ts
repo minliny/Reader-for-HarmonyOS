@@ -121,6 +121,13 @@ type RcpSessionEntry = {
   closed: boolean;
 };
 
+class RcpSessionPool {
+  entry: RcpSessionEntry | undefined = undefined;
+  generation: number = 0;
+  capabilityUnavailable: boolean = false;
+  invalidationRegistered: boolean = false;
+}
+
 export class HttpExecuteHost {
   private static readonly dnsPins = new HttpDnsPinOwnership();
   private static readonly dnsHops = new HttpDnsHopQueue<NetworkTarget, HopResponse>({
@@ -133,11 +140,8 @@ export class HttpExecuteHost {
       hilog.warn(LOG_DOMAIN, 'Reader', 'DNS pin cleanup deferred');
     }),
   });
-  private static reportedDiagnostics: Set<string> = new Set();
-  private static rcpSessionEntry: RcpSessionEntry | undefined = undefined;
-  private static rcpSessionGeneration: number = 0;
-  private static rcpCapabilityUnavailable: boolean = false;
-  private static rcpInvalidationRegistered: boolean = false;
+  private static readonly reportedDiagnostics: Set<string> = new Set();
+  private static readonly rcpPool: RcpSessionPool = new RcpSessionPool();
   static readonly instance: HttpExecuteHost = new HttpExecuteHost();
   private readonly activeByRequestId = new HttpActiveRequests<DeadlineState>();
   private readonly sourceDiagnosticsByRequestId = new Map<number, SourceHttpDiagnosticRecord[]>();
@@ -708,19 +712,19 @@ export class HttpExecuteHost {
 
   static resetRcpSession(): void {
     HttpExecuteHost.retireRcpSession();
-    HttpExecuteHost.rcpCapabilityUnavailable = false;
+    HttpExecuteHost.rcpPool.capabilityUnavailable = false;
   }
 
   private static canUseRcp(): boolean {
-    if (HttpExecuteHost.rcpCapabilityUnavailable) {
+    if (HttpExecuteHost.rcpPool.capabilityUnavailable) {
       return false;
     }
     if (typeof canIUse === 'function' && !canIUse('SystemCapability.Collaboration.RemoteCommunication')) {
-      HttpExecuteHost.rcpCapabilityUnavailable = true;
+      HttpExecuteHost.rcpPool.capabilityUnavailable = true;
       return false;
     }
     if (typeof rcp?.createSession !== 'function') {
-      HttpExecuteHost.rcpCapabilityUnavailable = true;
+      HttpExecuteHost.rcpPool.capabilityUnavailable = true;
       return false;
     }
     return true;
@@ -730,13 +734,13 @@ export class HttpExecuteHost {
     if (!HttpExecuteHost.canUseRcp()) {
       return null;
     }
-    if (!HttpExecuteHost.rcpInvalidationRegistered) {
-      HttpExecuteHost.rcpInvalidationRegistered = true;
+    if (!HttpExecuteHost.rcpPool.invalidationRegistered) {
+      HttpExecuteHost.rcpPool.invalidationRegistered = true;
       registerNetworkMetadataInvalidatedListener((): void => {
         HttpExecuteHost.retireRcpSession();
       });
     }
-    const existing = HttpExecuteHost.rcpSessionEntry;
+    const existing = HttpExecuteHost.rcpPool.entry;
     if (existing !== undefined && !existing.retired) {
       existing.inFlight += 1;
       return existing;
@@ -750,12 +754,12 @@ export class HttpExecuteHost {
       });
       const entry: RcpSessionEntry = {
         session,
-        generation: ++HttpExecuteHost.rcpSessionGeneration,
+        generation: ++HttpExecuteHost.rcpPool.generation,
         inFlight: 1,
         retired: false,
         closed: false,
       };
-      HttpExecuteHost.rcpSessionEntry = entry;
+      HttpExecuteHost.rcpPool.entry = entry;
       return entry;
     } catch (error) {
       hilog.warn(LOG_DOMAIN, 'Reader', 'rcp.createSession failed, falling back to @ohos.net.http: %{private}s',
@@ -765,13 +769,13 @@ export class HttpExecuteHost {
   }
 
   private static retireRcpSession(target?: RcpSessionEntry): void {
-    const entry = target ?? HttpExecuteHost.rcpSessionEntry;
+    const entry = target ?? HttpExecuteHost.rcpPool.entry;
     if (entry === undefined) {
       return;
     }
     entry.retired = true;
-    if (HttpExecuteHost.rcpSessionEntry === entry) {
-      HttpExecuteHost.rcpSessionEntry = undefined;
+    if (HttpExecuteHost.rcpPool.entry === entry) {
+      HttpExecuteHost.rcpPool.entry = undefined;
     }
     if (entry.inFlight <= 0) {
       HttpExecuteHost.closeRcpSessionSafely(entry);

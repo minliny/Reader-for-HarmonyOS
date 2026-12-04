@@ -1,4 +1,5 @@
 import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import preferences from '@ohos.data.preferences';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -25,6 +26,14 @@ type ReadingRecordJournal = {
   elapsedMillis: number; readAt: number; operationId: string; sequence: number; receipt?: ReadingRecordReceipt;
 };
 
+class ReadingRecordProcessState {
+  readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
+  readonly storeLane: AsyncSerialLane = new AsyncSerialLane();
+  readonly unconfirmedDeviceIds: Map<string, string> = new Map();
+  retiredMemory: ReadingRecordIntent[] = [];
+  currentReceiver: ReadingRecordGateway | undefined = undefined;
+}
+
 /** One domain-local persistent pending delta across Ability/Runtime lifetimes.
  * This serial lane remains held until actual Preferences/native IO settles,
  * even when an exit-facing deadline has elapsed. No new journal races old ACKs. */
@@ -32,13 +41,7 @@ export class ReadingRecordGateway {
   private readonly runtimeOwner: ReaderRuntimeOwnerPort;
   private store: preferences.Preferences | undefined = undefined;
   private deviceIdTask: Promise<string> | undefined = undefined;
-  private static writeTail: Promise<void> = Promise.resolve();
-  // Preferences snapshots serialize with each other, but never wait on a
-  // Native ACK. A slow old receipt cannot prevent newly elapsed time staging.
-  private static storeTail: Promise<void> = Promise.resolve();
-  private static unconfirmedDeviceIds: Map<string, string> = new Map();
-  private static retiredMemory: ReadingRecordIntent[] = [];
-  private static currentReceiver: ReadingRecordGateway | undefined;
+  private static readonly shared: ReadingRecordProcessState = new ReadingRecordProcessState();
   private outboxLane: Promise<void> = Promise.resolve();
   private outboxLoaded: boolean = false;
   private pendingV1NeedsClear: boolean = false;
@@ -56,7 +59,7 @@ export class ReadingRecordGateway {
 
   constructor(runtimeOwner: ReaderRuntimeOwnerPort = getCurrentRuntimeOwner() as ReaderRuntimeOwnerPort) {
     this.runtimeOwner = runtimeOwner;
-    if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.currentReceiver = this;
+    if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.shared.currentReceiver = this;
   }
 
   /** Called by the UI clock. Ownership moves now; persistence and exact Core
@@ -64,7 +67,7 @@ export class ReadingRecordGateway {
   handoff(intent: ReadingRecordIntent): void {
     if (this.acceptedObjects.has(intent)) return;
     if (!this.stopped && isCurrentRuntimeOwner(this.runtimeOwner) &&
-      ReadingRecordGateway.retiredMemory.includes(intent)) {
+      ReadingRecordGateway.shared.retiredMemory.includes(intent)) {
       // This exact object already transferred via the predecessor carry lane.
       // Wake adoption rather than admitting a second copy before load finishes.
       this.acceptedObjects.add(intent);
@@ -77,10 +80,10 @@ export class ReadingRecordGateway {
       // to an already-running successor (which also wakes its existing drain),
       // or retain it for the next owner's normal v1/v2 recovery. Never enqueue
       // new work on the stopped Native runtime or clear elapsed time ownerless.
-      const receiver = ReadingRecordGateway.currentReceiver;
+      const receiver = ReadingRecordGateway.shared.currentReceiver;
       if (receiver !== undefined && receiver !== this && !receiver.stopped &&
         isCurrentRuntimeOwner(receiver.runtimeOwner)) receiver.handoff(intent);
-      else ReadingRecordGateway.retiredMemory.push(intent);
+      else ReadingRecordGateway.shared.retiredMemory.push(intent);
       this.acceptedObjects.add(intent);
       return;
     }
@@ -129,14 +132,14 @@ export class ReadingRecordGateway {
   stopBackground(): void {
     if (this.stopped) return;
     this.stopped = true;
-    if (ReadingRecordGateway.currentReceiver === this) ReadingRecordGateway.currentReceiver = undefined;
+    if (ReadingRecordGateway.shared.currentReceiver === this) ReadingRecordGateway.shared.currentReceiver = undefined;
     if (this.retryTimer >= 0) clearTimeout(this.retryTimer);
     this.retryTimer = -1;
     const retained = [...this.outboxTail, ...Array.from(this.inbox.values())];
     if (this.outboxActive !== undefined) retained.unshift(this.outboxActive);
     for (const intent of retained) {
-      if (!ReadingRecordGateway.retiredMemory.some((item) => item.acceptanceId === intent.acceptanceId))
-        ReadingRecordGateway.retiredMemory.push(intent);
+      if (!ReadingRecordGateway.shared.retiredMemory.some((item) => item.acceptanceId === intent.acceptanceId))
+        ReadingRecordGateway.shared.retiredMemory.push(intent);
     }
   }
 
@@ -182,18 +185,16 @@ export class ReadingRecordGateway {
       if (intent === undefined) {
         // A v1 pending journal can predate this outbox and must also recover on
         // cold startup even when no reading component has been opened.
-        const prior = ReadingRecordGateway.writeTail;
-        let release: () => void = (): void => {};
-        ReadingRecordGateway.writeTail = new Promise<void>((resolve): void => { release = resolve; });
-        await prior;
-        let stage = 'store.open';
-        try {
-          this.assertCurrent();
-          const store = await this.ensureStore();
-          stage = 'journal.read';
-          const journal = await this.readJournal(store);
-          if (journal !== undefined) await this.settleJournal(store, journal);
-        } catch (error) { throw this.diagnosticError(stage, error); } finally { release(); }
+        await ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<void> => {
+          let stage = 'store.open';
+          try {
+            this.assertCurrent();
+            const store = await this.ensureStore();
+            stage = 'journal.read';
+            const journal = await this.readJournal(store);
+            if (journal !== undefined) await this.settleJournal(store, journal);
+          } catch (error) { throw this.diagnosticError(stage, error); }
+        });
         return;
       }
       await this.accumulate(intent);
@@ -208,28 +209,26 @@ export class ReadingRecordGateway {
     }
   }
 
-  private async clearConfirmedJournal(acceptanceId: string): Promise<void> {
-    const prior = ReadingRecordGateway.writeTail;
-    let release: () => void = (): void => {};
-    ReadingRecordGateway.writeTail = new Promise<void>((resolve): void => { release = resolve; });
-    await prior;
-    try {
-      this.assertCurrent();
-      const store = await this.ensureStore();
-      const journal = await this.readJournal(store);
-      if (journal?.phase === 'confirmed' && journal.acceptanceId === acceptanceId) {
-        await this.serializedStore(async (): Promise<void> => {
-          this.assertCurrent();
-          await store.put(READING_RECORD_JOURNAL_KEY, '');
-          await store.flush();
-        });
-      }
-    } catch (error) {
+  private clearConfirmedJournal(acceptanceId: string): Promise<void> {
+    return ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<void> => {
       try {
-        hilog.warn(0x5244, 'Reader', 'Reading duration confirmed journal cleanup deferred: %{public}s',
-          this.diagnosticError('journal.clear', error).diagnostic);
-      } catch (_logError) { /* Best-effort cleanup stays non-fatal. */ }
-    } finally { release(); }
+        this.assertCurrent();
+        const store = await this.ensureStore();
+        const journal = await this.readJournal(store);
+        if (journal?.phase === 'confirmed' && journal.acceptanceId === acceptanceId) {
+          await this.serializedStore(async (): Promise<void> => {
+            this.assertCurrent();
+            await store.put(READING_RECORD_JOURNAL_KEY, '');
+            await store.flush();
+          });
+        }
+      } catch (error) {
+        try {
+          hilog.warn(0x5244, 'Reader', 'Reading duration confirmed journal cleanup deferred: %{public}s',
+            this.diagnosticError('journal.clear', error).diagnostic);
+        } catch (_logError) { /* Best-effort cleanup stays non-fatal. */ }
+      }
+    });
   }
 
   private stagePending(): Promise<void> { return this.mutateOutbox((): void => this.admitInbox()); }
@@ -327,7 +326,7 @@ export class ReadingRecordGateway {
         hilog.warn(0x5244, 'Reader', 'ReadingRecordGateway ignored corrupt delta-pending-v1 payload');
       }
     }
-    const carried = ReadingRecordGateway.retiredMemory;
+    const carried = ReadingRecordGateway.shared.retiredMemory;
     for (const intent of carried) {
       const previous = restored.find((item) => item.acceptanceId === intent.acceptanceId);
       if (previous === undefined) restored.push(intent);
@@ -357,7 +356,7 @@ export class ReadingRecordGateway {
     }
     this.outboxLoaded = true;
     for (const intent of carried) this.acceptedObjects.add(intent);
-    ReadingRecordGateway.retiredMemory = [];
+    ReadingRecordGateway.shared.retiredMemory = [];
   }
 
   private checkUnassignedIntent(intent: ReadingRecordIntent): void {
@@ -384,9 +383,7 @@ export class ReadingRecordGateway {
   }
 
   private serializedStore<T>(operation: () => Promise<T>): Promise<T> {
-    const work = ReadingRecordGateway.storeTail.then(operation);
-    ReadingRecordGateway.storeTail = work.then((): void => {}, (): void => {});
-    return work;
+    return ReadingRecordGateway.shared.storeLane.enqueue(operation);
   }
 
   /** Recency renewal uses the same durable device identity as reading time. */
@@ -402,64 +399,61 @@ export class ReadingRecordGateway {
     return new ReadingRecordIntent(util.generateRandomUUID(), normalized, elapsedMillis, readAt);
   }
 
-  async accumulate(intent: ReadingRecordIntent): Promise<ReadingRecord> {
-    const prior = ReadingRecordGateway.writeTail;
-    let release: () => void = (): void => {};
-    const tail = new Promise<void>((resolve: () => void): void => { release = resolve; });
-    ReadingRecordGateway.writeTail = tail;
-    await prior;
-    let stage = 'accumulate.owner';
-    try {
-      this.assertCurrent();
-      stage = 'store.open';
-      const store = await this.ensureStore();
-      stage = 'journal.read';
-      let journal = await this.readJournal(store);
-      if (journal !== undefined) {
-        // A competing caller can never overwrite a durable pending delta.
-        // Recover that old producer first, including after a cold Ability restart.
-        if (journal.acceptanceId === intent.acceptanceId) this.checkIntent(journal, intent);
-        const record = await this.settleJournal(store, journal);
-        if (journal.acceptanceId === intent.acceptanceId) {
-          intent.operationId = journal.operationId; intent.sequence = journal.sequence; intent.deviceId = journal.deviceId;
-          return record;
+  accumulate(intent: ReadingRecordIntent): Promise<ReadingRecord> {
+    return ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<ReadingRecord> => {
+      let stage = 'accumulate.owner';
+      try {
+        this.assertCurrent();
+        stage = 'store.open';
+        const store = await this.ensureStore();
+        stage = 'journal.read';
+        let journal = await this.readJournal(store);
+        if (journal !== undefined) {
+          // A competing caller can never overwrite a durable pending delta.
+          // Recover that old producer first, including after a cold Ability restart.
+          if (journal.acceptanceId === intent.acceptanceId) this.checkIntent(journal, intent);
+          const record = await this.settleJournal(store, journal);
+          if (journal.acceptanceId === intent.acceptanceId) {
+            intent.operationId = journal.operationId; intent.sequence = journal.sequence; intent.deviceId = journal.deviceId;
+            return record;
+          }
         }
-      }
-      stage = 'receipt.read';
-      const head = await this.readHead();
-      stage = 'receipt.check';
-      if (intent.sequence !== undefined || intent.operationId !== undefined || intent.deviceId !== undefined) {
-        // A put may reject before its side effect, or a lost flush ACK may
-        // leave no journal on read-back. Keep the complete originally assigned
-        // tuple: an absent local row is not permission to allocate a new ID.
-        journal = this.assignedJournal(intent);
-        if (head !== undefined && head.sequence > journal.sequence)
-          throw new ReadingRecordRecoveryError('blocked', '当前流水已越过这段待核对时长，最新回执无法证明它是否已累计。请继续阅读并保留记录，不能按总时长推断或重写。');
-        if (head?.sequence === journal.sequence) {
-          this.checkReceipt(head, journal);
-          journal.phase = 'confirmed'; journal.receipt = head;
-        } else if ((head?.sequence ?? 0) !== journal.sequence - 1) {
-          throw new ReadingRecordRecoveryError('blocked', '阅读时长水位与原流水不连续，无法安全继续。待核对记录已保留。');
+        stage = 'receipt.read';
+        const head = await this.readHead();
+        stage = 'receipt.check';
+        if (intent.sequence !== undefined || intent.operationId !== undefined || intent.deviceId !== undefined) {
+          // A put may reject before its side effect, or a lost flush ACK may
+          // leave no journal on read-back. Keep the complete originally assigned
+          // tuple: an absent local row is not permission to allocate a new ID.
+          journal = this.assignedJournal(intent);
+          if (head !== undefined && head.sequence > journal.sequence)
+            throw new ReadingRecordRecoveryError('blocked', '当前流水已越过这段待核对时长，最新回执无法证明它是否已累计。请继续阅读并保留记录，不能按总时长推断或重写。');
+          if (head?.sequence === journal.sequence) {
+            this.checkReceipt(head, journal);
+            journal.phase = 'confirmed'; journal.receipt = head;
+          } else if ((head?.sequence ?? 0) !== journal.sequence - 1) {
+            throw new ReadingRecordRecoveryError('blocked', '阅读时长水位与原流水不连续，无法安全继续。待核对记录已保留。');
+          }
+          await this.writeJournal(store, journal);
+          return await this.settleJournal(store, journal);
         }
+        const watermark = head?.sequence ?? 0;
+        if (!Number.isSafeInteger(watermark) || watermark >= Number.MAX_SAFE_INTEGER)
+          throw new ReadingRecordRecoveryError('blocked', '阅读时长流水号已达到上限，不能重置或继续累计。');
+        const sequence = watermark + 1;
+        stage = 'device.identity';
+        const deviceId = await this.deviceId();
+        journal = { phase: 'pending', acceptanceId: intent.acceptanceId, deviceId, bookName: intent.bookName,
+          elapsedMillis: intent.elapsedMillis, readAt: intent.readAt, operationId: `${deviceId}/${sequence}`, sequence };
+        intent.operationId = journal.operationId; intent.sequence = sequence; intent.deviceId = deviceId;
+        // Persist this exact value before any Core mutation. A lost local flush
+        // does not permit a second native identity or a different pending value.
         await this.writeJournal(store, journal);
         return await this.settleJournal(store, journal);
+      } catch (error) {
+        throw this.diagnosticError(stage, error);
       }
-      const watermark = head?.sequence ?? 0;
-      if (!Number.isSafeInteger(watermark) || watermark >= Number.MAX_SAFE_INTEGER)
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长流水号已达到上限，不能重置或继续累计。');
-      const sequence = watermark + 1;
-      stage = 'device.identity';
-      const deviceId = await this.deviceId();
-      journal = { phase: 'pending', acceptanceId: intent.acceptanceId, deviceId, bookName: intent.bookName,
-        elapsedMillis: intent.elapsedMillis, readAt: intent.readAt, operationId: `${deviceId}/${sequence}`, sequence };
-      intent.operationId = journal.operationId; intent.sequence = sequence; intent.deviceId = deviceId;
-      // Persist this exact value before any Core mutation. A lost local flush
-      // does not permit a second native identity or a different pending value.
-      await this.writeJournal(store, journal);
-      return await this.settleJournal(store, journal);
-    } catch (error) {
-      throw this.diagnosticError(stage, error);
-    } finally { release(); }
+    });
   }
 
   private async settleJournal(store: preferences.Preferences, journal: ReadingRecordJournal): Promise<ReadingRecord> {
@@ -652,7 +646,7 @@ export class ReadingRecordGateway {
       const store = await this.ensureStore();
       const existing = ((await store.get(READING_RECORD_DEVICE_ID_KEY, '')) as string).trim();
       this.assertCurrent();
-      const pending = ReadingRecordGateway.unconfirmedDeviceIds.get(filesDir);
+      const pending = ReadingRecordGateway.shared.unconfirmedDeviceIds.get(filesDir);
       if (pending === undefined && existing.length > 0) return existing;
       if (pending !== undefined && existing.length > 0 && existing !== pending) {
         throw new Error('READING_RECORD_DEVICE_ID_CONFLICT');
@@ -660,10 +654,10 @@ export class ReadingRecordGateway {
       const original = pending ?? `harmony-${util.generateRandomUUID()}`;
       // A cached read can observe a put with an unknown flush outcome. The
       // whole process shares one lane and continues the exact same identity.
-      ReadingRecordGateway.unconfirmedDeviceIds.set(filesDir, original);
+      ReadingRecordGateway.shared.unconfirmedDeviceIds.set(filesDir, original);
       await store.put(READING_RECORD_DEVICE_ID_KEY, original);
       await store.flush();
-      ReadingRecordGateway.unconfirmedDeviceIds.delete(filesDir);
+      ReadingRecordGateway.shared.unconfirmedDeviceIds.delete(filesDir);
       return original;
     });
   }

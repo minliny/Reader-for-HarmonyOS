@@ -16,11 +16,20 @@ interface MangaPreparationState {
   failure?: string;
 }
 
+class SessionEpochClock {
+  last: number = 0;
+
+  next(now: number): number {
+    this.last = Math.max(this.last + 1, now * 1024);
+    return this.last;
+  }
+}
+
 /** Reader's chapter intentions only. The existing Runtime owns request lanes,
  * durable bytes, decode reuse, disk limits and offline validation. */
 export class MangaChapterPreparationCoordinator {
-  private static owners: WeakMap<ReadingGatewayRuntime, MangaChapterPreparationCoordinator> = new WeakMap();
-  private static lastSessionEpoch: number = 0;
+  private static readonly owners: WeakMap<ReadingGatewayRuntime, MangaChapterPreparationCoordinator> = new WeakMap();
+  private static readonly epochClock: SessionEpochClock = new SessionEpochClock();
   private readonly runtime: ReadingGatewayRuntime;
   private readonly gateway: MangaSessionGateway;
   private readonly resources: MangaResourceGateway;
@@ -65,8 +74,7 @@ export class MangaChapterPreparationCoordinator {
         const runtimeEpoch = await this.gateway.sessionRuntime(admitted);
         this.assertCurrent(admitted);
         this.closed = false; this.sessionRevision++;
-        MangaChapterPreparationCoordinator.lastSessionEpoch = Math.max(MangaChapterPreparationCoordinator.lastSessionEpoch + 1, Date.now() * 1024);
-        this.sessionEpoch = MangaChapterPreparationCoordinator.lastSessionEpoch;
+        this.sessionEpoch = MangaChapterPreparationCoordinator.epochClock.next(Date.now());
         this.runtimeEpoch = runtimeEpoch;
       }
       const state = this.state(chapter, totalPages, contentCurrent, allowNetwork);

@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -36,6 +37,10 @@ const METHODS: BookshelfManagementMethod[] = ['book-group.create', 'book-group.u
  * The original management orchestrator owns business serialization. This IO
  * lane protects its original tuple across Runtime and process replacement;
  * it never infers a write receipt from current group/book list values. */
+class BookshelfManagementWarmCache {
+  warm: BookshelfManagementIntent | undefined = undefined;
+}
+
 export class BookshelfManagementIntentStore {
   private static readonly retained: WeakMap<ReaderRuntimeOwner, BookshelfManagementIntentStore> = new WeakMap();
   static forRuntime(owner: ReaderRuntimeOwner): BookshelfManagementIntentStore {
@@ -44,15 +49,15 @@ export class BookshelfManagementIntentStore {
     if (store === undefined) { store = new BookshelfManagementIntentStore(owner); this.retained.set(owner, store); }
     return store;
   }
-  private static tail: Promise<void> = Promise.resolve();
-  private static warm: BookshelfManagementIntent | undefined;
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
+  private static readonly cache: BookshelfManagementWarmCache = new BookshelfManagementWarmCache();
   private readonly owner: ReaderRuntimeOwner;
   private state: BookshelfManagementMutationState = { confirmation: 'undispatched', blocked: false,
     canContinueOriginal: false, message: '' };
   constructor(owner: ReaderRuntimeOwner) { this.owner = owner; }
   snapshot(): BookshelfManagementMutationState { return { ...this.state }; }
   original(): BookshelfManagementIntent | undefined {
-    const value = BookshelfManagementIntentStore.warm;
+    const value = BookshelfManagementIntentStore.cache.warm;
     return value?.operationId === this.state.operationId ? JSON.parse(JSON.stringify(value)) as BookshelfManagementIntent : undefined;
   }
 
@@ -83,12 +88,12 @@ export class BookshelfManagementIntentStore {
         await this.write(intent);
         this.assertCurrent(admitted);
       } catch (preDispatchError) {
-        if (BookshelfManagementIntentStore.warm?.operationId === intent.operationId) {
-          BookshelfManagementIntentStore.warm = undefined;
+        if (BookshelfManagementIntentStore.cache.warm?.operationId === intent.operationId) {
+          BookshelfManagementIntentStore.cache.warm = undefined;
         }
         throw preDispatchError as Error;
       }
-      BookshelfManagementIntentStore.warm = intent; this.pending(intent);
+      BookshelfManagementIntentStore.cache.warm = intent; this.pending(intent);
       let dispatched = false;
       try {
         const event = await this.owner.request('bookshelf.management.mutation.apply', this.params(intent), {
@@ -123,7 +128,7 @@ export class BookshelfManagementIntentStore {
       this.assertCurrent(admitted); let intent: BookshelfManagementIntent | undefined;
       try { intent = await this.load(); }
       catch (error) {
-        const known = BookshelfManagementIntentStore.warm?.terminal?.['outcome'];
+        const known = BookshelfManagementIntentStore.cache.warm?.terminal?.['outcome'];
         this.state.confirmation = known === 'applied' ? 'confirmed' : known === 'rejected' ? 'undispatched' : 'unknown';
         this.state.blocked = true; this.state.canContinueOriginal = false;
         this.state.message = (error as Error).message; throw error as Error;
@@ -228,7 +233,7 @@ export class BookshelfManagementIntentStore {
     confirmation: 'confirmed' | 'undispatched'): Promise<void> {
     this.state.confirmation = confirmation; this.state.canContinueOriginal = false;
     const terminal: BookshelfManagementIntent = { ...intent, terminal: receipt as unknown as JsonObject };
-    BookshelfManagementIntentStore.warm = terminal;
+    BookshelfManagementIntentStore.cache.warm = terminal;
     try {
       // Preserve the actual qualified receipt if cleanup ACK is lost. An ACK
       // already obtained from original Runtime remains truth after retirement.
@@ -276,9 +281,9 @@ export class BookshelfManagementIntentStore {
         disk = undefined;
       }
     }
-    const warm = BookshelfManagementIntentStore.warm;
+    const warm = BookshelfManagementIntentStore.cache.warm;
     if (warm !== undefined && disk !== undefined && !this.same(warm, disk)) throw new Error('原分组暖状态与持久记录冲突，禁止覆盖');
-    const result = warm ?? disk; BookshelfManagementIntentStore.warm = result; return result;
+    const result = warm ?? disk; BookshelfManagementIntentStore.cache.warm = result; return result;
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
@@ -296,12 +301,12 @@ export class BookshelfManagementIntentStore {
   }
   private async clear(intent: BookshelfManagementIntent): Promise<void> {
     this.assertCurrent();
-    if (BookshelfManagementIntentStore.warm === undefined || !this.same(BookshelfManagementIntentStore.warm, intent))
+    if (BookshelfManagementIntentStore.cache.warm === undefined || !this.same(BookshelfManagementIntentStore.cache.warm, intent))
       throw new Error('旧分组状态不能清除当前操作');
     await this.replace(''); this.assertCurrent();
-    if (BookshelfManagementIntentStore.warm === undefined || !this.same(BookshelfManagementIntentStore.warm, intent))
+    if (BookshelfManagementIntentStore.cache.warm === undefined || !this.same(BookshelfManagementIntentStore.cache.warm, intent))
       throw new Error('清理状态与当前操作不符');
-    BookshelfManagementIntentStore.warm = undefined;
+    BookshelfManagementIntentStore.cache.warm = undefined;
   }
   private async clearKnownNotDispatched(intent: BookshelfManagementIntent): Promise<void> {
     this.state.confirmation = 'undispatched'; this.state.canContinueOriginal = false;
@@ -339,9 +344,7 @@ export class BookshelfManagementIntentStore {
     return error !== null && typeof error === 'object' && typeof (error as JsonObject)['message'] === 'string' ?
       (error as JsonObject)['message'] as string : '分组操作未生效';
   }
-  private async serial<T>(work: () => Promise<T>): Promise<T> {
-    const prior = BookshelfManagementIntentStore.tail; let release: (() => void) | undefined;
-    BookshelfManagementIntentStore.tail = new Promise<void>((resolve): void => { release = resolve; });
-    await prior; try { return await work(); } finally { release?.(); }
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    return BookshelfManagementIntentStore.ioLane.enqueue(work);
   }
 }

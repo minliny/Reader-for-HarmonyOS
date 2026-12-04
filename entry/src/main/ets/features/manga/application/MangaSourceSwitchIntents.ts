@@ -1,5 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
@@ -42,7 +43,7 @@ export class MangaSwitchRecoveryError extends Error {
  * writes can settle only from the original live response. Modern writes can
  * also settle from the exact Core receipt, without replay or shelf inference. */
 export class MangaSourceSwitchIntents {
-  private static tail: Promise<void> = Promise.resolve();
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   private static readonly warm: Map<string, MangaSwitchIntent[]> = new Map();
   private static readonly confirmedCleanup: Map<string, Set<string>> = new Map();
   private readonly runtime: ReaderRuntimeOwner;
@@ -310,9 +311,7 @@ export class MangaSourceSwitchIntents {
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
-    const result = MangaSourceSwitchIntents.tail.then(work);
-    MangaSourceSwitchIntents.tail = result.then((): void => {}, (): void => {});
-    return result;
+    return MangaSourceSwitchIntents.ioLane.enqueue(work);
   }
 
   private current(): boolean { return ReaderRuntimeOwner.isCurrent(this.runtime); }

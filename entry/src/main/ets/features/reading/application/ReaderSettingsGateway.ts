@@ -1,4 +1,5 @@
 import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -34,14 +35,18 @@ export interface ReaderSettingsWriteFacts {
 /** App-local whole-snapshot setters share one actual Preferences-file lane
  * across Ability/Runtime owners. Current presentation and flush ACK are
  * independent facts; an unknown flush never authorizes old compensation. */
+class ReaderSettingsGatewayState {
+  readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
+  accepted: ReaderSettingsSnapshot | undefined = undefined;
+  saved: ReaderSettingsSnapshot | undefined = undefined;
+  acceptedRevision: number = 0;
+  savedRevision: number = 0;
+}
+
 export class ReaderSettingsGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private store: preferences.Preferences | undefined = undefined;
-  private static writeTail: Promise<void> = Promise.resolve();
-  private static accepted: ReaderSettingsSnapshot | undefined;
-  private static saved: ReaderSettingsSnapshot | undefined;
-  private static acceptedRevision: number = 0;
-  private static savedRevision: number = 0;
+  private static readonly state: ReaderSettingsGatewayState = new ReaderSettingsGatewayState();
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtimeOwner = runtimeOwner;
@@ -49,16 +54,16 @@ export class ReaderSettingsGateway {
 
   /** Last admitted application snapshot, available before the reader's first build. */
   current(): ReaderSettingsSnapshot | undefined {
-    const snapshot = ReaderSettingsGateway.accepted;
+    const snapshot = ReaderSettingsGateway.state.accepted;
     return snapshot === undefined ? undefined : copyReaderSettingsSnapshot(snapshot);
   }
 
   writeFacts(): ReaderSettingsWriteFacts {
-    return { acceptedRevision: ReaderSettingsGateway.acceptedRevision,
-      savedRevision: ReaderSettingsGateway.savedRevision,
-      pendingReconciliation: ReaderSettingsGateway.acceptedRevision !== ReaderSettingsGateway.savedRevision,
-      accepted: this.current(), saved: ReaderSettingsGateway.saved === undefined ? undefined :
-        copyReaderSettingsSnapshot(ReaderSettingsGateway.saved) };
+    return { acceptedRevision: ReaderSettingsGateway.state.acceptedRevision,
+      savedRevision: ReaderSettingsGateway.state.savedRevision,
+      pendingReconciliation: ReaderSettingsGateway.state.acceptedRevision !== ReaderSettingsGateway.state.savedRevision,
+      accepted: this.current(), saved: ReaderSettingsGateway.state.saved === undefined ? undefined :
+        copyReaderSettingsSnapshot(ReaderSettingsGateway.state.saved) };
   }
 
   async load(): Promise<ReaderSettingsSnapshot> {
@@ -140,45 +145,31 @@ export class ReaderSettingsGateway {
   async retryAccepted(isAdmitted?: () => boolean): Promise<ReaderSettingsSnapshot> {
     const snapshot = this.current();
     if (snapshot === undefined) return this.load();
-    const revision = ReaderSettingsGateway.acceptedRevision;
-    return this.update(snapshot, false, (): boolean => revision === ReaderSettingsGateway.acceptedRevision && isAdmitted?.() !== false);
+    const revision = ReaderSettingsGateway.state.acceptedRevision;
+    return this.update(snapshot, false, (): boolean => revision === ReaderSettingsGateway.state.acceptedRevision && isAdmitted?.() !== false);
   }
 
   /** Initial migration and writes reuse the same file-local lane. Retirement
    * rejects first dispatch, while an actual put retains the lane through flush. */
-  private async withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
-    const previousUpdate = ReaderSettingsGateway.writeTail;
-    let releaseUpdate: (() => void) | undefined = undefined;
-    const nextUpdate = new Promise<void>((resolve: () => void): void => {
-      releaseUpdate = resolve;
-    });
-    ReaderSettingsGateway.writeTail = nextUpdate;
-    await previousUpdate;
-
-    try {
-      return await operation();
-    } finally {
-      if (releaseUpdate !== undefined) {
-        releaseUpdate();
-      }
-    }
+  private withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
+    return ReaderSettingsGateway.state.writeLane.enqueue(operation);
   }
 
   private async readSnapshot(store: preferences.Preferences, isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
     const fallback = createDefaultReaderSettingsSnapshot();
     const raw = (await store.get(READER_SETTINGS_SNAPSHOT_KEY, '')) as string;
     this.assertAdmitted(isCurrentOwner);
-    if (raw.length === 0) { ReaderSettingsGateway.accepted = fallback; return copyReaderSettingsSnapshot(fallback); }
+    if (raw.length === 0) { ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback); }
     let decoded: ReaderSettingsSnapshot | ReaderSettingsSnapshotV4 | ReaderSettingsSnapshotV3 | ReaderSettingsSnapshotV2 | ReaderSettingsSnapshotV1;
     try {
       decoded = JSON.parse(raw) as
         ReaderSettingsSnapshot | ReaderSettingsSnapshotV4 | ReaderSettingsSnapshotV3 | ReaderSettingsSnapshotV2 | ReaderSettingsSnapshotV1;
     } catch (_) {
-      ReaderSettingsGateway.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
+      ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
     }
     const normalized = normalizeReaderSettingsSnapshot(decoded);
     this.assertAdmitted(isCurrentOwner);
-    ReaderSettingsGateway.accepted = copyReaderSettingsSnapshot(normalized);
+    ReaderSettingsGateway.state.accepted = copyReaderSettingsSnapshot(normalized);
     if (decoded !== null && decoded.version !== 5) {
       try { await this.writeSnapshot(store, normalized); }
       catch (_) { /* Usable migrated choice retained; real write facts stay unknown. */ }
@@ -187,14 +178,14 @@ export class ReaderSettingsGateway {
   }
 
   private async writeSnapshot(store: preferences.Preferences, snapshot: ReaderSettingsSnapshot): Promise<ReaderSettingsSnapshot> {
-    if (ReaderSettingsGateway.acceptedRevision >= Number.MAX_SAFE_INTEGER)
+    if (ReaderSettingsGateway.state.acceptedRevision >= Number.MAX_SAFE_INTEGER)
       throw new Error('READER_SETTINGS_REVISION_EXHAUSTED');
-    const revision = ++ReaderSettingsGateway.acceptedRevision;
-    ReaderSettingsGateway.accepted = copyReaderSettingsSnapshot(snapshot);
+    const revision = ++ReaderSettingsGateway.state.acceptedRevision;
+    ReaderSettingsGateway.state.accepted = copyReaderSettingsSnapshot(snapshot);
     await store.put(READER_SETTINGS_SNAPSHOT_KEY, JSON.stringify(snapshot));
     await store.flush();
-    ReaderSettingsGateway.saved = copyReaderSettingsSnapshot(snapshot);
-    ReaderSettingsGateway.savedRevision = revision;
+    ReaderSettingsGateway.state.saved = copyReaderSettingsSnapshot(snapshot);
+    ReaderSettingsGateway.state.savedRevision = revision;
     return copyReaderSettingsSnapshot(snapshot);
   }
 

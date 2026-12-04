@@ -32,11 +32,15 @@ const DEFAULT_CHAPTER_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_GLOBAL_MAX_COUNT = 256;
 const DEFAULT_GLOBAL_MAX_BYTES = 128 * 1024 * 1024;
 
+class MangaTileBudgetPool {
+  clock: number = 0;
+  budgetDivisor: number = 1;
+}
+
 /** One chapter's completed display leases. This is a Reader lifetime owner. */
 export class MangaRetainedTileCache {
   private static readonly liveCaches: Set<MangaRetainedTileCache> = new Set();
-  private static clock: number = 0;
-  private static budgetDivisor: number = 1;
+  private static readonly pool: MangaTileBudgetPool = new MangaTileBudgetPool();
 
   private readonly completed: Map<string, MangaTile> = new Map();
   private readonly records: Map<string, RetainedTileRecord> = new Map();
@@ -65,7 +69,7 @@ export class MangaRetainedTileCache {
   }
 
   private static pressureLimit(limit: number): number {
-    return Math.max(1, Math.floor(limit / MangaRetainedTileCache.budgetDivisor));
+    return Math.max(1, Math.floor(limit / MangaRetainedTileCache.pool.budgetDivisor));
   }
 
   private static bytes(tile: MangaTile): number {
@@ -104,7 +108,7 @@ export class MangaRetainedTileCache {
   get(key: string): MangaTile | undefined {
     const tile = this.completed.get(key), record = this.records.get(key);
     if (tile === undefined || record === undefined) return undefined;
-    record.lastUsed = ++MangaRetainedTileCache.clock;
+    record.lastUsed = ++MangaRetainedTileCache.pool.clock;
     // Map insertion order is also the local LRU order, which makes the normal
     // chapter eviction path allocation-free.
     this.completed.delete(key); this.completed.set(key, tile);
@@ -121,13 +125,13 @@ export class MangaRetainedTileCache {
     }
     const previous = this.records.get(key);
     if (previous !== undefined && previous.tile === tile) {
-      previous.lastUsed = ++MangaRetainedTileCache.clock;
+      previous.lastUsed = ++MangaRetainedTileCache.pool.clock;
       this.completed.delete(key); this.completed.set(key, tile);
       this.records.delete(key); this.records.set(key, previous);
       return true;
     }
     const record: RetainedTileRecord = { key, tile, bytes: MangaRetainedTileCache.bytes(tile), ordinal: tile.ordinal,
-      lastUsed: ++MangaRetainedTileCache.clock };
+      lastUsed: ++MangaRetainedTileCache.pool.clock };
     const chapterCount = MangaRetainedTileCache.pressureLimit(this.chapterMaxCount);
     const chapterBytes = MangaRetainedTileCache.pressureLimit(this.chapterMaxBytes);
     const globalBytes = MangaRetainedTileCache.pressureLimit(this.globalMaxBytes);
@@ -186,7 +190,7 @@ export class MangaRetainedTileCache {
 
   /** Protected leases can outlive a budget change. New leases obey the reduced budget. */
   static setMemoryBudget(level: 'normal' | 'low' | 'critical'): void {
-    MangaRetainedTileCache.budgetDivisor = level === 'critical' ? 4 : level === 'low' ? 2 : 1;
+    MangaRetainedTileCache.pool.budgetDivisor = level === 'critical' ? 4 : level === 'low' ? 2 : 1;
   }
 
   private removeRecord(record: RetainedTileRecord): void {

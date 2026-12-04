@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import fileIo from '@ohos.file.fs';
@@ -40,10 +41,14 @@ interface QualifiedSubscriptionPlan { runtime: ReadingGatewayRuntime; fingerprin
 /** Single complete accepted delta over the existing AtomicFile primitive. The
  * static IO lane and warm tuple outlive Runtime replacement. Never evict an
  * unknown tuple, infer persistence from readText, or replace it with a draft. */
+class RulesMutationWarmCache {
+  planCache: QualifiedSubscriptionPlan | undefined = undefined;
+  warm: RulesMutationIntent | undefined = undefined;
+}
+
 export class RulesMutationIntentStore {
-  private static tail: Promise<void> = Promise.resolve();
-  private static planCache: QualifiedSubscriptionPlan | undefined;
-  private static warm: RulesMutationIntent | undefined;
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
+  private static readonly cache: RulesMutationWarmCache = new RulesMutationWarmCache();
   private readonly runtime: ReadingGatewayRuntime;
   private acceptedIntent: RulesMutationIntent | undefined;
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
@@ -51,11 +56,11 @@ export class RulesMutationIntentStore {
   async load(): Promise<RulesMutationIntent | undefined> {
     return this.serial(async (): Promise<RulesMutationIntent | undefined> => {
       this.assertCurrent(); const disk = await this.read(); this.assertCurrent();
-      const warm = RulesMutationIntentStore.warm;
+      const warm = RulesMutationIntentStore.cache.warm;
       if (warm !== undefined && disk !== undefined && !this.same(warm, disk) && !this.previousOf(disk, warm)) throw new Error('规则原记录与暖状态冲突，不能覆盖');
       const intent = warm ?? disk;
       if (intent !== undefined) { await this.validateSubscription(intent); await this.validateIntegrity(intent,intent===warm); }
-      RulesMutationIntentStore.warm = intent; return intent;
+      RulesMutationIntentStore.cache.warm = intent; return intent;
     });
   }
   async accept(label: string, method: string, params: JsonObject,
@@ -63,7 +68,7 @@ export class RulesMutationIntentStore {
     return this.serial(async (): Promise<RulesMutationIntent> => {
       this.assertCurrent(); if (!admitted()) throw new Error('规则操作已退役，未接受');
       const disk = await this.read(); this.assertCurrent();
-      if (disk !== undefined || RulesMutationIntentStore.warm !== undefined) throw new Error('上一规则原操作仍需核对，不能接受另一草稿');
+      if (disk !== undefined || RulesMutationIntentStore.cache.warm !== undefined) throw new Error('上一规则原操作仍需核对，不能接受另一草稿');
       if (!RULES_MUTATION_METHODS.includes(method)) throw new Error('不属于已登记的有限规则命令');
       const fixed = JSON.parse(JSON.stringify(params)) as JsonObject;
       const head = await queryHead(); this.assertCurrent(); if (!admitted()) throw new Error('规则操作已退役，未接受');
@@ -73,7 +78,7 @@ export class RulesMutationIntentStore {
         sequence, label, mutation: { method, params: fixed },
         subscription: subscription === undefined ? undefined : JSON.parse(JSON.stringify(subscription)) as RuleSubscriptionJourney };
       await this.write(intent);
-      RulesMutationIntentStore.warm = intent;
+      RulesMutationIntentStore.cache.warm = intent;
       this.acceptedIntent = intent;
       return intent;
     });
@@ -88,13 +93,13 @@ export class RulesMutationIntentStore {
       if (journey === undefined || journey.cursor + 1 >= journey.steps.length || head !== intent.sequence ||
         !Number.isSafeInteger(head) || head >= Number.MAX_SAFE_INTEGER) throw new Error('订阅原流水不能推进');
       const disk = await this.read(); this.assertCurrent(); if (!admitted()) throw new Error('订阅旅程已退役');
-      const warm = RulesMutationIntentStore.warm;
+      const warm = RulesMutationIntentStore.cache.warm;
       if ((disk !== undefined && !this.same(disk, intent)) || (warm !== undefined && !this.same(warm, intent))) throw new Error('不能覆盖另一订阅原操作');
       const binding = receipt['binding'] as JsonObject;
       if (binding?.['operationId'] !== intent.operationId || binding['sequence'] !== intent.sequence ||
         receipt['method'] !== intent.mutation.method || !['applied','rejected'].includes(receipt['outcome'] as string)) throw new Error('订阅推进缺少原精确回执');
       const cursor = journey.cursor + 1, step = journey.steps[cursor], sequence = head + 1;
-      const cache=RulesMutationIntentStore.planCache;
+      const cache=RulesMutationIntentStore.cache.planCache;
       if(journey.plan!==undefined && (cache?.value.id!==journey.plan.id || cache.fingerprint!==journey.plan.fingerprint ||
         JSON.stringify(step.params)!==cache.params[cursor])) throw new Error('订阅下一固定步骤遭到修改，已保留原流水');
       const settled=this.settled(journey);
@@ -107,7 +112,7 @@ export class RulesMutationIntentStore {
           operationId: intent.operationId, sequence: intent.sequence, method: intent.mutation.method,
           outcome: receipt['outcome'] as 'applied' | 'rejected', data: receipt['data'] as JsonObject, receipt }] } };
       await this.write(next);
-      RulesMutationIntentStore.warm = next; this.acceptedIntent = next;
+      RulesMutationIntentStore.cache.warm = next; this.acceptedIntent = next;
       return next;
     });
   }
@@ -116,9 +121,9 @@ export class RulesMutationIntentStore {
       this.assertCurrent(); if (!admitted()) throw new Error('规则服务已退役');
       const disk = await this.read(); this.assertCurrent(); if (!admitted()) throw new Error('规则服务已退役');
       if ((disk !== undefined && !this.same(disk, intent) && !this.previousOf(disk, intent)) ||
-        (RulesMutationIntentStore.warm !== undefined && !this.same(RulesMutationIntentStore.warm, intent))) throw new Error('旧规则记录不能覆盖新原操作');
+        (RulesMutationIntentStore.cache.warm !== undefined && !this.same(RulesMutationIntentStore.cache.warm, intent))) throw new Error('旧规则记录不能覆盖新原操作');
       await this.write(intent);
-      RulesMutationIntentStore.warm = intent;
+      RulesMutationIntentStore.cache.warm = intent;
     });
   }
   /** Caller supplies actual exact Core terminal receipt or original branded
@@ -126,10 +131,10 @@ export class RulesMutationIntentStore {
   async clear(intent: RulesMutationIntent, terminal?: JsonObject): Promise<void> {
     await this.serial(async (): Promise<void> => {
       this.assertCurrent(); const disk = await this.read(); this.assertCurrent();
-      let warm = RulesMutationIntentStore.warm;
+      let warm = RulesMutationIntentStore.cache.warm;
       if ((disk !== undefined && !this.same(disk, intent)) || (warm !== undefined && !this.same(warm, intent))) throw new Error('旧规则服务不能清除新原操作');
       if (terminal !== undefined) {
-        warm = { ...intent, terminal, recordFingerprint: undefined }; RulesMutationIntentStore.warm = warm;
+        warm = { ...intent, terminal, recordFingerprint: undefined }; RulesMutationIntentStore.cache.warm = warm;
       }
       try { await this.replace(''); }
       catch (error) {
@@ -139,9 +144,9 @@ export class RulesMutationIntentStore {
         throw error;
       }
       this.assertCurrent();
-      if (RulesMutationIntentStore.warm !== warm) throw new Error('规则清理回执已退役');
-      RulesMutationIntentStore.warm = undefined;
-      RulesMutationIntentStore.planCache = undefined;
+      if (RulesMutationIntentStore.cache.warm !== warm) throw new Error('规则清理回执已退役');
+      RulesMutationIntentStore.cache.warm = undefined;
+      RulesMutationIntentStore.cache.planCache = undefined;
       await fileIo.unlink(this.planPath()).catch((): void => {});
     });
   }
@@ -151,18 +156,16 @@ export class RulesMutationIntentStore {
   async retainTerminal(intent: RulesMutationIntent, terminal: JsonObject): Promise<void> {
     await this.serial(async (): Promise<void> => {
       this.assertCurrent(); const disk=await this.read();this.assertCurrent();
-      const warm=RulesMutationIntentStore.warm;
+      const warm=RulesMutationIntentStore.cache.warm;
       if ((disk!==undefined && !this.same(disk,intent)) || (warm!==undefined && !this.same(warm,intent)))
         throw new Error('旧书源清理不能替换新原操作');
       const retained={...intent,terminal,recordFingerprint:undefined};
-      RulesMutationIntentStore.warm=retained;this.acceptedIntent=retained;
+      RulesMutationIntentStore.cache.warm=retained;this.acceptedIntent=retained;
       await this.write(retained);
     });
   }
-  private async serial<T>(operation: () => Promise<T>): Promise<T> {
-    const prior = RulesMutationIntentStore.tail; let release: (() => void) | undefined;
-    RulesMutationIntentStore.tail = new Promise<void>((resolve): void => { release = resolve; });
-    await prior; try { return await operation(); } finally { release?.(); }
+  private serial<T>(operation: () => Promise<T>): Promise<T> {
+    return RulesMutationIntentStore.ioLane.enqueue(operation);
   }
   private async read(): Promise<RulesMutationIntent | undefined> {
     let raw: string;
@@ -242,20 +245,20 @@ export class RulesMutationIntentStore {
   }
   private async ensurePlan(intent: RulesMutationIntent): Promise<void> {
     const j=intent.subscription; if (j===undefined) return;
-    let cache=RulesMutationIntentStore.planCache;
+    let cache=RulesMutationIntentStore.cache.planCache;
     if (j.plan===undefined) {
       this.validatePlan(j.kind,j.steps,j.localFailures);
       const plan: RuleSubscriptionPlan={version:1,id:intent.operationId,kind:j.kind,steps:j.steps,localFailures:j.localFailures};
       const raw=JSON.stringify(plan),fingerprint=await sha256Hex(raw); this.assertCurrent();
       j.plan={id:plan.id,fingerprint};j.settled=this.settled(j);j.facts=j.facts.slice(-1);
       intent.recordFingerprint=undefined;this.freezePlan(plan);
-      cache={runtime:this.runtime,fingerprint,value:plan,raw,params:plan.steps.map(step=>JSON.stringify(step.params)),durable:false};RulesMutationIntentStore.planCache=cache;
+      cache={runtime:this.runtime,fingerprint,value:plan,raw,params:plan.steps.map(step=>JSON.stringify(step.params)),durable:false};RulesMutationIntentStore.cache.planCache=cache;
     } else if (cache?.value.id===j.plan.id && cache.fingerprint===j.plan.fingerprint && cache.runtime!==this.runtime) {
       // A warm accepted plan whose ACK was lost retains its exact immutable raw
       // across Runtime handoff. Successor re-persists it, never borrows old IO.
-      cache={...cache,runtime:this.runtime,durable:false};RulesMutationIntentStore.planCache=cache;
+      cache={...cache,runtime:this.runtime,durable:false};RulesMutationIntentStore.cache.planCache=cache;
     } else if (cache?.value.id!==j.plan.id || cache.fingerprint!==j.plan.fingerprint) {
-      await this.hydratePlan(intent);cache=RulesMutationIntentStore.planCache;
+      await this.hydratePlan(intent);cache=RulesMutationIntentStore.cache.planCache;
     }
     if (cache===undefined) throw new Error('订阅固定计划尚未核定');
     // A matching read is qualification, never a durable ACK. Cold retry and a
@@ -267,14 +270,14 @@ export class RulesMutationIntentStore {
   private async hydratePlan(intent: RulesMutationIntent): Promise<void> {
     const j=intent.subscription; if (j?.plan===undefined) return;
     if (typeof j.plan.id!=='string' || !/^[0-9a-f]{64}$/.test(j.plan.fingerprint)) throw new Error('订阅固定计划身份无效');
-    let cache=RulesMutationIntentStore.planCache;
+    let cache=RulesMutationIntentStore.cache.planCache;
     if (cache?.runtime!==this.runtime || cache.value.id!==j.plan.id || cache.fingerprint!==j.plan.fingerprint) {
       let raw: string;try { raw=await fileIo.readText(this.planPath()); } catch (_) { throw new Error('订阅完整计划暂时不可读，已保留原流水'); }
       const value=JSON.parse(raw) as RuleSubscriptionPlan;
       if (value.version!==1 || value.id!==j.plan.id || value.kind!==j.kind || await sha256Hex(raw)!==j.plan.fingerprint)
         throw new Error('订阅固定完整计划损坏，已保留且停止新写入');
       this.validatePlan(value.kind,value.steps,value.localFailures);this.freezePlan(value);
-      cache={runtime:this.runtime,fingerprint:j.plan.fingerprint,value,raw,params:value.steps.map(step=>JSON.stringify(step.params)),durable:false};RulesMutationIntentStore.planCache=cache;
+      cache={runtime:this.runtime,fingerprint:j.plan.fingerprint,value,raw,params:value.steps.map(step=>JSON.stringify(step.params)),durable:false};RulesMutationIntentStore.cache.planCache=cache;
     }
     if(cache===undefined)throw new Error('订阅固定计划尚未核定');
     j.steps=cache.value.steps;j.localFailures=cache.value.localFailures;
@@ -317,7 +320,7 @@ export class RulesMutationIntentStore {
     if (a.operationId!==b.operationId || a.sequence!==b.sequence || a.label!==b.label || JSON.stringify(a.mutation)!==JSON.stringify(b.mutation)) return false;
     const x=a.subscription,y=b.subscription;
     if(x!==undefined && y!==undefined && (x.plan===undefined)!==(y.plan===undefined)) {
-      const legacy=x.plan===undefined?x:y,modern=x.plan===undefined?y:x,cache=RulesMutationIntentStore.planCache,ref=modern.plan;
+      const legacy=x.plan===undefined?x:y,modern=x.plan===undefined?y:x,cache=RulesMutationIntentStore.cache.planCache,ref=modern.plan;
       if(ref===undefined || cache===undefined || cache.value.id!==ref.id || cache.fingerprint!==ref.fingerprint || legacy.cursor!==modern.cursor ||
         cache.raw!==JSON.stringify({version:1,id:ref.id,kind:legacy.kind,steps:legacy.steps,localFailures:legacy.localFailures}))return false;
       const p=this.settled(legacy),q=this.settled(modern);
@@ -338,7 +341,7 @@ export class RulesMutationIntentStore {
   private async validateSubscription(intent: RulesMutationIntent): Promise<void> {
     const j=intent.subscription;if(j===undefined)return;
     if(j.plan===undefined)this.validatePlan(j.kind,j.steps,j.localFailures);
-    const settled=this.settled(j),cache=RulesMutationIntentStore.planCache;
+    const settled=this.settled(j),cache=RulesMutationIntentStore.cache.planCache;
     const fixedParams=j.plan!==undefined && cache?.value.id===j.plan.id && cache.fingerprint===j.plan.fingerprint ? cache.params[j.cursor] : JSON.stringify(j.steps[j.cursor]?.params);
     if(!Number.isSafeInteger(j.cursor) || j.cursor<0 || j.cursor>=j.steps.length || !Array.isArray(j.facts) ||
       !Number.isSafeInteger(settled.applied) || !Number.isSafeInteger(settled.rejected) || settled.applied<0 || settled.rejected<0 ||

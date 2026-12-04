@@ -105,7 +105,7 @@ export type ArkWebObservedCookie = {
  */
 export class CookieSessionStore {
   static readonly instance: CookieSessionStore = new CookieSessionStore();
-  private static assetScope: ReaderPublicFixtureId | null | undefined;
+  private assetScope: ReaderPublicFixtureId | null | undefined;
 
   private readonly cookies: StoredCookie[] = [];
   private readonly cookiesBySession: Map<string, StoredCookie[]> = new Map();
@@ -128,10 +128,10 @@ export class CookieSessionStore {
       throw new Error('Invalid cookie public fixture');
     }
     const scope = fixture?.id ?? null;
-    if (CookieSessionStore.assetScope !== undefined && CookieSessionStore.assetScope !== scope) {
+    if (CookieSessionStore.instance.assetScope !== undefined && CookieSessionStore.instance.assetScope !== scope) {
       throw new Error('Cookies cannot change data scope in a live process');
     }
-    CookieSessionStore.assetScope = scope;
+    CookieSessionStore.instance.assetScope = scope;
   }
 
   sessionGeneration(sessionId: string): number {
@@ -664,8 +664,8 @@ export class CookieSessionStore {
   }
 
   private assetAlias(alias: string): Uint8Array {
-    if (CookieSessionStore.assetScope === undefined) CookieSessionStore.assetScope = null;
-    const scope = CookieSessionStore.assetScope;
+    if (this.assetScope === undefined) this.assetScope = null;
+    const scope = this.assetScope;
     return this.utf8(scope === null ? alias : `reader.public-fixture.${scope}/${alias}`);
   }
 

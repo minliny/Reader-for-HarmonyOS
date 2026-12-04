@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
@@ -24,39 +25,43 @@ const SETTINGS_PREFERENCES_NAME = 'reader_settings_v1';
 /** One real Preferences file, one IO lane across Ability/Runtime contexts.
  * Accepted choices and flush-confirmed choices are separate facts. Cached get
  * cannot prove an old flush durable; no failure authorizes an old-value write. */
+class SettingsGatewayState {
+  readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
+  activeWrites: number = 0;
+  accepted: SettingsSnapshot | undefined = undefined;
+  saved: SettingsSnapshot | undefined = undefined;
+  acceptedRevision: number = 0;
+  savedRevision: number = 0;
+  action: string = 'load';
+  readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
+}
+
 export class SettingsGateway {
   private readonly context: common.UIAbilityContext;
   private store: preferences.Preferences | undefined;
-  private static writeTail: Promise<void> = Promise.resolve();
-  private static activeWrites: number = 0;
-  private static accepted: SettingsSnapshot | undefined;
-  private static saved: SettingsSnapshot | undefined;
-  private static acceptedRevision: number = 0;
-  private static savedRevision: number = 0;
-  private static action: string = 'load';
-  private static listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
+  private static readonly state: SettingsGatewayState = new SettingsGatewayState();
 
   constructor(context: common.UIAbilityContext) { this.context = context; }
 
   /** Background consumers receive coherent reads and flush-confirmed writes;
    * the page separately presents the accepted snapshot with its pending fact. */
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void {
-    SettingsGateway.listeners.add(listener);
-    return (): void => { SettingsGateway.listeners.delete(listener); };
+    SettingsGateway.state.listeners.add(listener);
+    return (): void => { SettingsGateway.state.listeners.delete(listener); };
   }
   private publish(snapshot: SettingsSnapshot): void {
-    for (const listener of SettingsGateway.listeners) {
+    for (const listener of SettingsGateway.state.listeners) {
       try { listener(this.copySnapshot(snapshot)); } catch (error) { hilog.warn(0x5244, 'Reader', 'Settings snapshot listener failed: %{private}s', error instanceof Error ? error.message : String(error)); }
     }
   }
   current(): SettingsSnapshot | undefined {
-    return SettingsGateway.accepted === undefined ? undefined : this.copySnapshot(SettingsGateway.accepted);
+    return SettingsGateway.state.accepted === undefined ? undefined : this.copySnapshot(SettingsGateway.state.accepted);
   }
   writeFacts(): GeneralSettingsWriteFacts {
-    return { acceptedRevision: SettingsGateway.acceptedRevision, savedRevision: SettingsGateway.savedRevision,
-      pendingReconciliation: SettingsGateway.acceptedRevision !== SettingsGateway.savedRevision,
-      busy: SettingsGateway.activeWrites > 0, action: SettingsGateway.action,
-      accepted: this.current(), saved: SettingsGateway.saved === undefined ? undefined : this.copySnapshot(SettingsGateway.saved) };
+    return { acceptedRevision: SettingsGateway.state.acceptedRevision, savedRevision: SettingsGateway.state.savedRevision,
+      pendingReconciliation: SettingsGateway.state.acceptedRevision !== SettingsGateway.state.savedRevision,
+      busy: SettingsGateway.state.activeWrites > 0, action: SettingsGateway.state.action,
+      accepted: this.current(), saved: SettingsGateway.state.saved === undefined ? undefined : this.copySnapshot(SettingsGateway.state.saved) };
   }
 
   async load(isAdmitted?: () => boolean): Promise<SettingsSnapshot> {
@@ -73,7 +78,7 @@ export class SettingsGateway {
       const store = await this.ensureStore();
       const snapshot = await this.readSnapshot(store);
       this.assertAdmitted(isAdmitted);
-      SettingsGateway.accepted = this.copySnapshot(snapshot);
+      SettingsGateway.state.accepted = this.copySnapshot(snapshot);
       this.publish(snapshot);
       return snapshot;
     });
@@ -95,7 +100,7 @@ export class SettingsGateway {
     const revision = facts.acceptedRevision;
     await ReaderThemeHost.prepareUserChange();
     return this.writeRequested(facts.accepted, undefined, evidence, (): boolean =>
-      revision === SettingsGateway.acceptedRevision && this.admitted(isAdmitted));
+      revision === SettingsGateway.state.acceptedRevision && this.admitted(isAdmitted));
   }
 
   private writeRequested(requested: SettingsSnapshot, changedKey?: GeneralSettingsKey,
@@ -119,30 +124,26 @@ export class SettingsGateway {
       // Actual first platform put is the dispatch boundary. Once dispatched,
       // retirement suppresses publication, not the already accepted flush.
       this.assertAdmitted(isAdmitted);
-      if (SettingsGateway.acceptedRevision >= Number.MAX_SAFE_INTEGER) throw new Error('SETTINGS_REVISION_EXHAUSTED');
-      const revision = ++SettingsGateway.acceptedRevision;
-      SettingsGateway.accepted = this.copySnapshot(snapshot);
-      SettingsGateway.action = changedKey ?? 'save';
-      SettingsGateway.activeWrites += 1;
+      if (SettingsGateway.state.acceptedRevision >= Number.MAX_SAFE_INTEGER) throw new Error('SETTINGS_REVISION_EXHAUSTED');
+      const revision = ++SettingsGateway.state.acceptedRevision;
+      SettingsGateway.state.accepted = this.copySnapshot(snapshot);
+      SettingsGateway.state.action = changedKey ?? 'save';
+      SettingsGateway.state.activeWrites += 1;
       try {
         evidence?.dispatched();
         await this.writeSnapshot(store, snapshot);
         await store.flush();
         evidence?.confirmed();
-        SettingsGateway.saved = this.copySnapshot(snapshot);
-        SettingsGateway.savedRevision = revision;
+        SettingsGateway.state.saved = this.copySnapshot(snapshot);
+        SettingsGateway.state.savedRevision = revision;
         this.publish(snapshot);
         return this.copySnapshot(snapshot);
-      } finally { SettingsGateway.activeWrites -= 1; }
+      } finally { SettingsGateway.state.activeWrites -= 1; }
     });
   }
 
-  private async withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
-    const previous = SettingsGateway.writeTail;
-    let release: (() => void) | undefined;
-    SettingsGateway.writeTail = new Promise<void>((resolve: () => void): void => { release = resolve; });
-    await previous;
-    try { return await operation(); } finally { release?.(); }
+  private withSettingsAccess<T>(operation: () => Promise<T>): Promise<T> {
+    return SettingsGateway.state.writeLane.enqueue(operation);
   }
   private admitted(isAdmitted?: () => boolean): boolean {
     try { return isAdmitted?.() !== false; } catch (_) { return false; }

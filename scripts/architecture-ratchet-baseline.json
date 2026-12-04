@@ -24,7 +24,7 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 40,
+      "count": 22,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderContinuationState.ts",
@@ -47,25 +47,7 @@
         "common/MangaBookPresentation.ts",
         "common/ReaderStartupTrace.ts",
         "entryability/EntryAbility.ets",
-        "features/bookshelf/application/BookshelfManagementIntentStore.ts",
-        "features/downloads/application/SharedDownloadIntentPreferences.ts",
-        "features/manga/application/MangaChapterPreparationCoordinator.ts",
-        "features/manga/application/MangaRetainedTileCache.ts",
-        "features/manga/application/MangaSourceSwitchIntents.ts",
-        "features/reading/application/ReaderSettingsGateway.ts",
-        "features/reading/application/ReaderTtsPreferencesGateway.ts",
-        "features/reading/application/ReadingProgressIntentFile.ts",
-        "features/reading/application/ReadingRecordGateway.ts",
-        "features/settings/application/RulesMutationIntentStore.ts",
-        "features/settings/application/SettingsGateway.ts",
-        "features/source/application/SourceSwitchIntentStore.ts",
-        "platform/ReaderDocumentPickerActivity.ts",
-        "platform/interaction/HarmonySmartGestureHost.ets",
-        "platform/network/CookieSessionStore.ts",
-        "platform/network/HttpExecuteHost.ts",
-        "platform/share/ReaderDocumentSaveHost.ts",
-        "platform/share/ReaderKnockShareHost.ts",
-        "platform/tts/HarmonyTtsMediaSession.ts"
+        "platform/interaction/HarmonySmartGestureHost.ets"
       ]
     },
     "nonComponentUiFiles": {

@@ -25,19 +25,23 @@ export class ReaderDocumentPickerTicket {
   }
 }
 
+class ReaderDocumentPickerRuntime {
+  scope: ReaderDocumentPickerScope | undefined = undefined;
+  epoch: number = 0;
+  foreground: boolean = false;
+  readonly listeners: Set<() => void> = new Set<() => void>();
+  notificationPending: boolean = false;
+}
+
 export class ReaderDocumentPickerActivity {
-  private static scope: ReaderDocumentPickerScope | undefined;
-  private static epoch: number = 0;
-  private static foreground: boolean = false;
-  private static readonly listeners: Set<() => void> = new Set<() => void>();
-  private static notificationPending: boolean = false;
+  private static readonly runtime: ReaderDocumentPickerRuntime = new ReaderDocumentPickerRuntime();
 
   static bind(windowId: number): void {
     if (!Number.isSafeInteger(windowId) || windowId < 0) throw new Error('Document picker main-window identity is invalid');
-    if (ReaderDocumentPickerActivity.scope?.windowId === windowId && ReaderDocumentPickerActivity.scope.active) return;
+    if (ReaderDocumentPickerActivity.runtime.scope?.windowId === windowId && ReaderDocumentPickerActivity.runtime.scope.active) return;
     ReaderDocumentPickerActivity.retireScope();
-    ReaderDocumentPickerActivity.epoch += 1;
-    ReaderDocumentPickerActivity.scope = new ReaderDocumentPickerScope(windowId,
+    ReaderDocumentPickerActivity.runtime.epoch += 1;
+    ReaderDocumentPickerActivity.runtime.scope = new ReaderDocumentPickerScope(windowId,
       (): void => ReaderDocumentPickerActivity.notify());
     ReaderDocumentPickerActivity.notify();
   }
@@ -45,27 +49,27 @@ export class ReaderDocumentPickerActivity {
   /** Actual window destruction only; ordinary Root/detach keeps invocations. */
   static destroy(): void {
     ReaderDocumentPickerActivity.retireScope();
-    ReaderDocumentPickerActivity.epoch += 1;
-    ReaderDocumentPickerActivity.foreground = false;
+    ReaderDocumentPickerActivity.runtime.epoch += 1;
+    ReaderDocumentPickerActivity.runtime.foreground = false;
     ReaderDocumentPickerActivity.notify();
   }
 
-  static hasWindow(): boolean { return ReaderDocumentPickerActivity.scope?.active === true; }
-  static isPending(): boolean { return (ReaderDocumentPickerActivity.scope?.pending.size ?? 0) > 0; }
-  static windowEpoch(): number { return ReaderDocumentPickerActivity.epoch; }
+  static hasWindow(): boolean { return ReaderDocumentPickerActivity.runtime.scope?.active === true; }
+  static isPending(): boolean { return (ReaderDocumentPickerActivity.runtime.scope?.pending.size ?? 0) > 0; }
+  static windowEpoch(): number { return ReaderDocumentPickerActivity.runtime.epoch; }
 
   static setForeground(foreground: boolean): void {
-    if (ReaderDocumentPickerActivity.foreground === foreground) return;
-    ReaderDocumentPickerActivity.foreground = foreground;
+    if (ReaderDocumentPickerActivity.runtime.foreground === foreground) return;
+    ReaderDocumentPickerActivity.runtime.foreground = foreground;
     ReaderDocumentPickerActivity.notify();
   }
 
   /** Reserve synchronously before constructing/calling the system picker. */
   static begin(expectedEpoch: number = ReaderDocumentPickerActivity.windowEpoch()): ReaderDocumentPickerTicket {
-    const scope = ReaderDocumentPickerActivity.scope;
+    const scope = ReaderDocumentPickerActivity.runtime.scope;
     if (scope === undefined || !scope.active) throw new Error('Document picker requires a current main window');
-    if (expectedEpoch !== ReaderDocumentPickerActivity.epoch) throw new Error('Document picker original main window is no longer current');
-    if (!ReaderDocumentPickerActivity.foreground) throw new Error('Document picker requires the foreground main window');
+    if (expectedEpoch !== ReaderDocumentPickerActivity.runtime.epoch) throw new Error('Document picker original main window is no longer current');
+    if (!ReaderDocumentPickerActivity.runtime.foreground) throw new Error('Document picker requires the foreground main window');
     const ticket = new ReaderDocumentPickerTicket(scope);
     scope.pending.add(ticket);
     ReaderDocumentPickerActivity.notify();
@@ -73,14 +77,14 @@ export class ReaderDocumentPickerActivity {
   }
 
   static subscribe(listener: () => void): () => void {
-    ReaderDocumentPickerActivity.listeners.add(listener);
+    ReaderDocumentPickerActivity.runtime.listeners.add(listener);
     ReaderDocumentPickerActivity.notify();
-    return (): void => { ReaderDocumentPickerActivity.listeners.delete(listener); };
+    return (): void => { ReaderDocumentPickerActivity.runtime.listeners.delete(listener); };
   }
 
   private static retireScope(): void {
-    const scope = ReaderDocumentPickerActivity.scope;
-    ReaderDocumentPickerActivity.scope = undefined;
+    const scope = ReaderDocumentPickerActivity.runtime.scope;
+    ReaderDocumentPickerActivity.runtime.scope = undefined;
     if (scope === undefined) return;
     scope.active = false;
     // Retiring observation never cancels or settles the original invocation.
@@ -88,12 +92,12 @@ export class ReaderDocumentPickerActivity {
   }
 
   private static notify(): void {
-    if (ReaderDocumentPickerActivity.notificationPending) return;
-    ReaderDocumentPickerActivity.notificationPending = true;
+    if (ReaderDocumentPickerActivity.runtime.notificationPending) return;
+    ReaderDocumentPickerActivity.runtime.notificationPending = true;
     void Promise.resolve().then((): void => {
-      ReaderDocumentPickerActivity.notificationPending = false;
-      Array.from(ReaderDocumentPickerActivity.listeners).forEach((listener: () => void): void => {
-        if (!ReaderDocumentPickerActivity.listeners.has(listener)) return;
+      ReaderDocumentPickerActivity.runtime.notificationPending = false;
+      Array.from(ReaderDocumentPickerActivity.runtime.listeners).forEach((listener: () => void): void => {
+        if (!ReaderDocumentPickerActivity.runtime.listeners.has(listener)) return;
         try { listener(); } catch (_) { /* A subscriber cannot undo invocation settlement. */ }
       });
     });

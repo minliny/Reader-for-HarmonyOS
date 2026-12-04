@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
@@ -26,11 +27,15 @@ export class SourceSwitchIntentRecoveryError extends Error {
  * Real IO stays serialized across Runtime replacement. Reading a file is never
  * a durable write ACK; no new payload replaces a pending/uncleared intent.
  * Preferences' 8192-character value limit cannot hold a normal complete TOC. */
+class SourceSwitchWarmCache {
+  warmIntent: SourceSwitchIntent | undefined = undefined;
+}
+
 export class SourceSwitchIntentStore {
   private readonly runtime: ReaderRuntimeOwner;
   private readonly gateway: SourceSwitchGateway;
-  private static tail: Promise<void> = Promise.resolve();
-  private static warmIntent: SourceSwitchIntent | undefined;
+  private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
+  private static readonly cache: SourceSwitchWarmCache = new SourceSwitchWarmCache();
 
   constructor(runtime: ReaderRuntimeOwner, gateway: SourceSwitchGateway) { this.runtime = runtime; this.gateway = gateway; }
 
@@ -39,12 +44,12 @@ export class SourceSwitchIntentStore {
       this.assertCurrent();
       const disk = await this.read();
       this.assertCurrent();
-      const warm = SourceSwitchIntentStore.warmIntent;
+      const warm = SourceSwitchIntentStore.cache.warmIntent;
       if (warm !== undefined && disk !== undefined && !this.sameIntent(warm, disk)) {
         throw new SourceSwitchIntentRecoveryError('blocked', '换源待核对标识与持久记录冲突，已保留并停止覆盖');
       }
       const intent = warm ?? disk;
-      SourceSwitchIntentStore.warmIntent = intent;
+      SourceSwitchIntentStore.cache.warmIntent = intent;
       return intent;
     });
   }
@@ -52,7 +57,7 @@ export class SourceSwitchIntentStore {
   async accept(params: SourceSwitchCommitParams, admitted: () => boolean): Promise<SourceSwitchIntent> {
     return this.serial(async (): Promise<SourceSwitchIntent> => {
       this.assertCurrent(); if (!admitted()) throw new SourceSwitchIntentRecoveryError('pending', '换源操作已退役');
-      const disk = await this.read(), warm = SourceSwitchIntentStore.warmIntent;
+      const disk = await this.read(), warm = SourceSwitchIntentStore.cache.warmIntent;
       this.assertCurrent(); if (!admitted()) throw new SourceSwitchIntentRecoveryError('pending', '换源操作已退役');
       if (disk !== undefined || warm !== undefined) {
         throw new SourceSwitchIntentRecoveryError('blocked', '上一次换源仍需核对，不能覆盖或创建另一标识');
@@ -77,7 +82,7 @@ export class SourceSwitchIntentStore {
       const intent: SourceSwitchIntent = { version: 1, operationId, sequence,
         params: { ...fixed, operationId, sequence }, phase: 'pending' };
       await this.write(intent);
-      SourceSwitchIntentStore.warmIntent = intent;
+      SourceSwitchIntentStore.cache.warmIntent = intent;
       return intent;
     });
   }
@@ -86,20 +91,20 @@ export class SourceSwitchIntentStore {
   async ensureDurable(intent: SourceSwitchIntent, admitted: () => boolean): Promise<void> {
     await this.serial(async (): Promise<void> => {
       this.assertCurrent(); if (!admitted()) throw new SourceSwitchIntentRecoveryError('pending', '换源操作已退役');
-      const disk = await this.read(), warm = SourceSwitchIntentStore.warmIntent;
+      const disk = await this.read(), warm = SourceSwitchIntentStore.cache.warmIntent;
       this.assertCurrent(); if (!admitted()) throw new SourceSwitchIntentRecoveryError('pending', '换源操作已退役');
       if ((disk !== undefined && !this.sameIntent(disk, intent)) || (warm !== undefined && !this.sameIntent(warm, intent))) {
         throw new SourceSwitchIntentRecoveryError('blocked', '旧换源标识不能覆盖新待核对记录');
       }
       await this.write(intent);
-      SourceSwitchIntentStore.warmIntent = intent;
+      SourceSwitchIntentStore.cache.warmIntent = intent;
     });
   }
 
   async confirm(intent: SourceSwitchIntent, receipt: SourceSwitchTransactionProjection): Promise<void> {
     await this.serial(async (): Promise<void> => {
       this.assertCurrent();
-      const disk = await this.read(), warm = SourceSwitchIntentStore.warmIntent;
+      const disk = await this.read(), warm = SourceSwitchIntentStore.cache.warmIntent;
       this.assertCurrent();
       if ((disk !== undefined && !this.sameIntent(disk, intent)) || (warm !== undefined && !this.sameIntent(warm, intent)) ||
         receipt.operationId !== intent.operationId || receipt.sequence !== intent.sequence) {
@@ -107,7 +112,7 @@ export class SourceSwitchIntentStore {
       }
       const confirmed: SourceSwitchIntent = { ...intent, phase: 'confirmed', receipt };
       await this.write(confirmed);
-      SourceSwitchIntentStore.warmIntent = confirmed;
+      SourceSwitchIntentStore.cache.warmIntent = confirmed;
     });
   }
 
@@ -115,7 +120,7 @@ export class SourceSwitchIntentStore {
   async clear(intent: SourceSwitchIntent): Promise<void> {
     await this.serial(async (): Promise<void> => {
       this.assertCurrent();
-      const disk = await this.read(), warm = SourceSwitchIntentStore.warmIntent;
+      const disk = await this.read(), warm = SourceSwitchIntentStore.cache.warmIntent;
       this.assertCurrent();
       const proof = warm?.phase === 'confirmed' ? warm.receipt : disk?.receipt;
       if ((disk !== undefined && !this.sameIntent(disk, intent)) || (warm !== undefined && !this.sameIntent(warm, intent)) ||
@@ -125,17 +130,13 @@ export class SourceSwitchIntentStore {
       try { await this.replace(''); }
       catch (_) { throw new SourceSwitchIntentRecoveryError('pending', '换源已确认，原标识清理尚未确认；请重试核对，不能开始下一次换源'); }
       this.assertCurrent();
-      if (SourceSwitchIntentStore.warmIntent !== warm) throw new SourceSwitchIntentRecoveryError('pending', '旧换源服务不能清除新记录');
-      SourceSwitchIntentStore.warmIntent = undefined;
+      if (SourceSwitchIntentStore.cache.warmIntent !== warm) throw new SourceSwitchIntentRecoveryError('pending', '旧换源服务不能清除新记录');
+      SourceSwitchIntentStore.cache.warmIntent = undefined;
     });
   }
 
-  private async serial<T>(work: () => Promise<T>): Promise<T> {
-    const prior = SourceSwitchIntentStore.tail;
-    let release: (() => void) | undefined;
-    SourceSwitchIntentStore.tail = new Promise<void>((resolve): void => { release = resolve; });
-    await prior;
-    try { return await work(); } finally { release?.(); }
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    return SourceSwitchIntentStore.ioLane.enqueue(work);
   }
   private async read(): Promise<SourceSwitchIntent | undefined> {
     let raw: string;

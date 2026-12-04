@@ -2,6 +2,7 @@ import common from '@ohos.app.ability.common';
 import deviceInfo from '@ohos.deviceInfo';
 import { avSession } from '@kit.AVSessionKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { AsyncSerialLane } from '../../common/AsyncSerialLane';
 import { type ReaderTtsHostEvent, type ReaderTtsMediaMetadata } from '../contracts/ReaderTtsHostContract';
 import { isReaderTtsSupportedPlaybackRate, readerTtsSupportedPlaybackRates } from '../contracts/ReaderTtsPlaybackRates';
 
@@ -61,11 +62,11 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   private metadata: ReaderTtsMediaMetadata = { ...DEFAULT_MEDIA_METADATA };
   // Retain exact unreleased native identities across a rebuilt runtime.
   // This is AVSession-specific retirement, never a business task/error bus.
-  private static retiring: HarmonyTtsMediaSession[] = [];
-  private static released: WeakSet<avSession.AVSession> = new WeakSet<avSession.AVSession>();
-  private static speedListeners: WeakMap<avSession.AVSession, (speed: number) => void> =
+  private static readonly retiring: Set<HarmonyTtsMediaSession> = new Set<HarmonyTtsMediaSession>();
+  private static readonly released: WeakSet<avSession.AVSession> = new WeakSet<avSession.AVSession>();
+  private static readonly speedListeners: WeakMap<avSession.AVSession, (speed: number) => void> =
     new WeakMap<avSession.AVSession, (speed: number) => void>();
-  private static releaseTail: Promise<void> = Promise.resolve();
+  private static readonly releaseLane: AsyncSerialLane = new AsyncSerialLane();
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -145,14 +146,14 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
 
   async close(): Promise<void> {
     this.closed = true; this.active = false; this.listener = undefined;
-    if (HarmonyTtsMediaSession.retiring.indexOf(this) < 0) HarmonyTtsMediaSession.retiring.push(this);
+    HarmonyTtsMediaSession.retiring.add(this);
     const task = this.operationTail.then(async (): Promise<void> => {
       const session = this.session;
       if (session !== undefined) {
         await HarmonyTtsMediaSession.release(session);
         if (this.session === session) { this.session = undefined; this.initialized = false; }
       }
-      HarmonyTtsMediaSession.retiring = HarmonyTtsMediaSession.retiring.filter((owned): boolean => owned !== this);
+      HarmonyTtsMediaSession.retiring.delete(this);
     });
     this.observe(task);
     await task;
@@ -167,7 +168,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
     }
     // A failed destruction stays owned. A successor retries exact retirement
     // before creating another optional platform session.
-    for (const previous of HarmonyTtsMediaSession.retiring.slice()) await previous.close();
+    for (const previous of Array.from(HarmonyTtsMediaSession.retiring)) await previous.close();
     if (this.closed) throw new Error('Reader TTS AVSession admission retired');
     const session = await avSession.createAVSession(this.context, 'ReaderTts', 'audio');
     this.session = session;
@@ -235,7 +236,7 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   }
 
   private static release(session: avSession.AVSession): Promise<void> {
-    const task = HarmonyTtsMediaSession.releaseTail.then(async (): Promise<void> => {
+    return HarmonyTtsMediaSession.releaseLane.enqueue(async (): Promise<void> => {
       if (HarmonyTtsMediaSession.released.has(session)) return;
       try { session.off('play'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
       try { session.off('pause'); } catch (_) { /* Best-effort listener cleanup during AVSession release. */ }
@@ -252,8 +253,6 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
       HarmonyTtsMediaSession.released.add(session);
       HarmonyTtsMediaSession.speedListeners.delete(session);
     });
-    HarmonyTtsMediaSession.releaseTail = task.catch((): void => {});
-    return task;
   }
 
   private buildAvMetadata(metadata: ReaderTtsMediaMetadata): avSession.AVMetadata {
