@@ -5,7 +5,6 @@ import { setReaderAppearanceFont, type ReaderAppearanceSnapshot } from '../featu
 import { ReaderCustomFontHost } from '../app/ReaderCustomFontHost';
 import { ReaderSettingsGateway } from '../features/reading/application/ReaderSettingsGateway';
 import { SyncGateway } from '../features/sync/application/SyncGateway';
-import { LocalConfigurationReset } from '../features/settings/application/LocalConfigurationReset';
 import { ReaderThemeHost } from '../app/ReaderThemeHost';
 import type { ReaderAppThemeMode, ReaderThemeScheme } from '../ui/foundation/ReaderThemeRegistry';
 import { ReaderNavigationAppearancePreferences } from '../app/ReaderNavigationAppearancePreferences';
@@ -250,8 +249,6 @@ export default class EntryAbility extends UIAbility {
         if (!current()) return;
         try {
           await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
-          if (!current()) return;
-          await trace.measure('startup.configuration-recovery', (): Promise<boolean> => LocalConfigurationReset.recover(owner));
         } catch (error) {
           if (this.publicFixture === undefined && current()) {
             const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
@@ -321,7 +318,6 @@ export default class EntryAbility extends UIAbility {
       await Promise.all([this.themeReady, this.bookshelfModeReady, owner.start()]);
       if (this.runtimeOwner !== owner) throw new Error('CONFIGURATION_OWNER_CHANGED');
       await sync.recoverInterruptedRestore();
-      await LocalConfigurationReset.recover(owner);
     });
     this.retryCoreRecovery = runStartupAttempt;
     this.recoveryReady = runStartupAttempt();

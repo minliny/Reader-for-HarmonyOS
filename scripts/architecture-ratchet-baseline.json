@@ -12,20 +12,19 @@
   },
   "subtractiveMetrics": {
     "bypassStoreFiles": {
-      "count": 8,
+      "count": 7,
       "files": [
         "app/ReaderHostSnapshotStore.ts",
         "features/bookshelf/application/BookshelfManagementIntentStore.ts",
         "features/downloads/application/SharedDownloadIntentPreferences.ts",
         "features/reading/application/ReadingProgressIntentFile.ts",
         "features/reading/application/ReadingProgressJournal.ts",
-        "features/settings/application/LocalConfigurationReset.ts",
         "features/settings/application/RulesMutationIntentStore.ts",
         "features/source/application/SourceSwitchIntentStore.ts"
       ]
     },
     "mutableStaticFiles": {
-      "count": 53,
+      "count": 52,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderContinuationState.ts",
@@ -64,7 +63,6 @@
         "features/reading/application/ReadingPrefetchHost.ts",
         "features/reading/application/ReadingProgressIntentFile.ts",
         "features/reading/application/ReadingRecordGateway.ts",
-        "features/settings/application/LocalConfigurationReset.ts",
         "features/settings/application/RulesManagementOrchestrator.ets",
         "features/settings/application/RulesMutationIntentStore.ts",
         "features/settings/application/SettingsGateway.ts",
@@ -86,7 +84,7 @@
       "count": 296
     },
     "preferencesFiles": {
-      "count": 15,
+      "count": 14,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderControlPlacementPreferences.ts",
@@ -99,7 +97,6 @@
         "features/reading/application/ReaderSettingsGateway.ts",
         "features/reading/application/ReaderTtsPreferencesGateway.ts",
         "features/reading/application/ReadingRecordGateway.ts",
-        "features/settings/application/LocalConfigurationReset.ts",
         "features/settings/application/SettingsGateway.ts",
         "features/sync/application/WebDavAutoBackupPreferences.ts",
         "features/sync/application/WebDavCredentialStore.ts"
@@ -135,7 +132,7 @@
       "count": 0,
       "cycles": []
     },
-    "observedMaxProdFileLines": 1510,
+    "observedMaxProdFileLines": 1496,
     "observedMaxImportsPerFile": 73
   }
 }
