@@ -271,7 +271,6 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   for (const rel of [
     'ui/surfaces/ReaderPanelFrame.ets',
-    'features/settings/ui/SettingsSelectOverlay.ets',
     'features/reading/ui/ReaderControlModuleNavigation.ets',
     'features/reading/ui/ReaderControlQuickHome.ets',
   ]) {
@@ -335,7 +334,6 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderBoundedSurface.ets',
     'ui/surfaces/ReaderPanelFrame.ets',
-    'features/settings/ui/SettingsSelectOverlay.ets',
     'ui/controls/ReaderSelectPanel.ets',
     'ui/chrome/ReaderReadingTopBar.ets',
     'ui/chrome/PageBackBar.ets',

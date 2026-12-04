@@ -3,9 +3,7 @@ import { ReaderThemeHost } from '../ReaderThemeHost';
 import type { CommitReadbackSummary } from '../ReaderOperationFacts';
 import { BookshelfSettingsPage } from '../../features/bookshelf/ui/BookshelfSettingsPage';
 import { SettingsPage } from '../../features/settings/ui/SettingsPage';
-import type { GeneralSettingsKey, SettingsSnapshot } from '../../features/settings/application/SettingsGateway';
-import type { SettingsOperationProjection } from '../../features/settings/application/SettingsOrchestrator';
-import type { SettingsCacheCleanupSnapshot } from '../../features/settings/application/SettingsCacheCleanupOwner';
+import type { GeneralSettingsKey, SettingsSnapshot, SettingsOperationProjection, SettingsCacheCleanupSnapshot } from '../../features/settings/application/SettingsGateway';
 import { SettingsPresentation, type SettingsRoute } from '../../features/settings/presentation/SettingsPresentation';
 import type { ReaderAppThemeMode } from '../../ui/foundation/ReaderAppColors';
 

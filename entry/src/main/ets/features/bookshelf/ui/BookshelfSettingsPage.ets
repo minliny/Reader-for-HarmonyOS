@@ -7,7 +7,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { ReaderRecoveryGroup } from '../../../ui/feedback/ReaderRecoveryGroup';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
-import type { SettingsOperationProjection } from '../../settings/application/SettingsOrchestrator';
+import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';

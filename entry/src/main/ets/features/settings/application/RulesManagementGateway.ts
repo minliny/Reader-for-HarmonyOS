@@ -1,562 +1,600 @@
-import type { RuleSubscriptionStep } from './RulesMutationIntentStore';
+import util from '@ohos.util';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
+import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { RulesMutationOwner, type RulesMutationSnapshot } from './RulesMutationOwner';
-import {
-  isReplaceRuleDraftChanged,
-  parseRulesIntegerDraft,
-  type DictRuleDraft,
-  type ManagedDictRule,
-  type ManagedReplaceRule,
-  type ManagedRuleSubscription,
-  type ManagedTxtTocRule,
-  type ReplaceRuleDraft,
-  type RuleBundleExport,
-  type RuleSourceChange,
-  type RuleSourceChangeKind,
-  type RuleSourceSubscriptionPreview,
-  type RuleSubscriptionDraft,
-  type RuleSubscriptionType,
-  type TxtTocRuleDraft,
+import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type {
+  DictRuleDraft, ManagedDictRule, ManagedReplaceRule, ManagedRuleSubscription, ManagedTxtTocRule, ReplaceRuleDraft,
+  RuleBundleExport, RuleSourceChange, RuleSourceChangeKind, RuleSourceSubscriptionPreview, RuleSubscriptionDraft,
+  RuleSubscriptionType, TxtTocRuleDraft,
 } from '../../../common/RulesManagementContracts';
+import { RULES_MUTATION_METHODS } from '../presentation/SettingsNavigationItems';
 
-export {
-  isReplaceRuleDraftChanged,
-  parseRulesIntegerDraft,
-  type DictRuleDraft,
-  type ManagedDictRule,
-  type ManagedReplaceRule,
-  type ManagedRuleSubscription,
-  type ManagedTxtTocRule,
-  type ReplaceRuleDraft,
-  type RuleBundleExport,
-  type RuleSourceChange,
-  type RuleSourceChangeKind,
-  type RuleSourceSubscriptionPreview,
-  type RuleSubscriptionDraft,
-  type RuleSubscriptionType,
-  type TxtTocRuleDraft,
-} from '../../../common/RulesManagementContracts';
+export * from '../../../common/RulesManagementContracts';
+export interface RuleSubscriptionStep { method: string; params: JsonObject; sourceIndex?: number; }
+interface RuleDelta { method: string; params: JsonObject; }
+interface RulesJourney {
+  kind: 0 | 1 | 2 | 3;
+  steps: RuleSubscriptionStep[];
+  cursor: number;
+  confirmed: number;
+  failed: number;
+  metadataConfirmed: boolean;
+}
+interface OriginalRuleWrite { operationId: string; sequence: number; delta: RuleDelta; journey?: RulesJourney; }
+interface RuleReceipt { applied: boolean; data: JsonObject; }
+export interface RulesMutationSnapshot {
+  generation: number;
+  busy: boolean;
+  confirmation: 'undispatched' | 'confirmed' | 'unknown';
+  label: string;
+  method: string;
+  message: string;
+  blocked: boolean;
+  canRetryOriginal: boolean;
+  operationId?: string;
+  sequence?: number;
+  writeStage: 'intent' | 'core' | 'cleanup';
+  original?: RuleDelta;
+  subscription?: { kind: 0 | 1 | 2 | 3; cursor: number; total: number; confirmedParts: number; failedParts: number; metadataConfirmed: boolean };
+  historical?: { operationId: string; method: string; applied: boolean };
+}
 
-/** Typed boundary for the four Core-owned rule entity families. */
-export class RulesManagementGateway {
-  private readonly owner: ReaderRuntimeOwner;
-  private writeEvidence: ReaderWriteEvidence | undefined;
-  private mutationAdmission: (() => boolean) | undefined;
+export class RulesMutationError extends Error {
+  readonly writeUncertain: boolean;
+  constructor(message: string, writeUncertain: boolean) { super(message); this.writeUncertain = writeUncertain; }
+}
 
-  observeWrites(evidence: ReaderWriteEvidence | undefined, admission?: () => boolean): void {
-    this.writeEvidence = evidence; this.mutationAdmission = admission;
+function record(value: unknown, label: string): JsonObject {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`规则数据无效：${label}`);
+  return value as JsonObject;
+}
+function list(value: unknown, label: string): JsonObject[] {
+  if (!Array.isArray(value)) throw new Error(`规则列表无效：${label}`);
+  return value.map((item: unknown): JsonObject => record(item, label));
+}
+function field<T extends string | number | boolean>(data: JsonObject, key: string, kind: string): T {
+  const value = data[key];
+  if (typeof value !== kind || (kind === 'number' && !Number.isSafeInteger(value))) throw new Error(`规则字段无效：${key}`);
+  return value as T;
+}
+function fingerprint(value: unknown): boolean { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
+function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function rejectionMessage(data: JsonObject): string {
+  if (data['status'] === 'unavailable') return `目录规则未应用：${String(data['reason'] ?? '')}`;
+  return typeof (data['error'] as JsonObject | undefined)?.['message'] === 'string' ?
+    (data['error'] as JsonObject)['message'] as string : '规则修改未执行';
+}
+
+type RuleQualifier = (method: string, params: JsonObject, data: JsonObject) => void;
+type RuleFamily = 'source-management' | 'rss-management' | 'directory-rules';
+interface RuleQuery { sequence: number; receipt?: RuleReceipt; head?: JsonObject; }
+
+/** Core owns the committed sequence and exact receipt. Retain only the in-flight request in memory. */
+export class RulesMutationOwner {
+  private static readonly owners: WeakMap<ReadingGatewayRuntime, RulesMutationOwner> = new WeakMap();
+  static forRuntime(runtime: ReadingGatewayRuntime): RulesMutationOwner {
+    const existing = RulesMutationOwner.owners.get(runtime);
+    if (existing !== undefined) return existing;
+    const owner = new RulesMutationOwner(runtime);
+    RulesMutationOwner.owners.set(runtime, owner);
+    return owner;
+  }
+  private readonly runtime: ReadingGatewayRuntime;
+  private pending: OriginalRuleWrite | undefined;
+  private state: RulesMutationSnapshot = { generation: 0, busy: false, confirmation: 'undispatched',
+    label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
+  private constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
+  snapshot(): RulesMutationSnapshot { return JSON.parse(JSON.stringify(this.state)) as RulesMutationSnapshot; }
+
+  async run<T>(label: string, admitted: () => boolean,
+    work: (request: (method: string, params: JsonObject) => Promise<ReaderCoreResultEvent>, confirmed: () => void) => Promise<T>,
+    evidence?: ReaderWriteEvidence, cleanup?: () => Promise<boolean>, onDispatch?: () => void): Promise<T> {
+    const current = this.begin(label, admitted);
+    let received = false;
+    try {
+      const value = await work(async (method: string, params: JsonObject): Promise<ReaderCoreResultEvent> => {
+        if (this.pending !== undefined) throw new Error('一项规则操作只能提交一次');
+        const original = await this.prepare(method, params, current);
+        const event = await this.apply(original, current, evidence, onDispatch);
+        const receipt = this.receipt(event.data, original);
+        if (!receipt.applied) {
+          this.finish('undispatched', rejectionMessage(receipt.data));
+          evidence?.rejectedBeforeExecution();
+          throw new RulesMutationError(this.state.message, false);
+        }
+        received = true;
+        return { type: event.type, protocolVersion: event.protocolVersion, requestId: event.requestId,
+          deliveryId: event.deliveryId, data: receipt.data };
+      }, (): void => {
+        if (!received || this.state.confirmation === 'confirmed') throw new Error('规则回执尚未核实');
+        this.state.confirmation = 'confirmed';
+        evidence?.confirmed();
+      });
+      if (!received || this.state.confirmation !== 'confirmed') throw new Error('规则回执尚未核实');
+      if (cleanup !== undefined && !await this.cleanup(cleanup)) return value;
+      this.finish('confirmed');
+      return value;
+    } catch (error) {
+      throw this.fail(error);
+    } finally { this.state.busy = false; }
   }
 
-  mutationSnapshot(): RulesMutationSnapshot { return RulesMutationOwner.forRuntime(this.owner).snapshot(); }
-
-  async recoverMutation(current: () => boolean, retryOriginal: boolean = false,
-    expectedOperationId?: string): Promise<RulesMutationSnapshot> {
-    return RulesMutationOwner.forRuntime(this.owner).recoverOriginal(current,
-      (method: string, params: JsonObject, data: JsonObject): void => this.qualifyMutation(method, params, data),
-      retryOriginal, undefined, undefined, expectedOperationId);
-  }
-
-  constructor(owner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
-    this.owner = owner;
-  }
-
-  async listReplaceRules(): Promise<ManagedReplaceRule[]> {
-    const result = await this.owner.request('replace-rule.list', {});
-    return this.requireArray(result.data['rules'], 'replace-rule.list')
-      .map((value: unknown): ManagedReplaceRule => this.decodeReplaceRule(value));
-  }
-
-  async saveReplaceRule(draft: ReplaceRuleDraft): Promise<void> {
-    const scopeTitle = draft.scopeTitle ?? false;
-    const scopeSource = draft.scopeSource ?? false;
-    const scopeContent = draft.scopeContent ?? true;
-    const timeoutMillisecond = draft.timeoutMillisecond ?? 3000;
-    const validateScope: string[] = [];
-    if (scopeContent) validateScope.push('chapter');
-    if (scopeTitle) validateScope.push('title');
-    if (scopeSource) validateScope.push('source');
-    if (validateScope.length === 0) validateScope.push('chapter');
-    const validation = await this.owner.request('replace.validate', {
-      pattern: draft.pattern,
-      isRegex: draft.isRegex,
-      scope: validateScope,
-    });
-    if (validation.data['valid'] !== true) {
-      throw new Error('保存失败：替换规则格式有误');
+  async runSubscription(kind: 0 | 1 | 2 | 3, steps: RuleSubscriptionStep[], failures: { index: number; message: string }[],
+    admitted: () => boolean, qualify: RuleQualifier, evidence?: ReaderWriteEvidence,
+    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void, identify?: (id: string) => void,
+    prepare?: () => Promise<void>): Promise<RulesMutationSnapshot> {
+    const current = this.begin(kind === 3 ? '书源文档导入' : '订阅更新', admitted);
+    try {
+      const expected = kind === 0 || kind === 3 ? 'source.import' : kind === 1 ? 'rss-source.import' : 'rule-bundle.import';
+      const importSteps = kind === 3 ? steps : steps.slice(0, -1);
+      if (importSteps.length === 0 || importSteps.length > 5000 || importSteps.some((step: RuleSubscriptionStep): boolean => step.method !== expected) ||
+        (kind !== 3 && (steps[steps.length - 1].method !== 'rule-sub.put' ||
+          this.runtime.supportsCoreCapability?.('rules.mutation.subscription.v1') !== true))) throw new Error('订阅更新方案无效');
+      await prepare?.();
+      const journey: RulesJourney = { kind, steps: JSON.parse(JSON.stringify(steps)) as RuleSubscriptionStep[],
+        cursor: 0, confirmed: 0, failed: failures.length, metadataConfirmed: false };
+      const first = journey.steps[0];
+      await this.prepare(first.method, first.params, current, journey);
+      await this.advanceJourney(current, qualify, true, evidence, rejected);
+    } catch (error) {
+      throw this.fail(error);
+    } finally {
+      this.state.busy = false;
+      if (this.state.operationId !== undefined) identify?.(this.state.operationId);
     }
-    const params: JsonObject = {
-      name: draft.name.trim(),
-      pattern: draft.pattern,
-      replacement: draft.replacement,
-      scopeTitle,
-      scopeSource,
-      scopeContent,
-      isEnabled: draft.isEnabled,
-      isRegex: draft.isRegex,
-      timeoutMillisecond,
-      order: draft.order,
+    return this.snapshot();
+  }
+
+  async recoverOriginal(admitted: () => boolean, qualify: RuleQualifier, retryOriginal: boolean = false,
+    family?: RuleFamily, cleanup?: (method: string, params: JsonObject) => Promise<boolean>,
+    expectedOperationId?: string, originalAdmission?: (method: string, params: JsonObject) => boolean,
+    inspectOnly: boolean = false): Promise<RulesMutationSnapshot> {
+    const current = this.admission(admitted);
+    if (this.state.busy || !current()) throw new RulesMutationError('规则核对当前不可用', this.state.blocked);
+    const original = this.pending;
+    if (original === undefined) {
+      if (this.runtime.supportsCoreCapability?.('rules.mutation.exact.v1') === true) await this.inspectHead(current, expectedOperationId);
+      return this.snapshot();
+    }
+    const delta = original.delta;
+    if ((expectedOperationId !== undefined && expectedOperationId !== original.operationId) ||
+      originalAdmission?.(delta.method, delta.params) === false) throw new RulesMutationError('当前操作与待核对请求不符', true);
+    const owns = family === this.family(original);
+    const mayRetry = owns && !inspectOnly && retryOriginal;
+    this.state.busy = true;
+    this.state.generation += 1;
+    try {
+      if (original.journey !== undefined && owns && !inspectOnly) {
+        await this.advanceJourney(current, qualify, mayRetry);
+      } else {
+        const query = await this.query(current, original);
+        let receipt = query.receipt;
+        this.state.canRetryOriginal = owns && (receipt !== undefined || query.sequence === original.sequence - 1);
+        if (receipt === undefined && this.state.canRetryOriginal && mayRetry) {
+          receipt = this.receipt((await this.apply(original, current)).data, original);
+        }
+        if (receipt === undefined) {
+          this.state.message = this.state.canRetryOriginal ? '上次规则写入尚未确认，可继续原操作' : '上次规则写入暂无可核对结果';
+          this.state.busy = false;
+          return this.snapshot();
+        }
+        if (receipt.applied && owns) qualify(delta.method, delta.params, receipt.data);
+        this.state.confirmation = receipt.applied ? 'confirmed' : 'undispatched';
+        if (!owns) {
+          this.state.message = '请返回原页面处理规则结果';
+          this.state.busy = false;
+          return this.snapshot();
+        }
+        if (receipt.applied && cleanup !== undefined && this.needsCleanup(delta) &&
+          (!mayRetry || !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params)))) {
+          this.state.writeStage = 'cleanup';
+          this.state.message = '书源修改已确认，请继续清理登录会话';
+          this.state.busy = false;
+          return this.snapshot();
+        }
+        if (!inspectOnly) this.finish(this.state.confirmation, receipt.applied ? '' : rejectionMessage(receipt.data));
+      }
+    } catch (error) {
+      throw this.fail(error);
+    } finally { this.state.busy = false; }
+    return this.snapshot();
+  }
+
+  private async advanceJourney(current: () => boolean, qualify: RuleQualifier, retry: boolean, evidence?: ReaderWriteEvidence,
+    rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void): Promise<void> {
+    const journey = this.pending?.journey;
+    if (journey === undefined) throw new Error('订阅请求已失效');
+    while (this.pending !== undefined) {
+      const original = this.pending;
+      const delta = original.delta;
+      const query = await this.query(current, original);
+      let receipt = query.receipt;
+      if (receipt === undefined) {
+        this.state.canRetryOriginal = query.sequence === original.sequence - 1;
+        if (!this.state.canRetryOriginal) throw new Error('规则流水已变化，请核对原操作');
+        if (!retry) { this.state.message = '可继续未完成的订阅更新'; return; }
+        receipt = this.receipt((await this.apply(original, current, evidence)).data, original);
+      }
+      if (receipt.applied) {
+        qualify(delta.method, delta.params, receipt.data);
+        if (evidence !== undefined && evidence.dispatchedCount > evidence.confirmedCount) evidence.confirmed();
+        journey.confirmed += 1;
+        if (delta.method === 'rule-sub.put') journey.metadataConfirmed = true;
+      } else {
+        evidence?.rejectedBeforeExecution();
+        journey.failed += 1;
+        rejected?.(journey.steps[journey.cursor], receipt.data);
+      }
+      this.projectJourney(journey);
+      const next = journey.steps[journey.cursor + 1];
+      if (next === undefined || (!receipt.applied && journey.kind !== 0 && journey.kind !== 3) ||
+        (next.method === 'rule-sub.put' && journey.confirmed === 0)) {
+        this.finish(receipt.applied || (journey.kind === 3 && journey.confirmed > 0) ? 'confirmed' : 'undispatched',
+          receipt.applied ? '' : rejectionMessage(receipt.data));
+        return;
+      }
+      journey.cursor += 1;
+      this.assign(next.method, next.params, original.sequence + 1, journey);
+      this.state.blocked = true;
+      this.state.confirmation = 'unknown';
+      if (!retry || !current()) { this.state.canRetryOriginal = true; return; }
+    }
+  }
+
+  private begin(label: string, admitted: () => boolean): () => boolean {
+    const current = this.admission(admitted);
+    if (!current() || this.state.busy || this.state.blocked) throw new RulesMutationError('请先核对当前规则操作', this.state.blocked);
+    this.state = { generation: this.state.generation + 1, busy: true, confirmation: 'undispatched',
+      label, method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
+    return current;
+  }
+  private admission(admitted: () => boolean): () => boolean {
+    return (): boolean => {
+      try { return isCurrentRuntimeRequestPort(this.runtime) && admitted(); }
+      catch (_) { return false; }
     };
+  }
+  private async prepare(method: string, params: JsonObject, current: () => boolean, journey?: RulesJourney): Promise<OriginalRuleWrite> {
+    if (!RULES_MUTATION_METHODS.includes(method) || this.runtime.supportsCoreCapability?.('rules.mutation.exact.v1') !== true)
+      throw new Error('当前版本不支持此规则操作');
+    const query = await this.query(current);
+    if (!current()) throw new Error('规则操作已关闭');
+    return this.assign(method, params, query.sequence + 1, journey);
+  }
+  private assign(method: string, params: JsonObject, sequence: number, journey?: RulesJourney): OriginalRuleWrite {
+    if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('规则流水已耗尽');
+    const operationId = `${util.generateRandomUUID()}/${sequence}`;
+    const delta: RuleDelta = { method, params: JSON.parse(JSON.stringify(params)) as JsonObject };
+    const original: OriginalRuleWrite = { operationId, sequence, delta, journey };
+    this.pending = original;
+    this.state.operationId = operationId;
+    this.state.sequence = sequence;
+    this.state.method = method;
+    this.state.original = delta;
+    this.state.canRetryOriginal = false;
+    if (journey !== undefined) this.projectJourney(journey);
+    return original;
+  }
+  private projectJourney(journey: RulesJourney): void {
+    this.state.subscription = { kind: journey.kind, cursor: journey.cursor, total: journey.steps.length,
+      confirmedParts: journey.confirmed, failedParts: journey.failed, metadataConfirmed: journey.metadataConfirmed };
+  }
+  private envelope(original: OriginalRuleWrite): JsonObject {
+    return { operationId: original.operationId, sequence: original.sequence,
+      mutation: { method: original.delta.method, params: original.delta.params } };
+  }
+  private async query(current: () => boolean, original?: OriginalRuleWrite): Promise<RuleQuery> {
+    const params: JsonObject = original === undefined ? {} : { operationId: original.operationId, expected: this.envelope(original) };
+    const result = await this.runtime.request('rules.mutation.query', params, { canDispatch: current });
+    const head = result.data['head'] === null ? undefined : record(result.data['head'], 'head');
+    const sequence = head === undefined ? 0 : field<number>(head, 'sequence', 'number');
+    if (head !== undefined && (sequence < 1 || typeof head['operationId'] !== 'string' || !fingerprint(head['payloadFingerprint'])))
+      throw new Error('规则流水无效');
+    if (original === undefined || result.data['receipt'] === null) return { sequence, head };
+    const raw = record(result.data['receipt'], 'receipt');
+    const binding = record(raw['binding'], 'binding');
+    if (head?.['operationId'] !== binding['operationId'] || sequence !== binding['sequence'] ||
+      head?.['payloadFingerprint'] !== binding['payloadFingerprint']) throw new Error('规则回执与当前流水不符');
+    return { sequence, receipt: this.receipt(raw, original) };
+  }
+  private async inspectHead(current: () => boolean, expectedId?: string): Promise<void> {
+    const query = await this.query(current);
+    const head = query.head;
+    if (head === undefined || !current()) return;
+    const operationId = field<string>(head, 'operationId', 'string');
+    if (expectedId !== undefined && operationId !== expectedId) return;
+    const result = await this.runtime.request('rules.mutation.query', { operationId }, { canDispatch: current });
+    if (result.data['receipt'] === null || !current() || this.pending !== undefined || this.state.busy) return;
+    const raw = record(result.data['receipt'], 'historical receipt');
+    const binding = record(raw['binding'], 'historical binding');
+    const method = field<string>(raw, 'method', 'string');
+    const outcome = raw['outcome'];
+    if (binding['operationId'] !== operationId || binding['sequence'] !== query.sequence ||
+      binding['payloadFingerprint'] !== head['payloadFingerprint'] || !fingerprint(raw['ackFingerprint']) ||
+      !RULES_MUTATION_METHODS.includes(method) || (outcome !== 'applied' && outcome !== 'rejected'))
+      throw new Error('历史规则回执与查询流水不符');
+    this.state.historical = { operationId, method, applied: outcome === 'applied' };
+  }
+  private receipt(raw: JsonObject, original: OriginalRuleWrite): RuleReceipt {
+    const binding = record(raw['binding'], 'binding');
+    const outcome = raw['outcome'];
+    if (binding['operationId'] !== original.operationId || binding['sequence'] !== original.sequence ||
+      raw['method'] !== original.delta.method || !fingerprint(binding['payloadFingerprint']) || !fingerprint(raw['ackFingerprint']) ||
+      (outcome !== 'applied' && outcome !== 'rejected')) throw new Error('规则回执与原请求不符');
+    return { applied: outcome === 'applied', data: record(raw['data'], 'data') };
+  }
+  private async apply(original: OriginalRuleWrite, current: () => boolean, evidence?: ReaderWriteEvidence,
+    onDispatch?: () => void): Promise<ReaderCoreResultEvent> {
+    this.state.writeStage = 'core';
+    return this.runtime.request('rules.mutation.apply', this.envelope(original), { canDispatch: current, onDispatch: (): void => {
+      this.state.confirmation = 'unknown';
+      this.state.blocked = true;
+      evidence?.dispatched();
+      try { onDispatch?.(); } catch (_) { /* Observers do not control the Core command. */ }
+    } });
+  }
+  private family(original: OriginalRuleWrite): RuleFamily | undefined {
+    const method = original.delta.method;
+    if (original.journey?.kind === 3 || ['source.update', 'source.delete', 'source.group.mutate', 'source.import.grouped'].includes(method))
+      return 'source-management';
+    if (method === 'reading.directory.rules.apply.v2') return 'directory-rules';
+    if (original.journey === undefined && (method.startsWith('rss.') || method.startsWith('rss-source.'))) return 'rss-management';
+    return undefined;
+  }
+  private needsCleanup(delta: RuleDelta): boolean {
+    return delta.method === 'source.delete' || (delta.method === 'source.update' && delta.params['enabled'] === false);
+  }
+  private async cleanup(cleanup: () => Promise<boolean>): Promise<boolean> {
+    this.state.writeStage = 'cleanup';
+    this.state.blocked = true;
+    try { if (await cleanup()) return true; } catch (_) { /* Exact Core ACK remains confirmed. */ }
+    this.state.canRetryOriginal = true;
+    this.state.message = '书源修改已确认，请继续清理登录会话';
+    return false;
+  }
+  private finish(confirmation: RulesMutationSnapshot['confirmation'], message: string = ''): void {
+    this.pending = undefined;
+    this.state.confirmation = confirmation;
+    this.state.message = message;
+    this.state.blocked = false;
+    this.state.canRetryOriginal = false;
+  }
+  private fail(error: unknown): RulesMutationError {
+    if (this.state.confirmation === 'undispatched' || error instanceof BookRequestNotDispatchedError && !this.state.blocked)
+      this.pending = undefined;
+    this.state.message = errorMessage(error);
+    return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown');
+  }
+}
+
+export class RulesManagementGateway {
+  private readonly runtime: ReadingGatewayRuntime;
+  private evidence: ReaderWriteEvidence | undefined;
+  private admitted: (() => boolean) | undefined;
+  constructor(runtime: ReadingGatewayRuntime = currentRuntimeRequestPort() as ReadingGatewayRuntime) { this.runtime = runtime; }
+  observeWrites(evidence: ReaderWriteEvidence | undefined, admitted?: () => boolean): void {
+    this.evidence = evidence;
+    this.admitted = admitted;
+  }
+  mutationSnapshot(): RulesMutationSnapshot { return RulesMutationOwner.forRuntime(this.runtime).snapshot(); }
+  recoverMutation(current: () => boolean, retry: boolean = false, id?: string): Promise<RulesMutationSnapshot> {
+    return RulesMutationOwner.forRuntime(this.runtime).recoverOriginal(current,
+      (method: string, params: JsonObject, data: JsonObject): void => this.qualify(method, params, data), retry, undefined, undefined, id);
+  }
+
+  private async rows(method: string, key: string = 'rules', admitted?: () => boolean): Promise<JsonObject[]> {
+    const event = await this.runtime.request(method, {}, { canDispatch: admitted, canContinue: admitted });
+    return list(event.data[key], method);
+  }
+  async listReplaceRules(current?: () => boolean): Promise<ManagedReplaceRule[]> {
+    return (await this.rows('replace-rule.list', 'rules', current)).map((row: JsonObject): ManagedReplaceRule => ({
+      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), group: optionalText(row, 'group'),
+      pattern: field<string>(row, 'pattern', 'string'), replacement: field<string>(row, 'replacement', 'string'),
+      scope: optionalText(row, 'scope'), excludeScope: optionalText(row, 'excludeScope'), scopeTitle: row['scopeTitle'] === true,
+      scopeSource: row['scopeSource'] === true, scopeContent: row['scopeContent'] !== false,
+      timeoutMillisecond: typeof row['timeoutMillisecond'] === 'number' ? field<number>(row, 'timeoutMillisecond', 'number') : 3000,
+      isEnabled: field<boolean>(row, 'isEnabled', 'boolean'), isRegex: field<boolean>(row, 'isRegex', 'boolean'), order: field<number>(row, 'order', 'number'),
+    }));
+  }
+  async saveReplaceRule(draft: ReplaceRuleDraft): Promise<void> {
+    const scope: string[] = [];
+    if (draft.scopeTitle) scope.push('title');
+    if (draft.scopeSource) scope.push('source');
+    if (draft.scopeContent !== false || scope.length === 0) scope.push('chapter');
+    const validation = await this.runtime.request('replace.validate', { pattern: draft.pattern, isRegex: draft.isRegex, scope },
+      { canDispatch: this.admitted, canContinue: this.admitted });
+    if (validation.data['valid'] !== true) throw new Error('替换规则格式有误');
+    const params: JsonObject = { name: draft.name.trim(), pattern: draft.pattern, replacement: draft.replacement,
+      scopeTitle: draft.scopeTitle ?? false, scopeSource: draft.scopeSource ?? false, scopeContent: draft.scopeContent ?? true,
+      isEnabled: draft.isEnabled, isRegex: draft.isRegex, timeoutMillisecond: draft.timeoutMillisecond ?? 3000, order: draft.order };
+    if (draft.id !== undefined) params['id'] = draft.id;
     if (draft.group !== undefined) params['group'] = draft.group;
     if (draft.scope !== undefined) params['scope'] = draft.scope;
     if (draft.excludeScope !== undefined) params['excludeScope'] = draft.excludeScope;
-    if (draft.id !== undefined) {
-      params['id'] = draft.id;
-    }
-    await this.requestMutation('replace.persist', {
-      operation: draft.id === undefined ? 'create' : 'update',
-      params,
-    });
+    await this.mutate('replace.persist', { operation: draft.id === undefined ? 'create' : 'update', params });
   }
-
   async deleteReplaceRule(id: number): Promise<void> {
-    this.assertSafeInteger(id, 'replace rule id');
-    await this.requestMutation('replace.persist', { operation: 'delete', params: { id } });
+    await this.mutate('replace.persist', { operation: 'delete', params: { id } });
   }
-
-  async listTxtTocRules(): Promise<ManagedTxtTocRule[]> {
-    const result = await this.owner.request('txt-toc-rule.list', {});
-    return this.requireArray(result.data['rules'], 'txt-toc-rule.list')
-      .map((value: unknown): ManagedTxtTocRule => this.decodeTxtTocRule(value));
+  async listTxtTocRules(current?: () => boolean): Promise<ManagedTxtTocRule[]> {
+    return (await this.rows('txt-toc-rule.list', 'rules', current)).map((row: JsonObject): ManagedTxtTocRule => ({
+      id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'), rule: field<string>(row, 'rule', 'string'),
+      example: optionalText(row, 'example') ?? '', enable: field<boolean>(row, 'enable', 'boolean'),
+      serialNumber: field<number>(row, 'serialNumber', 'number'),
+    }));
   }
-
   async saveTxtTocRule(draft: TxtTocRuleDraft): Promise<void> {
-    const params: JsonObject = {
-      name: draft.name.trim(),
-      rule: draft.rule,
-      example: draft.example,
-      serialNumber: draft.serialNumber,
-      enable: draft.enable,
-    };
-    if (draft.id === undefined) {
-      await this.requestMutation('txt-toc-rule.create', params);
-    } else {
-      params['id'] = draft.id;
-      await this.requestMutation('txt-toc-rule.update', params);
-    }
+    const params: JsonObject = { name: draft.name.trim(), rule: draft.rule, example: draft.example,
+      serialNumber: draft.serialNumber, enable: draft.enable };
+    if (draft.id !== undefined) params['id'] = draft.id;
+    await this.mutate(draft.id === undefined ? 'txt-toc-rule.create' : 'txt-toc-rule.update', params);
   }
-
-  async deleteTxtTocRule(id: number): Promise<void> {
-    this.assertSafeInteger(id, 'TXT TOC rule id');
-    await this.requestMutation('txt-toc-rule.delete', { id });
+  async deleteTxtTocRule(id: number): Promise<void> { await this.mutate('txt-toc-rule.delete', { id }); }
+  async listDictRules(current?: () => boolean): Promise<ManagedDictRule[]> {
+    return (await this.rows('dict-rule.list', 'rules', current)).map((row: JsonObject): ManagedDictRule => ({
+      name: field<string>(row, 'name', 'string'), urlRule: field<string>(row, 'urlRule', 'string'),
+      showRule: field<string>(row, 'showRule', 'string'), enabled: field<boolean>(row, 'enabled', 'boolean'), sortNumber: field<number>(row, 'sortNumber', 'number'),
+    }));
   }
-
-  async listDictRules(): Promise<ManagedDictRule[]> {
-    const result = await this.owner.request('dict-rule.list', {});
-    return this.requireArray(result.data['rules'], 'dict-rule.list')
-      .map((value: unknown): ManagedDictRule => this.decodeDictRule(value));
-  }
-
   async saveDictRule(draft: DictRuleDraft): Promise<void> {
-    await this.requestMutation('dict-rule.put', {
-      name: draft.name.trim(),
-      urlRule: draft.urlRule,
-      showRule: draft.showRule,
-      enabled: draft.enabled,
-      sortNumber: draft.sortNumber,
-    });
+    await this.mutate('dict-rule.put', { name: draft.name.trim(), urlRule: draft.urlRule, showRule: draft.showRule,
+      enabled: draft.enabled, sortNumber: draft.sortNumber });
   }
-
-  async deleteDictRule(name: string): Promise<void> {
-    await this.requestMutation('dict-rule.delete', { name });
-  }
-
+  async deleteDictRule(name: string): Promise<void> { await this.mutate('dict-rule.delete', { name }); }
   async listRuleSubscriptions(current?: () => boolean): Promise<ManagedRuleSubscription[]> {
-    const result = await this.owner.request('rule-sub.list', {}, { canDispatch: current, canContinue: current });
-    return this.requireArray(result.data['subs'], 'rule-sub.list')
-      .map((value: unknown): ManagedRuleSubscription => this.decodeRuleSubscription(value));
+    return (await this.rows('rule-sub.list', 'subs', current)).map((row: JsonObject): ManagedRuleSubscription => this.subscription(row));
   }
-
   async saveRuleSubscription(draft: RuleSubscriptionDraft, admit?: (id: number) => Promise<void>): Promise<ManagedRuleSubscription> {
-    const params = this.ruleSubscriptionParams(draft);
+    const params = this.subscriptionParams(draft);
     const prepare = admit === undefined ? undefined : (): Promise<void> => admit(params['id'] as number);
-    const result = await this.requestMutation('rule-sub.put', params, prepare);
-    return this.decodeRuleSubscription(result.data['sub']);
+    return this.subscription(record((await this.mutate('rule-sub.put', params, prepare))['sub'], 'subscription'));
   }
+  async deleteRuleSubscription(id: number): Promise<void> { await this.mutate('rule-sub.delete', { id }); }
 
-  /** Capture the original provider and rule lineage before opening Host HTTP. */
   async captureSourceSubscription(sub: ManagedRuleSubscription, current: () => boolean): Promise<JsonObject> {
-    if (sub.type !== 0 || this.owner.supportsCoreCapability('rules.mutation.subscription.v1') !== true) {
-      throw new Error('当前版本不支持书源订阅差异预览');
-    }
-    const result = await this.owner.request('rules.mutation.query', {}, { canDispatch: current, canContinue: current });
-    const head = result.data['head'];
-    if (head !== null) {
-      const headData = this.requireObject(head, '规则流水');
-      if (this.requireString(headData, 'operationId').length === 0 || this.requireCount(headData, 'sequence') === 0 ||
-        !/^[a-f0-9]{64}$/.test(this.requireString(headData, 'payloadFingerprint'))) {
-        throw new Error('规则流水不完整');
-      }
-    }
-    return { subscription: this.ruleSubscriptionParams(sub), rulesHead: head };
+    if (sub.type !== 0 || this.runtime.supportsCoreCapability?.('rules.mutation.subscription.v1') !== true)
+      throw new Error('当前版本不支持书源订阅差异');
+    const state = await this.runtime.request('rules.mutation.query', {}, { canDispatch: current, canContinue: current });
+    return { subscription: this.subscriptionParams(sub), rulesHead: state.data['head'] };
   }
-
-  async previewSourceSubscription(id: number, document: string, expected: JsonObject,
-    current: () => boolean): Promise<RuleSourceSubscriptionPreview> {
-    this.assertSafeInteger(id, 'subscription id');
-    const response = await this.owner.request('rule-sub.update.preview.v1', { subscriptionId: id, remoteJson: document, expected },
+  async previewSourceSubscription(id: number, text: string, expected: JsonObject, current: () => boolean): Promise<RuleSourceSubscriptionPreview> {
+    const event = await this.runtime.request('rule-sub.update.preview.v1', { subscriptionId: id, remoteJson: text, expected },
       { canDispatch: current, canContinue: current, shouldCancel: (): boolean => !current() });
-    const data = response.data;
-    const planId = this.requireString(data, 'planId');
-    const remoteDigest = this.requireString(data, 'remoteDigest');
-    const expiresAt = this.requireCount(data, 'expiresAt');
-    if (this.requireInteger(data, 'subscriptionId') !== id || !planId.startsWith(`${id}:`) ||
-      !/^[a-f0-9]{64}$/.test(remoteDigest) || expiresAt <= Date.now()) {
-      throw new Error('订阅预览标识无效');
-    }
-    const found = new Set<string>();
-    const changes = this.requireArray(data['changes'], '订阅差异').map((raw: unknown): RuleSourceChange => {
-      const item = this.requireObject(raw, '订阅差异项');
-      const sourceId = this.requireString(item, 'sourceId');
-      const kind = this.requireString(item, 'kind');
-      if (!sourceId.length || found.has(sourceId) ||
-        !['added', 'update', 'conflict', 'removedRemote', 'unchanged', 'localOnly'].includes(kind)) {
-        throw new Error('订阅差异数据不完整');
-      }
-      found.add(sourceId);
-      return { sourceId, name: this.requireString(item, 'name'), kind: kind as RuleSourceChangeKind };
+    const data = event.data;
+    const planId = field<string>(data, 'planId', 'string');
+    const remoteDigest = field<string>(data, 'remoteDigest', 'string');
+    const expiresAt = field<number>(data, 'expiresAt', 'number');
+    if (data['subscriptionId'] !== id || !planId.startsWith(`${id}:`) || !fingerprint(remoteDigest) || expiresAt <= Date.now())
+      throw new Error('订阅预览已失效');
+    const ids = new Set<string>();
+    const changes = list(data['changes'], 'changes').map((row: JsonObject): RuleSourceChange => {
+      const sourceId = field<string>(row, 'sourceId', 'string');
+      const kind = field<string>(row, 'kind', 'string');
+      if (sourceId.length === 0 || ids.has(sourceId) || !['added', 'update', 'conflict', 'removedRemote', 'unchanged', 'localOnly'].includes(kind))
+        throw new Error('订阅差异无效');
+      ids.add(sourceId);
+      return { sourceId, name: field<string>(row, 'name', 'string'), kind: kind as RuleSourceChangeKind };
     });
     return { subscriptionId: id, planId, remoteDigest, expiresAt, changes };
   }
-
-  async applySourceSubscription(preview: RuleSourceSubscriptionPreview, sourceIds: string[],
-    current: () => boolean): Promise<string[]> {
-    const ids = new Set(sourceIds);
-    if (ids.size !== sourceIds.length || !sourceIds.every((id: string): boolean =>
-      preview.changes.some((change: RuleSourceChange): boolean => change.sourceId === id &&
-        (change.kind === 'added' || change.kind === 'update')))) {
-      throw new Error('订阅更新包含预览之外的条目');
-    }
-    return RulesMutationOwner.forRuntime(this.owner).run('应用书源订阅差异', current, async (request, confirmed) => {
-      const params: JsonObject = { planId: preview.planId, sourceIds };
-      const data = (await request('rule-sub.update.apply.v1', params)).data;
-      const applied = this.readSourceSubscriptionApply(params, data);
-      if (data['subscriptionId'] !== preview.subscriptionId || data['remoteDigest'] !== preview.remoteDigest) {
-        throw new Error('订阅更新结果与预览不一致');
-      }
-      confirmed();
-      return applied;
-    }, this.writeEvidence);
+  async applySourceSubscription(preview: RuleSourceSubscriptionPreview, sourceIds: string[], current: () => boolean): Promise<string[]> {
+    if (Date.now() >= preview.expiresAt || new Set(sourceIds).size !== sourceIds.length || !sourceIds.every((id: string): boolean =>
+      preview.changes.some((row: RuleSourceChange): boolean => id === row.sourceId && (row.kind === 'added' || row.kind === 'update'))))
+      throw new Error('请重新核对订阅更新预览');
+    const data = await this.mutate('rule-sub.update.apply.v1', { planId: preview.planId, sourceIds }, undefined, current,
+      (data: JsonObject): void => {
+        if (data['subscriptionId'] !== preview.subscriptionId || data['remoteDigest'] !== preview.remoteDigest)
+          throw new Error('订阅结果与预览不符');
+      });
+    return data['appliedSourceIds'] as string[];
   }
-
-  private readSourceSubscriptionApply(params: JsonObject, data: JsonObject): string[] {
-    const expected = this.requireArray(params['sourceIds'], '订阅应用请求');
-    const planId = this.requireString(params, 'planId');
-    const applied = this.requireArray(data['appliedSourceIds'], '订阅应用结果');
-    const skipped = this.requireArray(data['skippedSourceIds'], '订阅跳过结果');
-    if (!planId.startsWith(`${this.requireInteger(data, 'subscriptionId')}:`) ||
-      !/^[a-f0-9]{64}$/.test(this.requireString(data, 'remoteDigest')) || this.requireCount(data, 'updatedAt') === 0 ||
-      applied.length !== expected.length || new Set(applied).size !== applied.length ||
-      !applied.every((id: unknown): boolean => typeof id === 'string' && expected.includes(id)) ||
-      new Set(skipped).size !== skipped.length ||
-      !skipped.every((id: unknown): boolean => typeof id === 'string' && !applied.includes(id))) {
-      throw new Error('订阅更新结果不完整');
-    }
-    return applied as string[];
-  }
-
-  private ruleSubscriptionParams(draft: RuleSubscriptionDraft): JsonObject {
-    const name = draft.name.trim();
-    const subscriptionUrl = draft.url.trim();
-    const update = draft.update ?? 0;
-    if (name.length === 0) {
-      throw new Error('规则订阅名称不能为空');
-    }
-    const lowerUrl = subscriptionUrl.toLowerCase();
-    if (!lowerUrl.startsWith('https://') && !lowerUrl.startsWith('http://')) {
-      throw new Error('规则订阅 URL 仅支持 HTTP/HTTPS');
-    }
-    this.requireRuleSubscriptionType(draft.type);
-    this.assertSafeInteger(draft.customOrder, 'rule subscription customOrder');
-    this.assertSafeInteger(update, 'rule subscription update');
-    if (update < 0) {
-      throw new Error('rule subscription update must not be negative');
-    }
-    return {
-      id: draft.id ?? Date.now(),
-      name,
-      url: subscriptionUrl,
-      type: draft.type,
-      customOrder: draft.customOrder,
-      autoUpdate: draft.autoUpdate,
-      update,
-    };
-  }
-
-  /**
-   * Adapt a public Legado ReplaceRule object/array into Core's existing
-   * portable bundle envelope. Host/UI do not decode rule fields: Rust Core
-   * remains responsible for strict schema validation and atomic merge.
-   */
-  async importReplaceRuleDocument(json: string): Promise<string> {
-    return this.importBundle(this.replaceRuleDocumentBundle(json), false);
-  }
-  private replaceRuleDocumentBundle(json: string): string {
-    const document = json.trim();
-    if (document.length === 0) {
-      throw new Error('替换规则订阅返回空文档');
-    }
-    let rulesJson: string;
-    if (document.startsWith('[')) {
-      rulesJson = document;
-    } else if (document.startsWith('{')) {
-      rulesJson = `[${document}]`;
-    } else {
-      throw new Error('替换规则订阅必须返回 JSON 对象或数组');
-    }
-    const bundle = `{"schemaVersion":1,"replaceRules":${rulesJson},` +
-      `"dictRules":[],"txtTocRules":[],"ruleSubscriptions":[]}`;
-    return bundle;
-  }
-
-  async deleteRuleSubscription(id: number): Promise<void> {
-    this.assertSafeInteger(id, 'rule subscription id');
-    await this.requestMutation('rule-sub.delete', { id });
-  }
-
   async exportBundle(current?: () => boolean): Promise<RuleBundleExport> {
-    const result = await this.owner.request('rule-bundle.export', {}, { canDispatch: current, canContinue: current });
-    const json = result.data['json'];
-    const counts = this.requireObject(result.data['counts'], 'rule-bundle.export counts');
-    if (typeof json !== 'string' || result.data['schemaVersion'] !== 1) {
-      throw new Error('rule-bundle.export returned invalid data');
-    }
-    return {
-      json,
-      summary: `${this.requireCount(counts, 'replaceRules')} 替换 / ` +
-        `${this.requireCount(counts, 'dictRules')} 字典 / ` +
-        `${this.requireCount(counts, 'txtTocRules')} TXT / ` +
-        `${this.requireCount(counts, 'ruleSubscriptions')} 订阅`,
-    };
+    const event = await this.runtime.request('rule-bundle.export', {}, { canDispatch: current, canContinue: current });
+    if (event.data['schemaVersion'] !== 1) throw new Error('规则包版本不受支持');
+    return { json: field<string>(event.data, 'json', 'string'), summary: `${this.bundleCount(event.data)} 条规则` };
   }
-
   async importBundle(json: string, replaceExisting: boolean): Promise<string> {
-    const result = await this.requestMutation('rule-bundle.import', { json, replaceExisting });
-    const counts = this.requireObject(result.data['counts'], 'rule-bundle.import counts');
-    if (result.data['schemaVersion'] !== 1 || result.data['replaceExisting'] !== replaceExisting) {
-      throw new Error('rule-bundle.import returned mismatched data');
-    }
-    const status = `已导入 ${this.requireCount(counts, 'replaceRules') + this.requireCount(counts, 'dictRules') +
-      this.requireCount(counts, 'txtTocRules') + this.requireCount(counts, 'ruleSubscriptions')} 条 Core 规则实体`;
-    return status;
+    return `已导入 ${this.bundleCount(await this.mutate('rule-bundle.import', { json, replaceExisting }))} 条规则`;
   }
-
-  async refreshSubscription(subscription: ManagedRuleSubscription, document: string,
-    sourcePlan: { items: { index: number; sourceId: string; bookSource: JsonObject }[];
-      failures: { index: number; message: string }[] } | undefined,
+  async importReplaceRuleDocument(json: string): Promise<string> { return this.importBundle(this.replaceBundle(json), false); }
+  async refreshSubscription(sub: ManagedRuleSubscription, document: string, sourcePlan: undefined,
     current: () => boolean, onReplaceCount?: (count: number) => void, prepare?: () => Promise<void>): Promise<string> {
-    const steps: RuleSubscriptionStep[] = [];
-    const localFailures: { index: number; message: string }[] = [];
-    if (subscription.type === 0) {
-      if (sourcePlan === undefined) throw new Error('书源订阅缺少原准入计划');
-      for (const item of sourcePlan.items) steps.push({ method:'source.import',
-        params:{sourceId:item.sourceId,bookSource:item.bookSource}, sourceIndex:item.index });
-      localFailures.push(...sourcePlan.failures);
-      if (steps.length === 0) throw new Error(`书源订阅没有可导入项；${localFailures.length} 个未完成`);
-    } else if (subscription.type === 1) steps.push({ method:'rss-source.import',params:{json:document,replaceExisting:false} });
-    else if (subscription.type === 2) steps.push({ method:'rule-bundle.import',params:{json:this.replaceRuleDocumentBundle(document),replaceExisting:false} });
-    else throw new Error('未登记的订阅类型');
-    steps.push({ method:'rule-sub.put',params:this.ruleSubscriptionParams({...subscription,update:Date.now()}) });
-    const state = await RulesMutationOwner.forRuntime(this.owner).runSubscription(subscription.type,steps,localFailures,current,
-      (method:string,params:JsonObject,data:JsonObject):void=>{
-        this.qualifyMutation(method,params,data);
-        if (method === 'rule-bundle.import') {
-          const counts = this.requireObject(data['counts'], '规则导入回执');
-          onReplaceCount?.(this.requireCount(counts, 'replaceRules'));
-        }
-      },this.writeEvidence,undefined,undefined,prepare);
-    const journey = state.subscription;
-    if (journey?.metadataConfirmed !== true) throw new Error(state.message || '导入已核定但订阅更新时间未保存');
-    return `订阅更新已确认；${Math.max(0,journey.confirmedParts-1)} 个导入步骤已确认` +
-      (journey.failedParts > 0 ? `；${journey.failedParts} 个未完成` : '') + '；订阅更新时间已保存';
+    if (sub.type !== 2 || sourcePlan !== undefined) throw new Error('请使用书源订阅差异入口');
+    const steps: RuleSubscriptionStep[] = [
+      { method: 'rule-bundle.import', params: { json: this.replaceBundle(document), replaceExisting: false } },
+      { method: 'rule-sub.put', params: this.subscriptionParams(sub, Date.now()) },
+    ];
+    const state = await RulesMutationOwner.forRuntime(this.runtime).runSubscription(2, steps, [], current,
+      (method: string, params: JsonObject, data: JsonObject): void => {
+        this.qualify(method, params, data);
+        if (method === 'rule-bundle.import') onReplaceCount?.(field<number>(record(data['counts'], 'counts'), 'replaceRules', 'number'));
+      }, this.evidence, undefined, undefined, prepare);
+    if (state.subscription?.metadataConfirmed !== true) throw new Error(state.message || '订阅更新时间尚未保存');
+    return '已导入替换规则并更新订阅';
   }
-
-  private async requestMutation(method: string, params: JsonObject, prepare?: () => Promise<void>): Promise<ReaderCoreResultEvent> {
-    const admission = this.mutationAdmission;
-    return RulesMutationOwner.forRuntime(this.owner).run('规则写入',
-      (): boolean => ReaderRuntimeOwner.isCurrent(this.owner) && (admission?.() ?? true),
-      async (request, confirmed) => {
-        if (prepare !== undefined) await prepare();
-        const result = await request(method, params);
-        this.qualifyMutation(method, params, result.data);
-        confirmed(); return result;
-      }, this.writeEvidence);
+  private replaceBundle(raw: string): string {
+    const text = raw.trim();
+    if (!text.startsWith('[') && !text.startsWith('{')) throw new Error('替换规则订阅必须包含 JSON 对象或数组');
+    return `{"schemaVersion":1,"replaceRules":${text.startsWith('{') ? `[${text}]` : text},"dictRules":[],"txtTocRules":[],"ruleSubscriptions":[]}`;
   }
-
-  /** Qualification is over this original returned ACK, never a later list. */
-  private qualifyMutation(method: string, params: JsonObject, data: JsonObject): void {
-    if (method === 'rule-sub.update.apply.v1') {
-      this.readSourceSubscriptionApply(params, data);
+  private subscription(row: JsonObject): ManagedRuleSubscription {
+    return { id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'),
+      url: field<string>(row, 'url', 'string'), type: subscriptionType(field<number>(row, 'type', 'number')),
+      autoUpdate: field<boolean>(row, 'autoUpdate', 'boolean'), customOrder: field<number>(row, 'customOrder', 'number'),
+      update: field<number>(row, 'update', 'number') };
+  }
+  private subscriptionParams(draft: RuleSubscriptionDraft, timestamp?: number): JsonObject {
+    const name = draft.name.trim();
+    const url = draft.url.trim();
+    if (name.length === 0 || !/^https?:\/\//i.test(url)) throw new Error('请填写订阅名称和 HTTP/HTTPS 地址');
+    return { id: draft.id ?? Date.now(), name, url, type: subscriptionType(draft.type), autoUpdate: draft.autoUpdate,
+      customOrder: draft.customOrder, update: timestamp ?? draft.update ?? 0 };
+  }
+  private bundleCount(data: JsonObject): number {
+    const counts = record(data['counts'], 'counts');
+    return ['replaceRules', 'dictRules', 'txtTocRules', 'ruleSubscriptions'].reduce((total: number, key: string): number => {
+      const count = field<number>(counts, key, 'number');
+      if (count < 0) throw new Error('规则包数量无效');
+      return total + count;
+    }, 0);
+  }
+  private async mutate(method: string, params: JsonObject, prepare?: () => Promise<void>, current?: () => boolean,
+    extra?: (data: JsonObject) => void): Promise<JsonObject> {
+    const admitted = current ?? this.admitted ?? ((): boolean => true);
+    return RulesMutationOwner.forRuntime(this.runtime).run('规则写入', admitted, async (request, confirmed): Promise<JsonObject> => {
+      await prepare?.();
+      const data = (await request(method, params)).data;
+      this.qualify(method, params, data);
+      extra?.(data);
+      confirmed();
+      return data;
+    }, this.evidence);
+  }
+  private qualify(method: string, params: JsonObject, data: JsonObject): void {
+    if (method === 'rule-bundle.import') {
+      if (data['schemaVersion'] !== 1 || data['replaceExisting'] !== params['replaceExisting']) throw new Error('规则包回执不符');
+      this.bundleCount(data);
       return;
-    }
-    if (method === 'source.import') {
-      if (data['imported'] !== true || data['sourceId'] !== params['sourceId'] ||
-        typeof data['name'] !== 'string' || (data['name'] as string).trim().length === 0) throw new Error('书源导入结果无效');
-      return;
-    }
-    if (method === 'rss-source.import') {
-      if (data['schemaVersion'] !== 1 || data['replaceExisting'] !== params['replaceExisting']) throw new Error('RSS 导入结果无效');
-      this.requireCount(data,'imported'); return;
     }
     if (method === 'reader.chinese-conversion.put') {
-      const config=this.requireObject(data['config'],'转换结果');
-      if (config['mode'] !== params['mode'] || config['configId'] !== 1) throw new Error('转换结果无效'); return;
-    }
-    if (method === 'rule-bundle.import') {
-      if (data['schemaVersion'] !== 1 || data['replaceExisting'] !== params['replaceExisting'])
-        throw new Error('rule-bundle.import returned mismatched data');
-      const counts = this.requireObject(data['counts'], 'rule import counts');
-      for (const key of ['replaceRules', 'dictRules', 'txtTocRules', 'ruleSubscriptions']) this.requireCount(counts, key);
+      const config = record(data['config'], 'config');
+      if (config['mode'] !== params['mode'] || config['configId'] !== 1) throw new Error('简繁转换回执不符');
       return;
     }
-    let expected: JsonObject = params;
-    let returned: JsonObject;
+    if (method === 'rule-sub.update.apply.v1') {
+      const requested = params['sourceIds'] as string[];
+      const applied = data['appliedSourceIds'];
+      const skipped = data['skippedSourceIds'];
+      if (!(params['planId'] as string).startsWith(`${field<number>(data, 'subscriptionId', 'number')}:`) ||
+        !fingerprint(data['remoteDigest']) || field<number>(data, 'updatedAt', 'number') <= 0 ||
+        !Array.isArray(applied) || applied.length !== requested.length || new Set(applied).size !== applied.length ||
+        !applied.every((id: unknown): boolean => typeof id === 'string' && requested.includes(id)) ||
+        !Array.isArray(skipped) || new Set(skipped).size !== skipped.length ||
+        !skipped.every((id: unknown): boolean => typeof id === 'string' && !applied.includes(id))) throw new Error('订阅回执不符');
+      return;
+    }
+    let expected = params;
+    let body = data;
     if (method === 'replace.persist') {
-      if (data['operation'] !== params['operation']) throw new Error('replace operation ACK mismatch');
-      expected = this.requireObject(params['params'], 'replace params');
-      const body = this.requireObject(data['data'], 'replace ACK data');
-      if (params['operation'] === 'delete') {
-        if (body['id'] !== expected['id'] || typeof body['deleted'] !== 'boolean') throw new Error('replace deletion ACK mismatch');
-        return;
-      }
-      returned = this.requireObject(body['rule'], 'replace ACK rule');
-      this.decodeReplaceRule(returned);
-    } else if (method.endsWith('.delete')) {
-      const key = method === 'dict-rule.delete' ? 'name' : 'id';
-      if (data[key] !== params[key] || typeof data['deleted'] !== 'boolean') throw new Error('rule deletion ACK mismatch');
-      return;
-    } else if (method === 'rule-sub.put') {
-      returned = this.requireObject(data['sub'], 'subscription ACK'); this.decodeRuleSubscription(returned);
-    } else {
-      returned = this.requireObject(data['rule'], 'rule ACK');
-      if (method === 'dict-rule.put') this.decodeDictRule(returned); else this.decodeTxtTocRule(returned);
+      if (data['operation'] !== params['operation']) throw new Error('替换规则回执不符');
+      expected = record(params['params'], 'params');
+      body = record(data['data'], 'data');
     }
-    for (const key of Object.keys(expected)) if (returned[key] !== expected[key])
-      throw new Error(`rule field ACK mismatch: ${key}`);
-  }
-
-  private decodeReplaceRule(value: unknown): ManagedReplaceRule {
-    const row = this.requireObject(value, 'replace rule');
-    const group = this.optionalString(row, 'group');
-    const scope = this.optionalString(row, 'scope');
-    const excludeScope = this.optionalString(row, 'excludeScope');
-    const scopeTitle = typeof row['scopeTitle'] === 'boolean' ? row['scopeTitle'] as boolean : false;
-    const scopeSource = typeof row['scopeSource'] === 'boolean' ? row['scopeSource'] as boolean : false;
-    const scopeContent = typeof row['scopeContent'] === 'boolean' ? row['scopeContent'] as boolean : true;
-    const timeoutMillisecond = typeof row['timeoutMillisecond'] === 'number' && Number.isSafeInteger(row['timeoutMillisecond']) ?
-      row['timeoutMillisecond'] as number : 3000;
-    const decoded: ManagedReplaceRule = {
-      id: this.requireInteger(row, 'id'),
-      name: this.requireString(row, 'name'),
-      pattern: this.requireString(row, 'pattern'),
-      replacement: this.requireString(row, 'replacement'),
-      scopeTitle,
-      scopeSource,
-      scopeContent,
-      isEnabled: this.requireBoolean(row, 'isEnabled'),
-      isRegex: this.requireBoolean(row, 'isRegex'),
-      timeoutMillisecond,
-      order: this.requireInteger(row, 'order'),
-    };
-    if (group !== undefined) decoded.group = group;
-    if (scope !== undefined) decoded.scope = scope;
-    if (excludeScope !== undefined) decoded.excludeScope = excludeScope;
-    return decoded;
-  }
-
-  private decodeTxtTocRule(value: unknown): ManagedTxtTocRule {
-    const row = this.requireObject(value, 'TXT TOC rule');
-    const example = row['example'];
-    if (example !== undefined && example !== null && typeof example !== 'string') {
-      throw new Error('TXT TOC rule returned invalid example');
+    const deleting = method.endsWith('.delete') || params['operation'] === 'delete';
+    const returned = deleting ? body : record(body[method === 'rule-sub.put' ? 'sub' : 'rule'], 'rule');
+    if (deleting && typeof returned['deleted'] !== 'boolean') throw new Error('规则删除回执不符');
+    for (const key of Object.keys(expected)) {
+      if (returned[key] !== expected[key]) throw new Error(`规则回执字段不符：${key}`);
     }
-    return {
-      id: this.requireInteger(row, 'id'),
-      name: this.requireString(row, 'name'),
-      rule: this.requireString(row, 'rule'),
-      example: typeof example === 'string' ? example : '',
-      enable: this.requireBoolean(row, 'enable'),
-      serialNumber: this.requireInteger(row, 'serialNumber'),
-    };
+    if (!deleting && method !== 'dict-rule.put' && !Number.isSafeInteger(returned['id'])) throw new Error('规则回执缺少标识');
   }
-
-  private decodeDictRule(value: unknown): ManagedDictRule {
-    const row = this.requireObject(value, 'dict rule');
-    return {
-      name: this.requireString(row, 'name'),
-      urlRule: this.requireString(row, 'urlRule'),
-      showRule: this.requireString(row, 'showRule'),
-      enabled: this.requireBoolean(row, 'enabled'),
-      sortNumber: this.requireInteger(row, 'sortNumber'),
-    };
-  }
-
-  private decodeRuleSubscription(value: unknown): ManagedRuleSubscription {
-    const row = this.requireObject(value, 'rule subscription');
-    const type = this.requireRuleSubscriptionType(this.requireInteger(row, 'type'));
-    return {
-      id: this.requireInteger(row, 'id'),
-      name: this.requireString(row, 'name'),
-      url: this.requireString(row, 'url'),
-      type,
-      autoUpdate: this.requireBoolean(row, 'autoUpdate'),
-      customOrder: this.requireInteger(row, 'customOrder'),
-      update: this.requireInteger(row, 'update'),
-    };
-  }
-
-  private requireArray(value: unknown, context: string): unknown[] {
-    if (!Array.isArray(value)) throw new Error(`${context} returned invalid data`);
-    return value;
-  }
-
-  private requireObject(value: unknown, context: string): JsonObject {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new Error(`${context} is not an object`);
-    }
-    return value as JsonObject;
-  }
-
-  private requireString(row: JsonObject, key: string): string {
-    const value = row[key];
-    if (typeof value !== 'string') throw new Error(`invalid ${key}`);
-    return value;
-  }
-
-  private optionalString(row: JsonObject, key: string): string | undefined {
-    const value = row[key];
-    if (value === undefined || value === null) return undefined;
-    if (typeof value !== 'string') throw new Error(`invalid ${key}`);
-    return value;
-  }
-
-  private requireBoolean(row: JsonObject, key: string): boolean {
-    const value = row[key];
-    if (typeof value !== 'boolean') throw new Error(`invalid ${key}`);
-    return value;
-  }
-
-  private requireInteger(row: JsonObject, key: string): number {
-    const value = row[key];
-    if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error(`invalid ${key}`);
-    return value;
-  }
-
-  private requireCount(row: JsonObject, key: string): number {
-    const value = this.requireInteger(row, key);
-    if (value < 0) throw new Error(`invalid ${key}`);
-    return value;
-  }
-
-  private assertSafeInteger(value: number, label: string): void {
-    if (!Number.isSafeInteger(value)) throw new Error(`${label} must be a safe integer`);
-  }
-
-  private requireRuleSubscriptionType(value: number): RuleSubscriptionType {
-    if (value !== 0 && value !== 1 && value !== 2) {
-      throw new Error('规则订阅类型仅支持书源、RSS 源或替换规则');
-    }
-    return value as RuleSubscriptionType;
-  }
+}
+function optionalText(data: JsonObject, key: string): string | undefined {
+  return data[key] === undefined || data[key] === null ? undefined : field<string>(data, key, 'string');
+}
+function subscriptionType(value: number): RuleSubscriptionType {
+  if (value !== 0 && value !== 1 && value !== 2) throw new Error('规则订阅类型无效');
+  return value;
 }

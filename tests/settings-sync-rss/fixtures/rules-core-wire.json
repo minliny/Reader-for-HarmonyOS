@@ -1,0 +1,132 @@
+{
+  "commands": [
+    {
+      "protocolVersion": 1,
+      "requestId": 1,
+      "method": "rules.mutation.query",
+      "params": {}
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 2,
+      "method": "rules.mutation.apply",
+      "params": {
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "sequence": 1,
+        "mutation": {
+          "method": "dict-rule.put",
+          "params": {
+            "name": "Host Contract Fixture",
+            "urlRule": "https://example.test/dictionary"
+          }
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 3,
+      "method": "rules.mutation.query",
+      "params": {
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "expected": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "sequence": 1,
+          "mutation": {
+            "method": "dict-rule.put",
+            "params": {
+              "name": "Host Contract Fixture",
+              "urlRule": "https://example.test/dictionary"
+            }
+          }
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 4,
+      "method": "rules.mutation.query",
+      "params": {
+        "operationId": "12345678-1234-4234-8123-123456789abc/2"
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 1,
+      "data": {
+        "head": null,
+        "receipt": null
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 2,
+      "data": {
+        "ackFingerprint": "f263948907b6896e5c3250e37418e28c108e079db42848fda5b21971c6bdd4b7",
+        "binding": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "4f0e88d7acffc7e2b3e4941f524ce4a571d40d826ada988f7e7c8e0240104b70",
+          "sequence": 1
+        },
+        "data": {
+          "rule": {
+            "enabled": true,
+            "name": "Host Contract Fixture",
+            "showRule": "",
+            "sortNumber": 0,
+            "urlRule": "https://example.test/dictionary"
+          }
+        },
+        "method": "dict-rule.put",
+        "outcome": "applied"
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 3,
+      "data": {
+        "head": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "4f0e88d7acffc7e2b3e4941f524ce4a571d40d826ada988f7e7c8e0240104b70",
+          "sequence": 1
+        },
+        "receipt": {
+          "ackFingerprint": "f263948907b6896e5c3250e37418e28c108e079db42848fda5b21971c6bdd4b7",
+          "binding": {
+            "operationId": "12345678-1234-4234-8123-123456789abc/1",
+            "payloadFingerprint": "4f0e88d7acffc7e2b3e4941f524ce4a571d40d826ada988f7e7c8e0240104b70",
+            "sequence": 1
+          },
+          "data": {
+            "rule": {
+              "enabled": true,
+              "name": "Host Contract Fixture",
+              "showRule": "",
+              "sortNumber": 0,
+              "urlRule": "https://example.test/dictionary"
+            }
+          },
+          "method": "dict-rule.put",
+          "outcome": "applied"
+        }
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 4,
+      "data": {
+        "head": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "4f0e88d7acffc7e2b3e4941f524ce4a571d40d826ada988f7e7c8e0240104b70",
+          "sequence": 1
+        },
+        "receipt": null
+      }
+    }
+  ]
+}

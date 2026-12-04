@@ -1,7 +1,7 @@
 import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { isReaderProductSurfaceEnabled } from '../app/ReaderProductScope';
 import { SettingsScenes, type SettingsDestination } from '../app/composition/SettingsScenes';
-import { rulesManagementImportFocus, RulesManagementSurface } from '../features/settings/ui/RulesManagementSurface';
+import { rulesManagementImportFocus, RulesManagementSurface } from '../features/settings/ui/RulesManagementPage';
 import { SharedDownloadScene } from '../features/downloads/ui/SharedDownloadScene';
 import { SourceJourneySurface } from '../features/source/ui/SourceJourneySurface';
 import { ReaderWideSettingsShell } from '../features/settings/ui/ReaderWideSettingsShell';
