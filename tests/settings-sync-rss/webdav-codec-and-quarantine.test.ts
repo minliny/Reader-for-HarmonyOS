@@ -9,6 +9,7 @@ const renamedPaths: Array<{ from: string; to: string }> = [];
 const warnings: string[] = [];
 const secrets = new Map<string, Uint8Array>();
 let interruptedAlias: string | undefined;
+let lostSnapshotAcknowledgement: string | undefined;
 
 function assetError(code: number): Error {
   return Object.assign(new Error('AssetStore fixture'), { code });
@@ -19,7 +20,7 @@ const hooks = registerHooks({
     if (specifier.endsWith('/ReaderAtomicSnapshotFile') || specifier.endsWith('/ReaderAtomicSnapshotFile.ts')) {
       return {
         url: `data:text/javascript,${encodeURIComponent(
-          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testFs?.set(path, content); }',
+          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testWriteSnapshot(path, content); }',
         )}`,
         shortCircuit: true,
       };
@@ -108,6 +109,13 @@ globals['__testPrefs'] = prefData;
 globals['__testFs'] = fsFiles;
 globals['__testRenamed'] = renamedPaths;
 globals['__testWarnings'] = warnings;
+globals['__testWriteSnapshot'] = (path: string, content: string): void => {
+  fsFiles.set(path, content);
+  if (path === lostSnapshotAcknowledgement) {
+    lostSnapshotAcknowledgement = undefined;
+    throw new Error('lost snapshot acknowledgement');
+  }
+};
 const decodeAlias = (tags: Map<number, Uint8Array>): string => new TextDecoder().decode(tags.get(1));
 globals['__testAsset'] = {
   query(tags: Map<number, Uint8Array>): Map<number, Uint8Array>[] {
@@ -295,4 +303,32 @@ test('a restarted WebDAV save requires the original configuration and resumes ve
   await restarted.clear();
   assert.equal(await restarted.load(), null);
   assert.equal(secrets.size, 0);
+});
+
+test('a committed WebDAV head with a lost acknowledgement is qualified on restart', async () => {
+  prefData.clear();
+  fsFiles.clear();
+  secrets.clear();
+  const filesDir = '/tmp/webdav-head-ack';
+  const current = new WebDavConfiguration();
+  current.attachContext({ filesDir } as never);
+  const firstId = 'aaaabbbb-0000-4000-8000-000000000002';
+  const nextId = 'aaaabbbb-0000-4000-8000-000000000003';
+  const first = { url: 'https://backup.invalid', user: '', password: '', backupPassword: 'first', directory: '/backup' };
+  const next = { url: first.url, user: '', password: '', backupPassword: 'next', directory: first.directory };
+  await current.save(first, undefined, undefined, firstId);
+  lostSnapshotAcknowledgement = `${filesDir}/reader-webdav-config-head-v1.json`;
+  await assert.rejects(() => current.save(next, undefined, undefined, nextId), /lost snapshot acknowledgement/);
+  assert.deepEqual([...secrets.keys()], [
+    `reader.webdav.config-save.${firstId}`, `reader.webdav.config-save.${nextId}`,
+  ]);
+
+  const restarted = new WebDavConfiguration();
+  restarted.attachContext({ filesDir } as never);
+  assert.equal(await restarted.hasSaveReceipt(nextId), false);
+  assert.equal(await restarted.reconcileConfigIntent(), undefined);
+  assert.equal(await restarted.hasSaveReceipt(nextId), true);
+  assert.equal(await restarted.hasSaveReceipt(firstId), false);
+  assert.equal((await restarted.load())?.backupPassword, next.backupPassword);
+  assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
 });

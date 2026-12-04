@@ -21,7 +21,7 @@ interface ChunkManifest {
   chunkCount: number;
 }
 
-export class WebDavAssetFormatError extends Error {}
+export class WebDavRecordFormatError extends Error {}
 
 export function webDavUtf8(value: string): Uint8Array {
   return new util.TextEncoder('utf-8').encodeInto(value);
@@ -41,11 +41,11 @@ export class WebDavCredentialStore {
     let hex = '';
     for (let index = 0; index < chunks; index += 1) {
       const block = await this.query(this.chunkAlias(alias, index));
-      if (block === undefined) throw new WebDavAssetFormatError('WebDAV secure configuration has no secret payload');
+      if (block === undefined) throw new WebDavRecordFormatError('WebDAV secure configuration has no secret payload');
       hex += this.text(block);
     }
     if (hex.length > MAX_PAYLOAD * 2 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
-      throw new WebDavAssetFormatError('WebDAV secure configuration chunk encoding is invalid');
+      throw new WebDavRecordFormatError('WebDAV secure configuration chunk encoding is invalid');
     }
     const bytes = new Uint8Array(hex.length / 2);
     for (let index = 0; index < bytes.length; index += 1) {
@@ -103,18 +103,20 @@ export class WebDavCredentialStore {
     } catch (_) {
       // Asset contents may be corrupt. Never include the payload in diagnostics.
     }
-    throw new WebDavAssetFormatError('WebDAV secure configuration is invalid');
+    throw new WebDavRecordFormatError('WebDAV secure configuration is invalid');
   }
 
   private text(payload: Uint8Array): string {
-    return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(payload);
+    try { return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(payload); } catch (_) {
+      throw new WebDavRecordFormatError('WebDAV secure configuration is invalid');
+    }
   }
 
   private chunkCount(value: object): number {
     const manifest = value as ChunkManifest;
     if (manifest.chunkedPayload !== true) return 0;
     if (!Number.isSafeInteger(manifest.chunkCount) || manifest.chunkCount <= 0 || manifest.chunkCount > MAX_CHUNKS) {
-      throw new WebDavAssetFormatError('WebDAV secure configuration has an unsupported format');
+      throw new WebDavRecordFormatError('WebDAV secure configuration has an unsupported format');
     }
     return manifest.chunkCount;
   }
@@ -138,7 +140,7 @@ export class WebDavCredentialStore {
     if (records.length === 0) return undefined;
     const payload = records[0].get(asset.Tag.SECRET);
     if (payload instanceof Uint8Array) return payload;
-    throw new WebDavAssetFormatError('WebDAV secure configuration has no secret payload');
+    throw new WebDavRecordFormatError('WebDAV secure configuration has no secret payload');
   }
 
   private async add(alias: string, payload: Uint8Array, resume: boolean): Promise<void> {
