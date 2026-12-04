@@ -15,7 +15,6 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerReadingTopBarFontsReady, readerReadingTopBarHeight } from '../../../ui/chrome/ReaderReadingTopBar';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import { remoteReadingFailureKindOf, type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
@@ -26,45 +25,12 @@ import { READER_CONTROL_SAFE_TOP_GAP, resolveReaderControlLayout, type ReaderCon
 import type { ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
 
 export type ReaderReadingRecoveryKind = 'general' | 'progress' | 'presentation';
-export type ReaderReadingRecoveryPhase = 'loading' | 'measuring' | 'ready' | 'failed';
 
 export interface ReaderReadingRecoveryScope {
   readonly sourceId: string;
   readonly bookId: string;
   readonly lifecycleToken: number;
   readonly selectionToken: number;
-}
-
-export interface ReaderReadingRecoveryLifetime {
-  readonly scope: () => ReaderReadingRecoveryScope;
-  readonly mounted: () => boolean;
-  readonly exiting: () => boolean;
-  readonly active: (lifecycle: number) => boolean;
-  readonly committedProgressRevision: () => string | undefined;
-}
-
-export interface ReaderReadingRecoveryView {
-  readonly notice: () => ReaderRecoveryView;
-  readonly publishNotice: (notice: ReaderRecoveryView) => void;
-  readonly publishActionLabel: (label: string) => void;
-  readonly requested: () => boolean;
-  readonly publishRequested: (requested: boolean) => void;
-  // Each storage or configuration owner keeps its accepted state and receipt.
-  readonly otherNoticeVisible: () => boolean;
-  readonly refreshAppearanceSaveRecovery: (lifecycle: number) => void;
-}
-
-export interface ReaderReadingRecoverySurface {
-  readonly uiContext: () => UIContext;
-  readonly viewportWidth: () => number;
-  readonly viewportHeight: () => number;
-  readonly expanded: () => boolean;
-  readonly controlLayout: () => ReaderControlLayoutSnapshot;
-  readonly controlVisible: () => boolean;
-  readonly controlMotionVisible: () => boolean;
-  readonly controlInputEnabled: () => boolean;
-  readonly hideControl: () => void;
-  readonly readerInputCurrent: () => boolean;
 }
 
 export interface ReaderReadingDirectoryRecovery {
@@ -83,43 +49,13 @@ export interface ReaderReadingSourceRecovery {
   readonly rollback: (transactionId: string, scopeId: number) => void;
 }
 
-export interface ReaderReadingFailurePresentation {
-  readonly phase: () => ReaderReadingRecoveryPhase;
-  readonly failureCode: () => string;
-  readonly publishFailureCode: (code: string) => void;
-  readonly publishFailureHint: (hint: string) => void;
-  readonly markFailed: () => void;
-  readonly clearChapterPresentation: () => void;
-}
-
-export interface ReaderReadingFailureEffects {
-  readonly recoverPreparedTurn: (error: Error, lifecycle: number) => boolean;
-  readonly recoverPreviousChapter: (error: Error, lifecycle: number) => boolean;
-  readonly recoverChapterSelection: (error: Error, lifecycle: number) => boolean;
-  readonly finishPageTurnFailure: () => void;
-  /** Stop recording elapsed reading time, then stop automatic paging. */
-  readonly stopReadingActivity: () => void;
-  /** Retire measurement and entry deadlines, then cancel speculative retry. */
-  readonly cancelChapterWork: () => void;
-  readonly advanceChapterSelection: () => void;
-  readonly revokeFailedMeasurement: () => void;
-  readonly retryChapterSelection: () => boolean;
-  readonly resetForChapterSelection: () => void;
-  readonly armReadyDeadline: (lifecycle: number, selection: number) => void;
-  readonly loadInitialReading: (lifecycle: number) => Promise<void>;
-  readonly reportFailure: (sourceId: string, bookId: string, code: string, kind: RemoteReadingFailureKind) => void;
-}
-
 /** Admits native recovery actions only for the input owner that presented them.
  * The original bookmark, offline and source-switch actors own their writes and receipts. */
 export class ReaderReadingRecoveryHost {
-  private readonly lifetime: ReaderReadingRecoveryLifetime;
-  private readonly view: ReaderReadingRecoveryView;
-  private readonly surface: ReaderReadingRecoverySurface;
+  private readonly actors: ReaderNativeRecoveryActors;
+  private readonly view: ReaderNativeRecoveryView;
   private readonly directory: ReaderReadingDirectoryRecovery;
   private readonly source: ReaderReadingSourceRecovery;
-  private readonly presentation: ReaderReadingFailurePresentation;
-  private readonly effects: ReaderReadingFailureEffects;
   private kind: ReaderReadingRecoveryKind = 'general';
   private identity: string = '';
   private progressRevision: string | undefined = undefined;
@@ -128,40 +64,35 @@ export class ReaderReadingRecoveryHost {
   private topBarRevision: number = -1;
   private topBarHeight: number = READER_CONTROL_TOP_BAR_HEIGHT;
 
-  constructor(lifetime: ReaderReadingRecoveryLifetime, view: ReaderReadingRecoveryView,
-    surface: ReaderReadingRecoverySurface, directory: ReaderReadingDirectoryRecovery,
-    source: ReaderReadingSourceRecovery, presentation: ReaderReadingFailurePresentation,
-    effects: ReaderReadingFailureEffects) {
-    this.lifetime = lifetime;
+  constructor(actors: ReaderNativeRecoveryActors, view: ReaderNativeRecoveryView,
+    directory: ReaderReadingDirectoryRecovery, source: ReaderReadingSourceRecovery) {
+    this.actors = actors;
     this.view = view;
-    this.surface = surface;
     this.directory = directory;
     this.source = source;
-    this.presentation = presentation;
-    this.effects = effects;
   }
 
   show(message: string, actionLabel: string = '', action?: () => void,
     kind: ReaderReadingRecoveryKind = 'general'): void {
     this.kind = kind;
     this.identity = this.noticeOwnerKey();
-    this.progressRevision = this.lifetime.committedProgressRevision();
+    this.progressRevision = this.actors.exitProgress.committed?.progressRevision;
     this.action = action;
-    this.view.publishActionLabel(actionLabel);
-    this.view.publishNotice({ message, visible: message.length > 0, canRetry: action !== undefined,
-      generation: (this.view.notice()?.generation ?? 0) + 1 });
+    this.view.publishOverlay({ readerRecoveryActionLabel: actionLabel });
+    this.view.publishOverlay({ readerRecoveryView: { message, visible: message.length > 0, canRetry: action !== undefined,
+      generation: (this.view.overlay().readerRecoveryView?.generation ?? 0) + 1 } });
   }
 
   settle(kind: 'progress' | 'presentation', progressRevision: string | undefined = undefined): void {
     if (this.kind !== kind || this.identity !== this.noticeOwnerKey() ||
-      !this.lifetime.mounted() || this.lifetime.exiting() ||
+      !this.mounted() ||
       (kind === 'progress' && (progressRevision === undefined || progressRevision === this.progressRevision))) return;
     this.show('');
   }
 
   reconcile(generation: number): void {
-    if (!this.lifetime.mounted() || this.lifetime.exiting()) return;
-    const notice = this.view.notice();
+    if (!this.mounted()) return;
+    const notice = this.view.overlay().readerRecoveryView;
     if (!notice.visible || !notice.canRetry || generation !== notice.generation ||
       this.identity !== this.noticeOwnerKey()) return;
     // Clear the old presentation before the original effect can publish a
@@ -172,54 +103,56 @@ export class ReaderReadingRecoveryHost {
   }
 
   open(identity: string): void {
-    this.view.refreshAppearanceSaveRecovery(this.lifetime.scope().lifecycleToken);
-    if (!this.lifetime.mounted() || this.lifetime.exiting() || identity !== this.overlayId() ||
-      !this.hasContent() || !this.surface.controlInputEnabled()) return;
-    this.surface.hideControl();
+    this.actors.preferences.refreshAppearanceSaveRecovery(this.view.scope().lifecycleToken);
+    if (!this.mounted() || identity !== this.overlayId() || !this.hasContent() || !this.view.controlInputEnabled()) return;
+    this.view.hideControl();
     this.requestIdentity = identity;
-    this.view.publishRequested(true);
+    this.view.publishOverlay({ readerRecoveryRequested: true });
   }
 
   retire(): void {
-    this.view.publishRequested(false);
+    this.view.publishOverlay({ readerRecoveryRequested: false });
     this.requestIdentity = '';
   }
 
   requestCurrent(): boolean {
-    return this.view.requested() && this.requestIdentity === this.overlayId();
+    return this.view.overlay().readerRecoveryRequested && this.requestIdentity === this.overlayId();
   }
 
   inputCurrent(): boolean {
-    return this.lifetime.mounted() && !this.lifetime.exiting() && this.requestCurrent() &&
-      !this.surface.controlVisible() && !this.surface.controlMotionVisible() &&
-      this.surface.controlInputEnabled() && !this.source.presentationVisible();
+    return this.mounted() && this.requestCurrent() && !this.view.controlVisible() && !this.view.controlMotionVisible() &&
+      this.view.controlInputEnabled() && !this.source.presentationVisible();
   }
 
   hasContent(): boolean {
-    return this.view.notice().visible || this.view.otherNoticeVisible() ||
-      this.directory.current().bookmarks.visible || this.directory.current().originalBookmarks !== undefined ||
-      this.offlineRecoveryVisible();
+    const overlay = this.view.overlay();
+    if (overlay.readerRecoveryView.visible || overlay.readerSettingsRecovery.visible ||
+      overlay.appearanceSaveRecovery.visible || overlay.ttsPreferencesRecovery.visible ||
+      (overlay.ttsConfigurationRecovery.visible && this.view.preferenceModule() !== 'tts') ||
+      (overlay.replaceRecovery.visible && this.view.preferenceModule() !== 'replace')) return true;
+    const recovery = this.directory.current();
+    return recovery.bookmarks.visible || recovery.originalBookmarks !== undefined || this.offlineRecoveryVisible(recovery);
   }
 
   overlayId(): string {
-    const scope = this.lifetime.scope();
+    const scope = this.view.scope();
     return `reader-recovery-overlay:${JSON.stringify([scope.sourceId, scope.bookId, scope.lifecycleToken])}`;
   }
 
   bookmarkIdentity(): string {
-    const lifecycle = this.lifetime.scope().lifecycleToken;
+    const lifecycle = this.view.scope().lifecycleToken;
     const recovery = this.directory.current();
     return `${lifecycle}:${recovery.presentationId}:${recovery.bookmarks.generation}:${recovery.originalBookmarks?.identity ?? ''}`;
   }
 
   offlineIdentity(): string {
-    return `${this.lifetime.scope().lifecycleToken}:${this.directory.current().presentationId}`;
+    return `${this.view.scope().lifecycleToken}:${this.directory.current().presentationId}`;
   }
 
   reconcileBookmarks(identity: string, continuing: boolean): void {
     const recovery = this.directory.current();
     const original = recovery.originalBookmarks;
-    if (!this.lifetime.active(this.lifetime.scope().lifecycleToken) || !this.surface.controlInputEnabled() ||
+    if (!this.actors.mount.isSessionActive(this.view.scope().lifecycleToken) || !this.view.controlInputEnabled() ||
       identity !== this.bookmarkIdentity()) return;
     if (original !== undefined) {
       if (!original.busy) {
@@ -236,8 +169,8 @@ export class ReaderReadingRecoveryHost {
 
   reconcileOffline(identity: string, generation: number, presentation: string, continuing: boolean): void {
     const recovery = this.directory.current();
-    if (!this.inputCurrent() || identity !== `${this.lifetime.scope().lifecycleToken}:${recovery.presentationId}` ||
-      presentation !== recovery.presentationId || !this.offlineRecoveryVisible() || recovery.offlineBusy === true ||
+    if (!this.inputCurrent() || identity !== `${this.view.scope().lifecycleToken}:${recovery.presentationId}` ||
+      presentation !== recovery.presentationId || !this.offlineRecoveryVisible(recovery) || recovery.offlineBusy === true ||
       generation !== recovery.offline.generation ||
       (continuing ? !recovery.canContinueOffline : !recovery.offline.canRetry)) return;
     if (continuing) this.directory.continueOffline(generation, presentation);
@@ -247,96 +180,123 @@ export class ReaderReadingRecoveryHost {
   overlayTop(): number {
     // The floating notice is anchored to the ordinary top bar independently
     // of the body and control layouts underneath it.
-    const base = resolveReaderControlLayout(this.surface.viewportWidth(), this.surface.viewportHeight(),
-      this.surface.expanded(), ReaderWindowCoordinator.metrics());
-    const layout = this.surface.controlLayout();
+    const viewport = this.actors.viewport();
+    const base = resolveReaderControlLayout(viewport.effectiveViewportWidth(), viewport.effectiveViewportHeight(),
+      this.view.expanded(), ReaderWindowCoordinator.metrics());
+    const layout = this.view.controlLayout();
     const headerHeight = layout.topBarVisible ? Math.max(this.measuredTopBarHeight(), layout.topBarHeight) : 0;
-    return base.topBarTop + (this.surface.controlVisible() ? headerHeight + READER_CONTROL_SAFE_TOP_GAP : 10);
+    return base.topBarTop + (this.view.controlVisible() ? headerHeight + READER_CONTROL_SAFE_TOP_GAP : 10);
   }
 
   overlayMaxHeight(): number {
-    const remaining = this.surface.viewportHeight() - this.overlayTop() -
+    const height = this.actors.viewport().effectiveViewportHeight();
+    const remaining = height - this.overlayTop() -
       readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics(), false);
-    const cap = this.surface.viewportHeight() / 3;
-    return Math.max(0, Math.min(cap, remaining));
+    return Math.max(0, Math.min(height / 3, remaining));
   }
 
   retryNoticeFromFailureSurface(generation: number): void {
-    if (this.surface.readerInputCurrent()) this.reconcile(generation);
+    if (this.view.readerInputCurrent()) this.reconcile(generation);
   }
 
   retryReadingFromFailureSurface(): void {
-    if (!this.source.rollbackInFlight() && this.surface.readerInputCurrent()) this.retryReading();
+    if (!this.source.rollbackInFlight() && this.view.readerInputCurrent()) this.retryReading();
   }
 
   rollbackSourceSwitch(target: ReaderSourceSwitchRecoveryTarget): void {
-    if (!this.surface.readerInputCurrent() || this.presentation.phase() !== 'failed' || this.source.rollbackInFlight() ||
-      target.scopeId !== this.source.scopeId() || target.selectionToken !== this.lifetime.scope().selectionToken ||
+    if (!this.view.readerInputCurrent() || this.view.session().phase !== 'failed' || this.source.rollbackInFlight() ||
+      target.scopeId !== this.source.scopeId() || target.selectionToken !== this.view.scope().selectionToken ||
       target.transactionId === undefined || target.transactionId !== this.source.transactionId()) return;
     this.source.rollback(target.transactionId, target.scopeId);
   }
 
   fail(error: Error, lifecycle: number): void {
-    if (!this.lifetime.active(lifecycle)) return;
-    if (this.effects.recoverPreparedTurn(error, lifecycle) || this.effects.recoverPreviousChapter(error, lifecycle) ||
-      this.effects.recoverChapterSelection(error, lifecycle)) return;
-    this.presentation.clearChapterPresentation();
-    const failedPhase = this.presentation.phase();
-    this.presentation.publishFailureCode(error.message);
+    if (!this.actors.mount.isSessionActive(lifecycle)) return;
+    const runtime = this.actors.runtime();
+    const measured = this.actors.measured;
+    if (runtime.preparation.pending !== undefined) {
+      runtime.preparation.recover(error, lifecycle);
+      return;
+    }
+    if (measured.previousChapterMeasurement !== undefined) {
+      measured.recoverPreviousChapterMeasurement(error, lifecycle);
+      return;
+    }
+    if (this.actors.directory().selection.recover(error, lifecycle)) return;
+    this.actors.chapterPresentation().clearChapterPresentation();
+    const failedPhase = this.view.session().phase;
+    this.view.publishOverlay({ failureCode: error.message });
     const failureKind = remoteReadingFailureKindOf(error);
     const publicationFailure = error instanceof RemoteReadingGatewayError ?
       error.diagnostic?.chapterPublicationFailure : undefined;
-    this.presentation.publishFailureHint(readingFailureHint(this.presentation.failureCode(), failureKind, publicationFailure));
-    this.effects.finishPageTurnFailure();
-    this.effects.stopReadingActivity();
-    this.effects.cancelChapterWork();
-    this.presentation.markFailed();
+    this.view.publishOverlay({ failureHint: readingFailureHint(this.view.overlay().failureCode, failureKind, publicationFailure) });
+    runtime.finishPerformance('failed');
+    const record = this.actors.record();
+    record.capture(false);
+    record.clearTimer();
+    this.actors.playback.auto.stop('lifecycle');
+    this.actors.playback.auto.clearPageTimer();
+    this.actors.playback.auto.clearSessionTimer();
+    measured.measurementRun.cancelDeadline();
+    const hydration = this.actors.mount.hydration;
+    hydration.cancelReadyDeadline();
+    hydration.cancelCompletionDeadline();
+    hydration.resetCompletionRetries();
+    runtime.preparation.cancelRetry();
+    this.view.markFailed();
     // A late acquisition or measurement cannot revive this still-mounted selection.
-    this.effects.advanceChapterSelection();
-    this.effects.revokeFailedMeasurement();
+    this.view.advanceSelection();
+    this.view.publishSession({ loadingChapterIndex: { value: undefined } });
+    measured.measurementCompleting = false;
+    measured.measurementCoordinator.clearDeferredRequest();
+    measured.resetPaginationDraft();
+    measured.physicalPagination.index.invalidateMeasurement();
     const gatewayFacts = error instanceof RemoteReadingGatewayError ?
       ` code=${error.code} command=${error.command ?? ''} category=${error.category}` : '';
     const publicationFact = publicationFailure === undefined ? '' : ` chapterPublicationFailure=${publicationFailure}`;
-    const stableCode = /^[A-Z][A-Z0-9_]{0,95}$/.test(this.presentation.failureCode()) ?
-      this.presentation.failureCode() : 'UNCLASSIFIED';
+    const code = this.view.overlay().failureCode;
+    const stableCode = /^[A-Z][A-Z0-9_]{0,95}$/.test(code) ? code : 'UNCLASSIFIED';
     // The public log accepts bounded diagnostic codes and excludes book content.
     hilog.error(0x5244, 'Reader', '%{public}s',
       `reader-failure phase=${failedPhase} kind=${failureKind} guard=${stableCode}${gatewayFacts}${publicationFact}`);
     hilog.error(0x5244, 'Reader', '%{private}s',
-      `ReadingExperience failed: kind=${failureKind}${gatewayFacts} message=${this.presentation.failureCode()}`);
-    const scope = this.lifetime.scope();
-    this.effects.reportFailure(scope.sourceId, scope.bookId, this.presentation.failureCode(), failureKind);
+      `ReadingExperience failed: kind=${failureKind}${gatewayFacts} message=${code}`);
+    const scope = this.view.scope();
+    this.view.reportFailure(scope.sourceId, scope.bookId, code, failureKind);
   }
 
   retryReading(): void {
-    if (!this.lifetime.mounted() || this.lifetime.exiting() || this.presentation.phase() !== 'failed') return;
-    if (this.effects.retryChapterSelection()) return;
-    this.effects.advanceChapterSelection();
-    this.effects.resetForChapterSelection();
-    this.presentation.publishFailureCode('');
-    const scope = this.lifetime.scope();
-    this.effects.armReadyDeadline(scope.lifecycleToken, scope.selectionToken);
-    void this.effects.loadInitialReading(this.lifetime.scope().lifecycleToken);
+    if (!this.mounted() || this.view.session().phase !== 'failed' || this.actors.directory().selection.retryCurrent()) return;
+    this.view.advanceSelection();
+    this.actors.acquisition.resetForChapterSelection();
+    this.view.publishOverlay({ failureCode: '' });
+    const scope = this.view.scope();
+    this.actors.mount.hydration.armReadyDeadline(scope.lifecycleToken, scope.selectionToken);
+    void this.actors.mount.loadInitialReading(this.view.scope().lifecycleToken);
   }
 
   showSelectionFailure(error: Error, detail: string, refreshContent: boolean,
     retryAction: () => () => void): void {
-    this.presentation.publishFailureCode(error.message);
-    this.presentation.publishFailureHint(readingFailureHint(this.presentation.failureCode(), remoteReadingFailureKindOf(error)));
-    this.effects.finishPageTurnFailure();
+    this.view.publishOverlay({ failureCode: error.message });
+    this.view.publishOverlay({ failureHint: readingFailureHint(this.view.overlay().failureCode, remoteReadingFailureKindOf(error)) });
+    this.actors.runtime().finishPerformance('failed');
     const retry = retryAction();
     hilog.error(0x5244, 'Reader', '%{private}s',
-      `ReadingExperience control selection failed: ${this.presentation.failureCode()}; ${detail}`);
+      `ReadingExperience control selection failed: ${this.view.overlay().failureCode}; ${detail}`);
     this.show(refreshContent ? '本章暂未刷新，原书签和记录已保留。' : '暂未跳转，原阅读位置已保留。', '重试', retry);
   }
 
   private noticeOwnerKey(): string {
-    const scope = this.lifetime.scope();
+    const scope = this.view.scope();
     return JSON.stringify([scope.sourceId, scope.bookId, scope.lifecycleToken, scope.selectionToken]);
   }
 
-  private offlineRecoveryVisible(): boolean {
-    const recovery = this.directory.current();
+  private mounted(): boolean {
+    const session = this.view.session();
+    return session.mounted && !session.exitRequested;
+  }
+
+  private offlineRecoveryVisible(recovery: ReadingDirectoryRecovery): boolean {
     return recovery.offline.visible && recovery.offlineKind !== 'result';
   }
 
@@ -344,7 +304,7 @@ export class ReaderReadingRecoveryHost {
     const revision = ReaderWindowCoordinator.metrics().revision;
     const ready = readerReadingTopBarFontsReady('reading');
     if (!ready || this.topBarRevision !== revision) {
-      this.topBarHeight = readerReadingTopBarHeight(this.surface.uiContext(), 'reading', READER_CONTROL_TOP_BAR_HEIGHT);
+      this.topBarHeight = readerReadingTopBarHeight(this.view.uiContext(), 'reading', READER_CONTROL_TOP_BAR_HEIGHT);
       this.topBarRevision = ready ? revision : -1;
     }
     return this.topBarHeight;
@@ -389,88 +349,5 @@ export interface ReaderNativeRecoveryView {
  * progress, and chapter actors. Each retry still uses its original owner. */
 export function readerNativeReadingRecovery(actors: ReaderNativeRecoveryActors, native: ReaderNativeRecoveryView,
   directory: ReaderReadingDirectoryRecovery, source: ReaderReadingSourceRecovery): ReaderReadingRecoveryHost {
-  const recoveryLifetime: ReaderReadingRecoveryLifetime = {
-    scope: (): ReaderReadingRecoveryScope => native.scope(),
-    mounted: (): boolean => native.session().mounted,
-    exiting: (): boolean => native.session().exitRequested,
-    active: (lifecycle: number): boolean => actors.mount.isSessionActive(lifecycle),
-    committedProgressRevision: (): string | undefined => actors.exitProgress.committed?.progressRevision,
-  };
-  const recoveryView: ReaderReadingRecoveryView = {
-    notice: (): ReaderRecoveryView => native.overlay().readerRecoveryView,
-    publishNotice: (notice: ReaderRecoveryView): void => native.publishOverlay({ readerRecoveryView: notice }),
-    publishActionLabel: (label: string): void => native.publishOverlay({ readerRecoveryActionLabel: label }),
-    requested: (): boolean => native.overlay().readerRecoveryRequested,
-    publishRequested: (requested: boolean): void => native.publishOverlay({ readerRecoveryRequested: requested }),
-    otherNoticeVisible: (): boolean =>
-      native.overlay().readerSettingsRecovery.visible || native.overlay().appearanceSaveRecovery.visible ||
-      native.overlay().ttsPreferencesRecovery.visible ||
-      (native.overlay().ttsConfigurationRecovery.visible && native.preferenceModule() !== 'tts') ||
-      (native.overlay().replaceRecovery.visible && native.preferenceModule() !== 'replace'),
-    refreshAppearanceSaveRecovery: (lifecycle: number): void => actors.preferences.refreshAppearanceSaveRecovery(lifecycle),
-  };
-  const recoverySurface: ReaderReadingRecoverySurface = {
-    uiContext: (): UIContext => native.uiContext(),
-    viewportWidth: (): number => actors.viewport().effectiveViewportWidth(),
-    viewportHeight: (): number => actors.viewport().effectiveViewportHeight(),
-    expanded: (): boolean => native.expanded(),
-    controlLayout: (): ReaderControlLayoutSnapshot => native.controlLayout(),
-    controlVisible: (): boolean => native.controlVisible(),
-    controlMotionVisible: (): boolean => native.controlMotionVisible(),
-    controlInputEnabled: (): boolean => native.controlInputEnabled(),
-    hideControl: (): void => native.hideControl(),
-    readerInputCurrent: (): boolean => native.readerInputCurrent(),
-  };
-  const failurePresentation: ReaderReadingFailurePresentation = {
-    phase: (): ReaderReadingRecoveryPhase => native.session().phase,
-    failureCode: (): string => native.overlay().failureCode,
-    publishFailureCode: (code: string): void => native.publishOverlay({ failureCode: code }),
-    publishFailureHint: (hint: string): void => native.publishOverlay({ failureHint: hint }),
-    markFailed: (): void => native.markFailed(),
-    clearChapterPresentation: (): void => actors.chapterPresentation().clearChapterPresentation(),
-  };
-  const failureEffects: ReaderReadingFailureEffects = {
-    recoverPreparedTurn: (error: Error, lifecycle: number): boolean => {
-      if (actors.runtime().preparation.pending === undefined) return false;
-      actors.runtime().preparation.recover(error, lifecycle);
-      return true;
-    },
-    recoverPreviousChapter: (error: Error, lifecycle: number): boolean => {
-      if (actors.measured.previousChapterMeasurement === undefined) return false;
-      actors.measured.recoverPreviousChapterMeasurement(error, lifecycle);
-      return true;
-    },
-    recoverChapterSelection: (error: Error, lifecycle: number): boolean => actors.directory().selection.recover(error, lifecycle),
-    finishPageTurnFailure: (): void => actors.runtime().finishPerformance('failed'),
-    stopReadingActivity: (): void => {
-      actors.record().capture(false);
-      actors.record().clearTimer();
-      actors.playback.auto.stop('lifecycle');
-      actors.playback.auto.clearPageTimer();
-      actors.playback.auto.clearSessionTimer();
-    },
-    cancelChapterWork: (): void => {
-      actors.measured.measurementRun.cancelDeadline();
-      actors.mount.hydration.cancelReadyDeadline();
-      actors.mount.hydration.cancelCompletionDeadline();
-      actors.mount.hydration.resetCompletionRetries();
-      actors.runtime().preparation.cancelRetry();
-    },
-    advanceChapterSelection: (): void => { native.advanceSelection(); },
-    revokeFailedMeasurement: (): void => {
-      native.publishSession({ loadingChapterIndex: { value: undefined } });
-      actors.measured.measurementCompleting = false;
-      actors.measured.measurementCoordinator.clearDeferredRequest();
-      actors.measured.resetPaginationDraft();
-      actors.measured.physicalPagination.index.invalidateMeasurement();
-    },
-    retryChapterSelection: (): boolean => actors.directory().selection.retryCurrent(),
-    resetForChapterSelection: (): void => actors.acquisition.resetForChapterSelection(),
-    armReadyDeadline: (lifecycle: number, selection: number): void => actors.mount.hydration.armReadyDeadline(lifecycle, selection),
-    loadInitialReading: (lifecycle: number): Promise<void> => actors.mount.loadInitialReading(lifecycle),
-    reportFailure: (sourceId: string, bookId: string, code: string, kind: RemoteReadingFailureKind): void =>
-      native.reportFailure(sourceId, bookId, code, kind),
-  };
-  return new ReaderReadingRecoveryHost(recoveryLifetime, recoveryView, recoverySurface, directory, source,
-    failurePresentation, failureEffects);
+  return new ReaderReadingRecoveryHost(actors, native, directory, source);
 }
