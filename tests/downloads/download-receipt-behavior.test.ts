@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const module = specifier === '@ohos.util' ?
+      'export default { generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc" };' :
+      specifier === '@kit.PerformanceAnalysisKit' ? 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };' :
+      specifier.startsWith('@ohos.') || specifier.startsWith('@kit.') ? 'export default {};' : undefined;
+    return module === undefined ? nextResolve(specifier, context) :
+      { url: `data:text/javascript,${encodeURIComponent(module)}`, shortCircuit: true };
+  },
+});
+const { DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
+hooks.deregister();
+
+type Payload = Record<string, unknown>;
+const book = { sourceId: 'source', bookId: 'book', title: 'Book', author: 'Author', addedAt: 1, contentKind: 'text' as const };
+const fingerprint = 'abcdef1234567890'.repeat(4);
+const query = 'cache.download.operation.query';
+const settle = 'cache.download.operation.settle';
+
+test('a lost control reply is settled and read back from the exact Core-generated pause receipt', async () => {
+  // Wire captured from actual Core RPC dispatch against a synthetic isolated
+  // library. The exact fixture determines the expected binding and outcome.
+  const wire = JSON.parse(readFileSync(new URL('./downloads-core-wire.json', import.meta.url), 'utf8'));
+  const requests: string[] = [];
+  const expected = wire.commands[2].params;
+  const gateway = new DownloadCore({
+    async request(method: string, params: Payload) {
+      requests.push(method);
+      if (method === query && params.operationId === undefined) return wire.events[0];
+      if (method === query) {
+        assert.deepEqual(params, expected);
+        return requests.includes('cache.download.pause') ? wire.events[2] : wire.events[0];
+      }
+      if (method === 'cache.download.pause') {
+        assert.deepEqual(params, wire.commands[1].params);
+        throw new Error('response lost after Core dispatched the mutation');
+      }
+      if (method === settle) {
+        assert.equal(params.payloadFingerprint, wire.events[2].data.receipt.binding.payloadFingerprint);
+        assert.equal(params.operationId, expected.operationId);
+        return wire.events[3];
+      }
+      throw new Error(`unexpected request ${method}`);
+    },
+  } as never);
+  assert.deepEqual((await gateway.requestExact('cache.download.pause', {
+    sourceId: 'source', bookId: 'book', chapterIndex: 2, now: 20,
+  })).data, wire.events[1].data);
+  assert.equal(requests.filter(method => method === 'cache.download.pause').length, 1);
+  assert.equal(requests.filter(method => method === settle).length, 1);
+});
+
+test('cold recovery reconstructs a single pending original and settles after the Host handoff', async () => {
+  const binding = { operationId: '00000000-0014-7d1a-8123-123456789abc/1', sequence: 1, payloadFingerprint: fingerprint };
+  const data = { sourceId: 'source', bookId: 'book', chapterRange: [2, 3],
+    materializations: [{ chapterIndex: 2, token: 'original-token', hasImages: false }] };
+  let phase = 'pending';
+  let handedOff = false;
+  let dispatched = 0;
+  const gateway = new DownloadCore({
+    async request(method: string, params: Payload) {
+      if (method === query) {
+        if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
+        return { data: { head: binding, receipt: { action: 'prefetch', binding, phase, data },
+          canResumeOriginal: phase === 'pending' && params.expected !== undefined } };
+      }
+      if (method === 'cache.book.prefetch') {
+        dispatched += 1;
+        assert.deepEqual(params, { sourceId: 'source', bookId: 'book', chapterRange: [2, 3], priority: 0,
+          requestedAt: 20, operationId: binding.operationId, sequence: 1 });
+        phase = 'committed';
+        return { data };
+      }
+      if (method === settle) {
+        assert.equal(handedOff, true);
+        assert.equal(params.payloadFingerprint, fingerprint);
+        return { data: { action: 'prefetch', binding, phase: 'settled', data } };
+      }
+      throw new Error(`unexpected request ${method}`);
+    },
+  } as never);
+  await gateway.recoverTextPrefetch(book, async original => {
+    assert.deepEqual(original, data);
+    handedOff = true;
+  });
+  assert.equal(dispatched, 1);
+  assert.equal(handedOff, true);
+});
+
+test('a 48 chapter batch reports every exact materialization before settlement with one whole-book status read', { timeout: 4000 }, async () => {
+  const entries = Array.from({ length: 48 }, (_, index) => ({
+    index, title: `Chapter ${index}`, url: `https://example.test/chapter/${index}`, navigable: true, variables: [],
+  }));
+  const session = { identity: { sourceId: book.sourceId, bookId: book.bookId }, contentKind: 'text', acquisitionMode: 'offline',
+    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [], book, entries };
+  const reports = new Set<number>();
+  const events = new Map<string, { action: string; original: Payload; binding: Payload; data: Payload; phase: string }>();
+  let wholeBookReads = 0;
+  const runtime = {
+    async request(method: string, params: Payload) {
+      const key = String(params.chapterIndex ?? 'book');
+      const prior = events.get(key);
+      if (method === query) {
+        if (params.expected !== undefined && prior?.binding.operationId === params.operationId)
+          assert.deepEqual((params.expected as Payload).params, prior?.original);
+        return { data: { head: prior?.binding ?? null, canResumeOriginal: false,
+          receipt: prior?.binding.operationId === params.operationId ? prior ?? null : null } };
+      }
+      if (method === settle) {
+        assert.ok(prior);
+        assert.equal(params.operationId, prior.binding.operationId);
+        if (params.action === 'prefetch') assert.ok(reports.has((prior.data.chapterRange as number[])[0]));
+        prior.phase = 'settled';
+        return { data: prior };
+      }
+      if (method === 'cache.book.status') {
+        wholeBookReads += 1;
+        assert.equal(params.includeGlobalStats, false);
+        return { data: { sourceId: 'source', bookId: 'book', tocAvailable: true, chapters: entries.map(entry => ({
+          chapterIndex: entry.index, title: entry.title, url: entry.url, navigable: true, state: 'missing', cachedBytes: 0,
+        })) } };
+      }
+      let data: Payload;
+      let action: string;
+      if (method === 'cache.book.prefetch') {
+        const range = params.chapterRange as number[];
+        action = 'prefetch';
+        data = { sourceId: 'source', bookId: 'book', chapterRange: range,
+          materializations: [{ chapterIndex: range[0], token: `lease-${range[0]}`, hasImages: false }] };
+      } else if (method === 'cache.chapter.materialization.report') {
+        action = 'report';
+        const chapterIndex = Number(params.chapterIndex);
+        assert.equal(params.token, `lease-${chapterIndex}`);
+        assert.equal(params.outcome, 'completed');
+        reports.add(chapterIndex);
+        data = { sourceId: 'source', bookId: 'book', chapterIndex, state: 'completed', retainedCachedBody: true };
+      } else throw new Error(`unexpected request ${method}`);
+      assert.equal(params.sequence, Number(prior?.binding.sequence ?? 0) + 1);
+      events.set(key, { action, original: params, binding: { operationId: params.operationId, sequence: params.sequence,
+        payloadFingerprint: fingerprint }, data, phase: 'committed' });
+      return { data };
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  try {
+    const terminal = new Promise((resolve) => {
+      const unbind = coordinator.subscribe(snapshot => {
+        const job = snapshot.jobs[0];
+        if (job?.status === 'completed' || job?.status === 'failed') { unbind(); resolve(job); }
+      });
+    });
+    assert.equal((await coordinator.submit(session as never)).requestedChapters, 48);
+    const job = await terminal as { status: string; completedChapters: number; error: string };
+    assert.deepEqual([job.status, job.completedChapters, job.error], ['completed', 48, '']);
+    assert.equal(reports.size, 48);
+    assert.equal(wholeBookReads, 1);
+  } finally {
+    await coordinator.close();
+  }
+});
+
+test('cleanup sends protection to Core and removes only the captured Host file of the returned chapter', async () => {
+  const keep = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
+  const remove = { sourceId: 'source', bookId: 'book', chapterIndex: 1 };
+  const captured = { path: '/files/cached.webp', physicalKey: '1:200', mtime: '1', size: 12, textOwner: remove };
+  const unrelated = { path: '/files/keep.webp', physicalKey: '1:201', mtime: '1', size: 12, textOwner: keep };
+  const files = [captured, unrelated];
+  const base = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, hasMore: false,
+    protectedChapters: [], removedChapters: [], completedQueueChapters: [keep], completedQueueHasMore: false };
+  const unlinked: string[] = [];
+  const gateway = new SharedDownloadStorageGateway({
+    async request(method: string, params: Payload) {
+      if (method === 'cache.storage.summary') return { data: base };
+      assert.equal(method, 'cache.storage.cleanup');
+      assert.deepEqual(params.protectedChapters, [keep]);
+      return { data: { ...base, removedChapters: [remove], removedContentBytes: 7 } };
+    },
+    async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [keep] }; },
+  } as never, {
+    readPolicy: async () => ({ capacityBytes: 1024, expiryDays: 30 }),
+    captureReadingStorageInventory: async () => ({ files, hostImageChapters: [], protectedChapters: [] }),
+    isReadingStorageInventoryCurrent: () => true,
+    clearMangaRebuildableCache: async () => {},
+    clearChapter: async (_source: string, _book: string, index: number, candidates: typeof files) => {
+      assert.equal(index, 1);
+      assert.deepEqual(candidates, [captured]);
+      unlinked.push(...candidates.map(file => file.path));
+    },
+    readingStorageCleanupReceipt: async () => ({ deletedFiles: unlinked.length, deletedBytes: 12 }),
+  } as never);
+  const result = await gateway.cleanup();
+  assert.deepEqual(unlinked, ['/files/cached.webp']);
+  assert.deepEqual([result.removedContentBytes, result.deletedFiles, result.deletedBytes], [7, 1, 12]);
+});

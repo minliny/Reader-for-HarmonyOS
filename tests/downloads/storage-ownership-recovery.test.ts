@@ -54,83 +54,9 @@ const hooks = registerHooks({
 
 (globalThis as Record<string, unknown>).__READER_STORAGE_TEST_FS__ = { files, directories, unlinked };
 
-const { SharedDownloadStorageGateway } =
-  await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
 const { ReadingImageDiskCache } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();
-
-test('SharedDownloadStorageGateway.maintain triggers maintainMangaStorage once to heal unattributed files and still fails if recovery remains unattributed', async () => {
-  let classificationKnown = false;
-  let maintainCalls = 0;
-  const runtimeStub = {
-    readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
-    async request(method: string) {
-      if (method === 'cache.storage.summary' || method === 'cache.storage.cleanup') {
-        return {
-          data: {
-            totalBytes: 0,
-            retainedBytes: 0,
-            automaticBytes: 0,
-            cleanableBytes: 0,
-            hasMore: false,
-            protectedChapters: [],
-            removedChapters: [],
-            removedContentBytes: 0,
-          },
-        };
-      }
-      throw new Error(`unexpected method ${method}`);
-    },
-  };
-  const gateway = new SharedDownloadStorageGateway(
-    runtimeStub as never,
-    {
-      readPolicy: async () => ({ capacityBytes: 1024 * 1024, expiryDays: 30 }),
-      captureReadingStorageInventory: async () => ({ files: [], hostImageChapters: [], protectedChapters: [] }),
-      isReadingStorageInventoryCurrent: () => true,
-      readingStorageSummary: async () => (
-        classificationKnown
-          ? { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, classificationKnown: true }
-          : { totalBytes: 128, retainedBytes: 0, automaticBytes: 128, classificationKnown: false }
-      ),
-      maintainMangaStorage: async () => {
-        maintainCalls += 1;
-        classificationKnown = true;
-      },
-      readingStorageCleanupReceipt: async () => ({ deletedBytes: 0, deletedFiles: 0 }),
-    } as never,
-    {
-      loadLegacyProtection: async () => [],
-      saveLegacyProtection: async () => {},
-    },
-  );
-
-  await gateway.maintain('capacity');
-  assert.equal(maintainCalls, 1);
-
-  classificationKnown = false;
-  const unhealable = new SharedDownloadStorageGateway(
-    {
-      readDownloadStorageBindings: async () => ({ retainedChapters: [], protectedChapters: [] }),
-      async request() {
-        return {
-          data: { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, hasMore: false, protectedChapters: [], removedChapters: [] },
-        };
-      },
-    } as never,
-    {
-      readPolicy: async () => ({ capacityBytes: 1024 * 1024, expiryDays: 30 }),
-      captureReadingStorageInventory: async () => ({ files: [], hostImageChapters: [], protectedChapters: [] }),
-      isReadingStorageInventoryCurrent: () => true,
-      readingStorageSummary: async () => ({ totalBytes: 128, retainedBytes: 0, automaticBytes: 128, classificationKnown: false }),
-      maintainMangaStorage: async () => {},
-    } as never,
-    { loadLegacyProtection: async () => [], saveLegacyProtection: async () => {} },
-  );
-
-  await assert.rejects(() => unhealable.maintain('capacity'), /DOWNLOAD_STORAGE_OWNERSHIP_UNAVAILABLE/);
-});
 
 test('manga maintenance clears external orphans and unowned .manga files while keeping unknown files', async () => {
   files.clear();
