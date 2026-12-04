@@ -24,7 +24,6 @@ import { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
 import { ReaderReadingImageResidencyHost } from './ReaderReadingImageResidencyHost';
 import { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import {
-  readerMountedEntryCatalog, readerMountedEntryPresentation, type ReaderMountedEntryScene,
   ReaderReadingMountHost, type ReaderReadingMountRoute, type ReaderReadingMountRoutes,
 } from './ReaderReadingMountHost';
 import { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
@@ -646,10 +645,9 @@ export struct ReadingExperience {
       this.resolveSourceSwitchTransactionId(sourceId, bookId),
     onRemoteSessionReady: (session: RemoteReadingSession): void => this.onRemoteSessionReady(session),
   };
-  private readonly entryScene: ReaderMountedEntryScene = buildMountedEntryScene(this.portHost);
 
   private readonly mountHost: ReaderReadingMountHost = new ReaderReadingMountHost(this.chapterWindow, this.transientFeedback,
-    this.exitProgress, this.mountRoutes, readerMountedEntryPresentation(this.entryScene), readerMountedEntryCatalog(this.entryScene),
+    this.exitProgress, this.mountRoutes, buildMountedEntryScene(this.portHost),
     this.interactiveChapterPreparation);
   private readonly recovery: ReaderReadingRecoveryHost =
     createReadingRecovery(this.portHost);

@@ -1262,7 +1262,6 @@ export function buildMountedEntryScene(
   host: ReaderReadingSessionInput,
 ): ReaderMountedEntryScene {
   return {
-    mount: host.mountHost,
     chrome: host.chromeState,
     projection: host.pageTurnProjection,
     session: host.sessionStatus,
@@ -1270,7 +1269,6 @@ export function buildMountedEntryScene(
     surface: host.surface(),
     preferences: host.preferences(),
     acquisition: host.acquisition(),
-    exitProgress: host.exitProgress(),
     images: host.imageResidency,
     firstPage: host.firstPageAdmission,
     progress: host.readingProgress,
