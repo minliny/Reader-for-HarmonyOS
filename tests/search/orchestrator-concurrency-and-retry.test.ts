@@ -399,3 +399,96 @@ test('stop() during an active retry() clears run.retrying so a subsequent retry(
   await new Promise((r) => setTimeout(r, 20));
   orch.close();
 });
+
+test('unified online worker pass records per-source failure on continuation page 2 while healthy sources publish results', async () => {
+  const calls: Array<{ sourceId: string; page: number }> = [];
+  const gateway = {
+    resetBookProjection() {},
+    generateSearchRequestId: (kw: string) => `req-${kw}`,
+    async loadSources() {
+      return [
+        {
+          sourceId: 'https://fail-p2.example/s1',
+          sourceVersion: 'v1',
+          name: 'FailPage2',
+          baseUrl: 'https://fail-p2.example',
+          enabled: true,
+          category: 'novel',
+        },
+        {
+          sourceId: 'https://ok-p2.example/s2',
+          sourceVersion: 'v1',
+          name: 'OkPage2',
+          baseUrl: 'https://ok-p2.example',
+          enabled: true,
+          category: 'novel',
+        },
+      ];
+    },
+    async loadHistory() { return { keywords: [], count: 0 }; },
+    async addHistory() {},
+    async searchLocalBooks() { return []; },
+    async searchBySource(source: { sourceId: string }, _kw: string, _guard: unknown, reqId: string, _disp: unknown, page: number) {
+      calls.push({ sourceId: source.sourceId, page });
+      const hex = page.toString(16).padStart(64, '0');
+      if (page === 1) {
+        return {
+          ok: true,
+          results: [],
+          pageReceipt: {
+            state: 'next',
+            requestedPage: 1,
+            nextPage: 2,
+            sourceId: source.sourceId,
+            sourceVersion: 'v1',
+            responseFingerprint: hex,
+            candidateFingerprint: hex,
+          },
+        };
+      }
+      if (source.sourceId.includes('fail-p2')) {
+        return {
+          ok: false,
+          error: 'page 2 failed',
+          diagnostic: { category: 'SOURCE_HTTP_FAILED', phase: 'transport', stage: 'request.dispatch', platformCode: 502 },
+        };
+      }
+      return {
+        ok: true,
+        results: [{
+          searchRequestId: reqId,
+          sourceId: source.sourceId,
+          bookId: 'book-page-2',
+          name: '第二页书目',
+          author: '作者',
+          sourceName: 'OkPage2',
+          kind: 'text',
+          tocUrl: 'https://ok-p2.example/toc/2',
+        }],
+        pageReceipt: {
+          state: 'end',
+          requestedPage: 2,
+          sourceId: source.sourceId,
+          sourceVersion: 'v1',
+          responseFingerprint: hex,
+          candidateFingerprint: hex,
+        },
+      };
+    },
+  };
+
+  const { SearchOrchestrator } = loadSearchOrchestrator(gateway);
+  let latestPresentation: Record<string, unknown> = {};
+  const orch = new SearchOrchestrator((p) => { latestPresentation = p; }, () => {}, () => true);
+  orch.open();
+  await new Promise((r) => setTimeout(r, 10));
+
+  orch.search('分页测试');
+  await new Promise((r) => setTimeout(r, 60));
+
+  assert.equal(calls.filter((c) => c.page === 2).length, 2);
+  assert.equal(latestPresentation['kind'], 'results');
+  assert.equal(latestPresentation['failedSourceCount'], 1);
+  assert.equal((latestPresentation['results'] as Array<Record<string, unknown>>).length, 1);
+  orch.close();
+});

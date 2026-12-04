@@ -1020,67 +1020,7 @@ export class SearchOrchestrator {
           pending.sort((left: SearchSource, right: SearchSource): number => rankHealth(left) - rankHealth(right));
         }
         run.resumePages = false;
-        await runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
-            const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
-            if (!forceSourceRetry && this.isCircuitOpen(run, sourceHost)) {
-              this.tripCircuitSkip(run, source);
-              this.scheduleRunPublish(run, work, session);
-              return;
-            }
-            const requestedPage = run.progress(source).page;
-            const attempt = observe === undefined ? undefined :
-              this.onlineAttempt(run, source, work, session, requestedPage, previousFailures);
-            if (attempt !== undefined) observe?.(attempt);
-            const outcome = await this.gateway.searchBySource(source, run.keyword,
-              (): boolean => this.isCurrentWork(work, session), run.requestId, (): boolean => this.isCurrent(), requestedPage);
-            if (!this.acceptsCompletedWork(work, session, this.onlineWorkCompletion(outcome))) return;
-            const settled: SearchOnlineAttemptObservation | undefined = attempt !== undefined && this.run === run
-              ? { stage: 'settled', trigger: attempt.trigger, generation: attempt.generation, session: attempt.session,
-                sourceCount: attempt.sourceCount, sourceOrdinal: attempt.sourceOrdinal,
-                requestedPage: attempt.requestedPage, sameFailedSource: attempt.sameFailedSource,
-                outcome: outcome.ok ? 'completed' : 'failed',
-                httpStatus: outcome.ok === false ? outcome.httpStatus : undefined,
-                capability: attempt.capability, receiptState: attempt.receiptState,
-                receiptReason: attempt.receiptReason, progressState: attempt.progressState,
-                nextPage: attempt.nextPage, addedResultCount: attempt.addedResultCount } : undefined;
-            run.completed.add(source.sourceId);
-            run.completedVersions.set(source.sourceId, source.sourceVersion);
-            if (outcome.ok === false) {
-              this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
-            } else {
-              if ((outcome.discardedCount ?? 0) > 0) hilog.warn(DOMAIN, 'Reader',
-                'Search source %{private}s discarded %{public}d malformed rows: %{public}s',
-                this.sourceIdentityForLog(source), outcome.discardedCount ?? 0, (outcome.discardedReasons ?? []).join('; '));
-              this.recordSourceSuccess(run, source);
-              const addedResultCount = run.append(source, outcome.results);
-              const progress = run.progress(source);
-              const receipt = outcome.pageReceipt;
-              progress.accept(receipt, outcome.results.map((book: SearchBook): string => book.bookId));
-              // A negotiated receipt alone is insufficient when the source cursor refuses to advance.
-              if (settled !== undefined && (settled.trigger === 'initial' || settled.sameFailedSource === true) &&
-                  requestedPage === 1 && receipt?.state === 'next' &&
-                  source.sourceVersion !== undefined && source.sourceVersion.length > 0 && receipt.sourceVersion === source.sourceVersion &&
-                  receipt.nextPage === 2 && progress.state === 'ready' && progress.page === 2) {
-                settled.capability = 'book.search.page-receipt.v1';
-                settled.receiptState = 'next';
-                settled.progressState = 'ready';
-                settled.nextPage = progress.page;
-                settled.addedResultCount = addedResultCount;
-              } else if (settled?.trigger === 'initial' && requestedPage === 1 && receipt?.state === 'unknown' &&
-                  receipt.reason === 'unverifiedEmpty' && receipt.requestFingerprint !== undefined &&
-                  source.sourceVersion !== undefined && source.sourceVersion.length > 0 && receipt.sourceVersion === source.sourceVersion &&
-                  progress.state === 'unknown' && progress.reason === 'unverifiedEmpty' && progress.page === requestedPage &&
-                  outcome.results.length === 0 && addedResultCount === 0) {
-                settled.capability = 'book.search.page-receipt.v1';
-                settled.receiptState = 'unknown';
-                settled.receiptReason = 'unverifiedEmpty';
-                settled.progressState = 'unknown';
-                settled.addedResultCount = 0;
-              }
-            }
-            if (settled !== undefined) observe?.(settled);
-            this.scheduleRunPublish(run, work, session);
-        }, async (): Promise<boolean> => await this.waitForDispatch(work, session) && this.isCurrent());
+        await this.runOnlineSourcePass(run, pending, work, session, forceSourceRetry, true, undefined, previousFailures);
         if (!this.isCurrentWork(work, session)) return;
         run.onlineStatus = 'done';
       } catch (error) {
@@ -1114,61 +1054,97 @@ export class SearchOrchestrator {
       run.progress(source).state === 'ready' && !this.sourceInCooldown(source, now));
     if (pending.length === 0) return;
     if (trigger === 'empty') run.emptyContinuationRounds += 1;
-    const work = this.work, session = this.session;
-    const observer = this.continuationObserver;
+    const work = this.work, session = this.session, observer = this.continuationObserver;
     const sourceOrdinals = observer?.enabled() === true ? new Map<string, number>() : undefined;
-    if (sourceOrdinals !== undefined) {
-      run.sources.forEach((source: SearchSource, index: number): void => { sourceOrdinals.set(source.sourceId, index); });
-    }
+    sourceOrdinals !== undefined && run.sources.forEach((source: SearchSource, index: number): void => { sourceOrdinals.set(source.sourceId, index); });
     run.continuationRunning = true; this.sweepAlive = true;
     this.publishRun(run);
-    void runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
+    void this.runOnlineSourcePass(run, pending, work, session, false, false, trigger, undefined, sourceOrdinals)
+      .catch((error: Error): void => {
+        if (this.isCurrentWork(work, session)) { run.sourceListFailureReason = errorMessageOf(error); run.sourceListFailed = true; }
+      }).finally((): void => {
+        if (!this.isCurrentWork(work, session) || this.run !== run) return;
+        this.cancelRunTimer(); run.continuationRunning = false; this.sweepAlive = false; this.publishRun(run);
+        if (run.results().length === 0) this.needMoreResults();
+      });
+  }
+
+  private async runOnlineSourcePass(
+    run: SearchQueryRun, pending: SearchSource[], work: number, session: number,
+    forceSourceRetry: boolean, markCompleted: boolean, trigger?: SearchContinuationTrigger,
+    previousFailures?: Map<string, WorkerFailure>, sourceOrdinals?: Map<string, number>,
+  ): Promise<void> {
+    const observer = this.continuationObserver;
+    const observeAttempt = markCompleted && observer?.enabled() === true ? observer.observeAttempt : undefined;
+    await runBookSourceWorkers(pending, MAX_SEARCH_CONCURRENCY, async (source: SearchSource): Promise<void> => {
       const sourceHost = this.hostOfUrlText(source.baseUrl ?? source.sourceId);
-      if (this.isCircuitOpen(run, sourceHost)) {
+      if (!forceSourceRetry && this.isCircuitOpen(run, sourceHost)) {
         this.tripCircuitSkip(run, source);
         this.scheduleRunPublish(run, work, session);
         return;
       }
-      const progress = run.progress(source);
-      const requestedPage = progress.page;
+      const progress = run.progress(source), requestedPage = progress.page;
+      const attempt = observeAttempt === undefined ? undefined :
+        this.onlineAttempt(run, source, work, session, requestedPage, previousFailures);
+      if (attempt !== undefined) observeAttempt(attempt);
       const sourceOrdinal = sourceOrdinals?.get(source.sourceId);
       // Only a validated Core next receipt advances ready progress beyond page one.
-      const observation: SearchContinuationPageObservation | undefined = sourceOrdinal !== undefined &&
-        requestedPage > 1 && progress.state === 'ready' && this.isCurrentWork(work, session) && this.run === run
+      const continuationObs: SearchContinuationPageObservation | undefined = !markCompleted &&
+        trigger !== undefined && sourceOrdinal !== undefined && requestedPage > 1 &&
+        progress.state === 'ready' && this.isCurrentWork(work, session) && this.run === run
         ? { stage: 'admitted', trigger, generation: work, session, sourceOrdinal, requestedPage, previousPage: requestedPage - 1 }
         : undefined;
-      if (observation !== undefined) observer?.observe(observation);
+      if (continuationObs !== undefined) observer?.observe(continuationObs);
       const outcome = await this.gateway.searchBySource(source, run.keyword,
         (): boolean => this.isCurrentWork(work, session), run.requestId, (): boolean => this.isCurrent(), requestedPage);
       if (!this.acceptsCompletedWork(work, session, this.onlineWorkCompletion(outcome)) || this.run !== run) return;
+      const settledAttempt: SearchOnlineAttemptObservation | undefined = attempt !== undefined && this.run === run
+        ? { stage: 'settled', trigger: attempt.trigger, generation: attempt.generation, session: attempt.session,
+          sourceCount: attempt.sourceCount, sourceOrdinal: attempt.sourceOrdinal, requestedPage: attempt.requestedPage,
+          sameFailedSource: attempt.sameFailedSource, outcome: outcome.ok ? 'completed' : 'failed',
+          httpStatus: outcome.ok === false ? outcome.httpStatus : undefined, capability: attempt.capability,
+          receiptState: attempt.receiptState, receiptReason: attempt.receiptReason, progressState: attempt.progressState,
+          nextPage: attempt.nextPage, addedResultCount: attempt.addedResultCount } : undefined;
+      if (markCompleted) { run.completed.add(source.sourceId); run.completedVersions.set(source.sourceId, source.sourceVersion); }
       if (outcome.ok === false) {
         this.recordSourceFailure(run, source, sourceHost, outcome.error, outcome.diagnostic);
-        if (observation !== undefined) {
-          observer?.observe({ stage: 'settled', trigger: observation.trigger, generation: observation.generation,
-            session: observation.session, sourceOrdinal: observation.sourceOrdinal,
-            requestedPage: observation.requestedPage, previousPage: observation.previousPage, outcome: 'failed', addedResultCount: 0 });
+        if (continuationObs !== undefined) {
+          observer?.observe({ stage: 'settled', trigger: continuationObs.trigger, generation: continuationObs.generation,
+            session: continuationObs.session, sourceOrdinal: continuationObs.sourceOrdinal,
+            requestedPage: continuationObs.requestedPage, previousPage: continuationObs.previousPage, outcome: 'failed', addedResultCount: 0 });
         }
       } else {
-        const addedResultCount = run.append(source, outcome.results);
-        const receipt = outcome.pageReceipt;
-        progress.accept(receipt, outcome.results.map((book: SearchBook): string => book.bookId));
+        if (markCompleted && (outcome.discardedCount ?? 0) > 0) {
+          hilog.warn(DOMAIN, 'Reader', 'Search source %{private}s discarded %{public}d malformed rows: %{public}s',
+            this.sourceIdentityForLog(source), outcome.discardedCount ?? 0, (outcome.discardedReasons ?? []).join('; '));
+        }
         this.recordSourceSuccess(run, source);
-        if (observation !== undefined) {
-          observer?.observe({ stage: 'settled', trigger: observation.trigger, generation: observation.generation,
-            session: observation.session, sourceOrdinal: observation.sourceOrdinal,
-            requestedPage: observation.requestedPage, previousPage: observation.previousPage,
+        const addedResultCount = run.append(source, outcome.results), receipt = outcome.pageReceipt;
+        progress.accept(receipt, outcome.results.map((book: SearchBook): string => book.bookId));
+        if (continuationObs !== undefined) {
+          observer?.observe({ stage: 'settled', trigger: continuationObs.trigger, generation: continuationObs.generation,
+            session: continuationObs.session, sourceOrdinal: continuationObs.sourceOrdinal,
+            requestedPage: continuationObs.requestedPage, previousPage: continuationObs.previousPage,
             outcome: receipt === undefined ? 'missing-receipt' : 'receipt', addedResultCount,
             receiptState: receipt?.state, progressState: progress.state, nextPage: receipt?.nextPage });
+        } else if (settledAttempt !== undefined && (settledAttempt.trigger === 'initial' || settledAttempt.sameFailedSource === true) &&
+            requestedPage === 1 && receipt?.state === 'next' &&
+            source.sourceVersion !== undefined && source.sourceVersion.length > 0 && receipt.sourceVersion === source.sourceVersion &&
+            receipt.nextPage === 2 && progress.state === 'ready' && progress.page === 2) {
+          settledAttempt.capability = 'book.search.page-receipt.v1'; settledAttempt.receiptState = 'next';
+          settledAttempt.progressState = 'ready'; settledAttempt.nextPage = progress.page; settledAttempt.addedResultCount = addedResultCount;
+        } else if (settledAttempt?.trigger === 'initial' && requestedPage === 1 && receipt?.state === 'unknown' &&
+            receipt.reason === 'unverifiedEmpty' && receipt.requestFingerprint !== undefined &&
+            source.sourceVersion !== undefined && source.sourceVersion.length > 0 && receipt.sourceVersion === source.sourceVersion &&
+            progress.state === 'unknown' && progress.reason === 'unverifiedEmpty' && progress.page === requestedPage &&
+            outcome.results.length === 0 && addedResultCount === 0) {
+          settledAttempt.capability = 'book.search.page-receipt.v1'; settledAttempt.receiptState = 'unknown';
+          settledAttempt.receiptReason = 'unverifiedEmpty'; settledAttempt.progressState = 'unknown'; settledAttempt.addedResultCount = 0;
         }
       }
+      if (settledAttempt !== undefined) observeAttempt?.(settledAttempt);
       this.scheduleRunPublish(run, work, session);
-    }, async (): Promise<boolean> => await this.waitForDispatch(work, session) && this.isCurrent()).catch((error: Error): void => {
-      if (this.isCurrentWork(work, session)) { run.sourceListFailureReason = errorMessageOf(error); run.sourceListFailed = true; }
-    }).finally((): void => {
-      if (!this.isCurrentWork(work, session) || this.run !== run) return;
-      this.cancelRunTimer(); run.continuationRunning = false; this.sweepAlive = false; this.publishRun(run);
-      if (run.results().length === 0) this.needMoreResults();
-    });
+    }, async (): Promise<boolean> => await this.waitForDispatch(work, session) && this.isCurrent());
   }
 
   private isCurrentSession(session: number): boolean {
