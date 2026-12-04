@@ -10,7 +10,7 @@ import inputMethod from '@ohos.inputMethod';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { mangaDirectoryDisplay } from '../../../ui/patterns/MangaDirectoryDisplay';
-import { mangaDirectoryContextEntries, mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
+import { mangaDirectoryDownloadStatusWidth } from '../../../ui/patterns/MangaDirectoryState';
 import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale, mangaDirectoryHeaderHeight, mangaDirectoryFullFlowFooter } from '../../../ui/patterns/MangaDirectoryVisual';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -27,7 +27,7 @@ import { ReaderScrollLayout, readerScrollLayout } from '../../../ui/layout/Reade
 import { readerStableContentSafeTop, readerStableInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerInteractiveSafeTop, readerStableInteractiveSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
+import { projectReaderDirectoryEntries, ReaderDirectoryMangaContext } from '../presentation/ReaderDirectoryProjection';
 import { ReaderDirectoryToolbar } from './ReaderDirectoryToolbar';
 import { ReaderDirectoryQuickActions, readerDirectoryQuickActionsHeight } from './ReaderDirectoryQuickActions';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -57,8 +57,7 @@ export struct BookDirectoryPage {
   private readonly directoryPublication: ReaderDirectoryDataPublication = new ReaderDirectoryDataPublication();
   @State private directoryDataRevision: number = 0;
   @State private mangaSummaryText: string = '';
-  private mangaContextSource: LocalReadingTocEntry[] | undefined = undefined;
-  private mangaContextEntries: LocalReadingTocEntry[] = [];
+  private readonly mangaContext: ReaderDirectoryMangaContext = new ReaderDirectoryMangaContext();
   private projectedByIndex: Map<number, LocalReadingTocEntry> = new Map();
   private layoutRowsByFirst: Map<number, MangaDirectoryLayoutRow> = new Map();
   private displayedByIndex: Map<number, LocalReadingTocEntry> = new Map();
@@ -904,11 +903,8 @@ export struct BookDirectoryPage {
   private refreshFlatProjection(query: string, ascending: boolean, collapsed: number[],
     treeActive: boolean = this.navigationActive): void {
     if (treeActive) return;
-    if (this.mangaContextSource !== this.admittedEntries) {
-      this.mangaContextSource = this.admittedEntries;
-      this.mangaContextEntries = mangaDirectoryContextEntries(this.admittedEntries, this.mangaPresentation);
-    }
-    const entries = projectReaderDirectoryEntries(this.mangaContextEntries, query, ascending, true);
+    const chapters = this.mangaContext.resolve(this.admittedEntries, this.mangaPresentation);
+    const entries = projectReaderDirectoryEntries(chapters, query, ascending, true);
     this.projectedByIndex.clear();
     for (const entry of entries) this.projectedByIndex.set(entry.index, entry);
     this.projectedEntries = entries;

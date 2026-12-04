@@ -36,7 +36,6 @@ import {
   DIRECTORY_PAGE_SIZE,
   cacheReaderDirectoryNavigationPage,
   cachedDirectoryPage,
-  ReaderDirectoryPageWindow,
   ReaderDirectoryNavigationDataSource,
   ReaderDirectoryTreeTitle,
   ReaderDirectoryMangaEmptyState,
@@ -75,8 +74,6 @@ import {
   collectChapterEntriesDiff,
   isDownloadStateVisualAllowed,
 } from './ReaderDirectoryMangaModel';
-
-export { cacheReaderDirectoryNavigationPage, ReaderDirectoryPageWindow };
 
 /** Virtual, Core-paged display rows. Its placeholders never claim a chapter identity. */
 @Component
@@ -524,10 +521,8 @@ export struct ReaderDirectoryNavigationList {
       if (index === undefined || this.dataSource.displayIndex(index) === undefined) return false;
     }
     const chapter = admitted ?? this.chapterEntry(node.chapterIndex);
-    return chapter !== undefined && (this.chapterInputCurrent?.(chapter) ?? true) && chapter.navigable !== false &&
-      (this.chapterDownloadActionsEnabled && chapter.downloadState !== 'unknown' ||
-        chapter.downloadState === 'missing' || chapter.downloadState === 'cached' ||
-        chapter.downloadState === 'failed' || chapter.downloadState === 'cancelled');
+    return chapter !== undefined && (this.chapterInputCurrent?.(chapter) ?? true) &&
+      this.canDownloadTargetVisual(node, chapter);
   }
 
   private downloadTarget(node: ReaderDirectoryNavigationNode): void {

@@ -4,7 +4,7 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { FrameCallback } from '@kit.ArkUI';
-import { ReaderDirectoryTrace } from './ReaderDirectoryTrace';
+import { ReaderStartupTrace } from '../../../common/ReaderStartupTrace';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderScrollLayout } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
@@ -16,13 +16,37 @@ import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, t
   type ReaderDirectoryNavigationPreparedPage } from '../application/ReaderDirectoryNavigation';
 import { openReaderDirectoryNavigation, readerDirectoryToggleCollapsed } from '../presentation/ReaderDirectoryNavigationSession';
 import { ReaderDirectoryLocalPreparation } from '../application/ReaderDirectoryBackfill';
-import { ReaderDirectoryNavigationList, cacheReaderDirectoryNavigationPage } from './ReaderDirectoryNavigationList';
+import { ReaderDirectoryNavigationList } from './ReaderDirectoryNavigationList';
+import { cacheReaderDirectoryNavigationPage } from './ReaderDirectoryNavigationDataSource';
 import { resolveReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderFullDirectoryBudget';
 import { readerDirectoryObserveScrollIntent, readerDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
 import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+
+/** Reuse the debug-only monotonic trace. No books, queries, nodes or samples
+ * are retained. Frame callbacks are application milestones, not display FPS. */
+class ReaderDirectoryTrace {
+  private static sequence: number = 0;
+  private readonly trace: ReaderStartupTrace | undefined;
+  private readonly operation: string;
+  private readonly id: number;
+  private readonly startedAt: number;
+
+  constructor(operation: string) {
+    this.trace = ReaderStartupTrace.current();
+    this.operation = operation;
+    this.id = this.trace === undefined ? 0 : ++ReaderDirectoryTrace.sequence;
+    this.startedAt = this.trace?.begin(`directory.${operation}`, this.id) ?? -1;
+  }
+
+  isEnabled(): boolean { return this.trace !== undefined; }
+
+  step(stage: string, status: string = 'ready'): void {
+    this.trace?.end(`directory.${this.operation}.${stage}`, this.startedAt, status, this.id);
+  }
+}
 
 class ReaderDirectoryTraceFrame extends FrameCallback {
   private action: () => void;

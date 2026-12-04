@@ -1,3 +1,5 @@
+import { mangaDirectoryPresentation, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
+import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingEntryNavigation, ReadingEntryNavigationItem } from '../application/ReadingEntrySnapshot';
 
@@ -97,4 +99,26 @@ export function readerDirectoryProgressTarget(
   const position = Math.min(count - 1, Math.floor(scaled));
   const chapterProgress = normalized >= 1 ? 1 : scaled - position;
   return { position, chapterProgress };
+}
+
+export function readerDirectoryChapterTitle(entry: LocalReadingTocEntry): string {
+  const title = entry.title.trim();
+  return title.length > 0 && title !== '第话' && title !== '第 话'
+    ? entry.title : `第${Math.max(1, entry.index + 1)}话`;
+}
+
+/** Keep the original volume path available to a flat manga search. The same
+ * admitted catalog is reused across sort, search and bookmark tab changes. */
+export class ReaderDirectoryMangaContext {
+  private source: LocalReadingTocEntry[] | undefined = undefined;
+  private entries: LocalReadingTocEntry[] = [];
+
+  resolve(source: LocalReadingTocEntry[],
+    presentation?: Map<number, MangaDirectoryRowPresentation>): LocalReadingTocEntry[] {
+    if (source !== this.source) {
+      this.entries = mangaDirectoryContextEntries(source, presentation ?? mangaDirectoryPresentation(source));
+      this.source = source;
+    }
+    return this.entries;
+  }
 }
