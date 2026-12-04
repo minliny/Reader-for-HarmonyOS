@@ -241,3 +241,25 @@ test('cold cleanup accepts a deployed physical key and keeps the shared inode un
     assert.deepEqual(Uint8Array.from(await readFile(shared)), Uint8Array.of(11, 24, 37));
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });
+
+test('a verified manga image in the deployed v2 ordinal layout stays readable without a second copy', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-ordinal-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0]);
+  const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
+  const bytes = Uint8Array.of(1, 3, 5), resourceRef = 'manga:mp1:' + '4'.repeat(64);
+  const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'stable-chapter', chapterIndex: 2,
+    contentVersion: 'old-manga', mangaDecodeRevision: 'identity-v1' };
+  const key = digest(JSON.stringify(['manga-resource-v1', chapter.contentVersion, resourceRef]));
+  const bookDir = join(filesDir, 'reader-offline', 'images-v2', digest('["source","book"]'));
+  const ordinal = join(bookDir, String(chapter.chapterIndex), digest(chapter.contentVersion));
+  try {
+    await mkdir(ordinal, { recursive: true });
+    await writeFile(join(ordinal, 'manifest.json'), JSON.stringify({ ...chapter, formatVersion: 2, manga: true,
+      resourceHashes: [key], resourceDigests: { [key]: digest(bytes) } }));
+    await writeFile(join(ordinal, `${key}.bin`), bytes);
+    const load = () => cache.loadResource({ ...chapter, imageUrl: 'https://fixture.invalid/manga.png', resourceRef });
+    assert.deepEqual(Uint8Array.from(await load() ?? []), bytes);
+    assert.equal(await cache.isChapterComplete(chapter), true);
+    assert.deepEqual(await readdir(bookDir), ['2']);
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
+});

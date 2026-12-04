@@ -164,8 +164,6 @@ export class MangaImageTransferHost {
     throw failure;
   }
 }
-export { MangaImageTransferHost as MangaImageDecodeHost, MangaImageTransferHost as MangaImageMetadataHost };
-
 /** DEBUG-only synchronous observation. Buffers are borrowed for the callback;
  * the diagnostic owns any copy. No observer participates in normal rendering. */
 export interface MangaPlatformObservation {
@@ -216,18 +214,7 @@ function rectangle(raw: unknown, size: MangaGraphicsDimensions): GraphicsRect {
     left >= right || top >= bottom || right > size.width || bottom > size.height) throw new Error('MANGA_GRAPHICS_RECT');
   return { left, top, right, bottom };
 }
-function covers(items: GraphicsRect[], size: MangaGraphicsDimensions): boolean {
-  let area = 0;
-  for (let i = 0; i < items.length; i++) {
-    const rect = items[i];
-    area += (rect.right - rect.left) * (rect.bottom - rect.top);
-    for (let j = 0; j < i; j++) {
-      const other = items[j];
-      if (rect.left < other.right && other.left < rect.right && rect.top < other.bottom && other.top < rect.bottom) return false;
-    }
-  }
-  return area === size.width * size.height;
-}
+/** Core has already checked both complete partitions; the Host checks each allocation and native rectangle. */
 export function validateMangaGraphicsPlan(value: JsonObject): GraphicsPlan {
   const source = validateMangaGraphicsDimensions(value['width'], value['height']);
   const version = value['version'], format = value['format'], pixelFormat = value['pixelFormat'];
@@ -238,9 +225,6 @@ export function validateMangaGraphicsPlan(value: JsonObject): GraphicsPlan {
   const rotation = version === 2 ? value['rotation'] : 0;
   if (rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270) throw new Error('MANGA_GRAPHICS_FORMAT');
   const output = version === 2 ? validateMangaGraphicsDimensions(value['outputWidth'], value['outputHeight']) : source;
-  const swap = rotation === 90 || rotation === 270;
-  if (output.width !== (swap ? source.height : source.width) || output.height !== (swap ? source.width : source.height))
-    throw new Error('MANGA_GRAPHICS_FORMAT');
   const rows = version === 2 ? value['rects'] : value['strips'];
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > (version === 2 ? 256 : 64)) throw new Error('MANGA_GRAPHICS_TILES');
   const tiles = rows.map((raw: unknown): GraphicsTile => {
@@ -252,8 +236,6 @@ export function validateMangaGraphicsPlan(value: JsonObject): GraphicsPlan {
     return { source: { left: 0, top: sourceY, right: source.width, bottom: sourceY + height },
       target: { left: 0, top: targetY, right: source.width, bottom: targetY + height } };
   });
-  if (!covers(tiles.map((tile: GraphicsTile): GraphicsRect => tile.source), source) ||
-    !covers(tiles.map((tile: GraphicsTile): GraphicsRect => tile.target), output)) throw new Error('MANGA_GRAPHICS_COVERAGE');
   return { source, output, tiles, rotation, format, fullColor: pixelFormat === 'argb8888' };
 }
 

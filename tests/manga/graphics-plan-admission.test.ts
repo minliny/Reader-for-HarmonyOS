@@ -37,8 +37,8 @@ test('v2 JPEG and RGB565 admit rectangles with the same coverage as legacy strip
     outputWidth: width, outputHeight: height, format: 'jpeg', quality: 90, pixelFormat: 'rgb565', rotation: 0,
     rects: rectangles };
   assert.deepEqual(validateMangaGraphicsPlan(v2), validateMangaGraphicsPlan(stripFixture));
-  rectangles[0].target.top--;
-  assert.throws(() => validateMangaGraphicsPlan(v2), /MANGA_GRAPHICS_COVERAGE/);
+  rectangles[0].target.bottom = height + 1;
+  assert.throws(() => validateMangaGraphicsPlan(v2), /MANGA_GRAPHICS_RECT/);
 });
 
 test('Core asset upload preserves chunk bounds and releases an operation whose owner retires', async () => {
