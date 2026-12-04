@@ -228,11 +228,15 @@ export struct ReaderControlReplaceContent {
   @Builder
   private statusView() {
     if (this.status().length > 0 || this.state.writeBlocked || this.state.writeUncertain || this.state.canonicalReloadRequired) {
-      ReaderPageState({ variant: 'inline', padded: false, loading: this.state.status === 'loading' || this.localPending,
-        message: this.status(), actionLabel: this.state.writeBlocked || this.state.writeUncertain ?
-          this.state.recoveryLabel || '核对原规则操作' : this.state.status === 'error' || this.state.canonicalReloadRequired ? '重试' : '',
-        actionEnabled: this.currentInputEnabled() && !this.state.mutationPending && !this.localPending,
-        onAction: (): void => this.reload(this.state.writeOperationId) });
+      ForEach([this.state.writeOperationId ?? ''], (operationId: string): void => {
+        ReaderPageState({ variant: 'inline', padded: false, loading: this.state.status === 'loading' || this.localPending,
+          message: this.status(), actionLabel: this.state.writeBlocked || this.state.writeUncertain ?
+            this.state.recoveryLabel || '核对原规则操作' : this.state.status === 'error' || this.state.canonicalReloadRequired ? '重试' : '',
+          actionEnabled: this.currentInputEnabled() && !this.state.mutationPending && !this.localPending,
+          onAction: (): void => {
+            if ((this.state.writeOperationId ?? '') === operationId) this.reload(operationId.length > 0 ? operationId : undefined);
+          } });
+      }, (operationId: string): string => operationId);
     }
   }
 
@@ -332,7 +336,10 @@ export struct ReaderControlReplaceContent {
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto);
       }.width('100%').height('100%').accessibilityLevel(this.layer === '' ? 'auto' : 'no-hide-descendants')
         .hitTestBehavior(this.layer === '' ? HitTestMode.Default : HitTestMode.None);
-      if (this.layer !== '') this.editor(this.presentationRevision);
+      if (this.layer !== '') {
+        ForEach([this.presentationRevision], (opening: number): void => this.editor(opening),
+          (opening: number): string => String(opening));
+      }
     }.width(this.availableWidth).height(this.availableHeight).clip(true);
   }
 

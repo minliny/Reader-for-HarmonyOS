@@ -82,6 +82,7 @@ export struct ReaderCatalogContent {
   private readonly directoryPublication = new ReaderDirectoryDataPublication();
   private readonly bookmarkRows = new ReaderArrayDataSource<ReaderBookmarkRowModel>();
   private active: boolean = false;
+  private layoutReady: boolean = false;
   private positioned: boolean = false;
   private deferredEdge: Edge | undefined = undefined;
   private mangaFacts: Map<number, MangaDirectoryRowPresentation> = new Map();
@@ -104,6 +105,7 @@ export struct ReaderCatalogContent {
   }
 
   private changeTab(): void {
+    this.layoutReady = false;
     this.positioned = false;
     this.pointerMoved = false;
     this.navigationActive = false;
@@ -201,7 +203,7 @@ export struct ReaderCatalogContent {
   }
 
   private placeFlatList(): void {
-    if (!this.active || this.pointerMoved || this.positioned || this.navigationActive ||
+    if (!this.active || !this.layoutReady || this.pointerMoved || this.positioned || this.navigationActive ||
       this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
     let index = this.manga ? this.flatIndices.get(this.currentChapterIndex) ?? -1 :
       this.visible.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
@@ -279,7 +281,7 @@ export struct ReaderCatalogContent {
   private flatChapters() {
     ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.rowHeight,
       naturalRowHeight: this.manga, edgeEffectMode: EdgeEffect.Spring,
-      onFirstLayout: (): void => this.placeFlatList(), onUserScrollIntent: (): void => { this.pointerMoved = true; },
+      onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); }, onUserScrollIntent: (): void => { this.pointerMoved = true; },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
       emptyBuilder: (): void => this.emptyChapters() }).width('100%').height('100%');
   }
@@ -340,7 +342,7 @@ export struct ReaderCatalogContent {
           }
         }, (row: ReaderBookmarkRowModel): string => JSON.stringify([row.bookmarkId, row.excerpt, row.positionStatus]));
       }.width('100%').height('100%').scrollBar(BarState.Auto)
-        .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) this.placeFlatList(); })
+        .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
         .onWillStartDragging((): void => { this.pointerMoved = true; });
     }
   }

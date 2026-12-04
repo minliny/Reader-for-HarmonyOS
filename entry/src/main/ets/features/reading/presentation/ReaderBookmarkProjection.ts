@@ -2,9 +2,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import type { LocalReadingBookmark, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 
 /**
- * Stable book identity for bookmark ownership. The legacy "bookName+bookAuthor"
- * pairing survives only as a migration input; every migrated record carries one
- * of these identities or is explicitly marked pendingConfirmation.
+ * Session book identity used to project Core-admitted bookmark rows.
  */
 export type ReaderBookIdentity = {
   libraryBookId: string;
@@ -15,37 +13,6 @@ export type ReaderBookIdentity = {
 };
 
 export type ReaderBookmarkIdentityStatus = 'confirmed' | 'pendingConfirmation';
-
-/** Bookmark record with stable identity, produced by legacy data migration. */
-export type ReaderBookmarkRecord = {
-  positionScope?: RemoteReadingPositionScope;
-  bookmarkId: string;
-  identityStatus: ReaderBookmarkIdentityStatus;
-  libraryBookId: string;
-  sourceId: string;
-  bookId: string;
-  bookName: string;
-  bookAuthor: string;
-  time: number;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterTitle: string;
-  content: string;
-  bookText?: string;
-};
-
-/** Legacy storage shape: ownership carried only by bookName+bookAuthor. */
-export type ReaderLegacyBookmark = {
-  positionScope?: RemoteReadingPositionScope;
-  bookName: string;
-  bookAuthor: string;
-  time: number;
-  chapterIndex: number;
-  chapterOffset: number;
-  chapterTitle: string;
-  content: string;
-  bookText?: string;
-};
 
 /** Row model rendered by ReaderBookmarkRow; pure data, no UI types. */
 export type ReaderBookmarkRowModel = {
@@ -93,68 +60,6 @@ export function readerBookmarkRecordId(
   time: number,
 ): string {
   return JSON.stringify([bookName, bookAuthor, chapterIndex, chapterOffset, time]);
-}
-
-export type ReaderBookmarkIdentityResolver =
-  (bookName: string, bookAuthor: string) => ReaderBookIdentity | undefined;
-
-/** Resolver bound to one session book: only exact name+author matches resolve. */
-export function readerBookmarkIdentityForBook(identity: ReaderBookIdentity): ReaderBookmarkIdentityResolver {
-  return (bookName: string, bookAuthor: string): ReaderBookIdentity | undefined =>
-    bookName === identity.bookName && bookAuthor === identity.bookAuthor ? identity : undefined;
-}
-
-/**
- * Legacy -> stable-identity migration. Records whose ownership cannot be
- * resolved stay pendingConfirmation with their original name+author preserved;
- * they are never auto-merged into another book.
- */
-export function migrateLegacyBookmarks(
-  legacy: ReaderLegacyBookmark[],
-  resolveIdentity: ReaderBookmarkIdentityResolver,
-): ReaderBookmarkRecord[] {
-  const records: ReaderBookmarkRecord[] = [];
-  for (const item of legacy) {
-    const identity = resolveIdentity(item.bookName, item.bookAuthor);
-    const bookmarkId = readerBookmarkRecordId(
-      item.bookName, item.bookAuthor, item.chapterIndex, item.chapterOffset, item.time);
-    if (identity === undefined) {
-      records.push({
-        bookmarkId,
-        ...(item.positionScope === undefined ? {} : { positionScope: item.positionScope }),
-        identityStatus: 'pendingConfirmation',
-        libraryBookId: '',
-        sourceId: '',
-        bookId: '',
-        bookName: item.bookName,
-        bookAuthor: item.bookAuthor,
-        time: item.time,
-        chapterIndex: item.chapterIndex,
-        chapterOffset: item.chapterOffset,
-        chapterTitle: item.chapterTitle,
-        content: item.content,
-        bookText: item.bookText,
-      });
-      continue;
-    }
-    records.push({
-      bookmarkId,
-      ...(item.positionScope === undefined ? {} : { positionScope: item.positionScope }),
-      identityStatus: 'confirmed',
-      libraryBookId: identity.libraryBookId,
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      bookName: identity.bookName,
-      bookAuthor: identity.bookAuthor,
-      time: item.time,
-      chapterIndex: item.chapterIndex,
-      chapterOffset: item.chapterOffset,
-      chapterTitle: item.chapterTitle,
-      content: item.content,
-      bookText: item.bookText,
-    });
-  }
-  return records;
 }
 
 /**
@@ -246,7 +151,6 @@ export function readerBookmarkPositionLabel(
 function readerBookmarkRowFromBookmark(
   bookmark: LocalReadingBookmark,
   identity: ReaderBookIdentity | undefined,
-  identityStatus: ReaderBookmarkIdentityStatus,
   chapterScalarLengths: ReadonlyMap<number, number> | undefined,
 ): ReaderBookmarkRowModel {
   const chapterLength = chapterScalarLengths?.get(bookmark.chapterIndex);
@@ -258,7 +162,7 @@ function readerBookmarkRowFromBookmark(
       `session:${bookmark.chapterIndex}:${bookmark.chapterOffset}:${bookmark.time}` :
       readerBookmarkRecordId(
         identity.bookName, identity.bookAuthor, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.time),
-    identityStatus,
+    identityStatus: 'confirmed',
     positionStatus,
     chapterIndex: bookmark.chapterIndex,
     chapterOffset: bookmark.chapterOffset,
@@ -267,28 +171,6 @@ function readerBookmarkRowFromBookmark(
     positionLabel: positionStatus === 'unverified' ? '位置待恢复' :
       positionStatus === 'confirmed' ? readerBookmarkPositionLabel(bookmark.chapterOffset, chapterLength) : '',
     timeLabel: readerBookmarkTimeLabel(bookmark.time),
-  };
-}
-
-function readerBookmarkRowFromRecord(
-  record: ReaderBookmarkRecord,
-  chapterScalarLengths: ReadonlyMap<number, number> | undefined,
-): ReaderBookmarkRowModel {
-  const chapterLength = chapterScalarLengths?.get(record.chapterIndex);
-  const positionStatus = readerBookmarkPositionStatus(record.sourceId, record.bookId,
-    record.chapterIndex, record.positionScope);
-  return {
-    ...(record.positionScope === undefined ? {} : { positionScope: record.positionScope }),
-    bookmarkId: record.bookmarkId,
-    identityStatus: record.identityStatus,
-    positionStatus,
-    chapterIndex: record.chapterIndex,
-    chapterOffset: record.chapterOffset,
-    chapterTitle: record.chapterTitle,
-    excerpt: readerBookmarkExcerpt(record.bookText || record.content || '暂无正文摘录'),
-    positionLabel: positionStatus === 'unverified' ? '位置待恢复' :
-      positionStatus === 'confirmed' ? readerBookmarkPositionLabel(record.chapterOffset, chapterLength) : '',
-    timeLabel: readerBookmarkTimeLabel(record.time),
   };
 }
 
@@ -331,20 +213,8 @@ export function projectReaderBookmarkRows(
         `${bookmark.bookText ?? ''} ${bookmark.content}`.toLocaleLowerCase().indexOf(normalizedQuery) < 0) {
         continue;
       }
-      rows.push(readerBookmarkRowFromBookmark(bookmark, identity, 'confirmed', chapterScalarLengths));
+      rows.push(readerBookmarkRowFromBookmark(bookmark, identity, chapterScalarLengths));
     }
-  }
-  return rows;
-}
-
-/** Migration-records path: keeps per-row pendingConfirmation markers. */
-export function readerBookmarkRowsFromRecords(
-  records: ReaderBookmarkRecord[],
-  chapterScalarLengths?: ReadonlyMap<number, number>,
-): ReaderBookmarkRowModel[] {
-  const rows: ReaderBookmarkRowModel[] = [];
-  for (const record of records) {
-    rows.push(readerBookmarkRowFromRecord(record, chapterScalarLengths));
   }
   return rows;
 }

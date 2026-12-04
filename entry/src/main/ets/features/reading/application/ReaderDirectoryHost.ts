@@ -322,31 +322,31 @@ export class ReaderDirectoryHost {
     void this.load(pending.binding).then(pending.resolve, pending.reject);
   }
 
-  async reconcile(generation: number, binding: ReaderDirectoryBinding): Promise<boolean> {
-    if (this.active || !this.admitted(binding) || this.operation?.generation !== generation ||
-      this.operation.recoveryAction !== undefined || !this.sameBook(this.operation.book, binding.book) ||
-      !this.operation.projection.facts.canRetry) return false;
-    const attempt = ++this.recoveryAttempt;
-    this.setRecoveryAction(generation, 'reconcile', binding);
-    try { await this.load(binding); return true; }
-    finally {
-      if (attempt === this.recoveryAttempt) this.setRecoveryAction(generation, undefined, binding);
-    }
+  reconcile(generation: number, binding: ReaderDirectoryBinding): Promise<boolean> {
+    return this.recover(generation, binding, false);
   }
 
-  async continueOriginal(generation: number, binding: ReaderDirectoryBinding): Promise<boolean> {
-    if (this.active || !this.admitted(binding) || this.operation?.generation !== generation ||
-      this.operation.recoveryAction !== undefined || !this.sameBook(this.operation.book, binding.book) ||
-      !this.operation.canContinueOriginal) return false;
+  continueOriginal(generation: number, binding: ReaderDirectoryBinding): Promise<boolean> {
+    return this.recover(generation, binding, true);
+  }
+
+  private async recover(generation: number, binding: ReaderDirectoryBinding, continuing: boolean): Promise<boolean> {
+    const operation = this.operation;
+    if (this.active || !this.admitted(binding) || operation?.generation !== generation ||
+      operation.recoveryAction !== undefined || !this.sameBook(operation.book, binding.book) ||
+      !(continuing ? operation.canContinueOriginal : operation.projection.facts.canRetry)) return false;
     const attempt = ++this.recoveryAttempt;
-    this.setRecoveryAction(generation, 'continue', binding);
+    this.setRecoveryAction(generation, continuing ? 'continue' : 'reconcile', binding);
     try {
-      await this.recoverPending(binding, true);
-      if (!this.active && this.admitted(binding)) await this.load(binding);
+      if (continuing) {
+        await this.recoverPending(binding, true);
+        if (this.active || !this.admitted(binding)) return true;
+      }
+      await this.load(binding);
       return true;
     } finally {
       if (attempt === this.recoveryAttempt) this.setRecoveryAction(generation, undefined, binding);
-      this.drainPendingRead();
+      if (continuing) this.drainPendingRead();
     }
   }
 
