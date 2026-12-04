@@ -289,7 +289,7 @@ export class WebDavCredentialStore {
       await this.readOrMigrateViewMode();
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       const store = await this.ensureLocalPreferences();
-      const journal = await this.readOrMigrateRestoreAnchor(store);
+      const journal = await this.readAndSyncRestoreAnchor(store);
       if (journal !== undefined && journal.operationId !== restoreOperationId) {
         throw new Error('BOOKSHELF_RESTORE_PENDING');
       }
@@ -384,7 +384,7 @@ export class WebDavCredentialStore {
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
-      return await this.readOrMigrateRestoreAnchor(store);
+      return await this.readAndSyncRestoreAnchor(store);
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
     return next;
@@ -457,8 +457,14 @@ export class WebDavCredentialStore {
       const context = this.context;
       if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      await this.readOrMigrateRestoreAnchor(store);
+      const existing = await this.readAndSyncRestoreAnchor(store);
+      const encoded = JSON.stringify(value);
+      if (existing !== undefined && JSON.stringify(existing) !== encoded) {
+        throw new Error('上一次恢复尚未完成');
+      }
       await writeWebDavRestoreAnchor(context.filesDir, value);
+      try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, encoded); await store.flush(); }
+      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
@@ -469,14 +475,21 @@ export class WebDavCredentialStore {
       const context = this.context;
       if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      await this.readOrMigrateRestoreAnchor(store);
+      const existing = await this.readAndSyncRestoreAnchor(store);
+      if (existing !== undefined && existing.operationId !== operationId) {
+        throw new Error('恢复记录已被替换');
+      }
       await clearWebDavRestoreAnchor(context.filesDir, operationId);
+      if (await store.has(LOCAL_RESTORE_JOURNAL_KEY)) {
+        try { await store.delete(LOCAL_RESTORE_JOURNAL_KEY); await store.flush(); }
+        catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      }
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
   }
 
-  private async readOrMigrateRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreAnchor | undefined> {
+  private async readAndSyncRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreAnchor | undefined> {
     const context = this.context;
     if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
     const disk = await readWebDavRestoreAnchor(context.filesDir);
@@ -487,13 +500,22 @@ export class WebDavCredentialStore {
       raw,
       validateRestoreAnchor,
     );
-    if (legacy === undefined) return disk;
-    if (disk === undefined) {
-      await writeWebDavRestoreAnchor(context.filesDir, legacy);
+    if (disk !== undefined && legacy !== undefined) {
+      if (disk.operationId !== legacy.operationId || disk.checksum !== legacy.checksum) {
+        throw new Error('WebDAV 恢复锚点存在冲突，已保留现场');
+      }
+      return disk;
     }
-    try { await store.delete(LOCAL_RESTORE_JOURNAL_KEY); await store.flush(); }
-    catch (error) { this.localPreferencesNeedsReload = true; throw error; }
-    return disk ?? legacy;
+    if (legacy !== undefined && disk === undefined) {
+      await writeWebDavRestoreAnchor(context.filesDir, legacy);
+      return legacy;
+    }
+    if (disk !== undefined && legacy === undefined) {
+      try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, JSON.stringify(disk)); await store.flush(); }
+      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      return disk;
+    }
+    return undefined;
   }
 
   private async ensureLocalPreferences(): Promise<preferences.Preferences> {

@@ -149,8 +149,8 @@ test('WebDavCredentialStore quarantines corrupt restore/backup journals while ke
   assert.equal(await store.loadBackupJournal(), undefined);
   assert.equal(prefData.has('webdavBackupJournal'), false);
 
-  // Valid pending restore journal -> migrated cleanly from legacy Preferences to atomic WebDavRestoreAnchor
-  // and still blocks view mode save without matching operationId.
+  // Valid pending restore journal -> healed across both atomic WebDavRestoreAnchor and Preferences
+  // so either upgrade or rollback sees the exact same anchor until clearRestoreJournal runs.
   const validRestore = JSON.stringify({
     version: 1,
     operationId: 'restore-op-1',
@@ -158,19 +158,32 @@ test('WebDavCredentialStore quarantines corrupt restore/backup journals while ke
   });
   prefData.set('webdavRestoreJournal', validRestore);
   assert.deepEqual(await store.loadRestoreJournal(), JSON.parse(validRestore));
-  assert.equal(prefData.has('webdavRestoreJournal'), false);
+  assert.equal(prefData.get('webdavRestoreJournal'), validRestore);
   const anchorPath = '/tmp/webdav-journal-test/reader-webdav-restore-anchor-v1.json';
   assert.equal(fsFiles.get(anchorPath), validRestore);
   await assert.rejects(() => store.saveBookshelfViewMode('cover'), /BOOKSHELF_RESTORE_PENDING/);
   await store.clearRestoreJournal('restore-op-1');
   assert.equal(fsFiles.get(anchorPath), '');
+  assert.equal(prefData.has('webdavRestoreJournal'), false);
 
-  // Atomic WebDavRestoreAnchor persists via saveRestoreJournal and quarantines corrupt anchor files.
+  // saveRestoreJournal mirrors to Preferences for rollback safety and clearRestoreJournal clears both.
   const atomicRestore = { version: 1, operationId: 'restore-op-2', checksum: 'b'.repeat(64) };
   await store.saveRestoreJournal(atomicRestore);
-  assert.equal(prefData.has('webdavRestoreJournal'), false);
+  assert.equal(prefData.get('webdavRestoreJournal'), JSON.stringify(atomicRestore));
+  assert.equal(fsFiles.get(anchorPath), JSON.stringify(atomicRestore));
   assert.deepEqual(await store.loadRestoreJournal(), atomicRestore);
+
+  // Conflicting disk vs Preferences restore anchors -> reject and preserve BOTH intact.
+  const conflictingLegacy = JSON.stringify({ version: 1, operationId: 'restore-op-conflict', checksum: 'd'.repeat(64) });
+  prefData.set('webdavRestoreJournal', conflictingLegacy);
+  await assert.rejects(() => store.loadRestoreJournal(), /WebDAV 恢复锚点存在冲突/);
+  assert.equal(prefData.get('webdavRestoreJournal'), conflictingLegacy);
+  assert.equal(fsFiles.get(anchorPath), JSON.stringify(atomicRestore));
+
+  // Restore clean match and clear both; corrupt disk anchor is quarantined.
+  prefData.set('webdavRestoreJournal', JSON.stringify(atomicRestore));
   await store.clearRestoreJournal('restore-op-2');
+  assert.equal(prefData.has('webdavRestoreJournal'), false);
   fsFiles.set(anchorPath, '{corrupt-atomic-anchor');
   renamedPaths.length = 0;
   assert.equal(await store.loadRestoreJournal(), undefined);
