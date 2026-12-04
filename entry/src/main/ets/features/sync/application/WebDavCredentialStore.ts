@@ -10,11 +10,14 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
 import {
-  clearWebDavRestoreAnchor,
-  readWebDavRestoreAnchor,
-  validateRestoreAnchor,
-  writeWebDavRestoreAnchor,
+  clearPreferencesRestoreAnchor,
+  readLegacyFileRestoreAnchor,
+  readPreferencesRestoreAnchor,
+  retireLegacyFileRestoreAnchor,
+  RESTORE_ANCHOR_PREFERENCES_KEY,
+  writePreferencesRestoreAnchor,
   type WebDavRestoreAnchor,
+  type WebDavRestorePreferencesStore,
 } from './WebDavRestoreAnchor';
 import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
@@ -32,7 +35,7 @@ const LOCAL_PREFERENCES_NAME = 'reader_webdav_local_v1';
 const LOCAL_VIEW_MODE_KEY = 'bookshelfViewMode';
 const LOCAL_MIGRATION_KEY = 'bookshelfConfigVersion';
 const LOCAL_CONFIG_VERSION = 1;
-const LOCAL_RESTORE_JOURNAL_KEY = 'webdavRestoreJournal';
+const LOCAL_RESTORE_JOURNAL_KEY = RESTORE_ANCHOR_PREFERENCES_KEY;
 const LOCAL_BACKUP_JOURNAL_KEY = 'webdavBackupJournal';
 
 export interface WebDavBackupJournal {
@@ -289,7 +292,11 @@ export class WebDavCredentialStore {
       await this.readOrMigrateViewMode();
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       const store = await this.ensureLocalPreferences();
-      const journal = await this.readAndSyncRestoreAnchor(store);
+      const journal = await readPreferencesRestoreAnchor(
+        this.restorePreferencesAdapter(store),
+        (detail: string): void => { this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail); },
+        (): void => { this.localPreferencesNeedsReload = true; },
+      );
       if (journal !== undefined && journal.operationId !== restoreOperationId) {
         throw new Error('BOOKSHELF_RESTORE_PENDING');
       }
@@ -384,7 +391,11 @@ export class WebDavCredentialStore {
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
-      return await this.readAndSyncRestoreAnchor(store);
+      return await readPreferencesRestoreAnchor(
+        this.restorePreferencesAdapter(store),
+        (detail: string): void => { this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail); },
+        (): void => { this.localPreferencesNeedsReload = true; },
+      );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
     return next;
@@ -452,19 +463,13 @@ export class WebDavCredentialStore {
   }
 
   saveRestoreJournal(value: WebDavRestoreJournal): Promise<void> {
-    validateRestoreAnchor(value);
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      const context = this.context;
-      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      const existing = await this.readAndSyncRestoreAnchor(store);
-      const encoded = JSON.stringify(value);
-      if (existing !== undefined && JSON.stringify(existing) !== encoded) {
-        throw new Error('上一次恢复尚未完成');
-      }
-      await writeWebDavRestoreAnchor(context.filesDir, value);
-      try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, encoded); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      await writePreferencesRestoreAnchor(
+        this.restorePreferencesAdapter(store),
+        value,
+        (): void => { this.localPreferencesNeedsReload = true; },
+      );
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
@@ -472,50 +477,44 @@ export class WebDavCredentialStore {
 
   clearRestoreJournal(operationId: string): Promise<void> {
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
-      const context = this.context;
-      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      const existing = await this.readAndSyncRestoreAnchor(store);
-      if (existing !== undefined && existing.operationId !== operationId) {
-        throw new Error('恢复记录已被替换');
-      }
-      await clearWebDavRestoreAnchor(context.filesDir, operationId);
-      if (await store.has(LOCAL_RESTORE_JOURNAL_KEY)) {
-        try { await store.delete(LOCAL_RESTORE_JOURNAL_KEY); await store.flush(); }
-        catch (error) { this.localPreferencesNeedsReload = true; throw error; }
-      }
+      await clearPreferencesRestoreAnchor(
+        this.restorePreferencesAdapter(store),
+        operationId,
+        (): void => { this.localPreferencesNeedsReload = true; },
+      );
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
   }
 
-  private async readAndSyncRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreAnchor | undefined> {
-    const context = this.context;
-    if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
-    const disk = await readWebDavRestoreAnchor(context.filesDir);
-    const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-    const legacy = await this.quarantineLocalJournal<WebDavRestoreJournal>(
-      store,
-      LOCAL_RESTORE_JOURNAL_KEY,
-      raw,
-      validateRestoreAnchor,
-    );
-    if (disk !== undefined && legacy !== undefined) {
-      if (disk.operationId !== legacy.operationId || disk.checksum !== legacy.checksum) {
-        throw new Error('WebDAV 恢复锚点存在冲突，已保留现场');
-      }
-      return disk;
-    }
-    if (legacy !== undefined && disk === undefined) {
-      await writeWebDavRestoreAnchor(context.filesDir, legacy);
-      return legacy;
-    }
-    if (disk !== undefined && legacy === undefined) {
-      try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, JSON.stringify(disk)); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
-      return disk;
-    }
-    return undefined;
+  loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreJournal | undefined> {
+    const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
+      const context = this.context;
+      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
+      return await readLegacyFileRestoreAnchor(context.filesDir);
+    });
+    this.localModeWriteTail = next.then((): void => {}, (): void => {});
+    return next;
+  }
+
+  retireLegacyFileRestoreAnchor(): Promise<void> {
+    const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      const context = this.context;
+      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
+      await retireLegacyFileRestoreAnchor(context.filesDir);
+    });
+    this.localModeWriteTail = next.catch((): void => {});
+    return next;
+  }
+
+  private restorePreferencesAdapter(store: preferences.Preferences): WebDavRestorePreferencesStore {
+    return {
+      get: async (key: string, defaultValue: string): Promise<unknown> => await store.get(key, defaultValue),
+      put: async (key: string, value: string): Promise<void> => { await store.put(key, value); },
+      delete: async (key: string): Promise<void> => { await store.delete(key); },
+      flush: async (): Promise<void> => { await store.flush(); },
+    };
   }
 
   private async ensureLocalPreferences(): Promise<preferences.Preferences> {

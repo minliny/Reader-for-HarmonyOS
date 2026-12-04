@@ -214,9 +214,37 @@ export class SyncGateway {
 
   private async recoverRestoreJournal(observation?: SyncWriteObservation): Promise<boolean> {
     this.assertOwner();
+    const fileRecovered = await this.reconcileLegacyFileRestoreAnchor(observation);
+    this.assertOwner();
     const journal = await this.credentials.loadRestoreJournal();
     this.assertOwner();
-    if (journal === undefined) return false;
+    if (journal === undefined) return fileRecovered;
+    const prefRecovered = await this.settleRestoreAnchor(journal, observation);
+    await this.credentials.clearRestoreJournal(journal.operationId);
+    return prefRecovered || fileRecovered;
+  }
+
+  private async reconcileLegacyFileRestoreAnchor(observation?: SyncWriteObservation): Promise<boolean> {
+    const fileAnchor = await this.credentials.loadLegacyFileRestoreAnchor();
+    this.assertOwner();
+    if (fileAnchor === undefined) return false;
+    const prefAnchor = await this.credentials.loadRestoreJournal();
+    this.assertOwner();
+    if (prefAnchor !== undefined &&
+      prefAnchor.operationId === fileAnchor.operationId &&
+      prefAnchor.checksum === fileAnchor.checksum) {
+      await this.credentials.retireLegacyFileRestoreAnchor();
+      return false;
+    }
+    const recovered = await this.settleRestoreAnchor(fileAnchor, observation);
+    await this.credentials.retireLegacyFileRestoreAnchor();
+    return recovered;
+  }
+
+  private async settleRestoreAnchor(
+    journal: { operationId: string; checksum: string },
+    observation?: SyncWriteObservation,
+  ): Promise<boolean> {
     // A pending config blocks an actual restore, not unrelated startup/theme
     // recovery when no approved restore journal exists.
     await this.credentials.requireConfigSettled();
@@ -230,7 +258,6 @@ export class SyncGateway {
       // Core config and receipt are one atomic SQLite replacement. With no
       // receipt, no Host choice has been applied: discard only the intent.
       await this.abortBestEffort(journal.operationId);
-      await this.credentials.clearRestoreJournal(journal.operationId);
       return false;
     }
     if (receipt.phase !== 'restoreReceiptPresent') throw new Error('恢复记录状态无效');
@@ -251,7 +278,6 @@ export class SyncGateway {
     const completed = decodeWebDavTransaction(committed.data, this.hostConfiguration);
     assertWebDavTransactionIdentity(journal.operationId, completed.transactionId, 'WebDAV restore receipt commit');
     if (completed.status !== 'completed' || completed.phase !== 'restoreCompleted') throw new Error('未能确认恢复完成');
-    await this.credentials.clearRestoreJournal(journal.operationId);
     if (observation !== undefined) observation.completed = true;
     return true;
   }
