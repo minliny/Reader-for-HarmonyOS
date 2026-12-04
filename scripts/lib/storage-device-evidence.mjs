@@ -117,9 +117,9 @@ function probeSandbox(context, timeoutMs) {
   if (checkedShell(context, 'true', operation, true, timeoutMs) !== '') throw new Error(`${operation} returned unexpected output`);
 }
 function debugMountRefusalLog(context) {
-  // Filter on the guest so unrelated HDC diagnostics do not enter the receipt
-  // or affect the sentinel check. grep finding no rows is a valid baseline.
-  const command = `logs=$(hilog -x -T HDC_LOG); printf '%s\\n' "$logs" | grep -F '] debug path /mnt/debug/' || test "$?" -eq 1`;
+  // Stream the guest log to avoid the external printf argument limit. An empty
+  // match is a valid baseline, but any failed pipeline stage blocks the probe.
+  const command = `set -o pipefail; hilog -x -T HDC_LOG | (grep -F '] debug path /mnt/debug/' || test "$?" -eq 1) | tail -n 64`;
   const output = checkedShell(context, command, 'remote VM HDC daemon log', false, recoveryQueryOptions.timeoutMs);
   return new Map(output.split(/\r?\n/).flatMap(line => {
     const entry = line.trimEnd();
