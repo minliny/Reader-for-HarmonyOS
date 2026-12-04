@@ -123,7 +123,7 @@ test('new manga tiles follow live leases and a qualified legacy sidecar remains 
   bindMangaAtomicPayloadReader(async (path) => readFile(path));
   const host = new ReadingBodyImageHost();
   const owner = { sourceId: 'sample', bookId: 'book', chapterId: 'chapter', contentVersion: 'v1' };
-  const storage = { reserveExternalWrite: async () => ({ release() {} }), recordMangaDisplayPublication: async () => {} };
+  const storage = { reserveExternalWrite: async () => ({ release() {} }), recordMangaDisplayPublication: () => {} };
   host.configureDisplayCache(cache);
   host.configureMangaDisplayCache(parent, storage as never);
   host.setMangaMetadataInspector(async (bytes, sha256) => ({ bytes: bytes.length, sha256, status: 'absent', orientation: null,

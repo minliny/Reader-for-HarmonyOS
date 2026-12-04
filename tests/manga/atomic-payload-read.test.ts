@@ -198,21 +198,24 @@ test('opening a v1 chapter migrates exact image bytes once, then cold reads reso
   }
 });
 
-test('a rejected atomic rename leaves the admitted bytes readable and permits a clean retry', async () => {
+test('a rejected atomic rename leaves the admitted text and manga bytes readable for retry', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-image-publish-'));
   const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
     { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
-  const identity = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'v2',
+  const text = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'v2',
     imageUrl: 'https://fixture.invalid/image.png' };
+  const manga = { ...text, chapterId: 'manga', mangaDecodeRevision: 'identity-v1', resourceRef: 'manga:mp1:' + '9'.repeat(64) };
   const initial = Uint8Array.of(1, 2, 3), update = Uint8Array.of(4, 5, 6);
   try {
-    await cache.storeResource(identity, initial);
-    counters.readerAtomicBeforeRename = async path => { if (path.endsWith('.bin')) throw new Error('publication denied'); };
-    await assert.rejects(cache.storeResource(identity, update), /publication denied/);
-    assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), initial);
-    counters.readerAtomicBeforeRename = undefined;
-    await cache.storeResource(identity, update);
-    assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), update);
+    for (const identity of [text, manga]) {
+      await cache.storeResource(identity, initial);
+      counters.readerAtomicBeforeRename = async path => { if (path.endsWith('.bin')) throw new Error('publication denied'); };
+      await assert.rejects(cache.storeResource(identity, update), /publication denied/);
+      assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), initial);
+      counters.readerAtomicBeforeRename = undefined;
+      await cache.storeResource(identity, update);
+      assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), update);
+    }
   } finally {
     counters.readerAtomicBeforeRename = undefined;
     cache.close();
@@ -242,9 +245,10 @@ test('cold cleanup accepts a deployed physical key and keeps the shared inode un
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });
 
-test('a verified manga image in the deployed v2 ordinal layout stays readable without a second copy', async () => {
+test('a verified v2 ordinal image renders in place and joins an explicitly downloaded chapter', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-ordinal-'));
-  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0]);
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
   const digest = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
   const bytes = Uint8Array.of(1, 3, 5), resourceRef = 'manga:mp1:' + '4'.repeat(64);
   const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'stable-chapter', chapterIndex: 2,
@@ -257,9 +261,16 @@ test('a verified manga image in the deployed v2 ordinal layout stays readable wi
     await writeFile(join(ordinal, 'manifest.json'), JSON.stringify({ ...chapter, formatVersion: 2, manga: true,
       resourceHashes: [key], resourceDigests: { [key]: digest(bytes) } }));
     await writeFile(join(ordinal, `${key}.bin`), bytes);
-    const load = () => cache.loadResource({ ...chapter, imageUrl: 'https://fixture.invalid/manga.png', resourceRef });
-    assert.deepEqual(Uint8Array.from(await load() ?? []), bytes);
+    const original = { ...chapter, imageUrl: 'https://fixture.invalid/manga.png', resourceRef };
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original) ?? []), bytes);
     assert.equal(await cache.isChapterComplete(chapter), true);
     assert.deepEqual(await readdir(bookDir), ['2']);
+    const newImage = { ...original, resourceRef: 'manga:mp1:' + '5'.repeat(64) };
+    await cache.storeResource(newImage, Uint8Array.of(2, 4, 6));
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original, () => true, true) ?? []), bytes);
+    await cache.markChapterComplete(chapter, [original, newImage]);
+    await rm(ordinal, { recursive: true });
+    assert.equal(await cache.isChapterComplete(chapter), true);
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(original) ?? []), bytes);
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });

@@ -237,7 +237,7 @@ export class ReadingImageDiskCache {
   close(): void { this.closed = true; this.revision++; }
   setMangaStorageAuthority(authority: MangaStorageAuthority): void { this.authority = authority; this.authorityReady = undefined; }
   setMangaExternalStorage(display: MangaExternalStorage): void { this.display = display; this.revision++; }
-  async recordMangaDisplayPublication(_files?: MangaExternalFile[]): Promise<void> { this.revision++; }
+  recordMangaDisplayPublication(): void { this.revision++; }
   setStorageLimits(read: () => Promise<ReadingStorageLimits>): void { this.limits = read; }
 
   captureValidity(sourceId: string, bookId: string, current?: () => boolean): () => boolean {
@@ -314,8 +314,10 @@ export class ReadingImageDiskCache {
     return bytes;
   }
 
-  async loadResource(identity: ReadingImageCacheIdentity, current: () => boolean = this.captureValidity(identity.sourceId, identity.bookId)): Promise<Uint8Array | undefined> {
-    return this.owned(identity, current, async (location: CacheAddress): Promise<Uint8Array | undefined> => {
+  async loadResource(identity: ReadingImageCacheIdentity, current: () => boolean = this.captureValidity(identity.sourceId, identity.bookId),
+    forDownload: boolean = false): Promise<Uint8Array | undefined> {
+    let promote = false;
+    const result = await this.owned(identity, current, async (location: CacheAddress): Promise<Uint8Array | undefined> => {
       const hash = await resourceHash(identity), name = manifestFile(identity.mangaDecodeRevision), payload = `${location.folder}/${hash}.bin`;
       if (location.owner !== undefined) {
         // A verified older v2 ordinal resource remains readable in place.
@@ -328,6 +330,7 @@ export class ReadingImageDiskCache {
             util.TextDecoder.create('utf-8').decodeToString(sidecar);
           const bytes = await this.verified(path, digest, current);
           if (bytes === undefined) continue;
+          promote = forDownload && folder !== location.folder;
           return bytes;
         }
         if (profile(identity.mangaDecodeRevision) !== undefined) {
@@ -349,6 +352,8 @@ export class ReadingImageDiskCache {
       if (migrated !== undefined) await this.store(identity, location, hash, migrated, current);
       return migrated;
     });
+    if (promote && result !== undefined) await this.publishResource(identity, result, current, true);
+    return result;
   }
   private async owns(folder: string, hash: string, value: ReadingImageChapterIdentity, current: () => boolean,
     legacy: boolean = false): Promise<boolean> {
@@ -365,19 +370,30 @@ export class ReadingImageDiskCache {
     const path = `${location.folder}/${hash}.bin`;
     if (location.owner !== undefined) {
       await this.writeJson(`${location.folder}/manga-identity.json`, location.owner, current);
-      await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), current);
     } else {
       const metadata = `${location.folder}/text-identity.json`, known = await this.manifest(metadata, current, true);
       if (known === undefined || !matches(known, value) || !known.resourceHashes.includes(hash))
         await this.writeJson(metadata, tags(value, (known !== undefined && matches(known, value) ? known.resourceHashes : []).concat(hash)), current);
     }
     await this.write(path, bytes, current);
+    if (location.owner !== undefined)
+      await this.write(`${path}.sha256`, new util.TextEncoder().encodeInto(await sha256Bytes(bytes)), current);
   }
   async storeResource(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current = this.captureValidity(identity.sourceId, identity.bookId)): Promise<void> {
+    await this.publishResource(identity, bytes, current);
+  }
+  private async publishResource(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current: () => boolean,
+    ifAbsent: boolean = false): Promise<void> {
     if (bytes.length < 1 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_BYTE_BUDGET');
     const owner = mangaOwner(identity), payload = bytes.slice();
     const reservation = owner === undefined ? undefined : await this.reserveExternalWrite(owner, bytes.length + 65536, identity.priority);
-    try { await this.owned(identity, current, async address => this.store(identity, address, await resourceHash(identity), payload, current)); }
+    try {
+      await this.owned(identity, current, async address => {
+        const hash = await resourceHash(identity);
+        if (!ifAbsent || !(await statIfPresent(`${address.folder}/${hash}.bin`))?.isFile())
+          await this.store(identity, address, hash, payload, current);
+      });
+    }
     finally { reservation?.release(); }
   }
   async removeResource(identity: ReadingImageCacheIdentity, current = this.captureValidity(identity.sourceId, identity.bookId)): Promise<void> {

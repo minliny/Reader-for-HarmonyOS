@@ -2,7 +2,7 @@ import { image } from '@kit.ImageKit';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import { AsyncSerialLane } from '../../common/AsyncSerialLane';
-import { ensureDirectory, MAX_READING_IMAGE_BYTES, publishBytes, readBounded, sha256Bytes, sha256Text, statIfPresent, unlinkIfPresent,
+import { assertOperationCurrent, ensureDirectory, MAX_READING_IMAGE_BYTES, publishBytes, readBounded, sha256Bytes, sha256Text, statIfPresent, unlinkIfPresent,
   type ReadingImageDiskCache, type MangaStorageChapter, type MangaExternalFile } from './ReadingImageDiskCache';
 import type { MangaBodyDiagnosticState, MangaPlatformObservation, MangaPlatformObserver } from './MangaImagePlatform';
 
@@ -195,7 +195,7 @@ export class ReadingBodyImageHost {
       if (record === undefined || !sameDisplayOwner(record.owner, owner)) return undefined;
       const path = record.payload.fileUri.slice(7), disk = await readBounded(path, record.fileBytes, current);
       if (disk?.length !== record.fileBytes || await sha256Bytes(disk) !== record.fileHash) return undefined;
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       this.retain(path);
       return record.payload;
     });
@@ -205,13 +205,12 @@ export class ReadingBodyImageHost {
     let payload: ReadingBodyImagePayload | undefined;
     try {
       payload = await this.decodeBytes(bytes, current, position, preview, key, hash, owner);
-      const path = payload.fileUri.slice(7);
-      await storage?.recordMangaDisplayPublication([{ path, owners: [owner], live: true }]);
-      this.assertCurrent(current);
+      storage?.recordMangaDisplayPublication();
+      assertOperationCurrent(current);
       return payload;
     } catch (error) {
       if (payload !== undefined) this.release(payload.fileUri);
-      await storage?.recordMangaDisplayPublication();
+      storage?.recordMangaDisplayPublication();
       throw error;
     } finally { reservation?.release(); }
   }
@@ -234,18 +233,15 @@ export class ReadingBodyImageHost {
   }
 
   readDataUriBytes(value: string, isCurrent?: () => boolean, maxBytes: number = MAX_READING_IMAGE_BYTES): Uint8Array {
-    this.assertCurrent(isCurrent);
-    this.admitLimit(maxBytes);
-    if (value.length > Math.ceil(maxBytes / 3) * 4 + 4096) throw new Error('READING_IMAGE_DECODE_BUDGET');
+    assertOperationCurrent(isCurrent);
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_READING_IMAGE_BYTES ||
+      value.length > Math.ceil(maxBytes / 3) * 4 + 4096) throw new Error('READING_IMAGE_DECODE_BUDGET');
     const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(value.trim());
     if (match === null) throw new Error('reading body image data URI must be base64 image data');
     return this.admitBytes(new util.Base64Helper().decodeSync(match[2], util.Type.MIME), isCurrent, maxBytes);
   }
-  private admitLimit(limit: number): void {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
-  }
   private admitBytes(bytes: Uint8Array, current?: () => boolean, limit: number = MAX_READING_IMAGE_BYTES): Uint8Array {
-    this.assertCurrent(current);
+    assertOperationCurrent(current);
     if (bytes.length < 1 || bytes.length > limit) throw new Error('READING_IMAGE_DECODE_BUDGET');
     return bytes;
   }
@@ -258,7 +254,7 @@ export class ReadingBodyImageHost {
   async loadResource(key: string, readBytes: (current: () => boolean) => Promise<Uint8Array>, admitted?: () => boolean): Promise<ReadingBodyImagePayload> {
     const generation = this.generation;
     const current = (): boolean => generation === this.generation && admitted?.() !== false;
-    this.assertCurrent(current);
+    assertOperationCurrent(current);
     let read = this.resourceReads.get(key);
     if (read === undefined) {
       const consumers = new Set<() => boolean>();
@@ -270,7 +266,7 @@ export class ReadingBodyImageHost {
     let payload: ReadingBodyImagePayload | undefined;
     try {
       payload = await read.promise;
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       this.retain(payload.fileUri.slice(7));
       return payload;
     } finally {
@@ -313,12 +309,9 @@ export class ReadingBodyImageHost {
     this.removing++;
     void this.writes.enqueue(async (): Promise<void> => {
       if (!this.live(path)) await unlinkIfPresent(path);
-    }).then(async (): Promise<void> => {
-      if (transient) await storage?.recordMangaDisplayPublication();
+    }).then((): void => {
+      if (transient) storage?.recordMangaDisplayPublication();
     }).catch((): void => { /* Display files are rebuildable. */ }).finally((): void => { this.removing--; });
-  }
-  private assertCurrent(current?: () => boolean): void {
-    if (current?.() === false) throw new Error('MANGA_RESOURCE_CANCELLED');
   }
 
   async validateBytes(bytes: Uint8Array, current?: () => boolean, position?: number): Promise<void> {
@@ -352,7 +345,7 @@ export class ReadingBodyImageHost {
     const directory = path.slice(0, path.lastIndexOf('/'));
     if (directory.length === 0) throw new Error('READING_IMAGE_DISPLAY_DIRECTORY');
     await this.writes.enqueue(async (): Promise<void> => {
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       if (this.live(path)) { this.retain(path, owner); return; }
       const temporary = `${directory}/.reading-body-tmp-${hash}-${++this.serial}`;
       this.writing++;
@@ -367,14 +360,14 @@ export class ReadingBodyImageHost {
             finally { await fs.close(file); }
             const size = (await fs.stat(temporary)).size;
             if (size < 1 || size > MAX_READING_DISPLAY_FILE_BYTES) throw new Error('MANGA_DISPLAY_BUDGET');
-            this.assertCurrent(current);
+            assertOperationCurrent(current);
             await fs.rename(temporary, path);
           } catch (error) {
             await unlinkIfPresent(temporary).catch((): void => {});
             throw error;
           } finally { await this.releaseNative('packer', () => packer.release()); }
         } else await publishBytes(path, temporary, bytes, current);
-        this.assertCurrent(current); this.retain(path, owner);
+        assertOperationCurrent(current); this.retain(path, owner);
       } finally { this.writing--; }
     });
   }
@@ -383,7 +376,7 @@ export class ReadingBodyImageHost {
     sha256: string, isCurrent?: () => boolean): Promise<MangaImageMetadataProof> {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) throw new Error('MANGA_REGION_FORMAT_UNSUPPORTED');
     const frames = await source.getFrameCount().catch((): never => { throw new Error('MANGA_REGION_METADATA_UNAVAILABLE'); });
-    this.assertCurrent(isCurrent);
+    assertOperationCurrent(isCurrent);
     if (frames !== 1) throw new Error('MANGA_REGION_ANIMATION_UNSUPPORTED');
     const inspector = this.mangaMetadataInspector;
     if (inspector === undefined) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
@@ -393,7 +386,7 @@ export class ReadingBodyImageHost {
     if (cached !== undefined) return cached;
     try {
       const proof = await inspector(bytes, sha256, current);
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       const orientation = proof.orientation;
       if (proof.bytes !== bytes.byteLength || proof.sha256 !== sha256 || !/^[0-9a-f]{64}$/.test(proof.sha256) ||
         (proof.status === 'absent' ? orientation !== null : proof.status !== 'present' || orientation === null ||
@@ -401,7 +394,7 @@ export class ReadingBodyImageHost {
       if (proofs === this.mangaMetadataProofs) proofs.put(key, proof);
       return proof;
     } catch (_) {
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
     }
   }
@@ -410,7 +403,7 @@ export class ReadingBodyImageHost {
     map: image.PixelMap, width: number, height: number, changed: boolean, intrinsicWidth: number, intrinsicHeight: number,
     regionY?: number) => Promise<T>, position?: number, hash?: string, preview: boolean = false): Promise<T> {
     if (preview && position === undefined) throw new Error('MANGA_REGION_OUT_OF_RANGE');
-    this.assertCurrent(current);
+    assertOperationCurrent(current);
     const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
     const source = image.createImageSource(buffer);
     if (source === undefined) throw new Error('READING_IMAGE_FORMAT_UNSUPPORTED');
@@ -460,13 +453,13 @@ export class ReadingBodyImageHost {
         if (cropped) options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
         this.admitMangaCodec(info, profile, options, preview);
       }
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       this.observeDiagnostic({ stage: 'body', event: 'region',
         width: options.desiredRegion?.size.width ?? options.desiredSize?.width ?? width,
         height: options.desiredRegion?.size.height ?? options.desiredSize?.height ?? height, regionY });
       map = await source.createPixelMap(options);
       this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       const raw = await map.getImageInfo();
       if (manga) this.assertMangaPixelBudget(map, raw);
       if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
@@ -475,10 +468,10 @@ export class ReadingBodyImageHost {
       else if (orientation === 3) await map.rotate(180);
       else if (flippedAxes) {
         await map.rotate(orientation === 8 ? 270 : 90);
-        this.assertCurrent(current);
+        assertOperationCurrent(current);
         if (orientation === 5 || orientation === 7) await map.flip(orientation === 5, orientation === 7);
       }
-      this.assertCurrent(current);
+      assertOperationCurrent(current);
       const actual = orientation === 1 ? raw : await map.getImageInfo();
       const outputWidth = actual.size.width, outputHeight = actual.size.height;
       if (manga && actual !== raw) this.assertMangaPixelBudget(map, actual);

@@ -260,8 +260,8 @@ export class ReaderRuntimeImageResources {
   }
 
   private async readCachedReadingImage(identity: ReadingImageCacheIdentity, current: () => boolean,
-    allowNetwork: boolean): Promise<Uint8Array | undefined> {
-    try { return await this.storage.loadResource(identity, current); }
+    allowNetwork: boolean, forDownload: boolean = false): Promise<Uint8Array | undefined> {
+    try { return await this.storage.loadResource(identity, current, forDownload); }
     catch (error) {
       if (!allowNetwork || !(error instanceof Error)) throw error;
       // Only digest failure allows removing an existing original. Previous
@@ -325,7 +325,7 @@ export class ReaderRuntimeImageResources {
     if (ownedIdentity.resourceRef !== undefined) {
       let preFetched: { bytes?: Uint8Array; fromCache: boolean } | undefined;
       try {
-        const cached = await this.storage.loadResource(ownedIdentity, cacheCurrent);
+        const cached = await this.storage.loadResource(ownedIdentity, cacheCurrent, priority === 'download');
         if (cached !== undefined) preFetched = { bytes: cached, fromCache: true };
       } catch (_) {
         // Handle cache repair / reprocess cleanly inside the serialized work lane.
@@ -368,7 +368,8 @@ export class ReaderRuntimeImageResources {
     const fromCache = preFetched?.fromCache === true;
     const provided = preFetched?.bytes;
     if (preFetched !== undefined) preFetched.bytes = undefined;
-    const cached = fromCache && provided !== undefined ? provided : await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork);
+    const cached = fromCache && provided !== undefined ? provided :
+      await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork, priority === 'download');
     if (cached !== undefined) {
       try { await prepare(cached); return; }
       catch (error) {
