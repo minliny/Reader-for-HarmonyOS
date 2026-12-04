@@ -135,31 +135,12 @@ import { type ReaderTtsState } from '../application/ReaderTtsState';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import {
-  createAuxiliarySession,
-  buildContentAndSurfacePorts,
-  createDirectoryOperations,
-  createFirstPageAdmission,
-  createChapterAcquisition,
-  createMeasuredPage,
-  createReadingPreferences,
-  buildReadingProgressPorts,
-  buildSpeechPorts,
-  type ReadingExperiencePortHost,
-} from './LocalReadingExperiencePorts';
-import {
-  buildBookmarkInteractionPorts,
-  createChapterPresentation,
-  buildControlGeometryAdapters,
-  buildControlInteractionAdapters,
-  createImageResidency,
-  createInputDevices,
-  buildMountAndMountedSceneAdapters,
-  buildMountedEntryScene,
-  createReadingPageChrome,
-  createReadingPlayback,
-  createReadingRecovery,
-  type ReadingExperienceSceneExtras,
-} from './LocalReadingExperienceScenes';
+  buildBookmarkInteractionPorts, buildContentAndSurfacePorts, buildControlGeometryAdapters, buildControlInteractionAdapters,
+  buildMountAndMountedSceneAdapters, buildMountedEntryScene, createAuxiliarySession, createChapterAcquisition,
+  createChapterPresentation, createDirectoryOperations, createFirstPageAdmission, createImageResidency,
+  createInputDevices, createMeasuredPage, createReadingPageChrome, createReadingPlayback, createReadingPreferences,
+  createReadingProgress, createReadingRecovery, createSpeech, type ReaderReadingSessionInput,
+} from './ReaderReadingSessionComposition';
 export { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 export { readerEntryPresentation } from '../presentation/ReaderRetainedPresentationHost';
 
@@ -211,26 +192,8 @@ interface ReaderControlCapsulePauseFacts {
 
 const LOCAL_READING_SOURCE_ID = 'local';
 const READER_BOOK_TURN_COMPONENT_ID = 'reader-book-turn-surface';
-/** Contract ceiling for one prepared page texture before RGB8 upload. */
 /** Stable empty input for the mounted-but-hidden Reader Control shell. */
 const EMPTY_CONTROL_DIRECTORY_ENTRIES: LocalReadingTocEntry[] = [];
-/** Engineering ceiling only; it has no visual meaning or design authority. */
-// Keep one lazy row close to one phone viewport. This bounds the error of the
-// scalar-to-height interpolation used to restore an intra-row reading anchor.
-/**
- * The hidden-layout deadline stops at the first Core persistence boundary.
- * Keep a separate, non-visual upper bound for an initial page that still has
- * no visible body while its chapter read, location resolution, or first
- * progress write is pending. A timeout is recoverable within the reader.
- */
-/**
- * consumeMeasuredBatch cancels the layout deadline before completeFirstPage
- * resolves the location anchor (an online-source RPC that can suspend
- * indefinitely). Without a watchdog a suspended anchor leaves
- * measurementCompleting stuck true, canTurnPage false forever, and every
- * tap/drag silently dropped. Normal completion is well under 1s.
- */
-/** Persist real foreground reading time in bounded atomic deltas. */
 /** One visible search page; Core returns an explicit hasMore bit for the rest. */
 const READER_CONTENT_SEARCH_PAGE_SIZE = 50;
 
@@ -436,7 +399,7 @@ export struct ReadingExperience {
   private readonly readingRecordHost: ReaderReadingRecordHost = new ReaderReadingRecordHost(
     this.readingRecordGateway, (): string => this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId,
     (error: Error): void => hilog.error(0x5244, 'Reader', '%{private}s', `Reading duration: ${this.errorMessage(error)}`));
-  private readonly portHost: ReadingExperiencePortHost = {
+  private readonly portHost: ReaderReadingSessionInput = {
     sourceId: (): string => this.sourceId,
     bookId: (): string => this.bookId,
     bookKind: (): string | undefined => this.bookKind,
@@ -538,10 +501,7 @@ export struct ReadingExperience {
     exitProgress: (): ReadingExitProgressCoordinator => this.exitProgress,
     progressProducers: (): ReaderProgressProducerHost => this.progressProducers,
     chapterWindow: (): ReadingChapterWindow => this.chapterWindow,
-  };
-  private readonly sceneExtras: ReadingExperienceSceneExtras = {
     bookTurnComponentId: READER_BOOK_TURN_COMPONENT_ID,
-    bookAuthor: (): string => this.bookAuthor,
     sourceName: (): string => this.sourceName,
     readingPrefetchListening: (): boolean => this.onReadingPrefetchActivity !== undefined,
     readingPrefetchScreenLocked: (): boolean => this.readingPrefetchScreenLocked,
@@ -605,7 +565,7 @@ export struct ReadingExperience {
       this.onReaderPageGestureDecision(decision),
   };
   private readonly playback: ReaderReadingPlaybackFlowHost =
-    createReadingPlayback(this.portHost, this.sceneExtras, this.transientFeedback, this.auxiliaryFlows);
+    createReadingPlayback(this.portHost, this.transientFeedback, this.auxiliaryFlows);
 
   // One presentation transaction and immutable sample own every launch actor.
   private readonly auxiliarySession: ReaderAuxiliarySessionHost =
@@ -686,15 +646,15 @@ export struct ReadingExperience {
       this.resolveSourceSwitchTransactionId(sourceId, bookId),
     onRemoteSessionReady: (session: RemoteReadingSession): void => this.onRemoteSessionReady(session),
   };
-  private readonly entryScene: ReaderMountedEntryScene = buildMountedEntryScene(this.portHost, this.sceneExtras);
+  private readonly entryScene: ReaderMountedEntryScene = buildMountedEntryScene(this.portHost);
 
   private readonly mountHost: ReaderReadingMountHost = new ReaderReadingMountHost(this.chapterWindow, this.transientFeedback,
     this.exitProgress, this.mountRoutes, readerMountedEntryPresentation(this.entryScene), readerMountedEntryCatalog(this.entryScene),
     this.interactiveChapterPreparation);
   private readonly recovery: ReaderReadingRecoveryHost =
-    createReadingRecovery(this.portHost, this.sceneExtras);
+    createReadingRecovery(this.portHost);
 
-  private readonly controlGeometryAdapters = buildControlGeometryAdapters(this.portHost, this.sceneExtras);
+  private readonly controlGeometryAdapters = buildControlGeometryAdapters(this.portHost);
   private readonly firstPageSurfacePublication: ReaderFirstPageSurfacePublication = this.controlGeometryAdapters.firstPageSurface;
   private controlScope(): ReaderControlNavigationScope {
     return { sourceId: this.sourceId, bookId: this.bookId, lifecycleToken: this.mountHost.lifecycleToken,
@@ -703,7 +663,7 @@ export struct ReadingExperience {
 
   private readonly controlGeometry: ReaderControlGeometryHost = new ReaderControlGeometryHost(
     this.controlGeometryAdapters.scene, this.controlGeometryAdapters.publication, this.controlGeometryAdapters.effects);
-  private readonly controlInteractionAdapters = buildControlInteractionAdapters(this.portHost, this.sceneExtras);
+  private readonly controlInteractionAdapters = buildControlInteractionAdapters(this.portHost);
   private readonly controlInteraction: ReaderReadingControlInteractionHost = new ReaderReadingControlInteractionHost(
     this.controlInteractionAdapters.actors, this.controlInteractionAdapters.scene,
     this.controlInteractionAdapters.view, this.controlInteractionAdapters.effects);
@@ -830,7 +790,7 @@ export struct ReadingExperience {
   /** Prevents a late Settings load from replacing a newer in-session choice. */
   /** The selection token that owns `chapter` and its layout map. */
   /** The selection token that owns the currently mounted hidden measurement tree. */
-  private readonly bookmarkPorts: ReaderBookmarkInteractionPorts = buildBookmarkInteractionPorts(this.portHost, this.sceneExtras);
+  private readonly bookmarkPorts: ReaderBookmarkInteractionPorts = buildBookmarkInteractionPorts(this.portHost);
   private readonly readerBookmark: ReaderBookmarkInteractionHost =
     new ReaderBookmarkInteractionHost(this.bookmarkPorts, this.transientFeedback);
 
@@ -874,13 +834,8 @@ export struct ReadingExperience {
       (): Promise<ReaderQuoteCardCopy | undefined> => exportReaderQuoteCard(this.getUIContext(), text, title, author, appearance, current),
       current);
   };
-  /** Layout facts admitted for the last window-metrics revision. */
-
-  private readonly speechPorts = buildSpeechPorts(this.portHost);
-  private readonly speech: ReaderReadingSpeechHost = new ReaderReadingSpeechHost(this.transientFeedback,
-    this.speechPorts.speechSession, this.speechPorts.speechView,
-    this.speechPorts.speechProgress, this.speechPorts.speechChapter,
-    this.speechPorts.speechControls);
+  private readonly speech: ReaderReadingSpeechHost =
+    createSpeech(this.portHost, this.transientFeedback);
 
   private publishSpeechPresentation(presentation: ReaderReadingSpeechPresentation): void {
     this.publishSessionStatus({
@@ -899,16 +854,14 @@ export struct ReadingExperience {
     });
   }
 
-  private readonly readingProgressPorts = buildReadingProgressPorts(this.portHost);
-  private readonly readingProgress: ReaderReadingProgressHost = new ReaderReadingProgressHost(
-    this.readingProgressPorts.readingProgressOwners, this.readingProgressPorts.readingProgressView,
-    this.readingProgressPorts.readingExitEffects, this.readingProgressPorts.readingBackControls);
+  private readonly readingProgress: ReaderReadingProgressHost =
+    createReadingProgress(this.portHost);
 
   private readonly pageChrome: ReaderReadingPageChromeHost =
     createReadingPageChrome(this.portHost);
 
   private readonly chapterPresentation: ReaderReadingChapterPresentationHost =
-    createChapterPresentation(this.portHost, this.sceneExtras, this.chapterWindow);
+    createChapterPresentation(this.portHost, this.chapterWindow);
 
   private readonly readingViewport: ReaderReadingViewportHost =
     new ReaderReadingViewportHost(this.portHost);
@@ -917,7 +870,7 @@ export struct ReadingExperience {
     createImageResidency(this.portHost);
 
   private readonly inputDevices: ReaderReadingInputDevices =
-    createInputDevices(this.portHost, this.sceneExtras);
+    createInputDevices(this.portHost);
 
   private readonly navigation: ReaderReadingNavigationHost = new ReaderReadingNavigationHost(
     this.chapterWindow, this.measuredPage, this.mountHost, this.readingViewport, this.imageResidency,
@@ -928,7 +881,7 @@ export struct ReadingExperience {
     this.navigation.requestedBookmarkAnchorChanged(this.requestedBookmarkAnchor);
   }
 
-  private readonly sceneAdapters = buildMountAndMountedSceneAdapters(this.portHost, this.sceneExtras);
+  private readonly sceneAdapters = buildMountAndMountedSceneAdapters(this.portHost);
 
   aboutToAppear(): void {
     this.mountHost.mountNative(this.sceneAdapters.nativeMountActors, this.sceneAdapters.nativeMountView);

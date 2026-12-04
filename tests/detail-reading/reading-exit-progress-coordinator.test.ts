@@ -156,6 +156,37 @@ test('exit hands accepted work off first and samples speech, continuous, or page
     { offset: 55, baseline: 'progress' }]);
 });
 
+test('exit hands pending progress off before the first page is visible', () => {
+  const { coordinator } = productionWriteFixture();
+  const calls: string[] = [];
+  const gateway: ReadingExitProgressGateway = {
+    handoffPendingProgress: () => calls.push('pending'),
+    handoffPresentedProgress: () => assert.fail('unpresented text cannot publish an exit anchor'),
+  };
+  coordinator.handoff(gateway, undefined, () => ({
+    chapter, identity, continuous: false, layout: () => layout, scalarCount: () => 100,
+    continuousScalar: () => 0, visibleScalar: () => 0, visibleCurrent: () => false, ttsOwnsPosition: () => false,
+  }));
+  assert.deepEqual(calls, ['pending']);
+});
+
+test('exit accepts speech only from the current processing version while audio owns the anchor', () => {
+  const { coordinator } = productionWriteFixture();
+  const offsets: number[] = [];
+  const gateway: ReadingExitProgressGateway = {
+    handoffPendingProgress: () => {},
+    handoffPresentedProgress: (_book, _title, anchor) => offsets.push(anchor.chapterOffset),
+  };
+  const capture = (): ReadingExitProgressSample => ({
+    chapter, identity, continuous: false, layout: () => layout, scalarCount: () => 100,
+    continuousScalar: () => 20, visibleScalar: () => 40, visibleCurrent: () => true, ttsOwnsPosition: () => true,
+  });
+  coordinator.handoff(gateway, { chapter: { ...chapter, processingVersion: 'retired-layout' }, charEnd: 65 }, capture);
+  assert.deepEqual(offsets, []);
+  coordinator.handoff(gateway, { chapter, charEnd: 65 }, capture);
+  assert.deepEqual(offsets, [65]);
+});
+
 test('exit defers during gesture rollback, hands off an unresolved turn, and delivers the route once', () => {
   const { coordinator } = productionWriteFixture();
   const speechStop = Promise.withResolvers<void>();
