@@ -199,3 +199,37 @@ test('cleanup sends protection to Core and removes only the captured Host file o
   assert.deepEqual(unlinked, ['/files/cached.webp']);
   assert.deepEqual([result.removedContentBytes, result.deletedFiles, result.deletedBytes], [7, 1, 12]);
 });
+
+test('an unconfirmed resume leaves no runnable job for an unrelated download to drain', async () => {
+  const methods: string[] = [];
+  const runtime = {
+    async request(method: string, params: Payload) {
+      const bookId = String(params.bookId);
+      methods.push(`${bookId}:${method}`);
+      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      if (method === 'cache.download.resume') throw new Error('Core rejected resume');
+      if (method === 'cache.book.status') return { data: {
+        sourceId: 'source', bookId, tocAvailable: true, chapters: [{
+          chapterIndex: 0, title: 'Chapter', url: 'https://example.test/chapter',
+          navigable: true, state: bookId === 'paused' ? 'paused' : 'completed', cachedBytes: 4,
+        }],
+      } };
+      throw new Error(`unexpected request ${method}`);
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const session = (bookId: string) => ({
+    identity: { sourceId: book.sourceId, bookId }, contentKind: 'text', acquisitionMode: 'offline',
+    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [],
+    book, entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/chapter', navigable: true }],
+  });
+  try {
+    await assert.rejects(coordinator.submit(session('paused') as never), /Core rejected resume/);
+    assert.equal(coordinator.job(book.sourceId, 'paused'), undefined);
+    assert.equal((await coordinator.submit(session('other') as never)).accepted, true);
+    await coordinator.close();
+    assert.deepEqual(methods.filter(method => method === 'paused:cache.book.prefetch'), []);
+  } finally {
+    await coordinator.close();
+  }
+});

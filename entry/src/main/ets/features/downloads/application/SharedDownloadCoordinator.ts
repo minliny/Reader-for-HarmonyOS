@@ -215,11 +215,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         status: 'queued', requestedIndexes: selected, retainedIndexes: retained, pausedIndexes: [],
         completedChapters: completed.size, totalChapters: selected.length, error: '', revision: 0 };
       item = { job, session, remaining: selected.filter(index => !completed.has(index)), completed, stopped: false, controlling: false };
-      this.work.set(key, item);
       for (const chapter of status.chapters) {
         if (selectedSet.has(chapter.index) && (chapter.state === 'paused' || chapter.state === 'cancelled'))
           await this.core.control(book, chapter.index, 'resume');
       }
+      this.assertCurrent();
+      this.work.set(key, item);
     }
     this.publish(item);
     this.drain();
