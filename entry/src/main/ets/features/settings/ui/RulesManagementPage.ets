@@ -497,7 +497,7 @@ export struct RulesManagementPage {
             },
           });
         }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedReplaceRule): string => `managed-replace-${rule.id}`);
+      }, (rule: ManagedReplaceRule): string => this.replaceDataSource.renderKeyFor(rule));
     } else if (this.activeTab === 'txt') {
       LazyForEach(this.txtDataSource, (rule: ManagedTxtTocRule) => {
         ListItem() {
@@ -522,7 +522,7 @@ export struct RulesManagementPage {
             },
           });
         }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedTxtTocRule): string => `managed-txt-${rule.id}`);
+      }, (rule: ManagedTxtTocRule): string => this.txtDataSource.renderKeyFor(rule));
     } else if (this.activeTab === 'dict') {
       LazyForEach(this.dictDataSource, (rule: ManagedDictRule) => {
         ListItem() {
@@ -547,7 +547,7 @@ export struct RulesManagementPage {
             },
           });
         }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedDictRule): string => `managed-dict-${rule.name}`);
+      }, (rule: ManagedDictRule): string => this.dictDataSource.renderKeyFor(rule));
     } else {
       LazyForEach(this.subscriptionDataSource, (rule: ManagedRuleSubscription) => {
         ListItem() {
@@ -575,7 +575,7 @@ export struct RulesManagementPage {
             },
           });
         }.margin({ bottom: TOK_SPACE_XS });
-      }, (rule: ManagedRuleSubscription): string => `managed-sub-${rule.id}`);
+      }, (rule: ManagedRuleSubscription): string => this.subscriptionDataSource.renderKeyFor(rule));
     }
   }
 

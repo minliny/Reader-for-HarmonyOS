@@ -68,9 +68,14 @@ interface ReaderSelectOptionItem {
 class ReaderSelectOptionDataSource implements IDataSource {
   private items: ReaderSelectOptionItem[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
 
   totalCount(): number { return this.items.length; }
   getData(index: number): ReaderSelectOptionItem { return this.items[index]; }
+
+  renderKeyFor(item: ReaderSelectOptionItem): string {
+    return `${item.key}#${this.revisions.get(item.key) ?? 0}`;
+  }
 
   registerDataChangeListener(listener: DataChangeListener): void {
     if (!this.listeners.includes(listener)) this.listeners.push(listener);
@@ -84,26 +89,35 @@ class ReaderSelectOptionDataSource implements IDataSource {
   replace(next: ReaderSelectOptionItem[]): void {
     if (this.items.length === next.length &&
       this.items.every((item: ReaderSelectOptionItem, i: number): boolean =>
-        item.key === next[i].key && item.showDivider === next[i].showDivider)) {
+        item.key === next[i].key && item.option === next[i].option &&
+        item.index === next[i].index && item.showDivider === next[i].showDivider)) {
       return;
     }
-    const prevByKey = new Map<string, boolean>();
+    const prevByKey = new Map<string, ReaderSelectOptionItem>();
     const oldKeys: string[] = [];
     for (const item of this.items) {
-      prevByKey.set(item.key, item.showDivider);
+      prevByKey.set(item.key, item);
       oldKeys.push(item.key);
     }
     const newKeys: string[] = [];
     const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
     for (const item of next) {
       newKeys.push(item.key);
-      if (prevByKey.get(item.key) !== undefined && prevByKey.get(item.key) !== item.showDivider) {
-        changedKeys.add(item.key);
-      }
+      const prev = prevByKey.get(item.key);
+      const changed = prev !== undefined &&
+        (prev.option !== item.option || prev.index !== item.index || prev.showDivider !== item.showDivider);
+      if (changed) changedKeys.add(item.key);
+      const rev = prev === undefined ? 0 : (changed ? (this.revisions.get(item.key) ?? 0) + 1 : (this.revisions.get(item.key) ?? 0));
+      nextRevisions.set(item.key, rev);
+      renderKeys.set(item.key, `${item.key}#${rev}`);
     }
-    const ops = diffKeyedList(oldKeys, newKeys, changedKeys);
+    const ops = diffKeyedList(oldKeys, newKeys, changedKeys, renderKeys);
+    if (ops.length === 0) return;
+    this.revisions = nextRevisions;
     this.items = next;
-    notifyKeyedListDiff(this.listeners.slice(), ops);
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 
@@ -525,13 +539,13 @@ export struct ReaderSelectPanel {
             this.optionRow(item.option, item.index, item.showDivider);
           }
         }
-      }, (item: ReaderSelectOptionItem): string => item.key);
+      }, (item: ReaderSelectOptionItem): string => this.optionDataSource.renderKeyFor(item));
     } else if (this.variant === 'appearanceLibrary') {
       LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
         ListItem() {
           this.appearanceLibraryOption(item.option, item.index);
         }
-      }, (item: ReaderSelectOptionItem): string => item.key);
+      }, (item: ReaderSelectOptionItem): string => this.optionDataSource.renderKeyFor(item));
     } else {
       if (this.showsSelectedRow()) {
         ListItem() { this.selectedRow(); }
@@ -550,7 +564,7 @@ export struct ReaderSelectPanel {
         ListItem() {
           this.optionRow(item.option, -1, item.showDivider);
         }
-      }, (item: ReaderSelectOptionItem): string => item.key);
+      }, (item: ReaderSelectOptionItem): string => this.optionDataSource.renderKeyFor(item));
     }
   }
 

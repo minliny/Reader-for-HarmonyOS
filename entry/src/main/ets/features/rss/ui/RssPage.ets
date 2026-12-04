@@ -28,7 +28,7 @@ import {
   type RssItem,
   type RssSubscription,
 } from '../application/RssTypes';
-import { RssArticleListDataSource, type RssArticleListRow } from './RssListDataSources';
+import { RssArticleListDataSource, type RssArticleListRow, type RssArticleListRowInput } from './RssListDataSources';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingBarBottomInset,
@@ -473,12 +473,12 @@ export struct RssPage {
           this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all),
         ), (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, false); }
-        }, (row: RssArticleListRow): string => row.key);
+        }, (row: RssArticleListRow): string => row.renderKey);
       }
       if (this.visibleArchivedFavorites().length > 0) {
         LazyForEach(this.syncedArchivedDataSource(this.visibleArchivedFavorites()), (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, true); }
-        }, (row: RssArticleListRow): string => row.key);
+        }, (row: RssArticleListRow): string => row.renderKey);
       } else if (!this.feedBusy() && this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length === 0) {
         ListItem() {
           this.emptyFeedResults(this.query.trim().length > 0 ? '没有匹配的文章' :
@@ -507,7 +507,7 @@ export struct RssPage {
       if (this.visibleItems(recentUnread()).length > 0) {
         LazyForEach(this.syncedArticleDataSource(subscriptions(), this.visibleItems(recentUnread())), (row: RssArticleListRow): void => {
           ListItem() { this.articleListItem(row, false); }
-        }, (row: RssArticleListRow): string => row.key);
+        }, (row: RssArticleListRow): string => row.renderKey);
       } else if (!this.feedBusy()) {
         ListItem() { this.emptyFeedResults(this.query.trim().length > 0 ? '没有匹配的未读文章' : '暂无未读文章'); }
       }
@@ -713,7 +713,7 @@ export struct RssPage {
       titleById.set(sub.subscriptionId, sub.title);
     }
     const lastIndex = items.length - 1;
-    const rows: RssArticleListRow[] = [];
+    const rows: RssArticleListRowInput[] = [];
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
       const key = `rss-item-${item.subscriptionId.length}:${item.subscriptionId}-${item.guid.length}:${item.guid}`;
@@ -742,7 +742,7 @@ export struct RssPage {
 
   private syncedArchivedDataSource(favorites: RssFavorite[]): RssArticleListDataSource {
     const lastIndex = favorites.length - 1;
-    const rows: RssArticleListRow[] = [];
+    const rows: RssArticleListRowInput[] = [];
     for (let index = 0; index < favorites.length; index += 1) {
       const favorite = favorites[index];
       const key = JSON.stringify([favorite.subscriptionId, favorite.guid]);

@@ -30,6 +30,7 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W, TOK_HOME_TOP_BAR_INSET } from '../../../ui/foundation/ReaderTokens';
 import {
+  readerFrostedBarMaterial,
   readerHeaderVeilBorder,
   readerNativeScrolledHeaderDivider,
   readerNativeScrolledHeaderMaterial,
@@ -39,6 +40,8 @@ import {
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,
+  readerCustomSurfaceBackground,
+  readerCustomSurfaceEffect,
   readerCustomSurfacePaint,
   ReaderModalScrimModifier,
 } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -1338,7 +1341,15 @@ export struct ReaderLibrarySearchSurface {
         Color.Transparent : readerNativeScrolledHeaderSolid(this.scheme);
     }
     if (this.nativeFullPageSearch()) return readerAppColor('TOK_PAPER', this.scheme);
-    return readerAppColor('app.search.panelSurface', this.scheme);
+    return readerCustomSurfaceBackground(this.headerMaterial(), readerAppColor('app.search.panelSurface', this.scheme));
+  }
+  private headerBackgroundEffect(): BackgroundEffectOptions | undefined {
+    if (this.nativeIdle()) {
+      return this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
+        readerNativeScrolledHeaderMaterial(this.scheme) : undefined;
+    }
+    if (this.nativeFullPageSearch()) return undefined;
+    return readerCustomSurfaceEffect(this.headerMaterial(), readerFrostedBarMaterial(this.scheme));
   }
   private headerSurfaceBorder(): BorderOptions {
     if (this.nativeIdle()) {
@@ -1384,8 +1395,7 @@ export struct ReaderLibrarySearchSurface {
         .expandSafeArea(this.nativeChrome() ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
           this.nativeChrome() ? [SafeAreaEdge.TOP] : [])
         .backgroundColor(this.headerSurfaceBackground())
-        .backgroundEffect(this.nativeIdle() && this.headerScrolled && isReaderRealtimeBlurEnabled(this.appearancePreferences) ?
-          readerNativeScrolledHeaderMaterial(this.scheme) : undefined)
+        .backgroundEffect(this.headerBackgroundEffect())
         .border(this.headerSurfaceBorder())
         .borderRadius(this.headerMaterialRadius()).hitTestBehavior(HitTestMode.Default)
         .onAreaChange(this.headerSurfaceAreaChange());

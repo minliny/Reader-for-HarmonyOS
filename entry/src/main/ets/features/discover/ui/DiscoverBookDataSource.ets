@@ -4,6 +4,7 @@ import type { DiscoverBook } from '../application/DiscoverContracts';
 
 export interface DiscoverBookRowEntry {
   readonly key: string;
+  readonly renderKey: string;
   readonly book: DiscoverBook;
   readonly coverUrl: string;
   readonly isFirst: boolean;
@@ -15,6 +16,7 @@ export interface DiscoverBookRowEntry {
 export class DiscoverBookDataSource implements IDataSource {
   private rows: DiscoverBookRowEntry[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
 
   totalCount(): number { return this.rows.length; }
 
@@ -39,6 +41,8 @@ export class DiscoverBookDataSource implements IDataSource {
     const next: DiscoverBookRowEntry[] = [];
     const nextKeys: string[] = [];
     const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
     const lastIndex = books.length - 1;
     for (let index = 0; index < books.length; index += 1) {
       const book = books[index];
@@ -58,16 +62,22 @@ export class DiscoverBookDataSource implements IDataSource {
         isLast ? 1 : 0,
         generation,
       ].join('\u0000');
-      next.push({ key, book, coverUrl, isFirst, isLast, signature });
-      nextKeys.push(key);
       const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.signature !== signature) {
+      const changed = prev !== undefined && prev.signature !== signature;
+      if (changed) {
         changedKeys.add(key);
       }
+      const revision = prev === undefined ? 0 : (changed ? (this.revisions.get(key) ?? 0) + 1 : (this.revisions.get(key) ?? 0));
+      nextRevisions.set(key, revision);
+      const renderKey = `${key}#${revision}`;
+      renderKeys.set(key, renderKey);
+      next.push({ key, renderKey, book, coverUrl, isFirst, isLast, signature });
+      nextKeys.push(key);
     }
 
-    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys, renderKeys);
     if (ops.length === 0) return;
+    this.revisions = nextRevisions;
     this.rows = next;
     notifyKeyedListDiff(this.listeners, ops);
   }

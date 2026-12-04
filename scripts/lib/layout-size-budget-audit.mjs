@@ -261,7 +261,7 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
     'reader-detail-primary-action',
     'reader-main-tab-bookshelf',
   ]);
-  const dockNodes = nodes.filter(n => footerDockIds.has(n.id) && n.vp && n.vp.width > 1 && n.vp.height > 1);
+  const dockNodes = nodes.filter(n => footerDockIds.has(n.id) && n.vp);
   if (dockNodes.length > 0) {
     const outOfBounds = dockNodes.filter(n => n.vp.y2 > windowHeightVp + 2 || n.vp.height < 24);
     const passed = outOfBounds.length === 0;
@@ -293,7 +293,7 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
     id === 'reader-main-tab-bookshelf' ||
     id === 'reader-bookshelf-more-sheet' ||
     id === 'reader-detail-primary-action' ||
-    /(?:-overlay|-sheet|-dialog)$/.test(id);
+    /(?:-overlay|-sheet|-dialog)(?::[^:\s]+)?$/.test(id);
   const mapA = new Map(flatA.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
   const mapB = new Map(flatB.filter(n => keyNode(n.id)).map(n => [n.id, n.vp]));
   const drifts = [];
@@ -339,7 +339,7 @@ export function auditDumpLayout(tree, options = {}) {
       fontScale,
       windowWidthVp: round1(windowWidthVp),
       windowHeightVp: round1(windowHeightVp),
-      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : (responsiveNonDefault ? 'PASS' : 'UNSUPPORTED'),
+      status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : (responsiveNonDefault && checks.length > 0 ? 'PASS' : 'UNSUPPORTED'),
       checks,
       violations,
     };

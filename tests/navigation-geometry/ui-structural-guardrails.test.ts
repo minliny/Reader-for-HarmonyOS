@@ -475,8 +475,69 @@ test('ReaderDialogSurface overlay callers converge on ReaderDialogHost, zIndex a
     'JsonImportDialog.ets must not hardcode .zIndex(200) outside AppOverlayHost');
 
   const indexSrc = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
-  assert.match(indexSrc,
-    /groupInput:[\s\S]{0,400}bookRemovalConfirmation\.isOpen\(\)[\s\S]{0,200}jsonImportPresentation\.opening[\s\S]{0,200}importPresentation[\s\S]{0,200}sourceSwitchPresentation\.isSurfacePresented\(\)[\s\S]{0,200}mangaSourceSwitch\.selectionVisible/);
+  assertStrictGroupInputExclusivity(indexSrc);
+
+  // Verify the strict validator rejects broken boolean logic (|| instead of && or missing negation)
+  assert.throws(() => assertStrictGroupInputExclusivity(
+    indexSrc.replace(
+      '!this.journeys.bookRemovalConfirmation.isOpen() &&',
+      '!this.journeys.bookRemovalConfirmation.isOpen() ||',
+    ),
+  ));
+  assert.throws(() => assertStrictGroupInputExclusivity(
+    indexSrc.replace(
+      '!this.sourceSwitchPresentation.isSurfacePresented()',
+      'this.sourceSwitchPresentation.isSurfacePresented()',
+    ),
+  ));
+  assert.throws(() => assertStrictGroupInputExclusivity(
+    indexSrc.replace(
+      'this.jsonImportPresentation.opening === undefined',
+      'this.jsonImportPresentation.opening !== undefined',
+    ),
+  ));
+});
+
+function assertStrictGroupInputExclusivity(indexSrc: string): void {
+  const match = indexSrc.match(/groupInput:\s*\(\):\s*boolean\s*=>\s*([\s\S]*?),\s*\n\s*canRestoreImportFocus:/);
+  assert.ok(match, 'Index.ets must define groupInput callback immediately before canRestoreImportFocus');
+  const expr = match[1].replace(/\s+/g, ' ').trim();
+  const parts = expr.split(' && ').map((part) => part.trim());
+  const requiredClauses = [
+    '!this.journeys.bookRemovalConfirmation.isOpen()',
+    'this.jsonImportPresentation.opening === undefined',
+    'this.shelfMutations.snapshot.importPresentation === undefined',
+    '!this.sourceSwitchPresentation.isSurfacePresented()',
+    '!this.mangaSourceSwitch.selectionVisible',
+  ];
+  for (const clause of requiredClauses) {
+    assert.ok(parts.includes(clause), `groupInput must require overlay-closed clause via top-level &&: ${clause}`);
+  }
+  const nonRouteParts = parts.filter((part) => !(part.startsWith('(') && part.endsWith(')') && part.includes('this.route ===')));
+  for (const part of nonRouteParts) {
+    assert.equal(part.includes('||'), false, `groupInput non-route guard must not contain ||: ${part}`);
+  }
+}
+
+test('keyed list diff ArkUI adapter snapshots listeners and forwards CHANGE render keys, slot measurement binds external nodeId, and search bar consumes frosted material', () => {
+  const arkuiDiff = fs.readFileSync(path.join(ETS_ROOT, 'ui/foundation/ReaderKeyedListDiffArkUI.ets'), 'utf8');
+  assert.match(arkuiDiff, /listeners\.slice\(\)/);
+  assert.match(arkuiDiff, /DataOperationType\.CHANGE[\s\S]*key:\s*op\.key/);
+
+  const slotMeasurement = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderNativeSlotMeasurement.ets'), 'utf8');
+  assert.match(slotMeasurement, /mount\([\s\S]*?nodeId\?:\s*string/);
+  assert.match(slotMeasurement, /request\([\s\S]*?nodeId\?:\s*string/);
+  const footerHost = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderFooterHost.ets'), 'utf8');
+  assert.match(footerHost, /nativeMeasurement\.mount\([\s\S]*this\.resolvedId\(\)\)/);
+  assert.match(footerHost, /nativeMeasurement\.request\([\s\S]*this\.resolvedId\(\)\)/);
+  const headerHost = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderFixedHeaderHost.ets'), 'utf8');
+  assert.match(headerHost, /\.id\(this\.resolvedId\(\)\)/);
+  assert.match(headerHost, /nativeMeasurement\.mount\([\s\S]*this\.resolvedId\(\)\)/);
+
+  const searchSurface = fs.readFileSync(path.join(ETS_ROOT, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
+  assert.match(searchSurface, /readerCustomSurfaceBackground\(this\.headerMaterial\(\)/);
+  assert.match(searchSurface, /readerCustomSurfaceEffect\(this\.headerMaterial\(\)/);
+  assert.match(searchSurface, /\.backgroundEffect\(this\.headerBackgroundEffect\(\)\)/);
 });
 
 test('unbounded download/RSS/discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {

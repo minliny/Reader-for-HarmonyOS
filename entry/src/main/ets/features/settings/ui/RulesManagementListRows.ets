@@ -71,6 +71,7 @@ const EMPTY_SUBSCRIPTION_RULE: ManagedRuleSubscription = {
 export class RulesListDataSource<T> implements IDataSource {
   private rows: T[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
   private readonly keyOf: (item: T) => string;
 
   constructor(keyOf: (item: T) => string) {
@@ -80,6 +81,11 @@ export class RulesListDataSource<T> implements IDataSource {
   totalCount(): number { return this.rows.length; }
 
   getData(index: number): T { return this.rows[index]; }
+
+  renderKeyFor(item: T): string {
+    const key = this.keyOf(item);
+    return `${key}#${this.revisions.get(key) ?? 0}`;
+  }
 
   registerDataChangeListener(listener: DataChangeListener): void {
     if (!this.listeners.includes(listener)) this.listeners.push(listener);
@@ -96,12 +102,23 @@ export class RulesListDataSource<T> implements IDataSource {
     const structureChanged = next.length !== previous.length || next.some(
       (row: T, index: number): boolean => this.keyOf(row) !== this.keyOf(previous[index]));
     if (structureChanged) {
+      const nextRevisions = new Map<string, number>();
+      for (const row of next) {
+        const key = this.keyOf(row);
+        nextRevisions.set(key, this.revisions.get(key) ?? 0);
+      }
+      this.revisions = nextRevisions;
       notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
       return;
     }
     const ops: KeyedListDiffOp[] = [];
     for (let index = 0; index < next.length; index += 1) {
-      if (next[index] !== previous[index]) ops.push({ type: 'change', index });
+      if (next[index] !== previous[index]) {
+        const key = this.keyOf(next[index]);
+        const nextRev = (this.revisions.get(key) ?? 0) + 1;
+        this.revisions.set(key, nextRev);
+        ops.push({ type: 'change', index, key: `${key}#${nextRev}` });
+      }
     }
     notifyKeyedListDiff(this.listeners, ops);
   }

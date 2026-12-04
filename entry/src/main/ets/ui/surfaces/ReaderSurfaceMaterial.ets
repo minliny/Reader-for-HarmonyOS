@@ -104,6 +104,20 @@ export function readerCustomSurfacePaint(
   return resolveReaderCustomSurfacePaint(role, preferences);
 }
 
+export function readerCustomSurfaceBackground(
+  paint: ReaderCustomSurfacePaint | undefined,
+  solid: ResourceColor,
+): ResourceColor {
+  return paint?.frosted === true ? Color.Transparent : solid;
+}
+
+export function readerCustomSurfaceEffect(
+  paint: ReaderCustomSurfacePaint | undefined,
+  effect: BackgroundEffectOptions,
+): BackgroundEffectOptions | undefined {
+  return paint?.frosted === true ? effect : undefined;
+}
+
 export function readerNativeHostMaterial(
   role: ReaderSurfaceMaterialRole,
   preferences: ReaderNavigationPreferences,

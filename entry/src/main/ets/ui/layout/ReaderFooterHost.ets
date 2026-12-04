@@ -14,7 +14,7 @@ export struct ReaderFooterHost {
   @Prop footerGeometry: ReaderPageFooterGeometry;
   @Prop @Watch('requestMeasurement') measurementKey: number = 0;
   @Prop auditFooterDock: boolean = true;
-  @Prop transitionId: string = '';
+  @Prop @Watch('requestMeasurement') transitionId: string = '';
   private readonly nativeMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
   onHeightChange: (height: number, presentedKey: number) => void = (_height: number, _presentedKey: number): void => {};
   @BuilderParam content: () => void = this.emptySlot;
@@ -43,7 +43,7 @@ export struct ReaderFooterHost {
   }
 
   private requestMeasurement(): void {
-    this.nativeMeasurement.request(this.measurementKey);
+    this.nativeMeasurement.request(this.measurementKey, this.resolvedId());
   }
 
   private publishMeasurement(height: number, presentedKey: number): void {
@@ -71,7 +71,7 @@ export struct ReaderFooterHost {
       .id(this.resolvedId())
       .customProperty(READER_LAYOUT_FOOTER, READER_LAYOUT_DEBUG_BUILD && this.auditFooterDock ? true : undefined)
       .onAppear((): void => this.nativeMeasurement.mount(this.getUIContext(), this.measurementKey,
-        (height: number, key: number): void => this.publishMeasurement(height, key)))
+        (height: number, key: number): void => this.publishMeasurement(height, key), this.resolvedId()))
       .onDisAppear((): void => this.nativeMeasurement.unmount())
       .onAreaChange(this.areaChangeHandler(this.measurementKey));
   }

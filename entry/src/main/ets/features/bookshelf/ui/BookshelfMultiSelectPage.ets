@@ -44,6 +44,7 @@ const GRID_ROW_GAP = 12;
 
 interface BookshelfMultiSelectRow {
   readonly rowIndex: number;
+  readonly renderKey: string;
   readonly books: ShelfBook[];
   readonly signature: string;
 }
@@ -51,6 +52,7 @@ interface BookshelfMultiSelectRow {
 class BookshelfMultiSelectRowDataSource implements IDataSource {
   private rows: BookshelfMultiSelectRow[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
 
   totalCount(): number { return this.rows.length; }
   getData(index: number): BookshelfMultiSelectRow { return this.rows[index]; }
@@ -72,17 +74,26 @@ class BookshelfMultiSelectRowDataSource implements IDataSource {
     const next: BookshelfMultiSelectRow[] = [];
     const nextKeys: string[] = [];
     const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
     for (let index = 0; index < bookRows.length; index += 1) {
       const books = bookRows[index];
       const key = bookshelfRowSlotKey(index);
       const signature = bookshelfRowRenderKey(books, index);
-      next.push({ rowIndex: index, books, signature });
-      nextKeys.push(key);
       const prev = prevByKey.get(key);
-      if (prev !== undefined && prev.signature !== signature) changedKeys.add(key);
+      const changed = prev !== undefined && prev.signature !== signature;
+      if (changed) changedKeys.add(key);
+      const revision = prev === undefined ? 0 : (changed ? (this.revisions.get(key) ?? 0) + 1 : (this.revisions.get(key) ?? 0));
+      nextRevisions.set(key, revision);
+      const renderKey = `${key}#${revision}`;
+      renderKeys.set(key, renderKey);
+      next.push({ rowIndex: index, renderKey, books, signature });
+      nextKeys.push(key);
     }
 
-    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys, renderKeys);
+    if (ops.length === 0) return;
+    this.revisions = nextRevisions;
     this.rows = next;
     notifyKeyedListDiff(this.listeners, ops);
   }
@@ -253,7 +264,7 @@ export struct BookshelfMultiSelectPage {
           .width(this.gridWidth())
           .alignItems(VerticalAlign.Top);
           }
-        }, (row: BookshelfMultiSelectRow): string => bookshelfRowSlotKey(row.rowIndex));
+        }, (row: BookshelfMultiSelectRow): string => row.renderKey);
     }
     .height('100%')
     .width(this.geometry.content.frame.width)

@@ -195,7 +195,7 @@ export struct DiscoverPage {
       } else {
         LazyForEach(this.syncedBookDataSource(), (entry: DiscoverBookRowEntry): void => {
           ListItem() { this.resultRowResolved(entry); }
-        }, (entry: DiscoverBookRowEntry): string => entry.key);
+        }, (entry: DiscoverBookRowEntry): string => entry.renderKey);
         ListItem() {
           Column() { this.paginationRow(); }
             .width('100%')

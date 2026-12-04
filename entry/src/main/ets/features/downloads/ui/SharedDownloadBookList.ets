@@ -438,12 +438,8 @@ export class SharedDownloadBookListOwner {
 
   syncedBookDataSource(): DownloadBookListDataSource {
     this.ensureBookIndexes();
-    this.bookDataSource.sync(
-      this.visibleBooks(),
-      this.view.frame.mount.managing(),
-      this.selectedBookKeySet(),
-      this.cachedPausedChaptersByKey,
-    );
+    this.bookDataSource.sync(this.visibleBooks(), this.view.frame.mount.managing(), this.selectedBookKeySet(),
+      this.cachedPausedChaptersByKey, this.view.frame.mount.presentationGeneration());
     return this.bookDataSource;
   }
 
@@ -907,7 +903,7 @@ export function SharedDownloadBookList(owner: SharedDownloadBookListOwner, input
     }
     LazyForEach(owner.syncedBookDataSource(), (entry: DownloadBookListRowEntry) => {
       ListItem() { Column() { SharedDownloadBookRow(owner, { book: owner.bookGetter(entry.book), secondary: false, ownerGeneration: owner.view.frame.mount.presentationGeneration() }); }.width('100%').padding({ left: owner.view.frame.layout.contentLeftInset(), right: owner.view.frame.layout.contentRightInset() }).margin({ bottom: 10 }); }
-    }, (entry: DownloadBookListRowEntry): string => entry.key);
+    }, (entry: DownloadBookListRowEntry): string => entry.renderKey);
     if (!owner.view.frame.layout.fixedFooterVisible()) { ListItem() { SharedDownloadCompactDock({ owner: owner }); } }
   }.width('100%').height('100%').scrollBar(BarState.Auto).onScrollStop((): void => owner.view.publishViewState())
     .onDidScroll((): void => {

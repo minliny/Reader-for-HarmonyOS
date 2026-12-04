@@ -4,6 +4,7 @@ import type { DownloadBookView } from '../presentation/SharedDownloadProjection'
 
 export interface DownloadBookListRowEntry {
   readonly key: string;
+  readonly renderKey: string;
   readonly book: DownloadBookView;
   readonly signature: string;
 }
@@ -12,6 +13,7 @@ export interface DownloadBookListRowEntry {
 export class DownloadBookListDataSource implements IDataSource {
   private rows: DownloadBookListRowEntry[] = [];
   private listeners: DataChangeListener[] = [];
+  private revisions: Map<string, number> = new Map<string, number>();
 
   totalCount(): number { return this.rows.length; }
 
@@ -30,6 +32,7 @@ export class DownloadBookListDataSource implements IDataSource {
     managing: boolean,
     selectedKeys: ReadonlySet<string>,
     pausedChapters: ReadonlyMap<string, boolean>,
+    ownerGeneration: number = 0,
   ): void {
     const prevByKey = new Map<string, DownloadBookListRowEntry>();
     const oldKeys: string[] = [];
@@ -41,6 +44,8 @@ export class DownloadBookListDataSource implements IDataSource {
     const next: DownloadBookListRowEntry[] = [];
     const nextKeys: string[] = [];
     const changedKeys = new Set<string>();
+    const nextRevisions = new Map<string, number>();
+    const renderKeys = new Map<string, string>();
     for (const book of books) {
       const selected = selectedKeys.has(book.key);
       const hasPaused = pausedChapters.get(book.key) === true;
@@ -59,17 +64,24 @@ export class DownloadBookListDataSource implements IDataSource {
         managing ? 1 : 0,
         selected ? 1 : 0,
         hasPaused ? 1 : 0,
+        ownerGeneration,
       ].join('\u0000');
-      next.push({ key: book.key, book, signature });
-      nextKeys.push(book.key);
       const prev = prevByKey.get(book.key);
-      if (prev !== undefined && prev.signature !== signature) {
+      const changed = prev !== undefined && prev.signature !== signature;
+      if (changed) {
         changedKeys.add(book.key);
       }
+      const revision = prev === undefined ? 0 : (changed ? (this.revisions.get(book.key) ?? 0) + 1 : (this.revisions.get(book.key) ?? 0));
+      nextRevisions.set(book.key, revision);
+      const renderKey = `${book.key}#${revision}`;
+      renderKeys.set(book.key, renderKey);
+      next.push({ key: book.key, renderKey, book, signature });
+      nextKeys.push(book.key);
     }
 
-    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
+    const ops = diffKeyedList(oldKeys, nextKeys, changedKeys, renderKeys);
     if (ops.length === 0) return;
+    this.revisions = nextRevisions;
     this.rows = next;
     notifyKeyedListDiff(this.listeners, ops);
   }
