@@ -1,5 +1,4 @@
 import fileIo from '@ohos.file.fs';
-import type preferences from '@ohos.data.preferences';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
@@ -11,6 +10,13 @@ const LEGACY_RESTORE_ANCHOR_FILE = 'reader-webdav-restore-anchor-v1.json';
 export interface WebDavRestoreAnchor {
   operationId: string;
   checksum: string;
+}
+
+interface RestoreAnchorStore {
+  get(key: string, fallback: string): Promise<unknown>;
+  put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+  flush(): Promise<void>;
 }
 
 interface VersionedRestoreAnchor extends WebDavRestoreAnchor { version: number; }
@@ -31,7 +37,7 @@ function decode(raw: unknown): WebDavRestoreAnchor | undefined {
   return { operationId: record.operationId, checksum: record.checksum };
 }
 
-async function update(store: preferences.Preferences, value: string | undefined, onFlushError?: () => void): Promise<void> {
+async function update(store: RestoreAnchorStore, value: string | undefined, onFlushError?: () => void): Promise<void> {
   try {
     if (value === undefined) await store.delete(RESTORE_ANCHOR_PREFERENCES_KEY);
     else await store.put(RESTORE_ANCHOR_PREFERENCES_KEY, value);
@@ -42,7 +48,7 @@ async function update(store: preferences.Preferences, value: string | undefined,
   }
 }
 
-export async function readPreferencesRestoreAnchor(store: preferences.Preferences, onCorrupt?: (detail: string) => void,
+export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, onCorrupt?: (detail: string) => void,
   onFlushError?: () => void): Promise<WebDavRestoreAnchor | undefined> {
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
   try { return decode(raw); } catch (error) {
@@ -55,7 +61,7 @@ export async function readPreferencesRestoreAnchor(store: preferences.Preference
   }
 }
 
-export async function writePreferencesRestoreAnchor(store: preferences.Preferences, anchor: WebDavRestoreAnchor,
+export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, anchor: WebDavRestoreAnchor,
   onFlushError?: () => void): Promise<void> {
   validate(anchor);
   const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
@@ -67,7 +73,7 @@ export async function writePreferencesRestoreAnchor(store: preferences.Preferenc
   await update(store, JSON.stringify(wire), onFlushError);
 }
 
-export async function clearPreferencesRestoreAnchor(store: preferences.Preferences, operationId: string,
+export async function clearPreferencesRestoreAnchor(store: RestoreAnchorStore, operationId: string,
   onFlushError?: () => void): Promise<void> {
   const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
   if (prior === undefined) return;
