@@ -358,7 +358,7 @@ export class LocalBookImportGateway {
     }
     const sanitizedHint = rawHint.replace(/[/\\:\u0000-\u001f\u007f]+/g, ' ').trim();
     const baseName = sanitizedHint.length > 0 ? sanitizedHint : (bookId.replace(/^local:/, '') || 'local-book');
-    const hasExt = /\.(txt|epub|mobi|azw|azw3|fb2|umd|cbz|cbr|pdf)$/i.test(baseName);
+    const hasExt = /\.(txt|epub|mobi|azw|azw3|fb2|umd|cbz|cbr)$/i.test(baseName);
     const defaultExt = filePath.toLowerCase().endsWith('.epub') ? '.epub' : '.txt';
     const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
     let rollbackToken: JsonObject | undefined = undefined;

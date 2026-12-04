@@ -10,7 +10,6 @@ export type ReaderLocalBookFormatFamily =
   'MOBI' |
   'AZW' |
   'UMD' |
-  'PDF' |
   'HTML' |
   'ARCHIVE' |
   'WEBDAV';
@@ -31,7 +30,6 @@ export const READER_LOCAL_BOOK_FORMAT_ADMISSIONS: ReaderLocalBookFormatAdmission
   { family: 'MOBI', suffixes: ['.mobi'], state: 'l0' },
   { family: 'AZW', suffixes: ['.azw', '.azw3', '.kf8'], state: 'l0' },
   { family: 'UMD', suffixes: ['.umd'], state: 'deferred-partial' },
-  { family: 'PDF', suffixes: ['.pdf'], state: 'not-admitted' },
   { family: 'HTML', suffixes: ['.html', '.htm'], state: 'not-admitted' },
   { family: 'ARCHIVE', suffixes: ['.zip', '.tar', '.rar', '.7z'], state: 'not-admitted' },
   { family: 'WEBDAV', suffixes: [], state: 'not-admitted' },
