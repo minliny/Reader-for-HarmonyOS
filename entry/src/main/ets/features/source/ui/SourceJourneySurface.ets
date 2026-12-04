@@ -66,7 +66,7 @@ export struct SourceJourneySurface {
   @State private visibleCount: number = 0;
   @State private focused: BookSource | undefined = undefined;
   @State private groupDraft: string = '';
-  @State private editingGroup: string = '';
+  @State private editingGroup: string | undefined = undefined;
   @State private url: string = '';
   @State private draft: string = '';
   @State private candidates: SourceImportCandidate[] = [];
@@ -186,6 +186,7 @@ export struct SourceJourneySurface {
 
   private setPane(next: SourcePane): void {
     if (this.pane === 'import' && next !== 'import') this.clearImport();
+    if (this.pane === 'groups' && next !== 'groups') this.editingGroup = undefined;
     this.pane = next;
     this.publishBack();
     if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity);
@@ -206,6 +207,7 @@ export struct SourceJourneySurface {
       return true;
     }
     if (this.busy || this.paneMoving) return true;
+    if (this.editingGroup !== undefined) { this.editingGroup = undefined; return true; }
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
       return true;
@@ -497,11 +499,24 @@ export struct SourceJourneySurface {
 
   @Builder
   private groups() {
-    TextInput({ text: this.groupDraft, placeholder: '分组名称' }).onChange((value: string): void => { this.groupDraft = value; });
-    this.action(this.editingGroup.length > 0 ? '保存新名称' : '新建分组', (): void => {
-      this.groupMutation(this.editingGroup.length > 0 ? 'rename' : 'create', this.editingGroup || undefined);
-      this.editingGroup = '';
-    }, this.groupDraft.trim().length > 0, 'reader-source-v9-group-create');
+    if (this.editingGroup === undefined) {
+      this.action('新建分组', (): void => {
+        this.groupDraft = '';
+        this.editingGroup = '';
+      }, true, 'reader-source-v9-group-create');
+    } else {
+      TextInput({ text: this.groupDraft, placeholder: '分组名称' }).id('reader-source-v9-group-name')
+        .onChange((value: string): void => { this.groupDraft = value; });
+      Row({ space: 8 }) {
+        this.action('取消', (): void => { this.editingGroup = undefined; });
+        this.action(this.editingGroup === '' ? '创建分组' : '保存新名称', (): void => {
+          const groupId = this.editingGroup;
+          if (groupId === undefined) return;
+          this.groupMutation(groupId === '' ? 'create' : 'rename', groupId || undefined);
+          this.editingGroup = undefined;
+        }, this.groupDraft.trim().length > 0, 'reader-source-v9-group-save');
+      }
+    }
     this.action('未分组', (): void => { this.group = 'ungrouped'; this.projectRows(); this.open('group-detail'); },
       true, 'reader-source-v9-group-row-ungrouped');
     ForEach(this.snapshot().catalog?.groups ?? [], (group: SourceGroupRecord): void => {
