@@ -32,13 +32,8 @@ import { ReaderKnockShareHost } from '../platform/share/ReaderKnockShareHost';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { readerControlVerificationColdStartPage, readerDisableOptionalEntryMemory, readerRebuildableCacheClearEnabled, readerMangaOfflineProbeScope, readerMangaReadingProbeScope, readerMangaProbeSelectionMode, readerStartupStorageFailurePreview } from '../app/ReaderControlVerificationLaunch';
-import { ReaderEventLoopProbe, ReaderEventLoopSample, readerEventLoopProbeEnabled } from '../app/ReaderEventLoopProbe';
-import { probeReaderAssetInventory, type ReaderAssetInventorySample } from '../app/ReaderAssetInventoryProbe';
-import { probeReaderCoreCopy, readerCoreCopyOnlyEnabled, type ReaderCoreCopyProbeSample } from '../app/diagnostics/ReaderCoreCopyProbe';
 import { ReaderMangaPlatformDiagnostic } from '../app/ReaderMangaPlatformDiagnostic';
 import { ReaderStartupTrace, type ReaderStartupSample } from '../common/ReaderStartupTrace';
-import { ReaderCapacityProbe, type ReaderCapacityQueryOptions } from '../app/ReaderCapacityProbe';
-import type { JsonObject } from '@reader/core-harmony';
 import { readerMotionNowMs } from '../ui/foundation/ReaderMotionClock';
 import { DEBUG, BUILD_MODE_NAME } from '../common/BuildProfileFacade';
 import { WebDavCredentialStore } from '../features/sync/application/WebDavCredentialStore';
@@ -67,8 +62,6 @@ export default class EntryAbility extends UIAbility {
   private readonly frameworkCapture: ReaderFrameworkCapture = new ReaderFrameworkCapture();
   private cancelAppearancePixelProbe: (() => void) | undefined = undefined;
   private activeWindowStage: window.WindowStage | undefined = undefined;
-  private coreCopyProbeGeneration: number = 0;
-  private coreCopyOnly: boolean = false;
   private startupContent: ReaderStartupContentOwner | undefined = undefined;
   private coldStartPage: string = 'pages/Index';
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
@@ -78,8 +71,6 @@ export default class EntryAbility extends UIAbility {
   private bookshelfModeReady: Promise<void> = Promise.resolve();
   private shelfFontsReady: Promise<void> = Promise.resolve();
   private shelfFontsFailed: boolean = false;
-  private eventLoopProbe: ReaderEventLoopProbe | undefined = undefined;
-  private capacityProbe: ReaderCapacityProbe | undefined = undefined;
   private mangaPlatformDiagnostic: ReaderMangaPlatformDiagnostic | undefined = undefined;
   private preparedReadingFontOwner: ReaderRuntimeOwner | undefined = undefined;
   private preparedReadingFontSnapshot: ReaderAppearanceSnapshot | undefined = undefined;
@@ -99,19 +90,6 @@ export default class EntryAbility extends UIAbility {
     // Fixture starts always take the ordinary Index route and cannot arm
     // independent privileged startup diagnostics or accept an external file.
     const parameters = this.publicFixture === undefined ? want.parameters : undefined;
-    const coreCopyProbeGeneration = ++this.coreCopyProbeGeneration;
-    this.coreCopyOnly = readerCoreCopyOnlyEnabled(DEBUG, BUILD_MODE_NAME, parameters?.readerCoreCopyProbe,
-      parameters?.readerCoreCopyOnly, parameters?.readerCoreCopyMode, parameters?.readerCoreCopyId);
-    if (this.coreCopyOnly) {
-      hilog.info(DOMAIN, 'Reader', 'READER_CORE_COPY_ONLY mainRuntime=disabled');
-      void probeReaderCoreCopy(DEBUG, BUILD_MODE_NAME, true, parameters?.readerCoreCopyMode,
-        parameters?.readerCoreCopyId, this.context.filesDir,
-        (): boolean => this.coreCopyOnly && this.coreCopyProbeGeneration === coreCopyProbeGeneration,
-        (sample: ReaderCoreCopyProbeSample): void => hilog.info(DOMAIN, 'Reader',
-          'READER_CORE_COPY phase=%{public}s code=%{public}s count=%{public}d', sample.phase, sample.code, sample.count))
-        .catch((): void => {});
-      return;
-    }
     ReaderUIVerificationProbe.configure(DEBUG === true && BUILD_MODE_NAME === 'debug', this.publicFixture?.id);
     if (DEBUG && BUILD_MODE_NAME === 'debug' && (this.publicFixture !== undefined || want.parameters?.readerLayoutInvariants === true)) {
       AppStorage.setOrCreate<boolean>('readerLayoutInvariantAutomation', true);
@@ -130,12 +108,6 @@ export default class EntryAbility extends UIAbility {
       parameters?.readerOpenSourcePilot,
       parameters?.readerStartupMainLoadFailure,
     );
-    if (readerEventLoopProbeEnabled(DEBUG, BUILD_MODE_NAME, parameters?.readerEventLoopProbe)) {
-      this.eventLoopProbe = new ReaderEventLoopProbe(readerMotionNowMs,
-        (sample: ReaderEventLoopSample): void => {
-          hilog.info(DOMAIN, 'Reader', 'READER_EVENT_LOOP %{public}s', JSON.stringify(sample));
-        });
-    }
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
     ReaderKnockShareHost.setForeground(true);
@@ -172,7 +144,7 @@ export default class EntryAbility extends UIAbility {
       parameters?.readerMangaOfflineProbeSelectManga, parameters?.readerMangaReadingProbeSelectManga,
       [parameters?.readerMangaOfflineProbe, parameters?.readerMangaReadingProbe,
         parameters?.readerControlMotionVerification, parameters?.readerOpenSourcePilot,
-        parameters?.readerEventLoopProbe, parameters?.readerDisableOptionalEntryMemory]) : undefined;
+        parameters?.readerDisableOptionalEntryMemory]) : undefined;
     this.mangaPlatformDiagnostic = ReaderMangaPlatformDiagnostic.install(mangaSelectionMode,
       parameters?.readerMangaRecordedJankR31 === true);
     const owner = ReaderRuntimeOwner.install(this.context,
@@ -195,11 +167,6 @@ export default class EntryAbility extends UIAbility {
         AppStorage.setOrCreate('readerSystemMigrationOriginals', value);
       }
     }).catch((): void => {});
-    if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerCapacityTrace === true) {
-      this.capacityProbe = ReaderCapacityProbe.create(DEBUG, BUILD_MODE_NAME, parameters?.readerCapacityTrace,
-        async (method: string, params: JsonObject, options: ReaderCapacityQueryOptions): Promise<JsonObject> => (await owner.request(method, params, options)).data,
-        (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner));
-    }
     const initialSystemScheme: ReaderThemeScheme =
       this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'night' : 'day';
     const syncColorMode = (mode: ReaderAppThemeMode, _scheme: ReaderThemeScheme): boolean => {
@@ -334,23 +301,6 @@ export default class EntryAbility extends UIAbility {
         ReaderContinuationState.stageFromWant(want.parameters);
       }
     }
-    if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerAssetInventoryProbe === true) {
-      void this.recoveryReady.then((): Promise<void> => probeReaderAssetInventory(DEBUG, BUILD_MODE_NAME,
-        true, (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner), readerMotionNowMs,
-        (sample: ReaderAssetInventorySample): void => {
-          hilog.info(DOMAIN, 'Reader', 'READER_ASSET_INVENTORY %{public}s', JSON.stringify(sample));
-        })).catch((): void => {});
-    }
-    if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerCoreCopyProbe === true) {
-      void this.recoveryReady.then((): Promise<void> => probeReaderCoreCopy(DEBUG, BUILD_MODE_NAME,
-        true, parameters?.readerCoreCopyMode, parameters?.readerCoreCopyId, this.context.filesDir,
-        (): boolean => this.coreCopyProbeGeneration === coreCopyProbeGeneration &&
-          this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner),
-        (sample: ReaderCoreCopyProbeSample): void => {
-          hilog.info(DOMAIN, 'Reader', 'READER_CORE_COPY phase=%{public}s code=%{public}s count=%{public}d',
-            sample.phase, sample.code, sample.count);
-        })).catch((): void => {});
-    }
   }
 
   private admitPublicFixture(parameters: Record<string, Object> | undefined): void {
@@ -412,7 +362,7 @@ export default class EntryAbility extends UIAbility {
       }).catch((): void => { hilog.error(DOMAIN, 'Reader', 'VM invalid book fixture preparation failed'); });
       return;
     }
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected || this.publicFixture !== undefined ||
+    if (this.fixtureAdmissionRejected || this.publicFixture !== undefined ||
         want.parameters?.[READER_PUBLIC_FIXTURE_PARAMETER] !== undefined) return;
     this.frameworkCapture.start(DEBUG, BUILD_MODE_NAME, want.parameters?.readerFrameworkCaptureSeconds, this.context.cacheDir);
     if (DEBUG && BUILD_MODE_NAME === 'debug' && want.parameters?.readerAppearancePixelProbe === true &&
@@ -460,7 +410,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected || this.publicFixture !== undefined) {
+    if (this.fixtureAdmissionRejected || this.publicFixture !== undefined) {
       return AbilityConstant.OnContinueResult.MISMATCH;
     }
     return ReaderContinuationState.writeToWantParam(wantParam)
@@ -537,7 +487,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
+    if (this.fixtureAdmissionRejected) return;
     this.activeWindowStage = windowStage;
     ReaderStartupTrace.current()?.mark('window.create');
     const generation = ++this.windowStageGeneration;
@@ -578,10 +528,7 @@ export default class EntryAbility extends UIAbility {
         }
         return Promise.all([windowReady, nextRecovery, this.shelfFontsReady]).then((): void => {});
       } : undefined,
-      ready: (): void => { if (generation === this.windowStageGeneration) {
-        this.eventLoopProbe?.start();
-        this.capacityProbe?.start();
-      } },
+      ready: (): void => {},
       unavailable: (): void => {
         hilog.error(DOMAIN, 'Reader', 'Startup recovery content could not be mounted; platform recovery remains unavailable');
       },
@@ -592,11 +539,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
+    if (this.fixtureAdmissionRejected) return;
     this.cancelAppearancePixelProbe?.();
     this.cancelAppearancePixelProbe = undefined;
-    this.eventLoopProbe?.stop('window-destroyed');
-    this.capacityProbe?.stop();
     this.startupContent?.close();
     this.startupContent = undefined;
     this.windowStageGeneration += 1;
@@ -605,7 +550,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onConfigurationUpdate(newConfig: Configuration): void {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
+    if (this.fixtureAdmissionRejected) return;
     if (this.appliedColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET &&
         (newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
          newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT)) {
@@ -620,7 +565,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
+    if (this.fixtureAdmissionRejected) return;
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
     ReaderKnockShareHost.setForeground(true);
@@ -631,7 +576,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
-    if (this.coreCopyOnly || this.fixtureAdmissionRejected) return;
+    if (this.fixtureAdmissionRejected) return;
     this.cancelAppearancePixelProbe?.();
     this.cancelAppearancePixelProbe = undefined;
     AppStorage.setOrCreate('readerAppForeground', false);
@@ -640,8 +585,6 @@ export default class EntryAbility extends UIAbility {
     this.runtimeOwner?.setReadingPreparationContext(false, false);
     this.runtimeOwner?.trimMemory('background');
     this.runtimeOwner?.releaseMangaOfflineProbe();
-    this.eventLoopProbe?.stop('background');
-    this.capacityProbe?.stop();
     this.triggerWebDavAutoBackup('background');
     this.runtimeOwner?.flush().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core storage flush failed: %{private}s', error.message);
@@ -673,11 +616,7 @@ export default class EntryAbility extends UIAbility {
     this.frameworkCapture.close();
     this.cancelAppearancePixelProbe?.();
     this.cancelAppearancePixelProbe = undefined;
-    this.coreCopyProbeGeneration += 1;
-    if (this.coreCopyOnly) { this.coreCopyOnly = false; return; }
     this.mangaPlatformDiagnostic?.stop(); this.mangaPlatformDiagnostic = undefined;
-    this.eventLoopProbe?.stop('destroyed');
-    this.capacityProbe?.stop();
     this.startupContent?.close();
     this.startupContent = undefined;
     this.appliedColorMode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
@@ -729,8 +668,6 @@ export default class EntryAbility extends UIAbility {
       trace?.end('startup.load-content', startedAt, error.code ? 'failed' : 'callback');
       if (error.code) {
         hilog.error(DOMAIN, 'Reader', 'Failed to load main page: %{private}s', JSON.stringify(error));
-      } else if (done === undefined) {
-        this.eventLoopProbe?.start();
       }
       done?.(error.code);
     });

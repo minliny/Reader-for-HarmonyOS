@@ -31,7 +31,6 @@ const LICENSES: SettingsLicenseDocument[] = [
   { label: 'libmobi GPL 3.0', path: 'licenses/libmobi-GPL-3.0.txt' },
   { label: '漫画编解码组件声明', path: 'licenses/manga-codec-headers-NOTICE.txt' },
   { label: '漫画 EXIF 组件声明', path: 'licenses/manga-exif-NOTICE.txt' },
-  { label: 'Foliate 许可', path: 'reader-oss-pilot/foliate-LICENSE' },
 ];
 
 @Component
