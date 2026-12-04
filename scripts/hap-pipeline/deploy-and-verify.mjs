@@ -928,7 +928,8 @@ function resolveDeployment(options, mode = 'inspect') {
   if (route.allowed && backupStorage) {
     const admissionStarted = Date.now();
     try {
-      storageAdmission = collectStorageAdmission({ mode, target, targetKind, serverKey: hdcRoute.serverKey,
+      storageAdmission = collectStorageAdmission({ mode, target, targetKind, vmLocation: hdcRoute.vmLocation, serverKey: hdcRoute.serverKey,
+        noLaunch: options.get('--no-launch') === true,
         bundleName: BUNDLE_NAME, bootIdSha256: readiness.bootIdSha256, initialReadiness: readiness, installed,
         installedIdentitySha256: installedStorageIdentity(installed), candidate: artifact.storageCapability,
         runDirectory: verified.directory, query, runHdc, observeInstalled, observeReadiness,
