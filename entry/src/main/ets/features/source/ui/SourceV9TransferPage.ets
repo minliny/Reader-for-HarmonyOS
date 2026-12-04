@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';

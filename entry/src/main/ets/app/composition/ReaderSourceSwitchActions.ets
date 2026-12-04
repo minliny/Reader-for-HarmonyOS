@@ -1,5 +1,5 @@
 import type { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
-import type { RemoteReadingIdentity } from '../../features/reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../common/reading/RemoteReadingContract';
 import type { SourceSwitchCandidate } from '../../features/source/application/SourceSwitchGateway';
 import type { SourceSwitchPresentation, SourceSwitchWorkflowPorts } from '../../features/source/presentation/SourceSwitchPresentation';
 

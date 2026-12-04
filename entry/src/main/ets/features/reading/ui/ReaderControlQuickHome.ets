@@ -1,6 +1,6 @@
 import curves from '@ohos.curves';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import {
   readerPressOpacity, readerPressPointer, readerPressScale, readerPressSurface,
 } from '../../../ui/foundation/ReaderPressMotion';

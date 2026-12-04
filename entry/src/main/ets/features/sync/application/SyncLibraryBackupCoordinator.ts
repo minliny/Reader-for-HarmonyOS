@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import fileIo from '@ohos.file.fs';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
   compressToZip,
   decompressFromZip,

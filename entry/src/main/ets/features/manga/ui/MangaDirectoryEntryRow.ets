@@ -1,15 +1,15 @@
 import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor, mangaDirectoryScale } from './MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { MangaDirectoryPressFeedback } from '../../../ui/foundation/MangaDirectoryPressFeedback';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { MangaDirectoryRowPresentation } from '../presentation/MangaDirectoryPresentation';
-import { mangaDirectoryDisplay } from './MangaDirectoryDisplay';
-import { mangaDirectoryDownloadStatusText } from './MangaDirectoryState';
-import type { MangaDirectoryLayoutRow, MangaDirectoryLabel } from './MangaDirectoryLayout';
+import type { MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
+import { mangaDirectoryDisplay } from '../../../ui/patterns/MangaDirectoryDisplay';
+import { mangaDirectoryDownloadStatusText } from '../../../ui/patterns/MangaDirectoryState';
+import type { MangaDirectoryLayoutRow, MangaDirectoryLabel } from '../../../ui/patterns/MangaDirectoryLayout';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
   READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../../../ui/foundation/ReaderFontFamilies';
 

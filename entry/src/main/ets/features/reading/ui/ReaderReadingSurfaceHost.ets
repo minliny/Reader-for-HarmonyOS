@@ -15,7 +15,7 @@ import { ReaderSessionCapsule } from './ReaderSessionCapsule';
 import { ReaderSessionLaunchStage } from './ReaderSessionLaunchStage';
 import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageFullState';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerRenderStageKind } from './ReaderRenderStageSpec';

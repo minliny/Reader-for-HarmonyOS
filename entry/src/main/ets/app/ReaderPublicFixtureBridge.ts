@@ -1,4 +1,4 @@
-import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
+import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { readerPublicSearchHttpFixtureMode } from './diagnostics/ReaderPublicSearchHttpFixture';
 
 /** Binds isolated storage and HTTP permission to one verified fixture instance. */

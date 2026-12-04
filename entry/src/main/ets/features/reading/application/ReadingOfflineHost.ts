@@ -1,14 +1,14 @@
 import type { CacheClearOperationIntentStore, ReadingOperationPendingError } from './ReadingOperationIntents';
-import type { RemoteReadingIdentity } from './RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import type { LocalReadingTocEntry } from './LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
 import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
-import type { ReadingDownloadCoordinatorPort } from './ReadingFlowContracts';
+import type { ReadingDownloadCoordinatorPort } from '../../../common/reading/ReadingFlowTypes';
 
 interface MangaDownloadIntent {
   session: RemoteReadingSession;

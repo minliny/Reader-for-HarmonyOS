@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeReaderNavigationPreferences } from '../../entry/src/main/ets/app/HarmonyCapabilityPolicy.ts';
+import { normalizeReaderNavigationPreferences } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 import { createDefaultReaderSettingsSnapshot, normalizeReaderSettingsSnapshot,
-  setReaderPageTurnStyle, readerPageTurnStyle } from '../../entry/src/main/ets/features/reading/application/ReaderSettingsState.ts';
+  setReaderPageTurnStyle, readerPageTurnStyle } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
 
 test('navigation defaults enable systemNative appearance with quality rendering while preserving explicit opt-out', () => {
   const defaults = { override: 'systemNative', renderMode: 'quality' };

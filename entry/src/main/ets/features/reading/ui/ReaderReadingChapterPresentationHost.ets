@@ -3,7 +3,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { findReusableReadingWindowChapter } from '../application/ReadingChapterOpening';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import { READER_CHAPTER_LOADING_DELAY_MS, ReaderChapterPresentationGate, type ReaderChapterLoadSource,
   type ReaderChapterPresentationLease } from '../presentation/ReaderChapterPresentationGate';
 import { READER_PAGE_TURN_SLOT_A, READER_PAGE_TURN_SLOT_B } from './ReaderPageTurnStage';

@@ -4,7 +4,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderProgressProducerHost } from '../application/ReaderProgressProducerHost';
 import { readerPageTransitionUsesPreparedPages, readerPageTurnStyle, type ReaderPageTurnStyle,
-  type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
+  type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import { lastVisibleReadingScalar } from '../application/ReadingChapterOpening';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingExitProgressCoordinator, ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
@@ -14,7 +14,7 @@ import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex
 import type { ReaderPreparedPageSettlement } from '../application/ReaderPreparedPageSettlement';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
-import type { LocalReadingProgress } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
 import type { ReaderAutomaticPageStart, ReaderMaterializedChapterContext,
   PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';

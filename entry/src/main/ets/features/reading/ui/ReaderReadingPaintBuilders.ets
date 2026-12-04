@@ -1,7 +1,7 @@
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
-import type { ReaderPageTurnStyle } from '../application/ReaderSettingsState';
+import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
 import { ReaderBookTurnSurface } from './ReaderBookTurnSurface';
 import { ReaderBookmarkPaperWell } from './ReaderBookmarkFeedbackPaint';

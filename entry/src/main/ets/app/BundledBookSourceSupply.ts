@@ -3,7 +3,7 @@ import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from './ErrorMessage';
+import { errorMessageOf } from '../common/ErrorMessage';
 import type { JsonObject } from '@reader/core-harmony';
 
 const LOG_DOMAIN = 0x5244;

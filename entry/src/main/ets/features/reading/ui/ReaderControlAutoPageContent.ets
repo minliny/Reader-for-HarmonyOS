@@ -3,7 +3,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
@@ -17,7 +17,7 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderPageTurnStyle } from '../application/ReaderSettingsState';
+import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,

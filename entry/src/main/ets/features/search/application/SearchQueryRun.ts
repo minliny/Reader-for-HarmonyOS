@@ -1,5 +1,5 @@
 import { BookSearchPageProgress } from '../../../app/library/BookSearchPageProgress';
-import { type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
+import { type HttpTransportFailureSummary } from '../../../common/ErrorMessage';
 import { searchBookWithAdmission, type SearchBook, type SearchSource } from './SearchGateway';
 import type { SearchSourceSkip } from '../presentation/SearchPresentation';
 

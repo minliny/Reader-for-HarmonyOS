@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
-import { coreAdmissionFailureSummary, httpResponseFailureSummary } from './ErrorMessage';
+import { coreAdmissionFailureSummary, httpResponseFailureSummary } from '../common/ErrorMessage';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { readerRuleMutationEffects } from './ReaderRuleMutationEffects';

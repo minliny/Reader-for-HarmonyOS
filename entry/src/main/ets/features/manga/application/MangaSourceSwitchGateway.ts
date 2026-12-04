@@ -3,7 +3,7 @@ import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
-import type { MangaFirstImageReceipt, MangaProgressState, MangaProgressToken } from './MangaContract';
+import type { MangaFirstImageReceipt, MangaProgressState, MangaProgressToken } from '../../../common/MangaContracts';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import { MangaResourceGateway } from './MangaResourceGateway';
 

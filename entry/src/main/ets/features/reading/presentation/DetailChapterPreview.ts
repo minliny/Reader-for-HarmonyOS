@@ -1,4 +1,4 @@
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 
 const PREVIEW_LIMIT = 6;
 

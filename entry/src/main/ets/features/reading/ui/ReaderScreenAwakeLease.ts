@@ -1,4 +1,4 @@
-import type { ReaderScreenTimeout } from '../application/ReaderSettingsState';
+import type { ReaderScreenTimeout } from '../../../common/reading/ReaderSettingsState';
 
 export interface ReaderScreenAwakeLeaseScheduler {
   set(delayMs: number, task: () => void): number;

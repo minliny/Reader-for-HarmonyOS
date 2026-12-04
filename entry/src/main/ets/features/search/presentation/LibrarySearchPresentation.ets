@@ -1,7 +1,7 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../../app/services/BookAcquisitionCoordinator';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
 import { readableBookshelfSourceName } from '../../../common/BookshelfSourceNameProjection';
 import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';

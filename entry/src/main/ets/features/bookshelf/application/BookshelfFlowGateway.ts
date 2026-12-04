@@ -8,7 +8,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { CommitReadbackSummary, OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { BookshelfRemovalGateway } from './BookshelfRemovalGateway';
 import {
   type LocalImportBatch,

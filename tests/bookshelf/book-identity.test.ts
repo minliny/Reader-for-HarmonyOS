@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveBookshelfBook } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfBookIdentity.ts';
+import { resolveBookshelfBook } from '../../entry/src/main/ets/common/BookshelfBookIdentity.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 import type { SearchBook } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
 

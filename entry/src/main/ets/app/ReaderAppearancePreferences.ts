@@ -1,4 +1,4 @@
-import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import {

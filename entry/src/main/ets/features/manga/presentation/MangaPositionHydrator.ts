@@ -1,6 +1,6 @@
 import type { ReaderRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import type { ReaderRoute } from '../../../app/navigation/ReaderNavigation';
-import { MangaBookPresentation } from './MangaBookPresentation';
+import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { MangaSessionGateway } from '../application/MangaSessionGateway';
 
 export interface MangaPositionScene {

@@ -1,5 +1,5 @@
 import hilog from '@ohos.hilog';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';

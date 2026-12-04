@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';

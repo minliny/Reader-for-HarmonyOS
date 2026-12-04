@@ -2,12 +2,12 @@ import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialSto
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from './BookshelfViewMode.ts';
+import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode.ts';
 
-export type { BookshelfViewMode } from './BookshelfViewMode';
+export type { BookshelfViewMode } from '../../../common/BookshelfViewMode';
 export interface BookshelfViewModeSnapshot {
   canonical: BookshelfViewMode | undefined;
   receipt?: PersistedReceiptProjection<BookshelfViewMode>;

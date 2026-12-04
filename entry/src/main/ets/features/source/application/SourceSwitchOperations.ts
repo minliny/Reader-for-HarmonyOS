@@ -3,7 +3,7 @@ import { decodeBookSearchResult, type SearchSource } from '../../../app/services
 import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   type PendingSourceSwitch,
@@ -23,7 +23,7 @@ import {
   type SourceSwitchTargetToc,
   type SourceSwitchTargetTocEntry,
   type SourceSwitchTransactionId,
-} from './SourceSwitchTypes';
+} from '../../../common/SourceSwitchContracts';
 import {
   assertNonBlankString,
   decodeMatchedChapter,
@@ -438,6 +438,8 @@ export async function discoverFromSource(
 ): Promise<SourceSwitchCandidate[]> {
   if (isCurrent?.() === false) return [];
   const startedAt = Date.now();
+  // Keep capability gate: Core BookSearchParams currently sets deny_unknown_fields
+  // and does not advertise or accept pageReceipt / expectedSourceVersion yet.
   const negotiated = runtimeOwner.supportsCoreCapability?.('book.search.page-receipt.v1') === true;
   const params: JsonObject = { sourceId: source.sourceId, keyword, page: progress.page };
   if (negotiated) { params['pageReceipt'] = true; if (source.sourceVersion !== undefined) params['expectedSourceVersion'] = source.sourceVersion; }

@@ -1,6 +1,6 @@
 import type { BookAcquisitionChange, BookAcquisitionCoordinator } from '../../features/reading/application/BookAcquisitionCoordinator';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { RemoteReadingIdentity } from '../../features/reading/application/RemoteReadingContract';
+import type { RemoteReadingIdentity } from '../../common/reading/RemoteReadingContract';
 
 export interface ReaderLibraryAcquisitionPorts {
   ownsRuntime: (owner: ReaderRuntimeOwner) => boolean;

@@ -10,7 +10,7 @@ import type {
   SourceCheckHistoryEntry,
   SourceCheckOutcome,
   SourceDefinitionSnapshot,
-} from './SourceGatewayTypes';
+} from '../../../common/SourceContracts';
 import type { SourceCheckCapture, SourceDefinitionReader } from './SourceOrchestratorTypes';
 import { observeOfflineDetectResult } from './SourceOrchestratorVerification';
 

@@ -5,7 +5,7 @@ import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
-  from '../HarmonyCapabilityPolicy';
+  from '../../common/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { ReaderPressFeedback } from '../../ui/foundation/ReaderPressFeedback';

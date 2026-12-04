@@ -2,9 +2,9 @@ import {
   prepareReadingChapterMeasurement, type ReadingChapterMeasurementProjection,
 } from './ReadingChapterMeasurementPreparation.ts';
 import type { ReadingChapterWindow, ReadingSessionChapter } from './ReadingChapterWindow';
-import type { LocalReadingProgress, LocalReadingProgressState } from './LocalReadingFlowTypes';
+import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
-import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap';
 
 export interface ReadingChapterOpeningRequest {

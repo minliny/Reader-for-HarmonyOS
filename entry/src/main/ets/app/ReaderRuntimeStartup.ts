@@ -7,7 +7,7 @@ import {
   type ReaderCoreRuntime,
   type ReaderCoreStorageProbe,
 } from '@reader/core-harmony';
-import { errorMessageOf } from './ErrorMessage';
+import { errorMessageOf } from '../common/ErrorMessage';
 import {
   requireCoreBuildIdentity,
   requireCoreStorageFormat,
@@ -18,7 +18,7 @@ import {
 import type { PendingLocalImportFinalize } from './ReaderHostLocalBookAssets';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
-import { ReaderStartupTrace } from './ReaderStartupTrace';
+import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import { MangaImageMetadataHost } from '../platform/reading-resources/MangaImageMetadataHost';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
 

@@ -22,7 +22,7 @@ import type { BusinessError } from '@ohos.base';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
-import { errorMessageOf, localReadFailureSummary } from '../app/ErrorMessage';
+import { errorMessageOf, localReadFailureSummary } from '../common/ErrorMessage';
 import { ReaderStartupContentOwner } from '../app/ReaderStartupContentOwner';
 import { classifyStartupStorageFailure } from '../app/ReaderStartupStorageFailure';
 import { installMangaAtomicPayloadReader } from '../platform/reading-resources/MangaAtomicPayloadReader';
@@ -38,7 +38,7 @@ import { probeReaderAtomicSnapshot, type ReaderAtomicSnapshotSample } from '../a
 import { probeReaderAssetInventory, type ReaderAssetInventorySample } from '../app/ReaderAssetInventoryProbe';
 import { probeReaderCoreCopy, readerCoreCopyOnlyEnabled, type ReaderCoreCopyProbeSample } from '../app/diagnostics/ReaderCoreCopyProbe';
 import { ReaderMangaPlatformDiagnostic } from '../app/ReaderMangaPlatformDiagnostic';
-import { ReaderStartupTrace, type ReaderStartupSample } from '../app/ReaderStartupTrace';
+import { ReaderStartupTrace, type ReaderStartupSample } from '../common/ReaderStartupTrace';
 import { ReaderCapacityProbe, type ReaderCapacityQueryOptions } from '../app/ReaderCapacityProbe';
 import type { JsonObject } from '@reader/core-harmony';
 import { readerMotionNowMs } from '../ui/foundation/ReaderMotionClock';
@@ -49,13 +49,13 @@ import { ReaderAppearancePixelProbe } from '../app/diagnostics/ReaderAppearanceP
 import { ReaderUIVerificationProbe } from '../app/diagnostics/ReaderUIVerificationProbe';
 import { bindReaderNamedPublicStorage, buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture,
   READER_PUBLIC_FIXTURE_PARAMETER, readerHostCacheDirectory, readerHostFilesDirectory, selectReaderPublicFixture,
-  type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../app/diagnostics/ReaderPublicFixtureScope';
+  type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { prepareReaderPublicLongBook, prepareReaderPublicScrolledBooks } from '../app/diagnostics/ReaderPublicLongBook';
 import { prepareReaderPublicSingleSource } from '../app/diagnostics/ReaderPublicSingleSource';
 import { prepareReaderPublicSourceRecipe } from '../app/diagnostics/ReaderPublicSourceRecipe';
 import { prepareReaderVmJourneyFixture } from '../app/diagnostics/ReaderVmJourneyFixture';
 import { enableReaderVmJourneyDocuments, readerVmJourneyDocumentsEnabled, readerVmJourneyInvalidBookUri }
-  from '../app/diagnostics/ReaderVmJourneyDocuments';
+  from '../common/diagnostics/ReaderVmJourneyDocuments';
 import { readerPublicSearchHttpFixtureMode } from '../app/diagnostics/ReaderPublicSearchHttpFixture';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor } from '../platform/network/ArkWebExecutor';

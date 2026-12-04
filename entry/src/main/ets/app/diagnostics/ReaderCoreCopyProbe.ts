@@ -3,7 +3,7 @@ import { createReaderCoreRuntimeAsync, ReaderCoreRuntime, ReaderCoreRequestError
   type JsonObject, type ReaderCoreResultEvent } from '@reader/core-harmony';
 import { replaceReaderAtomicSnapshot } from '../ReaderAtomicSnapshotFile';
 import { MangaSessionGateway } from '../../features/manga/application/MangaSessionGateway';
-import type { MangaLocation } from '../../features/manga/application/MangaContract';
+import type { MangaLocation } from '../../common/MangaContracts';
 
 export interface ReaderCoreCopyProbeSample {
   phase: 'prepare' | 'query' | 'close';

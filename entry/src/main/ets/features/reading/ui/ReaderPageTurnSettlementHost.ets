@@ -8,13 +8,13 @@ import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex
 import { ReadingPageTurnCoordinator, type ReaderPageTurnSlideHost } from '../application/ReadingPageTurnCoordinator';
 import type { ReadingSessionController as ReadingSessionFlowGateway } from '../application/ReadingControllers';
 import { type ReadingExitProgressCoordinator, type ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
-import type { LocalReadingProgress } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import { persistReaderMeasuredProgress } from '../application/ReaderFirstPageAdmission';
 import { ReaderPreparedPageSettlement, type ReaderPageTurnOriginReceipt, type ReaderPageTurnProgressGateway,
   type ReaderPageTurnProgressTarget } from '../application/ReaderPreparedPageSettlement';
 import type { ReaderProgressProducerHost } from '../application/ReaderProgressProducerHost';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import type { ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
+import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
 import { PreparedReaderPageTurn, type ReaderAutomaticPageStart,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';

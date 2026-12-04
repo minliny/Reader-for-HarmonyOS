@@ -14,7 +14,7 @@ import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface'
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { readerFloatingHudShadow, readerFrostedPanelMaterial, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } from './ReaderControlModuleNavigation';
@@ -22,7 +22,7 @@ import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../..
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { type ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
 import hilog from '@ohos.hilog';
-import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { TOK_BORDER_W, TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
 import { READER_CONTROL_HOME_SECTION_GAP } from './ReaderControlGeometry';

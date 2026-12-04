@@ -1,4 +1,4 @@
-import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -10,7 +10,7 @@ import {
   normalizeReaderTtsPreferencesSnapshot,
   type ReaderTtsPreferencesSnapshot,
   type ReaderTtsPreferencesPatch,
-} from './ReaderTtsPreferencesState';
+} from '../../../common/tts/ReaderTtsPreferencesState';
 
 const READER_TTS_PREFERENCES_NAME = 'reader_tts_preferences_v1';
 const READER_TTS_SNAPSHOT_KEY = 'snapshot';

@@ -1,7 +1,7 @@
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
-import { readerControlAlignment, type ReaderControlAlignment } from '../features/reading/ui/ReaderControlPlacement';
+import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { readerControlAlignment, type ReaderControlAlignment } from '../common/reading/ReaderControlPlacement';
 
 const STORAGE_KEY = 'readerControlAlignment';
 const PENDING_GENERATION_KEY = 'readerControlPlacementPendingGeneration';

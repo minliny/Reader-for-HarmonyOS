@@ -9,7 +9,7 @@ import {
 } from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
 import type {
   ReaderTtsHost, ReaderTtsHostEvent, ReaderTtsHostProbe, ReaderTtsHostSpeakRequest,
-} from '../../entry/src/main/ets/features/reading/application/ReaderTtsHostContract.ts';
+} from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
 
 test('voice picker admits its current editor during module reflow and rejects stale openings', () => {
   const current = { mounted: true, pickerIdentity: 'voice:2', callbackIdentity: 'voice:2',

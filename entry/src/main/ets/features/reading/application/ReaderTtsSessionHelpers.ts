@@ -1,5 +1,5 @@
 import { diagnosticCodeOf } from '../../../app/LogPrivacy.ts';
-import type { ReaderTtsHostPlaybackState } from './ReaderTtsHostContract.ts';
+import type { ReaderTtsHostPlaybackState } from '../../../platform/contracts/ReaderTtsHostContract.ts';
 import { type ReaderTtsState } from './ReaderTtsState.ts';
 import {
   type ReaderTtsCallbackResult,

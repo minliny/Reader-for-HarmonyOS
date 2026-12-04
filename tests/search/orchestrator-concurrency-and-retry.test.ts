@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { BookSearchPageProgress } from '../../entry/src/main/ets/app/library/BookSearchPageProgress.ts';
 import { projectOperationFacts } from '../../entry/src/main/ets/app/ReaderOperationFacts.ts';
-import { errorMessageOf } from '../../entry/src/main/ets/app/ErrorMessage.ts';
+import { errorMessageOf } from '../../entry/src/main/ets/common/ErrorMessage.ts';
 import { readerSourceCategoryIsReadable } from '../../entry/src/main/ets/common/ReaderSourceCategory.ts';
 import { runBookSourceWorkers } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 

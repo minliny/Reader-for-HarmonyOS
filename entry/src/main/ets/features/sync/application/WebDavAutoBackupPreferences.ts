@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
   normalizeWebDavAutoBackupFrequency,
   type WebDavAutoBackupFrequency,

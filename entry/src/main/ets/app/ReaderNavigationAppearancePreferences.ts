@@ -1,11 +1,11 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
+import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import {
   normalizeReaderNavigationPreferences, type ReaderNavigationPreferenceChange, type ReaderNavigationPreferences,
   type ReaderNavigationPreferencesSnapshot,
-} from './HarmonyCapabilityPolicy';
+} from '../common/HarmonyCapabilityPolicy';
 
 export const NAVIGATION_APPEARANCE_STORAGE_KEY = 'readerNavigationAppearancePreferences';
 export const NAVIGATION_APPEARANCE_SAVE_PENDING_KEY = 'readerNavigationAppearanceSavePending';

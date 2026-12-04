@@ -31,7 +31,7 @@ import {
 import { createDefaultReaderAppearanceSnapshot } from
   '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
 import { createDefaultReaderSettingsSnapshot } from
-  '../../entry/src/main/ets/features/reading/application/ReaderSettingsState.ts';
+  '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
 import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
 import type { ReaderControlFontOrderPresentation } from
   '../../entry/src/main/ets/features/reading/ui/ReaderControlAppearanceContent.ets';

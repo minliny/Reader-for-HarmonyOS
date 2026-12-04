@@ -7,19 +7,6 @@ const fontLoads: Map<string, Promise<void>> = new Map();
 const loadedFontFamilies: Set<string> = new Set();
 const fallbackReadyFontFamilies: Set<string> = new Set();
 let collection: text.FontCollection | undefined;
-let verifiedFontPackUriResolver: ((family: string) => string | undefined) | undefined;
-
-/** Registers a verified on-demand font pack URI lookup backed by local storage. */
-export function registerVerifiedFontPackUriResolver(
-  resolver: ((family: string) => string | undefined) | undefined,
-): void {
-  verifiedFontPackUriResolver = resolver;
-}
-
-/** Resolves a verified local file URI for an on-demand font family if registered. */
-export function resolveVerifiedFontPackUri(family: string): string | undefined {
-  return verifiedFontPackUriResolver?.(family);
-}
 
 /** Synchronous observation of a checked native load or verified fallback receipt. */
 export function readerFontLoadReady(family: string): boolean {

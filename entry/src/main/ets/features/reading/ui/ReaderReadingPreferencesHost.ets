@@ -1,6 +1,6 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderReadingSystemEventHost } from '../../../app/ReaderReadingSystemEventHost';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
@@ -27,7 +27,7 @@ import {
   setReaderScreenDirection, setReaderScreenTimeout, setReaderSettingsToggle, setReaderWidePageLayout,
   type ReaderNavigationMode, type ReaderPageTurnStyle, type ReaderScreenDirection, type ReaderScreenTimeout,
   type ReaderSettingsSnapshot, type ReaderSettingsToggleKey, type ReaderWidePageLayout,
-} from '../application/ReaderSettingsState';
+} from '../../../common/reading/ReaderSettingsState';
 import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowSettingsCommit';
 import { commitReadingAppearance, loadReadingAppearance } from '../application/ReadingAppearanceAdmission';
 import { readerAppearanceChromeTone, readerAppearanceSnapshotFontFamily, readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';

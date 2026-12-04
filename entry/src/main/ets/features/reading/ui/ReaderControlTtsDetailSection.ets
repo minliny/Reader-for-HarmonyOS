@@ -3,7 +3,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../app/HarmonyCapabilityPolicy';
+} from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -32,7 +32,7 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
-import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import type { ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import {

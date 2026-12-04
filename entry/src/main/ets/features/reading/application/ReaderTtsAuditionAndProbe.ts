@@ -1,5 +1,5 @@
-import type { ReaderTtsHost, ReaderTtsHostEvent } from './ReaderTtsHostContract.ts';
-import { errorMessageOf } from '../../../app/ErrorMessage.ts';
+import type { ReaderTtsHost, ReaderTtsHostEvent } from '../../../platform/contracts/ReaderTtsHostContract.ts';
+import { errorMessageOf } from '../../../common/ErrorMessage.ts';
 import type { ReaderTtsState } from './ReaderTtsState.ts';
 import type { ReaderTtsConfig } from './ReaderTtsGateway.ts';
 import {

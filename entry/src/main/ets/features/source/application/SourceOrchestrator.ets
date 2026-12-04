@@ -14,7 +14,7 @@ import {
   type SourcePatch,
   type SourceReportClearOutcome,
 } from './SourceGateway';
-import { SourceLoginSession, type SourceLoginFormState } from './SourceLoginSession';
+import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import { decideSourceOpenRead, SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS } from './SourceReadPolicy';
 import type { SourceV9ImportedReport } from './SourceV9TransferState';
 import { SourceListIndex, SourceListPublication, SourceToggleAdmission, type SourceToggleTicket } from '../presentation/SourceListPublication';
@@ -23,7 +23,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { errorMessageOf } from '../../../app/ErrorMessage';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
 import type {
   PendingImportReadback,
