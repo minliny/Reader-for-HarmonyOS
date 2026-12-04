@@ -1,5 +1,5 @@
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
-import { ReaderTransientFeedback } from '../../ui/feedback/ReaderTransientFeedback';
+import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
 import {
   ReaderNativeAlertOwner,
   type ReaderNativeAlertLease,
@@ -8,12 +8,18 @@ import {
 } from '../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderNativeAlertWindow } from '../../ui/platform/ReaderNativeAlertWindow';
 import { ReaderDocumentPickerActivity } from '../../platform/ReaderDocumentPickerActivity';
-import {
-  MangaPositionHydrator,
-  type MangaPositionCandidate,
-} from '../../features/manga/presentation/MangaPositionHydrator';
+import { MangaPositionHydrator, type MangaPositionCandidate } from '../../features/manga/presentation/MangaPositionHydrator';
 import { MangaSourceLogin } from '../../features/manga/presentation/MangaSourceLogin';
-import { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
+import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
+import {
+  type BookshelfGroupPresentation,
+  type BookshelfDetailPresentation,
+  BookshelfMutationPresentation,
+  BookRemovalDialogPresentation,
+  BookshelfManagementPresentation,
+  BookshelfReadPresentation,
+  type BookshelfProjectionScene,
+} from '../../features/bookshelf/presentation/BookshelfPresentations';
 import { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { AppRouteCoordinator } from '../AppRouteCoordinator';
@@ -22,21 +28,15 @@ import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase
 import { ReaderExitActions } from './ReaderExitActions';
 import { errorMessageOf } from '../../common/ErrorMessage';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
-import type { BookshelfDataState } from '../../features/bookshelf/application/BookshelfFlowGateway';
-import { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfDetailScenePorts } from '../../features/bookshelf/ui/BookshelfDetailScene';
-import type { BookshelfReadableAdmissionSnapshot } from '../../features/bookshelf/application/BookshelfReadableAdmissionOwner';
-import type { BookshelfOperationSnapshot } from '../../features/bookshelf/application/BookshelfOperationOwner';
-import { BookshelfMutationPresentation } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
-import { BookRemovalDialogPresentation } from '../../features/bookshelf/presentation/BookRemovalDialogPresentation';
-import { BookshelfManagementPresentation } from '../../features/bookshelf/presentation/BookshelfManagementPresentation';
-import { BookshelfHost, type BookshelfManagementSnapshot } from '../../features/bookshelf/application/BookshelfHost';
-import {
-  BookshelfReadPresentation,
-  type BookshelfProjectionScene,
-} from '../../features/bookshelf/presentation/BookshelfReadPresentation';
-import { BookshelfCatalogPresentation } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
+import type {
+  BookshelfDataState,
+  BookshelfCatalogBinding,
+  BookshelfCatalogSnapshot,
+  BookshelfFilter,
+  BookshelfCatalogOwner,
+} from '../../features/bookshelf/application/BookshelfFlowGateway';
+import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
+import { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import { DiscoverScenePresentation } from '../../features/discover/presentation/DiscoverScenePresentation';
 import type { DiscoverBook } from '../../features/discover/application/DiscoverGateway';
 import type { RetainedReaderScenePorts } from './RetainedReaderScene';
@@ -59,7 +59,6 @@ import {
   type RemoteReadingSession,
 } from '../../features/reading/application/RemoteReadingFlowGateway';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
-import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
 import type { SettingsDestination } from './SettingsScenes';
 import { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
@@ -111,11 +110,9 @@ import {
   ReaderNavigationBackfillFrame,
   buildBookshelfScenePorts,
   buildDetailScenePorts,
-  buildDetailShelfScope,
   buildDownloadNavigationPorts,
   buildLibraryJourneyPorts,
   buildSettingsNavigationPorts,
-  buildShelfCatalogPorts,
   buildShelfMutationScope,
   buildShelfReadPorts,
   buildSourceNavigationPorts,
@@ -159,6 +156,11 @@ export interface AppRouteJourneyPorts {
  * supplies reactive route facts and renders each presentation in place.
  * Retiring an opening does not transfer accepted operations to another owner.
  */
+interface AppBookshelfCatalog {
+  owner: BookshelfCatalogOwner;
+  binding: BookshelfCatalogBinding;
+}
+
 export class AppRouteJourneyBindings {
   private readonly transientFeedback: ReaderTransientFeedback;
   private readonly entryStartupTrace: ReaderEntryStartupTrace;
@@ -170,7 +172,7 @@ export class AppRouteJourneyBindings {
   readonly shelfGroupPresentation: BookshelfGroupPresentation;
   readonly shelfRead: BookshelfReadPresentation;
   readonly downloadPresentation: SharedDownloadPresentation;
-  readonly shelfCatalog: BookshelfCatalogPresentation;
+  private catalog?: AppBookshelfCatalog;
   readonly bookRemovalConfirmation: BookRemovalDialogPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
   private arkWebBack: (() => boolean) | undefined;
@@ -224,17 +226,17 @@ export class AppRouteJourneyBindings {
       });
     const libHost = this.libraryPortHost();
     const readHost = this.readingPortHost();
-    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(libHost));
+    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(libHost),
+      (): void => this.readingExitActions.navigationSettled());
     this.shelfReceiptRetired = false;
     this.nativeAlertOwner = new ReaderNativeAlertOwner();
     this.nativeAlertWindowUnsubscribe = undefined;
     this.documentPickerUnsubscribe = undefined;
-    this.shelfGroupPresentation = new BookshelfGroupPresentation();
     this.shelfRead = new BookshelfReadPresentation(buildShelfReadPorts(libHost));
     this.downloadPresentation = new SharedDownloadPresentation();
-    this.shelfCatalog = new BookshelfCatalogPresentation(buildShelfCatalogPorts(libHost));
     this.bookRemovalConfirmation = new BookRemovalDialogPresentation();
     this.shelfManagement = new BookshelfManagementPresentation();
+    this.shelfGroupPresentation = this.shelfManagement;
     this.arkWebBack = undefined;
     this.detailMoreBack = undefined;
     this.detailMoreBackIdentity = '';
@@ -255,7 +257,7 @@ export class AppRouteJourneyBindings {
     this.directoryJourney = new ReaderDirectoryJourney(this.navigationOwner, buildDirectoryJourneyPorts(readHost));
     this.mangaPositions = new MangaPositionHydrator();
     this.mangaSourceLogin = new MangaSourceLogin();
-    this.detailShelf = new BookshelfDetailPresentation(buildDetailShelfScope(libHost));
+    this.detailShelf = this.shelfMutations;
     this.readingEntry = new ReadingEntryPresentation();
     this.settingsPresentation = new SettingsPresentation();
     this.libraryAcquisition = new ReaderLibraryAcquisitionBinding();
@@ -264,21 +266,7 @@ export class AppRouteJourneyBindings {
         (this.route === 'search' || this.navigationOwner.isSearchDetailJourney()),
       (): boolean => this.libraryAcquisition.currentOwner() !== undefined && this.navigationOwner.isSearchDetailJourney(),
     );
-    this.bookshelfHost = new BookshelfHost(
-      (snapshot: BookshelfManagementSnapshot): void => this.shelfManagement.accept(snapshot),
-      (): boolean => this.route === 'bookshelfManagement',
-      undefined,
-      (snapshot: BookshelfOperationSnapshot, owner: ReaderRuntimeOwner): void => {
-        const removalPending = this.shelfMutations.snapshot.removalKey.length > 0;
-        const importOpen = this.shelfMutations.snapshot.importPresentation !== undefined;
-        this.shelfMutations.accept(snapshot, owner);
-        if ((removalPending && this.shelfMutations.snapshot.removalKey.length === 0) ||
-          (importOpen && this.shelfMutations.snapshot.importPresentation === undefined)) {
-          this.readingExitActions.navigationSettled();
-        }
-      },
-      (snapshots: BookshelfReadableAdmissionSnapshot[], owner: ReaderRuntimeOwner): void => this.detailShelf.accept(snapshots, owner),
-    );
+    this.bookshelfHost = new BookshelfHost();
     this.libraryJourney = new ReaderLibraryJourney(this.navigationOwner, buildLibraryJourneyPorts(libHost));
     this.settingsNavigation = new ReaderSettingsJourney(this.navigationOwner, buildSettingsNavigationPorts(libHost));
     this.sourceJourney = new SourceJourneyPresentation();
@@ -307,7 +295,6 @@ export class AppRouteJourneyBindings {
       currentReaderPresentationIdentity: (): string => this.currentReaderPresentationIdentity(),
       transientFeedback: this.transientFeedback,
       nativeAlertOwner: this.nativeAlertOwner,
-      bookshelfHost: this.bookshelfHost,
       detailShelf: this.detailShelf,
       shelfRead: this.shelfRead,
       shelfGroupPresentation: this.shelfGroupPresentation,
@@ -357,9 +344,9 @@ export class AppRouteJourneyBindings {
       bookshelfHost: (): BookshelfHost => this.bookshelfHost,
       shelfRead: (): BookshelfReadPresentation => this.shelfRead,
       shelfMutations: (): BookshelfMutationPresentation => this.shelfMutations,
-      shelfCatalog: (): BookshelfCatalogPresentation => this.shelfCatalog,
+      checkBookshelfCatalog: (books: ShelfBook[], automatic: boolean): void => this.checkBookshelfCatalog(books, automatic),
+      reconcileBookshelfCatalog: (generation: number): void => this.reconcileBookshelfCatalog(generation),
       shelfManagement: (): BookshelfManagementPresentation => this.shelfManagement,
-      shelfGroupPresentation: (): BookshelfGroupPresentation => this.shelfGroupPresentation,
       detailShelf: (): BookshelfDetailPresentation => this.detailShelf,
       readingEntry: (): ReadingEntryPresentation => this.readingEntry,
       readingEntryActions: (): ReaderReadingEntryActions => this.readingEntryActions,
@@ -512,7 +499,9 @@ export class AppRouteJourneyBindings {
 
   private getUIContext(): UIContext { return this.ports.ui(); }
   private publishNavigation(snapshot: ReaderNavigationSnapshot): void {
+    const enteringShelf = snapshot.route === 'bookshelf' && this.route !== 'bookshelf';
     this.ports.publish(snapshot);
+    if (enteringShelf) this.shelfMutations.restore();
     this.nativeLaunchBridge.syncActiveReading(
       this.route,
       this.readingEntry.book,
@@ -558,7 +547,7 @@ export class AppRouteJourneyBindings {
         ReaderUIVerificationProbe.emit(kind, channel, payload),
     };
     this.librarySearch.mount();
-    this.detailShelf.mount(owner);
+    this.shelfMutations.mount(owner);
     this.lastAutoCheckUpdateEnabled = undefined;
     this.lastForeground = this.searchAppForeground;
     // Mount after configuration recovery to avoid recursively waiting on that barrier.
@@ -567,7 +556,7 @@ export class AppRouteJourneyBindings {
       const becameEnabled = enabled && this.lastAutoCheckUpdateEnabled !== true;
       this.lastAutoCheckUpdateEnabled = enabled;
       if (becameEnabled && this.shelfRead.snapshot.visualAdmitted) {
-        this.shelfCatalog.automatic(this.shelfRead.snapshot.books);
+        this.checkBookshelfCatalog(this.shelfRead.snapshot.books, true);
       }
     });
     this.shelfMutations.restore();
@@ -612,9 +601,8 @@ export class AppRouteJourneyBindings {
     this.settingsPresentation.dispose();
     this.sourceJourney.retire();
     this.nativeAlertOwner.retire();
-    this.shelfCatalog.retire();
+    this.retireShelfCatalog();
     this.shelfManagement.retire();
-    this.shelfGroupPresentation.retire();
     this.discoverPresentation.retire();
     this.rulesPresentation.retire();
     this.syncPresentation.retire();
@@ -622,7 +610,6 @@ export class AppRouteJourneyBindings {
     this.dismissJsonImport();
     this.shelfRead.retire();
     this.shelfMutations.detach();
-    this.detailShelf.detach();
     this.readingEntry.clearExitRequest();
     // The library binding already retires this root's preparation scope.
     this.readingEntry.retire(false);
@@ -665,7 +652,7 @@ export class AppRouteJourneyBindings {
     this.libraryAcquisition.visibilityChanged(this.route === 'search' && this.searchAppForeground);
     this.librarySearch.host.visibilityChanged();
     if (resumed && this.route === 'bookshelf' && !this.readingEntry.sessionActive && this.shelfRead.snapshot.visualAdmitted) {
-      this.shelfCatalog.automatic(this.shelfRead.snapshot.books);
+      this.checkBookshelfCatalog(this.shelfRead.snapshot.books, true);
     }
     void this.readingEntryActions.refreshDetailAcquisition();
     this.readingExitActions.navigationSettled();
@@ -727,7 +714,7 @@ export class AppRouteJourneyBindings {
 
   bookshelfModalVisible(): boolean {
     return this.route === 'bookshelf' && (this.shelfMutations.snapshot.importPresentation !== undefined ||
-      this.shelfGroupPresentation.identity.length > 0);
+      this.shelfGroupPresentation.groupIdentity.length > 0);
   }
 
   bookshelfContentAcceptsInput(modalVisible: boolean = this.bookshelfModalVisible()): boolean {
@@ -756,7 +743,7 @@ export class AppRouteJourneyBindings {
 
   private detailOwnsRoute(): boolean {
     return !this.arkWebCapturesInput && this.route === 'detail' &&
-      this.shelfGroupPresentation.identity.length === 0 &&
+      this.shelfGroupPresentation.groupIdentity.length === 0 &&
       !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible;
   }
 
@@ -863,7 +850,7 @@ export class AppRouteJourneyBindings {
     return { runtime: this.libraryAcquisition.currentOwner(), mounting: this.detailShelfAdmissionMount,
       foreground: this.searchAppForeground, shelfVisible: this.route === 'bookshelf',
       settingsAvailable: this.settingsPresentation.ready(), revision: this.shelfRead.snapshot.revision,
-      shared: this.shelfCatalog.snapshot.seeds };
+      shared: this.shelfRead.catalogSnapshot.seeds };
   }
 
   private preparePersistedShelfBooks(): void {
@@ -995,7 +982,7 @@ export class AppRouteJourneyBindings {
       readerIdentity === this.currentReaderPresentationIdentity() &&
       retainedReaderRoute(this.route, this.directoryReturnTarget) === 'reading' &&
       this.searchAppForeground && !this.arkWebCapturesInput &&
-      this.shelfGroupPresentation.identity.length === 0 &&
+      this.shelfGroupPresentation.groupIdentity.length === 0 &&
       !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible;
   }
 
@@ -1064,6 +1051,75 @@ export class AppRouteJourneyBindings {
       navigation: this.navigationGeneration, route: this.route };
   }
 
+  private currentShelfCatalog(): AppBookshelfCatalog | undefined {
+    const scene = this.bookshelfProjectionScene();
+    if (scene === undefined || scene.route !== 'bookshelf') return undefined;
+    if (this.catalog?.binding.current() === true) return this.catalog;
+    this.retireShelfCatalog();
+    const owner = this.bookshelfHost.catalog(scene.owner);
+    if (owner === undefined) return undefined;
+    const current = (): boolean => scene.instance === this.instanceIdentity &&
+      this.isCurrentBookshelfPresentation(scene.navigation, scene.owner, scene.mounting);
+    let feedbackKey = '';
+    const binding: BookshelfCatalogBinding = {
+      identity: JSON.stringify([scene.instance, scene.mounting, scene.navigation]), current,
+      automaticAllowed: (): boolean => this.settingsPresentation.autoCheckUpdateEnabled() &&
+        !this.readingEntry.sessionActive && this.searchAppForeground,
+      revision: (): string => this.shelfRead.snapshot.revision,
+      filter: (): BookshelfFilter => this.shelfRead.filter(),
+      emit: (snapshot: BookshelfCatalogSnapshot): void => {
+        if (!current()) return;
+        this.shelfRead.catalogSnapshot = snapshot;
+        const facts = snapshot.facts;
+        if (snapshot.manualRunning || snapshot.automaticRunning || facts === undefined || facts.fact === 'current') {
+          feedbackKey = '';
+          return;
+        }
+        if (facts.fact !== 'refreshFailed' && facts.fact !== 'failed' && facts.fact !== 'partial') return;
+        const message = facts.message ?? '刷新失败，保留已有书架';
+        const key = `${facts.generation}:${message}`;
+        if (key === feedbackKey) return;
+        feedbackKey = key;
+        this.transientFeedback.show(() => this.getUIContext(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
+          (): boolean => this.searchAppForeground && current());
+      },
+      project: (shelf: BookshelfDataState): void => {
+        this.shelfRead.invalidate();
+        this.shelfRead.accept(shelf, true);
+      },
+      prefetch: (session: RemoteReadingSession, live: () => boolean): Promise<void> =>
+        this.readingCommits.prefetch(session, undefined, live, scene.owner),
+      diagnostic: (message: string): void => hilog.warn(DOMAIN, 'Reader', '%{private}s', message),
+    };
+    if (!owner.attach(binding)) return undefined;
+    this.catalog = { owner, binding };
+    return this.catalog;
+  }
+
+  private checkBookshelfCatalog(books: ShelfBook[], automatic: boolean): void {
+    const active = this.currentShelfCatalog();
+    if (active === undefined) return;
+    const interval = 10 * 60 * 1000;
+    if (automatic) active.owner.automatic(books, active.binding, interval);
+    else active.owner.manual(books, active.binding, interval);
+  }
+
+  private reconcileBookshelfCatalog(generation: number): void {
+    const active = this.currentShelfCatalog();
+    if (active !== undefined) void active.owner.reconcile(generation, active.binding);
+  }
+
+  private retireShelfCatalog(): void {
+    const active = this.catalog;
+    this.catalog = undefined;
+    active?.owner.detach(active.binding.identity);
+    const previous = this.shelfRead.catalogSnapshot;
+    if (previous.manualRunning || previous.automaticRunning) {
+      this.shelfRead.catalogSnapshot = { generation: previous.generation, manualRunning: false, automaticRunning: false,
+        done: previous.done, total: previous.total, readbackFailed: previous.readbackFailed, facts: previous.facts, seeds: previous.seeds };
+    }
+  }
+
   private isCurrentBookshelfPresentation(generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number): boolean {
     return this.libraryJourney.isCurrentBookshelf(generation, owner, mounting);
   }
@@ -1088,10 +1144,9 @@ export class AppRouteJourneyBindings {
     this.sourceJourney.retire();
     this.retireSourceSwitchPresentation();
     this.readingEntry.retire();
-    this.shelfCatalog.retire();
+    this.retireShelfCatalog();
     this.shelfMutations.retireSelection();
     this.shelfManagement.retire();
-    this.shelfGroupPresentation.retire();
     this.discoverPresentation.retire();
     this.rulesPresentation.retire();
     this.syncPresentation.retire();
@@ -1124,7 +1179,7 @@ export class AppRouteJourneyBindings {
         this.libraryJourney.openSearch('header');
       },
       openImport: (): void => {
-        if (this.shelfGroupPresentation.identity.length > 0) this.shelfGroupPresentation.retire();
+        if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.shelfMutations.openImport();
       },

@@ -6,8 +6,7 @@ import { SharedDownloadScene } from '../features/downloads/ui/SharedDownloadScen
 import { SourceJourneySurface } from '../features/source/ui/SourceJourneySurface';
 import { ReaderWideSettingsShell } from '../features/settings/ui/ReaderWideSettingsShell';
 import { DiscoverSurface } from '../features/discover/ui/DiscoverSurface';
-import { BookshelfMultiSelectPage } from '../features/bookshelf/ui/BookshelfMultiSelectPage';
-import { BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfManagementSurface';
+import { BookshelfMultiSelectPage, BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfSecondary';
 import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
@@ -24,9 +23,11 @@ import type { DiscoverScenePresentation } from '../features/discover/presentatio
 import type { SyncPresentation } from '../features/sync/presentation/SyncPresentation';
 import type { SourceJourneyPresentation } from '../features/source/presentation/SourceJourneyPresentation';
 import type { DownloadReadingEntry, SharedDownloadPresentation } from '../features/downloads/presentation/SharedDownloadPresentation';
-import type { BookshelfManagementPresentation } from '../features/bookshelf/presentation/BookshelfManagementPresentation';
-import type { BookshelfMutationPresentation } from '../features/bookshelf/presentation/BookshelfMutationPresentation';
-import type { BookshelfGroupPresentation } from '../features/bookshelf/presentation/BookshelfGroupPresentation';
+import type {
+  BookshelfManagementPresentation,
+  BookshelfMutationPresentation,
+  BookshelfGroupPresentation,
+} from '../features/bookshelf/presentation/BookshelfPresentations';
 import type { JsonImportPresentation } from '../app/composition/JsonImportPresentation';
 
 export interface AppSecondaryScope {

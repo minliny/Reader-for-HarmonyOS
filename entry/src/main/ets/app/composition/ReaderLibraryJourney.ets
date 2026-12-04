@@ -1,14 +1,10 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
+import { ReaderCoreGateway } from '../ReaderCoreGateway';
+import type { BookshelfDetailReturnFocus, BookshelfManagementPresentation, BookshelfReadPresentation, BookshelfMutationPresentation } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ReaderNavigation, ReaderNavigationSnapshot } from '../navigation/ReaderNavigation';
-import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfViewState';
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfDataState } from '../../features/bookshelf/application/BookshelfFlowGateway';
-import type { BookshelfCatalogPresentation } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfManagementPresentation } from '../../features/bookshelf/presentation/BookshelfManagementPresentation';
-import type { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
-import type { BookshelfReadPresentation } from '../../features/bookshelf/presentation/BookshelfReadPresentation';
-import type { BookshelfMutationPresentation } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
 import type {
   LibrarySearchBackConsumer, LibrarySearchMode, LibrarySearchPresentation,
 } from '../../features/search/presentation/LibrarySearchPresentation';
@@ -51,9 +47,8 @@ export interface ReaderLibraryJourneyPorts {
   ownsRuntime: (owner: ReaderRuntimeOwner) => boolean;
   shelfHost: () => BookshelfHost;
   management: () => BookshelfManagementPresentation;
-  group: () => BookshelfGroupPresentation;
   read: () => BookshelfReadPresentation;
-  catalog: () => BookshelfCatalogPresentation;
+  checkCatalog: (books: ShelfBook[], automatic: boolean) => void;
   preparePersistedShelf: () => void;
   emptyShelfReady: () => void;
   mutations: () => BookshelfMutationPresentation;
@@ -69,7 +64,6 @@ export interface ReaderLibraryJourneyPorts {
   publish: (snapshot: ReaderNavigationSnapshot) => void;
   refreshMembership: () => void;
   refreshShelf: () => void;
-  readbackOnBookshelf: () => void;
   showDiscover: () => void;
   bookshelfInputAllowed: () => boolean;
   back: () => void;
@@ -96,7 +90,7 @@ export class ReaderLibraryJourney {
 
   acceptShelfState(state: BookshelfDataState, filterOnly: boolean = false): void {
     if (state.kind === 'populated') {
-      if (!filterOnly) this.ports.catalog().automatic(state.shelf.books);
+      if (!filterOnly) this.ports.checkCatalog(state.shelf.books, true);
       this.ports.preparePersistedShelf();
     } else this.ports.emptyShelfReady();
   }
@@ -184,7 +178,7 @@ export class ReaderLibraryJourney {
     const generation = this.navigation.snapshot().generation;
     if (owner === undefined || !this.ports.bookshelfInputAllowed() || !this.ports.read().containsVisibleBook(book)) return;
     const identity = JSON.stringify([scope.instance, mounting, generation, 'bookshelfManagement', 'page']);
-    this.ports.group().open(owner, book, identity,
+    this.ports.management().openGroup(owner, book, identity,
       (): boolean => this.isCurrentBookshelf(generation, owner, mounting) && this.ports.read().containsVisibleBook(book),
       (): void => { this.ports.read().invalidate(); this.ports.refreshShelf(); },
       this.ports.feedback, focusTarget, this.ports.bookshelfInputAllowed);
@@ -302,15 +296,19 @@ export class ReaderLibraryJourney {
   selectResult(book: SearchBook, variants: SearchBook[], cover?: string, focusKey?: string): void {
     if (!this.ports.scope().inputAllowed) return;
     const search = this.ports.search();
-    this.ports.search().selectResult(book, variants, this.ports.shelfBooks(), {
+    let ownerAtRead: ReaderRuntimeOwner | undefined;
+    let currentRead = (): boolean => false;
+    search.selectResult(book, variants, this.ports.shelfBooks(), {
       beginShelfRead: (): (() => boolean) => {
         const owner = this.ports.scope().owner;
         const generation = this.ports.advance();
         const mounting = this.ports.scope().mounting, host = this.ports.search().host;
-        return (): boolean => this.ports.scope().inputAllowed && this.isCurrentSearch(generation, owner, mounting, host);
+        ownerAtRead = owner;
+        currentRead = (): boolean => this.ports.scope().inputAllowed && this.isCurrentSearch(generation, owner, mounting, host);
+        return currentRead;
       },
-      loadShelfBook: (sourceId: string, bookId: string): Promise<ShelfBook | undefined> =>
-        this.ports.shelfHost().loadShelfBook(sourceId, bookId),
+      loadShelfBook: (sourceId: string, bookId: string): Promise<ShelfBook | undefined> => ownerAtRead === undefined ?
+        Promise.resolve(undefined) : new ReaderCoreGateway(ownerAtRead).loadShelfBook(sourceId, bookId, currentRead),
       refreshMembership: this.ports.refreshMembership,
       failure: this.ports.failure,
       sourceName: this.ports.sourceName,
@@ -379,7 +377,5 @@ export class ReaderLibraryJourney {
       verification.emit('search-route-released', 'business', facts);
     }
     this.ports.refreshShelf();
-    // Read again under the bookshelf lease after retiring the detail's readback.
-    this.ports.readbackOnBookshelf();
   }
 }

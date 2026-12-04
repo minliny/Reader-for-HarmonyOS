@@ -1,1 +1,1 @@
-export * from '../../features/bookshelf/application/BookshelfViewModeHost';
+export * from '../../features/bookshelf/application/BookshelfFlowGateway';

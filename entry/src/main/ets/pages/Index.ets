@@ -8,20 +8,20 @@ import { AppSecondaryRouteStack, AppWideSettingsRoute, AppWideSettingsStackConte
 import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertOwner';
 import { ReaderNativeAlertWindow } from '../ui/platform/ReaderNativeAlertWindow';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
-import { BookshelfGroupPresentation } from '../features/bookshelf/presentation/BookshelfGroupPresentation';
+import {
+  BookshelfGroupPresentation,
+  BookshelfDetailPresentation,
+  BookshelfMutationPresentation,
+  BookshelfManagementPresentation,
+  BookshelfReadPresentation,
+} from '../features/bookshelf/presentation/BookshelfPresentations';
 import { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { readerSettingsPresentationPlan, type ReaderSettingsPresentationPlan } from '../app/navigation/ReaderSettingsPresentationPolicy';
 import { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
-import { BookshelfDetailPresentation } from '../features/bookshelf/presentation/BookshelfDetailPresentation';
-import type { BookshelfDetailScenePorts } from '../features/bookshelf/ui/BookshelfDetailScene';
-import { BookshelfMutationPresentation } from '../features/bookshelf/presentation/BookshelfMutationPresentation';
-import { BookshelfManagementPresentation } from '../features/bookshelf/presentation/BookshelfManagementPresentation';
-import { BookshelfReadPresentation } from '../features/bookshelf/presentation/BookshelfReadPresentation';
-import { BookshelfCatalogPresentation } from '../features/bookshelf/presentation/BookshelfCatalogPresentation';
-import type { BookshelfScenePorts } from '../features/bookshelf/ui/BookshelfScene';
+import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../features/bookshelf/ui/BookshelfScene';
 import { DiscoverScenePresentation } from '../features/discover/presentation/DiscoverScenePresentation';
 import type { DiscoverBook } from '../features/discover/application/DiscoverGateway';
 import type { RetainedReaderScenePorts } from '../app/composition/RetainedReaderScene';
@@ -101,7 +101,6 @@ struct Index {
   @State private shelfGroupPresentation: BookshelfGroupPresentation = this.journeys.shelfGroupPresentation;
   @State private shelfRead: BookshelfReadPresentation = this.journeys.shelfRead;
   @State private downloadPresentation: SharedDownloadPresentation = this.journeys.downloadPresentation;
-  @State private shelfCatalog: BookshelfCatalogPresentation = this.journeys.shelfCatalog;
 
   @State private shelfManagement: BookshelfManagementPresentation = this.journeys.shelfManagement;
 
@@ -147,16 +146,16 @@ struct Index {
     if (snapshot.generation !== this.navigationGeneration || snapshot.route !== this.route) {
       this.journeys.bookRemovalConfirmation.dismiss();
       this.jsonImportPresentation.dismiss();
-      if (this.shelfGroupPresentation.identity.length > 0) this.shelfGroupPresentation.retire();
+      if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
     }
     if (this.route === 'bookshelf' && snapshot.route !== 'bookshelf' && this.journeys.bookshelfModalVisible()) {
       if (this.shelfMutations.snapshot.importPresentation !== undefined) this.shelfMutations.closeImport();
-      if (this.shelfGroupPresentation.identity.length > 0) this.shelfGroupPresentation.retire();
+      if (this.shelfGroupPresentation.groupIdentity.length > 0) this.shelfGroupPresentation.retire();
     }
     if (this.route === 'detail' && snapshot.route !== 'detail') {
       this.shelfGroupPresentation.retire();
       this.journeys.retireDetailBack();
-    } else if (this.shelfGroupPresentation.identity.length > 0 &&
+    } else if (this.shelfGroupPresentation.groupIdentity.length > 0 &&
       snapshot.route !== 'bookshelf' && snapshot.route !== 'bookshelfMultiSelect' &&
       snapshot.route !== 'detail' && snapshot.route !== 'reading') {
       this.shelfGroupPresentation.retire();
@@ -272,7 +271,7 @@ struct Index {
     const detail = this.presentedReaderDetail();
     return this.route === 'detail' && detail !== undefined && detail.phase !== 'pop' &&
       this.readingMotion.matchesBook() && !this.appReduceMotion && this.journeys.journeyRecoveryInputAllowed() && !this.journeys.hasDetailBack() &&
-      this.shelfGroupPresentation.identity.length === 0;
+      this.shelfGroupPresentation.groupIdentity.length === 0;
   }
 
   @StorageProp('readerAppForeground') @Watch('onSearchVisibilityChanged') private searchAppForeground: boolean = true;
@@ -420,7 +419,7 @@ struct Index {
         detail: this.presentedReaderDetail(), detailMatchesBook: (): boolean => this.readingMotion.matchesBook(),
         detailAboveReader: this.detailAboveReader(),
         foreground: this.searchAppForeground,
-        covered: this.arkWebCapturesInput || this.shelfGroupPresentation.identity.length > 0,
+        covered: this.arkWebCapturesInput || this.shelfGroupPresentation.groupIdentity.length > 0,
         expanded: this.expandedLayout(),
         reduceMotion: this.appReduceMotion, viewportWidth: this.routeViewportWidth(),
         ports: (): RetainedReaderScenePorts => this.journeys.retainedReaderPorts(),
@@ -509,7 +508,7 @@ struct Index {
         AppPrimaryRouteSurface({
           paint: route, scope: this.primaryScope(),
           headerTopSafeInset: this.chromePolicy(route).headerTopSafeInset,
-          presentations: { read: this.shelfRead, mutations: this.shelfMutations, catalog: this.shelfCatalog,
+          presentations: { read: this.shelfRead, mutations: this.shelfMutations,
             search: this.librarySearch, entry: this.readingEntry, detail: this.detailShelf },
           actions: {
             current: (): AppPrimaryScope => this.primaryScope(),
@@ -578,7 +577,7 @@ struct Index {
   private bookshelfContentAcceptsInput(): boolean {
     // Read the root's observed presentations so both rendered input gates update on dismissal.
     const modalVisible = this.shelfMutations.snapshot.importPresentation !== undefined ||
-      this.shelfGroupPresentation.identity.length > 0;
+      this.shelfGroupPresentation.groupIdentity.length > 0;
     return this.journeys.bookshelfContentAcceptsInput(modalVisible);
   }
 
@@ -604,7 +603,7 @@ struct Index {
         canRestoreImportFocus: (): boolean => this.journeys.isInteractiveBookshelfPresentation(
           this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount) &&
           !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
-          this.shelfGroupPresentation.identity.length === 0 &&
+          this.shelfGroupPresentation.groupIdentity.length === 0 &&
           !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible,
         canUseJson: (): boolean => this.journeys.canUseJsonImport(),
         canRestoreJsonFocus: (opening: JsonImportOpening): boolean => this.journeys.canUseJsonImport() &&
@@ -621,7 +620,7 @@ struct Index {
           this.shelfRead.snapshot.visualAdmitted && !this.shelfRead.headerScrolled,
         pageInputEnabled: !this.arkWebCapturesInput && (this.route === 'bookshelf' ? this.bookshelfContentAcceptsInput() :
           this.route === 'detail' ? this.journeys.detailContentIsForeground() :
-          this.shelfGroupPresentation.identity.length === 0 &&
+          this.shelfGroupPresentation.groupIdentity.length === 0 &&
             !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible),
       },
     });

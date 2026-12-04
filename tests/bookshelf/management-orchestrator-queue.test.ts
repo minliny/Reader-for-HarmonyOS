@@ -1,197 +1,133 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { projectOperationFacts } from '../../entry/src/main/ets/app/ReaderOperationFacts.ts';
-import { projectPersistedReceipt } from '../../entry/src/main/ets/app/ReaderPersistedReceiptProjection.ts';
-import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
+import type { JsonObject } from '@reader/core-harmony';
+import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
+import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
+import type { BookGroup, BookshelfManagementData, BookshelfManagementPort } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
+import type { BookshelfManagementMethod, BookshelfManagementMutationState } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
+import type { BookshelfManagementSnapshot } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts';
+import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 
-const sourceRoot = new URL('../../entry/src/main/ets/', import.meta.url);
-const stripped = (relPath: string): string => {
-  const raw = readFileSync(new URL(relPath, sourceRoot), 'utf8');
-  return stripTypeScriptTypes(
-    raw.replace(/^import[^;]*;\s*/gm, '').replace(/^export\s+\{[\s\S]*?\}\s+from[^;]*;\s*/gm, ''),
-  ).replace(/^export /gm, '');
-};
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const adapter = new Map([
+      ['@kit.PerformanceAnalysisKit', 'export const hilog = { warn() {} };'],
+      ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner {}'],
+      ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway {}'],
+      ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
+      ['../../../app/BundledBookSourceSupply', 'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }'],
+    ]).get(specifier) ?? (specifier.startsWith('@ohos.') ? 'export default {};' : undefined);
+    return adapter === undefined ? nextResolve(specifier, context) :
+      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
+  },
+});
+const { BookshelfManagementOrchestrator } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');
+hooks.deregister();
 
-function loadOrchestrator(gatewayStub: Record<string, unknown>, runtimeCurrent: () => boolean = () => true) {
-  class StubRuntimeOwner {
-    static isCurrent() { return runtimeCurrent(); }
-    static current() { return new StubRuntimeOwner(); }
+const NONE: BookshelfManagementMutationState = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
+const FIRST: ShelfBook = { sourceId: 'reader-fixture-A', bookId: 'book', title: 'Book A', author: '', addedAt: 1 };
+const SECOND: ShelfBook = { sourceId: 'reader-fixture-B', bookId: 'book', title: 'Book B', author: '', addedAt: 2 };
+
+class ManagementPort implements BookshelfManagementPort {
+  readonly dispatched: string[] = [];
+  readonly events: string[] = [];
+  readonly groups: BookGroup[] = [];
+  recover?: () => Promise<BookshelfManagementMutationState>;
+  holdWrite?: () => Promise<void>;
+
+  mutationSnapshot(): BookshelfManagementMutationState { return NONE; }
+  async recoverWrites(): Promise<BookshelfManagementMutationState> { return await this.recover?.() ?? NONE; }
+  async load(): Promise<BookshelfManagementData> {
+    this.events.push('read');
+    return { groups: this.groups.slice(), books: [FIRST, SECOND], records: [], totalReadTime: 0, latestReadAt: 0 };
   }
-  class StubBookshelfManagementGateway {
-    constructor() {
-      return gatewayStub;
+  async write(method: BookshelfManagementMethod, params: JsonObject,
+    evidence: ReaderWriteEvidence, admitted: () => boolean): Promise<void> {
+    assert.equal(admitted(), true);
+    evidence.dispatched();
+    if (method === 'book-group.create') {
+      const name = params['groupName'] as string;
+      this.groups.push({ groupId: 1, groupName: name, order: params['order'] as number, show: true, enableRefresh: true });
+      this.events.push('create:' + name);
+    } else if (method === 'book-group.delete') {
+      this.groups.length = 0;
+      this.events.push('delete');
+    } else {
+      assert.equal(method, 'bookshelf.group.assign');
+      this.dispatched.push(params['sourceId'] as string);
+      await this.holdWrite?.();
     }
+    evidence.confirmed();
   }
-  const hilog = { info() {}, warn() {}, error() {}, debug() {} };
-  return new Function(
-    'hilog',
-    'ReaderRuntimeOwner',
-    'ReaderWriteEvidence',
-    'projectOperationFacts',
-    'projectPersistedReceipt',
-    'BookshelfManagementGateway',
-    stripped('features/bookshelf/application/BookshelfManagementOrchestrator.ets') +
-      '; return { BookshelfManagementOrchestrator };',
-  )(
-    hilog,
-    StubRuntimeOwner,
-    ReaderWriteEvidence,
-    projectOperationFacts,
-    projectPersistedReceipt,
-    StubBookshelfManagementGateway,
-  ) as {
-    BookshelfManagementOrchestrator: new (
-      emit: (snap: Record<string, unknown>) => void,
-      isCurrent: () => boolean,
-      owner?: unknown,
-    ) => {
-      attachPresentation(identity: string, emit: (snap: Record<string, unknown>) => void, current: () => boolean): boolean;
-      detachPresentation(identity: string): void;
-      open(identity?: string): void;
-      assignBookGroup(book: Record<string, unknown>, group: string, identity: string): Promise<Record<string, unknown>>;
-      assignBooksGroup(books: Array<Record<string, unknown>>, group: string, identity: string): Promise<Record<string, unknown>>;
-      currentSnapshot(): Record<string, unknown>;
-    };
-  };
+}
+function build(port: ManagementPort) {
+  return new BookshelfManagementOrchestrator(() => {}, () => true, {} as ReaderRuntimeOwner, port, () => true);
 }
 
-test('stale session recoverWrites and assignBooksGroup never overwrite new session receipt or dispatch remaining batch', async () => {
-  const recoverGate = Promise.withResolvers<Record<string, unknown>>();
-  let recoverCalls = 0;
-  let assignCalls = 0;
-  const assignGate1 = Promise.withResolvers<void>();
-
-  const gateway = {
-    mutationSnapshot: () => ({ confirmation: 'idle', blocked: false, canContinueOriginal: false, message: '' }),
-    observeWrites() {},
-    async recoverWrites() {
-      recoverCalls += 1;
-      if (recoverCalls === 1) return await recoverGate.promise;
-      return { confirmation: 'confirmed', blocked: false, canContinueOriginal: false, message: '' };
-    },
-    async load() {
-      return { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 };
-    },
-    async assignGroup() {
-      assignCalls += 1;
-      if (assignCalls === 1) await assignGate1.promise;
-      return {};
-    },
-  };
-
-  const { BookshelfManagementOrchestrator } = loadOrchestrator(gateway);
-  const snapshots: Array<Record<string, unknown>> = [];
-  const orch = new BookshelfManagementOrchestrator((s) => snapshots.push(s), () => true);
-  assert.equal(orch.attachPresentation('id-1', (s) => snapshots.push(s), () => true), true);
-
-  // Start open() in session 1 while recoverWrites is pending.
-  orch.open('id-1');
-  await new Promise((r) => setTimeout(r, 10));
-
-  // Switch presentation (session bumps!) before session 1's recoverWrites settles.
-  orch.detachPresentation('id-1');
-  assert.equal(orch.attachPresentation('id-2', (s) => snapshots.push(s), () => true), true);
-
-  // Stale session 1 recoverWrites resolves with an unknown/pending operationId!
-  recoverGate.resolve({
-    confirmation: 'unknown',
-    blocked: true,
-    canContinueOriginal: true,
-    message: 'stale unknown write',
-    operationId: 'stale-op-1',
-    method: 'book-group.create',
-  });
-  await new Promise((r) => setTimeout(r, 20));
-
-  // Session 2 MUST NOT have received session 1's stale receipt or managementMutation!
-  const snapAfterStale = orch.currentSnapshot();
-  assert.equal(snapAfterStale['receipt'], undefined);
-  assert.equal(snapAfterStale['managementMutation'], undefined);
-
-  // Batch assignBooksGroup: if presentation detaches after book 1, remaining books MUST NOT be dispatched.
-  const books = [
-    { sourceId: 's1', bookId: 'b1', title: 'Book 1', contentKind: 'text', addedAt: 1 },
-    { sourceId: 's1', bookId: 'b2', title: 'Book 2', contentKind: 'text', addedAt: 2 },
-  ];
-  const batchPromise = orch.assignBooksGroup(books, '玄幻', 'id-2');
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(assignCalls, 1);
-  orch.detachPresentation('id-2');
-  assignGate1.resolve();
-  await batchPromise;
-  assert.equal(assignCalls, 1, 'remaining books in retired session must not be dispatched');
+test('a late original receipt is fenced and a retired batch does not dispatch its remaining selections', async () => {
+  const port = new ManagementPort(), owner = build(port);
+  const recoverStarted = Promise.withResolvers<void>(), recover = Promise.withResolvers<BookshelfManagementMutationState>();
+  const dispatchStarted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  port.recover = async () => { recoverStarted.resolve(); return await recover.promise; };
+  owner.attachPresentation('first', () => {}, () => true);
+  owner.open('first');
+  await recoverStarted.promise;
+  owner.detachPresentation('first');
+  const settled = Promise.withResolvers<void>();
+  owner.attachPresentation('next', state => { if (!state.busy) settled.resolve(); }, () => true);
+  recover.resolve({ confirmation: 'unknown', blocked: true, canContinueOriginal: true, message: 'lost', operationId: 'retired' });
+  await settled.promise;
+  assert.equal(owner.currentSnapshot().receipt, undefined);
+  assert.equal(owner.currentSnapshot().managementMutation, undefined);
+  port.holdWrite = async () => { dispatchStarted.resolve(); await release.promise; };
+  const batch = owner.assignBooksGroup([FIRST, SECOND], 'Group', 'next');
+  await dispatchStarted.promise;
+  owner.detachPresentation('next');
+  release.resolve();
+  await batch;
+  assert.deepEqual(port.dispatched, [FIRST.sourceId]);
 });
 
-test('open() does not leave busy stuck true when presentation detaches synchronously during publish', async () => {
-  const gateway = {
-    mutationSnapshot: () => ({ confirmation: 'idle', blocked: false, canContinueOriginal: false, message: '' }),
-    observeWrites() {},
-    async recoverWrites() {
-      return { confirmation: 'confirmed', blocked: false, canContinueOriginal: false, message: '' };
-    },
-    async load() {
-      return { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 };
-    },
-  };
-  const { BookshelfManagementOrchestrator } = loadOrchestrator(gateway);
-  let orch: InstanceType<typeof BookshelfManagementOrchestrator>;
-  let detachOnBusy = false;
-  orch = new BookshelfManagementOrchestrator(() => {}, () => true);
-  orch.attachPresentation('id-1', (snap) => {
-    if (detachOnBusy && snap['busy'] === true) {
-      detachOnBusy = false;
-      orch.detachPresentation('id-1');
+test('a queue reservation suppresses a re-entrant write and a subsequent group deletion reads back in order', async () => {
+  const port = new ManagementPort(), owner = build(port);
+  let finished = Promise.withResolvers<void>(), reentered = false;
+  const emit = (state: BookshelfManagementSnapshot): void => {
+    if (!state.busy && state.receipt?.receipt.readback === 'succeeded') finished.resolve();
+    if (state.busy && !reentered) {
+      reentered = true;
+      void owner.saveGroup('Novel', '0', 0, 'group-editor');
     }
-  }, () => true);
-  detachOnBusy = true;
-  orch.open('id-1');
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(orch.currentSnapshot()['busy'], false);
+  };
+  owner.attachPresentation('group-editor', emit, () => true);
+  void owner.saveGroup('Novel', '0', 0, 'group-editor');
+  await finished.promise;
+  assert.deepEqual(port.events, ['create:Novel', 'read']);
+  assert.equal(owner.currentSnapshot().data.groups[0].groupName, 'Novel');
+  finished = Promise.withResolvers<void>();
+  owner.deleteGroup(1, 'group-editor');
+  await finished.promise;
+  assert.deepEqual(port.events, ['create:Novel', 'read', 'delete', 'read']);
+  assert.deepEqual(owner.currentSnapshot().data.groups, []);
 });
 
-test('writeReservations counter keeps busy=true until all queued writes settle', async () => {
-  const gate1 = Promise.withResolvers<void>();
-  const gate2 = Promise.withResolvers<void>();
-  let callIdx = 0;
-  const gateway = {
-    mutationSnapshot: () => ({ confirmation: 'idle', blocked: false, canContinueOriginal: false, message: '' }),
-    observeWrites() {},
-    async recoverWrites() {
-      return { confirmation: 'confirmed', blocked: false, canContinueOriginal: false, message: '' };
-    },
-    async load() {
-      return { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 };
-    },
-    async assignGroup() {
-      callIdx += 1;
-      if (callIdx === 1) await gate1.promise;
-      else await gate2.promise;
-      return {};
-    },
-  };
-  const { BookshelfManagementOrchestrator } = loadOrchestrator(gateway);
-  const orch = new BookshelfManagementOrchestrator(() => {}, () => true);
-  assert.equal(orch.attachPresentation('id-1', () => {}, () => true), true);
+test('batch grouping preserves the exact composite set and reloads once after its accepted changes', async () => {
+  const port = new ManagementPort(), owner = build(port);
+  owner.attachPresentation('multi-select', () => {}, () => true);
+  const result = await owner.assignBooksGroup([FIRST, FIRST, SECOND], 'Novels', 'multi-select');
+  assert.deepEqual(port.dispatched, [FIRST.sourceId, SECOND.sourceId]);
+  assert.deepEqual(port.events, ['read']);
+  assert.deepEqual(result.batchGroupResults.map(entry => [entry.sourceId, entry.confirmation, entry.readback]), [
+    [FIRST.sourceId, 'confirmed', 'succeeded'], [SECOND.sourceId, 'confirmed', 'succeeded'],
+  ]);
+});
 
-  const book1 = { sourceId: 's1', bookId: 'b1', title: 'B1', contentKind: 'text', addedAt: 1 };
-  const book2 = { sourceId: 's1', bookId: 'b2', title: 'B2', contentKind: 'text', addedAt: 2 };
-  const enqueueWrite = (orch as unknown as {
-    enqueueWrite: (session: number, op: () => Promise<void>) => Promise<void>;
-    session: number;
-  }).enqueueWrite.bind(orch);
-  const session = (orch as unknown as { session: number }).session;
-  const p1 = enqueueWrite(session, async () => { await gateway.assignGroup(book1); });
-  const p2 = enqueueWrite(session, async () => { await gateway.assignGroup(book2); });
-
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(orch.currentSnapshot()['busy'], true);
-  gate1.resolve();
-  await p1;
-  // Write 2 is still pending -> busy MUST remain true!
-  assert.equal(orch.currentSnapshot()['busy'], true);
-  gate2.resolve();
-  await p2;
-  assert.equal(orch.currentSnapshot()['busy'], false);
+test('the batch leaves the remaining selections undispatched after an unknown original', async () => {
+  const port = new ManagementPort(), owner = build(port);
+  port.holdWrite = async () => { throw new Error('simulated write transport loss'); };
+  owner.attachPresentation('multi-select', () => {}, () => true);
+  const result = await owner.assignBooksGroup([FIRST, SECOND], 'Novels', 'multi-select');
+  assert.deepEqual(port.dispatched, [FIRST.sourceId]);
+  assert.equal(result.receipt?.receipt.confirmation, 'unknown');
+  assert.equal(result.mutationBlocked, true);
 });

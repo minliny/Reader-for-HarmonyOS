@@ -1,7 +1,7 @@
 import type { SettingsSection } from '../navigation/ReaderNavigation';
 import { ReaderThemeHost } from '../ReaderThemeHost';
 import type { CommitReadbackSummary } from '../ReaderOperationFacts';
-import { BookshelfSettingsPage } from '../../features/bookshelf/ui/BookshelfSettingsPage';
+import { BookshelfSettingsPage } from '../../features/bookshelf/ui/BookshelfSecondary';
 import { SettingsPage } from '../../features/settings/ui/SettingsPage';
 import type { GeneralSettingsKey, SettingsSnapshot, SettingsOperationProjection, SettingsCacheCleanupSnapshot } from '../../features/settings/application/SettingsGateway';
 import { SettingsPresentation, type SettingsRoute } from '../../features/settings/presentation/SettingsPresentation';

@@ -11,12 +11,14 @@ import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingCommitPorts, ReadingCommitScene } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { CachedChapterRecoveryPorts, ReaderExitRequest, ReadingDirectoryNavigationPorts, ReadingEntryPorts, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { MangaPositionCandidate, MangaPositionHydrator, MangaPositionScene } from '../../features/manga/presentation/MangaPositionHydrator';
-import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
 import type { MangaSourceLogin, MangaSourceLoginScene } from '../../features/manga/presentation/MangaSourceLogin';
 import type { MangaSourceSwitchPresentation, MangaSourceSwitchPorts, MangaSourceSwitchScene } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
-import type { BookshelfMutationPresentation } from '../../features/bookshelf/presentation/BookshelfMutationPresentation';
-import type { BookshelfReadPresentation } from '../../features/bookshelf/presentation/BookshelfReadPresentation';
-import type { BookRemovalDialogPresentation } from '../../features/bookshelf/presentation/BookRemovalDialogPresentation';
+import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
+import type {
+  BookshelfMutationPresentation,
+  BookshelfReadPresentation,
+  BookRemovalDialogPresentation,
+} from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { SharedDownloadOpeningIntent } from '../../features/downloads/presentation/SharedDownloadUiContract';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';

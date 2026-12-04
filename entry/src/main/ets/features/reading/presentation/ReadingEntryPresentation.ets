@@ -2,7 +2,7 @@ import hilog from '@ohos.hilog';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderExitLease } from '../../../app/navigation/ReaderNavigation';
-import type { BookshelfCatalogSeeds } from '../../bookshelf/application/BookshelfCatalogOwner';
+import type { BookshelfCatalogSeeds } from '../../bookshelf/application/BookshelfFlowGateway';
 import type { BookAcquisitionCandidate } from '../application/BookAcquisitionCoordinator';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { errorMessageOf } from '../../../common/ErrorMessage';
