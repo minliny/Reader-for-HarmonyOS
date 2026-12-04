@@ -95,17 +95,6 @@ export interface ReaderDirectoryLoadedPage {
   nodes: ReaderDirectoryNavigationNode[];
 }
 
-export interface ReaderDirectoryPositionPlan {
-  viewId: string;
-  index: number;
-  rowFraction: number;
-  leadingInsetProgress?: number;
-  align: ScrollAlign;
-  currentInset?: number;
-  smooth?: boolean;
-  startAtCatalogTop?: boolean;
-}
-
 export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<ReaderDirectoryNavigationItem> {
   private view: ReaderDirectoryNavigationReady | undefined = undefined;
   private pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
@@ -126,13 +115,12 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
 
   /** Quick changes the containing chrome, never the authoritative Core view. */
   totalCount(): number { return this.view?.visibleTotal ?? 0; }
-  coreIndex(displayIndex: number): number { return displayIndex; }
-  displayIndex(coreIndex: number): number | undefined {
-    return Number.isInteger(coreIndex) && coreIndex >= 0 && coreIndex < this.totalCount() ? coreIndex : undefined;
+  containsIndex(index: number): boolean {
+    return Number.isInteger(index) && index >= 0 && index < this.totalCount();
   }
 
   private requestPage(index: number): void {
-    if (index < 0 || index >= (this.view?.visibleTotal ?? 0)) return;
+    if (!this.containsIndex(index)) return;
     const offset = Math.floor(index / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE;
     const cached = this.pages.get(offset);
     if (cached === undefined) this.admittedPages.delete(offset);
@@ -142,9 +130,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   }
 
   private notifyCoreChanged(index: number): void {
-    const displayIndex = this.displayIndex(index);
-    if (displayIndex === undefined) return;
-    this.notifyDiff([{ type: 'change', index: displayIndex }]);
+    if (this.containsIndex(index)) this.notifyDiff([{ type: 'change', index }]);
   }
 
   currentView(): ReaderDirectoryNavigationReady | undefined { return this.view; }
@@ -164,13 +150,6 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
       if (nodes !== undefined) result.push({ offset, nodes });
     }
     return result;
-  }
-
-  loadedPageAt(index: number): ReaderDirectoryLoadedPage | undefined {
-    const offset = Math.floor(index / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE;
-    if (!this.admittedPages.has(offset)) return undefined;
-    const nodes = this.pages.get(offset);
-    return nodes === undefined ? undefined : { offset, nodes };
   }
 
   loadedItemById(nodeId: string): ReaderDirectoryNavigationItem | undefined {
@@ -215,10 +194,9 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
   }
 
   getData(index: number): ReaderDirectoryNavigationItem {
-    const coreIndex = this.coreIndex(index);
-    const node = this.loadedNode(coreIndex);
-    if (node === undefined) this.requestPage(coreIndex);
-    return { key: node?.nodeId ?? `loading:${coreIndex}`, node, index: coreIndex };
+    const node = this.loadedNode(index);
+    if (node === undefined) this.requestPage(index);
+    return { key: node?.nodeId ?? `loading:${index}`, node, index };
   }
 
   private residentOrderedNodes(): ReaderDirectoryResidentNodes | undefined {
@@ -312,11 +290,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     const needsNotification = new Set<number>(changed);
     page.nodes.forEach((node: ReaderDirectoryNavigationNode, index: number): void => {
       const previous = previousPage?.[index];
-      if (previous?.nodeId === node.nodeId && previous.expanded === node.expanded && previous.title === node.title &&
-        previous.displayTitle === node.displayTitle && previous.isVip === node.isVip && previous.isPay === node.isPay &&
-        previous.contextTitle === node.contextTitle && previous.parentTitle === node.parentTitle &&
-        previous.readableDescendantCount === node.readableDescendantCount && previous.depth === node.depth &&
-        previous.kind === node.kind) return;
+      if (previous !== undefined && previous.nodeId === node.nodeId && !this.directoryNodeChanged(previous, node)) return;
       needsNotification.add(offset + index);
     });
     if (this.inViewport(offset)) {

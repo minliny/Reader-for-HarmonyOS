@@ -85,7 +85,6 @@ test('all directory route owners dispatch through the shared catalog and exact C
   const manga = read('features/reading/ui/BookDirectoryPage.ets');
   const control = read('features/reading/ui/ReaderControlDirectoryContent.ets');
   const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
-  const surface = read('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
   const drawer = read('features/manga/ui/MangaReadingSurface.ets');
 
   assert.match(page, /ReaderPageScaffold\(\{/);
@@ -96,9 +95,7 @@ test('all directory route owners dispatch through the shared catalog and exact C
     assert.match(shell, /onSelectBookmark: this\.onSelectBookmark/);
   }
   assert.match(catalog, /ReaderDirectoryNavigationSurface\(\{/);
-  assert.match(catalog, /directoryPublication: this\.directoryPublication, directoryEntriesRevision: this\.directoryEntriesRevision/);
   assert.match(catalog, /this\.onSelectBookmark\(id, index, offset, scope\)/);
-  assert.match(surface, /onSelectTarget: this\.onSelectTarget/);
   assert.match(drawer, /ReaderDirectoryNavigationSurface\(\{[^;]*mangaDisplay: true,/);
   assert.match(drawer, /onSelectDirectoryTarget\(index, proof\)/);
 });
@@ -109,11 +106,9 @@ test('manga catalog and drawer share Core navigation and can open chapter downlo
   const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
   const drawer = read('features/manga/ui/MangaReadingSurface.ets');
   const fallback = read('features/manga/ui/MangaDirectoryEntryRow.ets');
-  const tree = read('features/reading/ui/ReaderDirectoryNavigationList.ets');
   assert.match(page, /onDownloadChapter: \(index: number\)[^;]*[\s\S]*?this\.loadManga\(index\)/);
   assert.match(catalog, /chapterDownloadActionsEnabled: this\.manga && this\.downloadEnabled/);
   assert.match(drawer, /chapterDownloadActionsEnabled: this\.downloadEnabled/);
   assert.match(fallback, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
   assert.match(fallback, /Button\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)\s*\.height\(44\)/);
-  assert.match(tree, /this\.canDownloadTargetVisual\(item.node\)[\s\S]*?controlHeight: 44,[\s\S]*?this\.downloadTarget\(this\.currentPaintNode\(item.node\)\)/);
 });

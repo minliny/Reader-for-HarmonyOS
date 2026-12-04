@@ -175,7 +175,8 @@ export struct ReaderControlDirectoryContent {
           selectionSemantic: true, primary: this.tab === 'bookmarks', actionEnabled: this.canAct(),
           onAction: (): void => { if (this.canAct()) this.onTabChange('bookmarks'); } });
       }.width('100%').justifyContent(FlexAlign.Center);
-      ReaderCatalogContent({ entries: this.currentDirectoryEntries(), tab: this.tab, opening: this.sessionKey,
+      ReaderCatalogContent({ entries: this.directoryPublication === undefined ? this.entries : [],
+        ownerPublication: this.directoryPublication, ownerRevision: this.directoryEntriesRevision, tab: this.tab, opening: this.sessionKey,
         currentChapterIndex: this.currentChapterIndex, compact: true, rowHeight: this.rowHeight(),
         availableWidth: this.availableWidth, showTools: this.progress >= 1, showLocate: this.progress >= 1,
         mangaSearch: this.mangaSearch, sourceId: this.bookmarkIdentity?.sourceId ?? '', bookId: this.bookmarkIdentity?.bookId ?? '',

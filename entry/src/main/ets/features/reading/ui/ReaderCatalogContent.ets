@@ -14,7 +14,7 @@ import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
 import { readerDirectoryScopeKey, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
-import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
+import { projectReaderDirectoryEntries, readerDirectoryEntryRanks } from '../presentation/ReaderDirectoryProjection';
 import { readerBookmarkEmptyCopy, projectReaderBookmarkRows, readerBookmarkLoadState,
   type ReaderBookIdentity, type ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
@@ -24,11 +24,14 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { ReaderBookmarkRow } from './ReaderBookmarkRow';
+import { readerControlNearestBookmarkRow } from './ReaderControlListPositioning';
 
 @Component
 export struct ReaderCatalogContent {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('onRowsChanged') entries: LocalReadingTocEntry[] = [];
+  ownerPublication: ReaderDirectoryDataPublication | undefined = undefined;
+  @Prop @Watch('onRowsChanged') ownerRevision: number = 0;
   @Prop @Watch('reset') opening: string = '';
   @Prop @Watch('changeTab') tab: string = 'directory';
   @Prop @Watch('onRowsChanged') bookmarkIdentity: ReaderBookIdentity | undefined = undefined;
@@ -80,7 +83,7 @@ export struct ReaderCatalogContent {
   private readonly editingHost = new ReaderEditingVisibility();
   private readonly chapters = new Scroller();
   private readonly bookmarks = new Scroller();
-  private readonly directoryPublication = new ReaderDirectoryDataPublication();
+  private readonly localPublication = new ReaderDirectoryDataPublication();
   private readonly bookmarkRows = new ReaderArrayDataSource<ReaderBookmarkRowModel>();
   private active: boolean = false;
   private layoutReady: boolean = false;
@@ -90,7 +93,7 @@ export struct ReaderCatalogContent {
   private mangaRows: Map<number, MangaDirectoryLayoutRow> = new Map();
   private flatIndices: Map<number, number> = new Map();
   private bookmarksById: Map<string, ReaderBookmarkRowModel> = new Map();
-  private chapterByIndex: Map<number, LocalReadingTocEntry> = new Map();
+  private bookmarkTarget: number = -1;
   private visibleIdentity: string = '';
   private rowRevision: number = 0;
   private pointerMoved: boolean = false;
@@ -115,6 +118,8 @@ export struct ReaderCatalogContent {
 
   private onRowsChanged(): void { this.updateRows(); }
 
+  private publication(): ReaderDirectoryDataPublication { return this.ownerPublication ?? this.localPublication; }
+
   private current(): boolean { return this.active && this.interactionEnabled && (this.inputCurrent?.() ?? true); }
   private editorAllowed(): boolean { return this.active && (this.editorCurrent?.() ?? this.current()); }
   private focusId(): string { return 'reader-directory-filter:' + this.opening; }
@@ -122,47 +127,57 @@ export struct ReaderCatalogContent {
   private updateRows(query: string = this.query, ascending: boolean = this.ascending, scrollTop: boolean = false): void {
     if (!this.active) return;
     const revision = ++this.rowRevision;
-    const entries = this.entries;
     const identity = this.opening;
     const tab = this.tab;
     // The native list invokes @Watch during its render pass. Publish on the next turn.
     setTimeout((): void => {
       if (!this.active || revision !== this.rowRevision || tab !== this.tab || identity !== this.opening) return;
       this.visibleIdentity = identity;
-      this.directoryEntriesRevision = this.directoryPublication.publish(entries);
-      this.chapterByIndex = new Map<number, LocalReadingTocEntry>();
-      for (const entry of entries) this.chapterByIndex.set(entry.index, entry);
-      if (this.manga) this.mangaFacts = mangaDirectoryPresentation(entries);
-      const projected = projectReaderDirectoryEntries(this.manga ? mangaDirectoryContextEntries(entries, this.mangaFacts) : entries,
-        query, ascending, this.manga || this.mangaSearch);
-      if (this.manga) {
-        const chapters = query.trim().length > 0 ? projected : mangaDirectoryVisibleEntries(projected, this.mangaFacts, this.collapsedBranches);
-        const rows = mangaDirectoryEntryRows(chapters, this.mangaFacts, this.availableWidth > 0 && this.availableWidth < 360, 1, this.availableWidth, 0, query);
-        this.mangaRows = new Map<number, MangaDirectoryLayoutRow>();
-        this.flatIndices.clear();
-        const first: LocalReadingTocEntry[] = [];
-        for (const row of rows) {
-          const entry = row.entries[0];
-          if (entry === undefined) continue;
-          for (const child of row.entries) this.flatIndices.set(child.index, first.length);
-          this.mangaRows.set(entry.index, row);
-          first.push(entry);
-        }
-        this.visible = first;
-      } else this.visible = projected;
-      const marks = tab === 'bookmarks' ? projectReaderBookmarkRows(entries, query, this.bookmarkIdentity) : [];
-      this.bookmarksById.clear();
-      for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
-      this.bookmarkRows.replaceRows(marks);
-      this.bookmarkCount = marks.length;
-      this.bookmarkLoading = tab === 'bookmarks' && readerBookmarkLoadState(entries) === 'loading';
+      const publication = this.publication();
+      const dataRevision = this.ownerPublication === undefined ? publication.publish(this.entries) : this.ownerRevision;
+      this.directoryEntriesRevision = dataRevision;
+      const entries = publication.entriesAt(dataRevision);
+      if (tab !== 'bookmarks') this.projectChapters(entries, query, ascending);
+      else {
+        const marks = projectReaderBookmarkRows(entries, query, this.bookmarkIdentity);
+        const ordinals = readerDirectoryEntryRanks(entries);
+        this.bookmarkTarget = readerControlNearestBookmarkRow(marks.map((mark: ReaderBookmarkRowModel) => ({
+          chapterOrdinal: ordinals.get(mark.chapterIndex) ?? -1, chapterOffset: mark.chapterOffset,
+        })), ordinals.get(this.currentChapterIndex) ?? -1) ?? -1;
+        this.bookmarksById.clear();
+        for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
+        this.bookmarkRows.replaceRows(marks);
+        this.bookmarkCount = marks.length;
+        this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
+      }
       if (scrollTop) (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
-      else if (this.deferredEdge !== undefined && this.catalogComplete) {
+      else if (this.deferredEdge !== undefined && this.catalogComplete && tab === 'directory') {
         const edge = this.deferredEdge;
         this.deferredEdge = undefined;
         this.chapters.scrollEdge(edge);
       } else this.placeFlatList();
     }, 0);
+  }
+
+  private projectChapters(entries: LocalReadingTocEntry[], query: string, ascending: boolean): void {
+    if (this.manga) this.mangaFacts = mangaDirectoryPresentation(entries);
+    const projected = projectReaderDirectoryEntries(this.manga ? mangaDirectoryContextEntries(entries, this.mangaFacts) : entries,
+      query, ascending, this.manga || this.mangaSearch);
+    if (this.manga) {
+      const chapters = query.trim().length > 0 ? projected : mangaDirectoryVisibleEntries(projected, this.mangaFacts, this.collapsedBranches);
+      const rows = mangaDirectoryEntryRows(chapters, this.mangaFacts, this.availableWidth > 0 && this.availableWidth < 360, 1, this.availableWidth, 0, query);
+      this.mangaRows = new Map<number, MangaDirectoryLayoutRow>();
+      this.flatIndices.clear();
+      const first: LocalReadingTocEntry[] = [];
+      for (const row of rows) {
+        const entry = row.entries[0];
+        if (entry === undefined) continue;
+        for (const child of row.entries) this.flatIndices.set(child.index, first.length);
+        this.mangaRows.set(entry.index, row);
+        first.push(entry);
+      }
+      this.visible = first;
+    } else this.visible = projected;
   }
 
   private submit(query: string, fromEditor: boolean = false): void {
@@ -206,17 +221,9 @@ export struct ReaderCatalogContent {
   private placeFlatList(): void {
     if (!this.active || !this.layoutReady || this.pointerMoved || this.positioned || this.navigationActive ||
       this.currentChapterIndex < 0 || this.manga && this.locateRevision === 0) return;
-    let index = this.manga ? this.flatIndices.get(this.currentChapterIndex) ?? -1 :
+    const index = this.tab === 'bookmarks' ? this.bookmarkTarget : this.manga ?
+      this.flatIndices.get(this.currentChapterIndex) ?? -1 :
       this.visible.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
-    if (this.tab === 'bookmarks') {
-      index = -1;
-      let distance = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < this.bookmarkRows.totalCount(); i++) {
-        const row = this.bookmarkRows.getData(i);
-        const delta = Math.abs(row.chapterIndex - this.currentChapterIndex);
-        if (delta < distance) { distance = delta; index = i; }
-      }
-    }
     if (index < 0) return;
     try {
       (this.tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollToIndex(index, false, ScrollAlign.CENTER);
@@ -225,8 +232,8 @@ export struct ReaderCatalogContent {
   }
 
   private chapterCurrent(entry: LocalReadingTocEntry): boolean {
-    const current = this.chapterByIndex.get(entry.index);
-    return this.current() && this.visibleIdentity === this.opening && current !== undefined &&
+    const current = this.publication().entryAt(this.directoryEntriesRevision, entry.index);
+    return this.current() && this.tab === 'directory' && this.visibleIdentity === this.opening && current !== undefined &&
       (this.manga ? current.index === entry.index && current.title === entry.title &&
         current.navigable === entry.navigable && current.downloadState === entry.downloadState :
         sameReaderDirectoryData([entry], [current]));
@@ -297,7 +304,7 @@ export struct ReaderCatalogContent {
         interactionEnabled: this.interactionEnabled, inputCurrent: (): boolean => this.current(),
         scroller: this.chapters, rowHeight: this.rowHeight, compactSheet: this.compact,
         mangaDisplay: this.manga, mangaFullCatalog: this.manga && !this.compact, mangaCatalogDisplay: this.manga,
-        directoryPublication: this.directoryPublication, directoryEntriesRevision: this.directoryEntriesRevision,
+        directoryPublication: this.publication(), directoryEntriesRevision: this.directoryEntriesRevision,
         chapterInputCurrent: (entry: LocalReadingTocEntry): boolean => this.chapterCurrent(entry),
         verificationChapterActions: this.verificationActions,
         chapterDownloadEnabled: this.downloadEnabled, chapterDownloadActionsEnabled: this.manga && this.downloadEnabled,
@@ -333,7 +340,7 @@ export struct ReaderCatalogContent {
             ReaderBookmarkRow({ row, actionEnabled: this.current(),
               onSelectBookmark: (id: string, index: number, offset: number, scope?: RemoteReadingPositionScope): void => {
                 const current = this.bookmarksById.get(id);
-                if (!this.current() || this.visibleIdentity !== this.opening || current === undefined ||
+                if (!this.current() || this.tab !== 'bookmarks' || this.visibleIdentity !== this.opening || current === undefined ||
                   current.chapterIndex !== index || current.chapterOffset !== offset ||
                   JSON.stringify(current.positionScope) !== JSON.stringify(scope)) return;
                 if (this.onSelectBookmark !== undefined) this.onSelectBookmark(id, index, offset, scope);

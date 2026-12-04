@@ -62,10 +62,6 @@ export function mangaGridPlacementForNode(
   return state.layoutByNode.get(nodeId);
 }
 
-export function resolveMangaCellColumns(placement: MangaDirectoryNodePlacement | undefined): number {
-  return placement?.columns ?? 1;
-}
-
 export function resolveMangaGridIrregularIndexes(state: MangaGridProjectionState, prefix: number, tail: number): number[] {
   const irregularIndexes = Array.from(state.gridSpans.keys()).map((index: number): number => index + prefix);
   if (prefix === 1) {
