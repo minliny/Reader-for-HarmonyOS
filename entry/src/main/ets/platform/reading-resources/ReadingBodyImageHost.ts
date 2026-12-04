@@ -1,14 +1,14 @@
-import type { MangaPlatformObservation, MangaPlatformObserver, MangaBodyDiagnosticState } from './MangaPlatformObservation';
-import hilog from '@ohos.hilog';
 import { image } from '@kit.ImageKit';
-import util from '@ohos.util';
 import fs from '@ohos.file.fs';
-import { ensureDirectory, sha256Bytes } from './ReadingImageCacheFiles';
+import util from '@ohos.util';
+import xml from '@ohos.xml';
+import url from '@ohos.url';
+import { AsyncSerialLane } from '../../common/AsyncSerialLane';
 import type { JsonObject } from '@reader/core-harmony';
 import { HttpExecuteHost } from '../network/HttpExecuteHost';
-import { readingImageHttpError } from './ReadingImageHttpError';
-import { MangaDisplayRetention, type MangaDisplayInventoryFile } from './MangaDisplayRetention';
-import type { MangaStorageChapter, MangaStorageGrant } from './ReadingImageDiskCache';
+import { ensureDirectory, MAX_READING_IMAGE_BYTES, publishBytes, readBounded, sha256Bytes, sha256Text, statIfPresent, unlinkIfPresent,
+  type MangaStorageChapter, type MangaStorageGrant, type MangaExternalFile } from './ReadingImageDiskCache';
+import type { MangaBodyDiagnosticState, MangaPlatformObservation, MangaPlatformObserver } from './MangaImagePlatform';
 
 export interface MangaImageDecodeProfile {
   format: 'jpeg' | 'png' | 'webp'; encodedWidth?: number; encodedHeight?: number;
@@ -27,247 +27,259 @@ export class ReadingImagePresentationPolicyError extends Error {
   }
 }
 
-export type ReadingBodyImagePayload = {
-  /**
-   * Kept optional for the shared DTO boundary. Production Harmony rendering
-   * uses the file URI below; PixelMaps are decode-time validation/downsample
-   * objects and are released before this payload is published.
-   */
-  pixelMap: image.PixelMap | undefined;
-  /**
-   * Decoded image materialized as an app-cache file. ArkUI renders the body
-   * image from this `file://` URI: on this device Image(PixelMap) mounts but
-   * never paints regardless of how the PixelMap is created, while file-backed
-   * images render through the same loader as resource images.
-   */
-  fileUri: string;
-  width: number;
-  height: number;
-  intrinsicWidth: number;
-  intrinsicHeight: number;
-  regionY?: number;
-  revision: string;
-};
-
-function copyImagePayload(payload: ReadingBodyImagePayload): ReadingBodyImagePayload {
-  return { pixelMap: payload.pixelMap, fileUri: payload.fileUri, width: payload.width, height: payload.height,
-    intrinsicWidth: payload.intrinsicWidth, intrinsicHeight: payload.intrinsicHeight,
-    regionY: payload.regionY, revision: payload.revision };
+export interface ReadingBodyImagePayload {
+  pixelMap: image.PixelMap | undefined; fileUri: string; width: number; height: number;
+  intrinsicWidth: number; intrinsicHeight: number; regionY?: number; revision: string;
 }
 
-type ReadingImageResourceRead = {
-  consumers: Set<() => boolean>;
-  task: Promise<ReadingBodyImagePayload>;
-};
-
-const MAX_READING_IMAGE_BYTES = 16 * 1024 * 1024;
-// MIME base64 may contain line breaks, but must be bounded before trim, regex,
-// or the synchronous platform decoder sees a source-controlled string.
-const MAX_READING_IMAGE_DATA_URI_CHARS = Math.ceil(MAX_READING_IMAGE_BYTES / 3) * 4 + 4096;
 const MAX_READING_IMAGE_PIXELS = 4 * 1024 * 1024;
+const MAX_READING_IMAGE_DIMENSION = 4096;
+const MAX_READING_IMAGE_DATA_URI_CHARS = Math.ceil(MAX_READING_IMAGE_BYTES / 3) * 4 + 4096;
 const MAX_NOVEL_IMAGE_SOURCE_DIMENSION = 16 * 1024;
 const MAX_NOVEL_IMAGE_WORKING_BYTES = 64 * 1024 * 1024;
-const NOVEL_IMAGE_DECODE_CONCURRENCY = 2;
-// Conservative codec-surface admission, independently tunable from the fixed
-// 1Mi-pixel manga output budget. This is not a total-process memory guarantee.
 const MAX_MANGA_DECODE_WORKING_BYTES = 32 * 1024 * 1024;
 const MAX_MANGA_OUTPUT_BYTES = 4 * 1024 * 1024;
-const MAX_READING_IMAGE_DIMENSION = 4096;
 const MAX_READING_DISPLAY_FILE_BYTES = 32 * 1024 * 1024;
-const DISPLAY_CACHE_DIRECTORY = 'reader-body-display-v1';
-const LEGACY_DISPLAY_FILE_PREFIX = 'reading-body-';
-const LEGACY_DISPLAY_TEMP_PREFIX = '.reading-body-tmp-';
+type MangaDisplayPriority = 'foreground' | 'chapter' | 'background' | 'download';
+type MangaDisplayInventoryFile = MangaExternalFile;
+interface MangaDisplayRecord {
+  format: number; key: string; owner: MangaStorageChapter; payload: ReadingBodyImagePayload; fileHash: string; fileBytes: number;
+}
+interface ImageRead { consumers: Set<() => boolean>; promise: Promise<ReadingBodyImagePayload>; }
 
-/**
- * Narrow Host adapter for one body image already admitted by Core.
- *
- * It reuses the production `http.execute` transport and only adds the Host
- * work ArkUI pagination needs: bounded byte validation, intrinsic dimensions,
- * and one materialized display file. Network images use bounded raw bytes;
- * Base64 remains only for explicit data-URI inputs and is never retained in
- * reading-session state. Durable offline bytes remain owned by
- * the narrow ReadingImageDiskCache; this adapter owns no queue or URL
- * semantics.
- */
+class MangaDisplayRetention {
+  private readonly directory: string;
+  private readonly live: (path: string) => boolean;
+  private readonly publishing: AsyncSerialLane = new AsyncSerialLane();
+  private readonly records: util.LRUCache<string, MangaDisplayRecord> = new util.LRUCache<string, MangaDisplayRecord>(128);
+  private readonly active: Set<string> = new Set<string>();
+  constructor(directory: string, live: (path: string) => boolean) { this.directory = directory; this.live = live; }
+
+  key(owner: MangaStorageChapter, source: string, position: number, preview: boolean): Promise<string> {
+    return sha256Text(JSON.stringify(['manga-display-v1', owner.sourceId, owner.bookId, owner.chapterId, owner.contentVersion,
+      source, position, preview]));
+  }
+  private recordPath(key: string): string { return `${this.directory}/manga-display-${key}.json`; }
+  private payloadPath(payload: ReadingBodyImagePayload, key: string): string | undefined {
+    const prefix = `file://${this.directory}/reading-body-manga-${key}-`;
+    return typeof payload?.fileUri === 'string' && payload.fileUri.startsWith(prefix) &&
+      !payload.fileUri.slice(prefix.length).includes('/') ? payload.fileUri.slice(7) : undefined;
+  }
+  private async record(key: string, current: () => boolean): Promise<MangaDisplayRecord | undefined> {
+    const raw = await readBounded(this.recordPath(key), 65536, current, true);
+    if (raw === undefined) return undefined;
+    try {
+      const record = JSON.parse(util.TextDecoder.create('utf-8').decodeToString(raw)) as MangaDisplayRecord;
+      const payload = record.payload, owner = record.owner;
+      return record.format === 1 && record.key === key && /^[0-9a-f]{64}$/.test(record.fileHash) &&
+        Number.isSafeInteger(record.fileBytes) && record.fileBytes > 0 && record.fileBytes <= MAX_READING_DISPLAY_FILE_BYTES &&
+        this.payloadPath(payload, key) !== undefined &&
+        [payload.width, payload.height, payload.intrinsicWidth, payload.intrinsicHeight].every(value => Number.isSafeInteger(value) && value > 0) &&
+        [owner.sourceId, owner.bookId, owner.chapterId, owner.contentVersion].every(value => typeof value === 'string' && value.length > 0) ?
+        record : undefined;
+    } catch (_) { return undefined; }
+  }
+  async lookup(key: string, owner: MangaStorageChapter, current: () => boolean,
+    acquire: (payload: ReadingBodyImagePayload) => void): Promise<ReadingBodyImagePayload | undefined> {
+    return this.publishing.enqueue(async (): Promise<ReadingBodyImagePayload | undefined> => {
+      const record = this.records.get(key) ?? await this.record(key, current);
+      if (record === undefined || !sameDisplayOwner(record.owner, owner)) return undefined;
+      const path = this.payloadPath(record.payload, key);
+      if (path === undefined) return undefined;
+      const bytes = await readBounded(path, MAX_READING_DISPLAY_FILE_BYTES, current);
+      if (bytes === undefined || bytes.length !== record.fileBytes || await sha256Bytes(bytes) !== record.fileHash) return undefined;
+      if (!current()) throw new Error('MANGA_RESOURCE_CANCELLED');
+      this.records.put(key, record);
+      acquire(record.payload);
+      return record.payload;
+    });
+  }
+  async store(key: string, owner: MangaStorageChapter, payload: ReadingBodyImagePayload, current: () => boolean): Promise<MangaDisplayInventoryFile[]> {
+    return this.publishing.enqueue(async (): Promise<MangaDisplayInventoryFile[]> => {
+      const path = this.payloadPath(payload, key);
+      if (path === undefined) throw new Error('MANGA_DISPLAY_IDENTITY');
+      const bytes = await readBounded(path, MAX_READING_DISPLAY_FILE_BYTES, current);
+      if (bytes === undefined) throw new Error('MANGA_DISPLAY_BUDGET');
+      const record: MangaDisplayRecord = { format: 1, key, owner, payload, fileHash: await sha256Bytes(bytes), fileBytes: bytes.length };
+      const destination = this.recordPath(key), temporary = `${this.directory}/.manga-display-${key}.tmp`;
+      this.active.add(temporary);
+      try {
+        await publishBytes(destination, temporary, new util.TextEncoder().encodeInto(JSON.stringify(record)), current);
+        this.records.put(key, record);
+      } finally { this.active.delete(temporary); }
+      return [{ path, owners: [owner], live: this.live(path) }, { path: destination, owners: [owner], live: this.live(path) }];
+    });
+  }
+  private async names(): Promise<string[]> {
+    return (await statIfPresent(this.directory))?.isDirectory() === true ? fs.listFile(this.directory) : [];
+  }
+  private async readInventory(): Promise<MangaDisplayInventoryFile[]> {
+    const names = await this.names(), owners = new Map<string, MangaStorageChapter>();
+    const leased = new Set<string>();
+    for (const name of names) {
+      const key = /^manga-display-([0-9a-f]{64})\.json$/.exec(name)?.[1];
+      if (key === undefined) continue;
+      const found = await this.record(key, (): boolean => true);
+      if (found === undefined) continue;
+      const path = this.payloadPath(found.payload, key);
+      if (path === undefined) continue;
+      owners.set(path, found.owner); owners.set(this.recordPath(key), found.owner);
+      if (this.live(path)) leased.add(this.recordPath(key));
+    }
+    return names.map(name => {
+      const path = `${this.directory}/${name}`, owner = owners.get(path);
+      const file: MangaDisplayInventoryFile = { path, owners: owner === undefined ? [] : [owner],
+        live: this.live(path) || this.active.has(path) || leased.has(path) };
+      return file;
+    });
+  }
+  inventory(): Promise<MangaDisplayInventoryFile[]> {
+    return this.publishing.enqueue(() => this.readInventory());
+  }
+  async remove(owner: MangaStorageChapter, files: MangaDisplayInventoryFile[], current: () => Promise<boolean>): Promise<boolean> {
+    return this.publishing.enqueue(async (): Promise<boolean> => {
+      const snapshot = await this.readInventory();
+      const selected = snapshot.filter(file => files.some(old => old.path === file.path));
+      if (selected.some(file => file.live || file.owners.length !== 1 || !sameDisplayOwner(owner, file.owners[0]))) return false;
+      for (const file of selected.filter(item => !item.path.endsWith('.json')).concat(selected.filter(item => item.path.endsWith('.json')))) {
+        if (!await current() || this.live(file.path)) return false;
+        await unlinkIfPresent(file.path);
+      }
+      this.records.clear();
+      return true;
+    });
+  }
+  async clearOrphans(current: () => boolean): Promise<number> {
+    return this.publishing.enqueue(async (): Promise<number> => {
+      let removed = 0;
+      for (const file of await this.readInventory()) {
+        if (!current()) return removed;
+        const name = file.path.slice(this.directory.length + 1);
+        if (!file.live && file.owners.length === 0 && /^\.(reading-body-tmp-|manga-display-)[0-9a-f]{64}(?:-[0-9]+|\.tmp)$/.test(name) &&
+          !this.live(file.path)) {
+          await unlinkIfPresent(file.path);
+          removed++;
+        }
+      }
+      return removed;
+    });
+  }
+}
+function sameDisplayOwner(left: MangaStorageChapter, right: MangaStorageChapter): boolean {
+  return left.sourceId === right.sourceId && left.bookId === right.bookId && left.chapterId === right.chapterId &&
+    left.contentVersion === right.contentVersion;
+}
+
 export class ReadingBodyImageHost {
+  static readonly instance: ReadingBodyImageHost = new ReadingBodyImageHost();
+  private readonly displayFileReferences: Map<string, number> = new Map<string, number>();
+  private readonly writes: AsyncSerialLane = new AsyncSerialLane();
+  private readonly novelLanes: AsyncSerialLane[] = [new AsyncSerialLane(), new AsyncSerialLane()];
+  private readonly resourceReads: Map<string, ImageRead> = new Map<string, ImageRead>();
+  private readonly liveWrites: Set<string> = new Set<string>();
+  private readonly removals: Map<string, Promise<void>> = new Map<string, Promise<void>>();
+  private serial: number = 0;
+  private generation: number = 0;
+  private directory: string = '';
+  private mangaDirectory: string = '';
+  private retention: MangaDisplayRetention | undefined;
   private diagnosticObserver: MangaPlatformObserver | undefined;
-  attachDiagnosticObserver(observer: MangaPlatformObserver, debug: boolean = false, buildMode: string = ''): () => void {
-    if (debug !== true || buildMode !== 'debug' || this.diagnosticObserver !== undefined) throw new Error('MANGA_DIAGNOSTIC_UNAVAILABLE');
+  private mangaMetadataInspector: MangaImageMetadataInspector | undefined;
+  private readonly mangaMetadataProofs: util.LRUCache<string, MangaImageMetadataProof> = new util.LRUCache<string, MangaImageMetadataProof>(128);
+  private mangaMetadataProofEpoch: number = 0;
+  private mangaMetadataGeneration: number = 0;
+  private reserve: ((chapter: MangaStorageChapter, bytes: number, priority: MangaDisplayPriority) => Promise<{ release(): void }>) | undefined;
+  private publish: ((files?: MangaDisplayInventoryFile[]) => Promise<void>) | undefined;
+
+  attachDiagnosticObserver(observer: MangaPlatformObserver, debug: boolean = false, mode: string = ''): () => void {
+    if (!debug || mode !== 'debug' || this.diagnosticObserver !== undefined) throw new Error('MANGA_DIAGNOSTIC_UNAVAILABLE');
     this.diagnosticObserver = observer;
     return (): void => { if (this.diagnosticObserver === observer) this.diagnosticObserver = undefined; };
   }
-  diagnosticState(debug: boolean = false, buildMode: string = ''): MangaBodyDiagnosticState {
-    if (debug !== true || buildMode !== 'debug') throw new Error('MANGA_DIAGNOSTIC_UNAVAILABLE');
+  diagnosticState(debug: boolean = false, mode: string = ''): MangaBodyDiagnosticState {
+    if (!debug || mode !== 'debug') throw new Error('MANGA_DIAGNOSTIC_UNAVAILABLE');
     let leases = 0;
-    for (const value of this.displayFileReferences.values()) leases += value;
-    return { files: this.displayFileReferences.size, leases, writes: this.displayFileWrites.size,
-      removals: this.displayFileRemovals.size, reads: this.resourceReads.size };
+    for (const count of this.displayFileReferences.values()) leases += count;
+    return { files: this.displayFileReferences.size, leases, writes: this.liveWrites.size, removals: this.removals.size, reads: this.resourceReads.size };
   }
   private observeDiagnostic(event: MangaPlatformObservation): void {
-    try { this.diagnosticObserver?.(event); } catch (_) { /* Diagnostics cannot change ownership or decoding. */ }
+    try { this.diagnosticObserver?.(event); } catch (_) { /* Diagnostic consumers do not own display work. */ }
   }
-  private mangaMetadataInspector: MangaImageMetadataInspector | undefined;
-  private mangaMetadataProofs: util.LRUCache<string, MangaImageMetadataProof> | undefined;
-  private mangaMetadataGeneration: number = 0;
-  private mangaMetadataProofEpoch: number = 0;
-
-  trimMangaMetadataProofs(): void {
-    this.mangaMetadataProofEpoch++;
-    this.mangaMetadataProofs?.clear();
-  }
-
   setMangaMetadataInspector(inspector?: MangaImageMetadataInspector): void {
-    this.mangaMetadataGeneration++;
-    this.trimMangaMetadataProofs();
+    this.mangaMetadataGeneration++; this.trimMangaMetadataProofs();
     this.mangaMetadataInspector = inspector;
-    if (inspector !== undefined && this.mangaMetadataProofs === undefined) this.mangaMetadataProofs = new util.LRUCache<string, MangaImageMetadataProof>(128);
   }
-
-  static readonly instance: ReadingBodyImageHost = new ReadingBodyImageHost();
-  private displayCacheDir: string | undefined = undefined;
-  private mangaDisplayDir: string | undefined = undefined;
-  private mangaTemporaryRecoveryEnabled: boolean = false;
-  private readonly displayFileReferences: Map<string, number> = new Map<string, number>();
-  private readonly displayFileWrites: Map<string, Promise<void>> = new Map<string, Promise<void>>();
-  private readonly displayTemporaryFiles: Set<string> = new Set<string>();
-  private readonly displayFileRemovals: Map<string, Promise<void>> = new Map<string, Promise<void>>();
-  // These are aliases of live display-file references, not another cache:
-  // the last session owner releases both the file and every resource alias.
-  private readonly resourcePayloads: Map<string, ReadingBodyImagePayload> = new Map<string, ReadingBodyImagePayload>();
-  private readonly resourceReads: Map<string, ReadingImageResourceRead> = new Map<string, ReadingImageResourceRead>();
-  private resourceGeneration: number = 0;
-  private displayCacheCleanupGeneration: number = 0;
-  private nextTemporaryFile: number = 0;
-  private novelDecodeActive: number = 0;
-  private readonly novelDecodeWaiters = new Array<() => void>();
-  private mangaDisplay: MangaDisplayRetention | undefined;
-  private mangaDisplayReserve: ((chapter: MangaStorageChapter, bytes: number, priority: 'foreground' | 'chapter' | 'background' | 'download') => Promise<{ release(): void }>) | undefined;
-  private mangaDisplayPublication: ((files?: MangaDisplayInventoryFile[]) => Promise<void>) | undefined;
-
-  setMangaDisplayReserve(reserve: (chapter: MangaStorageChapter, bytes: number,
-    priority: 'foreground' | 'chapter' | 'background' | 'download') => Promise<{ release(): void }>): void {
-    this.mangaDisplayReserve = reserve;
+  trimMangaMetadataProofs(): void { this.mangaMetadataProofEpoch++; this.mangaMetadataProofs.clear(); }
+  setMangaDisplayReserve(reserve: (chapter: MangaStorageChapter, bytes: number, priority: MangaDisplayPriority) => Promise<{ release(): void }>): void {
+    this.reserve = reserve;
   }
-
-  setMangaDisplayPublication(publish: (files?: MangaDisplayInventoryFile[]) => Promise<void>): void {
-    this.mangaDisplayPublication = publish;
+  setMangaDisplayPublication(publish: (files?: MangaDisplayInventoryFile[]) => Promise<void>): void { this.publish = publish; }
+  configureDisplayCache(cacheDir: string): void {
+    if (cacheDir.trim().length === 0) throw new Error('READING_IMAGE_DISPLAY_DIRECTORY');
+    this.releaseAllDisplayFiles();
+    this.directory = `${cacheDir}/reader-body-display-v1`;
+    this.configureRetention(this.directory);
   }
-
-  async mangaDisplayInventory(): Promise<MangaDisplayInventoryFile[]> {
-    await this.recoverMangaTemporaryFiles();
-    return this.mangaDisplay?.inventory() ?? [];
-  }
-
-  private async recoverMangaTemporaryFiles(): Promise<void> {
-    const directory = this.mangaDisplayDir;
-    const generation = this.resourceGeneration;
-    const retention = this.mangaDisplay;
-    const current = (): boolean => this.mangaTemporaryRecoveryEnabled && generation === this.resourceGeneration &&
-      directory === this.mangaDisplayDir && retention === this.mangaDisplay;
-    if (directory === undefined || !current()) return;
-    let entries: string[];
-    try { entries = await fs.listFile(directory); }
-    catch (error) {
-      const code = (error as { code?: number | string } | undefined)?.code;
-      if (code === 13900002 || code === 'ENOENT') return;
-      throw error;
-    }
-    // In the dedicated filesDir namespace these exact names are created only
-    // by Body's disposable derived write path. Unknown payloads and sidecars
-    // are not inferred disposable from a missing ownership record.
-    for (const name of entries) {
-      if (!/^\.reading-body-tmp-[0-9a-f]{64}-[1-9][0-9]*$/.test(name)) continue;
-      const path = `${directory}/${name}`;
-      if (!current() || this.displayTemporaryFiles.has(path) || this.displayFileReferences.has(path) || this.displayFileWrites.has(path)) continue;
-      await this.removeDisplayFile(path, current);
-    }
-  }
-
-  /** Manga persistent display files belong to the shared files budget. Novel
-   * transient display files continue to use the existing app cache folder. */
   configureMangaDisplayCache(filesDir: string): void {
     if (filesDir.trim().length === 0) throw new Error('MANGA_DISPLAY_DIRECTORY_REQUIRED');
-    const directory = `${filesDir}/reader-manga-display-v1`;
-    this.mangaDisplayDir = directory;
-    this.mangaTemporaryRecoveryEnabled = true;
-    this.mangaDisplay = new MangaDisplayRetention(directory, sha256Bytes,
-      (path: string): boolean => this.displayFileReferences.has(path) || this.displayFileWrites.has(path) || this.displayTemporaryFiles.has(path));
+    this.configureRetention(`${filesDir}/reader-manga-display-v1`);
   }
-
+  private configureRetention(directory: string): void {
+    this.mangaDirectory = directory;
+    this.retention = new MangaDisplayRetention(directory, (path: string): boolean =>
+      this.displayFileReferences.has(path) || this.liveWrites.has(path));
+  }
+  async mangaDisplayInventory(): Promise<MangaDisplayInventoryFile[]> { return this.retention?.inventory() ?? []; }
   async removeMangaDisplay(grant: MangaStorageGrant, files: MangaDisplayInventoryFile[]): Promise<boolean> {
-    return this.mangaDisplay?.remove(grant, files) ?? true;
+    return this.retention?.remove(grant, files, async (): Promise<boolean> => true) ?? true;
+  }
+  async removeMangaDerived(owner: MangaStorageChapter, files: MangaDisplayInventoryFile[], current: () => Promise<boolean>): Promise<boolean> {
+    return this.retention?.remove(owner, files, current) ?? true;
+  }
+  async clearOrphanMangaDisplay(current?: () => boolean): Promise<number> {
+    return this.retention?.clearOrphans(current ?? ((): boolean => true)) ?? 0;
   }
 
-  async removeMangaDerived(chapter: MangaStorageChapter, files: MangaDisplayInventoryFile[],
-    current: () => Promise<boolean>): Promise<boolean> {
-    return this.mangaDisplay?.remove(chapter, files, current) ?? true;
-  }
-
-  async loadMangaBytes(bytes: Uint8Array, chapter: MangaStorageChapter, isCurrent?: () => boolean,
-    mangaPosition: number = 0, mangaPreview: boolean = false,
-    priority: 'foreground' | 'chapter' | 'background' | 'download' = 'foreground',
-    precomputedByteHash?: string): Promise<ReadingBodyImagePayload> {
-    const generation = this.resourceGeneration;
-    const retention = this.mangaDisplay;
-    const reserve = this.mangaDisplayReserve;
-    const publish = this.mangaDisplayPublication;
-    const current = (): boolean => generation === this.resourceGeneration &&
-      retention === this.mangaDisplay && reserve === this.mangaDisplayReserve && isCurrent?.() !== false;
+  async loadMangaBytes(bytes: Uint8Array, owner: MangaStorageChapter, admitted?: () => boolean, position: number = 0,
+    preview: boolean = false, priority: MangaDisplayPriority = 'foreground', digest?: string): Promise<ReadingBodyImagePayload> {
+    const generation = this.generation, retention = this.retention, reserve = this.reserve;
+    const current = (): boolean => generation === this.generation && retention === this.retention && reserve === this.reserve && admitted?.() !== false;
     this.assertCurrent(current);
     if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
     if (retention === undefined) throw new Error('MANGA_DISPLAY_UNAVAILABLE');
-    const byteHash = precomputedByteHash ?? await sha256Bytes(bytes);
-    const key = await retention.key(chapter, byteHash, mangaPosition, mangaPreview);
-    const cached = await retention.lookup(key, chapter, current, (payload: ReadingBodyImagePayload): void => {
-      const path = this.pathFromFileUri(payload.fileUri);
-      if (path === undefined) throw new Error('MANGA_DISPLAY_IDENTITY');
-      this.displayFileReferences.set(path, (this.displayFileReferences.get(path) ?? 0) + 1);
-    });
-    if (cached !== undefined) {
-      try { this.assertCurrent(current); }
-      catch (error) { this.release(cached.fileUri); throw error; }
-      return cached;
-    }
-    // A cache miss can return after its Runtime has begun closing and the
-    // singleton has been rebound. Never enter the successor's reserve lane.
+    const hash = digest ?? await sha256Bytes(bytes);
+    const key = await retention.key(owner, hash, position, preview);
+    const cached = await retention.lookup(key, owner, current, (payload: ReadingBodyImagePayload): void => this.retain(payload.fileUri.slice(7)));
+    if (cached !== undefined) return cached;
     this.assertCurrent(current);
-    // An unscaled small image reuses its bounded encoded original; a tile
-    // packs at most the existing 1Mi-pixel output plus metadata overhead.
-    const reservation = await reserve?.(chapter,
-      Math.max(bytes.byteLength, MAX_MANGA_OUTPUT_BYTES) + 65536, priority);
+    const reservation = await reserve?.(owner, Math.max(bytes.length, MAX_MANGA_OUTPUT_BYTES) + 65536, priority);
     let payload: ReadingBodyImagePayload | undefined;
     try {
-      payload = await this.decodeBytes(bytes, current, mangaPosition, mangaPreview, key, byteHash);
-      const files = await retention.store(key, chapter, payload, current);
-      await publish?.(files);
+      payload = await this.decodeBytes(bytes, current, position, preview, key, hash);
+      const files = await retention.store(key, owner, payload, current);
+      await this.publish?.(files);
+      this.assertCurrent(current);
       return payload;
     } catch (error) {
-      await publish?.();
       if (payload !== undefined) this.release(payload.fileUri);
+      await this.publish?.();
       throw error;
     } finally { reservation?.release(); }
   }
 
-  /** Prepare bounded regions sequentially, then release their in-memory
-   * leases. Persistent display proofs remain under the shared disk budget. */
-  async prepareMangaDisplay(bytes: Uint8Array, chapter: MangaStorageChapter, current: () => boolean,
-    priority: 'foreground' | 'chapter' | 'background' | 'download',
+  async prepareMangaDisplay(bytes: Uint8Array, owner: MangaStorageChapter, current: () => boolean, priority: MangaDisplayPriority,
     onPrepared?: (payload: ReadingBodyImagePayload, position: number) => void): Promise<void> {
-    const byteHash = await sha256Bytes(bytes);
-    const header = await this.loadMangaBytes(bytes, chapter, current, 0, false, priority, byteHash);
-    const width = header.intrinsicWidth, height = header.intrinsicHeight;
-    try { onPrepared?.(header, 0); }
-    finally { this.release(header.fileUri); }
-    const tileHeight = Math.min(height, 2048, Math.max(1, Math.floor(1024 * 1024 / width)));
-    for (let y = tileHeight; y < height; y += tileHeight) {
-      this.assertCurrent(current);
-      const tile = await this.loadMangaBytes(bytes, chapter, current, y / height, false, priority, byteHash);
-      try { onPrepared?.(tile, y / height); }
-      finally { this.release(tile.fileUri); }
+    const hash = await sha256Bytes(bytes);
+    let height = 1, step = 1;
+    for (let y = 0; y < height; y += step) {
+      const position = y / height;
+      const payload = await this.loadMangaBytes(bytes, owner, current, position, false, priority, hash);
+      height = payload.intrinsicHeight;
+      step = Math.min(height, 2048, Math.max(1, Math.floor(1024 * 1024 / payload.intrinsicWidth)));
+      try { onPrepared?.(payload, position); } finally { this.release(payload.fileUri); }
     }
   }
 
-  /** Fetch bounded response bytes without allocating a PixelMap. */
   async fetchRequestBytes(
     request: JsonObject,
     isCurrent?: () => boolean,
@@ -328,162 +340,130 @@ export class ReadingBodyImageHost {
     return this.decodeBytes(bytes, isCurrent, mangaPosition, mangaPreview);
   }
 
-  /** Share an immutable local resource across active page/chapter owners.
-   * Each caller receives its own existing display-file lease. Cancelling one
-   * caller cannot cancel another, and no pixels survive the last lease. */
-  async loadResource(resourceKey: string, readBytes: (current: () => boolean) => Promise<Uint8Array>,
-    isCurrent?: () => boolean): Promise<ReadingBodyImagePayload> {
-    this.assertCurrent(isCurrent);
-    const generation = this.resourceGeneration;
-    const current = (): boolean => generation === this.resourceGeneration && isCurrent?.() !== false;
-    const retained = this.resourcePayloads.get(resourceKey);
-    if (retained !== undefined && this.retainPayload(retained)) return copyImagePayload(retained);
-    let reading = this.resourceReads.get(resourceKey);
-    if (reading === undefined) {
+
+  async loadResource(key: string, readBytes: (current: () => boolean) => Promise<Uint8Array>, admitted?: () => boolean): Promise<ReadingBodyImagePayload> {
+    const generation = this.generation;
+    const current = (): boolean => generation === this.generation && admitted?.() !== false;
+    this.assertCurrent(current);
+    let read = this.resourceReads.get(key);
+    if (read === undefined) {
       const consumers = new Set<() => boolean>();
-      consumers.add(current);
-      const active = (): boolean => generation === this.resourceGeneration &&
-        Array.from(consumers).some((consumer: () => boolean): boolean => consumer());
-      const task = readBytes(active).then((bytes: Uint8Array): Promise<ReadingBodyImagePayload> =>
-        this.loadBytes(bytes, active));
-      reading = { consumers, task };
-      this.resourceReads.set(resourceKey, reading);
-    } else reading.consumers.add(current);
+      const active = (): boolean => generation === this.generation && Array.from(consumers).some(consumer => consumer());
+      const promise = Promise.resolve().then(() => readBytes(active)).then(bytes => this.loadBytes(bytes, active));
+      read = { consumers, promise }; this.resourceReads.set(key, read);
+    }
+    read.consumers.add(current);
     let payload: ReadingBodyImagePayload | undefined;
     try {
-      payload = await reading.task;
+      payload = await read.promise;
       this.assertCurrent(current);
-      if (!this.retainPayload(payload)) throw new Error('reading body image resource was released');
-      this.resourcePayloads.set(resourceKey, payload);
-      return copyImagePayload(payload);
+      this.retain(payload.fileUri.slice(7));
+      return payload;
     } finally {
-      reading.consumers.delete(current);
-      if (reading.consumers.size === 0) {
-        if (this.resourceReads.get(resourceKey) === reading) this.resourceReads.delete(resourceKey);
-        // The shared operation holds one lease until every waiting caller
-        // has acquired its own reference or observed cancellation.
-        if (payload !== undefined) this.release(payload.fileUri, payload.pixelMap);
+      read.consumers.delete(current);
+      if (read.consumers.size === 0) {
+        if (this.resourceReads.get(key) === read) this.resourceReads.delete(key);
+        if (payload !== undefined) this.release(payload.fileUri);
       }
     }
   }
-
-  private retainPayload(payload: ReadingBodyImagePayload): boolean {
-    const path = this.pathFromFileUri(payload.fileUri);
-    if (path === undefined) return false;
-    const references = this.displayFileReferences.get(path);
-    if (references === undefined) return false;
-    this.displayFileReferences.set(path, references + 1);
-    return true;
+  private retain(path: string): void {
+    this.displayFileReferences.set(path, (this.displayFileReferences.get(path) ?? 0) + 1);
   }
-
-  /** Borrow another lease from an already live immutable display descriptor.
-   * The chapter owner, not a PixelMap cache, keeps its physical file alive. */
   retainMangaDisplay(payload: ReadingBodyImagePayload): ReadingBodyImagePayload | undefined {
-    if (payload.pixelMap !== undefined || !this.retainPayload(payload)) return undefined;
-    return copyImagePayload(payload);
+    const path = payload.fileUri.slice(7);
+    if (payload.pixelMap !== undefined || !this.displayFileReferences.has(path)) return undefined;
+    this.retain(path);
+    return payload;
   }
-
-  /** Decode-validate one offline resource without creating a display file. */
-  async validateBytes(bytes: Uint8Array, isCurrent?: () => boolean, mangaPosition?: number): Promise<void> {
-    this.assertCurrent(isCurrent);
-    if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) {
-      throw new Error(`reading body image must contain 1..${MAX_READING_IMAGE_BYTES} bytes`);
+  release(uri: string, map?: image.PixelMap): void {
+    if (map !== undefined) void map.release().catch((): void => {});
+    if (!uri.startsWith('file://')) return;
+    const path = uri.slice(7), count = this.displayFileReferences.get(path);
+    if (count === undefined) return;
+    if (count > 1) this.displayFileReferences.set(path, count - 1);
+    else {
+      this.displayFileReferences.delete(path);
+      if (!path.startsWith(`${this.mangaDirectory}/reading-body-manga-`)) this.remove(path);
     }
-    await this.withDecodedPixelMap(bytes, isCurrent, async (): Promise<void> => undefined, mangaPosition);
   }
-
-  /** Release one acquired display URI after its reading-session owner evicts it. */
-  release(fileUri: string, pixelMap?: image.PixelMap): void {
-    if (pixelMap !== undefined) {
-      try {
-        pixelMap.release();
-      } catch (_) {
-        // Compatibility-only native handles remain best-effort/idempotent.
-      }
-    }
-    const path = this.pathFromFileUri(fileUri);
-    if (path === undefined) {
-      return;
-    }
-    const references = this.displayFileReferences.get(path);
-    if (references === undefined) {
-      return;
-    }
-    if (references > 1) {
-      this.displayFileReferences.set(path, references - 1);
-      return;
-    }
-    this.displayFileReferences.delete(path);
-    for (const [key, payload] of this.resourcePayloads) {
-      if (payload.fileUri === fileUri) this.resourcePayloads.delete(key);
-    }
-    if (!this.mangaDisplay?.isRetained(path)) this.removeDisplayFile(path);
-  }
-
-  /** Ability teardown fallback for resources whose UI owner was interrupted. */
   releaseAllDisplayFiles(): void {
-    this.resourceGeneration += 1;
-    this.mangaMetadataGeneration++;
-    this.trimMangaMetadataProofs();
-    this.resourcePayloads.clear();
-    this.resourceReads.clear();
-    for (const path of this.displayFileReferences.keys()) {
-      if (!this.mangaDisplay?.isRetained(path)) this.removeDisplayFile(path);
-    }
+    this.generation++; this.mangaMetadataGeneration++; this.trimMangaMetadataProofs(); this.resourceReads.clear();
+    for (const path of this.displayFileReferences.keys())
+      if (!path.startsWith(`${this.mangaDirectory}/reading-body-manga-`)) this.remove(path);
     this.displayFileReferences.clear();
   }
-
-  private async decodeBytes(
-    bytes: Uint8Array,
-    isCurrent?: () => boolean,
-    mangaPosition?: number,
-    mangaPreview: boolean = false,
-    mangaDisplayKey?: string,
-    precomputedByteHash?: string,
-  ): Promise<ReadingBodyImagePayload> {
-    const generation = this.resourceGeneration;
-    const current = (): boolean => generation === this.resourceGeneration && isCurrent?.() !== false;
-    this.assertCurrent(current);
-    if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) {
-      throw new Error(`reading body image must contain 1..${MAX_READING_IMAGE_BYTES} bytes`);
-    }
-    const byteHash = precomputedByteHash ?? await sha256Bytes(bytes);
-    this.assertCurrent(current);
-    return this.withDecodedPixelMap(bytes, current, async (
-      pixelMap: image.PixelMap,
-      width: number,
-      height: number,
-      downsampled: boolean,
-      intrinsicWidth: number,
-      intrinsicHeight: number,
-      regionY?: number,
-    ): Promise<ReadingBodyImagePayload> => {
-      const hash = mangaPreview ? `${byteHash}-preview` : regionY === undefined ? byteHash : `${byteHash}-region-${regionY}`;
-      this.assertCurrent(current);
-      const fileUri = await this.materializeDisplayFile(bytes, pixelMap, width, height, hash, downsampled, generation, mangaDisplayKey);
-      try {
-        this.assertCurrent(current);
-      } catch (error) {
-        this.release(fileUri);
-        throw error;
-      }
-      return {
-        pixelMap: undefined,
-        fileUri,
-        width,
-        height,
-        intrinsicWidth,
-        intrinsicHeight,
-        regionY,
-        revision: `body-image-v2:${width}x${height}:${hash}`,
-      };
-    }, mangaPosition, byteHash, mangaPreview);
+  private remove(path: string): void {
+    const task = this.writes.enqueue(async (): Promise<void> => {
+      if (!this.displayFileReferences.has(path)) await unlinkIfPresent(path);
+    }).catch((): void => {});
+    this.removals.set(path, task);
+    void task.then((): void => { if (this.removals.get(path) === task) this.removals.delete(path); });
+  }
+  private assertCurrent(current?: () => boolean): void {
+    if (current?.() === false) throw new Error('MANGA_RESOURCE_CANCELLED');
   }
 
-  /** Native format/frame checks remain authoritative. EXIF absence is proven
-   * by Core's fixed OSS parser, because platform error 62980123 also covers
-   * malformed EXIF and cannot safely be treated as "no orientation".
-   */
+  async validateBytes(bytes: Uint8Array, current?: () => boolean, position?: number): Promise<void> {
+    this.assertCurrent(current);
+    if (bytes.length < 1 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
+    const work = (): Promise<void> => this.withDecodedPixelMap(bytes, current, async (): Promise<void> => {}, position);
+    if (position === undefined) await this.novelLanes[++this.serial % 2].enqueue(work);
+    else await work();
+  }
+  private async decodeBytes(bytes: Uint8Array, admitted?: () => boolean, position?: number, preview: boolean = false,
+    mangaKey?: string, digest?: string): Promise<ReadingBodyImagePayload> {
+    const generation = this.generation;
+    const current = (): boolean => generation === this.generation && admitted?.() !== false;
+    this.assertCurrent(current);
+    if (bytes.length < 1 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
+    const hash = digest ?? await sha256Bytes(bytes);
+    const work = (): Promise<ReadingBodyImagePayload> =>
+      this.withDecodedPixelMap(bytes, current, async (pixel: image.PixelMap, width: number, height: number, changed: boolean,
+        intrinsicWidth: number, intrinsicHeight: number, regionY?: number): Promise<ReadingBodyImagePayload> => {
+        const key = preview ? `${hash}-preview` : regionY === undefined ? hash : `${hash}-region-${regionY}`;
+        const prefix = mangaKey === undefined ? `${this.directory}/reading-body-g${generation}-${width}x${height}-${key}` :
+          `${this.mangaDirectory}/reading-body-manga-${mangaKey}-${width}x${height}`;
+        const ext = changed || bytes[0] === 0x89 ? 'png' : bytes[0] === 0xff ? 'jpg' : bytes[0] === 0x52 ? 'webp' : 'img';
+        const path = `${prefix}.${ext}`;
+        await this.writeDisplay(path, mangaKey ?? hash, bytes, pixel, changed, current);
+        return { pixelMap: undefined, fileUri: `file://${path}`, width, height, intrinsicWidth, intrinsicHeight, regionY,
+          revision: `body-image-v2:${width}x${height}:${key}` };
+      }, position, hash, preview);
+    return position === undefined ? this.novelLanes[++this.serial % 2].enqueue(work) : work();
+  }
+  private async writeDisplay(path: string, hash: string, bytes: Uint8Array, pixel: image.PixelMap, pack: boolean,
+    current: () => boolean): Promise<void> {
+    const directory = path.slice(0, path.lastIndexOf('/'));
+    if (directory.length === 0) throw new Error('READING_IMAGE_DISPLAY_DIRECTORY');
+    await this.writes.enqueue(async (): Promise<void> => {
+      this.assertCurrent(current);
+      if (this.displayFileReferences.has(path)) { this.retain(path); return; }
+      const temporary = `${directory}/.reading-body-tmp-${hash}-${++this.serial}`;
+      this.liveWrites.add(path); this.liveWrites.add(temporary);
+      try {
+        await ensureDirectory(directory);
+        if (pack) {
+          const packer = image.createImagePacker();
+          this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'packer' });
+          try {
+            const file = await fs.open(temporary, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+            try { await packer.packToFile(pixel, file.fd, { format: 'image/png', quality: 100 }); }
+            finally { await fs.close(file); }
+            const size = (await fs.stat(temporary)).size;
+            if (size < 1 || size > MAX_READING_DISPLAY_FILE_BYTES) throw new Error('MANGA_DISPLAY_BUDGET');
+            this.assertCurrent(current);
+            await fs.rename(temporary, path);
+          } catch (error) {
+            await unlinkIfPresent(temporary).catch((): void => {});
+            throw error;
+          } finally { await this.releaseNative('packer', () => packer.release()); }
+        } else await publishBytes(path, temporary, bytes, current);
+        this.assertCurrent(current); this.retain(path);
+      } finally { this.liveWrites.delete(path); this.liveWrites.delete(temporary); }
+    });
+  }
+
   private async assertMangaImageMetadata(source: image.ImageSource, mimeType: string, bytes: Uint8Array,
     sha256: string, isCurrent?: () => boolean): Promise<MangaImageMetadataProof> {
     if (mimeType !== 'image/jpeg' && mimeType !== 'image/png' && mimeType !== 'image/webp') throw new Error('MANGA_REGION_FORMAT_UNSUPPORTED');
@@ -517,374 +497,139 @@ export class ReadingBodyImageHost {
       return proof;
     } catch (error) {
       this.assertCurrent(current);
-      hilog.warn(0x5244, 'Reader', 'Manga metadata inspection failed: %{private}s', error instanceof Error ? error.message : String(error));
       throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
     } finally {
       if (!current()) this.mangaMetadataProofs?.remove(key);
     }
   }
 
-  /**
-   * Decode through one bounded PixelMap, invoke the narrow consumer, and
-   * release both native objects on every success/failure/cancellation path.
-   */
-  private async withDecodedPixelMap<T>(
-    bytes: Uint8Array,
-    isCurrent: (() => boolean) | undefined,
-    consume: (
-      pixelMap: image.PixelMap,
-      width: number,
-      height: number,
-      downsampled: boolean,
-      intrinsicWidth: number,
-      intrinsicHeight: number,
-      regionY?: number,
-    ) => Promise<T>,
-    mangaPosition?: number,
-    byteHash?: string,
-    mangaPreview: boolean = false,
-  ): Promise<T> {
-    if (mangaPreview && mangaPosition === undefined) throw new Error('MANGA_REGION_OUT_OF_RANGE');
-    if (mangaPosition === undefined) await this.enterNovelImageDecode();
-    let imageSource: image.ImageSource | undefined = undefined;
-    let pixelMap: image.PixelMap | undefined = undefined;
+  private async withDecodedPixelMap<T>(bytes: Uint8Array, current: (() => boolean) | undefined, consume: (
+    map: image.PixelMap, width: number, height: number, changed: boolean, intrinsicWidth: number, intrinsicHeight: number,
+    regionY?: number) => Promise<T>, position?: number, hash?: string, preview: boolean = false): Promise<T> {
+    if (preview && position === undefined) throw new Error('MANGA_REGION_OUT_OF_RANGE');
+    this.assertCurrent(current);
+    const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
+    const source = image.createImageSource(buffer);
+    if (source === undefined) throw new Error('READING_IMAGE_FORMAT_UNSUPPORTED');
+    this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'source' });
+    let map: image.PixelMap | undefined;
     try {
-      this.assertCurrent(isCurrent);
-      // Metadata proof hashes this view. Native ImageSource accepts an
-      // ArrayBuffer, so slice only partial views.
-      const encoded = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
-      imageSource = image.createImageSource(encoded);
-      if (imageSource === undefined) throw new Error('reading body image format is not supported by this device');
-      if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'source' });
-      const info = await imageSource.getImageInfo(0);
-      const metadata = mangaPosition === undefined ? undefined : await this.assertMangaImageMetadata(imageSource, info.mimeType, bytes, byteHash ?? await sha256Bytes(bytes), isCurrent);
-      const orientation = metadata?.orientation ?? 1;
-      if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'metadata', orientation, format: metadata?.decodeProfile?.format, allocationClass: metadata?.decodeProfile?.allocationClass, encodedWidth: metadata?.decodeProfile?.encodedWidth, encodedHeight: metadata?.decodeProfile?.encodedHeight });
-      const sourceWidth = info.size.width;
-      const sourceHeight = info.size.height;
-      if (!Number.isSafeInteger(sourceWidth) || sourceWidth <= 0 ||
-        !Number.isSafeInteger(sourceHeight) || sourceHeight <= 0 || !Number.isSafeInteger(sourceWidth * sourceHeight)) {
-        throw new Error('reading body image returned invalid intrinsic dimensions');
-      }
-      // ImageSource regions use encoded coordinates. Reading positions use the
-      // orientation-normalized image; only the selected bounded tile is edited.
-      const swapsAxes = orientation >= 5;
-      const intrinsicWidth = swapsAxes ? sourceHeight : sourceWidth;
-      const intrinsicHeight = swapsAxes ? sourceWidth : sourceHeight;
-      let target = mangaPreview ? this.boundedDecodeSize(intrinsicWidth, intrinsicHeight, 1024 * 1024, 2048) : this.boundedDecodeSize(intrinsicWidth, intrinsicHeight);
+      const info = await source.getImageInfo(0), size = info.size, width = size.width, height = size.height;
+      if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0 ||
+        !Number.isSafeInteger(width * height)) throw new Error('READING_IMAGE_DIMENSIONS');
+      const manga = position !== undefined;
+      const metadata = manga ? await this.assertMangaImageMetadata(source, info.mimeType, bytes, hash ?? await sha256Bytes(bytes), current) : undefined;
+      const profile = metadata?.decodeProfile, orientation = metadata?.orientation ?? 1, flippedAxes = orientation >= 5;
+      this.observeDiagnostic({ stage: 'body', event: 'metadata', orientation, format: profile?.format,
+        allocationClass: profile?.allocationClass, encodedWidth: profile?.encodedWidth, encodedHeight: profile?.encodedHeight });
+      const naturalWidth = flippedAxes ? height : width, naturalHeight = flippedAxes ? width : height;
       const options: image.DecodingOptions = { editable: orientation !== 1 };
-      if (mangaPosition !== undefined) {
+      let wanted: image.Size | undefined, regionY: number | undefined;
+      if (position === undefined) {
+        const target = this.boundedDecodeSize(width, height);
+        if (width > MAX_NOVEL_IMAGE_SOURCE_DIMENSION || height > MAX_NOVEL_IMAGE_SOURCE_DIMENSION ||
+          width * height * 8 + target.width * target.height * 4 > MAX_NOVEL_IMAGE_WORKING_BYTES)
+          throw new ReadingImagePresentationPolicyError('READING_IMAGE_DECODE_WORKING_BUDGET');
+        if (await source.getFrameCount() !== 1) throw new ReadingImagePresentationPolicyError('READING_IMAGE_FRAME_COUNT_INVALID');
+        if (target.width !== width || target.height !== height) options.desiredSize = target;
+      } else {
+        if (!Number.isFinite(position) || position < 0 || position > 1 || naturalWidth > MAX_READING_IMAGE_DIMENSION)
+          throw new Error('MANGA_REGION_OUT_OF_RANGE');
         options.desiredPixelFormat = image.PixelMapFormat.RGBA_8888;
         options.desiredDynamicRange = image.DecodingDynamicRange.SDR;
-      }
-      let regionY: number | undefined = undefined;
-      let regionHeight: number | undefined = undefined;
-      if (mangaPosition !== undefined) {
-        if (!Number.isFinite(mangaPosition) || mangaPosition < 0 || mangaPosition > 1 || intrinsicWidth > MAX_READING_IMAGE_DIMENSION) {
-          throw new Error('MANGA_REGION_OUT_OF_RANGE');
-        }
-        if (mangaPreview) {
-          // Request a bounded native thumbnail before allocating any pixels.
-          // The codec owns scaling; source bytes and normalized geometry stay intact.
-          options.desiredSize = swapsAxes ? { width: target.height, height: target.width } : target;
-          if (metadata?.decodeProfile?.allocationClass === 'scanline') {
-            const requested = options.desiredSize;
-            let accepted = false;
-            // Match the platform's discrete native sampling, keeping the
-            // largest fitting contain size without enlarging the output budget.
-            for (const bucket of [1, 2, 4, 8]) {
-              const candidate = { width: Math.min(requested.width, Math.max(1, Math.floor(sourceWidth / bucket))),
-                height: Math.min(requested.height, Math.max(1, Math.floor(sourceHeight / bucket))) };
-              const scale = Math.max(candidate.width / sourceWidth, candidate.height / sourceHeight);
-              const actualBucket = scale > 0.5 ? 1 : scale > 0.25 ? 2 : scale > 0.125 ? 4 : 8;
-              const workingBytes = Math.ceil(sourceWidth / actualBucket) * Math.ceil(sourceHeight / actualBucket) * 4;
-              if (Number.isSafeInteger(workingBytes) && workingBytes <= MAX_MANGA_DECODE_WORKING_BYTES) {
-                options.desiredSize = candidate;
-                target = swapsAxes ? { width: candidate.height, height: candidate.width } : candidate;
-                accepted = true; break;
-              }
-            }
-            if (!accepted) throw new Error('MANGA_REGION_MEMORY_BUDGET');
-          }
-          if (info.mimeType === 'image/jpeg' || info.mimeType === 'image/png') {
-            options.desiredRegion = { x: 0, y: 0, size: { width: sourceWidth, height: sourceHeight } };
-            options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
-          }
+        const cropped = info.mimeType === 'image/png' || info.mimeType === 'image/jpeg';
+        if (preview) {
+          const target = this.boundedDecodeSize(naturalWidth, naturalHeight, 1024 * 1024, 2048);
+          wanted = flippedAxes ? { width: target.height, height: target.width } : target;
+          if (profile?.allocationClass === 'scanline') wanted = this.admitThumbnail(width, height, wanted);
+          options.desiredSize = wanted;
+          if (cropped) options.desiredRegion = { x: 0, y: 0, size };
         } else {
-          const tileHeight = Math.min(intrinsicHeight, 2048, Math.max(1, Math.floor(1024 * 1024 / intrinsicWidth)));
-          const targetY = Math.min(intrinsicHeight - 1, Math.floor(mangaPosition * intrinsicHeight + 0.000001));
-          regionY = Math.floor(targetY / tileHeight) * tileHeight;
-          regionHeight = Math.min(tileHeight, intrinsicHeight - regionY);
-          if (swapsAxes) {
-            const x = orientation >= 7 ? sourceWidth - regionY - regionHeight : regionY;
-            options.desiredRegion = { x, y: 0, size: { width: regionHeight, height: sourceHeight } };
+          const tile = Math.min(naturalHeight, 2048, Math.max(1, Math.floor(1024 * 1024 / naturalWidth)));
+          regionY = Math.floor(Math.min(naturalHeight - 1, Math.floor(position * naturalHeight + 0.000001)) / tile) * tile;
+          const extent = Math.min(tile, naturalHeight - regionY);
+          if (flippedAxes) {
+            wanted = { width: extent, height };
+            options.desiredRegion = { x: orientation >= 7 ? width - regionY - extent : regionY, y: 0, size: wanted };
           } else {
-            const y = orientation === 3 || orientation === 4 ? sourceHeight - regionY - regionHeight : regionY;
-            options.desiredRegion = { x: 0, y, size: { width: sourceWidth, height: regionHeight } };
+            wanted = { width, height: extent };
+            options.desiredRegion = { x: 0, y: orientation === 3 || orientation === 4 ? height - regionY - extent : regionY, size: wanted };
           }
-          // The native codec only takes its crop-first path when both fields
-          // are supplied. The size is in encoded coordinates, before EXIF.
-          if (info.mimeType === 'image/jpeg' || info.mimeType === 'image/png') {
-            options.desiredSize = { width: options.desiredRegion.size.width, height: options.desiredRegion.size.height };
-            options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
-          }
+          if (cropped) options.desiredSize = wanted;
         }
-      } else if (target.width !== intrinsicWidth || target.height !== intrinsicHeight) {
-        options.desiredSize = target;
+        if (cropped) options.cropAndScaleStrategy = image.CropAndScaleStrategy.CROP_FIRST;
+        this.admitMangaCodec(info, profile, options, preview);
       }
-      if (mangaPosition === undefined) {
-        // Bound full-resolution codec surfaces even when a smaller output
-        // was requested. An animated original would bypass the decode lane
-        // after publishing its file URI, so admit only single-frame bodies.
-        const workingBytes = sourceWidth * sourceHeight * 8 + target.width * target.height * 4;
-        if (sourceWidth > MAX_NOVEL_IMAGE_SOURCE_DIMENSION || sourceHeight > MAX_NOVEL_IMAGE_SOURCE_DIMENSION ||
-          !Number.isSafeInteger(workingBytes) || workingBytes > MAX_NOVEL_IMAGE_WORKING_BYTES)
-          throw new ReadingImagePresentationPolicyError('READING_IMAGE_DECODE_WORKING_BUDGET');
-        if (await imageSource.getFrameCount() !== 1)
-          throw new ReadingImagePresentationPolicyError('READING_IMAGE_FRAME_COUNT_INVALID');
-      }
-      if (mangaPosition !== undefined) {
-        const profile = metadata?.decodeProfile;
-        const format = info.mimeType.slice('image/'.length);
-        if (profile !== undefined && (profile.format !== format ||
-          (profile.allocationClass !== 'scanline' && profile.allocationClass !== 'pngInterlaced' && profile.allocationClass !== 'fullFrame') ||
-          (profile.format === 'webp' && profile.allocationClass !== 'fullFrame') ||
-          (profile.allocationClass === 'pngInterlaced' && profile.format !== 'png') ||
-          ((profile.format === 'jpeg' || profile.format === 'png') &&
-            (profile.encodedWidth !== sourceWidth || profile.encodedHeight !== sourceHeight)))) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
-        // This constrains known codec working surfaces, not total process/codec
-        // peak memory. Missing older metadata never grants scanline admission.
-        let intermediateBytes = sourceWidth * sourceHeight * (format === 'webp' ? 4 : 8);
-        // JPEG component arrays also round to maximum sampling-factor (4) MCU blocks.
-        if (format === 'jpeg') intermediateBytes = Math.ceil(sourceWidth / 32) * 32 * Math.ceil(sourceHeight / 32) * 32 * 8;
-        if (profile?.allocationClass === 'pngInterlaced') {
-          intermediateBytes = sourceWidth * (options.desiredRegion?.size.height ?? sourceHeight) * 4;
-        } else if (profile?.allocationClass === 'scanline') {
-          const region = options.desiredRegion!;
-          if (mangaPreview) {
-            // Native CROP_FIRST only offers 1/2/4/8 intermediate sampling;
-            // a much smaller requested thumbnail does not remove that surface.
-            const size = options.desiredSize!;
-            const scale = Math.max(size.width / sourceWidth, size.height / sourceHeight);
-            const sample = scale > 0.5 ? 1 : scale > 0.25 ? 2 : scale > 0.125 ? 4 : 8;
-            intermediateBytes = Math.ceil(sourceWidth / sample) * Math.ceil(sourceHeight / sample) * 4;
-          } else intermediateBytes = region.size.width * region.size.height * 4;
-          // Scanline storage still contains an original-width row.
-          intermediateBytes = Math.max(intermediateBytes, sourceWidth * 4);
-        }
-        if (!Number.isSafeInteger(intermediateBytes) || intermediateBytes <= 0 || intermediateBytes > MAX_MANGA_DECODE_WORKING_BYTES) throw new Error('MANGA_REGION_MEMORY_BUDGET');
-      }
-      this.assertCurrent(isCurrent);
-      if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'region',
-        width: options.desiredRegion?.size.width ?? options.desiredSize?.width ?? sourceWidth,
-        height: options.desiredRegion?.size.height ?? options.desiredSize?.height ?? sourceHeight, regionY });
-      pixelMap = await imageSource.createPixelMap(options);
-      if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
-      this.assertCurrent(isCurrent);
-      const rawInfo = await pixelMap.getImageInfo();
-      if (mangaPosition !== undefined) this.assertMangaPixelBudget(pixelMap, rawInfo);
-      if (!mangaPreview && options.desiredRegion !== undefined && (rawInfo.size.width !== options.desiredRegion.size.width || rawInfo.size.height !== options.desiredRegion.size.height)) {
+      this.assertCurrent(current);
+      this.observeDiagnostic({ stage: 'body', event: 'region',
+        width: options.desiredRegion?.size.width ?? options.desiredSize?.width ?? width,
+        height: options.desiredRegion?.size.height ?? options.desiredSize?.height ?? height, regionY });
+      map = await source.createPixelMap(options);
+      this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'pixel' });
+      this.assertCurrent(current);
+      const raw = await map.getImageInfo();
+      if (manga) this.assertMangaPixelBudget(map, raw);
+      if (wanted !== undefined && (raw.size.width !== wanted.width || raw.size.height !== wanted.height))
         throw new Error('MANGA_REGION_DECODE_MISMATCH');
+      if (orientation === 2 || orientation === 4) await map.flip(orientation === 2, orientation === 4);
+      else if (orientation === 3) await map.rotate(180);
+      else if (flippedAxes) {
+        await map.rotate(orientation === 8 ? 270 : 90);
+        this.assertCurrent(current);
+        if (orientation === 5 || orientation === 7) await map.flip(orientation === 5, orientation === 7);
       }
-      if (mangaPreview && options.desiredSize !== undefined && (rawInfo.size.width !== options.desiredSize.width || rawInfo.size.height !== options.desiredSize.height)) throw new Error('MANGA_REGION_DECODE_MISMATCH');
-      this.assertCurrent(isCurrent);
-      if (orientation === 2) await pixelMap.flip(true, false);
-      else if (orientation === 3) await pixelMap.rotate(180);
-      else if (orientation === 4) await pixelMap.flip(false, true);
-      else if (orientation >= 5) {
-        await pixelMap.rotate(orientation === 8 ? 270 : 90);
-        this.assertCurrent(isCurrent);
-        if (orientation === 5) await pixelMap.flip(true, false);
-        else if (orientation === 7) await pixelMap.flip(false, true);
-      }
-      this.assertCurrent(isCurrent);
-      const decodedInfo = orientation === 1 ? rawInfo : await pixelMap.getImageInfo();
-      const width = decodedInfo.size.width;
-      const height = decodedInfo.size.height;
-      const decodedPixels = width * height;
-      if (mangaPosition !== undefined) this.assertMangaPixelBudget(pixelMap, decodedInfo);
-      if (!Number.isSafeInteger(width) || width <= 0 || width > MAX_READING_IMAGE_DIMENSION ||
-        !Number.isSafeInteger(height) || height <= 0 || height > MAX_READING_IMAGE_DIMENSION ||
-        !Number.isSafeInteger(decodedPixels) || decodedPixels > MAX_READING_IMAGE_PIXELS) {
-        throw new Error('reading body image decoder exceeded the configured pixel budget');
-      }
-      if (mangaPreview && (width !== target.width || height !== target.height || decodedPixels > 1024 * 1024)) throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
-      if (regionHeight !== undefined && (width !== intrinsicWidth || height !== regionHeight)) {
-        throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
-      }
-      const wholeUnchanged = orientation === 1 && width === sourceWidth && height === sourceHeight &&
-        (regionY === undefined || (regionY === 0 && regionHeight === intrinsicHeight));
-      return await consume(pixelMap, width, height, !wholeUnchanged, intrinsicWidth, intrinsicHeight, regionY);
+      this.assertCurrent(current);
+      const actual = orientation === 1 ? raw : await map.getImageInfo();
+      const outputWidth = actual.size.width, outputHeight = actual.size.height;
+      if (manga) this.assertMangaPixelBudget(map, actual);
+      if (![outputWidth, outputHeight].every(value => Number.isSafeInteger(value) && value > 0 && value <= MAX_READING_IMAGE_DIMENSION) ||
+        outputWidth * outputHeight > MAX_READING_IMAGE_PIXELS) throw new Error('READING_IMAGE_PIXEL_BUDGET');
+      if (wanted !== undefined && (outputWidth !== (flippedAxes ? wanted.height : wanted.width) ||
+        outputHeight !== (flippedAxes ? wanted.width : wanted.height))) throw new Error('MANGA_REGION_TRANSFORM_MISMATCH');
+      const changed = orientation !== 1 || outputWidth !== width || outputHeight !== height;
+      return await consume(map, outputWidth, outputHeight, changed, naturalWidth, naturalHeight, regionY);
     } finally {
-      if (pixelMap !== undefined) {
-        try {
-          await pixelMap.release();
-          if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release', resource: 'pixel' });
-        } catch (_) {
-          if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release-error', resource: 'pixel' });
-        }
-      }
-      if (imageSource !== undefined) {
-        try {
-          await imageSource.release();
-          if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release', resource: 'source' });
-        } catch (_) {
-          if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release-error', resource: 'source' });
-          // The decoded PixelMap is already released and no native handle is published.
-        }
-      }
-      if (mangaPosition === undefined) this.leaveNovelImageDecode();
+      const owned = map;
+      if (owned !== undefined) await this.releaseNative('pixel', () => owned.release());
+      await this.releaseNative('source', () => source.release());
     }
   }
 
-  private async enterNovelImageDecode(): Promise<void> {
-    if (this.novelDecodeActive < NOVEL_IMAGE_DECODE_CONCURRENCY) {
-      this.novelDecodeActive++;
-      return;
+  private sample(scale: number): number { return scale > 0.5 ? 1 : scale > 0.25 ? 2 : scale > 0.125 ? 4 : 8; }
+  private admitThumbnail(width: number, height: number, target: image.Size): image.Size {
+    for (const bucket of [1, 2, 4, 8]) {
+      const candidate: image.Size = { width: Math.min(target.width, Math.max(1, Math.floor(width / bucket))),
+        height: Math.min(target.height, Math.max(1, Math.floor(height / bucket))) };
+      const sample = this.sample(Math.max(candidate.width / width, candidate.height / height));
+      if (Math.ceil(width / sample) * Math.ceil(height / sample) * 4 <= MAX_MANGA_DECODE_WORKING_BYTES) return candidate;
     }
-    await new Promise<void>((resolve): void => { this.novelDecodeWaiters.push(resolve); });
+    throw new Error('MANGA_REGION_MEMORY_BUDGET');
   }
 
-  private leaveNovelImageDecode(): void {
-    const next = this.novelDecodeWaiters.shift();
-    if (next === undefined) this.novelDecodeActive--;
-    else next();
+  private admitMangaCodec(info: image.ImageInfo, profile: MangaImageDecodeProfile | undefined,
+    options: image.DecodingOptions, preview: boolean): void {
+    const format = info.mimeType.slice('image/'.length), width = info.size.width, height = info.size.height;
+    const allocation = profile?.allocationClass;
+    if (profile !== undefined && (profile.format !== format || (format !== 'webp' &&
+      (profile.encodedWidth !== width || profile.encodedHeight !== height)) ||
+      (format === 'webp' ? allocation !== 'fullFrame' : !['scanline', 'pngInterlaced', 'fullFrame'].includes(allocation ?? '')) ||
+      (allocation === 'pngInterlaced' && format !== 'png'))) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
+    let working = format === 'jpeg' ? Math.ceil(width / 32) * 32 * Math.ceil(height / 32) * 32 * 8 :
+      width * height * (format === 'webp' ? 4 : 8);
+    if (allocation === 'pngInterlaced') working = width * (options.desiredRegion?.size.height ?? height) * 4;
+    if (allocation === 'scanline') {
+      const desired = options.desiredSize, region = options.desiredRegion?.size;
+      if (region === undefined || desired === undefined) throw new Error('MANGA_REGION_METADATA_UNAVAILABLE');
+      const sample = preview ? this.sample(Math.max(desired.width / width, desired.height / height)) : 1;
+      working = Math.max(width * 4, preview ? Math.ceil(width / sample) * Math.ceil(height / sample) * 4 : region.width * region.height * 4);
+    }
+    if (!Number.isSafeInteger(working) || working <= 0 || working > MAX_MANGA_DECODE_WORKING_BYTES)
+      throw new Error('MANGA_REGION_MEMORY_BUDGET');
   }
 
-  /**
-   * Write one already-validated body image to the app cache so ArkUI can
-   * render it by file URI. An atomic temp-rename keeps a concurrently read
-   * image from observing a partially-written file.
-   */
-  private async materializeDisplayFile(
-    bytes: Uint8Array,
-    pixelMap: image.PixelMap,
-    width: number,
-    height: number,
-    hash: string,
-    downsampled: boolean,
-    generation: number,
-    mangaDisplayKey?: string,
-  ): Promise<string> {
-    const dir = mangaDisplayKey === undefined ? this.displayCacheDir : this.mangaDisplayDir ?? this.displayCacheDir;
-    if (dir === undefined || dir.trim().length === 0) {
-      throw new Error('reading body image display cache is not configured');
-    }
-    const extension = downsampled ? '.png' : this.imageExtensionFor(bytes);
-    // A late release from the previous ability/session generation must not
-    // decrement the current owner's lease for identical image bytes.
-    const finalPath = mangaDisplayKey === undefined ? `${dir}/reading-body-g${generation}-${width}x${height}-${hash}${extension}` :
-      `${dir}/reading-body-manga-${mangaDisplayKey}-${width}x${height}${extension}`;
-    const existing = this.displayFileWrites.get(finalPath);
-    if (existing !== undefined) {
-      await existing;
-      this.displayFileReferences.set(finalPath, (this.displayFileReferences.get(finalPath) ?? 0) + 1);
-      return `file://${finalPath}`;
-    }
-    // Invalidate startup cleanup before the first temporary file can appear.
-    // Otherwise cleanup and first-use materialization can race in this cache.
-    this.displayCacheCleanupGeneration += 1;
-    const write = this.performDisplayFileWrite(dir, finalPath, bytes, pixelMap, hash, downsampled);
-    this.displayFileWrites.set(finalPath, write);
-    try {
-      await write;
-    } finally {
-      if (this.displayFileWrites.get(finalPath) === write) {
-        this.displayFileWrites.delete(finalPath);
-      }
-    }
-    this.displayFileReferences.set(finalPath, (this.displayFileReferences.get(finalPath) ?? 0) + 1);
-    return `file://${finalPath}`;
-  }
-
-  private async performDisplayFileWrite(
-    dir: string,
-    finalPath: string,
-    bytes: Uint8Array,
-    pixelMap: image.PixelMap,
-    hash: string,
-    downsampled: boolean,
-  ): Promise<void> {
-    // A just-released page can still have an asynchronous unlink in flight.
-    // Complete that removal before a newer page publishes the same path.
-    await this.displayFileRemovals.get(finalPath);
-    await ensureDirectory(dir);
-    this.nextTemporaryFile += 1;
-    const tmpPath = `${dir}/.reading-body-tmp-${hash}-${this.nextTemporaryFile}`;
-    // A cold counter may reuse a stale temporary basename. Join the existing
-    // file-removal fence before registering or opening the new write.
-    let removingTemporary = this.displayFileRemovals.get(tmpPath);
-    while (removingTemporary !== undefined) {
-      await removingTemporary;
-      removingTemporary = this.displayFileRemovals.get(tmpPath);
-    }
-    this.displayTemporaryFiles.add(tmpPath);
-    try {
-      const file = await fs.open(tmpPath, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-      let written = false;
-      try {
-        if (downsampled) {
-          const packer = image.createImagePacker();
-          if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'packer' });
-          try {
-            await packer.packToFile(pixelMap, file.fd, { format: 'image/png', quality: 100 });
-          } finally {
-            try {
-              await packer.release();
-              if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release', resource: 'packer' });
-            } catch (_) {
-              if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'release-error', resource: 'packer' });
-            }
-          }
-        } else {
-          let writtenBytes = 0;
-          while (writtenBytes < bytes.byteLength) {
-            const chunk = bytes.slice(writtenBytes);
-            const written = await fs.write(file.fd, chunk.buffer);
-            if (!Number.isSafeInteger(written) || written <= 0 || written > chunk.byteLength) {
-              throw new Error('reading body image display destination stopped accepting bytes');
-            }
-            writtenBytes += written;
-          }
-        }
-        // This is a disposable display derivative, never the retained book
-        // or offline original. Closing the completed write before atomic
-        // rename is sufficient for the image loader; a durability barrier
-        // on every page would stall pagination for no recoverable user data.
-        written = true;
-      } finally {
-        try { await fs.close(file); }
-        catch (error) { if (written) throw error; }
-      }
-      const displayBytes = (await fs.stat(tmpPath)).size;
-      if (!Number.isSafeInteger(displayBytes) || displayBytes <= 0 ||
-        displayBytes > MAX_READING_DISPLAY_FILE_BYTES) {
-        throw new Error('reading body image display file exceeds the configured byte budget');
-      }
-      await fs.rename(tmpPath, finalPath);
-    } catch (error) {
-      await this.unlinkBestEffort(tmpPath);
-      throw error;
-    } finally {
-      this.displayTemporaryFiles.delete(tmpPath);
-    }
-  }
-
-  private removeDisplayFile(path: string, isCurrent?: () => boolean): Promise<void> {
-    const existing = this.displayFileRemovals.get(path);
-    if (existing !== undefined) return existing;
-    const writing = this.displayFileWrites.get(path);
-    const removal = (async (): Promise<void> => {
-      await writing;
-      if (isCurrent?.() === false || this.displayFileReferences.has(path) || this.displayTemporaryFiles.has(path)) return;
-      await this.unlinkBestEffort(path, (): boolean => isCurrent?.() !== false &&
-        !this.displayFileReferences.has(path) && !this.displayTemporaryFiles.has(path));
-    })().catch((): void => {});
-    this.displayFileRemovals.set(path, removal);
-    void removal.finally((): void => {
-      if (this.displayFileRemovals.get(path) === removal) this.displayFileRemovals.delete(path);
-    });
-    return removal;
+  private async releaseNative(resource: 'source' | 'pixel' | 'packer', release: () => Promise<void>): Promise<void> {
+    try { await release(); this.observeDiagnostic({ stage: 'body', event: 'release', resource }); }
+    catch (_) { this.observeDiagnostic({ stage: 'body', event: 'release-error', resource }); }
   }
 
   private assertMangaPixelBudget(map: image.PixelMap, info: image.ImageInfo): void {
@@ -914,90 +659,58 @@ export class ReadingBodyImageHost {
   }
 
   /** Configure and recover the app-cache directory used for display files. */
-  configureDisplayCache(cacheDir: string): void {
-    if (cacheDir.trim().length === 0) {
-      throw new Error('reading body image display cache is not configured');
-    }
-    const directory = `${cacheDir}/${DISPLAY_CACHE_DIRECTORY}`;
-    this.releaseAllDisplayFiles();
-    this.displayCacheDir = directory;
-    this.mangaDisplayDir = directory;
-    this.mangaTemporaryRecoveryEnabled = false;
-    this.mangaDisplay = new MangaDisplayRetention(directory, sha256Bytes,
-      (path: string): boolean => this.displayFileReferences.has(path) || this.displayFileWrites.has(path) || this.displayTemporaryFiles.has(path));
-    const generation = ++this.displayCacheCleanupGeneration;
-    void this.cleanupDisplayCache(cacheDir, directory, generation);
-  }
+}
 
-  private async cleanupDisplayCache(cacheDir: string, directory: string, generation: number): Promise<void> {
-    if (generation !== this.displayCacheCleanupGeneration || this.displayCacheDir !== directory ||
-      this.displayFileReferences.size > 0) {
-      return;
-    }
-    try {
-      await ensureDirectory(directory);
-      // Older builds materialized display files directly in cacheDir. Reclaim
-      // only their exact prefixes so unrelated app-cache files remain untouched.
-      for (const name of await fs.listFile(cacheDir)) {
-        if (name.startsWith(LEGACY_DISPLAY_FILE_PREFIX) || name.startsWith(LEGACY_DISPLAY_TEMP_PREFIX)) {
-          await this.removeDisplayFile(`${cacheDir}/${name}`);
-        }
-      }
-      // Runtime installation happens before a reading session exists. Files
-      // left by a process crash are therefore unreachable and can be reclaimed.
-      for (const name of await fs.listFile(directory)) {
-        if (name.startsWith('reading-body-manga-') || name.startsWith('manga-display-')) continue;
-        const path = `${directory}/${name}`;
-        if (generation !== this.displayCacheCleanupGeneration || this.displayFileReferences.has(path)) {
-          continue;
-        }
-        // Join the same removal/write ordering as normal owner release.
-        // Generation checks cannot cancel an unlink already inside the OS.
-        await this.removeDisplayFile(path);
-      }
-    } catch (_) {
-      // Cache cleanup is maintenance-only and must never block app startup.
-    }
-  }
+/** Response diagnostics only. Never retain an image URL, cookie or error body. */
+class ReadingImageHttpError extends Error {
+  readonly status: number;
+  constructor(code: string, status: number) { super(code); this.status = status; }
+}
 
-  private pathFromFileUri(fileUri: string): string | undefined {
-    if (!fileUri.startsWith('file://')) return undefined;
-    const path = fileUri.substring('file://'.length);
-    const novelPrefix = this.displayCacheDir === undefined ? undefined : `${this.displayCacheDir}/reading-body-`;
-    const mangaPrefix = this.mangaDisplayDir === undefined ? undefined : `${this.mangaDisplayDir}/reading-body-manga-`;
-    // Accept only a basename in its own namespace. Durable manga display
-    // leases must refer to the physical filesDir path, including cold reuse.
-    if (mangaPrefix !== undefined && path.startsWith(mangaPrefix) && !path.slice(mangaPrefix.length).includes('/')) return path;
-    if (novelPrefix !== undefined && path.startsWith(novelPrefix) && !path.slice(novelPrefix.length).includes('/')) return path;
-    return undefined;
-  }
+function header(headers: Record<string, string>, name: string): string {
+  for (const key of Object.keys(headers)) if (key.toLowerCase() === name) return headers[key];
+  return '';
+}
 
-  private async unlinkBestEffort(path: string, isCurrent?: () => boolean): Promise<void> {
-    try {
-      if (await fs.access(path)) {
-        if (isCurrent?.() === false) return;
-        await fs.unlink(path);
-      }
-    } catch (_) { /* Best-effort image file removal; a missing or locked file is harmless. */ }
-  }
+function signedRequest(requestUrl: string): boolean {
+  try {
+    const query = url.URL.parseURL(requestUrl).params;
+    return (query.has('X-Amz-Signature') && query.has('X-Amz-Credential')) ||
+      (query.has('X-Goog-Signature') && query.has('X-Goog-Credential')) ||
+      (query.has('Signature') && query.has('Expires') && (query.has('Key-Pair-Id') || query.has('AWSAccessKeyId')));
+  } catch (_) { return false; }
+}
 
-  private imageExtensionFor(bytes: Uint8Array): string {
-    if (bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
-      return '.png';
-    }
-    if (bytes.length > 2 && bytes[0] === 0xFF && bytes[1] === 0xD8) {
-      return '.jpg';
-    }
-    if (bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
-      return '.webp';
-    }
-    return '.img';
-  }
+/** Use the platform XML parser for the documented object-storage Error envelope.
+ * Bounded input, no DTD; absence/malformed/ambiguous data never permits refresh. */
+function expiredEnvelope(headers: Record<string, string>, bytes: Uint8Array): boolean {
+  if (bytes.length === 0 || bytes.length > 8192) return false;
+  const contentType = header(headers, 'content-type').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/xml' && contentType !== 'text/xml') return false;
+  let code = ''; let message = ''; let codes = 0; let messages = 0;
+  try {
+    const parser = new xml.XmlPullParser(bytes.slice().buffer, 'UTF-8');
+    parser.parseXml({ supportDoctype: false, ignoreNameSpace: false,
+      tagValueCallbackFunction: (name: string, value: string): boolean => {
+        if (name === 'Code') { code = value.trim(); codes++; }
+        if (name === 'Message') { message = value.trim(); messages++; }
+        return codes <= 1 && messages <= 1;
+      } });
+    return codes === 1 && messages <= 1 && (code === 'RequestExpired' || code === 'ExpiredToken' ||
+      (code === 'AccessDenied' && message === 'Request has expired'));
+  } catch (_) { return false; }
+}
 
-  private assertCurrent(isCurrent?: () => boolean): void {
-    if (isCurrent !== undefined && !isCurrent()) {
-      throw new Error('reading body image request was cancelled');
-    }
+function readingImageHttpError(status: number, headers: Record<string, string>, bytes: Uint8Array,
+  requestUrl: string): ReadingImageHttpError {
+  if (status === 401) return new ReadingImageHttpError('READING_IMAGE_AUTH_REQUIRED', status);
+  const serviceCode = header(headers, 'x-amz-error-code');
+  if ((status === 400 || status === 403) && signedRequest(requestUrl) &&
+    (serviceCode === 'RequestExpired' || serviceCode === 'ExpiredToken' || expiredEnvelope(headers, bytes))) {
+    return new ReadingImageHttpError('READING_IMAGE_SIGNATURE_EXPIRED', status);
   }
+  if (status === 403) return new ReadingImageHttpError(header(headers, 'www-authenticate').trim().length > 0 ?
+    'READING_IMAGE_AUTH_REQUIRED' : 'READING_IMAGE_ACCESS_DENIED', status);
+  if (status === 429) return new ReadingImageHttpError('READING_IMAGE_RATE_LIMITED', status);
+  return new ReadingImageHttpError('READING_IMAGE_HTTP_FAILED', status);
 }
