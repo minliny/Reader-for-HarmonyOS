@@ -7,6 +7,9 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
+import { readerBeginTransition } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
@@ -45,6 +48,9 @@ export struct SourceJourneySurface {
 
   @State private view: SourceJourneySnapshot = EMPTY_SOURCE_JOURNEY;
   @State private pane: SourcePane = 'catalog';
+  @State private paneCoverage: number = 1;
+  private paneRevision: number = 0;
+  private paneMoving: boolean = false;
   @State private query: string = '';
   @State private statusIndex: number = 0;
   @State private typeIndex: number = 0;
@@ -104,6 +110,7 @@ export struct SourceJourneySurface {
   aboutToDisappear(): void {
     this.mounted = false;
     ++this.checkGeneration;
+    ++this.paneRevision;
     this.unsubscribe?.();
     this.rowPress.cancel();
     if (this.showingTools) this.onToolsTemporaryBackBridge?.(undefined, this.identity);
@@ -142,10 +149,43 @@ export struct SourceJourneySurface {
   }
 
   private open(next: SourcePane): void {
-    if (!this.current() || this.busy) return;
-    this.pane = next;
+    if (!this.current() || this.busy || this.paneMoving || this.pane === next) return;
     this.more = false;
     this.error = '';
+    const previous = this.pane;
+    const popping = next === 'catalog' || previous === 'group-detail' && next === 'groups' ||
+      previous === 'review' && next === 'subscriptions';
+    const actor = popping ? previous : next;
+    if (actor !== 'groups' && actor !== 'group-detail' && actor !== 'import') { this.setPane(next); return; }
+    const revision = ++this.paneRevision;
+    const active = (): boolean => this.mounted && revision === this.paneRevision;
+    const finish = (): void => {
+      if (!active() || !this.paneMoving) return;
+      this.paneMoving = false;
+      this.paneCoverage = 1;
+      if (popping) this.setPane(next);
+    };
+    this.paneMoving = true;
+    this.paneCoverage = popping ? 1 : 0;
+    if (!popping) this.setPane(next);
+    const ui = this.getUIContext();
+    setTimeout(finish, 700);
+    try {
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (!active() || !this.paneMoving) return;
+        readerBeginTransition({ kind: 'route', action: popping ? 'pop' : 'push', subject: `source-${actor}`,
+          scope: `source-${this.identity}`, nodes: [`reader-source-v9-${actor}-motion`], staticMotion: this.reduceMotion });
+        try {
+          ui.animateTo(motionAnimateParam(this.reduceMotion ? 'app.motion.reduced.fade' :
+            popping ? 'app.navigation.pop' : 'app.navigation.push', finish), (): void => { this.paneCoverage = popping ? 0 : 1; });
+        } catch (_) { finish(); }
+      }));
+    } catch (_) { finish(); }
+  }
+
+  private setPane(next: SourcePane): void {
+    if (this.pane === 'import' && next !== 'import') this.clearImport();
+    this.pane = next;
     this.publishBack();
     if (next === 'subscriptions') void this.host()?.loadSubscriptions(this.identity);
   }
@@ -164,8 +204,7 @@ export struct SourceJourneySurface {
       this.publishBack();
       return true;
     }
-    if (this.busy) return true;
-    if (this.pane === 'import') this.clearImport();
+    if (this.busy || this.paneMoving) return true;
     if (this.pane !== 'catalog') {
       this.open(this.pane === 'review' ? 'subscriptions' : this.pane === 'group-detail' ? 'groups' : 'catalog');
       return true;
@@ -482,7 +521,7 @@ export struct SourceJourneySurface {
       Column() {
         ReaderPageState({ variant: 'inline', title: '导入完成',
           message: `新增 ${this.importResult.addedCount} · 更新 ${this.importResult.updatedCount} · 失败 ${this.importResult.failedCount}` });
-        this.action('返回书源列表', (): void => { this.clearImport(); this.open('catalog'); }, true, 'reader-source-v9-import-return');
+        this.action('返回书源列表', (): void => this.open('catalog'), true, 'reader-source-v9-import-return');
       }.id('reader-source-v9-import-result').width('100%');
     } else if (this.candidates.length === 0) {
       Row({ space: 8 }) {
@@ -676,9 +715,19 @@ export struct SourceJourneySurface {
           this.action(this.view.searchActionLabel, (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision));
         }
         if (this.pane === 'catalog') this.catalog();
-        else if (this.pane === 'group-detail') {
-          Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
-        } else this.details();
+        else {
+          Column() {
+            if (this.pane === 'group-detail') {
+              Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
+            } else {
+              this.details();
+            }
+          }.id(`reader-source-v9-${this.pane}-motion`).width('100%').layoutWeight(1)
+            .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) *
+              (this.pane === 'group-detail' ? 12 : ReaderWindowCoordinator.metrics().windowRect.width) })
+            .opacity(this.reduceMotion ? this.paneCoverage : 1)
+            .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
+        }
       }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? 880 : 640 })
         .padding({ left: 14, right: 14, top: this.headerTopSafeInset, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) })
         .accessibilityLevel(this.checkIds.length > 0 || this.login !== undefined ? 'no-hide-descendants' : 'auto')
