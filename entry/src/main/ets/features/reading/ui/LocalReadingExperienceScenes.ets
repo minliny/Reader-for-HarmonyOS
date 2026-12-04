@@ -13,8 +13,7 @@ import type {
 } from './ReaderControlGeometryHost';
 import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import type { ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type {

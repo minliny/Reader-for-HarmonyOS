@@ -17,7 +17,7 @@ import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { abandonReaderPageGestureTracking, completeReaderPageGestureSettlement, resumeReaderPagePan, type ReaderPageGestureState,
   type ReaderPageTapIntent, type ReaderPageTurnDirection, type ReaderPageTurnOutcome } from './ReaderPageGestureState';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderAdjacentPageEvidence } from './ReaderPhysicalPaginationOwner';

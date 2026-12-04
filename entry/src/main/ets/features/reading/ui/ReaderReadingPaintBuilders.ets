@@ -22,7 +22,7 @@ import type {
 } from './ReaderPageGestureState';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
 import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID, type ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
 import type { ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';

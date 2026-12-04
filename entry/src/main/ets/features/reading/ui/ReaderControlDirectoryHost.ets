@@ -26,7 +26,7 @@ import type { ReaderControlNavigationIntent } from './ReaderControlPresentationC
 import { readerControlHostCloseCommitted, readerControlHostClosing, readerControlHostPage, readerControlHostVisible } from './ReaderControlHostSession';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';

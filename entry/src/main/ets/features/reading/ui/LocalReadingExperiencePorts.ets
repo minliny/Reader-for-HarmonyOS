@@ -16,8 +16,7 @@ import type {
 } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlGeometryHost, ReaderControlPlaybackSourceMinimum } from './ReaderControlGeometryHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import type { ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type {
   ReaderAcquiredChapter, ReaderChapterAcquisitionEntry, ReaderChapterAcquisitionPages,

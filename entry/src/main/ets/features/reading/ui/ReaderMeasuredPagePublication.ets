@@ -19,7 +19,7 @@ import type {
   ReadingSessionChapter,
   ReadingSessionImage,
 } from '../application/ReadingChapterWindow';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnInputHostPort as ReaderPageTurnInputHost } from './ReaderReadingHostContracts';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type {

@@ -40,7 +40,7 @@ import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';

@@ -30,8 +30,7 @@ import {
 } from './ReaderControlGeometryHost';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import { type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import { type ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import {
   type ReaderAcquiredChapter, type ReaderChapterAcquisitionEntry, type ReaderChapterAcquisitionPages,

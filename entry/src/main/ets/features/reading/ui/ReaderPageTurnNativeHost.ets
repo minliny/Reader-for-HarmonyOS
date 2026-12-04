@@ -22,7 +22,6 @@ import {
   BookTurnPresentationSession,
   BookTurnNativeEvent,
 } from './BookTurnPresentationSession';
-import { BookTurnTextureBuildInput, BookTurnTextureBuilder } from './BookTurnTextureBuilder';
 import {
   BOOK_TURN_TEXTURE_CURRENT, BookTurnTextureCapture, bookTurnTextureSnapshotScale, captureDecodedBookTurnBitmap,
   type BookTurnTexturePlan, type BookTurnTextureSlot, type BookTurnTextureStep,
@@ -35,9 +34,9 @@ import {
   cancelReaderPagePan,
   type ReaderPageGestureState,
 } from './ReaderPageGestureState';
-import type { ReaderPageTurnRenderPage, ReaderPageTurnSlot } from './ReaderPageTurnStage';
+import { ReaderPageTurnRenderPage, type ReaderPageTurnSlot } from './ReaderPageTurnStage';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { ReadingSurfacePageFragment } from './ReadingSurface';
+import { type ReadingSurfacePageFragment, ReadingSurface } from './ReadingSurface';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { BookTurnMotionState } from './BookTurnMotionState';
 import type { ReaderPreparedPageSettlement } from '../application/ReaderPreparedPageSettlement';
@@ -242,8 +241,11 @@ export class ReaderPageTurnNativeHost {
       });
     }
     // Keep one offscreen tree. Checked capture verifies its decoded images.
-    const input = new BookTurnTextureBuildInput(page, bounds.width, bounds.height, this.layout(),
-      page.appearance ?? this.appearance(), (): ReadingSurfacePageFragment[] => this.buildPage?.fragments ?? []);
+    const input: BookTurnTextureBuildInput = {
+      page, viewportWidth: bounds.width, viewportHeight: bounds.height, layout: this.layout(),
+      appearance: page.appearance ?? this.appearance(),
+      fragmentsProvider: (): ReadingSurfacePageFragment[] => this.buildPage?.fragments ?? [],
+    };
     this.buildPage = page;
     let content = this.content;
     if (content === undefined) {
@@ -607,4 +609,52 @@ export class ReaderPageTurnPresentation<TPrepared> {
     this.phase = 'idle';
     return true;
   }
+}
+
+/**
+ * Immutable input for one offscreen page raster.
+ *
+ * Dynamic TTS/Auto Page highlights, selection UI and the session capsule are
+ * deliberately absent. They remain live ArkUI overlays and can never be
+ * frozen into a page texture that is reused by the native renderer.
+ */
+interface BookTurnTextureBuildInput {
+  readonly page: ReaderPageTurnRenderPage;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly layout: ReaderReadingLayoutSnapshot;
+  readonly appearance: ReaderAppearanceSnapshot;
+  readonly fragmentsProvider: () => ReadingSurfacePageFragment[];
+}
+
+/** A bounded offscreen tree updated only in the serialized idle snapshot lane. */
+@Builder
+function BookTurnTextureBuilder(input: BookTurnTextureBuildInput) {
+  Stack({ alignContent: Alignment.TopStart }) {
+    ReadingSurface({
+      snapshotSynchronousImages: true,
+      reuseSharedParagraphResources: false,
+      chapterTitle: input.page.chapterTitle,
+      showChapterTitle: input.page.showChapterTitle,
+      pageFragments: input.page.fragments,
+      contentRevision: input.page.renderRevision,
+      fragmentsProvider: input.fragmentsProvider,
+      layout: input.layout,
+      appearance: input.appearance,
+      facingChapter: input.page.facingChapter,
+      bookmark: input.page.bookmark,
+      bottomJustifyGap: input.page.bottomJustifyGap,
+      chromeTopStartText: input.page.chromeTopStartText,
+      chromeTopEndText: input.page.chromeTopEndText,
+      chromeBatteryPercent: input.page.chromeBatteryPercent,
+      chromeBottomStartText: input.page.chromeBottomStartText,
+      chromeBottomEndText: input.page.chromeBottomEndText,
+      chromeSessionVisible: false,
+      chromeSessionWidth: 0,
+      chromeSessionHeight: 0,
+    });
+  }
+  .width(input.viewportWidth)
+  .height(input.viewportHeight)
+  .clip(true);
 }
