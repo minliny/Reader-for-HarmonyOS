@@ -69,7 +69,6 @@ export class MangaSourceSwitchIntents {
       const nonce = util.generateRandomUUID();
       const intent: MangaSwitchIntent = { version: 1, operationId: sequence === undefined ? nonce : `${nonce}/${sequence}`, sequence, params };
       const pending = records.concat(intent);
-      MangaSourceSwitchIntents.warm.set(this.path(), pending);
       try { await this.save(pending); }
       catch (_) { throw new MangaSwitchRecoveryError('漫画换源记录保存未确认，本次请求未发送'); }
       const operation = this.operation(intent);
