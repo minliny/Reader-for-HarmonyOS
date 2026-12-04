@@ -1,4 +1,4 @@
-import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../../features/reading/application/ReaderDirectoryTargetProof';
 import { ReaderTransientFeedback } from '../../ui/feedback/ReaderTransientFeedback';
 import {
   ReaderNativeAlertOwner,
@@ -18,9 +18,9 @@ import { LibrarySearchPresentation } from '../../features/search/presentation/Li
 import { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { AppRouteCoordinator } from '../AppRouteCoordinator';
 import { ReaderUIVerificationProbe, type ReaderUIVerificationChannel } from '../diagnostics/ReaderUIVerificationProbe';
-import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase } from '../../common/ReaderStartupTrace';
+import { ReaderEntryStartupTrace, ReaderStartupTrace, type ReaderShelfEntryPhase } from '../ReaderStartupTrace';
 import { ReaderExitActions } from './ReaderExitActions';
-import { errorMessageOf } from '../../common/ErrorMessage';
+import { errorMessageOf } from '../ErrorMessage';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { BookshelfDataState } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import { BookshelfDetailPresentation } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
@@ -44,7 +44,7 @@ import { ReaderReadingEntryActions, type ReaderReadingEntryActionPorts } from '.
 import { ReaderDirectoryJourney } from './ReaderDirectoryJourney';
 import { ReaderSourceSwitchJourney } from './ReaderSourceSwitchJourney';
 import { readerSourceSwitchActions, type ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
-import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
+import type { ReadingBookDetail } from '../../features/reading/presentation/ReadingBookDetail';
 import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../features/reading/presentation/ChapterPayActionPolicy';
 import {
   ReadingEntryPresentation,

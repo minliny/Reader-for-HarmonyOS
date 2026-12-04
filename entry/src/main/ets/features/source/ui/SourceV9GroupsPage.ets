@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';

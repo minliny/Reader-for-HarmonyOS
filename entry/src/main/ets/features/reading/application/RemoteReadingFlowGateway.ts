@@ -1,9 +1,9 @@
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
-import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
-import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from '../../../common/reading/ReaderDirectoryDisplayMetadata.ts';
+import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof.ts';
+import { decodeReaderDirectoryDisplayMetadata, type ReaderDirectoryDisplayMetadata } from './ReaderDirectoryDisplayMetadata.ts';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { readBookAuthorIdentity, type BookAuthorIdentityProof } from '../../../app/library/BookAuthorMetadata';
-import { appendReadingSelectionContext, appendExpectedPositionVersions, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { appendReadingSelectionContext, appendExpectedPositionVersions, captureRemotePositionContext, decodeRemotePositionMigration, encodeRemotePositionContext, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import type {
   JsonObject,
   ReaderCoreResultEvent,
@@ -25,7 +25,7 @@ import {
   type RemoteReadingHostCapabilityId,
   type RemoteReadingIdentity,
   type RemoteReadingVariable,
-} from '../../../common/reading/RemoteReadingContract';
+} from './RemoteReadingContract';
 import { type ReadingSessionChapter } from './ReadingChapterWindow';
 import { materializeReadingDocument } from './ReadingDocumentProjection';
 import { classifyChapterBody, RemoteReadingSourceError } from './RemoteContentAdmission';
@@ -45,7 +45,7 @@ import type {
   RemoteReadingProgressUpdate,
   RemoteReadingSession,
   RemoteReadingTocEntry,
-} from '../../../common/reading/ReadingFlowTypes';
+} from './ReadingFlowContracts';
 export type {
   RemoteReadingAnchor,
   RemoteReadingBookDetail,
@@ -56,7 +56,7 @@ export type {
   RemoteReadingProgressUpdate,
   RemoteReadingSession,
   RemoteReadingTocEntry,
-} from '../../../common/reading/ReadingFlowTypes';
+} from './ReadingFlowContracts';
 
 export { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 
@@ -562,16 +562,14 @@ export class RemoteReadingFlowGateway {
     if (forceRefresh) params['forceRefresh'] = true;
     appendReadingSelectionContext(params, positionContext);
     const offline = session.acquisitionMode === 'offline' && !forceRefresh;
-    if (offline && this.runtimeOwner.supportsCoreCapability?.('chapter.content.cacheOnly.v1') !== true) {
-      throw new RemoteReadingGatewayError(
-        'chapterNotDownloaded',
-        '当前版本不支持原子只读离线正文，请更新应用',
-        'chapter.content',
-      );
-    }
-    if (offline) params['cacheOnly'] = true;
+    const cacheOnly = offline &&
+      this.runtimeOwner.supportsCoreCapability?.('chapter.content.cacheOnly.v1') === true;
+    if (cacheOnly) params['cacheOnly'] = true;
     let result: ReaderCoreResultEvent;
     try {
+      // Compatibility with older Core versions only. New Core reads the target
+      // atomically, so a cache clear cannot turn this read into a network fetch.
+      if (offline && !cacheOnly) await this.assertOfflineChapterAvailable(identity, chapterIndex, isCurrent);
       result = await this.request('chapter.content', params, isCurrent);
     } catch (error) {
       if (!offline || !(error instanceof RemoteReadingGatewayError) ||
@@ -688,6 +686,46 @@ export class RemoteReadingFlowGateway {
     return { catalogAt: typeof at === 'number' ? at : undefined,
       catalogVersion: this.optionalString(data, 'catalogVersion', command),
       contextVersion: this.optionalString(data, 'contextVersion', command) };
+  }
+
+  private async assertOfflineChapterAvailable(
+    identity: RemoteReadingIdentity,
+    chapterIndex: number,
+    isCurrent?: () => boolean,
+  ): Promise<void> {
+    const result = await this.request('cache.book.status', {
+      sourceId: identity.sourceId,
+      bookId: identity.bookId,
+      includeGlobalStats: false,
+    }, isCurrent);
+    this.assertIdentity(result.data, identity, 'cache.book.status');
+    const rawChapters = result.data['chapters'];
+    if (!Array.isArray(rawChapters)) {
+      throw new RemoteReadingGatewayError(
+        'invalidResponse',
+        'cache.book.status returned invalid chapters',
+        'cache.book.status',
+      );
+    }
+    for (const rawValue of rawChapters) {
+      const raw = this.requireObject(rawValue, 'cache.book.status chapter');
+      if (this.requireChapterIndex(raw, 'chapterIndex', 'cache.book.status chapter') !== chapterIndex) {
+        continue;
+      }
+      const state = this.requireString(raw, 'state', 'cache.book.status chapter');
+      const cachedBytesValue = raw['cachedBytes'];
+      const cachedBytes = typeof cachedBytesValue === 'number' && Number.isSafeInteger(cachedBytesValue) &&
+        cachedBytesValue >= 0 ? cachedBytesValue : 0;
+      if (state === 'cached' || state === 'completed' || cachedBytes > 0) {
+        return;
+      }
+      break;
+    }
+    throw new RemoteReadingGatewayError(
+      'chapterNotDownloaded',
+      'REMOTE_CHAPTER_NOT_DOWNLOADED',
+      'cache.book.status',
+    );
   }
 
   /** Prefer the Host's exact redirect/WebView completion URL for relative media. */

@@ -12,7 +12,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { ReaderControlQuickBack } from './ReaderControlQuickBack';

@@ -4,7 +4,7 @@ import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutIn
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { SourceSwitchPresentation } from '../presentation/SourceSwitchPresentation';
 import { ColorMetrics } from '@kit.ArkUI';
-import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
+import { SOURCE_SWITCH_VISUAL } from './SourceSwitchVisual';
 import { SourceSwitchSpinner } from './SourceSwitchSpinner';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
@@ -43,7 +43,7 @@ import { sourceSwitchNovelChapter, sourceSwitchNovelLatency, sourceSwitchSearchL
   sourceSwitchNovelDiscoveryActionVisibleHeight, sourceSwitchNovelDiscoveryActionHitHeight,
   sourceSwitchNovelTimingWidth, sourceSwitchNovelFilterRowHeight, sourceSwitchNovelToolbarHeight,
   sourceSwitchCandidateMatches, sourceSwitchOrderByChapter, sourceSwitchOrderByLatency } from './SourceSwitchNovelPresentation';
-import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
+import type { SourceSwitchPanelState } from '../presentation/SourceSwitchPresentationState';
 
 class SourceSwitchLayoutFrame extends ReaderPostLayoutFrame {}
 

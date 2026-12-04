@@ -30,7 +30,6 @@ import {
   mangaChapterKey,
   readMangaMetadataBytes,
 } from './ReadingImageDiskFsOps';
-import type { LegacyPolicySnapshot, ReadingImageAuxStorage } from './ReadingImageAuxStorage';
 
 export interface ReadingImageStoragePolicyState {
   closed: boolean;
@@ -74,10 +73,6 @@ export interface ReadingImageStoragePolicyContext {
   mangaDeletionFiles(chapter: MangaStorageChapter, files: MangaInventoryFile[]): MangaInventoryFile[] | undefined;
   removeMangaGrant(grant: MangaStorageGrant, isCurrent?: () => boolean): Promise<boolean>;
   writeAtomicBytes(path: string, bytes: Uint8Array): Promise<void>;
-  auxStorage?: () => ReadingImageAuxStorage;
-  rootDirectory?: () => string;
-  unlinkIfPresent?: (path: string) => Promise<void>;
-  hasInFlightWrite?: (path: string) => boolean;
 }
 
 export function assertMangaPolicyCurrentOps(
@@ -92,20 +87,7 @@ export function assertMangaPolicyCurrentOps(
 
 export async function loadStoragePolicyOps(ctx: ReadingImageStoragePolicyContext): Promise<void> {
   const s = ctx.state;
-  if (s.storagePolicyReady === undefined) {
-    let auxFailed = false;
-    const work = readStoragePolicyOps(ctx, (): void => { auxFailed = true; });
-    s.storagePolicyReady = work;
-    try { await work; }
-    catch (error) {
-      if (s.storagePolicyReady === work) s.storagePolicyReady = undefined;
-      throw error;
-    }
-    if (auxFailed && s.storagePolicyReady === work) {
-      s.storagePolicyReady = undefined;
-    }
-    return;
-  }
+  if (s.storagePolicyReady === undefined) s.storagePolicyReady = readStoragePolicyOps(ctx);
   const work = s.storagePolicyReady;
   try { await work; }
   catch (error) {
@@ -114,17 +96,14 @@ export async function loadStoragePolicyOps(ctx: ReadingImageStoragePolicyContext
   }
 }
 
-export async function readLegacyStoragePolicySnapshotOps(
-  filesDir: string,
-  isOpen: () => boolean,
-): Promise<LegacyPolicySnapshot | undefined> {
-  const path = `${readerHostFilesDirectory(filesDir)}/reader-offline/storage-policy.json`;
+async function readStoragePolicyOps(ctx: ReadingImageStoragePolicyContext): Promise<void> {
+  const path = `${readerHostFilesDirectory(ctx.filesDir())}/reader-offline/storage-policy.json`;
   let bytes: Uint8Array;
   try {
-    if (!(await fileIo.access(path))) return undefined;
-    bytes = await readMangaMetadataBytes(path, MANGA_IDENTITY_METADATA_BYTES, isOpen);
+    if (!(await fileIo.access(path))) return;
+    bytes = await readMangaMetadataBytes(path, MANGA_IDENTITY_METADATA_BYTES, (): boolean => !ctx.state.closed);
   } catch (error) {
-    if (isNotFoundError(error) || (error instanceof Error && error.message === 'MANGA_ATOMIC_PAYLOAD_BUDGET')) return undefined;
+    if (isNotFoundError(error) || (error instanceof Error && error.message === 'MANGA_ATOMIC_PAYLOAD_BUDGET')) return;
     throw error;
   }
   try {
@@ -132,46 +111,10 @@ export async function readLegacyStoragePolicySnapshotOps(
       { version: number; limitMb?: number; cleanupAfterDays: number; };
     if (value.version !== 1 || (value.limitMb !== undefined &&
       (!Number.isSafeInteger(value.limitMb) || value.limitMb < 128 || value.limitMb > 10 * 1024)) ||
-      !Number.isSafeInteger(value.cleanupAfterDays) || value.cleanupAfterDays < 1 || value.cleanupAfterDays > 365) return undefined;
-    return { limitMb: value.limitMb, cleanupAfterDays: value.cleanupAfterDays };
-  } catch (_) {
-    /* Damaged settings use the safe volume default, never a guessed budget. */
-    return undefined;
-  }
-}
-
-async function readStoragePolicyOps(
-  ctx: ReadingImageStoragePolicyContext,
-  onAuxFailure?: () => void,
-): Promise<void> {
-  const aux = ctx.auxStorage?.();
-  if (aux !== undefined && aux.isAttached()) {
-    try {
-      const auxPolicy = await aux.getPolicy();
-      if (auxPolicy !== undefined && auxPolicy.updatedAtMs > 0) {
-        if (auxPolicy.maxBytes >= 128 * 1024 * 1024 && auxPolicy.maxBytes < MANGA_CACHE_BUDGET_MAX_BYTES) {
-          ctx.state.configuredCacheLimitBytes = auxPolicy.maxBytes;
-        } else if (auxPolicy.maxBytes >= MANGA_CACHE_BUDGET_MAX_BYTES) {
-          ctx.state.configuredCacheLimitBytes = undefined;
-        }
-        if (auxPolicy.maxAgeMs !== undefined) {
-          const days = Math.floor(auxPolicy.maxAgeMs / (24 * 60 * 60 * 1000));
-          if (Number.isSafeInteger(days) && days >= 1 && days <= 365) {
-            ctx.state.configuredCleanupTtlSeconds = days * 24 * 60 * 60;
-          }
-        }
-        return;
-      }
-    } catch (error) {
-      onAuxFailure?.();
-      console.warn('[ReadingImageStoragePolicyOps] aux.getPolicy failed, falling back to storage-policy.json:', String(error));
-    }
-  }
-  const legacy = await readLegacyStoragePolicySnapshotOps(ctx.filesDir(), (): boolean => !ctx.state.closed);
-  if (legacy !== undefined) {
-    ctx.state.configuredCacheLimitBytes = legacy.limitMb === undefined ? undefined : legacy.limitMb * 1024 * 1024;
-    ctx.state.configuredCleanupTtlSeconds = legacy.cleanupAfterDays * 24 * 60 * 60;
-  }
+      !Number.isSafeInteger(value.cleanupAfterDays) || value.cleanupAfterDays < 1 || value.cleanupAfterDays > 365) return;
+    ctx.state.configuredCacheLimitBytes = value.limitMb === undefined ? undefined : value.limitMb * 1024 * 1024;
+    ctx.state.configuredCleanupTtlSeconds = value.cleanupAfterDays * 24 * 60 * 60;
+  } catch (_) { /* Damaged settings use the safe volume default, never a guessed budget. */ }
 }
 
 export async function persistStoragePolicyOps(
@@ -183,11 +126,6 @@ export async function persistStoragePolicyOps(
   await ctx.enqueueMangaPolicy(async (): Promise<void> => {
     const s = ctx.state;
     if (s.closed) throw new Error('MANGA_CACHE_CLOSED');
-    const aux = ctx.auxStorage?.();
-    if (aux !== undefined && aux.isAttached()) {
-      const maxBytes = limitMb === undefined ? MANGA_CACHE_BUDGET_MAX_BYTES : limitMb * 1024 * 1024;
-      await aux.setPolicy(maxBytes, cleanupAfterDays * 24 * 60 * 60 * 1000);
-    }
     const directory = `${readerHostFilesDirectory(ctx.filesDir())}/reader-offline`;
     await ensureDirectory(directory);
     await ctx.writeAtomicBytes(`${directory}/storage-policy.json`, new util.TextEncoder().encodeInto(
@@ -338,38 +276,7 @@ export async function maintainMangaStorageOps(
       ctx.clearMangaClaiming(); s.mangaRestoreBlocked = false;
     }
     await ctx.evictMangaCandidates(reason, scope);
-    if (scope === undefined) {
-      await evictAuxImageCacheOps(ctx, reason);
-    }
   });
-}
-
-async function evictAuxImageCacheOps(ctx: ReadingImageStoragePolicyContext, reason: MangaStorageReason): Promise<void> {
-  const aux = ctx.auxStorage?.();
-  const rootDir = ctx.rootDirectory?.();
-  const unlink = ctx.unlinkIfPresent;
-  if (aux === undefined || !aux.isAttached() || rootDir === undefined || unlink === undefined || ctx.state.closed) {
-    return;
-  }
-  await aux.ensureBackfilled(
-    rootDir,
-    (): boolean => !ctx.state.closed,
-    (): Promise<LegacyPolicySnapshot | undefined> => readLegacyStoragePolicySnapshotOps(ctx.filesDir(), (): boolean => !ctx.state.closed),
-    MANGA_CACHE_BUDGET_MAX_BYTES,
-    unlink,
-  );
-  const capacity = await ctx.mangaStorageCapacity();
-  const ttlSeconds = ctx.state.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS;
-  await aux.evictEntries(
-    {
-      maxBytes: capacity.cacheBudgetBytes,
-      maxAgeMs: reason === 'expiry' ? ttlSeconds * 1000 : undefined,
-      nowMs: Date.now(),
-    },
-    rootDir,
-    unlink,
-    (relPath: string): boolean => ctx.hasInFlightWrite?.(`${rootDir}/${relPath}`) !== true,
-  );
 }
 
 async function maintainMangaExpiryOps(ctx: ReadingImageStoragePolicyContext, scope?: MangaStorageScope): Promise<void> {
@@ -425,9 +332,6 @@ async function runMangaExpiryOps(
   });
   if (!ready || ttlSeconds !== (s.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS)) return;
   await ctx.evictMangaCandidates('expiry', scope, undefined, true);
-  if (scope === undefined) {
-    await evictAuxImageCacheOps(ctx, 'expiry');
-  }
   if (scope === undefined && !s.closed && epoch === s.mangaStorageEpoch && s.mangaRestoreRequests === 0 &&
     ttlSeconds === (s.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS)) {
     s.mangaLastForegroundCheck = Date.now();
@@ -446,30 +350,6 @@ export async function clearMangaRebuildableCacheOps(
     }
     const before = await ctx.mangaInventory();
     await ctx.evictMangaCandidates('clear', scope);
-    const aux = ctx.auxStorage?.();
-    const rootDir = ctx.rootDirectory?.();
-    const unlink = ctx.unlinkIfPresent;
-    let auxDeletedBytes = 0;
-    let auxDeletedFiles = 0;
-    if (aux !== undefined && aux.isAttached() && rootDir !== undefined && unlink !== undefined) {
-      const auxResult = await aux.deleteEntries(
-        {
-          sourceId: scope?.sourceId,
-          bookId: scope?.bookId,
-          clearAll: scope === undefined,
-          includePinned: false,
-        },
-        rootDir,
-        async (absPath: string): Promise<void> => {
-          if (await fileIo.access(absPath)) {
-            await unlink(absPath);
-            auxDeletedFiles += 1;
-          }
-        },
-        (relPath: string): boolean => ctx.hasInFlightWrite?.(`${rootDir}/${relPath}`) !== true,
-      );
-      auxDeletedBytes = auxResult.freedBytes;
-    }
     const after = await ctx.mangaInventory();
     const retained = new Set(after.map(file => file.physicalKey));
     const released = new Set<string>();
@@ -482,10 +362,7 @@ export async function clearMangaRebuildableCacheOps(
         released.add(file.physicalKey); deletedBytes += file.size;
       }
     }
-    return {
-      deletedBytes: deletedBytes > 0 ? deletedBytes : auxDeletedBytes,
-      deletedFiles: deletedFiles > 0 ? deletedFiles : auxDeletedFiles,
-    };
+    return { deletedBytes, deletedFiles };
   });
 }
 

@@ -14,7 +14,7 @@ import {
 import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 import type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
 export type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
-import type { ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState.ts';
+import type { ReaderWidePageLayout } from '../application/ReaderSettingsState.ts';
 import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry.ts';
 import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
 import {

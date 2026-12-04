@@ -1,5 +1,5 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';

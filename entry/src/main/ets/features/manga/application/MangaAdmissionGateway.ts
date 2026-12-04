@@ -3,7 +3,7 @@ import type { ReadingGatewayImage, ReadingGatewayRuntime } from '../../../app/se
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { MangaSessionGateway } from './MangaSessionGateway';
 import { MangaResourceGateway } from './MangaResourceGateway';
-import type { MangaChapterResult, MangaFirstImageReceipt } from '../../../common/MangaContracts';
+import type { MangaChapterResult, MangaFirstImageReceipt } from './MangaContract';
 
 interface MangaPreparedFirstImage { chapter: MangaChapterResult; image: ReadingGatewayImage; }
 

@@ -1,5 +1,5 @@
-import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import { ReaderDirectoryDataPublication } from '../presentation/ReaderDirectoryDataSnapshot';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
@@ -20,9 +20,9 @@ import { ReaderDirectoryNavigationList, cacheReaderDirectoryNavigationPage } fro
 import { resolveReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderFullDirectoryBudget';
 import { readerDirectoryObserveScrollIntent, readerDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
 import { projectReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 
 class ReaderDirectoryTraceFrame extends FrameCallback {
   private action: () => void;

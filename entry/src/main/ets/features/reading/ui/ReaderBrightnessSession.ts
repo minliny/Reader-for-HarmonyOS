@@ -1,5 +1,5 @@
 import type { ReaderBrightnessWriter } from '../../../app/ReaderBrightnessWriter';
-import { readerBrightnessWindowValue, readerBrightnessControlPercent, readerBrightnessSystemValue } from '../../../common/reading/ReaderBrightnessCurve';
+import { readerBrightnessWindowValue, readerBrightnessControlPercent, readerBrightnessSystemValue } from './ReaderBrightnessCurve';
 
 export interface ReaderBrightnessSessionHost {
   writer(): ReaderBrightnessWriter;

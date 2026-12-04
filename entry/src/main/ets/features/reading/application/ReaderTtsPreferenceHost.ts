@@ -2,7 +2,7 @@ import type { ReaderTtsPreferenceWriteFacts } from './ReaderTtsPreferencesGatewa
 import {
   copyReaderTtsPreferencesPatch, copyReaderTtsPreferencesSnapshot, mergeReaderTtsPreferencesPatch,
   type ReaderTtsPreferencesPatch, type ReaderTtsPreferencesSnapshot, type ReaderTtsVoiceOption,
-} from '../../../common/tts/ReaderTtsPreferencesState.ts';
+} from './ReaderTtsPreferencesState.ts';
 
 export interface ReaderTtsPreferenceStore {
   load(): Promise<ReaderTtsPreferencesSnapshot>;

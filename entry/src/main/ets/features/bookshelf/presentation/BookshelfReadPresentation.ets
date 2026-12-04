@@ -1,11 +1,11 @@
 import hilog from '@ohos.hilog';
-import { errorMessageOf, localReadFailureSummary } from '../../../common/ErrorMessage';
+import { errorMessageOf, localReadFailureSummary } from '../../../app/ErrorMessage';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { BookshelfState, ShelfBook } from '../../../app/ReaderCoreGateway';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
-import { bookshelfSourceDisplayName, type BookshelfNamedSource, type BookshelfSourceNameCandidate } from '../../../common/BookshelfSourceNameProjection';
+import { bookshelfSourceDisplayName, type BookshelfNamedSource, type BookshelfSourceNameCandidate } from '../application/BookshelfSourceNameProjection';
 import { BookshelfProjectionOwner, type BookshelfProjectionBinding, type BookshelfProjectionSnapshot } from '../application/BookshelfProjectionOwner';
 import type { BookshelfDataState, BookshelfFilter } from '../application/BookshelfFlowGateway';
 import { BookshelfViewState } from './BookshelfViewState';

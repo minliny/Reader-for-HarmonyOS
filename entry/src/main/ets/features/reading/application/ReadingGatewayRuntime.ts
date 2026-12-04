@@ -15,13 +15,13 @@ import type {
   RemoteReadingSession,
   ReadingBookAcquisitionPort,
   ReadingDownloadCoordinatorPort,
-} from '../../../common/reading/ReadingFlowTypes';
+} from './ReadingFlowContracts';
 export type {
   ReadingGatewayImage,
   MangaDisplaySessionScope,
   ReadingGatewayImageCacheIdentity,
   ReadingGatewayImageChapterIdentity,
-} from '../../../common/reading/ReadingFlowTypes';
+} from './ReadingFlowContracts';
 
 /** The only Core request surface feature gateways may consume. */
 export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {

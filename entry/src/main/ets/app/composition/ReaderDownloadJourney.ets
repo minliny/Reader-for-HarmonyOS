@@ -1,9 +1,9 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { DetailReturnRoute, ReaderNavigation, ReaderNavigationSnapshot, ReaderReturnContext } from '../navigation/ReaderNavigation';
-import { downloadBookFromReadingDetail, remoteReadingSeedForShelf } from '../../common/reading/ReadingBookDetail';
+import { downloadBookFromReadingDetail, remoteReadingSeedForShelf } from '../../features/reading/presentation/ReadingBookDetail';
 import { readingEntrySeedForContentKind } from '../../features/reading/presentation/ReadingEntryDto';
-import { LOCAL_SOURCE_ID } from '../../common/reading/LocalReadingFlowTypes';
+import { LOCAL_SOURCE_ID } from '../../features/reading/application/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { DownloadReadingEntry, SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';

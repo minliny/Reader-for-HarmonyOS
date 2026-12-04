@@ -28,7 +28,6 @@ export interface ReadingImageClearOpsContext {
   verifiedDigestKeys(): string[];
   writeAtomicBytes(path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void>;
   unlinkIfPresent(path: string): Promise<void>;
-  onUnlinkedBlob?: (absPath: string) => void;
 }
 
 /** Settings already durably recorded the exact Core ACK and captured files.
@@ -59,10 +58,7 @@ export async function clearCapturedTextFilesOps(
         stat.size !== file.size || typeof stat.mtimeNs !== 'bigint' || stat.mtimeNs.toString() !== file.mtime) continue;
       if (current?.() === false) throw new Error('TEXT_CACHE_CLEANUP_PROTECTION_CHANGED');
       ctx.removeVerifiedDigest(file.path);
-      try {
-        await fileIo.unlink(file.path);
-        if (!file.path.endsWith('.json')) ctx.onUnlinkedBlob?.(file.path);
-      }
+      try { await fileIo.unlink(file.path); }
       catch (error) { if (!isNotFoundError(error)) throw error; }
     }
   } catch (error) {
@@ -95,10 +91,7 @@ export async function clearOwnedTextDirectoryOps(
     if (ownedFiles.length === 0) return;
     for (const hash of hashes) {
       const path = `${directory}/${hash}.bin`;
-      if ((await statIfPresent(path))?.isFile() === true) {
-        await ctx.unlinkIfPresent(path);
-        ctx.onUnlinkedBlob?.(path);
-      }
+      if ((await statIfPresent(path))?.isFile() === true) await ctx.unlinkIfPresent(path);
     }
     for (const fileName of ownedFiles) await ctx.unlinkIfPresent(`${directory}/${fileName}`);
     await removeEmptyDirectory(directory);

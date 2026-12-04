@@ -1,5 +1,5 @@
 import type { ShelfBook } from '../../ReaderCoreGatewayTypes';
-import type { LocalImportFailure } from '../../../common/LocalBookImportContracts';
+import type { LocalImportFailure } from '../../LocalImportFailure';
 
 export interface ReaderSystemFileOpenOutcome {
   book?: ShelfBook;

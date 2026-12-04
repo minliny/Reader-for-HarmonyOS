@@ -1,4 +1,4 @@
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
 import { APP_HEADER_BAR_HEIGHT } from '../../ui/foundation/ReaderHeaderMetrics';
 import type { ReaderRoute } from './ReaderNavigation';
 

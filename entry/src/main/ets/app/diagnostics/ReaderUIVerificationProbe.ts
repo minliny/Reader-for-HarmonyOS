@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import systemDateTime from '@ohos.systemDateTime';
-import type { ReaderPublicFixtureId } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import type { ReaderPublicFixtureId } from './ReaderPublicFixtureScope';
 
 export type ReaderUIVerificationChannel = 'input' | 'business' | 'motion' | 'probe';
 

@@ -1,14 +1,14 @@
 import type { JsonObject } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import { httpUrlHostname, isPrivateNetworkTarget } from '../../../platform/network/HttpTransportPolicy';
-import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
+import { classifyReaderSource } from './ReaderSourceCategory';
 import type {
   SourceGroupedImportPreview,
   SourceImportCandidate,
   SourceImportFailure,
   SourceSubscriptionDocument,
   SourceSubscriptionItem,
-} from '../../../common/SourceContracts';
+} from './SourceGatewayTypes';
 import { optionalString } from './SourceGatewayWireDecoders';
 
 export const MAX_BOOK_SOURCE_DOCUMENT_ENTRIES = 5000;

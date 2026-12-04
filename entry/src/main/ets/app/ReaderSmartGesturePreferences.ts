@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import type preferences from '@ohos.data.preferences';
-import { openHostPreferences } from '../common/persistence/HostPreferencesStore';
+import preferences from '@ohos.data.preferences';
+import { readerHostPreferencesName } from './diagnostics/ReaderPublicFixtureScope';
 import { DEFAULT_READER_SMART_GESTURES, normalizeReaderSmartGestureSettings,
   type ReaderSmartGestureSettings } from '../features/reading/application/ReaderSmartGesturePolicy';
 
@@ -18,7 +18,7 @@ export class ReaderSmartGesturePreferences {
     const generation = ++this.generation;
     AppStorage.setOrCreate(STATE_KEY, DEFAULT_READER_SMART_GESTURES);
     const store = this.tail.then((): Promise<preferences.Preferences> =>
-      openHostPreferences(context, STORE_NAME))
+      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
       .catch((error: Error): never => {
         if (this.store === store) this.store = undefined;
         throw error;

@@ -12,7 +12,7 @@ import {
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import { readerTtsLanguageLabel } from '../presentation/ReaderTtsConfigOptions';
 import {
   readerControlTtsEngineLabel,

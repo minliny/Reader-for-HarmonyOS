@@ -1,5 +1,5 @@
-import type preferences from '@ohos.data.preferences';
-import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
+import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -10,7 +10,7 @@ import {
   normalizeReaderTtsPreferencesSnapshot,
   type ReaderTtsPreferencesSnapshot,
   type ReaderTtsPreferencesPatch,
-} from '../../../common/tts/ReaderTtsPreferencesState';
+} from './ReaderTtsPreferencesState';
 
 const READER_TTS_PREFERENCES_NAME = 'reader_tts_preferences_v1';
 const READER_TTS_SNAPSHOT_KEY = 'snapshot';
@@ -135,7 +135,8 @@ export class ReaderTtsPreferencesGateway {
 
   private async ensureStore(): Promise<preferences.Preferences> {
     if (this.store !== undefined) return this.store;
-    this.store = await openHostPreferences(this.runtimeOwner.getUIAbilityContext(), READER_TTS_PREFERENCES_NAME);
+    const context = this.runtimeOwner.getUIAbilityContext();
+    this.store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, READER_TTS_PREFERENCES_NAME));
     return this.store;
   }
 }

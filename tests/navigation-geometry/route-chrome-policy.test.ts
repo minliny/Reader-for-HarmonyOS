@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveReaderRouteChromePolicy } from '../../entry/src/main/ets/app/navigation/ReaderRouteChromePolicy.ts';
 import type { ReaderRoute } from '../../entry/src/main/ets/app/navigation/ReaderNavigation.ts';
-import type { ReaderNavigationPreferences } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
+import type { ReaderNavigationPreferences } from '../../entry/src/main/ets/app/HarmonyCapabilityPolicy.ts';
 import { APP_HEADER_BAR_HEIGHT } from '../../entry/src/main/ets/ui/foundation/ReaderHeaderMetrics.ts';
 
 const NAVIGATION_TS_PATH = fileURLToPath(

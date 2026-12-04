@@ -14,7 +14,7 @@ import {
   type SourceVerificationControl,
   type SourceVerificationOpening,
 } from './SourceVerificationContracts';
-import type { BookSource, SourceCheckOutcome } from '../../../common/SourceContracts';
+import type { BookSource, SourceCheckOutcome } from './SourceGatewayTypes';
 import type {
   SourceCheckCapture,
   SourceManagementProjection,

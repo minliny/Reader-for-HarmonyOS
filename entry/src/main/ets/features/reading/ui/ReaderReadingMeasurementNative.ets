@@ -1,7 +1,7 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
+import { readerHarmonyCapabilities } from '../../../app/HarmonyCapabilityProbe';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { ParagraphRange, type MeasuredReadingLine } from '../application/ReadingMeasurementFacts';

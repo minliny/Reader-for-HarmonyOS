@@ -5,13 +5,13 @@ import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import { runBookSourceWorkers } from '../../../app/BookRequestScheduler';
-import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
+import { errorMessageOf, isDomainResolutionFailure, isNetworkEnvironmentFailure } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   classifyReaderSource,
   readerSourceCategoryIsText,
   readerSourceCategoryIsReadable,
-} from '../../../common/ReaderSourceCategory';
+} from './ReaderSourceCategory';
 import { sourceSwitchProviderFamilyKey } from './SourceSwitchProviderFamily';
 import { SourceSwitchPublicationFlush } from './SourceSwitchPublicationFlush';
 import {
@@ -44,7 +44,7 @@ import {
   type SourceSwitchTargetTocEntry,
   type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
-} from '../../../common/SourceSwitchContracts';
+} from './SourceSwitchTypes';
 import {
   assertNonBlankString,
   decodeCachedCandidate,

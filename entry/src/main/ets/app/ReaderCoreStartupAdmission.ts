@@ -1,6 +1,6 @@
 import type { JsonObject, ReaderCoreStorageProbe } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
+import { ReaderStartupTrace } from './ReaderStartupTrace';
 
 const LOG_DOMAIN = 0x5244;
 

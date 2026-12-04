@@ -1,5 +1,5 @@
 import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { BookSourceJsonSelection } from '../../../app/ReaderHostRegistry';
 import type { CommitConfirmationKind } from '../../../app/ReaderOperationFacts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -17,7 +17,7 @@ import type {
   SourceImportSummary,
   SourcePatch,
   SourceReportClearOutcome,
-} from '../../../common/SourceContracts';
+} from './SourceGatewayTypes';
 import type {
   ConfirmedSourceToggle,
   PendingImportReadback,

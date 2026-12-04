@@ -4,8 +4,8 @@ import type { JsonObject } from '@reader/core-harmony';
 import { canonicalRulePayloadJson, sha256Hex } from '../BundledBookSourceSupply';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
-import { classifyReaderSource } from '../../common/ReaderSourceCategory';
-import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import { classifyReaderSource } from '../../features/source/application/ReaderSourceCategory';
+import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from './ReaderPublicFixtureScope';
 import { READER_PUBLIC_SEARCH_DELAYED_URL, READER_PUBLIC_SEARCH_HTTP_503_URL,
   READER_PUBLIC_SEARCH_HTTP_503_BODY_URL } from './ReaderPublicSearchHttpFixture';
 

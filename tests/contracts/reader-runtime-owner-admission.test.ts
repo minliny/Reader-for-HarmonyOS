@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderPublicFixtureBridge } from '../../entry/src/main/ets/app/ReaderPublicFixtureBridge.ts';
 import { ReaderMangaProbeRegistry } from '../../entry/src/main/ets/app/ReaderMangaProbeRegistry.ts';
-import type { ReaderPublicFixtureScope } from '../../entry/src/main/ets/common/diagnostics/ReaderPublicFixtureScope.ts';
+import type { ReaderPublicFixtureScope } from '../../entry/src/main/ets/app/diagnostics/ReaderPublicFixtureScope.ts';
 import type { MangaOfflineProbeSnapshot } from '../../entry/src/main/ets/app/MangaOfflineNetworkProbe.ts';
 import type { MangaPlatformObserver } from '../../entry/src/main/ets/platform/reading-resources/MangaPlatformObservation.ts';
 

@@ -2,25 +2,14 @@ import { readerHostFilesDirectory } from '../../common/diagnostics/ReaderPublicF
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import util from '@ohos.util';
-import type { JsonObject } from '@reader/core-harmony';
+import type { BusinessError } from '@ohos.base';
 import {
   assertReadingOfflineWriteCapacity,
   ReadingOfflineMaterializationError,
 } from '../contracts/ReadingOfflineContract';
 import {
-  BlobFileStore,
-  toRelativeBlobPath,
-} from './BlobFileStore';
-import {
-  ReadingImageAuxStorage,
-  type AuxImageCacheEvictionResult,
-  type ImageCacheAuxBackend,
-  type LegacyPolicySnapshot,
-} from './ReadingImageAuxStorage';
-import {
   CACHE_FORMAT_VERSION,
   LEGACY_CACHE_FORMAT_VERSION,
-  MANGA_CACHE_BUDGET_MAX_BYTES,
   MANGA_IDENTITY_METADATA_BYTES,
   TEXT_CACHE_OWNER,
   MAX_READING_IMAGE_BYTES,
@@ -80,7 +69,6 @@ import {
   listMangaDownloadVersionsOps,
   loadStoragePolicyOps,
   maintainMangaStorageOps,
-  readLegacyStoragePolicySnapshotOps,
   readPolicyOps,
   reserveExternalWriteOps,
   type ReadingImageStoragePolicyContext,
@@ -115,6 +103,7 @@ import {
   containsMangaManifest,
   ensureDirectory,
   hasUnambiguousLegacyResourceIdentity,
+  isNotFoundError,
   isTextOwnershipManifest,
   legacyBookHash,
   legacyMangaResourceHash,
@@ -123,6 +112,7 @@ import {
   mangaChapterKey,
   mangaChapterOfIdentity,
   manifestPathForDirectory,
+  performAtomicFileWrite,
   readDiskManifestIdentity,
   readMangaMetadataBytes,
   readRawResourceBytes,
@@ -134,11 +124,6 @@ import {
   sha256Text,
   validResourceFile,
 } from './ReadingImageDiskFsOps';
-
-export type {
-  AuxImageCacheEvictionResult,
-  ImageCacheAuxBackend,
-} from './ReadingImageAuxStorage';
 
 export type {
   MangaStorageChapter,
@@ -178,11 +163,10 @@ export type {
 export class ReadingImageDiskCache {
   private readonly context: common.UIAbilityContext;
   private readonly freeSpaceProbe: ReadingImageFreeSpaceProbe;
-  private readonly blobStore: BlobFileStore = new BlobFileStore();
-  private readonly auxStorage: ReadingImageAuxStorage = new ReadingImageAuxStorage();
   // Reuse the platform LRU; this contains no pixels or credentials.
   private readonly verifiedDigests: util.LRUCache<string, ReadingImageDigestProof> = new util.LRUCache<string, ReadingImageDigestProof>(16384);
   private digestProofEpoch: number = 0;
+  private readonly inFlightWrites = new Map<string, Promise<void>>();
   /**
    * Serializes destructive/constructive mutations for one book identity.
    * A chapter clear or corrupt-resource removal must not race a background
@@ -191,6 +175,10 @@ export class ReadingImageDiskCache {
    */
   private readonly bookMutationTails = new Map<string, Promise<void>>();
   private readonly bookClearGenerations = new Map<string, number>();
+  private writeLaneA: Promise<void> = Promise.resolve();
+  private writeLaneB: Promise<void> = Promise.resolve();
+  private nextWriteLane: number = 0;
+  private nextTemporaryFile: number = 0;
   private mangaAuthority: MangaStorageAuthority | undefined;
   private mangaAuthorityReady: Promise<void> | undefined;
   private mangaExternal: MangaExternalStorage | undefined;
@@ -227,55 +215,6 @@ export class ReadingImageDiskCache {
   ) {
     this.context = context;
     this.freeSpaceProbe = freeSpaceProbe;
-  }
-
-  attachAuxBackend(backend: ImageCacheAuxBackend): void {
-    this.auxStorage.attach(backend);
-  }
-
-  detachAuxBackend(backend?: ImageCacheAuxBackend): void {
-    this.auxStorage.detach(backend);
-  }
-
-  async ensureAuxBackfilled(): Promise<void> {
-    if (!this.auxStorage.isAttached() || this.storageState.closed) {
-      return;
-    }
-    const rootDir = this.rootDirectory();
-    await this.auxStorage.ensureBackfilled(
-      rootDir,
-      (): boolean => !this.storageState.closed,
-      (): Promise<LegacyPolicySnapshot | undefined> =>
-        readLegacyStoragePolicySnapshotOps(this.context.filesDir, (): boolean => !this.storageState.closed),
-      MANGA_CACHE_BUDGET_MAX_BYTES,
-      (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-      (relPath: string): boolean => !this.blobStore.hasInFlightWrite(`${rootDir}/${relPath}`),
-    );
-  }
-
-  async evictAuxImageCache(params: {
-    maxBytes?: number;
-    maxEntries?: number;
-    maxAgeMs?: number;
-    nowMs?: number;
-  } = {}): Promise<AuxImageCacheEvictionResult> {
-    if (!this.auxStorage.isAttached() || this.storageState.closed) {
-      return { removedCount: 0, freedBytes: 0, evictedBlobPaths: [], remainingBytes: 0, remainingEntries: 0 };
-    }
-    const rootDir = this.rootDirectory();
-    return this.auxStorage.evictEntries(
-      params,
-      rootDir,
-      (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-      (relPath: string): boolean => !this.blobStore.hasInFlightWrite(`${rootDir}/${relPath}`),
-    );
-  }
-
-  async auxImageCacheStats(): Promise<JsonObject | undefined> {
-    if (!this.auxStorage.isAttached() || this.storageState.closed) {
-      return undefined;
-    }
-    return this.auxStorage.stats();
   }
 
   setMangaStorageAuthority(authority: MangaStorageAuthority): void {
@@ -362,7 +301,7 @@ export class ReadingImageDiskCache {
       legacyRootDirectory: (): string => this.legacyRootDirectory(),
       isClosed: (): boolean => this.storageState.closed,
       inFlightWriteRevision: (): number => this.storageState.inFlightWriteRevision,
-      hasInFlightWrite: (path: string): boolean => this.blobStore.hasInFlightWrite(path),
+      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
       hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
       loadMangaStorageAuthority: (): Promise<void> => this.loadMangaStorageAuthority(),
       mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
@@ -402,10 +341,6 @@ export class ReadingImageDiskCache {
       removeMangaGrant: (grant: MangaStorageGrant, isCurrent?: () => boolean): Promise<boolean> =>
         this.removeMangaGrant(grant, isCurrent),
       writeAtomicBytes: (path: string, bytes: Uint8Array): Promise<void> => this.writeAtomicBytes(path, bytes),
-      auxStorage: (): ReadingImageAuxStorage => this.auxStorage,
-      rootDirectory: (): string => this.rootDirectory(),
-      unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
-      hasInFlightWrite: (path: string): boolean => this.blobStore.hasInFlightWrite(path),
     };
   }
 
@@ -421,7 +356,7 @@ export class ReadingImageDiskCache {
       mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
       enqueueMangaPolicy: <T>(operation: () => Promise<T>): Promise<T> => this.enqueueMangaPolicy(operation),
       enqueueBookMutation: (key: string, work: () => Promise<void>): Promise<void> => this.enqueueBookMutation(key, work),
-      hasInFlightWrite: (path: string): boolean => this.blobStore.hasInFlightWrite(path),
+      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
       hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
       hasMangaBusy: (key: string): boolean => this.mangaBusy.has(key),
       hasMangaEvicting: (key: string): boolean => this.mangaEvicting.has(key),
@@ -434,18 +369,6 @@ export class ReadingImageDiskCache {
       deleteMangaClaiming: (key: string): void => { this.mangaClaiming.delete(key); },
       removeVerifiedDigest: (path: string): void => { this.verifiedDigests.remove(path); },
       unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
-      deleteAuxCachePaths: async (absPaths: string[]): Promise<void> => {
-        if (!this.auxStorage.isAttached()) return;
-        const rootDir = this.rootDirectory();
-        const relPaths: string[] = [];
-        for (const absPath of absPaths) {
-          const relPath = toRelativeBlobPath(rootDir, absPath);
-          if (relPath !== undefined) relPaths.push(relPath);
-        }
-        if (relPaths.length > 0) {
-          await this.auxStorage.syncDeleteKeys(relPaths);
-        }
-      },
     };
   }
 
@@ -668,10 +591,6 @@ export class ReadingImageDiskCache {
         }
       }
       assertOperationCurrent(isCurrent);
-      if (result !== undefined && this.auxStorage.isAttached()) {
-        await this.recordAuxCacheHit(requestedIdentity, path, result, false);
-        assertOperationCurrent(isCurrent);
-      }
     });
     return result;
   }
@@ -728,47 +647,8 @@ export class ReadingImageDiskCache {
       });
       if (migrationBytes !== undefined) await this.migrateMangaResource(requestedIdentity,
         await this.resourcePath(requestedIdentity), migrationBytes, isCurrent);
-      if (result !== undefined && this.auxStorage.isAttached()) {
-        const resourcePath = await this.resourcePath(requestedIdentity);
-        await this.enqueueBookMutation(bookMutationKey(identity.sourceId, identity.bookId), async (): Promise<void> => {
-          assertOperationCurrent(isCurrent);
-          if (await fileIo.access(resourcePath)) {
-            await this.recordAuxCacheHit(requestedIdentity, resourcePath, result as Uint8Array, true);
-          }
-          assertOperationCurrent(isCurrent);
-        });
-      }
-      assertOperationCurrent(isCurrent);
     } finally { unpin(); }
     return result;
-  }
-
-  private async recordAuxCacheHit(
-    identity: ReadingImageCacheIdentity,
-    path: string,
-    bytes: Uint8Array,
-    pinned: boolean,
-  ): Promise<void> {
-    if (!this.auxStorage.isAttached()) return;
-    const rootDir = this.rootDirectory();
-    const relPath = toRelativeBlobPath(rootDir, path);
-    if (relPath === undefined) return;
-    const contentHash = await sha256Bytes(bytes);
-    await this.auxStorage.syncHit(
-      {
-        cacheKey: relPath,
-        url: identity.imageUrl,
-        sourceId: identity.sourceId,
-        bookId: identity.bookId,
-        chapterIndex: identity.chapterIndex,
-        contentHash,
-        relativeBlobPath: relPath,
-        byteSize: bytes.byteLength,
-        pinned,
-      },
-      rootDir,
-      (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-    );
   }
 
   private beginMangaOperation(identity: ReadingImageChapterIdentity): () => void {
@@ -882,34 +762,11 @@ export class ReadingImageDiskCache {
       await this.assertWriteCapacity(directory, payload.byteLength, chapter !== undefined);
       const path = await this.resourcePath(requestedIdentity);
       await this.writeAtomicBytes(path, payload, isCurrent, chapter);
-      let digest: string | undefined;
       if (chapter !== undefined) {
-        digest = await sha256Bytes(payload);
+        const digest = await sha256Bytes(payload);
         await this.writeAtomicBytes(`${path}.sha256`, new util.TextEncoder().encodeInto(digest), isCurrent, chapter);
         const fingerprint = await readResourceFingerprint(path);
         if (fingerprint !== undefined) this.verifiedDigests.put(path, { fingerprint, digest });
-      }
-      if (this.auxStorage.isAttached()) {
-        const rootDir = this.rootDirectory();
-        const relPath = toRelativeBlobPath(rootDir, path);
-        if (relPath !== undefined) {
-          const contentHash = digest ?? await sha256Bytes(payload);
-          await this.auxStorage.syncPut(
-            {
-              cacheKey: relPath,
-              url: requestedIdentity.imageUrl,
-              sourceId: requestedIdentity.sourceId,
-              bookId: requestedIdentity.bookId,
-              chapterIndex: requestedIdentity.chapterIndex,
-              contentHash,
-              relativeBlobPath: relPath,
-              byteSize: payload.byteLength,
-              pinned: chapter !== undefined,
-            },
-            rootDir,
-            (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-          );
-        }
       }
     }); } finally { unpin(); reservation?.release(); }
   }
@@ -936,12 +793,6 @@ export class ReadingImageDiskCache {
       if (manifest !== undefined && sameChapterIdentity(manifest, requestedIdentity) &&
         hasUnambiguousLegacyResourceIdentity(requestedIdentity) && manifest.resourceHashes.indexOf(hash) >= 0) {
         await this.unlinkIfPresent(`${legacyDirectory}/${hash}.bin`);
-      }
-      if (this.auxStorage.isAttached()) {
-        const relPath = toRelativeBlobPath(this.rootDirectory(), path);
-        if (relPath !== undefined) {
-          await this.auxStorage.syncDeleteKeys([relPath]);
-        }
       }
     }); } finally { unpin(); }
   }
@@ -1144,7 +995,7 @@ export class ReadingImageDiskCache {
     });
   }
 
-  private clearOpsContext(onUnlinkedBlob?: (absPath: string) => void): ReadingImageClearOpsContext {
+  private clearOpsContext(): ReadingImageClearOpsContext {
     return {
       rootDirectory: (): string => this.rootDirectory(),
       legacyRootDirectory: (): string => this.legacyRootDirectory(),
@@ -1155,54 +1006,20 @@ export class ReadingImageDiskCache {
       writeAtomicBytes: (path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> =>
         this.writeAtomicBytes(path, bytes, isCurrent),
       unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
-      onUnlinkedBlob,
     };
   }
 
   private async clearCapturedTextFiles(sourceId: string, bookId: string, chapterIndex: number,
     captured: ReadingImageCleanupFile[], current?: () => boolean): Promise<void> {
-    const deletedRelPaths: string[] = [];
-    const rootDir = this.rootDirectory();
-    try {
-      await clearCapturedTextFilesOps(this.clearOpsContext((absPath: string): void => {
-        const relPath = toRelativeBlobPath(rootDir, absPath);
-        if (relPath !== undefined) deletedRelPaths.push(relPath);
-      }), sourceId, bookId, chapterIndex, captured, current);
-    } finally {
-      if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
-        await this.auxStorage.syncDeleteKeys(deletedRelPaths);
-      }
-    }
+    await clearCapturedTextFilesOps(this.clearOpsContext(), sourceId, bookId, chapterIndex, captured, current);
   }
 
   private async finishPendingChapterClears(sourceId: string, bookId: string): Promise<void> {
-    const deletedRelPaths: string[] = [];
-    const rootDir = this.rootDirectory();
-    try {
-      await finishPendingChapterClearsOps(this.clearOpsContext((absPath: string): void => {
-        const relPath = toRelativeBlobPath(rootDir, absPath);
-        if (relPath !== undefined) deletedRelPaths.push(relPath);
-      }), sourceId, bookId);
-    } finally {
-      if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
-        await this.auxStorage.syncDeleteKeys(deletedRelPaths);
-      }
-    }
+    await finishPendingChapterClearsOps(this.clearOpsContext(), sourceId, bookId);
   }
 
   private async finishPendingClear(sourceId: string, bookId: string): Promise<void> {
-    const deletedRelPaths: string[] = [];
-    const rootDir = this.rootDirectory();
-    try {
-      await finishPendingClearOps(this.clearOpsContext((absPath: string): void => {
-        const relPath = toRelativeBlobPath(rootDir, absPath);
-        if (relPath !== undefined) deletedRelPaths.push(relPath);
-      }), sourceId, bookId);
-    } finally {
-      if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
-        await this.auxStorage.syncDeleteKeys(deletedRelPaths);
-      }
-    }
+    await finishPendingClearOps(this.clearOpsContext(), sourceId, bookId);
   }
 
   private async ownsTextResource(identity: ReadingImageCacheIdentity): Promise<boolean> {
@@ -1296,33 +1113,53 @@ export class ReadingImageDiskCache {
   private async writeAtomicBytes(path: string, bytes: Uint8Array, isCurrent?: () => boolean,
     owner?: MangaStorageChapter): Promise<void> {
     this.verifiedDigests.remove(path);
-    const inventoried = path.startsWith(`${this.rootDirectory()}/`) || path.startsWith(`${this.legacyRootDirectory()}/`);
-    const relPath = toRelativeBlobPath(this.rootDirectory(), path);
-    const performWrite = async (): Promise<void> => {
-      await this.blobStore.writeAtomicBytes(path, bytes, isCurrent, {
-        onBegin: (): void => {
-          this.storageState.inFlightWriteRevision += 1;
-        },
-        onEnd: (): void => {
-          this.storageState.inFlightWriteRevision += 1;
-        },
-        onError: (): void => {
-          if (inventoried) this.invalidateMangaBudgetInventory();
-        },
-        onCommit: async (): Promise<void> => {
-          if (relPath !== undefined) {
-            this.auxStorage.retirePendingUnlink(relPath);
-          }
-          if (owner !== undefined) await recordMangaBudgetPathOps(this.evictionOpsContext(), path, [owner], false);
-          else if (inventoried) this.invalidateMangaBudgetInventory();
-        },
-      });
-    };
-    if (relPath !== undefined) {
-      await this.auxStorage.runWithPathGuard(relPath, performWrite);
-      return;
+    const existing = this.inFlightWrites.get(path);
+    if (existing !== undefined) {
+      return existing;
     }
-    await performWrite();
+    const operation = this.enqueueWrite(async (): Promise<void> => {
+      const inventoried = path.startsWith(`${this.rootDirectory()}/`) || path.startsWith(`${this.legacyRootDirectory()}/`);
+      try { await this.performAtomicWrite(path, bytes, isCurrent); }
+      catch (error) { if (inventoried) this.invalidateMangaBudgetInventory(); throw error; }
+      if (owner !== undefined) await recordMangaBudgetPathOps(this.evictionOpsContext(), path, [owner], false);
+      else if (inventoried) this.invalidateMangaBudgetInventory();
+    });
+    this.storageState.inFlightWriteRevision += 1;
+    this.inFlightWrites.set(path, operation);
+    try {
+      await operation;
+    } finally {
+      if (this.inFlightWrites.get(path) === operation) {
+        this.inFlightWrites.delete(path);
+        this.storageState.inFlightWriteRevision += 1;
+      }
+    }
+  }
+
+  private async enqueueWrite(operation: () => Promise<void>): Promise<void> {
+    const laneA = this.nextWriteLane % 2 === 0;
+    this.nextWriteLane += 1;
+    const predecessor = laneA ? this.writeLaneA : this.writeLaneB;
+    let release: () => void = (): void => {};
+    const tail = new Promise<void>((resolve): void => {
+      release = resolve;
+    });
+    if (laneA) {
+      this.writeLaneA = tail;
+    } else {
+      this.writeLaneB = tail;
+    }
+    await predecessor;
+    try {
+      await operation();
+    } finally {
+      release();
+    }
+  }
+
+  private async performAtomicWrite(path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> {
+    this.nextTemporaryFile += 1;
+    await performAtomicFileWrite(path, `${path}.tmp-${this.nextTemporaryFile}`, bytes, isCurrent);
   }
 
   private async assertWriteCapacity(directory: string, writeBytes: number, manga: boolean = false): Promise<void> {
@@ -1358,12 +1195,10 @@ export class ReadingImageDiskCache {
   private async unlinkIfPresent(path: string): Promise<void> {
     this.verifiedMangaIdentityPaths.delete(path);
     try {
-      if (await this.blobStore.unlinkFile(path)) {
-        this.storageState.inFlightWriteRevision += 1;
-      }
+      await fileIo.unlink(path);
+      this.storageState.inFlightWriteRevision += 1;
     } catch (error) {
-      this.invalidateMangaBudgetInventory();
-      throw error;
+      if (!isNotFoundError(error)) { this.invalidateMangaBudgetInventory(); throw error; }
     }
     mangaBudgetFileRemovedOps(this.evictionOpsContext(), path);
   }

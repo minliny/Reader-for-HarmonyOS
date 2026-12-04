@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
-import { errorMessageOf } from '../../entry/src/main/ets/common/ErrorMessage.ts';
+import { errorMessageOf } from '../../entry/src/main/ets/app/ErrorMessage.ts';
 import { projectOperationFacts } from '../../entry/src/main/ets/app/ReaderOperationFacts.ts';
 import { projectPersistedReceipt } from '../../entry/src/main/ets/app/ReaderPersistedReceiptProjection.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import { httpUrlHostname, isPrivateNetworkTarget } from '../../entry/src/main/ets/platform/network/HttpTransportPolicy.ts';
-import { classifyReaderSource } from '../../entry/src/main/ets/common/ReaderSourceCategory.ts';
+import { classifyReaderSource } from '../../entry/src/main/ets/features/source/application/ReaderSourceCategory.ts';
 import {
   decideSourceOpenRead,
   SOURCE_EXTERNAL_REFRESH_DEBOUNCE_MS,
@@ -49,7 +49,7 @@ import {
   readSourceCheckResults,
   readSourceIds,
 } from '../../entry/src/main/ets/features/source/application/SourceGatewayWireDecoders.ts';
-import { SourceLoginSession } from '../../entry/src/main/ets/common/SourceLoginSession.ts';
+import { SourceLoginSession } from '../../entry/src/main/ets/features/source/application/SourceLoginSession.ts';
 
 const sourceRoot = new URL('../../entry/src/main/ets/', import.meta.url);
 const stripped = (relPath: string): string => {

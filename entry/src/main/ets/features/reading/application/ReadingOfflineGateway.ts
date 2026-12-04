@@ -2,11 +2,11 @@ import { MangaChapterPreparationCoordinator } from '../../../app/services/MangaC
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingOperationIntents';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import type { ReadingBookAcquisitionPort } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingBookAcquisitionPort } from './ReadingFlowContracts';
 import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
 import type { MangaChapterResult, MangaPreparedEntry } from '../../../common/MangaContracts';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
-import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingDownloadState, LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import {
   RemoteReadingFlowGateway,
   type RemoteReadingSession,
@@ -19,13 +19,13 @@ import type {
 import type { ReadingSessionChapter, ReadingSessionImage } from './ReadingChapterWindow';
 import { materializeReadingDocument } from './ReadingDocumentProjection';
 import { remoteReadingFailureKindOf } from './RemoteContentAdmission';
-import type { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import type { RemoteReadingGatewayError } from './RemoteReadingContract';
 import type { DeepPrefetchOutcome } from './ReadingDeepPrefetchPolicy';
 import {
   normalizeReadingOfflineMaterializationError,
   ReadingOfflineMaterializationError,
   type ReadingOfflineMaterializationErrorCode,
-} from '../../../platform/contracts/ReadingOfflineContract';
+} from './ReadingOfflineContract';
 
 type OfflineRequestGuard = () => boolean;
 type OfflineChapterGuard = (chapterIndex: number) => boolean;
@@ -622,16 +622,13 @@ export class ReadingOfflineGateway {
       return this.loadProjectionResult(projectionSession, current, proofs);
     }
     let materializationError: Error | undefined;
-    const materializedCompletedIndexes = new Set<number>();
     await this.forEachConcurrent(materializations, READER_OFFLINE_CHAPTER_CONCURRENCY,
       async (materialization: CacheChapterMaterializationLease): Promise<void> => {
         // Core already granted these leases. Even if the caller leaves, every
         // lease must reach its guarded materialization or cancellation report;
         // one rejected worker must not strand the unclaimed remainder.
-        try {
-          const outcome = await this.materializeChapter(session, materialization, isCurrent, proofs);
-          if (outcome === 'completed') materializedCompletedIndexes.add(materialization.chapterIndex);
-        } catch (error) { if (materializationError === undefined) materializationError = error as Error; }
+        try { await this.materializeChapter(session, materialization, isCurrent, proofs); }
+        catch (error) { if (materializationError === undefined) materializationError = error as Error; }
       });
     if (materializationError !== undefined) throw materializationError;
     this.assertCurrent(isCurrent);
@@ -640,7 +637,7 @@ export class ReadingOfflineGateway {
       for (const index of prefetchData['skippedCachedIndexes'] as unknown[]) {
         if (typeof index === 'number' && Number.isSafeInteger(index)) confirmedIndexes.add(index);
       }
-      for (const chapterIndex of materializedCompletedIndexes) confirmedIndexes.add(chapterIndex);
+      for (const item of materializations) confirmedIndexes.add(item.chapterIndex);
       const allConfirmed = projectionSession.entries.every((tocEntry): boolean =>
         tocEntry.navigable === false || tocEntry.url.trim().length === 0 || confirmedIndexes.has(tocEntry.index));
       if (allConfirmed) {
@@ -730,14 +727,14 @@ export class ReadingOfflineGateway {
     materialization: CacheChapterMaterializationLease,
     isCurrent?: OfflineRequestGuard,
     proofs?: Map<string, OfflineChapterProof>,
-  ): Promise<'completed' | 'failed'> {
+  ): Promise<void> {
     const current = this.contentGuard(session, isCurrent);
     if (session.contentKind !== 'manga' && materialization.hasImages === false) {
       if (materialization.materializationCompleted !== true) {
         await this.reportMaterialization(session, materialization, 'completed');
         this.assertCurrent(current);
       }
-      return 'completed';
+      return;
     }
     let identity: ReadingGatewayImageChapterIdentity | undefined = undefined;
     try {
@@ -772,12 +769,11 @@ export class ReadingOfflineGateway {
         throw failure;
       }
       console.warn(`ReadingOfflineGateway image materialization incomplete: ${diagnosticCodeOf(failure.message)}`);
-      return 'failed';
+      return;
     }
     await this.reportMaterialization(session, materialization, 'completed');
     this.assertCurrent(current);
     if (identity !== undefined) proofs?.set(this.proofKey(session, materialization.chapterIndex), { identity, isCurrent: current });
-    return 'completed';
   }
 
   private async forEachConcurrent<T>(

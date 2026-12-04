@@ -1,5 +1,5 @@
-import type preferences from '@ohos.data.preferences';
-import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
+import { readerHostPreferencesName } from '../../../app/diagnostics/ReaderPublicFixtureScope';
+import preferences from '@ohos.data.preferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -11,7 +11,7 @@ import {
   type ReaderSettingsSnapshotV2,
   type ReaderSettingsSnapshotV3,
   type ReaderSettingsSnapshotV4,
-} from '../../../common/reading/ReaderSettingsState';
+} from './ReaderSettingsState';
 
 export interface ReaderMangaPreferences {
   mangaDirection?: 'vertical' | 'horizontal';
@@ -209,7 +209,10 @@ export class ReaderSettingsGateway {
     if (this.store !== undefined) {
       return this.store;
     }
-    this.store = await openHostPreferences(this.runtimeOwner.getUIAbilityContext(), READER_SETTINGS_PREFERENCES_NAME);
+    this.store = await preferences.getPreferences(
+      this.runtimeOwner.getUIAbilityContext(),
+      readerHostPreferencesName(this.runtimeOwner.getUIAbilityContext().filesDir, READER_SETTINGS_PREFERENCES_NAME),
+    );
     return this.store;
   }
 }

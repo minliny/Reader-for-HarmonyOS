@@ -1,12 +1,12 @@
 import { BookDirectoryPage } from './BookDirectoryPage';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderFullDirectory } from './ReaderFullDirectory';
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 
 interface ReaderDirectoryBackBridge {
   readonly opening: number;

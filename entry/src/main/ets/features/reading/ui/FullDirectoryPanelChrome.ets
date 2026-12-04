@@ -22,12 +22,12 @@ import { ReaderBookmarkErrorState } from './ReaderBookmarkErrorState';
 import type { ReaderStandaloneBookmarkSize } from './ReaderBookmarkRow';
 import type { ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import { readerBookmarkEmptyCopy } from '../presentation/ReaderBookmarkProjection';
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import { sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
+import { sameReaderDirectoryData } from '../presentation/ReaderDirectoryDataSnapshot';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
-import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
+import { ReaderDirectoryList } from './ReaderDirectoryList';
 
 @Component
 export struct FullDirectoryPanelHeader {

@@ -5,13 +5,13 @@ import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeybo
 import { LengthMetrics } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { MangaManifest } from '../../../common/MangaContracts';
+import type { MangaManifest } from '../application/MangaContract';
 import { MangaSessionController, MangaTileRequest } from '../application/MangaSessionController';
 import type { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import { PhotoViewScaleModel } from '../vendor/photoview/PhotoViewScaleModel';
 import { MangaStripRow } from './MangaStripProjection';
 import { mangaPinchImagePoint, mangaPinchRestoreMatches, mangaPinchRestoreOffset, type MangaViewportPoint } from './MangaViewportPinch';
-import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
+import { MangaBookPresentation } from '../presentation/MangaBookPresentation';
 import {
   MangaLayoutFrame,
   MangaStripDataSource,

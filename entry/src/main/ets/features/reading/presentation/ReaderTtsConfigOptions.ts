@@ -1,4 +1,4 @@
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 
 export type ReaderTtsConfigField = 'voice' | 'engine' | 'language' | 'session' | 'failure';
 export interface ReaderTtsConfigChoice { id: string; label: string; }

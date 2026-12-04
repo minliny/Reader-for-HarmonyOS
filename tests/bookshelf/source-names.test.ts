@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../entry/src/main/ets/common/BookshelfSourceNameProjection.ts';
+import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfSourceNameProjection.ts';
 import { readingEntryInputForShelfSnapshot } from '../../entry/src/main/ets/features/reading/presentation/ReadingEntryDto.ts';
 import type { RemoteReadingEntryInput } from '../../entry/src/main/ets/features/reading/application/ReadingEntryHost.ts';
 import type { BookSource } from '../../entry/src/main/ets/features/source/application/SourceGateway.ts';

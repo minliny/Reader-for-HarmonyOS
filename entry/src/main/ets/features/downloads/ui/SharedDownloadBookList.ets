@@ -28,7 +28,7 @@ import type { DownloadBookView, DownloadChapterView, DownloadReadingTarget, Shar
 import { currentDownloadReadingChapterIndex, describeDownloadReadingTarget, filterDownloadBooks, downloadChapterBookTitle, downloadsProvenEmpty, formatDownloadStorageBytes } from '../presentation/SharedDownloadProjection';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { readerSurfaceElevation, readerFrostedSurfaceElevation, readerFrostedBarMaterial, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { SharedDownloadReadingControl, SharedDownloadReadingFocus, SharedDownloadUiBookTarget, SharedDownloadUiIntent, SharedDownloadUiAction } from '../presentation/SharedDownloadUiContract';
 import type { SharedDownloadExpectedChapter } from '../application/SharedDownloadCoordinator';

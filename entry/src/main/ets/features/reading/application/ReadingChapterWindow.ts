@@ -1,7 +1,7 @@
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from './ReaderDirectoryTargetProof';
 import { readingChapterTextIdentity } from './ReadingSurfaceLayoutMap.ts';
-import type { RemoteReadingPositionMigration } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingPositionMigration } from './RemoteReadingPositionMigration';
+import type { LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import type {
   ReadingDocumentRange,
   ReadingSessionChapter,

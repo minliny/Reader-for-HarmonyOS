@@ -1,4 +1,4 @@
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReadingEntryNavigation, ReadingEntryNavigationItem } from '../application/ReadingEntrySnapshot';
 
 export interface ReaderDirectoryProjectionBookmark {

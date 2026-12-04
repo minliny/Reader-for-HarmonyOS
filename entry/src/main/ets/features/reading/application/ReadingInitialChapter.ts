@@ -1,12 +1,12 @@
 import type { ReadingInitialEntryGateway } from './ReadingSessionFlowGateway';
-import type { LocalReadingProgressState, LocalReadingToc, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingProgressState, LocalReadingToc, LocalReadingTocEntry } from './LocalReadingFlowTypes';
 import type { ReadingEntrySnapshot as PreparedReadingEntry } from './ReadingEntryPreparation';
 import type { ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { RemoteReadingSession, RemoteReadingTocEntry } from './RemoteReadingFlowGateway';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
-import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract.ts';
+import { RemoteReadingGatewayError } from './RemoteReadingContract.ts';
 import { isLocalBookUnmaterializedError, RemoteReadingSourceError } from './RemoteContentAdmission.ts';
 import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
 

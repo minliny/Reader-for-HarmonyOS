@@ -1,8 +1,4 @@
-import {
-  buildReaderPublicFixtureDirectory,
-  type ReaderPublicFixtureId,
-  type ReaderPublicFixtureScope,
-} from '../common/diagnostics/ReaderPublicFixtureScope';
+import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from './diagnostics/ReaderPublicFixtureScope';
 import { readerPublicSearchHttpFixtureMode } from './diagnostics/ReaderPublicSearchHttpFixture';
 
 /** Binds isolated storage and HTTP permission to one verified fixture instance. */
@@ -18,10 +14,6 @@ export class ReaderPublicFixtureBridge {
 
   dataDirectory(filesDir: string): string | undefined {
     return this.scope === undefined ? filesDir + '/reader-core' : buildReaderPublicFixtureDirectory(filesDir, this.scope.id);
-  }
-
-  fixtureId(): ReaderPublicFixtureId | undefined {
-    return this.scope?.id;
   }
 
   isCurrent(fixture: ReaderPublicFixtureScope): boolean {

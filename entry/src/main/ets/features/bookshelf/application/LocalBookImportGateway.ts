@@ -1,7 +1,7 @@
 import { ReaderCoreGateway, type ShelfBookUpsert } from '../../../app/ReaderCoreGateway';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import {
   BOOKSHELF_DROP_FILE_LIMIT,
   clearLocalBookRematerializeFailureMessage,

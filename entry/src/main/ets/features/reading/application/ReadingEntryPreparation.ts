@@ -2,9 +2,9 @@ import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffect
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReadingSessionFlowGateway } from './ReadingSessionFlowGateway';
-import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingProgressState, LocalReadingToc } from './LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from './RemoteReadingFlowGateway';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import { type ReadingEntryNavigation } from './ReadingEntrySnapshot';
 import { readingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';

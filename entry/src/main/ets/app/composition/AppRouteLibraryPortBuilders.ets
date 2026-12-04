@@ -5,7 +5,7 @@ import type { BookshelfDataState, BookshelfFilter } from '../../features/bookshe
 import type { BookshelfCatalogOwner } from '../../features/bookshelf/application/BookshelfCatalogOwner';
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfProjectionOwner, BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfProjectionOwner';
-import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
+import type { BookshelfNamedSource } from '../../features/bookshelf/application/BookshelfSourceNameProjection';
 import type { BookshelfCatalogPorts, BookshelfCatalogPresentation } from '../../features/bookshelf/presentation/BookshelfCatalogPresentation';
 import type { BookshelfDetailPresentation, BookshelfDetailScope } from '../../features/bookshelf/presentation/BookshelfDetailPresentation';
 import type { BookshelfGroupPresentation } from '../../features/bookshelf/presentation/BookshelfGroupPresentation';
@@ -17,7 +17,7 @@ import type { BookshelfDetailScenePorts } from '../../features/bookshelf/ui/Book
 import type { BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
-import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
+import type { ReadingBookDetail } from '../../features/reading/presentation/ReadingBookDetail';
 import type { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { RssJourneyNavigation, RssJourneyPresentation, RssRoute } from '../../features/rss/presentation/RssJourneyPresentation';

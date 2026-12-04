@@ -1,6 +1,6 @@
 import type { BookAcquisitionCoordinator } from '../../../app/services/BookAcquisitionCoordinator';
 import { LibrarySearchPresentation } from '../presentation/LibrarySearchPresentation';
-import type { SearchBook } from '../../../common/SearchContracts';
+import type { SearchBook } from '../application/SearchTypes';
 import { SearchPage } from './SearchPage';
 
 @Component

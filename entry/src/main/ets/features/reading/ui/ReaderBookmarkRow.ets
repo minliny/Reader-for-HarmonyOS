@@ -1,7 +1,7 @@
 import { TYPE_READER_BOOKMARK_CHAPTER, TYPE_READER_BOOKMARK_EXCERPT_LEGACY, TYPE_READER_BOOKMARK_META,
   TYPE_READER_BOOKMARK_PENDING, TYPE_READER_BOOKMARK_PENDING_LEGACY, TYPE_READER_BOOKMARK_SHEET_CHAPTER,
   TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_BOOKMARK_SHEET_META, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
-import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';

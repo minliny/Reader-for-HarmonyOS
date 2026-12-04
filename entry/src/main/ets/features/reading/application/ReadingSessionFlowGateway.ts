@@ -5,10 +5,10 @@ import { readingChapterMatchesDirectoryProof } from './ReadingChapterOpening';
 import { extendReadingParagraphWindow, readReadingDocumentWindow, type ReadingDocumentWindow, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { BookRequestNotDispatchedError, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { readReadingCatalog, readReadingEntrySnapshot, qualifyReadingEntryWindow, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
-import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionScope, type RemoteReadingPositionContext } from './RemoteReadingPositionMigration';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { JsonObject, RequestOptions, ReaderCoreResultEvent } from '@reader/core-harmony';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import {
   LocalReadingFlowGateway,
   type LocalReadingAnchor,
@@ -34,7 +34,7 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingSessionProgressAccess, type ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import type { image } from '@kit.ImageKit';
 import { canAppendRemoteReadingCatalog, sameRemoteSessionEvidence, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches } from './RemoteReadingEvidence';
-import { classifyRemoteReadingCommandFailure } from '../../../common/reading/RemoteReadingContract';
+import { classifyRemoteReadingCommandFailure } from './RemoteReadingContract';
 import type {
   ReadingContentSearchCacheScope,
   ReadingContentSearchPage,

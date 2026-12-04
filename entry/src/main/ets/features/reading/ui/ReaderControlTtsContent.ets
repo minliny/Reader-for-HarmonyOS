@@ -2,7 +2,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   readerControlTtsPlaybackLabel, readerControlTtsStatusLabel, readerControlTtsTwoDigits,
@@ -36,7 +36,7 @@ import {
   READER_TTS_RATE_MAX, READER_TTS_RATE_MIN,
   READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsState, type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import type { ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 import type { ReaderTtsConfigField } from '../presentation/ReaderTtsConfigOptions';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';

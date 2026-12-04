@@ -14,10 +14,10 @@ import {
   type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
 import { ReaderDirectoryDataPublication } from
-  '../../entry/src/main/ets/common/reading/ReaderDirectoryDataSnapshot.ts';
+  '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryDataSnapshot.ts';
 import type { ReaderControlSelectionOwner, ReaderControlSelectionTicket } from
   '../../entry/src/main/ets/features/reading/application/ReaderControlSelectionTransaction.ts';
-import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/common/reading/ReaderDirectoryTargetProof.ts';
+import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryTargetProof.ts';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from
   '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
 import { ReaderControlBookmarkRead, readerBookmarkReadFailureSuperseded, type ReaderControlBookmarkReadIntent } from

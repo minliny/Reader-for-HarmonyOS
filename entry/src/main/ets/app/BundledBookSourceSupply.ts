@@ -3,8 +3,7 @@ import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../common/ErrorMessage';
-import { replaceReaderAtomicSnapshot } from './ReaderAtomicSnapshotFile';
+import { errorMessageOf } from './ErrorMessage';
 import type { JsonObject } from '@reader/core-harmony';
 
 const LOG_DOMAIN = 0x5244;
@@ -303,6 +302,25 @@ export class BundledSourceLedger {
       schemaVersion: LEDGER_SCHEMA_VERSION,
       installed: this.entries,
     };
-    await replaceReaderAtomicSnapshot(path, context.filesDir, JSON.stringify(stored));
+    const writer = new fileIo.AtomicFile(path);
+    let finishing = false;
+    try {
+      const stream = writer.startWrite();
+      await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
+        stream.on('error', (): void => reject(new Error('bundled source ledger write failed')));
+        stream.end(JSON.stringify(stored), 'utf-8', resolve);
+      });
+      finishing = true;
+      writer.finishWrite();
+    } catch (error) {
+      if (!finishing) {
+        try {
+          writer.failWrite();
+        } catch (_) {
+          // There may be no temporary file when startWrite itself failed.
+        }
+      }
+      throw error;
+    }
   }
 }

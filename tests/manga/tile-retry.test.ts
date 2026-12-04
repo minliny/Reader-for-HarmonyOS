@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSessionController.ts';
-import type { MangaPreparedEntry } from '../../entry/src/main/ets/common/MangaContracts.ts';
+import type { MangaPreparedEntry } from '../../entry/src/main/ets/features/manga/application/MangaContract.ts';
 
 test('a native-failed visible tile supports forced retry while a retired tile cannot acquire again', async () => {
   let acquired = 0;

@@ -1,5 +1,5 @@
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerHarmonyApi24 } from '../../../common/HarmonyCapabilityProbe';
+import { readerHarmonyApi24 } from '../../../app/HarmonyCapabilityProbe';
 import deviceInfo from '@ohos.deviceInfo';
 import {
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM,

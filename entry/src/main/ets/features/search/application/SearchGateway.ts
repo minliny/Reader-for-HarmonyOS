@@ -4,10 +4,10 @@ import { readBookSearchTiming } from '../../../app/library/BookSearchTiming';
 import type { JsonObject } from '@reader/core-harmony';
 import type { BookAcquisitionChange } from '../../../app/services/BookAcquisitionCoordinator';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
-import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../common/ErrorMessage';
+import { coreHttpResponseStatus, errorMessageOf, httpTransportFailureSummary, type HttpTransportFailureSummary } from '../../../app/ErrorMessage';
 import { SearchBookProjection, type SearchBookPatch } from './SearchBookProjection';
-import type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from '../../../common/SearchContracts';
-export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from '../../../common/SearchContracts';
+import type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
+export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth } from './SearchTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   classifyReaderSource,
@@ -206,8 +206,6 @@ export class SearchGateway {
       // Waiting for page visibility or a request lane is not source latency.
       options.onDispatch = (): void => { dispatchedAt = Date.now(); };
       if (!Number.isSafeInteger(page) || page < 1) throw new Error('search page invalid');
-      // Keep capability gate: Core BookSearchParams currently sets deny_unknown_fields
-      // and does not advertise or accept pageReceipt / expectedSourceVersion yet.
       const negotiated = this.runtimeOwner.supportsCoreCapability?.('book.search.page-receipt.v1') === true;
       const params: JsonObject = { sourceId: source.sourceId, keyword, page };
       if (negotiated) {

@@ -1,5 +1,5 @@
 import type { ReadingOperationContext } from '../application/ReadingOperationIntents';
-import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
+import type { ReadingBookDetail } from './ReadingBookDetail';
 import type { ReaderDirectoryOperation, ReaderOriginalBookmarkRecovery } from '../application/ReaderDirectoryHost';
 import type { ReadingOfflineOperation } from '../application/ReadingOfflineHost';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';

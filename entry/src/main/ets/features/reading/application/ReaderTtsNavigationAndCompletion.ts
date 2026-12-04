@@ -1,5 +1,5 @@
-import type { ReaderTtsHost } from '../../../platform/contracts/ReaderTtsHostContract.ts';
-import { errorMessageOf } from '../../../common/ErrorMessage.ts';
+import type { ReaderTtsHost } from './ReaderTtsHostContract.ts';
+import { errorMessageOf } from '../../../app/ErrorMessage.ts';
 import {
   readerTtsChapterKey,
   readerTtsCoreRateForMultiplier,

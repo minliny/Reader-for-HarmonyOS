@@ -1,4 +1,4 @@
-import type { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import type { RemoteReadingGatewayError } from '../application/RemoteReadingContract';
 import type { ReadingSessionFlowGateway, ReadingContentSearchCacheScope, ReadingContentSearchPage, ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
 
 interface ReaderQuickSearchIdleState {

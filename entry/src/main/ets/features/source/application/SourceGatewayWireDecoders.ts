@@ -1,8 +1,8 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { SourceHttpDiagnosticRecord } from '../../../platform/network/HttpExecuteHost';
-import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
+import { classifyReaderSource } from './ReaderSourceCategory';
 import { matchesSourceOfflineDetectFixture } from './SourceOfflineDetectHook';
-import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from '../../../common/SourceLoginSession';
+import type { SourceLoginField, SourceLoginInspection, SourceLoginSubmission } from './SourceLoginSession';
 import type {
   BookSource,
   SourceCapabilityCheck,
@@ -24,7 +24,7 @@ import type {
   SourceGroupedImportPlan,
   SourceGroupedImportRow,
   SourceImportFailure,
-} from '../../../common/SourceContracts';
+} from './SourceGatewayTypes';
 
 export function requireKeys(value: JsonObject, allowed: string[], label: string): void {
   if (Object.keys(value).some((key: string): boolean => !allowed.includes(key))) {

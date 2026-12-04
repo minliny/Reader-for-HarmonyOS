@@ -236,7 +236,7 @@ import { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortc
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import { ReadingCommit } from '../application/ReadingCommit';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -249,7 +249,7 @@ import type { ReaderQuoteCardAction, ReaderQuoteCardCopy } from '../application/
 import { type ReadingWindowLayoutInput } from '../application/ReadingMeasurementCoordinator';
 import { type ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import { createRequestedRemoteReadingPositionContext,
-  type RemoteReadingPositionContext, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+  type RemoteReadingPositionContext, type RemoteReadingPositionScope } from '../application/RemoteReadingPositionMigration';
 import { type LocalReadingDownloadState, type LocalReadingAnchor, type LocalReadingContentMetrics, type LocalReadingLayout,
   type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
@@ -262,7 +262,7 @@ import {
 import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
 import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
@@ -281,13 +281,13 @@ import {
   type ReaderControlPlaybackPresentation, type ReaderTtsPauseWitness,
   type ReaderTtsPlaybackScope, type ReaderTtsStartPage,
 } from '../application/ReaderTtsPlaybackOwner';
-import type { ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace';
+import type { ReaderTtsCapsuleTiming } from '../../../app/ReaderStartupTrace';
 import { type ReaderTtsState } from '../application/ReaderTtsState';
 import { type ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
   type ReaderAppearanceFontSlot, type ReaderAppearanceSnapshot, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
-import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import {
   buildAuxiliarySessionPorts,
   buildContentAndSurfacePorts,

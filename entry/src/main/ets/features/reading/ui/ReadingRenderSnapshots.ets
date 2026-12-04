@@ -1,11 +1,11 @@
 import { batteryInfo } from '@kit.BasicServicesKit';
 import { createReaderTtsState, READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
-import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
+import type { ReaderTtsVoiceOption } from '../application/ReaderTtsPreferencesState';
 import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot, type ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
+import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot, type ReaderPageTurnStyle } from '../application/ReaderSettingsState';
 import type { ReadingPhase, ReadingOptionalRenderValue } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
-import { type LocalReadingContentMetrics, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import { type LocalReadingContentMetrics, type LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import { ReadingSurfacePageFragment } from './ReadingSurface';

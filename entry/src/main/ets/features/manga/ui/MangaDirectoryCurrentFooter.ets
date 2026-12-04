@@ -5,7 +5,7 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
+import { MANGA_DIRECTORY_VISUAL as visual, mangaDirectoryScale } from './MangaDirectoryVisual';
 
 /** Floating directory shortcuts + current chapter dock with edge-to-edge fade. */
 @Component

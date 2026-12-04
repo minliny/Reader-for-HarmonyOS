@@ -7,7 +7,7 @@ import { formatSearchSourceSummary } from '../presentation/SearchSourceDisplay';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { SearchViewState } from '../presentation/SearchViewState';
 import { bookIntroText } from '../../../app/library/BookIntroText';
-import type { SearchBook } from '../../../common/SearchContracts';
+import type { SearchBook } from '../application/SearchTypes';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import {

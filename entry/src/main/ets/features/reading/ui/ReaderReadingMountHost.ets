@@ -3,8 +3,8 @@ import type {
   LocalReadingProgressState,
   LocalReadingToc,
   LocalReadingTocEntry,
-} from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+} from '../application/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
@@ -56,14 +56,14 @@ import type { ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverla
 import { createReaderControlSessionState } from './ReaderControlSessionState';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReaderStartupTrace } from '../../../common/ReaderStartupTrace';
+import { ReaderStartupTrace } from '../../../app/ReaderStartupTrace';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerFontFamilyReady, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import type { ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import type { ReaderSettingsSnapshot } from '../application/ReaderSettingsState';
 import { admitObservedReadingCatalog,
   type ReadingCatalogProtectedWindow, type ReadingCatalogRequest } from '../application/ReadingChapterCatalogAdmission';
 import { readingChapterWindowOrder, type ReadingChapterWindow, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
@@ -88,7 +88,7 @@ import {
 } from '../application/ReadingControllers';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext } from '../application/RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import { readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';
 import { readingEntryHandoff, ReaderRetainedPageInput, retainConfirmedReadingPage } from '../presentation/ReaderRetainedPresentationHost';

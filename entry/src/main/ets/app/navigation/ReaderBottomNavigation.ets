@@ -1,7 +1,7 @@
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
-import { ReaderStartupTrace } from '../../common/ReaderStartupTrace';
+import { ReaderStartupTrace } from '../ReaderStartupTrace';
 import { MAIN_TABS, type MainTabDef, readerMainTabIconResource } from './ReaderMainTabs';
 import { mainTabBottomWidth, readerMainViewport } from './MainNavigationSpec';
 import { ReaderBottomTabBar, type ReaderBottomTabItem } from '../../ui/patterns/ReaderBottomTabBar';
@@ -9,7 +9,7 @@ import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingTabBarHeight, readerFloatingTabBottomInset } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../../ui/layout/SurfaceHorizontalGeometry';
-import type { ReaderNavigationAppearance } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationAppearance } from '../HarmonyCapabilityPolicy';
 import { ReaderNavigationAppearanceHost } from './ReaderNavigationAppearanceHost';
 import { ReaderSystemNavigationBar } from './ReaderSystemNavigationBar';
 

@@ -16,7 +16,7 @@ import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   type ReaderNavigationPreferences,
-} from '../../../common/HarmonyCapabilityPolicy';
+} from '../../../app/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderControlQuickBack } from './ReaderControlQuickBack';
@@ -34,7 +34,7 @@ import { createReaderControlMorphScroll, advanceReaderControlMorphScroll, observ
   type ReaderControlMorphScrollState } from './ReaderControlMorphScroll';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { errorMessageOf } from '../../../app/ErrorMessage';
 import type { ReaderReplaceRule, ReaderControlReplaceDraft } from '../application/ReaderReplaceQuickState';
 import { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import { createReaderControlReplaceDraft, createReaderControlReplaceState,

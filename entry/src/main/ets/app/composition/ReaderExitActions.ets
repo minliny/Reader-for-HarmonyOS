@@ -4,7 +4,7 @@ import type { ReaderNavigation, ReaderNavigationSnapshot, ReaderReturnContext } 
 import { ReaderSystemFileOpenNavigationHost, type SystemFileOpenNavigationView,
   type SystemFileOpenReaderIdentity } from '../navigation/ReaderSystemFileOpenNavigationHost';
 import type { SharedDownloadOpeningIntent } from '../../features/downloads/presentation/SharedDownloadUiContract';
-import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
+import type { ReadingBookDetail } from '../../features/reading/presentation/ReadingBookDetail';
 import type { ReaderExitRequest, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 
 export interface ReaderExitActionPorts {

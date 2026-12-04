@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MangaStripProjection } from '../../entry/src/main/ets/features/manga/ui/MangaStripProjection.ts';
-import type { MangaManifest } from '../../entry/src/main/ets/common/MangaContracts.ts';
+import type { MangaManifest } from '../../entry/src/main/ets/features/manga/application/MangaContract.ts';
 
 test('a tall image maps its bottom anchor to its final tile without changing row identity on an equal-size decode', () => {
   const projection = new MangaStripProjection();

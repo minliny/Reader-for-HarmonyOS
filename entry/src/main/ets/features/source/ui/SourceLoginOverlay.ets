@@ -1,5 +1,5 @@
 import type { SourceLoginField } from '../../../common/SourceContracts';
-import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
+import type { SourceLoginFormState } from '../application/SourceLoginSession';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderInlineSelect } from '../../../ui/controls/ReaderInlineSelect';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';

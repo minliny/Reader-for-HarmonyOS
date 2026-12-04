@@ -23,7 +23,7 @@ import {
   SOURCE_FOOTER_ACTION_HEIGHT,
   SOURCE_ROW_ICON_WIDTH,
 } from '../../entry/src/main/ets/features/source/presentation/SourceManagementLayout.ts';
-import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/ui/patterns/SourceSwitchVisual.ts';
+import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/features/source/ui/SourceSwitchVisual.ts';
 import { TOK_SCREEN_INSET } from '../../entry/src/main/ets/ui/foundation/ReaderLayoutTokens.ts';
 import { readerAppColor, type ReaderAppColorRole } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { auditDumpLayout } from '../../scripts/lib/layout-size-budget-audit.mjs';

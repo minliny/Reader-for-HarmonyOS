@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type {
   ReaderTtsHostEvent,
   ReaderTtsMediaMetadata,
-} from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsHostContract.ts';
 import {
   DEFAULT_TTS_MEDIA_METADATA,
   resolveTtsMediaMetadata,

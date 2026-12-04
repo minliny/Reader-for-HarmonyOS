@@ -4,7 +4,7 @@ import type { ReadingSessionChapter, ReadingSessionImage } from './ReadingChapte
 import { materializeReadingDocument } from './ReadingDocumentProjection';
 import { prepareReadingChapterLayoutMap, ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap';
 import { prepareReadingParagraphUtf16Ranges, type ReadingParagraphBoundaryMode, type ReadingParagraphUtf16Range } from './ReadingParagraphProjection';
-import { decodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import { decodeRemotePositionScope, type RemoteReadingPositionScope } from './RemoteReadingPositionMigration';
 
 /** Explicitly a range, never a fake complete ReadingSessionChapter. */
 export type ReadingDocumentWindow = {

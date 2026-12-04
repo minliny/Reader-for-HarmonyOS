@@ -1,11 +1,11 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory } from '../../../app/diagnostics/ReaderPublicFixtureScope';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
-import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { MANGA_SWITCH_RECEIPT_CAPABILITY, mangaSwitchCommitParams, MangaSourceSwitchGateway,
@@ -69,6 +69,7 @@ export class MangaSourceSwitchIntents {
       const nonce = util.generateRandomUUID();
       const intent: MangaSwitchIntent = { version: 1, operationId: sequence === undefined ? nonce : `${nonce}/${sequence}`, sequence, params };
       const pending = records.concat(intent);
+      MangaSourceSwitchIntents.warm.set(this.path(), pending);
       try { await this.save(pending); }
       catch (_) { throw new MangaSwitchRecoveryError('漫画换源记录保存未确认，本次请求未发送'); }
       const operation = this.operation(intent);
@@ -280,12 +281,12 @@ export class MangaSourceSwitchIntents {
   private async quarantineCorrupt(path: string, reason: string): Promise<void> {
     hilog.warn(0x5244, 'Reader', 'Quarantining invalid manga source switch intents: %{public}s', reason);
     try {
-      await quarantineCorruptSnapshotFile(
-        path,
-        readerHostFilesDirectory(this.runtime.getUIAbilityContext().filesDir),
-        '[]',
-      );
-    } catch (_replaceErr) { /* Best-effort cleanup */ }
+      await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
+    } catch (_) {
+      try {
+        await replaceReaderAtomicSnapshot(path, readerHostFilesDirectory(this.runtime.getUIAbilityContext().filesDir), '[]');
+      } catch (_replaceErr) { /* Best-effort cleanup */ }
+    }
   }
 
   private valid(record: MangaSwitchIntent): boolean {

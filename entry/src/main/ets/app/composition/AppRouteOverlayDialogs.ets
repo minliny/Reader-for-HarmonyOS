@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { errorMessageOf } from '../../common/ErrorMessage';
+import { errorMessageOf } from '../ErrorMessage';
 import { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
