@@ -1,4 +1,4 @@
-import { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
+import { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   prepareReadingChapterLayoutMap,
@@ -31,12 +31,11 @@ import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasu
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
-import { ReaderPhysicalPaginationOwner, type ReaderMeasuredParagraphResult } from './ReaderPhysicalPaginationOwner';
+import { ReaderPhysicalPaginationOwner, type ReaderMeasuredImageGeometry, type ReaderMeasuredParagraphResult } from './ReaderPhysicalPaginationOwner';
 import { ReaderNativeParagraphResources } from './ReaderNativeParagraph';
-import { type MeasurementParagraph, ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, ReaderReadingMeasurementSurface, ReaderReverseParagraphMeasurement } from './ReaderReadingMeasurementNative';
+import { ReaderReadingMeasurementNative, type MeasurementParagraph } from './ReaderReadingMeasurementNative';
 import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
-import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import { collectReadingParagraphUtf16Ranges, readingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import { lastMeasurableParagraphScalar, projectRetainedReadingParagraphWindow, type ReadingChapterMeasurementProjection, type ReadingMeasurementStart } from '../application/ReadingChapterMeasurementPreparation';
@@ -174,8 +173,7 @@ export class ReaderMeasuredPagePublication {
     this.view = view;
     this.effects = effects;
     this.images = images;
-    const surface = new ReaderReadingMeasurementSurface(view.context, view.appearance, view.layout);
-    this.nativeMeasurement = new ReaderReadingMeasurementNative(surface, this.nativeParagraphResources, this.measurementRun);
+    this.nativeMeasurement = new ReaderReadingMeasurementNative(view, this.nativeParagraphResources, this.measurementRun);
   }
 
   beginCanonicalModeMeasurement(anchor: number): void {
@@ -400,8 +398,7 @@ export class ReaderMeasuredPagePublication {
     const lane = this.adjacentMeasurementContext;
     if (lane !== undefined && lane.chapter.chapterIndex === this.chapter?.chapterIndex && lane.paginationDraft !== undefined &&
       lane.paginationDraft.matches(this.view.currentPaginationKey())) this.physicalPagination.draft = lane.paginationDraft;
-    this.adjacentMeasurementContext = undefined;
-    this.adjacentMeasurementRunning = false;
+    this.clearAdjacentMeasurementContext();
   }
 
   startPreviousPagePreparationDiscovery(): boolean {
@@ -499,14 +496,11 @@ export class ReaderMeasuredPagePublication {
       this.previousChapterMeasurement = undefined;
       this.physicalPagination.index.invalidateMeasurement();
       this.measurementCompleting = false;
-      this.batchProcessing = false;
-      this.nativeMeasurement.clear();
-      this.nativeMeasurement.clearBatch();
+      this.retireBatch();
       this.resetPendingPage();
       this.measurementRun.cancelDeadline();
       this.effects.invalidateHiddenMeasurementTree();
-      this.adjacentMeasurementContext = undefined;
-      this.adjacentMeasurementRunning = false;
+      this.clearAdjacentMeasurementContext();
       if (this.page === undefined || this.view.phase() === 'measuring') {
         this.effects.publishPhase(this.page === undefined ? 'loading' : 'ready');
       }
@@ -541,6 +535,15 @@ export class ReaderMeasuredPagePublication {
   owns(page: PhysicalReadingPage, selection: number): boolean {
     return this.resident.page === page && this.resident.selection === selection;
   }
+
+  ownsPublishedPage(page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number): boolean {
+    return this.owns(page, selection) &&
+      (this.chapter === chapter || this.reverse.preparation().pending?.origin.chapter === chapter);
+  }
+
+  hasVisibleBody(): boolean { return this.view.visibleFragments().length > 0; }
+
+  layoutSignature(): string { return this.view.layoutSignature(); }
 
   admit(page: PhysicalReadingPage, selection: number): void {
     this.resident = { page, selection };
@@ -703,12 +706,8 @@ export class ReaderMeasuredPagePublication {
 
   consumeForwardMeasuredImage(bodyImage: ReadingSessionImage, batchIndex: number,
     generation: number, selectionToken: number, lifecycleToken: number): ReaderMeasuredParagraphResult {
-    const plan = this.physicalPagination.planForwardMeasuredImage(bodyImage, {
-      capacity: (_: number): number => this.pendingPageBodyCapacity(),
-      lineHeight: (): number => readerAppearanceLineHeight(this.view.appearance()),
-      paragraphSpacing: (): number => this.view.appearance().paragraphSpacing,
-      scaledHeight: (capacity: number): number => this.images.scaledHeight(bodyImage, capacity),
-    });
+    const plan = this.physicalPagination.planForwardMeasuredImage(bodyImage,
+      this.imageGeometry(bodyImage, (_start: number): number => this.pendingPageBodyCapacity()));
     if (plan.result === 'page-ready') return 'page-ready';
     if (plan.result === 'waiting') {
       // Leave only the image and unconsumed suffix for the decode resume.
@@ -729,13 +728,24 @@ export class ReaderMeasuredPagePublication {
       image.state === 'ready' ? image.fileUri : undefined, height, image.imageWidthBasisPoints);
   }
 
+  private imageGeometry(image: ReadingSessionImage, capacity: (startScalar: number) => number): ReaderMeasuredImageGeometry {
+    return {
+      capacity,
+      lineHeight: (): number => readerAppearanceLineHeight(this.view.appearance()),
+      paragraphSpacing: (): number => this.view.appearance().paragraphSpacing,
+      scaledHeight: (height: number): number => this.images.scaledHeight(image, height),
+    };
+  }
+
   consumeForwardMeasuredText(paragraph: MeasurementParagraph, batchIndex: number,
     knownEnd: number | undefined): ReaderMeasuredParagraphResult {
-    const measurement = new ReaderForwardParagraphMeasurement(knownEnd,
-      (): number => this.requireMeasurementChapter().chapterIndex, (): number => this.pendingPageBodyCapacity(),
-      (): boolean => this.previousChapterMeasurement !== undefined,
-      (): boolean => this.view.continuous());
-    const result = this.nativeMeasurement.packForward(paragraph, batchIndex, this.physicalPagination, measurement);
+    const result = this.nativeMeasurement.packForward(paragraph, batchIndex, this.physicalPagination, {
+      knownEnd,
+      chapterIndex: this.requireMeasurementChapter().chapterIndex,
+      bodyCapacity: (): number => this.pendingPageBodyCapacity(),
+      enumeratePredecessor: this.previousChapterMeasurement !== undefined,
+      continuous: this.view.continuous(),
+    });
     if (result === 'waiting') {
       // Preserve admitted fragments while the next controller becomes ready.
       this.nativeMeasurement.retainBatchSuffix(batchIndex);
@@ -824,12 +834,8 @@ export class ReaderMeasuredPagePublication {
       const image = this.images.forParagraph(paragraph);
       let full = false;
       if (image !== undefined) {
-        const plan = this.physicalPagination.planReverseMeasuredImage(image, pending.endScalar, {
-          capacity: (start: number): number => this.reversePageCapacityAt(start),
-          lineHeight: (): number => readerAppearanceLineHeight(this.view.appearance()),
-          paragraphSpacing: (): number => this.view.appearance().paragraphSpacing,
-          scaledHeight: (capacity: number): number => this.images.scaledHeight(image, capacity),
-        });
+        const plan = this.physicalPagination.planReverseMeasuredImage(image, pending.endScalar,
+          this.imageGeometry(image, (start: number): number => this.reversePageCapacityAt(start)));
         if (plan.result === 'waiting') {
           this.images.resolvePending(image, generation, selectionToken, lifecycleToken); return;
         }
@@ -839,9 +845,11 @@ export class ReaderMeasuredPagePublication {
             image.startScalar, plan.height, this.view.appearance().paragraphSpacing);
         }
       } else {
-        const measurement = new ReaderReverseParagraphMeasurement(pending.targetChapterIndex, pending.endScalar,
-          (startScalar: number): number => this.reversePageCapacityAt(startScalar));
-        full = this.nativeMeasurement.packReverse(paragraph, this.physicalPagination, measurement);
+        full = this.nativeMeasurement.packReverse(paragraph, this.physicalPagination, {
+          chapterIndex: pending.targetChapterIndex,
+          endScalar: pending.endScalar,
+          capacityAt: (start: number): number => this.reversePageCapacityAt(start),
+        });
       }
       this.nativeMeasurement.clear(); this.nativeMeasurement.clearBatch();
       if (!full && this.preparePreviousMeasurementParagraph()) {
@@ -903,9 +911,7 @@ export class ReaderMeasuredPagePublication {
         this.previousChapterMeasurement === pending,
       retireWorkingMeasurement: (): void => {
         this.measurementRun.cancelDeadline();
-        this.nativeMeasurement.clear();
-        this.nativeMeasurement.clearBatch();
-        this.batchProcessing = false;
+        this.retireBatch();
       },
       admit: (expanded: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection): void => {
         this.admitMeasurementParagraphWindow(expanded, projection, lane);
@@ -925,10 +931,14 @@ export class ReaderMeasuredPagePublication {
     this.materializedChapterSelectionToken = -1;
     this.measurementCompleting = false;
     this.measurementCoordinator.clearDeferredRequest();
+    this.retireBatch();
+    this.nativeMeasurement.chapterRanges.length = 0;
+  }
+
+  private retireBatch(): void {
     this.batchProcessing = false;
     this.nativeMeasurement.clear();
     this.nativeMeasurement.clearBatch();
-    this.nativeMeasurement.chapterRanges.length = 0;
   }
 
   retireMaterializedSelection(): void {
@@ -975,9 +985,7 @@ export class ReaderMeasuredPagePublication {
     );
     this.observeMeasuredPhysicalPage(page);
     this.retainMeasuredParagraphWindow(page);
-    this.nativeMeasurement.clear();
-    this.nativeMeasurement.clearBatch();
-    this.batchProcessing = false;
+    this.retireBatch();
     this.measurementCompleting = true;
     this.measurementRun.cancelDeadline();
     // Unmount the hidden controller tree while Core resolves and stores the

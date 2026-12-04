@@ -1,4 +1,3 @@
-import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
@@ -20,8 +19,10 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import { type ReaderSessionCapsuleType, readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { ReaderControlDirectoryHost, type ReaderNativeControlFrameInput, type ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
-import type { ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
+import {
+  ReaderControlDirectoryHost, type ReaderNativeControlFrameInput, type ReaderControlDirectorySession,
+} from './ReaderControlDirectoryHost';
+import type { ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
 import { ReaderSourceSwitchOverlay, type ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
@@ -45,15 +46,15 @@ import { readerNativeParagraphKey, type ReaderNativeParagraphRecipe } from './Re
 import { READER_CHAPTER_TITLE_FONT_SIZE_FP } from './ReaderNativeTextMeasurement';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { readerRenderStageKind,
+  type ReaderPageGestureDecision, type ReaderPageGestureState, type ReaderPageTapIntent,
   type ReaderPageTurnDirection, type ReaderPageTurnOutcome
 } from './ReaderPageGestureState';
-import { type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
+import { ReaderContinuousReadingStage, type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { ReaderContinuousReadingProjection, type ReaderContinuousHighlight } from './ReaderContinuousReadingProjection';
-import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
+import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
 import { hasKnownReadingImageGeometry, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { ReaderBookmarkCornerFeedback, type ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
@@ -78,15 +79,15 @@ import {
   type ReadingPageTurnRenderUpdate,
   type ReadingSessionRenderUpdate,
 } from './ReadingRenderSnapshots';
-import {
-  ReaderContinuousReadingPaint,
-  ReaderMountedReadingGestures,
-  ReaderPagedReadingPaint,
-  type ReaderContinuousReadingPaintFacts,
-  type ReaderMountedReadingInput,
-  type ReaderPagedReadingPaintFacts,
-  type ReaderReadingStageActors,
-} from './ReaderReadingPaintBuilders';
+import { ReaderBookTurnSurface } from './ReaderBookTurnSurface';
+import { ReaderBookmarkPaperWell } from './ReaderBookmarkFeedbackPaint';
+import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
+import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
+import { ReaderPageInteractionLayer } from './ReaderPageInteractionLayer';
+import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
+import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
+import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID } from './ReaderPageTurnNativeHost';
+import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
 import type { ReaderReadingSurfaceHostPort } from './ReaderReadingHostContracts';
 
@@ -95,9 +96,6 @@ export {
   ReadingOverlayRenderSnapshot,
   ReadingPageTurnRenderSnapshot,
   ReadingSessionRenderSnapshot,
-  ReaderContinuousReadingPaint,
-  ReaderMountedReadingGestures,
-  ReaderPagedReadingPaint,
 };
 export type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 export type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
@@ -106,10 +104,6 @@ export type {
   ReadingOverlayRenderUpdate,
   ReadingPageTurnRenderUpdate,
   ReadingSessionRenderUpdate,
-  ReaderContinuousReadingPaintFacts,
-  ReaderMountedReadingInput,
-  ReaderPagedReadingPaintFacts,
-  ReaderReadingStageActors,
 };
 
 export interface ReaderContinuousSurfaceView {
@@ -252,62 +246,33 @@ export class ReaderReadingSurfaceHost implements ReaderReadingSurfaceHostPort {
   }
 
   onContinuousReachStart(): void {
-    if (this.view.hasPartialEntryWindow()) { this.effects.scheduleEntryWindowHydration(); return; }
-    if (!this.continuousUserInteractionActive || this.continuousProjection.visibleStart > 0 ||
-      !this.isContinuousScrollerAtStart()) {
-      return;
-    }
-    const chapter = this.measuredPage.chapter;
-    if (chapter === undefined) {
-      return;
-    }
-    const previousChapter = this.view.adjacentChapterIndex(chapter.chapterIndex, -1);
-    if (previousChapter !== undefined) {
-      this.continuousUserInteractionActive = false;
-      this.effects.turnToPreviousChapter(previousChapter, chapter.chapterIndex, this.continuousVisibleScalar);
-    }
+    this.continuousBoundary('previous', false);
   }
 
   onContinuousReachEnd(): void {
-    if (this.view.hasPartialEntryWindow()) { this.effects.scheduleEntryWindowHydration(); return; }
-    if (!this.continuousUserInteractionActive || !this.isContinuousScrollerAtEnd()) {
-      return;
-    }
-    const chapter = this.measuredPage.chapter;
-    if (chapter === undefined) {
-      return;
-    }
-    const nextChapter = this.view.adjacentChapterIndex(chapter.chapterIndex, 1);
-    if (nextChapter !== undefined) {
-      this.continuousUserInteractionActive = false;
-      this.effects.openPageTurnChapter(nextChapter, 0);
-    }
+    this.continuousBoundary('next', false);
   }
 
-  onContinuousBoundaryDrag(direction: 'previous' | 'next'): void {
-    if (this.view.hasPartialEntryWindow()) { this.effects.scheduleEntryWindowHydration(); return; }
-    if (!this.view.continuous() ||
-      !this.continuousUserInteractionActive) {
+  onContinuousBoundaryDrag(direction: ReaderPageTurnDirection): void {
+    this.continuousBoundary(direction, true);
+  }
+
+  private continuousBoundary(direction: ReaderPageTurnDirection, drag: boolean): void {
+    if (this.view.hasPartialEntryWindow()) {
+      this.effects.scheduleEntryWindowHydration();
       return;
     }
-    if ((direction === 'next' && !this.isContinuousScrollerAtEnd()) ||
-      (direction === 'previous' && !this.isContinuousScrollerAtStart())) {
-      return;
-    }
+    if (!this.continuousUserInteractionActive || (drag && !this.view.continuous())) return;
+    const forward = direction === 'next';
+    if (forward ? !this.isContinuousScrollerAtEnd() :
+      (!drag && this.continuousProjection.visibleStart > 0) || !this.isContinuousScrollerAtStart()) return;
     const chapter = this.measuredPage.chapter;
-    if (chapter === undefined) {
-      return;
-    }
-    const adjacent = this.view.adjacentChapterIndex(chapter.chapterIndex, direction === 'next' ? 1 : -1);
-    if (adjacent === undefined) {
-      return;
-    }
+    if (chapter === undefined) return;
+    const adjacent = this.view.adjacentChapterIndex(chapter.chapterIndex, forward ? 1 : -1);
+    if (adjacent === undefined) return;
     this.continuousUserInteractionActive = false;
-    if (direction === 'next') {
-      this.effects.openPageTurnChapter(adjacent, 0);
-    } else {
-      this.effects.turnToPreviousChapter(adjacent, chapter.chapterIndex, this.continuousVisibleScalar);
-    }
+    if (forward) this.effects.openPageTurnChapter(adjacent, 0);
+    else this.effects.turnToPreviousChapter(adjacent, chapter.chapterIndex, this.continuousVisibleScalar);
   }
 
   isContinuousScrollerAtStart(): boolean {
@@ -629,7 +594,6 @@ export class ReaderReadingInputDevices {
 }
 
 export interface ReaderMountedReadingSceneActors {
-  readonly stage: ReaderReadingStageActors;
   readonly surface: ReaderReadingSurfaceHost;
   readonly viewport: ReaderReadingViewportHost;
   readonly input: ReaderReadingInputDevices;
@@ -653,6 +617,10 @@ export interface ReaderMountedReadingSceneActors {
 
 export interface ReaderMountedReadingSceneView {
   readonly bookTurnSurfaceId: string;
+  readonly inputRevision: () => number;
+  readonly gestureDecision: (decision: ReaderPageGestureDecision) => ReaderPageGestureDecision;
+  readonly selectionActivity: (owner: string, active: boolean) => void;
+  readonly quoteCard: ReaderQuoteCardAction;
   readonly controlFrame: () => ReaderNativeControlFrameInput;
   readonly controlIntent: () => ReaderControlIntentHandler;
   readonly sessionLaunchMaterial: () => ReaderCustomSurfacePaint;
@@ -710,6 +678,217 @@ function readingStageTtsHighlightCurrent(measured: ReaderMeasuredPagePublication
       session.ttsState.contentVersion === measured.materializedContentVersion;
   }
 
+@Builder
+export function ReaderContinuousReadingPaint($$: ReaderMountedReadingSceneInput) {
+  ReaderContinuousReadingStage({
+    inputRevision: $$.projection.pageTurnInputRevision,
+    inputCurrent: (revision: number): boolean =>
+      revision === $$.view.inputRevision() && !$$.projection.textSelectionActive && $$.actors.controls.isReaderPageInteractionEnabled(),
+    onInputLost: (revision: number): void => {
+      if (revision === $$.view.inputRevision()) $$.actors.turn.input.retirePointer();
+    },
+    contentRevision: $$.projection.continuousRenderRevision,
+    frameProvider: (): ReaderContinuousRenderFrame => $$.actors.surface.continuousRenderFrame(),
+    onProgrammaticScrollReady: (begin: (() => void) | undefined): void => {
+      $$.actors.surface.continuousProgrammaticScrollIntent = begin;
+    },
+    layout: $$.actors.viewport.readingLayout(),
+    appearance: $$.actors.viewport.visibleReadingAppearance(),
+    ttsHighlightStart: $$.actors.surface.continuousTtsHighlight($$.projection.continuousRenderRevision)?.start,
+    ttsHighlightEnd: $$.actors.surface.continuousTtsHighlight($$.projection.continuousRenderRevision)?.end,
+    autoPageHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
+    autoPageHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
+    longPressSelectText: $$.actors.input.textSelectionEnabled(),
+    selectionInputCurrent: (): boolean => $$.actors.input.textSelectionEnabled(),
+    quoteCardAction: $$.view.quoteCard,
+    onSelectionActivity: $$.view.selectionActivity,
+    interactionEnabled: $$.actors.controls.isReaderPageInteractionEnabled(),
+    onVisibleRangeChanged: $$.actors.sourceSwitch.observeContinuousRange($$.projection.continuousRenderRevision),
+    onScrollStopped: (): void => $$.actors.surface.onContinuousScrollStopped(),
+    onReachStart: (): void => $$.actors.surface.onContinuousReachStart(),
+    onReachEnd: (): void => $$.actors.surface.onContinuousReachEnd(),
+    onBoundaryDrag: (direction: ReaderPageTurnDirection): void => $$.actors.surface.onContinuousBoundaryDrag(direction),
+    onTurn: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => $$.actors.turn.input.request(direction),
+    onOpenControl: (): void => $$.actors.controls.openReaderControl('continuous-tap'),
+    onManualInteraction: (): void => $$.actors.surface.onContinuousManualInteraction(),
+    onPointerStart: (pointer: number): boolean => $$.actors.turn.input.acquirePointer(pointer),
+    onPointerEnd: (pointer: number): void => $$.actors.turn.input.releasePointer(pointer),
+    onAnchorSamplerReady: (sample: (() => void) | undefined): void => {
+      $$.actors.surface.continuousAnchorSampler = sample;
+    },
+    onScrollerReady: (scroller: Scroller | undefined): void => {
+      $$.actors.surface.continuousScroller = scroller;
+    },
+  });
+  ReaderFacingChapterColumn({ chapter: $$.actors.pageChrome.currentFacing($$.projection.pageTurnRenderRevision), layout: $$.actors.viewport.readingLayout(), appearance: $$.actors.viewport.visibleReadingAppearance() });
+}
+
+@Builder
+export function ReaderPagedReadingPaint($$: ReaderMountedReadingSceneInput) {
+  if ($$.actors.bookmark.pullMounted()) {
+    ReaderBookmarkPaperWell({
+      paperTop: $$.actors.bookmark.pullPaperTop(), offset: $$.actors.bookmark.pullOffset(),
+      paperColor: readerThemeDefinition($$.actors.viewport.visibleReadingAppearance().activeTheme).paperStart,
+      day: readerThemeDefinition($$.actors.viewport.visibleReadingAppearance().activeTheme).scheme === 'day',
+      theme: $$.actors.viewport.visibleReadingAppearance().activeTheme,
+      viewportWidth: $$.actors.viewport.readingLayout().viewportWidth,
+      viewportHeight: $$.actors.viewport.readingLayout().viewportHeight,
+      expanded: $$.actors.viewport.readingLayout().widthClass === 'expanded',
+    });
+    ReaderBookmarkCornerFeedback({
+      host: $$.actors.bookmark, paperWell: true, visible: (!$$.actors.controls.controlVisible() && !$$.view.controlObscured()),
+      continuous: false, reducedMotion: $$.view.reduceMotion(), revision: $$.projection.pageTurnRenderRevision,
+    });
+  }
+  ReaderPageTurnStage({
+    contentRevision: $$.projection.pageTurnRenderRevision,
+    bookmarkPresentationRevision: $$.projection.bookmarkPresentationRevision,
+    currentPageProvider: (): ReaderPageTurnRenderPage => $$.actors.pageChrome.currentPage(),
+    currentPageSlot: $$.projection.pageTurnCurrentSlot,
+    currentPageSnapshotId: $$.actors.turn.usesBookTurnSimulation() ? READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID : '',
+    previousPageProvider: (): ReaderPageTurnRenderPage | undefined => $$.actors.pageChrome.preparedPage('previous'),
+    nextPageProvider: (): ReaderPageTurnRenderPage | undefined => $$.actors.pageChrome.preparedPage('next'),
+    pageTurnStyle: $$.actors.turn.effectivePageTurnStyle(),
+    turnDirection: $$.projection.pageTurnDirection,
+    offsetX: $$.projection.pageTurnOffsetX,
+    viewportWidth: $$.actors.viewport.pageTurnStageViewportWidth(),
+    layout: $$.actors.viewport.readingLayout(),
+    appearance: $$.actors.viewport.visibleReadingAppearance(),
+    topInfoMovesWithPage: true,
+    bookmarkMode: $$.actors.bookmark.feedbackMode($$.projection.pageTurnRenderRevision),
+    bookmarkOpacity: $$.actors.bookmark.feedbackOpacity(),
+    bookmarkRibbon: $$.actors.bookmark.ribbonFrame($$.projection.pageTurnRenderRevision),
+    bookmarkRibbonHidden: $$.actors.bookmark.pullMounted(),
+    bookmarkPullActive: $$.actors.bookmark.pullMounted(),
+    ttsHighlightStart: readingStageTtsHighlightCurrent($$.actors.measured, $$.session, $$.view) ? $$.session.ttsState.charStart : undefined,
+    ttsHighlightEnd: readingStageTtsHighlightCurrent($$.actors.measured, $$.session, $$.view) ? $$.session.ttsState.charEnd : undefined,
+    autoPageHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
+    autoPageHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
+    longPressSelectText: $$.actors.input.textSelectionEnabled(),
+    selectionInputCurrent: (): boolean => $$.actors.input.textSelectionEnabled(),
+    quoteCardAction: $$.view.quoteCard,
+    onSelectionActivity: $$.view.selectionActivity,
+    translateY: $$.actors.bookmark.pullOffset(),
+    bookmarkPaperTop: $$.actors.bookmark.pullMounted() ? $$.actors.bookmark.pullPaperTop() : undefined,
+    onCurrentPagePresented: (revision: number): void => {
+      $$.actors.turn.presentation.onFrameScheduled(revision);
+      $$.actors.sourceSwitch.pagePresented(revision);
+    },
+    onCurrentPageContentReady: (revision: number): void => $$.actors.turn.presentation.onContentReady(revision),
+    onDynamicHighlights: (identity: string, rects: ReaderDynamicHighlightRect[]): void =>
+      $$.actors.turn.presentation.updateHighlights(identity, rects),
+  });
+  if ($$.actors.bookmark.pullMounted() && (!$$.actors.controls.controlVisible() && !$$.view.controlObscured())) {
+    ReaderPageBookmarkRibbon({
+      x: $$.actors.bookmark.spineRibbonX(),
+      paperTop: $$.actors.bookmark.pullPaperTop(),
+      stretchY: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).stretchY,
+      latchScaleY: $$.actors.bookmark.ribbonLatchScale(),
+      offsetY: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).y,
+      fillHeight: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).fillHeight,
+      alpha: $$.actors.bookmark.spineRibbonFrame($$.projection.pageTurnRenderRevision).opacity,
+      bookmarked: $$.actors.bookmark.feedbackFilled(),
+      night: $$.actors.bookmark.markerNight(),
+    });
+  }
+  if ($$.actors.turn.shouldMountBookTurnSurface()) {
+    ReaderBookTurnSurface({
+      componentId: $$.view.bookTurnSurfaceId,
+      surfaceOpacity: $$.actors.turn.usesBookTurnSimulation() ? $$.projection.bookTurnSurfaceOpacity : 0,
+      onSurfaceLoaded: (): void => $$.actors.turn.presentation.surfaceLoaded(),
+    });
+  }
+}
+
+@Builder
+export function ReaderMountedReadingGestures($$: ReaderMountedReadingSceneInput) {
+  ReaderPageInteractionLayer({
+    inputRevision: $$.projection.pageTurnInputRevision,
+    inputCurrent: (revision: number): boolean =>
+      revision === $$.view.inputRevision() && !$$.projection.textSelectionActive && $$.actors.controls.isReaderPageInteractionEnabled(),
+    onInputLost: (revision: number): void => {
+      if (revision === $$.view.inputRevision()) $$.actors.turn.input.retirePointer();
+    },
+    onRegrab: (width: number, height: number, x: number, y: number, time: number,
+      direction: ReaderPageTurnDirection): ReaderPageGestureState | undefined =>
+      $$.actors.turn.input.regrab(width, height, x, y, time, direction),
+    readinessRevision: $$.projection.pageTurnReadinessRevision + $$.projection.pageTurnRenderRevision,
+    onPreparationNeeded: (direction: ReaderPageTurnDirection): void => $$.actors.turn.preparation.prepareHeld(direction),
+    interactionEnabled: !$$.projection.textSelectionActive && $$.session.phase !== 'failed' &&
+      $$.view.sourceSwitchFailure().length === 0 && !$$.actors.chapterPresentation.shouldShowChapterLoading() &&
+      !$$.actors.sourceSwitch.shouldShowPreparation() &&
+      ($$.chrome.readerSettingsSnapshot.navigationMode === 'paged' || !$$.actors.surface.hasContinuousRenderContent()) &&
+      $$.actors.controls.isReaderPageInteractionEnabled(),
+    tapOnly: $$.actors.turn.tapOnlyInput(),
+    currentTapOnly: (): boolean => $$.actors.turn.tapOnlyInput(),
+    viewportWidth: $$.chrome.viewportWidth,
+    viewportHeight: $$.chrome.viewportHeight,
+    allowTextSelection: $$.actors.input.textSelectionEnabled(),
+    systemGestureLeftInset: $$.actors.viewport.readerSystemGestureLeftInset(),
+    systemGestureRightInset: $$.actors.viewport.readerSystemGestureRightInset(),
+    systemGestureBottomInset: $$.actors.viewport.readerSystemGestureBottomInset(),
+    onTurn: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => $$.actors.turn.input.request(direction),
+    canStartTurn: (direction: ReaderPageTurnDirection): boolean => $$.actors.turn.input.canStart(direction),
+    canStartBookmark: (): boolean => $$.actors.bookmark.canStartGesture(),
+    onBookmarkStateChange: (state: ReaderPageGestureState): void => $$.actors.bookmark.updateGesture(state),
+    onBookmarkRelease: (changed: boolean): void => $$.actors.bookmark.releaseGesture(changed),
+    onBookmarkUnavailable: (reason: 'busy' | 'unavailable'): void => $$.actors.bookmark.gestureUnavailable(reason),
+    onOpenControl: (): void => $$.actors.controls.openReaderControl('paged-tap'),
+    onManualInteraction: (): void => $$.actors.playback.manualInteraction(),
+    onPointerStart: (pointer: number): boolean => $$.actors.turn.input.acquirePointer(pointer),
+    onPointerEnd: (pointer: number): void => $$.actors.turn.input.releasePointer(pointer),
+    onDeferredSegmentStart: (): boolean => $$.actors.turn.input.reserveDeferred(),
+    onDeferredSegmentResolve: (intent: ReaderPageTapIntent | undefined): void => $$.actors.turn.input.resolveDeferred(intent),
+    onDeferredSegmentPromote: (): void => $$.actors.turn.pageTurn.releaseDeferredPointer(),
+    onGestureStateChange: (state: ReaderPageGestureState): void => $$.actors.turn.input.gestureChanged(state),
+    onGestureDecision: $$.view.gestureDecision,
+  });
+}
+
+interface ReaderReadingChromeLaunch {
+  readonly width: number;
+  readonly height: number;
+  readonly incomingOpacity: number;
+  readonly footerOpacity: number;
+  readonly footerOffset: number;
+  readonly exitProgress: number;
+  readonly opacity: number;
+  readonly reduceMotion: boolean;
+}
+
+interface ReaderReadingPinnedChromeInput {
+  readonly snapshot: ReaderPageChromeSnapshot;
+  readonly layout: ReaderReadingLayoutSnapshot;
+  readonly appearance: ReaderAppearanceSnapshot;
+  readonly launch?: ReaderReadingChromeLaunch;
+}
+
+@Builder
+function ReaderReadingPinnedChrome($$: ReaderReadingPinnedChromeInput) {
+  ReaderPageChrome({
+    isSessionOverlay: $$.launch !== undefined,
+    topStartText: $$.snapshot.topStartText,
+    topEndText: $$.snapshot.topEndText,
+    batteryPercent: $$.snapshot.batteryPercent,
+    bottomStartText: $$.snapshot.bottomStartText,
+    bottomEndText: $$.snapshot.bottomEndText,
+    sessionVisible: $$.launch !== undefined || $$.snapshot.sessionVisible,
+    sessionWidth: $$.launch?.width ?? $$.snapshot.sessionWidth,
+    sessionHeight: $$.launch?.height ?? $$.snapshot.sessionHeight,
+    layout: $$.layout,
+    appearance: $$.appearance,
+    incomingOpacity: $$.launch?.incomingOpacity ?? 1,
+    footerOpacity: $$.launch?.footerOpacity ?? 1,
+    footerTranslateX: $$.launch?.footerOffset ?? 0,
+    sessionExitProgress: $$.launch?.exitProgress ?? 0,
+  }).opacity($$.launch?.opacity ?? 1)
+    .zIndex($$.launch === undefined ? 1 : 8)
+    .hitTestBehavior(HitTestMode.None)
+    .transition($$.launch?.reduceMotion === true ? TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()), TransitionEffect.IDENTITY) :
+      TransitionEffect.IDENTITY);
+}
+
 /** The mounted reading paper keeps the stage, controls, input overlay, and
  * feedback siblings in their native compositor order. */
 @Builder
@@ -718,48 +897,22 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       // The normal paper and controls own loading and recoverable errors too.
       if (readerRenderStageKind($$.chrome.readerSettingsSnapshot.navigationMode, $$.actors.surface.hasContinuousRenderContent()) === 'continuous') {
         ReaderContinuousReadingPaint({
-          projection: $$.projection, actors: $$.actors.stage,
-          layout: $$.actors.viewport.readingLayout(), appearance: $$.actors.viewport.visibleReadingAppearance(),
-          textSelectionEnabled: $$.actors.input.textSelectionEnabled(), interactionEnabled: $$.actors.controls.isReaderPageInteractionEnabled(),
-          autoHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar, autoHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
-          facingChapter: $$.actors.pageChrome.currentFacing($$.projection.pageTurnRenderRevision),
-          rangeObserved: $$.actors.sourceSwitch.observeContinuousRange($$.projection.continuousRenderRevision),
+          actors: $$.actors, view: $$.view, chrome: $$.chrome, session: $$.session, overlay: $$.overlay,
+          projection: $$.projection,
         });
         // Session launch already owns one shared chrome overlay. Ordinary
         // continuous chrome remains a stationary sibling of the scrolling List.
         if ($$.overlay.sessionLaunch === undefined) {
-          ReaderPageChrome({
-            topStartText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).topStartText,
-            topEndText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).topEndText,
-            batteryPercent: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).batteryPercent,
-            bottomStartText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).bottomStartText,
-            bottomEndText: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).bottomEndText,
-            sessionVisible: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).sessionVisible,
-            sessionWidth: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).sessionWidth,
-            sessionHeight: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
-              $$.chrome.continuousChromeProgressText).sessionHeight,
-            layout: $$.actors.viewport.readingLayout(),
-            appearance: $$.actors.viewport.visibleReadingAppearance(),
-          }).zIndex(1).hitTestBehavior(HitTestMode.None);
+          ReaderReadingPinnedChrome({
+            snapshot: $$.actors.surface.continuousPageChromeSnapshot($$.projection.continuousRenderRevision,
+              $$.chrome.continuousChromeProgressText),
+            layout: $$.actors.viewport.readingLayout(), appearance: $$.actors.viewport.visibleReadingAppearance(),
+          });
         }
       } else {
         ReaderPagedReadingPaint({
-          projection: $$.projection, actors: $$.actors.stage,
-          layout: $$.actors.viewport.readingLayout(), appearance: $$.actors.viewport.visibleReadingAppearance(),
-          textSelectionEnabled: $$.actors.input.textSelectionEnabled(), autoHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
-          autoHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar, showCornerFeedback: !$$.actors.controls.controlVisible() && !$$.view.controlObscured(),
-          reducedMotion: $$.view.reduceMotion(), simulation: $$.actors.turn.usesBookTurnSimulation(),
-          pageTurnStyle: $$.actors.turn.effectivePageTurnStyle(), pageTurnViewportWidth: $$.actors.viewport.pageTurnStageViewportWidth(),
-          ttsHighlightStart: readingStageTtsHighlightCurrent($$.actors.measured, $$.session, $$.view) ? $$.session.ttsState.charStart : undefined,
-          ttsHighlightEnd: readingStageTtsHighlightCurrent($$.actors.measured, $$.session, $$.view) ? $$.session.ttsState.charEnd : undefined,
-          mountBookTurnSurface: $$.actors.turn.shouldMountBookTurnSurface(), bookTurnSurfaceId: $$.view.bookTurnSurfaceId,
+          actors: $$.actors, view: $$.view, chrome: $$.chrome, session: $$.session, overlay: $$.overlay,
+          projection: $$.projection,
         });
       }
       if ($$.overlay.sourceSwitchRevealOpacity > 0 && $$.actors.sourceSwitch.completionDisplayCurrent()) {
@@ -833,14 +986,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       // request path. Slide uses an already measured neighbour; none/cold
       // fallbacks still use the existing committed pagination flow.
       ReaderMountedReadingGestures({
-        projection: $$.projection, actors: $$.actors.stage,
-        interactionEnabled: !$$.projection.textSelectionActive && $$.session.phase !== 'failed' && $$.view.sourceSwitchFailure().length === 0 &&
-          !$$.actors.chapterPresentation.shouldShowChapterLoading() && !$$.actors.sourceSwitch.shouldShowPreparation() &&
-          ($$.chrome.readerSettingsSnapshot.navigationMode === 'paged' ||
-            !$$.actors.surface.hasContinuousRenderContent()) && $$.actors.controls.isReaderPageInteractionEnabled(),
-        tapOnly: $$.actors.turn.tapOnlyInput(), width: $$.chrome.viewportWidth, height: $$.chrome.viewportHeight,
-        textSelectionEnabled: $$.actors.input.textSelectionEnabled(), systemLeft: $$.actors.viewport.readerSystemGestureLeftInset(),
-        systemRight: $$.actors.viewport.readerSystemGestureRightInset(), systemBottom: $$.actors.viewport.readerSystemGestureBottomInset(),
+        actors: $$.actors, view: $$.view, chrome: $$.chrome, session: $$.session, overlay: $$.overlay,
+        projection: $$.projection,
       });
       ReaderBookmarkCornerFeedback({
           host: $$.actors.bookmark, paperWell: false, visible: !$$.actors.controls.controlVisible() && !$$.view.controlObscured(),
@@ -926,24 +1073,20 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         }).position({ x: $$.actors.capsule.sessionCapsuleLayout().sessionX, y: $$.actors.capsule.sessionCapsuleLayout().sessionY }).zIndex(8);
       }
       if ($$.overlay.sessionLaunch?.sourceTransfer === 'presenting') {
-        ReaderPageChrome({
-          isSessionOverlay: true,
-          topStartText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).topStartText,
-          topEndText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).topEndText,
-          batteryPercent: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).batteryPercent,
-          bottomStartText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).bottomStartText,
-          bottomEndText: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText).bottomEndText,
-          sessionVisible: true,
-          sessionWidth: $$.overlay.sessionLaunch.geometry.capsuleWidth, sessionHeight: $$.actors.capsule.sessionCapsuleMetrics().targetHeight,
+        ReaderReadingPinnedChrome({
+          snapshot: $$.actors.capsule.sessionChromeForPresentation($$.chrome.continuousChromeProgressText),
           layout: $$.actors.viewport.readingLayout(), appearance: $$.actors.viewport.visibleReadingAppearance(),
-          incomingOpacity: $$.overlay.sessionLaunch.sample.immersiveOpacity,
-          footerOpacity: $$.overlay.sessionLaunchFooterExiting ? $$.overlay.sessionLaunchFooterOpacity : $$.overlay.sessionLaunch.sample.footerOpacity,
-          footerTranslateX: $$.overlay.sessionLaunchFooterExiting ? $$.overlay.sessionLaunchFooterOffset : $$.overlay.sessionLaunch.sample.footerTranslateX,
-          sessionExitProgress: $$.overlay.sessionLaunchFooterExitProgress,
-        }).opacity($$.overlay.sessionLaunchFooterExiting ? 1 : $$.overlay.sessionLaunchStageOpacity).zIndex(8).hitTestBehavior(HitTestMode.None)
-          .transition($$.view.reduceMotion() ? TransitionEffect.asymmetric(
-            TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()), TransitionEffect.IDENTITY) :
-            TransitionEffect.IDENTITY);
+          launch: {
+            width: $$.overlay.sessionLaunch.geometry.capsuleWidth,
+            height: $$.actors.capsule.sessionCapsuleMetrics().targetHeight,
+            incomingOpacity: $$.overlay.sessionLaunch.sample.immersiveOpacity,
+            footerOpacity: $$.overlay.sessionLaunchFooterExiting ? $$.overlay.sessionLaunchFooterOpacity : $$.overlay.sessionLaunch.sample.footerOpacity,
+            footerOffset: $$.overlay.sessionLaunchFooterExiting ? $$.overlay.sessionLaunchFooterOffset : $$.overlay.sessionLaunch.sample.footerTranslateX,
+            exitProgress: $$.overlay.sessionLaunchFooterExitProgress,
+            opacity: $$.overlay.sessionLaunchFooterExiting ? 1 : $$.overlay.sessionLaunchStageOpacity,
+            reduceMotion: $$.view.reduceMotion(),
+          },
+        });
       }
       if ($$.actors.sourceSwitch.shouldShowPreparation()) {
         SourceSwitchProgress({

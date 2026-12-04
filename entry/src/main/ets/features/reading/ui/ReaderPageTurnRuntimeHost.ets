@@ -191,7 +191,7 @@ export class ReaderPageTurnRuntimeHost {
     this.settlement = this.createSettlement(deferred);
     this.input = this.createInput();
     this.presentation = this.createPresentation(componentId);
-    this.preparation = this.createPreparation();
+    this.preparation = new ReaderPageTurnPreparationHost(this, scene, document, render, effects, chapters);
   }
 
   get pageTurn(): ReadingPageTurnCoordinator<ReaderReadingLayoutSnapshot, ReaderPageTurnRenderPage, PreparedReaderPageTurn,
@@ -441,17 +441,17 @@ export class ReaderPageTurnRuntimeHost {
     } catch (_) { this.cancelAutomaticPageStart(); }
   }
 
-  private advanceRenderRevision(): void {
+  advanceRenderRevision(): void {
     this.render.publish({ pageTurnRenderRevision: this.render.projection().pageTurnRenderRevision + 1 });
   }
 
-  private drainInputAndResume(): void {
+  drainInputAndResume(): void {
     this.input.drain();
     this.effects.resumeAutomaticTurn();
     this.effects.resumeSpeechFollow();
   }
 
-  private interruptAdjacentMeasurement(clearDeferredRequest: boolean): void {
+  interruptAdjacentMeasurement(clearDeferredRequest: boolean): void {
     const measured = this.document.measured();
     measured.physicalPagination.index.invalidateMeasurement();
     measured.measurementCompleting = false;
@@ -464,7 +464,7 @@ export class ReaderPageTurnRuntimeHost {
     this.render.publish({ measurementEpoch: this.render.projection().measurementEpoch + 1 });
   }
 
-  private adjacentEvidence(page: PhysicalReadingPage, chapter: ReadingSessionChapter): ReaderAdjacentPageEvidence {
+  adjacentEvidence(page: PhysicalReadingPage, chapter: ReadingSessionChapter): ReaderAdjacentPageEvidence {
     return {
       chapterIndex: chapter.chapterIndex, startScalar: page.startScalar, endScalar: page.endScalar,
       window: this.chapters,
@@ -690,154 +690,26 @@ export class ReaderPageTurnRuntimeHost {
       });
   }
 
-  private createPreparation(): ReaderPageTurnPreparationHost {
-    const scene = this.scene;
-    const document = this.document;
-    const render = this.render;
-    const effects = this.effects;
-    return new ReaderPageTurnPreparationHost(this.presentation.texture, {
-      mounted: scene.mounted,
-      active: scene.active,
-      selection: scene.selection,
-      requiresPrepared: (): boolean => readerPageTransitionUsesPreparedPages(render.settings()),
-      renderWorkBlocked: render.launchRenderWorkBlocked,
-      turnWorkBlocked: (): boolean => document.measured().preparingPreviousLayout ||
-        this.prepared.prepared !== undefined || this.pageTurn.gesture.phase !== 'idle',
-      canTurn: (): boolean => this.canTurnPage(),
-      heldPointerCanPrepare: (): boolean => this.input.pointerId >= 0 && !render.projection().pageTurnSettlementActive,
-      releaseProjectionForHeldPreparation: (): void => {
-        this.pageTurn.gesture = createReaderPageGestureState();
-        render.publish({ pageTurnInputOwned: false });
-        this.pageTurn.clearProjection();
-      },
-      uiContext: render.context,
-    }, {
-      visiblePage: (): PhysicalReadingPage | undefined => document.measured().page,
-      chapter: (): ReadingSessionChapter | undefined => document.measured().chapter,
-      chapterWindow: this.chapters,
-      captureOrigin: (): ReaderMaterializedChapterContext => document.measured().captureMaterializedChapterContext(),
-      adjacentTarget: (direction: ReaderPageTurnDirection, page: PhysicalReadingPage, chapter: ReadingSessionChapter):
-        ReaderPageTurnTarget | undefined => document.measured().physicalPagination.adjacentTarget(direction, this.adjacentEvidence(page, chapter)),
-      isUnknownCatalogEdge: (index: number, direction: ReaderPageTurnDirection): boolean => this.input.isUnknownCatalogEdge(index, direction),
-      requestCatalog: (): void => this.input.requestCatalog(),
-      requestChapter: document.requestChapter,
-      discoverPrevious: (): boolean => this.input.knownBoundary('previous') === undefined && document.measured().startPreviousPagePreparationDiscovery(),
-      admitContentVersion: document.admitContentVersion,
-    }, {
-      active: (): boolean => document.measured().adjacentMeasurementContext !== undefined,
-      begin: (context: ReaderMaterializedChapterContext): boolean => {
-        const measured = document.measured();
-        measured.adjacentMeasurementContext = context;
-        measured.beginMeasurement(scene.lifecycle());
-        return measured.isAdjacentMeasurementRunning();
-      },
-      clearContext: (): void => { document.measured().clearAdjacentMeasurementContext(); },
-      finishContext: (): void => document.measured().finishAdjacentMeasurementContext(),
-      retirePreviousDiscovery: (): void => {
-        const measured = document.measured();
-        if (measured.previousChapterMeasurement?.prepareOnly) measured.previousChapterMeasurement = undefined;
-        measured.retirePreviousLayoutPreparation();
-      },
-      interrupt: (clearDeferredRequest: boolean): void => this.interruptAdjacentMeasurement(clearDeferredRequest),
-      current: (generation: number, selection: number, lifecycle: number): boolean =>
-        document.measured().isMeasurementCurrent(generation, selection, lifecycle),
-      capture: (): ReaderMaterializedChapterContext => document.measured().captureMeasurementChapterContext(),
-      key: (): ReadingPaginationKey => document.measured().measurementPaginationKey(),
-      finish: (): void => {
-        const measured = document.measured();
-        measured.measurementCompleting = false;
-        measured.physicalPagination.index.finishMeasurement();
-      },
-    }, {
-      prepared: (direction: ReaderPageTurnDirection): boolean => this.input.prepared(direction) !== undefined,
-      clearNeighbours: (): void => this.pageTurn.clearNeighbours(),
-      setNeighbour: (prepared: PreparedReaderPageTurn): void => this.pageTurn.setNeighbour(prepared.direction, prepared),
-      phase: render.publishPhase,
-      advanceRevision: (): void => this.advanceRenderRevision(),
-      releaseImages: effects.releaseImages,
-      complete: (chapter: ReadingSessionChapter, page: PhysicalReadingPage): void => {
-        effects.resolveImages(chapter, page);
-        effects.releaseImages();
-        this.drainInputAndResume();
-      },
-    });
-  }
-}
-
-interface ReaderPageTurnPreparationScene {
-  readonly mounted: () => boolean;
-  readonly active: (lifecycle: number) => boolean;
-  readonly selection: () => number;
-  readonly requiresPrepared: () => boolean;
-  readonly renderWorkBlocked: () => boolean;
-  readonly turnWorkBlocked: () => boolean;
-  readonly canTurn: () => boolean;
-  readonly heldPointerCanPrepare: () => boolean;
-  readonly releaseProjectionForHeldPreparation: () => void;
-  readonly uiContext: () => UIContext;
-}
-
-interface ReaderPageTurnPreparationDocument {
-  readonly visiblePage: () => PhysicalReadingPage | undefined;
-  readonly chapter: () => ReadingSessionChapter | undefined;
-  readonly chapterWindow: ReadingChapterWindow;
-  readonly captureOrigin: () => ReaderMaterializedChapterContext;
-  readonly adjacentTarget: (direction: ReaderPageTurnDirection, page: PhysicalReadingPage,
-    chapter: ReadingSessionChapter) => ReaderPageTurnTarget | undefined;
-  readonly isUnknownCatalogEdge: (index: number, direction: ReaderPageTurnDirection) => boolean;
-  readonly requestCatalog: () => void;
-  readonly requestChapter: (direction: ReaderPageTurnDirection, index: number) => void;
-  readonly discoverPrevious: () => boolean;
-  readonly admitContentVersion: (index: number, version: string) => void;
-}
-
-/** The measurement owner supplies the original hidden lane shared with
- * predecessor discovery. Candidate state remains in the preparation host. */
-interface ReaderPageTurnPreparationMeasurement {
-  readonly active: () => boolean;
-  readonly begin: (context: ReaderMaterializedChapterContext) => boolean;
-  readonly clearContext: () => void;
-  readonly finishContext: () => void;
-  readonly retirePreviousDiscovery: () => void;
-  readonly interrupt: (clearDeferredRequest: boolean) => void;
-  readonly current: (generation: number, selection: number, lifecycle: number) => boolean;
-  readonly capture: () => ReaderMaterializedChapterContext;
-  readonly key: () => ReadingPaginationKey;
-  readonly finish: () => void;
-}
-
-interface ReaderPageTurnPreparationPublication {
-  readonly prepared: (direction: ReaderPageTurnDirection) => boolean;
-  readonly clearNeighbours: () => void;
-  readonly setNeighbour: (prepared: PreparedReaderPageTurn) => void;
-  readonly phase: (phase: 'loading' | 'ready') => void;
-  readonly advanceRevision: () => void;
-  readonly releaseImages: () => void;
-  readonly complete: (chapter: ReadingSessionChapter, page: PhysicalReadingPage) => void;
 }
 
 /** Owns the speculative neighbour queue and its one candidate. Native
  * measurement supplies the exact ticket and pagination key. Accepted work
  * joins the existing turn coordinator as a neighbour of the current page. */
 export class ReaderPageTurnPreparationHost {
-  private readonly texture: ReaderPageTurnNativeHost;
-  private readonly scene: ReaderPageTurnPreparationScene;
-  private readonly document: ReaderPageTurnPreparationDocument;
-  private readonly measurement: ReaderPageTurnPreparationMeasurement;
-  private readonly publication: ReaderPageTurnPreparationPublication;
   private readonly queue: ReaderPagePreparationQueue = new ReaderPagePreparationQueue();
   private candidate: ReaderPageTurnPreparation | undefined = undefined;
   private revision: number = 0;
 
-  constructor(texture: ReaderPageTurnNativeHost, scene: ReaderPageTurnPreparationScene,
-    document: ReaderPageTurnPreparationDocument,
-    measurement: ReaderPageTurnPreparationMeasurement, publication: ReaderPageTurnPreparationPublication) {
-    this.scene = scene;
-    this.document = document;
-    this.texture = texture;
-    this.measurement = measurement;
-    this.publication = publication;
-  }
+  constructor(
+    private readonly turn: ReaderPageTurnRuntimeHost,
+    private readonly scene: ReaderPageTurnRuntimeScene,
+    private readonly document: ReaderPageTurnRuntimeDocument,
+    private readonly render: ReaderPageTurnRuntimeRender,
+    private readonly effects: ReaderPageTurnRuntimeEffects,
+    private readonly chapters: ReadingChapterWindow,
+  ) {}
+
+  private get texture(): ReaderPageTurnNativeHost { return this.turn.presentation.texture; }
 
   get pending(): ReaderPageTurnPreparation | undefined { return this.candidate; }
   get generation(): number { return this.revision; }
@@ -862,9 +734,9 @@ export class ReaderPageTurnPreparationHost {
 
   schedule(): void {
     this.revision += 1;
-    this.publication.clearNeighbours();
-    this.queue.reset(this.scene.requiresPrepared() ? this.texture.preferredDirection : undefined);
-    this.publication.advanceRevision();
+    this.turn.pageTurn.clearNeighbours();
+    this.queue.reset(readerPageTransitionUsesPreparedPages(this.render.settings()) ? this.texture.preferredDirection : undefined);
+    this.turn.advanceRenderRevision();
     const generation = this.generation;
     setTimeout((): void => {
       if (generation === this.generation) this.drain();
@@ -872,7 +744,7 @@ export class ReaderPageTurnPreparationHost {
   }
 
   enqueue(direction: ReaderPageTurnDirection): void {
-    if (!this.scene.requiresPrepared() || this.queue.contains(direction) || this.publication.prepared(direction)) {
+    if (!readerPageTransitionUsesPreparedPages(this.render.settings()) || this.queue.contains(direction) || this.turn.input.prepared(direction) !== undefined) {
       return;
     }
     this.queue.append(direction);
@@ -886,10 +758,11 @@ export class ReaderPageTurnPreparationHost {
 
   drain(): void {
     this.queue.drain({
-      renderWorkBlocked: (): boolean => this.scene.renderWorkBlocked(),
-      laneBlocked: (): boolean => this.candidate !== undefined || this.scene.turnWorkBlocked() ||
-        !this.scene.requiresPrepared() || !this.scene.canTurn(),
-      ready: (direction: ReaderPageTurnDirection): boolean => this.publication.prepared(direction),
+      renderWorkBlocked: (): boolean => this.render.launchRenderWorkBlocked(),
+      laneBlocked: (): boolean => this.candidate !== undefined || this.document.measured().preparingPreviousLayout ||
+        this.turn.prepared.prepared !== undefined || this.turn.pageTurn.gesture.phase !== 'idle' ||
+        !readerPageTransitionUsesPreparedPages(this.render.settings()) || !this.turn.canTurnPage(),
+      ready: (direction: ReaderPageTurnDirection): boolean => this.turn.input.prepared(direction) !== undefined,
       prepare: (direction: ReaderPageTurnDirection): ReaderPagePreparationAttempt => this.prepare(direction),
       idle: (): void => this.texture.schedule(),
       captureCurrent: (): (() => boolean) => {
@@ -901,30 +774,31 @@ export class ReaderPageTurnPreparationHost {
   }
 
   private prepare(direction: ReaderPageTurnDirection): ReaderPagePreparationAttempt {
-    const page = this.document.visiblePage();
-    const chapter = this.document.chapter();
+    const page = this.document.measured().page;
+    const chapter = this.document.measured().chapter;
     const target = page === undefined || chapter === undefined ? undefined :
-      this.document.adjacentTarget(direction, page, chapter);
+      this.document.measured().physicalPagination.adjacentTarget(direction, this.turn.adjacentEvidence(page, chapter));
     if (target !== undefined) return this.begin(direction, target);
-    const currentChapter = this.document.chapter();
-    if (currentChapter !== undefined && this.document.isUnknownCatalogEdge(currentChapter.chapterIndex, direction)) {
-      this.document.requestCatalog();
+    const currentChapter = this.document.measured().chapter;
+    if (currentChapter !== undefined && this.turn.input.isUnknownCatalogEdge(currentChapter.chapterIndex, direction)) {
+      this.turn.input.requestCatalog();
       return 'wait';
     }
-    return direction === 'previous' && this.document.discoverPrevious() ? 'wait' : 'abandon';
+    return direction === 'previous' && this.turn.input.knownBoundary('previous') === undefined &&
+      this.document.measured().startPreviousPagePreparationDiscovery() ? 'wait' : 'abandon';
   }
 
   private begin(direction: ReaderPageTurnDirection, target: ReaderPageTurnTarget): ReaderPagePreparationAttempt {
-    const visiblePage = this.document.visiblePage();
-    const originChapter = this.document.chapter();
-    if (visiblePage === undefined || originChapter === undefined || !this.scene.canTurn()) return 'retry';
+    const visiblePage = this.document.measured().page;
+    const originChapter = this.document.measured().chapter;
+    if (visiblePage === undefined || originChapter === undefined || !this.turn.canTurnPage()) return 'retry';
     const sameChapter = target.chapterIndex === originChapter.chapterIndex;
-    const targetChapter = sameChapter ? originChapter : this.document.chapterWindow.get(target.chapterIndex);
+    const targetChapter = sameChapter ? originChapter : this.chapters.get(target.chapterIndex);
     if (targetChapter === undefined) {
       this.document.requestChapter(direction, target.chapterIndex);
       return 'abandon';
     }
-    const origin = this.document.captureOrigin();
+    const origin = this.document.measured().captureMaterializedChapterContext();
     const targetMap = sameChapter ? origin.layoutMap : readingChapterLayoutMap(targetChapter);
     if (targetMap.scalarCount() === 0) return 'abandon';
     this.document.admitContentVersion(targetChapter.chapterIndex, targetChapter.contentVersion);
@@ -937,10 +811,13 @@ export class ReaderPageTurnPreparationHost {
       sameChapter ? origin.paragraphRanges : [], sameChapter ? origin.paginationDraft : undefined,
       targetOffset, targetMap.scalarCount() === 0 ? 0 : targetOffset / targetMap.scalarCount(), -1,
     );
-    if (!this.measurement.begin(context)) {
+    const measured = this.document.measured();
+    measured.adjacentMeasurementContext = context;
+    measured.beginMeasurement(this.scene.lifecycle());
+    if (!measured.isAdjacentMeasurementRunning()) {
       // Layout admission may defer or refuse this attempt. Give the shared
       // lane back with the presented page and canonical position untouched.
-      this.measurement.clearContext();
+      this.document.measured().clearAdjacentMeasurementContext();
       this.candidate = undefined;
       return 'retry';
     }
@@ -949,20 +826,24 @@ export class ReaderPageTurnPreparationHost {
 
   complete(page: PhysicalReadingPage, generation: number, selection: number, lifecycle: number): void {
     const preparation = this.candidate;
+    const measured = this.document.measured();
     if (preparation === undefined || preparation.generation !== this.generation ||
-      !this.measurement.current(generation, selection, lifecycle)) return;
-    const context = this.measurement.capture();
+      !measured.isMeasurementCurrent(generation, selection, lifecycle)) return;
+    const context = measured.captureMeasurementChapterContext();
     const prepared = new PreparedReaderPageTurn(
-      preparation.direction, page, context, this.measurement.key(),
+      preparation.direction, page, context, measured.measurementPaginationKey(),
       preparation.originChapterIndex, preparation.originPageStartScalar, preparation.generation,
     );
     this.candidate = undefined;
-    this.publication.setNeighbour(prepared);
-    this.measurement.finishContext();
-    this.measurement.finish();
-    this.publication.phase('ready');
-    this.publication.advanceRevision();
-    this.publication.complete(context.chapter, page);
+    this.turn.pageTurn.setNeighbour(prepared.direction, prepared);
+    measured.finishAdjacentMeasurementContext();
+    measured.measurementCompleting = false;
+    measured.physicalPagination.index.finishMeasurement();
+    this.render.publishPhase('ready');
+    this.turn.advanceRenderRevision();
+    this.effects.resolveImages(context.chapter, page);
+    this.effects.releaseImages();
+    this.turn.drainInputAndResume();
     this.resumeAfterTextureFrame();
   }
 
@@ -970,31 +851,35 @@ export class ReaderPageTurnPreparationHost {
     if (this.candidate === undefined || !this.scene.active(lifecycle)) return;
     hilog.error(0x5244, 'Reader', '%{private}s', `ReadingExperience page-turn preparation failed: ${error.message}`);
     this.candidate = undefined;
-    this.measurement.interrupt(true);
-    this.measurement.clearContext();
-    this.publication.phase('ready');
-    this.publication.advanceRevision();
-    this.publication.releaseImages();
+    this.turn.interruptAdjacentMeasurement(true);
+    this.document.measured().clearAdjacentMeasurementContext();
+    this.render.publishPhase('ready');
+    this.turn.advanceRenderRevision();
+    this.effects.releaseImages();
     this.texture.schedule();
   }
 
   suspend(): void {
-    if (!this.measurement.active()) return;
+    const measured = this.document.measured();
+    if (measured.adjacentMeasurementContext === undefined) return;
     const direction = this.candidate?.direction ?? 'previous';
-    this.measurement.finishContext();
+    measured.finishAdjacentMeasurementContext();
     this.candidate = undefined;
-    this.measurement.retirePreviousDiscovery();
-    this.measurement.interrupt(false);
-    this.publication.phase(this.document.visiblePage() === undefined ? 'loading' : 'ready');
+    if (measured.previousChapterMeasurement?.prepareOnly) measured.previousChapterMeasurement = undefined;
+    measured.retirePreviousLayoutPreparation();
+    this.turn.interruptAdjacentMeasurement(false);
+    this.render.publishPhase(measured.page === undefined ? 'loading' : 'ready');
     this.queue.restoreFront(direction);
   }
 
   prepareHeld(direction: ReaderPageTurnDirection): void {
-    if (!this.scene.heldPointerCanPrepare()) return;
+    if (this.turn.input.pointerId < 0 || this.render.projection().pageTurnSettlementActive) return;
     // The physical pointer lease remains held while its candidate runs.
     this.texture.preferredDirection = direction;
     this.suspend();
-    this.scene.releaseProjectionForHeldPreparation();
+    this.turn.pageTurn.gesture = createReaderPageGestureState();
+    this.render.publish({ pageTurnInputOwned: false });
+    this.turn.pageTurn.clearProjection();
     this.queue.prioritize(direction);
     this.drain();
     this.texture.schedule();
@@ -1004,7 +889,7 @@ export class ReaderPageTurnPreparationHost {
     this.texture.invalidate();
     const generation = this.generation;
     // Capture the ready current/requested pages before measuring the other direction.
-    this.scene.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
+    this.render.context().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (!this.scene.mounted() || generation !== this.generation) return;
       void this.texture.refresh().finally((): void => {
         if (this.scene.mounted() && generation === this.generation) this.drain();

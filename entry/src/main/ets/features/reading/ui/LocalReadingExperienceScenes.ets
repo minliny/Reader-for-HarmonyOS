@@ -1,64 +1,41 @@
+import type { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
+import type { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
-import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type {
-  ReaderBookmarkChrome, ReaderBookmarkGestureFinish, ReaderBookmarkInteractionHost,
-  ReaderBookmarkInteractionPorts, ReaderBookmarkPointer, ReaderBookmarkProjectionUpdate,
-  ReaderBookmarkRenderProjection, ReaderBookmarkScope, ReaderBookmarkViewport,
+  ReaderBookmarkChrome, ReaderBookmarkGestureFinish, ReaderBookmarkInteractionPorts, ReaderBookmarkPointer,
+  ReaderBookmarkProjectionUpdate, ReaderBookmarkScope, ReaderBookmarkViewport,
 } from './ReaderBookmarkInteractionHost';
-import type { ReaderControlDirectorySession, ReaderNativeControlFrameInput } from './ReaderControlDirectoryHost';
-import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
+import type { ReaderNativeControlFrameInput } from './ReaderControlDirectoryHost';
 import type {
-  ReaderControlGeometryEffects, ReaderControlGeometryHost, ReaderControlGeometryPublication,
-  ReaderControlGeometryScene,
+  ReaderControlGeometryEffects, ReaderControlGeometryPublication, ReaderControlGeometryScene,
 } from './ReaderControlGeometryHost';
 import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import type { ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
-import type {
-  ReaderReadingChapterPresentationHost, ReaderReadingChapterPresentationLifetime,
-  ReaderReadingChapterPresentationReady, ReaderReadingChapterPresentationScope,
-  ReaderReadingChapterPresentationSpeech, ReaderReadingChapterPresentationView,
+import {
+  ReaderReadingChapterPresentationHost, type ReaderReadingChapterPresentationScope,
 } from './ReaderReadingChapterPresentationHost';
-import type { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
 import type {
   ReaderReadingControlInteractionActors, ReaderReadingControlInteractionEffects,
-  ReaderReadingControlInteractionHost, ReaderReadingControlInteractionScene,
-  ReaderReadingControlInteractionView,
+  ReaderReadingControlInteractionScene, ReaderReadingControlInteractionView,
 } from './ReaderReadingControlInteractionHost';
-import type {
-  ReaderReadingImageResidencyHost, ReaderReadingImageResidencyOwners, ReaderReadingImageResidencyView,
-  ReaderReadingImageScope,
+import {
+  ReaderReadingImageResidencyHost, type ReaderReadingImageScope,
 } from './ReaderReadingImageResidencyHost';
-import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import type {
-  ReaderMountedEntryScene, ReaderReadingMountHost, ReaderReadingNativeMountActors,
-  ReaderReadingNativeMountView,
+  ReaderMountedEntryScene, ReaderReadingNativeMountActors, ReaderReadingNativeMountView,
 } from './ReaderReadingMountHost';
-import type {
-  ReaderContinuousChromeCatalogWitness, ReaderPageChromeDocument, ReaderPageChromeEffects,
-  ReaderPageChromeView, ReaderRetainedChapterFrame,
+import {
+  ReaderReadingPageChromeHost, type ReaderContinuousChromeCatalogWitness, type ReaderRetainedChapterFrame,
 } from './ReaderReadingPageChromeHost';
-import type {
-  ReaderPlaybackCapsule, ReaderPlaybackLifecycleEffects, ReaderPlaybackPage, ReaderPlaybackPrefetch,
-  ReaderPlaybackScene, ReaderReadingPlaybackFlowHost,
-} from './ReaderReadingPlaybackFlowHost';
-import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
-import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
-import type {
-  ReaderNativeRecoveryActors, ReaderNativeRecoveryView, ReaderReadingDirectoryRecovery,
-  ReaderReadingRecoveryHost, ReaderReadingRecoveryScope, ReaderReadingSourceRecovery,
+import { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
+import {
+  readerNativeReadingRecovery, type ReaderReadingRecoveryHost, type ReaderReadingRecoveryScope,
 } from './ReaderReadingRecoveryHost';
-import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
-import type {
-  ReaderMountedReadingSceneActors, ReaderMountedReadingSceneView, ReaderReadingInputDeviceActors,
-  ReaderReadingInputDevices, ReaderReadingInputDeviceView, ReaderReadingStageActors,
-  ReaderReadingSurfaceHost, ReadingChromeRenderSnapshot, ReadingOverlayRenderSnapshot,
-  ReadingOverlayRenderUpdate, ReadingPageTurnRenderSnapshot, ReadingSessionRenderSnapshot,
-  ReadingSessionRenderUpdate,
+import {
+  ReaderReadingInputDevices, type ReaderMountedReadingSceneActors, type ReaderMountedReadingSceneView,
 } from './ReaderReadingSurfaceHost';
-import type { ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
 import type { ReaderPageBookmarkToggleRequest } from '../presentation/ReaderDirectoryMarkerState';
@@ -66,7 +43,6 @@ import type { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeM
 import type {
   PreparedReaderPageTurn, ReaderMaterializedChapterContext, ReaderRetainedPresentation,
 } from '../presentation/ReaderPagePresentationModels';
-import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import type { ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
@@ -80,18 +56,13 @@ import type { ReaderControlPage } from './ReaderControlHostSession';
 import type {
   ReaderControlLocation, ReaderControlSessionState, ReaderControlTemporaryInputKind,
 } from './ReaderControlSessionState';
-import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderControlLayoutSnapshot, ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
-import type {
-  ReaderFirstPageSurfacePublication, ReaderMeasuredPagePublication,
-} from './ReaderMeasuredPagePublication';
-import type { ReaderPageGestureDecision, ReaderPageTurnDirection } from './ReaderPageGestureState';
-import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
+import type { ReaderFirstPageSurfacePublication } from './ReaderMeasuredPagePublication';
+import type { ReaderPageGestureDecision } from './ReaderPageGestureState';
 import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
 import type { ReaderTtsFollowLease, ReaderTtsFollowScope, ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
-import type { UIContext } from '@ohos.arkui.UIContext';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderAppearanceFontSlot, ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
@@ -100,11 +71,8 @@ import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardS
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import type { ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import type { ReaderNavigationMode, ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
-import type { ReaderTtsState } from '../application/ReaderTtsState';
-import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
+import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
-import type { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
-import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReadingWindowLayoutInput } from '../application/ReadingMeasurementCoordinator';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
@@ -166,21 +134,6 @@ export interface ReadingExperienceSceneExtras {
   readonly onReaderPageGestureDecision: (decision: ReaderPageGestureDecision) => ReaderPageGestureDecision;
 }
 
-export interface PlaybackAdaptersBundle {
-  readonly scene: ReaderPlaybackScene;
-  readonly page: ReaderPlaybackPage;
-  readonly capsule: ReaderPlaybackCapsule;
-  readonly prefetch: ReaderPlaybackPrefetch;
-  readonly lifetime: ReaderPlaybackLifecycleEffects;
-}
-
-export interface RecoveryAdaptersBundle {
-  readonly directoryRecovery: ReaderReadingDirectoryRecovery;
-  readonly sourceRecovery: ReaderReadingSourceRecovery;
-  readonly actors: ReaderNativeRecoveryActors;
-  readonly view: ReaderNativeRecoveryView;
-}
-
 export interface ControlGeometryAdaptersBundle {
   readonly firstPageSurface: ReaderFirstPageSurfacePublication;
   readonly scene: ReaderControlGeometryScene;
@@ -196,103 +149,74 @@ export interface ControlInteractionAdaptersBundle {
   readonly settlementDeferred: ReaderPageTurnDeferredEffects;
 }
 
-export interface PageChromeAdaptersBundle {
-  readonly document: ReaderPageChromeDocument;
-  readonly view: ReaderPageChromeView;
-  readonly effects: ReaderPageChromeEffects;
-}
-
-export interface ChapterPresentationAdaptersBundle {
-  readonly lifetime: ReaderReadingChapterPresentationLifetime;
-  readonly view: ReaderReadingChapterPresentationView;
-  readonly speech: ReaderReadingChapterPresentationSpeech;
-  readonly ready: ReaderReadingChapterPresentationReady;
-}
-
-export interface ImageAdaptersBundle {
-  readonly owners: ReaderReadingImageResidencyOwners;
-  readonly view: ReaderReadingImageResidencyView;
-}
-
-export interface InputDeviceAdaptersBundle {
-  readonly actors: ReaderReadingInputDeviceActors;
-  readonly view: ReaderReadingInputDeviceView;
-}
-
 export interface MountAndMountedSceneAdaptersBundle {
   readonly nativeMountActors: ReaderReadingNativeMountActors;
   readonly nativeMountView: ReaderReadingNativeMountView;
-  readonly readingStageActors: ReaderReadingStageActors;
   readonly mountedSceneActors: ReaderMountedReadingSceneActors;
   readonly mountedSceneView: ReaderMountedReadingSceneView;
 }
 
-export function buildPlaybackAdapters(
+export function createReadingPlayback(
   host: ReadingExperiencePortHost,
   extras: ReadingExperienceSceneExtras,
-): PlaybackAdaptersBundle {
-  return {
-    scene: {
-      scope: (): ReaderTtsFollowScope => ({ sourceId: host.sourceId(), bookId: host.bookId(), lifecycleToken: host.mountHost().lifecycleToken }),
-      session: (): ReadingSessionRenderSnapshot => host.sessionStatus(),
-      foreground: (): boolean => host.appForeground(),
-      sessionActive: (lifecycle: number): boolean => host.mountHost().isSessionActive(lifecycle),
-      inputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
-      windowActive: (): boolean => host.windowChromeActive(),
-      windowOverlay: (): boolean => host.windowChromeOverlayActive(),
-      controlsBlockTurn: (): boolean => host.controlInteraction().controlVisible() || host.controlObscured() || host.interactionBlocked(),
-      interactionBlocked: (): boolean => host.interactionBlocked(),
-      controlsObscured: (): boolean => host.controlObscured(),
-      continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
-      context: (): UIContext => host.uiContext(),
-      advanceAutomaticRevision: (): void => host.publishSessionStatus({ autoPageRevision: host.sessionStatus().autoPageRevision + 1 }),
-      speech: (): ReaderReadingSpeechHost => host.speech(),
+  transientFeedback: ReaderTransientFeedback, auxiliary: ReadingAuxiliaryFlowBridge,
+): ReaderReadingPlaybackFlowHost {
+  return new ReaderReadingPlaybackFlowHost(transientFeedback, auxiliary, {
+    scope: (): ReaderTtsFollowScope => ({ sourceId: host.sourceId(), bookId: host.bookId(), lifecycleToken: host.mountHost().lifecycleToken }),
+    session: host.sessionStatus,
+    foreground: host.appForeground,
+    sessionActive: (lifecycle: number): boolean => host.mountHost().isSessionActive(lifecycle),
+    inputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
+    windowActive: host.windowChromeActive,
+    windowOverlay: host.windowChromeOverlayActive,
+    controlsBlockTurn: (): boolean => host.controlInteraction().controlVisible() || host.controlObscured() || host.interactionBlocked(),
+    interactionBlocked: host.interactionBlocked,
+    controlsObscured: host.controlObscured,
+    continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
+    context: host.uiContext,
+    advanceAutomaticRevision: (): void => host.publishSessionStatus({ autoPageRevision: host.sessionStatus().autoPageRevision + 1 }),
+    speech: host.speech,
+  }, {
+    projection: host.pageTurnProjection,
+    runtime: host.turnRuntime,
+    measured: host.measuredPage,
+    surface: host.surface,
+    progressInFlight: (): boolean => host.exitProgress().writeActive || host.progressProducers().continuousInFlight,
+    currentPaginationKey: (): ReadingPaginationKey => host.navigation().currentPaginationKey(),
+    containsChapter: (index: number): boolean => host.navigation().isKnownControlChapter(index),
+    retireUncommittedSpeechChapter: (): void => host.chapterPresentation().cancelUncommittedTtsChapter(),
+    selectSpeechTarget: (target: ReaderTtsFollowTarget): void =>
+      host.directoryOps().selectAnchor(target.chapterIndex, target.scalar, false, false, undefined, -1, false, false, undefined, target),
+  }, {
+    host: host.auxiliarySession,
+    launch: (): ReaderSessionLaunchTransaction | undefined => host.overlayState().sessionLaunch,
+    verification: host.controlVerification,
+    hideControlForAutomaticCapsule: (): void => extras.hideControlForStaticSessionCapsule('autoPage'),
+  }, {
+    listening: extras.readingPrefetchListening,
+    identityCurrent: host.isReaderIdentityCurrent,
+    screenLocked: extras.readingPrefetchScreenLocked,
+    committed: (): ReadingCommit | undefined => host.exitProgress().committed,
+    publish: extras.publishPrefetchActivity,
+  }, {
+    syncSmartGesture: (): void => extras.inputDevices().sync(),
+    applyWindowPolicy: (): void => host.preferences().applyWindowPolicyForChromeOwner(),
+    retireSourceSwitchOverlay: (): void => host.sourceSwitchOverlay().retire(),
+    controlInputBoundaryChanged: extras.onControlInputBoundaryChanged,
+    retireBookmarkForBackground: (): void => host.readerBookmark().background(),
+    screenAwakeForeground: (foreground: boolean): void => host.preferences().setScreenAwakeForeground(foreground),
+    retireDurationForBackground: (): void => {
+      extras.captureReadingRecordElapsed(false);
+      extras.clearReadingRecordTimer();
+      void extras.flushReadingRecord().catch((error: Error): void => {
+        extras.logDurationFlushError(error);
+      });
     },
-    page: {
-      projection: (): ReadingPageTurnRenderSnapshot => host.pageTurnProjection(),
-      runtime: (): ReaderPageTurnRuntimeHost => host.turnRuntime(),
-      measured: (): ReaderMeasuredPagePublication => host.measuredPage(),
-      surface: (): ReaderReadingSurfaceHost => host.surface(),
-      progressInFlight: (): boolean => host.exitProgress().writeActive || host.progressProducers().continuousInFlight,
-      currentPaginationKey: (): ReadingPaginationKey => host.navigation().currentPaginationKey(),
-      containsChapter: (index: number): boolean => host.navigation().isKnownControlChapter(index),
-      retireUncommittedSpeechChapter: (): void => host.chapterPresentation().cancelUncommittedTtsChapter(),
-      selectSpeechTarget: (target: ReaderTtsFollowTarget): void =>
-        host.directoryOps().selectAnchor(target.chapterIndex, target.scalar, false, false, undefined, -1, false, false, undefined, target),
-    },
-    capsule: {
-      host: (): ReaderAuxiliarySessionHost => host.auxiliarySession(),
-      launch: (): ReaderSessionLaunchTransaction | undefined => host.overlayState().sessionLaunch,
-      verification: (): ReaderControlVerificationSession => host.controlVerification(),
-      hideControlForAutomaticCapsule: (): void => extras.hideControlForStaticSessionCapsule('autoPage'),
-    },
-    prefetch: {
-      listening: (): boolean => extras.readingPrefetchListening(),
-      identityCurrent: (): boolean => host.isReaderIdentityCurrent(),
-      screenLocked: (): boolean => extras.readingPrefetchScreenLocked(),
-      committed: (): ReadingCommit | undefined => host.exitProgress().committed,
-      publish: (activity: ReadingPrefetchActivity): void => extras.publishPrefetchActivity(activity),
-    },
-    lifetime: {
-      syncSmartGesture: (): void => extras.inputDevices().sync(),
-      applyWindowPolicy: (): void => host.preferences().applyWindowPolicyForChromeOwner(),
-      retireSourceSwitchOverlay: (): void => host.sourceSwitchOverlay().retire(),
-      controlInputBoundaryChanged: (): void => extras.onControlInputBoundaryChanged(),
-      retireBookmarkForBackground: (): void => host.readerBookmark().background(),
-      screenAwakeForeground: (foreground: boolean): void => host.preferences().setScreenAwakeForeground(foreground),
-      retireDurationForBackground: (): void => {
-        extras.captureReadingRecordElapsed(false);
-        extras.clearReadingRecordTimer();
-        void extras.flushReadingRecord().catch((error: Error): void => {
-          extras.logDurationFlushError(error);
-        });
-      },
-      admitRetainedRecency: (): void => host.mountHost().admitRetainedReadingRecency(),
-      beginDuration: (lifecycle: number): void => host.beginReadingRecordClock(lifecycle),
-      retireRecovery: (): void => host.recovery().retire(),
-      rearmScreenAwake: (): void => host.preferences().rearmScreenAwake(),
-    },
-  };
+    admitRetainedRecency: (): void => host.mountHost().admitRetainedReadingRecency(),
+    beginDuration: host.beginReadingRecordClock,
+    retireRecovery: (): void => host.recovery().retire(),
+    rearmScreenAwake: (): void => host.preferences().rearmScreenAwake(),
+  });
 }
 
 export function buildMountedEntryScene(
@@ -300,104 +224,98 @@ export function buildMountedEntryScene(
   extras: ReadingExperienceSceneExtras,
 ): ReaderMountedEntryScene {
   return {
-    mount: (): ReaderReadingMountHost => host.mountHost(),
-    chrome: (): ReadingChromeRenderSnapshot => host.chromeState(),
-    projection: (): ReadingPageTurnRenderSnapshot => host.pageTurnProjection(),
-    session: (): ReadingSessionRenderSnapshot => host.sessionStatus(),
+    mount: host.mountHost,
+    chrome: host.chromeState,
+    projection: host.pageTurnProjection,
+    session: host.sessionStatus,
     measured: host.measuredPage(),
     surface: host.surface(),
     preferences: host.preferences(),
     acquisition: host.acquisition(),
     exitProgress: host.exitProgress(),
-    images: (): ReaderReadingImageResidencyHost => host.imageResidency(),
-    firstPage: (): ReaderReadingMeasurementAdmissionHost => host.firstPageAdmission(),
-    progress: (): ReaderReadingProgressHost => host.readingProgress(),
+    images: host.imageResidency,
+    firstPage: host.firstPageAdmission,
+    progress: host.readingProgress,
     preparation: (): ReaderPageTurnPreparationHost => host.turnRuntime().preparation,
     settlement: (): ReaderPageTurnSettlementHost => host.turnRuntime().settlement,
-    directory: (): ReaderControlDirectoryOperationsHost => host.directoryOps(),
+    directory: host.directoryOps,
     turnInput: (): ReaderPageTurnInputHost => host.turnRuntime().input,
-    recovery: (): ReaderReadingRecoveryHost => host.recovery(),
+    recovery: host.recovery,
     autoPage: (): ReaderAutoPageCoordinator => host.playback().auto,
-    foreground: (): boolean => host.appForeground(),
-    windowChromeActive: (): boolean => host.windowChromeActive(),
-    selection: (): number => host.chapterSelectionToken(),
-    uiContext: (): UIContext => host.uiContext(),
+    foreground: host.appForeground,
+    windowChromeActive: host.windowChromeActive,
+    selection: host.chapterSelectionToken,
+    uiContext: host.uiContext,
     viewportReady: (): boolean => host.readingViewport().hasMeasuredViewport(),
     layoutSignature: (): string => host.navigation().paginationLayoutSignature(),
     paginationKey: (): ReadingPaginationKey => host.navigation().currentPaginationKey(),
-    retainedEntry: (): ReaderRetainedPresentation | undefined => extras.entryPresentationProvider(),
+    retainedEntry: extras.entryPresentationProvider,
     bookmarkPosition: (bookmark: ReaderBookmarkAnchorRequest): RemoteReadingPositionContext | undefined =>
       extras.bookmarkPositionForScope(bookmark.positionScope, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.directoryTargetProof),
     publishMounted: (mounted: boolean): void => host.publishSessionStatus({ mounted }),
-    publishPhase: (phase: ReadingPhase): void => host.publishPresentationPhase(phase),
+    publishPhase: host.publishPresentationPhase,
     admitChapterVersion: (index: number, version: string): void => host.navigation().admitChapterContentVersion(index, version),
     retainWindow: (): void => host.navigation().retainCurrentChapterWindow(),
     traceInputReady: (lifecycle: number): void => host.traceInitialReadingPhase('input-ready', lifecycle),
     resumeAutomatic: (): void => host.playback().auto.resumePendingTurn(),
-    startRecord: (lifecycle: number): void => host.beginReadingRecordClock(lifecycle),
+    startRecord: host.beginReadingRecordClock,
     readableToc: (): LocalReadingTocEntry[] => host.navigation().readingTocEntries(),
-    publishToc: (entries: LocalReadingTocEntry[]): void => host.admitTocEntries(entries),
-    directoryChanged: (entries: LocalReadingTocEntry[]): void => host.onDirectoryProjectionChanged(entries),
+    publishToc: host.admitTocEntries,
+    directoryChanged: host.onDirectoryProjectionChanged,
     publishCatalogLoading: (loading: boolean): void => host.publishSessionStatus({ entryCatalogLoading: loading }),
     publishCatalogFailed: (failed: boolean): void => host.publishSessionStatus({ entryCatalogLoadFailed: failed }),
     reportPrefetch: (): void => host.playback().reportPrefetch(),
-    resumePaging: (): void => extras.resumeAfterCatalogChange(),
+    resumePaging: extras.resumeAfterCatalogChange,
   };
 }
 
-export function buildRecoveryAdapters(
+export function createReadingRecovery(
   host: ReadingExperiencePortHost,
   extras: ReadingExperienceSceneExtras,
-): RecoveryAdaptersBundle {
-  return {
-    directoryRecovery: {
-      current: (): ReadingDirectoryRecovery => host.bookmarkRecovery(),
-      reconcileBookmarks: (generation: number, presentation: string): void => extras.onReconcileBookmarks(generation, presentation),
-      continueBookmarks: (generation: number, presentation: string): void => extras.onContinueBookmarks(generation, presentation),
-      reconcileOffline: (generation: number, presentation: string): void => extras.onReconcileOffline(generation, presentation),
-      continueOffline: (generation: number, presentation: string): void => extras.onContinueOffline(generation, presentation),
-    },
-    sourceRecovery: {
-      presentationVisible: (): boolean => extras.sourceSwitchPresentationVisible(),
-      rollbackInFlight: (): boolean => extras.sourceSwitchRollbackInFlight(),
-      scopeId: (): number => extras.sourceSwitchScopeId(),
-      transactionId: (): string | undefined => host.sourceSwitchTransactionId(),
-      rollback: (transactionId: string, scopeId: number): void => extras.onRollbackReaderTarget(transactionId, scopeId),
-    },
-    actors: {
-      mount: host.mountHost(),
-      measured: host.measuredPage(),
-      preferences: host.preferences(),
-      exitProgress: host.exitProgress(),
-      acquisition: host.acquisition(),
-      playback: host.playback(),
-      runtime: (): ReaderPageTurnRuntimeHost => host.turnRuntime(),
-      directory: (): ReaderControlDirectoryOperationsHost => host.directoryOps(),
-      chapterPresentation: (): ReaderReadingChapterPresentationHost => host.chapterPresentation(),
-      viewport: (): ReaderReadingViewportHost => host.readingViewport(),
-      record: () => host.readingRecordHost(),
-    },
-    view: {
-      scope: (): ReaderReadingRecoveryScope => extras.readingSessionScope(),
-      session: (): ReadingSessionRenderSnapshot => host.sessionStatus(),
-      overlay: (): ReadingOverlayRenderSnapshot => host.overlayState(),
-      publishOverlay: (update: ReadingOverlayRenderUpdate): void => host.publishOverlayState(update),
-      publishSession: (update: ReadingSessionRenderUpdate): void => host.publishSessionStatus(update),
-      markFailed: (): void => host.publishPresentationPhase('failed'),
-      preferenceModule: (): string => host.readerPreferenceModule(),
-      uiContext: (): UIContext => host.uiContext(),
-      expanded: (): boolean => host.expandedLayout(),
-      controlLayout: (): ReaderControlLayoutSnapshot => host.controlGeometry().layout(host.readerWindowMetricsRevision()),
-      controlVisible: (): boolean => host.controlInteraction().controlVisible(),
-      controlMotionVisible: (): boolean => host.controlInteraction().controlMotionVisible(),
-      controlInputEnabled: (): boolean => host.controlInteraction().isControlInputEnabled(),
-      hideControl: (): void => host.controlInteraction().hideControl(),
-      readerInputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
-      advanceSelection: (): void => { host.advanceChapterSelectionToken(); },
-      reportFailure: (source: string, book: string, code: string, kind: RemoteReadingFailureKind): void =>
-        extras.onReadingFailure(source, book, code, kind),
-    },
-  };
+): ReaderReadingRecoveryHost {
+  return readerNativeReadingRecovery({
+    mount: host.mountHost(),
+    measured: host.measuredPage(),
+    preferences: host.preferences(),
+    exitProgress: host.exitProgress(),
+    acquisition: host.acquisition(),
+    playback: host.playback(),
+    runtime: host.turnRuntime,
+    directory: host.directoryOps,
+    chapterPresentation: host.chapterPresentation,
+    viewport: host.readingViewport,
+    record: host.readingRecordHost,
+  }, {
+    scope: extras.readingSessionScope,
+    session: host.sessionStatus,
+    overlay: host.overlayState,
+    publishOverlay: host.publishOverlayState,
+    publishSession: host.publishSessionStatus,
+    markFailed: (): void => host.publishPresentationPhase('failed'),
+    preferenceModule: host.readerPreferenceModule,
+    uiContext: host.uiContext,
+    expanded: host.expandedLayout,
+    controlLayout: (): ReaderControlLayoutSnapshot => host.controlGeometry().layout(host.readerWindowMetricsRevision()),
+    controlVisible: (): boolean => host.controlInteraction().controlVisible(),
+    controlMotionVisible: (): boolean => host.controlInteraction().controlMotionVisible(),
+    controlInputEnabled: (): boolean => host.controlInteraction().isControlInputEnabled(),
+    hideControl: (): void => host.controlInteraction().hideControl(),
+    readerInputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
+    advanceSelection: (): void => { host.advanceChapterSelectionToken(); },
+    reportFailure: extras.onReadingFailure,
+  }, {
+    current: host.bookmarkRecovery,
+    reconcileBookmarks: extras.onReconcileBookmarks,
+    continueBookmarks: extras.onContinueBookmarks,
+    reconcileOffline: extras.onReconcileOffline,
+    continueOffline: extras.onContinueOffline,
+  }, {
+    presentationVisible: extras.sourceSwitchPresentationVisible,
+    rollbackInFlight: extras.sourceSwitchRollbackInFlight,
+    scopeId: extras.sourceSwitchScopeId,
+    transactionId: host.sourceSwitchTransactionId,
+    rollback: extras.onRollbackReaderTarget,
+  });
 }
 
 export function buildControlGeometryAdapters(
@@ -416,25 +334,25 @@ export function buildControlGeometryAdapters(
       releaseUnretainedImages: (): void => host.imageResidency().releaseUnretainedReadingImages(),
     },
     scene: {
-      scope: (): ReaderControlNavigationScope => extras.controlScope(),
-      uiContext: (): UIContext => host.uiContext(),
+      scope: extras.controlScope,
+      uiContext: host.uiContext,
       mounted: (): boolean => host.sessionStatus().mounted,
       mountedToken: (lifecycle: number): boolean => host.mountHost().isMountedToken(lifecycle),
       active: (lifecycle: number): boolean => host.mountHost().isSessionActive(lifecycle),
-      foreground: (): boolean => host.appForeground(),
-      chromeActive: (): boolean => host.windowChromeActive(),
-      overlayActive: (): boolean => host.windowChromeOverlayActive(),
-      interactionBlocked: (): boolean => host.interactionBlocked(),
-      controlObscured: (): boolean => host.controlObscured(),
+      foreground: host.appForeground,
+      chromeActive: host.windowChromeActive,
+      overlayActive: host.windowChromeOverlayActive,
+      interactionBlocked: host.interactionBlocked,
+      controlObscured: host.controlObscured,
       width: (): number => host.readingViewport().effectiveViewportWidth(),
       height: (): number => host.readingViewport().effectiveViewportHeight(),
-      expanded: (): boolean => host.expandedLayout(),
+      expanded: host.expandedLayout,
       pageInputIdle: (): boolean => host.turnRuntime().inputPhase() === 'idle',
       controlInputEnabled: (): boolean => host.controlInteraction().isControlInputEnabled(),
       session: (): ReaderControlSessionState => host.chromeState().controlSession,
       motionSession: (): ReaderControlSessionState => host.controlInteraction().controlMotionSession(),
       navigation: (): ReaderControlNavigation => host.controlInteraction().navigation,
-      auxiliarySession: (): ReaderAuxiliarySessionHost => host.auxiliarySession(),
+      auxiliarySession: host.auxiliarySession,
       launch: (): ReaderSessionLaunchTransaction | undefined => host.overlayState().sessionLaunch,
     },
     publication: {
@@ -477,37 +395,37 @@ export function buildControlInteractionAdapters(
     actors: {
       session: host.controlDirectory(),
       geometry: host.controlGeometry(),
-      directory: (): ReaderControlDirectoryOperationsHost => host.directoryOps(),
-      mount: (): ReaderReadingMountHost => host.mountHost(),
-      turn: (): ReaderPageTurnRuntimeHost => host.turnRuntime(),
-      auxiliary: (): ReaderAuxiliarySessionHost => host.auxiliarySession(),
-      recovery: (): ReaderReadingRecoveryHost => host.recovery(),
-      speech: (): ReaderReadingSpeechHost => host.speech(),
-      preferences: (): ReaderReadingPreferencesHost => host.preferences(),
-      contentMutation: (): ReaderReadingContentMutationHost => host.contentMutation(),
-      acquisition: (): ReaderReadingChapterAcquisitionHost => host.acquisition(),
+      directory: host.directoryOps,
+      mount: host.mountHost,
+      turn: host.turnRuntime,
+      auxiliary: host.auxiliarySession,
+      recovery: host.recovery,
+      speech: host.speech,
+      preferences: host.preferences,
+      contentMutation: host.contentMutation,
+      acquisition: host.acquisition,
       verification: host.controlVerification(),
-      brightness: (): ReaderBrightnessSession => extras.brightnessSession(),
+      brightness: extras.brightnessSession,
       replace: host.replacePanel(),
       search: host.quickSearchPublication(),
     },
     scene: {
-      scope: (): ReaderControlNavigationScope => extras.controlScope(),
+      scope: extras.controlScope,
       mounted: (): boolean => host.sessionStatus().mounted,
       exiting: (): boolean => host.sessionStatus().exitRequested,
-      foreground: (): boolean => host.appForeground(),
-      windowChromeActive: (): boolean => host.windowChromeActive(),
-      windowChromeOverlayActive: (): boolean => host.windowChromeOverlayActive(),
-      controlObscured: (): boolean => host.controlObscured(),
-      interactionBlocked: (): boolean => host.interactionBlocked(),
-      readerIdentityCurrent: (): boolean => host.isReaderIdentityCurrent(),
-      externalInputCurrent: (): boolean => extras.externalInputCurrent(),
-      reducedMotion: (): boolean => host.reduceMotion(),
+      foreground: host.appForeground,
+      windowChromeActive: host.windowChromeActive,
+      windowChromeOverlayActive: host.windowChromeOverlayActive,
+      controlObscured: host.controlObscured,
+      interactionBlocked: host.interactionBlocked,
+      readerIdentityCurrent: host.isReaderIdentityCurrent,
+      externalInputCurrent: extras.externalInputCurrent,
+      reducedMotion: host.reduceMotion,
       ready: (): boolean => host.sessionStatus().phase === 'ready',
       sessionLaunchActive: (): boolean => host.overlayState().sessionLaunch !== undefined,
-      bookTitle: (): string => host.bookTitle(),
+      bookTitle: host.bookTitle,
       currentChapter: (): ReadingSessionChapter | undefined => host.measuredPage().chapter,
-      viewportStart: (): number | undefined => extras.currentReadingViewportStart(),
+      viewportStart: extras.currentReadingViewportStart,
     },
     view: {
       session: (): ReaderControlSessionState => host.chromeState().controlSession,
@@ -537,7 +455,7 @@ export function buildControlInteractionAdapters(
       observePrefetch: (): void => host.playback().reportPrefetch(),
       retirePendingPlaybackStarts: (): void => host.playback().retirePendingStarts(),
       pauseAutomaticForRefresh: (): void => host.playback().pauseAutoPage('touch'),
-      openSourcePicker: (focusId?: string): void => extras.onSwitchSource(focusId),
+      openSourcePicker: extras.onSwitchSource,
     },
     settlementDeferred: {
       controlMinimum: (): ReaderDeferredControlMinimum | undefined => host.controlGeometry().minimum.deferred,
@@ -545,7 +463,7 @@ export function buildControlInteractionAdapters(
       admitControlMinimum: (minimum: ReaderDeferredControlMinimum): void =>
         host.controlGeometry().admit(minimum.candidates, minimum.identity),
       exit: (): void => host.readingProgress().beginExit(),
-      requestedChapterChanged: (): void => extras.onRequestedChapterChanged(),
+      requestedChapterChanged: extras.onRequestedChapterChanged,
       selectChapter: (selection: ReaderDeferredChapterSelection): void => {
         host.directoryOps().selectAnchor(selection.chapterIndex, selection.chapterOffset, selection.requireChapterStart, selection.stopTts,
           selection.requestedProgress, selection.controlOwnerRevision, selection.closeControlOnCommit,
@@ -576,12 +494,12 @@ export function buildBookmarkInteractionPorts(
     pointer: (): ReaderBookmarkPointer => ({
       epoch: host.turnRuntime().input.pointerEpoch, inputRevision: host.pageTurnProjection().pageTurnInputRevision,
     }),
-    viewport: (): ReaderBookmarkViewport | undefined => extras.currentBookmarkViewport(),
+    viewport: extras.currentBookmarkViewport,
     chapter: (): ReadingSessionChapter | undefined => host.measuredPage().chapter,
     layoutMap: (): ReadingSurfaceLayoutMap | undefined => host.measuredPage().chapterLayoutMap,
     directory: (): LocalReadingTocEntry[] => host.directoryOps().entries(),
-    recovery: (): ReadingDirectoryRecovery => host.bookmarkRecovery(),
-    dispatch: (request: ReaderPageBookmarkToggleRequest): void => extras.onTogglePageBookmark(request),
+    recovery: host.bookmarkRecovery,
+    dispatch: extras.onTogglePageBookmark,
     interactionEnabled: (): boolean => host.controlInteraction().isReaderPageInteractionEnabled(),
     canTurnPage: (): boolean => host.turnRuntime().canTurnPage(),
     tapOnlyInput: (): boolean => host.turnRuntime().tapOnlyInput(),
@@ -589,10 +507,10 @@ export function buildBookmarkInteractionPorts(
       if (host.measuredPage().adjacentMeasurementContext !== undefined && host.controlInteraction().isReaderPageInteractionEnabled() &&
         !host.turnRuntime().tapOnlyInput()) host.turnRuntime().preparation.suspend();
     },
-    finishGesture: (finish: ReaderBookmarkGestureFinish): void => extras.finishBookmarkGestureInArena(finish),
+    finishGesture: extras.finishBookmarkGestureInArena,
     pageTurnDisplaced: (): boolean =>
       host.pageTurnProjection().pageTurnOffsetX !== 0 || host.pageTurnProjection().pageTurnDirection !== undefined,
-    uiContext: (): UIContext => host.uiContext(),
+    uiContext: host.uiContext,
     layout: (): ReaderReadingLayoutSnapshot => host.readingViewport().readingLayout(),
     geometry: (): ReaderPageGeometryHost => host.readingViewport().geometry,
     chrome: (): ReaderBookmarkChrome => ({
@@ -600,10 +518,10 @@ export function buildBookmarkInteractionPorts(
       bookTitle: host.bookTitle(), clockText: host.chromeState().pageChromeClockText,
     }),
     theme: (): ReaderAppearanceTheme => host.readingViewport().visibleReadingAppearance().activeTheme,
-    reduceMotion: (): boolean => host.reduceMotion(),
+    reduceMotion: host.reduceMotion,
     feedbackCurrent: (): boolean =>
       host.mountHost().isSessionActive(host.mountHost().lifecycleToken) && host.appForeground() && host.windowChromeActive(),
-    projection: (): ReaderBookmarkRenderProjection => host.pageTurnProjection(),
+    projection: host.pageTurnProjection,
     publishProjection: (update: ReaderBookmarkProjectionUpdate): void => host.publishPageTurnProjection({
       bookmarkPageOffsetY: update.bookmarkPageOffsetY,
       bookmarkPullMounted: update.bookmarkPullMounted,
@@ -621,210 +539,179 @@ export function buildBookmarkInteractionPorts(
   };
 }
 
-export function buildPageChromeAdapters(host: ReadingExperiencePortHost): PageChromeAdaptersBundle {
-  return {
-    document: {
-      measured: (): ReaderMeasuredPagePublication => host.measuredPage(),
-      preparedOrigin: (): ReaderMaterializedChapterContext | undefined => host.turnRuntime().preparation.pending?.origin,
-      retained: (): ReaderRetainedChapterFrame | undefined => host.chapterPresentation().retainedChapterFrame(),
-      captureMaterialized: (): ReaderMaterializedChapterContext => host.measuredPage().captureMaterializedChapterContext(),
-      preparedIsFresh: (prepared: PreparedReaderPageTurn): boolean => host.turnRuntime().input.preparedIsFresh(prepared),
-      catalogPending: (): boolean => host.mountHost().entryCatalogPending,
-      continuousCatalog: (): ReaderContinuousChromeCatalogWitness => ({
-        toc: host.chromeState().tocEntries,
-        revision: host.directoryOps().sourceRevision(), navigation: host.mountHost().entryCatalogNavigation,
-      }),
-      catalogCount: (): number | undefined => host.mountHost().entryCatalogNavigation?.readableChapterCount,
-      toc: (): LocalReadingTocEntry[] => host.navigation().readingTocEntries(),
-      tocEntryAt: (chapter: number): LocalReadingTocEntry | undefined => host.navigation().tocEntryAt(chapter),
-      readablePosition: (chapter: number): number => host.navigation().readableChapterPosition(chapter),
-      adjacentChapter: (chapter: number): number | undefined => host.navigation().adjacentChapterIndex(chapter, 1),
-      chapterInWindow: (chapter: number): ReadingSessionChapter | undefined => host.chapterWindow().get(chapter),
-      metrics: (): LocalReadingContentMetrics | undefined => host.sessionStatus().contentMetrics,
-      metricsPercent: (metrics: LocalReadingContentMetrics, chapter: number, scalar: number): number =>
-        host.acquisition().metricsPercent(metrics, chapter, scalar),
-    },
-    view: {
-      sourceId: (): string => host.sourceId(),
-      bookId: (): string => host.bookId(),
-      bookTitle: (): string => host.bookTitle(),
-      sessionActive: (lifecycle: number): boolean => host.mountHost().isSessionActive(lifecycle),
-      settlement: (): ReaderPageTurnSettlementHost => host.turnRuntime().settlement,
-      bookmark: (): ReaderBookmarkInteractionHost => host.readerBookmark(),
-      chrome: (): ReadingChromeRenderSnapshot => host.chromeState(),
-      projection: (): ReadingPageTurnRenderSnapshot => host.pageTurnProjection(),
-      layout: (): ReaderReadingLayoutSnapshot => host.readingViewport().readingLayout(),
-      layoutSignature: (): string => host.navigation().paginationLayoutSignature(),
-      visibleAppearance: (): ReaderAppearanceSnapshot => host.readingViewport().visibleReadingAppearance(),
-      appearanceAtPage: (page: PhysicalReadingPage): ReaderAppearanceSnapshot => host.readingViewport().pageReadingAppearance(page),
-      continuousChrome: (): ReaderPageChromeSnapshot | undefined => host.surface().hasContinuousRenderContent() ?
-        host.surface().continuousPageChromeSnapshot(host.pageTurnProjection().continuousRenderRevision,
-          host.chromeState().continuousChromeProgressText) : undefined,
-      launchInProgress: (): boolean => host.overlayState().sessionLaunch !== undefined,
-      capsuleVisible: (): boolean => host.auxiliarySession().shouldShowSessionCapsule(),
-      capsuleWidth: (): number => host.auxiliarySession().activeSessionCapsuleWidth(),
-      capsuleHeight: (): number => host.auxiliarySession().activeSessionCapsuleHeight(),
-    },
-    effects: {
-      publishClock: (text: string): void => host.publishChromeState({ pageChromeClockText: text }),
-      advanceRenderRevision: (): void =>
-        host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 }),
-      scheduleTextures: (): void => host.turnRuntime().presentation.texture.schedule(),
-      flushReadingImagePixels: (): void => host.imageResidency().flushDeferredReadingImagePixels(),
-      clearCapsuleFreeze: (): void => host.turnRuntime().input.clearCapsule(),
-      flushCapsuleMeasurement: (): void => host.auxiliarySession().flushCapsuleMeasurement(),
-    },
-  };
+export function createReadingPageChrome(
+  host: ReadingExperiencePortHost,
+): ReaderReadingPageChromeHost {
+  return new ReaderReadingPageChromeHost({
+    measured: host.measuredPage,
+    preparedOrigin: (): ReaderMaterializedChapterContext | undefined => host.turnRuntime().preparation.pending?.origin,
+    retained: (): ReaderRetainedChapterFrame | undefined => host.chapterPresentation().retainedChapterFrame(),
+    captureMaterialized: (): ReaderMaterializedChapterContext => host.measuredPage().captureMaterializedChapterContext(),
+    preparedIsFresh: (prepared: PreparedReaderPageTurn): boolean => host.turnRuntime().input.preparedIsFresh(prepared),
+    catalogPending: (): boolean => host.mountHost().entryCatalogPending,
+    continuousCatalog: (): ReaderContinuousChromeCatalogWitness => ({
+      toc: host.chromeState().tocEntries,
+      revision: host.directoryOps().sourceRevision(), navigation: host.mountHost().entryCatalogNavigation,
+    }),
+    catalogCount: (): number | undefined => host.mountHost().entryCatalogNavigation?.readableChapterCount,
+    toc: (): LocalReadingTocEntry[] => host.navigation().readingTocEntries(),
+    tocEntryAt: (chapter: number): LocalReadingTocEntry | undefined => host.navigation().tocEntryAt(chapter),
+    readablePosition: (chapter: number): number => host.navigation().readableChapterPosition(chapter),
+    adjacentChapter: (chapter: number): number | undefined => host.navigation().adjacentChapterIndex(chapter, 1),
+    chapterInWindow: (chapter: number): ReadingSessionChapter | undefined => host.chapterWindow().get(chapter),
+    metrics: (): LocalReadingContentMetrics | undefined => host.sessionStatus().contentMetrics,
+    metricsPercent: (metrics: LocalReadingContentMetrics, chapter: number, scalar: number): number =>
+      host.acquisition().metricsPercent(metrics, chapter, scalar),
+  }, {
+    sourceId: host.sourceId,
+    bookId: host.bookId,
+    bookTitle: host.bookTitle,
+    sessionActive: (lifecycle: number): boolean => host.mountHost().isSessionActive(lifecycle),
+    settlement: (): ReaderPageTurnSettlementHost => host.turnRuntime().settlement,
+    bookmark: host.readerBookmark,
+    chrome: host.chromeState,
+    projection: host.pageTurnProjection,
+    layout: (): ReaderReadingLayoutSnapshot => host.readingViewport().readingLayout(),
+    layoutSignature: (): string => host.navigation().paginationLayoutSignature(),
+    visibleAppearance: (): ReaderAppearanceSnapshot => host.readingViewport().visibleReadingAppearance(),
+    appearanceAtPage: (page: PhysicalReadingPage): ReaderAppearanceSnapshot => host.readingViewport().pageReadingAppearance(page),
+    continuousChrome: (): ReaderPageChromeSnapshot | undefined => host.surface().hasContinuousRenderContent() ?
+      host.surface().continuousPageChromeSnapshot(host.pageTurnProjection().continuousRenderRevision,
+        host.chromeState().continuousChromeProgressText) : undefined,
+    launchInProgress: (): boolean => host.overlayState().sessionLaunch !== undefined,
+    capsuleVisible: (): boolean => host.auxiliarySession().shouldShowSessionCapsule(),
+    capsuleWidth: (): number => host.auxiliarySession().activeSessionCapsuleWidth(),
+    capsuleHeight: (): number => host.auxiliarySession().activeSessionCapsuleHeight(),
+  }, {
+    publishClock: (text: string): void => host.publishChromeState({ pageChromeClockText: text }),
+    advanceRenderRevision: (): void =>
+      host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 }),
+    scheduleTextures: (): void => host.turnRuntime().presentation.texture.schedule(),
+    flushReadingImagePixels: (): void => host.imageResidency().flushDeferredReadingImagePixels(),
+    clearCapsuleFreeze: (): void => host.turnRuntime().input.clearCapsule(),
+    flushCapsuleMeasurement: (): void => host.auxiliarySession().flushCapsuleMeasurement(),
+  });
 }
 
-export function buildChapterPresentationAdapters(
+export function createChapterPresentation(
   host: ReadingExperiencePortHost,
   extras: ReadingExperienceSceneExtras,
-): ChapterPresentationAdaptersBundle {
-  return {
-    lifetime: {
-      scope: (): ReaderReadingChapterPresentationScope => ({
-        lifecycleToken: host.mountHost().lifecycleToken, selectionToken: host.chapterSelectionToken(),
-      }),
-      selectionActive: (lifecycle: number, selection: number): boolean => host.mountHost().isSelectionActive(lifecycle, selection),
-      mounted: (): boolean => host.sessionStatus().mounted,
-      exiting: (): boolean => host.sessionStatus().exitRequested,
+  chapters: ReadingChapterWindow,
+): ReaderReadingChapterPresentationHost {
+  return new ReaderReadingChapterPresentationHost(chapters, {
+    scope: (): ReaderReadingChapterPresentationScope => ({
+      lifecycleToken: host.mountHost().lifecycleToken, selectionToken: host.chapterSelectionToken(),
+    }),
+    selectionActive: (lifecycle: number, selection: number): boolean => host.mountHost().isSelectionActive(lifecycle, selection),
+    mounted: (): boolean => host.sessionStatus().mounted,
+    exiting: (): boolean => host.sessionStatus().exitRequested,
+  }, {
+    localSource: (): boolean => host.sourceId() === host.localSourceId,
+    captureRetained: (): ReaderRetainedChapterFrame | undefined => host.pageChrome().captureRetained(),
+    continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
+    loadingPermitted: (): boolean => host.windowChromeActive() && host.sessionStatus().phase !== 'failed' &&
+      host.sourceSwitchFailureMessage().length === 0 && !host.sourceSwitchOverlay().shouldShowPreparation() &&
+      !(host.directoryOps().selection.ticket?.closeOnCommit === false && host.controlInteraction().controlVisible()) &&
+      !(host.measuredPage().page !== undefined && host.measuredPage().selection === host.chapterSelectionToken()),
+    observeRevision: (): void => { host.pageTurnProjection().chapterPresentationRevision; },
+    publishRevision: (): void =>
+      host.publishPageTurnProjection({ chapterPresentationRevision: host.pageTurnProjection().chapterPresentationRevision + 1 }),
+  }, {
+    offset: (): number | undefined => host.sessionStatus().ttsState.charStart,
+    followHighlight: (): boolean => host.sessionStatus().ttsFollowHighlight,
+    owns: (lease: ReaderTtsFollowLease): boolean => host.playback().holdsTtsLease(lease),
+    matchesMaterializedChapter: (): boolean => host.sessionStatus().ttsState.chapterIndex === host.measuredPage().chapter?.chapterIndex &&
+      host.sessionStatus().ttsState.contentVersion === host.measuredPage().materializedContentVersion,
+    retireAbandonedSelection: (): void => {
+      host.advanceChapterSelectionToken();
+      host.directoryOps().selection.reset();
+      host.acquisition().resetForChapterSelection(false, true, true);
     },
-    view: {
-      localSource: (): boolean => host.sourceId() === host.localSourceId,
-      captureRetained: (): ReaderRetainedChapterFrame | undefined => host.pageChrome().captureRetained(),
-      continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
-      loadingPermitted: (): boolean => host.windowChromeActive() && host.sessionStatus().phase !== 'failed' &&
-        host.sourceSwitchFailureMessage().length === 0 && !host.sourceSwitchOverlay().shouldShowPreparation() &&
-        !(host.directoryOps().selection.ticket?.closeOnCommit === false && host.controlInteraction().controlVisible()) &&
-        !(host.measuredPage().page !== undefined && host.measuredPage().selection === host.chapterSelectionToken()),
-      observeRevision: (): void => { host.pageTurnProjection().chapterPresentationRevision; },
-      publishRevision: (): void =>
-        host.publishPageTurnProjection({ chapterPresentationRevision: host.pageTurnProjection().chapterPresentationRevision + 1 }),
+    restoreOrigin: (frame: ReaderRetainedChapterFrame): void => {
+      host.measuredPage().restoreMaterializedChapterContext(frame.context, true);
+      host.measuredPage().admit(frame.page, host.chapterSelectionToken());
+      host.publishPageTurnProjection({ visibleFragments: frame.page.fragments });
+      host.publishPresentationPhase('ready');
+      host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 });
     },
-    speech: {
-      offset: (): number | undefined => host.sessionStatus().ttsState.charStart,
-      followHighlight: (): boolean => host.sessionStatus().ttsFollowHighlight,
-      owns: (lease: ReaderTtsFollowLease): boolean => host.playback().holdsTtsLease(lease),
-      matchesMaterializedChapter: (): boolean => host.sessionStatus().ttsState.chapterIndex === host.measuredPage().chapter?.chapterIndex &&
-        host.sessionStatus().ttsState.contentVersion === host.measuredPage().materializedContentVersion,
-      retireAbandonedSelection: (): void => {
-        host.advanceChapterSelectionToken();
-        host.directoryOps().selection.reset();
-        host.acquisition().resetForChapterSelection(false, true, true);
-      },
-      restoreOrigin: (frame: ReaderRetainedChapterFrame): void => {
-        host.measuredPage().restoreMaterializedChapterContext(frame.context, true);
-        host.measuredPage().admit(frame.page, host.chapterSelectionToken());
-        host.publishPageTurnProjection({ visibleFragments: frame.page.fragments });
-        host.publishPresentationPhase('ready');
-        host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 });
-      },
-      prepareTurn: (): void => host.turnRuntime().preparation.schedule(),
-    },
-    ready: {
-      current: (page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number, lifecycle: number): boolean =>
-        host.sessionStatus().phase === 'ready' && host.navigation().isStableVisiblePageOwner(page, chapter, selection, lifecycle),
-      resolveImages: (chapter: ReadingSessionChapter, page: PhysicalReadingPage): void =>
-        host.imageResidency().resolvePageImagePixels(chapter, page.fragments),
-      traceReady: (lifecycle: number): void => host.traceInitialReadingPhase('ready-deliver', lifecycle),
-      scheduleCatalog: (): void => host.mountHost().hydration.scheduleCatalog(),
-      settlePresentationRecovery: (): void => host.recovery().settle('presentation'),
-      onReadingReady: (chapter: number): void => extras.onReadingReady(chapter),
-      observePrefetch: (): void => host.playback().reportPrefetch(),
-      prepareCatalogNearEnd: (): void => host.mountHost().prepareRemoteCatalogNearEnd(),
-      clearTtsPositioning: (): void => host.playback().clearTtsPositioning(),
-      scheduleTtsFollowResume: (): void => host.playback().scheduleTtsFollow(),
-      scheduleTtsWarmup: (): void => host.speech().scheduleTtsPresentationWarmup(),
-    },
-  };
+    prepareTurn: (): void => host.turnRuntime().preparation.schedule(),
+  }, {
+    current: (page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number, lifecycle: number): boolean =>
+      host.sessionStatus().phase === 'ready' && host.navigation().isStableVisiblePageOwner(page, chapter, selection, lifecycle),
+    resolveImages: (chapter: ReadingSessionChapter, page: PhysicalReadingPage): void =>
+      host.imageResidency().resolvePageImagePixels(chapter, page.fragments),
+    traceReady: (lifecycle: number): void => host.traceInitialReadingPhase('ready-deliver', lifecycle),
+    scheduleCatalog: (): void => host.mountHost().hydration.scheduleCatalog(),
+    settlePresentationRecovery: (): void => host.recovery().settle('presentation'),
+    onReadingReady: extras.onReadingReady,
+    observePrefetch: (): void => host.playback().reportPrefetch(),
+    prepareCatalogNearEnd: (): void => host.mountHost().prepareRemoteCatalogNearEnd(),
+    clearTtsPositioning: (): void => host.playback().clearTtsPositioning(),
+    scheduleTtsFollowResume: (): void => host.playback().scheduleTtsFollow(),
+    scheduleTtsWarmup: (): void => host.speech().scheduleTtsPresentationWarmup(),
+  });
 }
 
-export function buildImageAdapters(host: ReadingExperiencePortHost): ImageAdaptersBundle {
-  return {
-    owners: {
-      measured: host.measuredPage(), mount: host.mountHost(), surface: host.surface(), window: host.chapterWindow(),
-      turn: host.turnRuntime().settlement, turnPresentation: host.turnRuntime().presentation,
-      directory: host.directoryOps(), recovery: host.recovery(),
-    },
-    view: {
-      scope: (): ReaderReadingImageScope => ({ sourceId: host.sourceId(), bookId: host.bookId(), selection: host.chapterSelectionToken() }),
-      continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
-      turnIdle: (): boolean => host.turnRuntime().inputPhase() === 'idle',
-      chromeFrozen: (): boolean => host.pageChrome().frozen(),
-      visibleFragments: (): ReadingSurfacePageFragment[] => host.pageTurnProjection().visibleFragments,
-      readyPage: (): PhysicalReadingPage | undefined => host.chapterPresentation().readyPage,
-      retainedChapter: (): ReadingSessionChapter | undefined => host.chapterPresentation().retainedChapterFrame()?.context.chapter,
-      retainWindow: (): void => host.navigation().retainCurrentChapterWindow(),
-      publishVisibleFragments: (fragments: ReadingSurfacePageFragment[]): void => host.publishPageTurnProjection({ visibleFragments: fragments }),
-      publishContinuousRevision: (): void =>
-        host.publishPageTurnProjection({ continuousRenderRevision: host.pageTurnProjection().continuousRenderRevision + 1 }),
-      publishPageTurnRevision: (): void =>
-        host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 }),
-    },
-  };
+export function createImageResidency(
+  host: ReadingExperiencePortHost,
+): ReaderReadingImageResidencyHost {
+  return new ReaderReadingImageResidencyHost({
+    measured: host.measuredPage(), mount: host.mountHost(), surface: host.surface(), window: host.chapterWindow(),
+    turn: host.turnRuntime().settlement, turnPresentation: host.turnRuntime().presentation,
+    directory: host.directoryOps(), recovery: host.recovery(),
+  }, {
+    scope: (): ReaderReadingImageScope => ({ sourceId: host.sourceId(), bookId: host.bookId(), selection: host.chapterSelectionToken() }),
+    continuous: (): boolean => host.chromeState().readerSettingsSnapshot.navigationMode === 'continuous',
+    turnIdle: (): boolean => host.turnRuntime().inputPhase() === 'idle',
+    chromeFrozen: (): boolean => host.pageChrome().frozen(),
+    visibleFragments: (): ReadingSurfacePageFragment[] => host.pageTurnProjection().visibleFragments,
+    readyPage: (): PhysicalReadingPage | undefined => host.chapterPresentation().readyPage,
+    retainedChapter: (): ReadingSessionChapter | undefined => host.chapterPresentation().retainedChapterFrame()?.context.chapter,
+    retainWindow: (): void => host.navigation().retainCurrentChapterWindow(),
+    publishVisibleFragments: (fragments: ReadingSurfacePageFragment[]): void => host.publishPageTurnProjection({ visibleFragments: fragments }),
+    publishContinuousRevision: (): void =>
+      host.publishPageTurnProjection({ continuousRenderRevision: host.pageTurnProjection().continuousRenderRevision + 1 }),
+    publishPageTurnRevision: (): void =>
+      host.publishPageTurnProjection({ pageTurnRenderRevision: host.pageTurnProjection().pageTurnRenderRevision + 1 }),
+  });
 }
 
-export function buildInputDeviceAdapters(
+export function createInputDevices(
   host: ReadingExperiencePortHost,
   extras: ReadingExperienceSceneExtras,
-): InputDeviceAdaptersBundle {
-  return {
-    actors: {
-      sourceSwitch: host.sourceSwitchOverlay(), chapterPresentation: host.chapterPresentation(),
-      geometry: host.controlGeometry(), recovery: host.recovery(), selection: extras.textSelectionActivity(),
-      progress: host.readingProgress(), turn: host.turnRuntime(), control: host.controlDirectory(), directory: host.directoryOps(),
-      mount: host.mountHost(), playback: host.playback(), surface: host.surface(),
-    },
-    view: {
-      session: (): ReadingSessionRenderSnapshot => host.sessionStatus(),
-      overlay: (): ReadingOverlayRenderSnapshot => host.overlayState(),
-      projection: (): ReadingPageTurnRenderSnapshot => host.pageTurnProjection(),
-      chrome: (): ReadingChromeRenderSnapshot => host.chromeState(),
-      foreground: (): boolean => host.appForeground(),
-      settings: (): ReaderSmartGestureSettings => extras.smartGestureSettings(),
-      windowActive: (): boolean => host.windowChromeActive(),
-      windowOverlay: (): boolean => host.windowChromeOverlayActive(),
-      identityCurrent: (): boolean => host.isReaderIdentityCurrent(),
-      context: (): UIContext => host.uiContext(),
-      readerInputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
-      pageInputCurrent: (): boolean => host.controlInteraction().isReaderPageInteractionEnabled(),
-      controlVisible: (): boolean => host.controlInteraction().controlVisible(),
-      controlObscured: (): boolean => host.controlObscured(),
-      interactionBlocked: (): boolean => host.interactionBlocked(),
-      sourceSwitchVisible: (): boolean => extras.sourceSwitchPresentationVisible(),
-      sourceSwitchFailure: (): string => host.sourceSwitchFailureMessage(),
-      sourceSwitchRollingBack: (): boolean => extras.sourceSwitchRollbackInFlight(),
-      openControl: (shortcut?: 'search' | 'directory'): void => host.controlInteraction().openReaderControl(undefined, shortcut),
-    },
-  };
+): ReaderReadingInputDevices {
+  return new ReaderReadingInputDevices({
+    sourceSwitch: host.sourceSwitchOverlay(), chapterPresentation: host.chapterPresentation(),
+    geometry: host.controlGeometry(), recovery: host.recovery(), selection: extras.textSelectionActivity(),
+    progress: host.readingProgress(), turn: host.turnRuntime(), control: host.controlDirectory(), directory: host.directoryOps(),
+    mount: host.mountHost(), playback: host.playback(), surface: host.surface(),
+  }, {
+    session: host.sessionStatus,
+    overlay: host.overlayState,
+    projection: host.pageTurnProjection,
+    chrome: host.chromeState,
+    foreground: host.appForeground,
+    settings: extras.smartGestureSettings,
+    windowActive: host.windowChromeActive,
+    windowOverlay: host.windowChromeOverlayActive,
+    identityCurrent: host.isReaderIdentityCurrent,
+    context: host.uiContext,
+    readerInputCurrent: (): boolean => host.controlInteraction().readerInputIsCurrent(),
+    pageInputCurrent: (): boolean => host.controlInteraction().isReaderPageInteractionEnabled(),
+    controlVisible: (): boolean => host.controlInteraction().controlVisible(),
+    controlObscured: host.controlObscured,
+    interactionBlocked: host.interactionBlocked,
+    sourceSwitchVisible: extras.sourceSwitchPresentationVisible,
+    sourceSwitchFailure: host.sourceSwitchFailureMessage,
+    sourceSwitchRollingBack: extras.sourceSwitchRollbackInFlight,
+    openControl: (shortcut?: 'search' | 'directory'): void => host.controlInteraction().openReaderControl(undefined, shortcut),
+  });
 }
 
 export function buildMountAndMountedSceneAdapters(
   host: ReadingExperiencePortHost,
   extras: ReadingExperienceSceneExtras,
 ): MountAndMountedSceneAdaptersBundle {
-  const readingStageActors: ReaderReadingStageActors = {
-    surface: host.surface(), bookmark: host.readerBookmark(), input: host.turnRuntime().input, turn: host.turnRuntime().presentation,
-    preparation: (): ReaderPageTurnPreparationHost => host.turnRuntime().preparation,
-    releaseDeferredPointer: (): void => host.turnRuntime().pageTurn.releaseDeferredPointer(),
-    framePresented: (revision: number): void => {
-      host.turnRuntime().presentation.onFrameScheduled(revision);
-      host.sourceSwitchOverlay().pagePresented(revision);
-    },
-    openControl: (origin: 'continuous-tap' | 'paged-tap'): void => host.controlInteraction().openReaderControl(origin),
-    manualInteraction: (): void => host.playback().manualInteraction(),
-    gestureDecision: (decision: ReaderPageGestureDecision): ReaderPageGestureDecision => extras.onReaderPageGestureDecision(decision),
-    interactionEnabled: (): boolean => host.controlInteraction().isReaderPageInteractionEnabled(),
-    textSelectionEnabled: (): boolean => extras.inputDevices().textSelectionEnabled(),
-    inputRevision: (): number => host.pageTurnProjection().pageTurnInputRevision,
-    tapOnly: (): boolean => host.turnRuntime().tapOnlyInput(),
-    currentPage: (): ReaderPageTurnRenderPage => host.pageChrome().currentPage(),
-    neighbourPage: (direction: ReaderPageTurnDirection): ReaderPageTurnRenderPage | undefined => host.pageChrome().preparedPage(direction),
-    selectionActivity: (owner: string, active: boolean): void =>
-      host.surface().admitTextSelectionActivity(extras.textSelectionActivity(), owner, active),
-    quoteCard: extras.quoteCardAction(),
-  };
   return {
     nativeMountActors: {
       preferences: host.preferences(), controlDirectory: host.controlDirectory(), controlVerification: host.controlVerification(),
@@ -838,9 +725,9 @@ export function buildMountAndMountedSceneAdapters(
       brightness: extras.brightnessSession(), search: host.quickSearchPublication(), replace: host.replacePanel(),
     },
     nativeMountView: {
-      registerExit: (): (() => void) | undefined => extras.registerExit(),
+      registerExit: extras.registerExit,
       admitInitialWindowGeometry: (): void => host.readingViewport().admitInitialWindowGeometry(),
-      controlInputBoundaryChanged: (): void => extras.onControlInputBoundaryChanged(),
+      controlInputBoundaryChanged: extras.onControlInputBoundaryChanged,
       publishBookTurnCapability: (): void => host.publishPageTurnProjection({ bookTurnRuntimeFailed: false }),
       hideNativeTurnSurface: (): void => host.publishPageTurnProjection({ bookTurnSurfaceOpacity: 0 }),
       bindScreenLockObservation: (): void => {
@@ -852,13 +739,12 @@ export function buildMountAndMountedSceneAdapters(
       invalidatePageTurnRuntime: (disposeTextures: boolean): void => host.turnRuntime().invalidate(disposeTextures),
       windowLayout: (): ReadingWindowLayoutInput => host.readingViewport().windowMetricsLayoutInput(),
       clearExitRequest: (): void => host.publishSessionStatus({ exitRequested: false }),
-      windowChromeActive: (): boolean => host.windowChromeActive(),
+      windowChromeActive: host.windowChromeActive,
       clearLoadingChapter: (): void => host.publishSessionStatus({ loadingChapterIndex: { value: undefined } }),
       retirePrefetch: (): void => host.playback().reportPrefetch(false, false, true),
     },
-    readingStageActors,
     mountedSceneActors: {
-      stage: readingStageActors, surface: host.surface(), viewport: host.readingViewport(), input: extras.inputDevices(),
+      surface: host.surface(), viewport: host.readingViewport(), input: extras.inputDevices(),
       controls: host.controlInteraction(), controlDirectory: host.controlDirectory(), controlGeometry: host.controlGeometry(),
       playback: host.playback(), chapterPresentation: host.chapterPresentation(), pageChrome: host.pageChrome(),
       sourceSwitch: host.sourceSwitchOverlay(), bookmark: host.readerBookmark(), turn: host.turnRuntime(), recovery: host.recovery(),
@@ -867,32 +753,37 @@ export function buildMountAndMountedSceneAdapters(
     },
     mountedSceneView: {
       bookTurnSurfaceId: extras.bookTurnComponentId,
-      controlFrame: (): ReaderNativeControlFrameInput => extras.controlFrameInput(),
-      controlIntent: (): ReaderControlIntentHandler => extras.controlPanelIntent(),
-      sessionLaunchMaterial: (): ReaderCustomSurfacePaint => extras.sessionLaunchMaterial(),
-      preferenceModule: (): string => host.readerPreferenceModule(),
-      loadingTitle: (): string => extras.loadingChapterTitle(),
-      scheme: (): string => host.readerAppScheme(),
-      reduceMotion: (): boolean => host.reduceMotion(),
-      windowChromeActive: (): boolean => host.windowChromeActive(),
-      sourceSwitchFailure: (): string => host.sourceSwitchFailureMessage(),
-      sourceSwitchScope: (): number => extras.sourceSwitchScopeId(),
-      sourceSwitchVisible: (): boolean => extras.sourceSwitchPresentationVisible(),
-      sourceSwitchRollingBack: (): boolean => extras.sourceSwitchRollbackInFlight(),
-      sourceSwitchTransaction: (): string | undefined => host.sourceSwitchTransactionId(),
-      dismissSourceSwitchFailure: (scope: number): void => extras.onDismissSourceSwitchFailure(scope),
-      retrySourceSwitch: (scope: number): void => extras.onRetryFailedSourceSwitch(scope),
-      switchSource: (focus?: string): void => extras.onSwitchSource(focus),
-      selection: (): number => host.chapterSelectionToken(),
-      windowMetricsRevision: (): number => host.readerWindowMetricsRevision(),
-      bookmarkRecovery: (): ReadingDirectoryRecovery => host.bookmarkRecovery(),
+      inputRevision: (): number => host.pageTurnProjection().pageTurnInputRevision,
+      gestureDecision: extras.onReaderPageGestureDecision,
+      selectionActivity: (owner: string, active: boolean): void =>
+        host.surface().admitTextSelectionActivity(extras.textSelectionActivity(), owner, active),
+      quoteCard: extras.quoteCardAction(),
+      controlFrame: extras.controlFrameInput,
+      controlIntent: extras.controlPanelIntent,
+      sessionLaunchMaterial: extras.sessionLaunchMaterial,
+      preferenceModule: host.readerPreferenceModule,
+      loadingTitle: extras.loadingChapterTitle,
+      scheme: host.readerAppScheme,
+      reduceMotion: host.reduceMotion,
+      windowChromeActive: host.windowChromeActive,
+      sourceSwitchFailure: host.sourceSwitchFailureMessage,
+      sourceSwitchScope: extras.sourceSwitchScopeId,
+      sourceSwitchVisible: extras.sourceSwitchPresentationVisible,
+      sourceSwitchRollingBack: extras.sourceSwitchRollbackInFlight,
+      sourceSwitchTransaction: host.sourceSwitchTransactionId,
+      dismissSourceSwitchFailure: extras.onDismissSourceSwitchFailure,
+      retrySourceSwitch: extras.onRetryFailedSourceSwitch,
+      switchSource: extras.onSwitchSource,
+      selection: host.chapterSelectionToken,
+      windowMetricsRevision: host.readerWindowMetricsRevision,
+      bookmarkRecovery: host.bookmarkRecovery,
       smartGesturesEnabled: (): boolean => extras.smartGestureSettings().enabled,
-      controlObscured: (): boolean => host.controlObscured(),
-      expanded: (): boolean => host.expandedLayout(),
-      foreground: (): boolean => host.appForeground(),
-      sourceName: (): string => extras.sourceName(),
-      sourceId: (): string => host.sourceId(),
-      bookId: (): string => host.bookId(),
+      controlObscured: host.controlObscured,
+      expanded: host.expandedLayout,
+      foreground: host.appForeground,
+      sourceName: extras.sourceName,
+      sourceId: host.sourceId,
+      bookId: host.bookId,
     },
   };
 }
