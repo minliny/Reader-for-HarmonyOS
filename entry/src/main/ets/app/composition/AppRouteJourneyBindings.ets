@@ -34,8 +34,6 @@ import type {
   BookshelfCatalogSnapshot,
   BookshelfFilter,
   BookshelfCatalogOwner,
-  BookshelfReadableAdmissionSnapshot,
-  BookshelfOperationSnapshot,
 } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
 import { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
@@ -228,7 +226,8 @@ export class AppRouteJourneyBindings {
       });
     const libHost = this.libraryPortHost();
     const readHost = this.readingPortHost();
-    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(libHost));
+    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(libHost),
+      (): void => this.readingExitActions.navigationSettled());
     this.shelfReceiptRetired = false;
     this.nativeAlertOwner = new ReaderNativeAlertOwner();
     this.nativeAlertWindowUnsubscribe = undefined;
@@ -267,18 +266,7 @@ export class AppRouteJourneyBindings {
         (this.route === 'search' || this.navigationOwner.isSearchDetailJourney()),
       (): boolean => this.libraryAcquisition.currentOwner() !== undefined && this.navigationOwner.isSearchDetailJourney(),
     );
-    this.bookshelfHost = new BookshelfHost(
-      (snapshot: BookshelfOperationSnapshot, owner: ReaderRuntimeOwner): void => {
-        const removalPending = this.shelfMutations.snapshot.removalKey.length > 0;
-        const importOpen = this.shelfMutations.snapshot.importPresentation !== undefined;
-        this.shelfMutations.accept(snapshot, owner);
-        if ((removalPending && this.shelfMutations.snapshot.removalKey.length === 0) ||
-          (importOpen && this.shelfMutations.snapshot.importPresentation === undefined)) {
-          this.readingExitActions.navigationSettled();
-        }
-      },
-      (snapshots: BookshelfReadableAdmissionSnapshot[], owner: ReaderRuntimeOwner): void => this.shelfMutations.acceptAdmissions(snapshots, owner),
-    );
+    this.bookshelfHost = new BookshelfHost();
     this.libraryJourney = new ReaderLibraryJourney(this.navigationOwner, buildLibraryJourneyPorts(libHost));
     this.settingsNavigation = new ReaderSettingsJourney(this.navigationOwner, buildSettingsNavigationPorts(libHost));
     this.sourceJourney = new SourceJourneyPresentation();
@@ -559,7 +547,7 @@ export class AppRouteJourneyBindings {
         ReaderUIVerificationProbe.emit(kind, channel, payload),
     };
     this.librarySearch.mount();
-    this.detailShelf.mount(owner);
+    this.shelfMutations.mount(owner);
     this.lastAutoCheckUpdateEnabled = undefined;
     this.lastForeground = this.searchAppForeground;
     // Mount after configuration recovery to avoid recursively waiting on that barrier.

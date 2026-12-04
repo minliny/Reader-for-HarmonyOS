@@ -19,7 +19,9 @@ const shim = new Map([
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }'],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
   ['../../../app/ReaderCoreGateway', `export class ReaderCoreGateway {
+    constructor(runtime) { this.runtime = runtime; }
     async loadBookshelf() { return { books: [], total: 0, projectionRevision: 'projected' }; }
+    upsertBook(book) { return this.runtime.addReadablePort(book); }
   }`],
   ['../../../app/services/SourceService', 'export class SourceGateway {}'],
   ['../../../app/services/WebDavCredentialStore', 'export class WebDavCredentialStore {}'],
@@ -63,6 +65,40 @@ function receiptFor(original: BookshelfManagementIntent, data: Record<string, un
     method, outcome, data, ackFingerprint: SHA(JSON.stringify([method, outcome, data])),
   };
 }
+
+test('one attached shelf opening receives import and in-flight readable admissions after replacing an old observer', async () => {
+  const add = Promise.withResolvers<void>();
+  let dispatches = 0, staleCallbacks = 0;
+  const operation = new BookshelfOperationOwner({ addReadablePort: () => { dispatches += 1; return add.promise; } } as unknown as ReaderRuntimeOwner);
+  const retired: string[] = [], attached: string[] = [];
+  const old = operation.observe(1, (snapshot, admissions) => {
+    if (snapshot?.importPresentation) retired.push(snapshot.importPresentation.state);
+    if (admissions?.length) retired.push(String(admissions[0].adding));
+  });
+  assert.ok(old);
+  assert.ok(operation.presentImport(1, current, current));
+  const pending = operation.addReadable({ sourceId: 'remote', bookId: 'book', title: 'Book', author: '' },
+    () => operation.isObservedBy(1), () => { staleCallbacks += 1; });
+  assert.equal(dispatches, 1);
+
+  const latest = operation.observe(2, (snapshot, admissions) => {
+    if (snapshot) attached.push(snapshot.importPresentation?.state ?? 'closed');
+    if (admissions?.length) attached.push(admissions[0].adding ? 'adding' : admissions[0].confirmation);
+  });
+  assert.ok(latest);
+  old();
+  assert.equal(operation.observe(1, () => assert.fail('a retired opening subscribed again')), undefined);
+  operation.closeImport(1);
+  assert.equal(operation.current().importPresentation?.state, 'fileSelection');
+  operation.closeImport(2);
+  add.resolve();
+  await pending;
+
+  assert.deepEqual(retired, ['fileSelection', 'true']);
+  assert.deepEqual(attached, ['adding', 'closed', 'confirmed']);
+  assert.equal(staleCallbacks, 0);
+  latest();
+});
 
 test('a reopening queues exact receipt lookup behind an interrupted cold bookshelf lookup', async context => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-original-reopen-'));

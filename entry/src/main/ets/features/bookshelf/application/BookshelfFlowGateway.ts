@@ -4,7 +4,6 @@ import {
   ReaderCoreGateway,
   type ShelfBook,
   type BookshelfRemoveTarget,
-  type BookshelfAddReceipt,
   type ShelfBookUpsert,
 } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -519,40 +518,53 @@ export interface BookshelfOperationSnapshot {
   removalMutation?: BookshelfManagementMutationState;
   importPresentation: LocalImportPresentation | undefined;
   importIdentity: number;
-  importSerialized: string;
   importFailureMessage: string;
 }
 
 export const EMPTY_BOOKSHELF_OPERATION_SNAPSHOT: BookshelfOperationSnapshot = {
   generation: 0, action: 'remove', filter: {readingState: 'all', sourceKind: 'all'}, busy: false, removalKey: '', batchRemovalBusy: false, reconcileBusy: false,
-  receipt: undefined, cleanupWarning: '', importPresentation: undefined, importIdentity: 0, importSerialized: '', importFailureMessage: '',
+  receipt: undefined, cleanupWarning: '', importPresentation: undefined, importIdentity: 0, importFailureMessage: '',
 };
+type BookshelfOperationObserver = (operation?: BookshelfOperationSnapshot, admissions?: BookshelfReadableAdmissionSnapshot[]) => void;
+interface BookshelfImportLease { current: () => boolean; canOpenPicker: () => boolean; }
 let nextOperationGeneration: number = 0;
 
 export class BookshelfOperationOwner {
   private state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
   private pendingRecovery?: () => Promise<void>;
-  private presentationCurrent: () => boolean = (): boolean => false;
-  private mayOpenPicker: () => boolean = (): boolean => false;
+  private importLease?: BookshelfImportLease;
   private instance = 0;
-  private readonly listeners = new Set<(snapshot: BookshelfOperationSnapshot) => void>();
+  private observer?: BookshelfOperationObserver;
+  private readonly tasks = new Map<string, ReadableAdmissionTask>();
+  private admissionGeneration = 0;
+  private readonly gateway: ReaderCoreGateway;
   private readonly owner: ReaderRuntimeOwner;
   private readonly ledger: BookshelfManagementIntentStore;
   constructor(owner: ReaderRuntimeOwner) {
     this.owner = owner;
     this.ledger = BookshelfManagementIntentStore.forRuntime(owner);
+    this.gateway = new ReaderCoreGateway(owner);
   }
 
-  subscribe(listener: (snapshot: BookshelfOperationSnapshot) => void): () => void {
-    this.listeners.add(listener);
-    return (): void => { this.listeners.delete(listener); };
+  observe(instance: number, observer: BookshelfOperationObserver): (() => void) | undefined {
+    if (!this.active() || !Number.isSafeInteger(instance) || instance < this.instance) return undefined;
+    const lease: BookshelfOperationObserver = (operation, admissions): void => observer(operation, admissions);
+    this.instance = instance;
+    this.observer = lease;
+    this.importLease = undefined;
+    this.publish(true);
+    return (): void => {
+      if (this.observer !== lease) return;
+      this.observer = undefined;
+      this.importLease = undefined;
+    };
   }
   current(): BookshelfOperationSnapshot {
     const s = this.state;
     return { generation: s.generation, action: s.action, filter: s.filter, busy: s.busy, removalKey: s.removalKey,
       batchRemovalBusy: s.batchRemovalBusy, reconcileBusy: s.reconcileBusy, receipt: s.receipt, cleanupWarning: s.cleanupWarning,
       removalMutation: s.removalMutation, importPresentation: s.importPresentation, importIdentity: s.importIdentity,
-      importSerialized: s.importPresentation === undefined ? '' : JSON.stringify(s.importPresentation), importFailureMessage: s.importFailureMessage };
+      importFailureMessage: s.importFailureMessage };
   }
   canMutate(): boolean {
     return this.active() && !this.state.busy && !this.state.reconcileBusy &&
@@ -561,34 +573,29 @@ export class BookshelfOperationOwner {
   private active(current?: () => boolean): boolean {
     try { return ReaderRuntimeOwner.isCurrent(this.owner) && (current?.() ?? true); } catch (_) { return false; }
   }
-  private attach(current: () => boolean, picker: () => boolean, instance: number): boolean {
-    if (!this.active(current) || !Number.isSafeInteger(instance) || instance < this.instance) return false;
-    this.instance = instance;
-    this.presentationCurrent = current;
-    this.mayOpenPicker = picker;
-    return true;
-  }
-  restoreImport(value: string, current: () => boolean, picker: () => boolean, instance: number = 0): void {
-    if (!this.attach(current, picker, instance)) return;
-    if (this.state.importIdentity === 0) {
+  presentImport(instance: number, current: () => boolean, canOpenPicker: () => boolean, restored?: string): number | undefined {
+    if (!this.isObservedBy(instance) || !this.active(current)) return undefined;
+    this.importLease = { current, canOpenPicker };
+    if (restored === undefined || this.state.importIdentity === 0) {
       this.state.importIdentity = ++nextPresentationIdentity;
-      this.state.importPresentation = restoreImportPresentation(value);
+      this.state.importPresentation = restored === undefined ? { state: 'fileSelection' } : restoreImportPresentation(restored);
+      this.state.importFailureMessage = '';
     }
+    const identity = this.state.importIdentity;
     this.publish();
+    return identity;
   }
-  openImport(current: () => boolean, picker: () => boolean, instance: number = 0): void {
-    if (!this.attach(current, picker, instance)) return;
-    this.state.importIdentity = ++nextPresentationIdentity;
-    this.showImport('fileSelection', '');
-  }
-  closeImport(instance: number = 0): void {
-    if (!this.isImportPresentationInstance(instance)) return;
+  closeImport(instance: number): void {
+    if (!this.isObservedBy(instance)) return;
+    this.importLease = undefined;
     this.state.importIdentity = ++nextPresentationIdentity;
     this.state.importPresentation = undefined;
     this.state.importFailureMessage = '';
     this.publish();
   }
-  isImportPresentationInstance(instance: number): boolean { return this.active() && instance === this.instance; }
+  isObservedBy(instance: number): boolean {
+    return this.observer !== undefined && instance === this.instance && this.active();
+  }
 
   async remove(targets: BookshelfRemovalTarget[], batch: boolean, filter: BookshelfFilter, current: () => boolean):
     Promise<BookshelfRemoveOutcome | undefined> {
@@ -611,7 +618,8 @@ export class BookshelfOperationOwner {
   async importFiles(filter: BookshelfFilter, admitted: () => boolean, dropped?: string[]): Promise<BookshelfImportOutcome | undefined> {
     if (!this.canMutate() || !this.active(admitted) || this.state.importPresentation?.state !== 'fileSelection') return undefined;
     const opening = this.state.importIdentity;
-    const current = (): boolean => this.state.importIdentity === opening && this.state.importPresentation !== undefined && this.active(this.presentationCurrent);
+    const current = (): boolean => this.state.importIdentity === opening && this.state.importPresentation !== undefined &&
+      this.active((): boolean => this.importLease?.current() === true);
     const launch = (): boolean => current() && this.active(admitted);
     await this.recoverRemoval(filter, launch);
     if (!this.canMutate() || !launch() || this.state.importPresentation?.state !== 'fileSelection') return undefined;
@@ -620,7 +628,7 @@ export class BookshelfOperationOwner {
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
     try {
       const selections = dropped === undefined ?
-        await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active(this.mayOpenPicker)) :
+        await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true)) :
         await gateway.localImport.prepareDroppedBookInputs(dropped, current);
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       if (selections.length === 0) { this.showImport('fileSelection'); return undefined; }
@@ -727,76 +735,38 @@ export class BookshelfOperationOwner {
     if (message !== undefined) this.state.importFailureMessage = message;
     this.publish();
   }
-  private publish(): void {
-    if (!this.active()) return;
-    const value = this.current();
-    for (const listener of this.listeners) {
-      try { listener(value); } catch (_) { /* Subscribers cannot change accepted operations. */ }
-    }
+  private publish(readable: boolean = false): void {
+    const observer = this.observer;
+    if (observer === undefined || !this.active()) return;
+    try {
+      if (readable) observer(undefined, Array.from(this.tasks.values(), (task: ReadableAdmissionTask) => this.view(task)));
+      else observer(this.current());
+    } catch (_) { /* Presentation does not change accepted operations. */ }
   }
-}
 
-export interface BookshelfReadableAdmissionSnapshot {
-  key: string;
-  generation: number;
-  adding: boolean;
-  cancelling: boolean;
-  message: string;
-  confirmation: 'none' | 'confirmed' | 'unknown' | 'rejected';
-  receipt?: BookshelfAddReceipt;
-  membership?: boolean;
-}
-export const EMPTY_READABLE_ADMISSION: BookshelfReadableAdmissionSnapshot = {
-  key: '', generation: 0, adding: false, cancelling: false, message: '', confirmation: 'none',
-};
-interface ReadableAdmissionTask {
-  view: BookshelfReadableAdmissionSnapshot;
-  pending: boolean;
-  cancel: 'idle' | 'active' | 'uncertain' | 'confirmed';
-}
-export interface BookshelfReadableAdmissionEffect { snapshot: BookshelfReadableAdmissionSnapshot; duplicate: boolean; }
-
-export class BookshelfReadableAdmissionOwner {
-  private readonly tasks = new Map<string, ReadableAdmissionTask>();
-  private readonly subscribers = new Set<(snapshots: BookshelfReadableAdmissionSnapshot[]) => void>();
-  private readonly gateway: ReaderCoreGateway;
-  private generation = 0;
-  private readonly owner: ReaderRuntimeOwner;
-  constructor(owner: ReaderRuntimeOwner) {
-    this.owner = owner;
-    this.gateway = new ReaderCoreGateway(owner);
-  }
-  owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
-  current(): BookshelfReadableAdmissionSnapshot[] {
-    return Array.from(this.tasks.values(), (task: ReadableAdmissionTask): BookshelfReadableAdmissionSnapshot => this.view(task));
-  }
-  subscribe(emit: (snapshots: BookshelfReadableAdmissionSnapshot[]) => void): () => void {
-    this.subscribers.add(emit);
-    return (): void => { this.subscribers.delete(emit); };
-  }
-  private active(task: ReadableAdmissionTask): boolean {
+  private activeAdmission(task: ReadableAdmissionTask): boolean {
     return task.pending || task.cancel === 'uncertain' || task.cancel === 'active' || task.view.confirmation === 'unknown';
   }
   private view(task: ReadableAdmissionTask): BookshelfReadableAdmissionSnapshot {
     const snapshot = task.view;
-    return { key: snapshot.key, generation: snapshot.generation, adding: this.active(task),
+    return { key: snapshot.key, generation: snapshot.generation, adding: this.activeAdmission(task),
       cancelling: task.cancel === 'active', message: snapshot.message, confirmation: snapshot.confirmation,
-      membership: snapshot.membership, receipt: snapshot.receipt };
+      membership: snapshot.membership };
   }
-  async add(book: ShelfBookUpsert, admitted: () => boolean, completed: (effect: BookshelfReadableAdmissionEffect) => void): Promise<void> {
+  async addReadable(book: ShelfBookUpsert, admitted: () => boolean, completed: (effect: BookshelfReadableAdmissionEffect) => void): Promise<void> {
     const key = book.sourceId + '\u0000' + book.bookId, previous = this.tasks.get(key);
-    const current = (): boolean => this.currentRuntime(admitted);
-    if (!current() || book.sourceId === 'local' || (previous !== undefined && this.active(previous))) return;
-    const limited = Array.from(this.tasks.values()).filter((task: ReadableAdmissionTask): boolean => this.active(task)).length >= 16;
-    const view: BookshelfReadableAdmissionSnapshot = { key, generation: ++this.generation, adding: !limited,
+    const current = (): boolean => this.active(admitted);
+    if (!current() || book.sourceId === 'local' || (previous !== undefined && this.activeAdmission(previous))) return;
+    const limited = Array.from(this.tasks.values()).filter((task: ReadableAdmissionTask): boolean => this.activeAdmission(task)).length >= 16;
+    const view: BookshelfReadableAdmissionSnapshot = { key, generation: ++this.admissionGeneration, adding: !limited,
       cancelling: false, confirmation: 'none', message: limited ? '正在准备的书籍较多，请稍后重试' : '' };
     const task: ReadableAdmissionTask = { view, pending: !limited, cancel: 'idle' };
     this.tasks.set(key, task);
-    this.emit();
+    this.publish(true);
     let duplicate = false;
     try {
       if (current() && !limited) {
-        view.receipt = await this.gateway.upsertBook(book);
+        await this.gateway.upsertBook(book);
         view.confirmation = 'confirmed';
         view.membership = true;
       }
@@ -808,15 +778,15 @@ export class BookshelfReadableAdmissionOwner {
       }
     } finally { task.pending = false; this.settle(task, duplicate, current, completed); }
   }
-  async cancel(sourceId: string, bookId: string, admitted: () => boolean,
+  async cancelReadable(sourceId: string, bookId: string, admitted: () => boolean,
     completed: (effect: BookshelfReadableAdmissionEffect) => void): Promise<void> {
-    const task = this.tasks.get(sourceId + '\u0000' + bookId), current = (): boolean => this.currentRuntime(admitted);
-    if (!current() || task === undefined || !this.active(task) || task.cancel === 'active' || task.cancel === 'confirmed') return;
+    const task = this.tasks.get(sourceId + '\u0000' + bookId), current = (): boolean => this.active(admitted);
+    if (!current() || task === undefined || !this.activeAdmission(task) || task.cancel === 'active' || task.cancel === 'confirmed') return;
     task.cancel = 'active';
     const view = task.view;
-    view.generation = ++this.generation;
+    view.generation = ++this.admissionGeneration;
     view.message = '';
-    this.emit();
+    this.publish(true);
     try {
       if (!current()) return;
       await this.owner.bookAcquisitions().cancelReadableBook(sourceId, bookId);
@@ -824,7 +794,7 @@ export class BookshelfReadableAdmissionOwner {
       view.membership = (await this.gateway.loadShelfBook(sourceId, bookId, current)) !== undefined;
       if (!current()) return;
       task.cancel = 'confirmed';
-      view.confirmation = view.receipt === undefined ? 'none' : 'confirmed';
+      if (view.confirmation !== 'confirmed') view.confirmation = 'none';
       view.message = view.membership ? '' : '已取消加入书架';
     } catch (error) { view.message = `取消状态未确认，请重试：${errorMessageOf(error)}`; }
     finally {
@@ -834,20 +804,31 @@ export class BookshelfReadableAdmissionOwner {
   }
   private settle(task: ReadableAdmissionTask, duplicate: boolean, current: () => boolean,
     completed: (effect: BookshelfReadableAdmissionEffect) => void): void {
-    const idle = Array.from(this.tasks.entries()).filter(entry => !this.active(entry[1]));
+    const idle = Array.from(this.tasks.entries()).filter(entry => !this.activeAdmission(entry[1]));
     for (let index = 0; index < idle.length - 32; index += 1) this.tasks.delete(idle[index][0]);
-    this.emit();
-    if (current()) try { completed({ snapshot: this.view(task), duplicate }); } catch (_) { /* Action is settled. */ }
-  }
-  private emit(): void {
-    if (!this.currentRuntime()) return;
-    const rows = this.current();
-    for (const publish of this.subscribers) try { publish(rows); } catch (_) { /* Notify remaining subscribers. */ }
-  }
-  private currentRuntime(admitted?: () => boolean): boolean {
-    try { return ReaderRuntimeOwner.isCurrent(this.owner) && (admitted?.() ?? true); } catch (_) { return false; }
+    this.publish(true);
+    if (current()) try { completed({ membership: task.view.membership, duplicate }); } catch (_) { /* Action is settled. */ }
   }
 }
+
+export interface BookshelfReadableAdmissionSnapshot {
+  key: string;
+  generation: number;
+  adding: boolean;
+  cancelling: boolean;
+  message: string;
+  confirmation: 'none' | 'confirmed' | 'unknown' | 'rejected';
+  membership?: boolean;
+}
+export const EMPTY_READABLE_ADMISSION: BookshelfReadableAdmissionSnapshot = {
+  key: '', generation: 0, adding: false, cancelling: false, message: '', confirmation: 'none',
+};
+interface ReadableAdmissionTask {
+  view: BookshelfReadableAdmissionSnapshot;
+  pending: boolean;
+  cancel: 'idle' | 'active' | 'uncertain' | 'confirmed';
+}
+export interface BookshelfReadableAdmissionEffect { membership?: boolean; duplicate: boolean; }
 
 export type { BookshelfViewMode } from '../../../common/BookshelfViewMode';
 export interface BookshelfViewModeSnapshot {

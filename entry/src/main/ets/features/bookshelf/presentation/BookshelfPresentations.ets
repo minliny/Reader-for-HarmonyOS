@@ -1,6 +1,7 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, BookshelfHost, type BookshelfManagementSnapshot } from '../application/BookshelfHost';
-import { type BookshelfBatchGroupResult, type BookshelfManagementOrchestrator, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
+import { BookshelfHost } from '../application/BookshelfHost';
+import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot, type BookshelfBatchGroupResult,
+  type BookshelfManagementOrchestrator, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
 import type { BookGroup } from '../application/BookshelfManagementIntentStore';
 import type { ShelfBook, BookshelfState } from '../../../app/ReaderCoreGatewayTypes';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
@@ -14,8 +15,8 @@ import {
   BookshelfFlowGateway,
   BookshelfProjectionSnapshot,
   type BookshelfRemovalTarget,
-  type BookshelfRemoveOutcome,
   EMPTY_BOOKSHELF_OPERATION_SNAPSHOT,
+  type BookshelfOperationOwner,
   type BookshelfOperationSnapshot,
   LOCAL_IMPORT_PRESENTATION_KEY,
   EMPTY_READABLE_ADMISSION,
@@ -494,16 +495,31 @@ export class BookshelfMutationPresentation {
   private focus?: BookshelfImportFocusReturn = undefined;
   private focusId = 0;
   private admissions: BookshelfReadableAdmissionSnapshot[] = [];
+  private operation?: BookshelfOperationOwner = undefined;
+  private unsubscribe?: () => void = undefined;
 
-  constructor(private readonly scope: BookshelfMutationScope) {}
+  constructor(private readonly scope: BookshelfMutationScope, private readonly navigationSettled: () => void) {}
 
-  accept(snapshot: BookshelfOperationSnapshot, owner: ReaderRuntimeOwner): void {
+  mount(owner: ReaderRuntimeOwner): void {
+    const operation = this.scope.host().operations(owner);
+    if (operation === undefined || operation === this.operation && this.unsubscribe !== undefined) return;
+    this.unsubscribe?.();
+    this.unsubscribe = operation.observe(this.scope.instance(), (snapshot?: BookshelfOperationSnapshot,
+      admissions?: BookshelfReadableAdmissionSnapshot[]): void => this.accept(owner, snapshot, admissions));
+    this.owner = this.unsubscribe === undefined ? undefined : owner;
+    this.operation = this.unsubscribe === undefined ? undefined : operation;
+  }
+  private accept(owner: ReaderRuntimeOwner, snapshot?: BookshelfOperationSnapshot,
+    admissions?: BookshelfReadableAdmissionSnapshot[]): void {
     if (!this.scope.isCurrentOwner(owner)) return;
-    AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, snapshot.importSerialized);
-    if (this.scope.retired() || (snapshot.action === 'import' &&
-      !this.scope.host().operations(owner).isImportPresentationInstance(this.scope.instance()))) return;
+    if (snapshot === undefined) {
+      if (admissions !== undefined && !this.scope.retired() && this.scope.owner() === owner) this.admissions = admissions;
+      return;
+    }
+    const imported = snapshot.importPresentation;
+    AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, imported === undefined ? '' : JSON.stringify(imported));
+    if (!this.bound()) return;
     const earlier = this.snapshot;
-    this.owner = owner;
     this.snapshot = snapshot;
     if (snapshot.generation !== earlier.generation && snapshot.receipt !== undefined) this.scope.invalidate();
     if (snapshot.receipt !== earlier.receipt && snapshot.receipt?.value !== undefined && snapshot.action === 'import' &&
@@ -511,25 +527,29 @@ export class BookshelfMutationPresentation {
       this.scope.apply(snapshot.receipt.value);
     if (!snapshot.busy && earlier.busy && snapshot.cleanupWarning !== '' && this.scope.route() === 'bookshelf')
       this.scope.feedback('书籍已移出书架；应用内文件清理未完成', captureBookshelfRoute(this.scope, owner, 'bookshelf'));
+    if ((earlier.removalKey !== '' && this.snapshot.removalKey === '') ||
+      (earlier.importPresentation !== undefined && this.snapshot.importPresentation === undefined)) this.navigationSettled();
   }
   restore(): void {
-    const owner = this.scope.owner();
-    if (owner === undefined) return;
-    const operation = this.scope.host().operations(owner);
-    const current = captureBookshelfRoute(this.scope, owner, 'bookshelf');
-    operation.restoreImport(AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '', current,
-      this.scope.pickerInputAllowed, this.scope.instance());
-    if (!operation.isImportPresentationInstance(this.scope.instance())) return;
-    this.owner = owner;
-    this.snapshot = operation.current();
+    const owner = this.owner, operation = this.operation;
+    if (owner === undefined || operation === undefined || !this.bound()) return;
+    const route = captureBookshelfRoute(this.scope, owner, 'bookshelf');
+    const current = (): boolean => route() && this.bound();
+    operation.presentImport(this.scope.instance(), current, this.scope.pickerInputAllowed,
+      AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '');
     void operation.recoverRemoval(this.scope.filter(), current);
   }
   detach(): void {
     this.focus = undefined;
     this.retireSelection();
-    this.scope.host().detachOperationPresentation();
-    this.scope.host().detachReadablePresentation();
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.owner = undefined;
+    this.operation = undefined;
     this.admissions = [];
+  }
+  private bound(): boolean {
+    return !this.scope.retired() && this.operation?.isObservedBy(this.scope.instance()) === true;
   }
 
   openSelection(initial: ShelfBook | undefined, fallback: ShelfBook[]): void {
@@ -565,7 +585,7 @@ export class BookshelfMutationPresentation {
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf');
     const current = (): boolean => {
       const shelf = this.scope.shelfProjection();
-      return route() && !this.scope.readingActive() && this.filterCurrent(projection.filter) &&
+      return this.bound() && route() && !this.scope.readingActive() && this.filterCurrent(projection.filter) &&
         shelf.generation === projection.generation && shelf.revision === projection.revision &&
         shelf.books.some((item: ShelfBook): boolean => selectionKey(item) === selectionKey(book) && item.addedAt === book.addedAt);
     };
@@ -573,7 +593,7 @@ export class BookshelfMutationPresentation {
     const message = book.sourceId === 'local' ?
       `移除“${book.title}”及应用内解析内容、进度和离线任务？系统原始文件将保留。` :
       `移除“${book.title}”？书源、进度和已有缓存将保留。`;
-    this.confirmRemoval(message, owner, source, projection.filter, [book], current, false);
+    this.confirmRemoval(message, source, projection.filter, [book], current, false);
   }
   requestSelectionRemoval(identity: number, keys: string[]): void {
     const opening = this.opening, owner = this.scope.owner();
@@ -583,15 +603,15 @@ export class BookshelfMutationPresentation {
     const selected = new Set<string>(keys);
     const books = this.selection.books.filter((book: ShelfBook): boolean => selected.has(selectionKey(book)));
     if (books.length !== keys.length) return;
-    const current = (): boolean => opening.current() && opening.source === source && this.filterCurrent(opening.filter);
+    const current = (): boolean => this.bound() && opening.current() && opening.source === source && this.filterCurrent(opening.filter);
     this.confirmRemoval(`将选中的 ${keys.length} 本书移出书架？系统原始文件将保留。`,
-      owner, source, opening.filter, books, current, true);
+      source, opening.filter, books, current, true);
   }
-  private confirmRemoval(message: string, owner: ReaderRuntimeOwner, source: BookshelfState, filter: BookshelfFilter,
+  private confirmRemoval(message: string, source: BookshelfState, filter: BookshelfFilter,
     books: ShelfBook[], current: () => boolean, batch: boolean): void {
-    this.scope.confirmRemoval(message, (): void => { void this.verifyRemoval(owner, source, filter, books, current, batch); });
+    this.scope.confirmRemoval(message, (): void => { void this.verifyRemoval(source, filter, books, current, batch); });
   }
-  private async verifyRemoval(owner: ReaderRuntimeOwner, source: BookshelfState, filter: BookshelfFilter,
+  private async verifyRemoval(source: BookshelfState, filter: BookshelfFilter,
     books: ShelfBook[], current: () => boolean, batch: boolean): Promise<void> {
     if (!current() || !this.available()) return;
     if (batch) this.selectionVerifying = true;
@@ -610,15 +630,15 @@ export class BookshelfMutationPresentation {
       else this.scope.refreshShelf();
       return;
     }
-    const result = await this.remove(owner, books.map((book: ShelfBook): BookshelfRemovalTarget =>
-      ({ sourceId: book.sourceId, bookId: book.bookId })), batch, current);
+    const result = await this.operation?.remove(books.map((book: ShelfBook): BookshelfRemovalTarget =>
+      ({ sourceId: book.sourceId, bookId: book.bookId })), batch, this.scope.filter(), current);
     if (!current() || result === undefined) return;
     if (result.shelf !== undefined) { this.scope.invalidate(); this.scope.apply(result.shelf); }
     if (batch) this.scope.finishSelection();
   }
 
   private available(): boolean {
-    return !this.verifyingSingle && !this.selectionVerifying && !this.snapshot.busy &&
+    return this.bound() && !this.verifyingSingle && !this.selectionVerifying && !this.snapshot.busy &&
       !this.snapshot.reconcileBusy && !this.hasUnknownWrite();
   }
   hasUnknownWrite(): boolean {
@@ -648,34 +668,30 @@ export class BookshelfMutationPresentation {
       this.hasUnknownWrite() ? '上次操作结果待核对，请先刷新书架。' : '';
   }
 
-  openImport(target?: string): void {
-    const owner = this.scope.owner();
-    if (owner === undefined) return;
+  openImport(target?: string): number | undefined {
+    const owner = this.owner, operation = this.operation;
+    if (owner === undefined || operation === undefined) return undefined;
     const current = captureBookshelfRoute(this.scope, owner, 'bookshelf');
-    if (!current()) return;
-    const operation = this.scope.host().operations(owner), prior = operation.current().importIdentity;
-    operation.openImport(current, this.scope.pickerInputAllowed, this.scope.instance());
-    const opened = operation.current();
-    if (opened.importIdentity !== prior && opened.importPresentation !== undefined) {
-      this.focusId = opened.importIdentity;
-      this.focus = { target, isCurrent: (): boolean => this.focusId === opened.importIdentity &&
-        this.snapshot.importPresentation === undefined && current() };
-    }
+    const identity = operation.presentImport(this.scope.instance(), current, this.scope.pickerInputAllowed);
+    if (identity === undefined) return undefined;
+    this.focusId = identity;
+    this.focus = { target, isCurrent: (): boolean => this.focusId === identity && this.snapshot.importPresentation === undefined && current() };
+    return identity;
   }
   importFocusReturn(identity: number): BookshelfImportFocusReturn | undefined { return this.focusId === identity ? this.focus : undefined; }
   closeImport(): void {
     if (this.owner !== undefined && this.scope.isCurrentOwner(this.owner))
-      this.scope.host().operations(this.owner).closeImport(this.scope.instance());
+      this.operation?.closeImport(this.scope.instance());
   }
   async selectImport(identity: number, navigation: number, mayOpen: () => boolean): Promise<void> {
     const owner = this.owner;
     if (owner === undefined) return;
     const current = (): boolean => mayOpen() && this.importCurrent(owner, identity, navigation);
-    if (current()) await this.scope.host().operations(owner).importFiles(this.scope.filter(), current);
+    if (current()) await this.operation?.importFiles(this.scope.filter(), current);
   }
   importDroppedFiles(drop: BookshelfFileDrop, navigation: number): boolean {
-    const owner = this.scope.owner();
-    if (owner === undefined) return false;
+    const owner = this.owner, operation = this.operation;
+    if (owner === undefined || operation === undefined) return false;
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf', navigation);
     const current = (): boolean => route() && this.scope.pickerInputAllowed();
     if (!current()) return false;
@@ -684,13 +700,11 @@ export class BookshelfMutationPresentation {
         '没有可读取的本地文件，请重试或从系统文件中选择', current);
       return false;
     }
-    const operation = this.scope.host().operations(owner);
     if (!operation.canMutate() || operation.current().importPresentation !== undefined) return false;
-    this.openImport();
-    const opening = operation.current();
-    if (opening.importPresentation?.state !== 'fileSelection') return false;
+    const identity = this.openImport();
+    if (identity === undefined) return false;
     void operation.importFiles(this.scope.filter(),
-      (): boolean => current() && this.importCurrent(owner, opening.importIdentity, navigation), drop.uris);
+      (): boolean => current() && this.importCurrent(owner, identity, navigation), drop.uris);
     return true;
   }
   dismissImport(identity: number, navigation: number): void {
@@ -704,32 +718,22 @@ export class BookshelfMutationPresentation {
       await this.readback(generation, this.scope.generation(), undefined, true);
   }
   private async readback(generation: number, navigation: number, identity: number | undefined, continuing: boolean): Promise<void> {
-    const owner = this.owner;
-    if (owner === undefined) return;
+    const owner = this.owner, operation = this.operation;
+    if (owner === undefined || operation === undefined) return;
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf', navigation);
-    const current = (): boolean => route() && (identity === undefined || this.importCurrent(owner, identity, navigation));
+    const current = (): boolean => this.bound() && route() && (identity === undefined || this.importCurrent(owner, identity, navigation));
     if (!current()) return;
-    const operation = this.scope.host().operations(owner), filter = this.scope.filter();
+    const filter = this.scope.filter();
     const read = continuing ? await operation.continueRemoval(generation, filter, current) : await operation.reconcile(generation, filter, current);
     if (current() && read?.value !== undefined) { this.scope.invalidate(); this.scope.apply(read.value); }
   }
-  private remove(owner: ReaderRuntimeOwner, targets: BookshelfRemovalTarget[], batch: boolean,
-    current: () => boolean): Promise<BookshelfRemoveOutcome | undefined> {
-    return this.scope.host().operations(owner).remove(targets, batch, this.scope.filter(), current);
-  }
   private importCurrent(owner: ReaderRuntimeOwner, identity: number, navigation: number): boolean {
-    return captureBookshelfRoute(this.scope, owner, 'bookshelf', navigation)() && this.snapshot.importIdentity === identity &&
-      this.snapshot.importPresentation !== undefined && this.scope.host().operations(owner).isImportPresentationInstance(this.scope.instance());
+    return this.bound() && captureBookshelfRoute(this.scope, owner, 'bookshelf', navigation)() &&
+      this.snapshot.importIdentity === identity && this.snapshot.importPresentation !== undefined;
   }
   private filterCurrent(filter: BookshelfFilter): boolean { return shelfFilterMatches(this.scope.filter(), filter); }
   private visible(books: ShelfBook[], filter: BookshelfFilter): ShelfBook[] {
     return ShelfBookPresentation.visible(books, '', filter.readingState, filter.sourceKind, filter.contentKind);
-  }
-
-  mount(owner: ReaderRuntimeOwner): void { this.scope.host().readable(owner); }
-
-  acceptAdmissions(snapshots: BookshelfReadableAdmissionSnapshot[], owner: ReaderRuntimeOwner): void {
-    if (!this.scope.retired() && this.scope.owner() === owner && this.scope.isCurrentOwner(owner)) this.admissions = snapshots;
   }
 
   identity(): string {
@@ -738,7 +742,7 @@ export class BookshelfMutationPresentation {
   }
 
   isCurrent(identity: string | undefined): boolean {
-    return identity !== undefined && identity === this.identity() && !this.scope.retired() &&
+    return identity !== undefined && identity === this.identity() && this.bound() &&
       this.scope.isCurrentOwner(this.scope.owner()) && this.scope.route() === 'detail';
   }
 
@@ -817,7 +821,7 @@ export class BookshelfMutationPresentation {
       expected !== this.snapshot.generation || !this.matchesRemoval(book)) return;
     const admitted = this.detailAdmission(owner, book);
     const current = (): boolean => this.isCurrent(identity) && admitted() && expected === this.snapshot.generation;
-    const read = await this.scope.host().operations(owner).reconcile(expected, this.scope.filter(), current);
+    const read = await this.operation?.reconcile(expected, this.scope.filter(), current);
     if (current() && read?.value !== undefined) this.scope.apply(read.value);
   }
 
@@ -841,27 +845,27 @@ export class BookshelfMutationPresentation {
 
   private detailAdmission(owner: ReaderRuntimeOwner, book: ReadingBookDetail, retainThroughDirectory: boolean = false): () => boolean {
     const current = captureBookshelfRoute(this.scope, owner, 'detail', undefined, retainThroughDirectory ? 'directory' : undefined);
-    return (): boolean => current() && this.sameBook(book);
+    return (): boolean => this.bound() && current() && this.sameBook(book);
   }
 
   private operateReadable(book: ReadingBookDetail, cancel: boolean): void {
-    const owner = this.scope.owner();
-    if (owner === undefined || !this.scope.isCurrentOwner(owner)) return;
+    const owner = this.owner, operation = this.operation;
+    if (owner === undefined || operation === undefined || !this.scope.isCurrentOwner(owner)) return;
     const session = this.scope.detailSession();
     if (!cancel && session !== undefined && (session.identity.sourceId !== book.sourceId || session.identity.bookId !== book.bookId)) {
       this.scope.showFailure('加入书架失败', '书籍详情已变更，请重新打开详情后再加入书架。');
       return;
     }
-    const gateway = this.scope.host().readable(owner), current = this.detailAdmission(owner, book, true);
+    const current = this.detailAdmission(owner, book, true);
     const project = (effect: BookshelfReadableAdmissionEffect): void => {
-      const membership = effect.snapshot.membership;
+      const membership = effect.membership;
       if (membership !== undefined) this.scope.setMembership(membership);
       if (membership === true) this.scope.refreshShelf();
       if (membership === true || effect.duplicate) this.scope.refreshSearchMembership();
     };
-    if (cancel) { void gateway.cancel(book.sourceId, book.bookId, current, project); return; }
+    if (cancel) { void operation.cancelReadable(book.sourceId, book.bookId, current, project); return; }
     const metadata = session?.book ?? book;
-    void gateway.add({ sourceId: book.sourceId, bookId: book.bookId, title: metadata.title, author: metadata.author,
+    void operation.addReadable({ sourceId: book.sourceId, bookId: book.bookId, title: metadata.title, author: metadata.author,
       coverUrl: metadata.coverUrl, intro: metadata.intro, kind: metadata.kind, lastChapter: metadata.lastChapter }, current, project);
   }
 
@@ -869,7 +873,7 @@ export class BookshelfMutationPresentation {
     const owner = this.scope.owner();
     if (owner === undefined || !this.scope.isCurrentOwner(owner)) return;
     const current = this.detailAdmission(owner, book);
-    void this.remove(owner, [{ sourceId: book.sourceId, bookId: book.bookId }], false, current).then((outcome): void => {
+    void this.operation?.remove([{ sourceId: book.sourceId, bookId: book.bookId }], false, this.scope.filter(), current).then((outcome): void => {
       if (outcome === undefined || !current()) return;
       if (outcome.receipt.receipt.confirmation === 'confirmed') {
         this.scope.setMembership(false);
