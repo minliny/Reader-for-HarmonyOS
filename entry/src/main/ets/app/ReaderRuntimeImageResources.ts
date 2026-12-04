@@ -7,7 +7,7 @@ import { readerHostCacheDirectory, readerHostFilesDirectory } from '../common/di
 import { canonicalReadingImageBaseUrl } from '../common/ReadingImageIdentity';
 import { LocalEpubResourceHost } from '../platform/reading-resources/LocalEpubResourceHost';
 import { ReadingBodyImageHost, ReadingImagePresentationPolicyError, type ReadingBodyImagePayload } from '../platform/reading-resources/ReadingBodyImageHost';
-import { MangaImageDecodeHost } from '../platform/reading-resources/MangaImageDecodeHost';
+import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 import { ReadingImageDiskCache, type ReadingImageCacheIdentity, type ReadingImageChapterIdentity,
   type MangaStorageChapter, type MangaStorageGrant } from '../platform/reading-resources/ReadingImageDiskCache';
 import type { SharedDownloadStorageGateway } from '../features/downloads/application/SharedDownloadStorageGateway';
@@ -26,6 +26,7 @@ type MangaDisplaySession = { scope: MangaDisplaySessionScope; current: () => boo
 interface ReaderRuntimeImagePorts {
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
   readonly requestTimeoutMs: number;
+  readonly fetchImageBytes: (request: JsonObject, current: () => boolean) => Promise<Uint8Array>;
   readonly captureMangaContentValidity: (sourceId: string, bookId: string) => () => boolean;
   readonly downloadStorage: () => SharedDownloadStorageGateway | undefined;
   readonly retired: () => boolean;
@@ -81,7 +82,6 @@ export class ReaderRuntimeImageResources {
 
   trimVerifiedImageFacts(): void {
     ReadingBodyImageHost.instance.trimMangaMetadataProofs();
-    this.storage.trimVerifiedDigests();
   }
 
   private bindMangaStorage(): void {
@@ -96,34 +96,10 @@ export class ReaderRuntimeImageResources {
       classify: async (chapter) => (await this.ports.request('manga.cache.classify', selector(chapter))).data['status'] as
         'cache' | 'download' | 'protected' | 'unknown' | 'missing',
       classifyBatch: async (chapters) => {
-        const response = await this.ports.request('manga.cache.classifyBatch', { versions: chapters.map((chapter) => ({
-          ...selector(chapter), manifestVersion: chapter.contentVersion,
-        })) });
+        const response = await this.ports.request('manga.cache.classifyBatch', { versions: chapters.map(selector) });
         const results = response.data['results'];
         if (!Array.isArray(results) || results.length !== chapters.length) throw new Error('MANGA_CACHE_CLASSIFY_BATCH_INVALID');
         return results.map((result: JsonObject) => result['status'] as 'cache' | 'download' | 'protected' | 'unknown' | 'missing');
-      },
-      policy: async (chapter) => {
-        const data = (await this.ports.request('manga.cache.classify', selector(chapter))).data;
-        const lastReadAt = data['lastReadAt'];
-        if (typeof data['inUse'] !== 'boolean' || (lastReadAt !== null && !Number.isSafeInteger(lastReadAt)))
-          throw new Error('MANGA_CACHE_POLICY_UNAVAILABLE');
-        return { status: data['status'] as 'cache' | 'download' | 'protected' | 'unknown' | 'missing',
-          inUse: data['inUse'] as boolean, lastReadAt: lastReadAt as number | null };
-      },
-      policyBatch: async (chapters) => {
-        const response = await this.ports.request('manga.cache.classifyBatch', { versions: chapters.map((chapter) => ({
-          ...selector(chapter), manifestVersion: chapter.contentVersion,
-        })) });
-        const results = response.data['results'];
-        if (!Array.isArray(results) || results.length !== chapters.length) throw new Error('MANGA_CACHE_POLICY_BATCH_INVALID');
-        return results.map((data: JsonObject) => {
-          const lastReadAt = data['lastReadAt'];
-          if (typeof data['inUse'] !== 'boolean' || (lastReadAt !== null && !Number.isSafeInteger(lastReadAt)))
-            throw new Error('MANGA_CACHE_POLICY_UNAVAILABLE');
-          return { status: data['status'] as 'cache' | 'download' | 'protected' | 'unknown' | 'missing',
-            inUse: data['inUse'] as boolean, lastReadAt: lastReadAt as number | null };
-        });
       },
       candidates: async (reason, scope, expiry) => {
         if (reason === 'expiry' && expiry === undefined) throw new Error('MANGA_CACHE_EXPIRY_POLICY_REQUIRED');
@@ -136,23 +112,21 @@ export class ReaderRuntimeImageResources {
         }).filter(chapter => scope === undefined || (chapter.sourceId === scope.sourceId && chapter.bookId === scope.bookId));
       },
       claim: async (chapter, expiry) => {
-        const grant = (await this.ports.request('manga.cache.eviction.claim', { ...selector(chapter), ...(expiry ?? {}) })).data['grant'];
+        const input = selector(chapter);
+        if (expiry !== undefined) { input['nowSeconds'] = expiry.nowSeconds; input['ttlSeconds'] = expiry.ttlSeconds; }
+        const grant = (await this.ports.request('manga.cache.eviction.claim', input)).data['grant'];
         return grant === null ? undefined : projectGrant(grant as JsonObject);
       },
       complete: async (grant, removed): Promise<void> => { await this.ports.request('manga.cache.eviction.complete', { token: grant.grantToken, removed }); },
       pending: async () => ((await this.ports.request('manga.cache.eviction.pending')).data['grants'] as JsonObject[]).map(projectGrant),
     });
     const body = ReadingBodyImageHost.instance;
-    body.configureMangaDisplayCache(readerHostFilesDirectory(this.context.filesDir));
+    body.configureMangaDisplayCache(readerHostFilesDirectory(this.context.filesDir), this.storage);
     this.storage.setMangaExternalStorage({
-      tracksPublishedFiles: true,
       inventory: () => body.mangaDisplayInventory(),
-      remove: (grant, files) => body.removeMangaDisplay(grant, files),
-      removeDerived: (chapter, files, current) => body.removeMangaDerived(chapter, files, current),
+      clearOrphans: current => body.clearOrphanMangaDisplay(current),
+      remove: (grant, files) => body.removeMangaDerived(grant, files),
     });
-    body.setMangaDisplayReserve((chapter, bytes, priority) =>
-      this.storage.reserveExternalWrite(chapter, bytes, priority === 'foreground' ? 'foreground' : 'background', 'derived'));
-    body.setMangaDisplayPublication(files => this.storage.recordMangaDisplayPublication(files));
   }
 
   /**
@@ -251,25 +225,10 @@ export class ReaderRuntimeImageResources {
   private async loadReadingImageOwned(identity: ReadingImageCacheIdentity, allowNetwork: boolean,
     cacheCurrent: () => boolean, mangaPosition?: number, expectedSourceVersion?: string, mangaPreview?: boolean,
     work?: MangaImageWork, persistCurrent: () => boolean = cacheCurrent): Promise<ReadingBodyImagePayload> {
-    let cachedBytes: Uint8Array | undefined;
-    try { cachedBytes = await this.storage.loadResource(identity, cacheCurrent); }
-    catch (error) {
-      // A previous Host's transformed payload is retained for recovery. Only
-      // online preparation may replace its usability, in a new profile path.
-      if (!allowNetwork || !(error instanceof Error)) throw error;
-      if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') {
-        await this.storage.removeResource(identity, cacheCurrent);
-      } else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
-    }
-    if (cachedBytes !== undefined) {
+    const cached = await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork);
+    if (cached !== undefined) {
       try {
-        const cached = identity.resourceRef === undefined ?
-          await ReadingBodyImageHost.instance.loadBytes(cachedBytes, cacheCurrent, mangaPosition, mangaPreview) :
-          await ReadingBodyImageHost.instance.loadMangaBytes(cachedBytes, this.mangaStorageChapter(identity), cacheCurrent, mangaPosition ?? 0, mangaPreview);
-        const admitted = this.admitReadingImage(cached, cacheCurrent);
-        if ((this.mangaDisplaySessions?.size ?? 0) > 0)
-          this.publishMangaPreparedImage(identity, expectedSourceVersion, mangaPosition ?? 0, mangaPreview === true, admitted);
-        return admitted;
+        return await this.renderReadingImage(identity, cached, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion);
       } catch (error) {
         // loadResource already verified manga original bytes. Native decoding,
         // display I/O and allocation failures are not proof of corruption and
@@ -286,12 +245,7 @@ export class ReaderRuntimeImageResources {
       throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
     }
     const bytes = await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
-    const payload = identity.resourceRef === undefined ?
-      await ReadingBodyImageHost.instance.loadBytes(bytes, cacheCurrent, mangaPosition, mangaPreview) :
-      await ReadingBodyImageHost.instance.loadMangaBytes(bytes, this.mangaStorageChapter(identity), cacheCurrent, mangaPosition ?? 0, mangaPreview);
-    const admitted = this.admitReadingImage(payload, cacheCurrent);
-    if ((this.mangaDisplaySessions?.size ?? 0) > 0)
-      this.publishMangaPreparedImage(identity, expectedSourceVersion, mangaPosition ?? 0, mangaPreview === true, admitted);
+    const admitted = await this.renderReadingImage(identity, bytes, cacheCurrent, mangaPosition, mangaPreview, expectedSourceVersion);
     // The display resource is already decoded and actionable. Persistent
     // cache maintenance must not keep first paint waiting for a second disk
     // write; explicit offline prefetch retains its strict awaited path below.
@@ -302,6 +256,30 @@ export class ReaderRuntimeImageResources {
     // The first image can paint now; only this operation's retained cache bytes
     // keep the manga lane occupied. Unrelated disk-cache writes are not joined.
     if (work !== undefined) work.drain = stored;
+    return admitted;
+  }
+
+  private async readCachedReadingImage(identity: ReadingImageCacheIdentity, current: () => boolean,
+    allowNetwork: boolean): Promise<Uint8Array | undefined> {
+    try { return await this.storage.loadResource(identity, current); }
+    catch (error) {
+      if (!allowNetwork || !(error instanceof Error)) throw error;
+      // Only digest failure allows removing an existing original. Previous
+      // transformed profiles remain available for recovery under their old identity.
+      if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') await this.storage.removeResource(identity, current);
+      else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
+      return undefined;
+    }
+  }
+
+  private async renderReadingImage(identity: ReadingImageCacheIdentity, bytes: Uint8Array, current: () => boolean,
+    position?: number, preview?: boolean, sourceVersion?: string): Promise<ReadingBodyImagePayload> {
+    const body = ReadingBodyImageHost.instance;
+    const decoded = identity.resourceRef === undefined ? await body.loadBytes(bytes, current, position, preview) :
+      await body.loadMangaBytes(bytes, this.mangaStorageChapter(identity), current, position ?? 0, preview);
+    const admitted = this.admitReadingImage(decoded, current);
+    if (identity.resourceRef !== undefined && (this.mangaDisplaySessions?.size ?? 0) > 0)
+      this.publishMangaPreparedImage(identity, sourceVersion, position ?? 0, preview === true, admitted);
     return admitted;
   }
 
@@ -320,6 +298,7 @@ export class ReaderRuntimeImageResources {
       this.assertReadingImageCurrent(cacheCurrent);
       if (cached !== undefined || !allowNetwork) return cached;
       const bytes = await this.prepareReadingImageBytes(identity, cacheCurrent, sourceRuleVersion);
+      await ReadingBodyImageHost.instance.validateBytes(bytes, cacheCurrent, 0);
       this.assertReadingImageCurrent(cacheCurrent);
       return bytes;
     });
@@ -380,45 +359,26 @@ export class ReaderRuntimeImageResources {
       (payload: ReadingBodyImagePayload, position: number): void => {
         if (cacheCurrent()) this.publishMangaPreparedImage(identity, expectedSourceVersion, position, false, payload);
       };
-    let cachedBytes: Uint8Array | undefined;
-    if (preFetched?.fromCache === true && preFetched.bytes !== undefined) {
-      cachedBytes = preFetched.bytes;
-      preFetched.bytes = undefined;
-    } else {
-      try { cachedBytes = await this.storage.loadResource(identity, cacheCurrent); }
+    const body = ReadingBodyImageHost.instance;
+    const prepare = (bytes: Uint8Array): Promise<void> => {
+      if (identity.resourceRef === undefined) return body.validateBytes(bytes, cacheCurrent);
+      if (skipDisplayTiling) return body.validateBytes(bytes, cacheCurrent, 0);
+      return body.prepareMangaDisplay(bytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
+    };
+    const fromCache = preFetched?.fromCache === true;
+    const provided = preFetched?.bytes;
+    if (preFetched !== undefined) preFetched.bytes = undefined;
+    const cached = fromCache && provided !== undefined ? provided : await this.readCachedReadingImage(identity, cacheCurrent, allowNetwork);
+    if (cached !== undefined) {
+      try { await prepare(cached); return; }
       catch (error) {
-        // A previous Host's transformed payload is retained for recovery. Only
-        // online preparation may replace its usability, in a new profile path.
-        if (!allowNetwork || !(error instanceof Error)) throw error;
-        if (error.message === 'MANGA_CACHE_RESOURCE_CORRUPT') {
-          await this.storage.removeResource(identity, cacheCurrent);
-        } else if (error.message !== 'READING_IMAGE_REPROCESS_REQUIRED') throw error;
-      }
-    }
-    if (cachedBytes !== undefined) {
-      try {
-        if (identity.resourceRef === undefined || skipDisplayTiling) {
-          await ReadingBodyImageHost.instance.validateBytes(cachedBytes, cacheCurrent);
-        } else {
-          await ReadingBodyImageHost.instance.prepareMangaDisplay(cachedBytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
-        }
-        return;
-      } catch (error) {
-        // Corruption repair belongs to the explicit digest check above. A
-        // display-preparation failure preserves verified downloaded content.
         if (identity.resourceRef !== undefined || error instanceof ReadingImagePresentationPolicyError) throw error;
         await this.storage.removeResource(identity, cacheCurrent);
       }
     }
     if (!allowNetwork) throw new Error('REMOTE_READING_IMAGE_NOT_DOWNLOADED');
-    const networkBytes = preFetched?.fromCache === false ? preFetched.bytes : undefined;
-    if (preFetched !== undefined) preFetched.bytes = undefined;
-    const bytes = networkBytes ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
-    if (identity.resourceRef === undefined || skipDisplayTiling) {
-      await ReadingBodyImageHost.instance.validateBytes(bytes, cacheCurrent);
-    } else {
-      await ReadingBodyImageHost.instance.prepareMangaDisplay(bytes, this.mangaStorageChapter(identity), cacheCurrent, priority, onPrepared);
-    }
+    const bytes = (!fromCache ? provided : undefined) ?? await this.prepareReadingImageBytes(identity, cacheCurrent, expectedSourceVersion);
+    await prepare(bytes);
     this.assertReadingImageCurrent(cacheCurrent);
     await this.storage.storeResource(identity, bytes, cacheCurrent);
   }
@@ -548,7 +508,7 @@ export class ReaderRuntimeImageResources {
     isCurrent: () => boolean, expectedSourceVersion?: string): Promise<Uint8Array> {
     if (identity.resourceRef !== undefined) {
       if (expectedSourceVersion === undefined || identity.baseUrl === undefined) throw new Error('MANGA_DECODE_IDENTITY');
-      return MangaImageDecodeHost.instance.prepare({
+      return MangaImageTransferHost.instance.prepare({
         chapter: { sourceId: identity.sourceId, bookId: identity.bookId, chapterId: identity.baseUrl },
         manifestVersion: identity.contentVersion,
         resourceRef: identity.resourceRef,
@@ -556,7 +516,7 @@ export class ReaderRuntimeImageResources {
       }, (params: JsonObject): Promise<ReaderCoreResultEvent> => this.ports.request('manga.resource.prepare', params,
         { timeoutMs: 30000, shouldCancel: (): boolean => !isCurrent() }), isCurrent);
     }
-    return ReadingBodyImageHost.instance.fetchRequestBytes(
+    return this.ports.fetchImageBytes(
       await this.resolveReadingImageRequest(identity.sourceId, identity.imageUrl, identity.baseUrl, isCurrent, expectedSourceVersion), isCurrent);
   }
 

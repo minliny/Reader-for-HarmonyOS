@@ -47,8 +47,7 @@ import { releaseReadingEntryMemory } from '../features/reading/application/Readi
 import { ReaderPreparationNetworkHost } from './ReaderPreparationNetworkHost';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import type { MangaOfflineProbeScope, MangaProbeSelectionMode } from './MangaOfflineNetworkProbe';
-import { MangaChapterPreparationCoordinator } from '../features/manga/application/MangaChapterPreparationCoordinator';
-import { MangaRetainedTileCache } from '../features/manga/application/MangaRetainedTileCache';
+import { MangaChapterPreparationCoordinator, MangaRetainedTileCache } from '../features/manga/application/MangaSession';
 import { MangaNeighborMemoryAdmission, notifyReaderMemoryTrim } from './ReaderMemoryTrim';
 import type { MangaDisplaySessionScope } from '../features/reading/application/ReadingGatewayRuntime';
 import type { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
@@ -245,11 +244,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options),
       requestTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
+      fetchImageBytes: (request: JsonObject, current: () => boolean): Promise<Uint8Array> => this.host.fetchReadingImageBytes(request, current),
       captureMangaContentValidity: (sourceId: string, bookId: string): (() => boolean) =>
         this.captureMangaImageContentValidity(sourceId, bookId),
       downloadStorage: (): SharedDownloadStorageGateway | undefined => this.downloads.currentStorageGateway(),
       retired: (): boolean => this.state === 'closing' || this.state === 'closed',
     }, this.mangaProbes);
+    this.getDownloadStorageGateway();
     this.directExecutor = new ReaderRuntimeDirectExecutor({
       defaultTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
       host: this.host,

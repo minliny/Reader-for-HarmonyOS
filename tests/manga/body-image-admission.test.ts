@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
@@ -21,7 +25,8 @@ const imageModule = `
         async getFrameCount() { return frames; },
         async createPixelMap() {
           globalThis.readerBodyPixelMaps++;
-          return { async getImageInfo() { return info; }, async release() {} };
+          return { async getImageInfo() { return { ...info, pixelFormat: 3 }; }, getBytesNumberPerRow() { return width * 4; },
+            getPixelBytesNumber() { return width * height * 4; }, async release() {} };
         },
         async release() {},
       };
@@ -32,8 +37,15 @@ const portModules = new Map<string, string>([
   ['@kit.ImageKit', imageModule],
   ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
   ['@ohos.hilog', 'export default {};'],
-  ['@ohos.util', 'export default { LRUCache: class extends Map { constructor() { super(); } put(key, value) { this.set(key, value); } remove(key) { this.delete(key); } } };'],
-  ['@ohos.file.fs', 'export default {};'],
+  ['@ohos.util', `export default { LRUCache: class extends Map { constructor() { super(); } put(key, value) { this.set(key, value); } },
+    TextEncoder: class { encodeInto(text) { return new globalThis.TextEncoder().encode(text); } },
+    TextDecoder: { create: () => ({ decodeToString: value => new globalThis.TextDecoder().decode(value) }) } };`],
+  ['@ohos.file.fs', `import * as fs from 'node:fs/promises';
+    export default { OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
+      mkdir: (path, recursive) => fs.mkdir(path, { recursive }), listFile: fs.readdir, rename: fs.rename, unlink: fs.unlink,
+      stat: async path => { try { return await fs.stat(path); } catch (error) { if (error.code === 'ENOENT') error.message = 'ENOENT'; throw error; } },
+      open: async path => { const fd = await fs.open(path, 'w'); return { fd }; }, write: async (fd, bytes) => (await fd.write(new Uint8Array(bytes))).bytesWritten,
+      fsync: fd => fd.sync(), close: file => file.fd.close() };`],
   ['@ohos.file.statvfs', 'export default {};'],
   ['@ohos.security.cryptoFramework', `import { createHash } from 'node:crypto';
     export default { createMd: () => { const hash = createHash('sha256'); return { update: ({ data }) => hash.update(data),
@@ -55,6 +67,8 @@ const hooks = registerHooks({
 });
 const { ReadingBodyImageHost, ReadingImagePresentationPolicyError } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingBodyImageHost.ts');
+const { bindMangaAtomicPayloadReader } =
+  await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();
 
 test('body illustration validation holds no more than two native decode sources at once', async () => {
@@ -100,4 +114,45 @@ test('a full-frame manga decode over the working-set limit is rejected before Pi
   platform.readerBodyFixture = { width: 4096, height: 16384, frames: 1, sizeReady: Promise.resolve() };
   await assert.rejects(host.validateBytes(Uint8Array.of(1, 2, 3), undefined, 0.67), /MANGA_REGION_MEMORY_BUDGET/);
   assert.equal(platform.readerBodyPixelMaps, 0);
+});
+
+test('new manga tiles follow live leases and a qualified legacy sidecar remains readable', async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), 'reader-manga-display-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const cache = join(parent, 'cache'), legacy = join(parent, 'reader-manga-display-v1');
+  bindMangaAtomicPayloadReader(async (path) => readFile(path));
+  const host = new ReadingBodyImageHost();
+  const owner = { sourceId: 'sample', bookId: 'book', chapterId: 'chapter', contentVersion: 'v1' };
+  const storage = { reserveExternalWrite: async () => ({ release() {} }), recordMangaDisplayPublication: async () => {} };
+  host.configureDisplayCache(cache);
+  host.configureMangaDisplayCache(parent, storage as never);
+  host.setMangaMetadataInspector(async (bytes, sha256) => ({ bytes: bytes.length, sha256, status: 'absent', orientation: null,
+    decodeProfile: { format: 'png', encodedWidth: 16, encodedHeight: 16, allocationClass: 'fullFrame' } }));
+  platform.readerBodyFixture = { width: 16, height: 16, frames: 1, sizeReady: Promise.resolve() };
+  platform.readerBodyPixelMaps = 0;
+  const bytes = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
+  const tile = await host.loadMangaBytes(bytes, owner);
+  const active = await host.mangaDisplayInventory();
+  assert.deepEqual(active, [{ path: tile.fileUri.slice(7), owners: [owner], live: true }]);
+  assert.equal(await host.removeMangaDerived(owner, active), false);
+  assert.equal(host.retainMangaDisplay(tile), tile);
+  host.release(tile.fileUri);
+  assert.equal((await host.mangaDisplayInventory()).length, 1);
+  host.release(tile.fileUri);
+  assert.deepEqual(await host.mangaDisplayInventory(), []);
+  await assert.rejects(readFile(tile.fileUri.slice(7)), { code: 'ENOENT' });
+
+  await mkdir(legacy);
+  const fileHash = createHash('sha256').update(bytes).digest('hex');
+  const key = createHash('sha256').update(JSON.stringify(['manga-display-v1', owner.sourceId, owner.bookId, owner.chapterId,
+    owner.contentVersion, fileHash, 0, false])).digest('hex');
+  const legacyPath = join(legacy, `reading-body-manga-${key}-16x16.png`);
+  const payload = { fileUri: `file://${legacyPath}`, width: 16, height: 16, intrinsicWidth: 16, intrinsicHeight: 16, revision: 'legacy' };
+  await writeFile(legacyPath, bytes);
+  await writeFile(join(legacy, `manga-display-${key}.json`), JSON.stringify({ format: 1, key, owner, payload, fileHash, fileBytes: bytes.length }));
+  const reopened = await host.loadMangaBytes(bytes, owner);
+  assert.equal(reopened.fileUri, payload.fileUri);
+  assert.equal(platform.readerBodyPixelMaps, 1);
+  host.release(reopened.fileUri);
+  assert.deepEqual(new Uint8Array(await readFile(legacyPath)), bytes);
 });

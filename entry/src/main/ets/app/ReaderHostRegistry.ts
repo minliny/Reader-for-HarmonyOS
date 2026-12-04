@@ -1,6 +1,11 @@
-import { MangaImageGraphicsHost } from '../platform/reading-resources/MangaImageGraphicsHost';
+import {
+  MangaImageTransferHost,
+  type MangaImageDecodeTransport,
+} from '../platform/reading-resources/MangaImagePlatform';
 import common from '@ohos.app.ability.common';
 import util from '@ohos.util';
+import xml from '@ohos.xml';
+import url from '@ohos.url';
 import { errorMessageOf } from '../common/ErrorMessage';
 import {
   CapabilityRouter,
@@ -8,11 +13,12 @@ import {
   type ReaderCoreAssetBridge,
   type ReaderCoreHostRequestEvent,
 } from '@reader/core-harmony';
+import { headerValue } from '../platform/network/HttpExecuteCodec';
+import { MAX_READING_IMAGE_BYTES } from '../platform/reading-resources/ReadingImageDiskCache';
 import { HttpExecuteHost, type SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { ArkWebExecutor } from '../platform/network/ArkWebExecutor';
 import { SourceLoginScopedState } from '../common/SourceLoginSession';
-import { MangaImageDecodeHost, MangaImageMetadataHost, type MangaImageDecodeTransport } from '../platform/reading-resources/MangaImageDecodeHost';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
 import type { MangaOfflineNetworkProbe } from './MangaOfflineNetworkProbe';
 import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
@@ -210,6 +216,31 @@ export class ReaderHostRegistry {
     return this.snapshots.markLegacySnapshotMigrated();
   }
 
+  async fetchReadingImageBytes(params: JsonObject, current: () => boolean,
+    maxBytes: number = MAX_READING_IMAGE_BYTES, transferRequestId?: number): Promise<Uint8Array> {
+    if (!current()) throw new Error('MANGA_RESOURCE_CANCELLED');
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_READING_IMAGE_BYTES)
+      throw new Error('READING_IMAGE_DECODE_BUDGET');
+    if (transferRequestId !== undefined) {
+      const fixture = this.publicSearchHttpFixture === 'vm-journeys';
+      const dataUri = fixture && this.publicSearchHttpIsCurrent?.() === true ? readerVmJourneyImageDataUri(params) : params['dataUri'];
+      if (fixture && (this.publicSearchHttpIsCurrent?.() !== true || typeof dataUri !== 'string'))
+        throw new Error('PUBLIC_FIXTURE_NETWORK_DISABLED');
+      if (typeof dataUri === 'string') return ReadingBodyImageHost.instance.readDataUriBytes(dataUri, current, maxBytes);
+      this.mangaOfflineProbe?.beforeImageHttp(transferRequestId);
+    }
+    const response = await HttpExecuteHost.instance.executeBytes(params, maxBytes, undefined, (): boolean => !current());
+    if (!current()) throw new Error('MANGA_RESOURCE_CANCELLED');
+    const status = response['status'];
+    if (typeof status !== 'number' || !Number.isSafeInteger(status) || status < 200 || status >= 300) {
+      const requestUrl = params['url'];
+      throw readingImageHttpError(typeof status === 'number' && Number.isSafeInteger(status) ? status : 0,
+        response.headers, response.bytes, typeof requestUrl === 'string' ? requestUrl : '');
+    }
+    if (response.bytes.length === 0 || response.bytes.length > maxBytes) throw new Error('READING_IMAGE_DECODE_BUDGET');
+    return response.bytes;
+  }
+
   createCapabilityRouter(): CapabilityRouter {
     const router = new CapabilityRouter();
     router.register('source.action', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
@@ -274,26 +305,12 @@ export class ReaderHostRegistry {
     });
     router.register('manga.resource.transfer', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
       if (this.responseAssetBridge === undefined) return Promise.reject(new Error('MANGA_DECODE_ASSET_BRIDGE'));
-      if (event.params['stage'] === 'inspectInput') return MangaImageMetadataHost.instance.handle(event, this.responseAssetBridge);
       const transport: MangaImageDecodeTransport = {
-        graphics: MangaImageGraphicsHost.instance,
-        fetch: (params: JsonObject, current: () => boolean, maxBytes: number): Promise<Uint8Array> => {
-          if (this.publicSearchHttpFixture === 'vm-journeys') {
-            const fixtureImage = this.publicSearchHttpIsCurrent?.() === true ? readerVmJourneyImageDataUri(params) : undefined;
-            return fixtureImage === undefined ? Promise.reject(new Error('PUBLIC_FIXTURE_NETWORK_DISABLED')) :
-              Promise.resolve(ReadingBodyImageHost.instance.readDataUriBytes(fixtureImage, current, maxBytes));
-          }
-          const dataUri = params['dataUri'];
-          if (typeof dataUri === 'string') return Promise.resolve(ReadingBodyImageHost.instance.readDataUriBytes(dataUri, current, maxBytes));
-          return ReadingBodyImageHost.instance.fetchRequestBytes(params, current, maxBytes,
-            (): void => { this.mangaOfflineProbe?.beforeImageHttp(event.requestId); });
-        },
-        validate: async (bytes: Uint8Array, current: () => boolean): Promise<void> => {
-          await ReadingBodyImageHost.instance.validateBytes(bytes, current, 0);
-        },
+        fetch: (params: JsonObject, current: () => boolean, maxBytes: number): Promise<Uint8Array> =>
+          this.fetchReadingImageBytes(params, current, maxBytes, event.requestId),
       };
-      return MangaImageDecodeHost.instance.handle(event, this.responseAssetBridge, transport);
-    }, (event: ReaderCoreHostRequestEvent): void => { MangaImageDecodeHost.instance.cancel(event); MangaImageMetadataHost.instance.cancel(event); });
+      return MangaImageTransferHost.instance.handle(event, this.responseAssetBridge, transport);
+    }, (event: ReaderCoreHostRequestEvent): void => { MangaImageTransferHost.instance.cancel(event); });
     router.register('cookie.get', (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
       return CookieSessionStore.instance.getCapability(event.params);
     });
@@ -453,4 +470,53 @@ export class ReaderHostRegistry {
   removePendingLocalImportFinalize(transactionId: string): Promise<void> {
     return this.localBooks.removePendingLocalImportFinalize(transactionId);
   }
+}
+
+/** Response diagnostics only. Never retain an image URL, cookie or error body. */
+class ReadingImageHttpError extends Error {
+  readonly status: number;
+  constructor(code: string, status: number) { super(code); this.status = status; }
+}
+
+function signedRequest(requestUrl: string): boolean {
+  try {
+    const query = url.URL.parseURL(requestUrl).params;
+    return (query.has('X-Amz-Signature') && query.has('X-Amz-Credential')) ||
+      (query.has('X-Goog-Signature') && query.has('X-Goog-Credential')) ||
+      (query.has('Signature') && query.has('Expires') && (query.has('Key-Pair-Id') || query.has('AWSAccessKeyId')));
+  } catch (_) { return false; }
+}
+
+/** Use the platform XML parser for the documented object-storage Error envelope.
+ * Bounded input, no DTD; absence/malformed/ambiguous data never permits refresh. */
+function expiredEnvelope(headers: Record<string, string>, bytes: Uint8Array): boolean {
+  if (bytes.length === 0 || bytes.length > 8192) return false;
+  const contentType = (headerValue(headers, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/xml' && contentType !== 'text/xml') return false;
+  let code = ''; let message = ''; let codes = 0; let messages = 0;
+  try {
+    const parser = new xml.XmlPullParser(bytes.slice().buffer, 'UTF-8');
+    parser.parseXml({ supportDoctype: false, ignoreNameSpace: false,
+      tagValueCallbackFunction: (name: string, value: string): boolean => {
+        if (name === 'Code') { code = value.trim(); codes++; }
+        if (name === 'Message') { message = value.trim(); messages++; }
+        return codes <= 1 && messages <= 1;
+      } });
+    return codes === 1 && messages <= 1 && (code === 'RequestExpired' || code === 'ExpiredToken' ||
+      (code === 'AccessDenied' && message === 'Request has expired'));
+  } catch (_) { return false; }
+}
+
+function readingImageHttpError(status: number, headers: Record<string, string>, bytes: Uint8Array,
+  requestUrl: string): ReadingImageHttpError {
+  if (status === 401) return new ReadingImageHttpError('READING_IMAGE_AUTH_REQUIRED', status);
+  const serviceCode = headerValue(headers, 'x-amz-error-code');
+  if ((status === 400 || status === 403) && signedRequest(requestUrl) &&
+    (serviceCode === 'RequestExpired' || serviceCode === 'ExpiredToken' || expiredEnvelope(headers, bytes))) {
+    return new ReadingImageHttpError('READING_IMAGE_SIGNATURE_EXPIRED', status);
+  }
+  if (status === 403) return new ReadingImageHttpError((headerValue(headers, 'www-authenticate') ?? '').trim().length > 0 ?
+    'READING_IMAGE_AUTH_REQUIRED' : 'READING_IMAGE_ACCESS_DENIED', status);
+  if (status === 429) return new ReadingImageHttpError('READING_IMAGE_RATE_LIMITED', status);
+  return new ReadingImageHttpError('READING_IMAGE_HTTP_FAILED', status);
 }
