@@ -7,7 +7,7 @@ import {
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { LocalConfigurationReset } from './LocalConfigurationReset';
+import { HostConfigurationReset } from '../../../common/persistence/HostPreferencesStore';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitReadbackSummary, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
@@ -190,12 +190,15 @@ export class SettingsOrchestrator {
     try {
       await previous;
       if (!ReaderRuntimeOwner.isCurrent(this.owner)) return undefined;
-      await LocalConfigurationReset.request(this.owner);
-      const evidence = LocalConfigurationReset.writeEvidence(this.owner);
+      await HostConfigurationReset.request(this.owner, {
+        isCurrent: (target: ReaderRuntimeOwner): boolean => ReaderRuntimeOwner.isCurrent(target),
+        createEvidence: (): ReaderWriteEvidence => new ReaderWriteEvidence(),
+      });
+      const evidence = HostConfigurationReset.writeEvidence(this.owner);
       this.publishReceipt(session, generation, evidence?.confirmation() ?? 'undispatched', 'reading');
       await this.reload(session, generation);
     } catch (error) {
-      const evidence = LocalConfigurationReset.writeEvidence(this.owner);
+      const evidence = HostConfigurationReset.writeEvidence(this.owner);
       this.publishReceipt(session, generation, evidence?.confirmation() ?? 'undispatched', 'failed', (error as Error).message);
       hilog.error(DOMAIN, 'Reader', 'Configuration reset remains retryable: %{private}s', (error as Error).message);
     } finally { this.resetting = false; release?.(); }

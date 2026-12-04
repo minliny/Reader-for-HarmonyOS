@@ -1,5 +1,5 @@
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import preferences from '@ohos.data.preferences';
+import type preferences from '@ohos.data.preferences';
+import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -135,8 +135,7 @@ export class ReaderTtsPreferencesGateway {
 
   private async ensureStore(): Promise<preferences.Preferences> {
     if (this.store !== undefined) return this.store;
-    const context = this.runtimeOwner.getUIAbilityContext();
-    this.store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, READER_TTS_PREFERENCES_NAME));
+    this.store = await openHostPreferences(this.runtimeOwner.getUIAbilityContext(), READER_TTS_PREFERENCES_NAME);
     return this.store;
   }
 }

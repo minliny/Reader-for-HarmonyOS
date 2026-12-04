@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import type preferences from '@ohos.data.preferences';
+import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import {
   normalizeWebDavAutoBackupFrequency,
   type WebDavAutoBackupFrequency,
@@ -10,9 +10,7 @@ import {
 const STORE_NAME = 'reader_webdav_auto_backup_v1';
 
 async function openAutoBackupPreferences(context: common.Context): Promise<preferences.Preferences> {
-  const filesDir = (context as { filesDir?: string }).filesDir;
-  const scopedName = typeof filesDir === 'string' && filesDir.length > 0 ? readerHostPreferencesName(filesDir, STORE_NAME) : STORE_NAME;
-  return preferences.getPreferences(context, scopedName);
+  return openHostPreferences(context, STORE_NAME);
 }
 const KEY_FREQUENCY = 'frequency';
 const KEY_INCLUDE_ORIGINALS = 'include_originals';

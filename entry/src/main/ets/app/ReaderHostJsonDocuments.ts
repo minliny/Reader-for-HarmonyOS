@@ -4,6 +4,7 @@ import picker from '@ohos.file.picker';
 import fileUri from '@ohos.file.fileuri';
 import util from '@ohos.util';
 import { errorMessageOf } from '../common/ErrorMessage';
+import { replaceReaderAtomicSnapshot } from './ReaderAtomicSnapshotFile';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { HttpExecuteHost } from '../platform/network/HttpExecuteHost';
 import type { ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
@@ -27,56 +28,22 @@ export async function ensureReaderHostDirectory(directory: string): Promise<void
   }
 }
 
-/** Write an exact UTF-8 payload through HarmonyOS AtomicFile with byte-count verification. */
+function parentDirectoryOf(path: string): string {
+  const slashIndex = path.lastIndexOf('/');
+  if (slashIndex > 0) return path.slice(0, slashIndex);
+  if (slashIndex === 0) return '/';
+  return '.';
+}
+
+/** Write an exact UTF-8 payload through the shared HarmonyOS AtomicFile snapshot writer. */
 export async function writeReaderAtomicUtf8File(
   path: string,
   payload: string,
-  expectedBytes: number,
-  streamErrorMessage: string,
-  incompleteErrorMessage: string,
+  _expectedBytes: number,
+  _streamErrorMessage: string,
+  _incompleteErrorMessage: string,
 ): Promise<void> {
-  const file = new fileIo.AtomicFile(path);
-  let finishing = false;
-  try {
-    const stream = file.startWrite();
-    await new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
-      let settled = false;
-      const rejectOnce = (error: Error): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        reject(error);
-      };
-      stream.on('error', (): void => rejectOnce(new Error(streamErrorMessage)));
-      try {
-        stream.end(payload, 'utf-8', (): void => {
-          if (settled) {
-            return;
-          }
-          if (stream.bytesWritten !== expectedBytes) {
-            rejectOnce(new Error(incompleteErrorMessage));
-            return;
-          }
-          settled = true;
-          resolve();
-        });
-      } catch (error) {
-        rejectOnce(error as Error);
-      }
-    });
-    finishing = true;
-    file.finishWrite();
-  } catch (error) {
-    if (!finishing) {
-      try {
-        file.failWrite();
-      } catch (_) {
-        // There may be no temporary file when startWrite itself failed.
-      }
-    }
-    throw error;
-  }
+  await replaceReaderAtomicSnapshot(path, parentDirectoryOf(path), payload);
 }
 
 export type BookSourceJsonSelection = {
