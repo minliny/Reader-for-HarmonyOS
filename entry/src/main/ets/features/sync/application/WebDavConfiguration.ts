@@ -722,7 +722,7 @@ export class WebDavConfiguration {
         () => this.readConfigHead(path), undefined, 'clear_corrupt_head');
       const head = result.value;
       this.assertAdmission(current);
-      if (result.corrupt || (head !== undefined && head !== null)) {
+      if (result.corrupt || head !== null) {
         const cleared: HeadShape = { version: 1, cleared: true };
         await this.writeSnapshot(this.headPath(path), JSON.stringify(cleared), evidence);
       }

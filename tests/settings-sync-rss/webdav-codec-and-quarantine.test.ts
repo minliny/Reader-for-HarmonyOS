@@ -9,6 +9,7 @@ const renamedPaths: Array<{ from: string; to: string }> = [];
 const warnings: string[] = [];
 const secrets = new Map<string, Uint8Array>();
 let interruptedAlias: string | undefined;
+let interruptedRemoval: string | undefined;
 let lostSnapshotAcknowledgement: string | undefined;
 
 function assetError(code: number): Error {
@@ -133,7 +134,12 @@ globals['__testAsset'] = {
     secrets.set(alias, Uint8Array.from(tags.get(2)!));
   },
   remove(tags: Map<number, Uint8Array>): void {
-    if (!secrets.delete(decodeAlias(tags))) throw assetError(24000002);
+    const alias = decodeAlias(tags);
+    if (alias === interruptedRemoval) {
+      interruptedRemoval = undefined;
+      throw assetError(24000999);
+    }
+    if (!secrets.delete(alias)) throw assetError(24000002);
   },
   sha256(bytes: Uint8Array): Uint8Array { return createHash('sha256').update(bytes).digest(); },
 };
@@ -330,5 +336,30 @@ test('a committed WebDAV head with a lost acknowledgement is qualified on restar
   assert.equal(await restarted.hasSaveReceipt(nextId), true);
   assert.equal(await restarted.hasSaveReceipt(firstId), false);
   assert.equal((await restarted.load())?.backupPassword, next.backupPassword);
+  assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
+});
+
+test('an interrupted previous-credential removal retains its chunk manifest until retry', async () => {
+  prefData.clear();
+  fsFiles.clear();
+  secrets.clear();
+  const filesDir = '/tmp/webdav-retirement-restart';
+  const initial = new WebDavConfiguration();
+  initial.attachContext({ filesDir } as never);
+  const firstId = 'aaaabbbb-0000-4000-8000-000000000004';
+  const nextId = 'aaaabbbb-0000-4000-8000-000000000005';
+  const previous = { url: 'https://backup.invalid', user: '', password: '', backupPassword: '前'.repeat(520), directory: '/backup' };
+  const next = { url: previous.url, user: '', password: '', backupPassword: 'next', directory: previous.directory };
+  await initial.save(previous, undefined, undefined, firstId);
+  const oldAlias = `reader.webdav.config-save.${firstId}`;
+  interruptedRemoval = `${oldAlias}.chunk.1`;
+  await assert.rejects(() => initial.save(next, undefined, undefined, nextId), /cannot be cleared/);
+  assert.equal(secrets.has(oldAlias), true);
+  assert.equal(secrets.has(`${oldAlias}.chunk.0`), false);
+
+  const restarted = new WebDavConfiguration();
+  restarted.attachContext({ filesDir } as never);
+  assert.equal(await restarted.reconcileConfigIntent(), undefined);
+  assert.equal(await restarted.hasSaveReceipt(nextId), true);
   assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
 });

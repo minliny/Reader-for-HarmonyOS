@@ -83,13 +83,16 @@ export class WebDavCredentialStore {
     try {
       const payload = await this.query(alias);
       if (payload !== undefined) chunks = this.chunkCount(this.decode(payload));
-    } catch (_) {
+    } catch (error) {
       // A damaged manifest cannot prove ownership of any chunk.
+      if (!(error instanceof WebDavRecordFormatError)) throw error;
     }
     evidence?.dispatched();
     try {
-      await this.removeAlias(alias);
+      // Keep the manifest until each owned chunk is gone. Retrying can then
+      // prove which remaining aliases still belong to the prior configuration.
       for (let index = 0; index < chunks; index += 1) await this.removeAlias(this.chunkAlias(alias, index));
+      await this.removeAlias(alias);
       evidence?.confirmed();
     } catch (error) {
       throw new Error(`WebDAV secure configuration cannot be cleared: ${errorMessageOf(error)}`);
