@@ -177,15 +177,21 @@ export class RulesMutationOwner {
         }
         if (receipt === undefined) {
           this.state.message = this.state.canRetryOriginal ? '上次规则写入尚未确认，可继续原操作' : '上次规则写入暂无可核对结果';
+          this.state.busy = false;
           return this.snapshot();
         }
+        if (receipt.applied && owns) qualify(delta.method, delta.params, receipt.data);
         this.state.confirmation = receipt.applied ? 'confirmed' : 'undispatched';
-        if (!owns) { this.state.message = '请返回原页面处理规则结果'; return this.snapshot(); }
-        if (receipt.applied) qualify(delta.method, delta.params, receipt.data);
+        if (!owns) {
+          this.state.message = '请返回原页面处理规则结果';
+          this.state.busy = false;
+          return this.snapshot();
+        }
         if (receipt.applied && cleanup !== undefined && this.needsCleanup(delta) &&
           (!mayRetry || !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params)))) {
           this.state.writeStage = 'cleanup';
           this.state.message = '书源修改已确认，请继续清理登录会话';
+          this.state.busy = false;
           return this.snapshot();
         }
         if (!inspectOnly) this.finish(this.state.confirmation, receipt.applied ? '' : rejectionMessage(receipt.data));
@@ -245,7 +251,10 @@ export class RulesMutationOwner {
     return current;
   }
   private admission(admitted: () => boolean): () => boolean {
-    return (): boolean => isCurrentRuntimeRequestPort(this.runtime) && admitted();
+    return (): boolean => {
+      try { return isCurrentRuntimeRequestPort(this.runtime) && admitted(); }
+      catch (_) { return false; }
+    };
   }
   private async prepare(method: string, params: JsonObject, current: () => boolean, journey?: RulesJourney): Promise<OriginalRuleWrite> {
     if (!RULES_MUTATION_METHODS.includes(method) || this.runtime.supportsCoreCapability?.('rules.mutation.exact.v1') !== true)

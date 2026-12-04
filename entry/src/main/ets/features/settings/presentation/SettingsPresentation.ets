@@ -81,7 +81,8 @@ export class SettingsPresentation {
       this.cacheCleanup = SettingsCacheCleanup.use(owner).snapshot;
       void this.reconcileCache(identity, undefined);
     }
-    void this.lane.enqueue((): Promise<void> => this.load(opening, this.write));
+    const write = this.write;
+    void this.lane.enqueue((): Promise<void> => this.load(opening, write));
   }
   isCurrent(identity: string): boolean {
     const opening = this.opening;
