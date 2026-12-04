@@ -319,6 +319,10 @@ export function defaultReaderControlIntent<ProfileReader, ModuleFacts, PlaybackR
   }
 }
 
+export function readerControlAutoPageTimerEditable(status: ReaderAutoPageStatus, canInteract: boolean): boolean {
+  return canInteract && status === 'stopped';
+}
+
 export type ReaderControlFactWatch =
   | 'placement'
   | 'launch'
@@ -351,18 +355,72 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
   deliver(previous: ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication>,
     next: ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication>,
     watch: (event: ReaderControlFactWatch) => void): void {
+    const g = previous.geometry;
+    const minimum = g.minimum;
     const geometry = {
-      ...previous.geometry, minimum: { ...previous.geometry.minimum }, temporary: { ...previous.geometry.temporary },
-    };
-    const launch = { ...previous.launch };
+      directSheet: g.directSheet, fixedIsland: g.fixedIsland, allowsTextSelection: g.allowsTextSelection,
+      fontScale: g.fontScale, theme: g.theme, layout: g.layout, reduceMotion: g.reduceMotion, verification: g.verification,
+      inputEnabled: g.inputEnabled, obscured: g.obscured, openRevision: g.openRevision,
+      minimum: {
+        receipt: minimum.receipt, preparedRequired: minimum.preparedRequired, identity: minimum.identity,
+        committedIdentity: minimum.committedIdentity, requestLocation: minimum.requestLocation,
+        ownerKey: minimum.ownerKey, environmentKey: minimum.environmentKey, key: minimum.key,
+        ready: minimum.ready, metricsRevision: minimum.metricsRevision,
+      },
+      temporary: {
+        dismissRevision: g.temporary.dismissRevision, retireRevision: g.temporary.retireRevision, layer: g.temporary.layer,
+      },
+    } satisfies ReaderControlGeometrySnapshot<Receipt, Theme>;
+    const l = previous.launch;
+    const launch = {
+      sample: l.sample, generation: l.generation, sourceMinimum: l.sourceMinimum, sourceKind: l.sourceKind,
+      ownsControls: l.ownsControls, topBarOffsetY: l.topBarOffsetY, dockOffsetY: l.dockOffsetY, recovering: l.recovering,
+    } satisfies ReaderControlLaunchSnapshot<LaunchProfile>;
+    const d = previous.document;
     const document = {
-      ...previous.document, source: { ...previous.document.source }, bookmarks: { ...previous.document.bookmarks },
-      catalog: { ...previous.document.catalog }, search: { ...previous.document.search },
-      recovery: { ...previous.document.recovery }, download: { ...previous.document.download },
-    };
-    const preferences = { ...previous.preferences, brightness: { ...previous.preferences.brightness }, conversion: { ...previous.preferences.conversion } };
-    const playback = { ...previous.playback, automatic: { ...previous.playback.automatic }, speech: { ...previous.playback.speech } };
-    const current = { geometry, launch, document, preferences, playback };
+      bookTitle: d.bookTitle, chapterTitle: d.chapterTitle, progressPercent: d.progressPercent, inBookshelf: d.inBookshelf,
+      chapterSelectionPending: d.chapterSelectionPending, totalChapters: d.totalChapters,
+      readableChapterPosition: d.readableChapterPosition, chapterIndex: d.chapterIndex,
+      source: { id: d.source.id, bookId: d.source.bookId, name: d.source.name },
+      bookmarks: {
+        allowChapterStart: d.bookmarks.allowChapterStart, loadFailed: d.bookmarks.loadFailed, message: d.bookmarks.message,
+        recovery: d.bookmarks.recovery, book: d.bookmarks.book, pageStatus: d.bookmarks.pageStatus, pageEnabled: d.bookmarks.pageEnabled,
+      },
+      catalog: {
+        publication: d.catalog.publication, revision: d.catalog.revision, complete: d.catalog.complete,
+        loading: d.catalog.loading, loadFailed: d.catalog.loadFailed, chapterCount: d.catalog.chapterCount,
+        position: d.catalog.position, defaultEntries: d.catalog.defaultEntries, contentMetrics: d.catalog.contentMetrics,
+      },
+      search: { query: d.search.query, revision: d.search.revision, publication: d.search.publication, manga: d.search.manga },
+      replace: d.replace, recovery: { available: d.recovery.available, identity: d.recovery.identity },
+      download: { chapterEnabled: d.download.chapterEnabled, bookEnabled: d.download.bookEnabled, bookActive: d.download.bookActive },
+      allowChapterRefresh: d.allowChapterRefresh,
+    } satisfies ReaderControlDocumentSnapshot<SearchPublication>;
+    const p = previous.preferences;
+    const preferences = {
+      brightness: { percent: p.brightness.percent, automatic: p.brightness.automatic, revision: p.brightness.revision },
+      conversion: { identity: p.conversion.identity, mode: p.conversion.mode },
+      appearance: p.appearance, settings: p.settings, widePageLayout: p.widePageLayout,
+      pageTurnSimulationAvailable: p.pageTurnSimulationAvailable,
+    } satisfies ReaderControlPreferencesSnapshot;
+    const automatic = previous.playback.automatic;
+    const speech = previous.playback.speech;
+    const playback = {
+      automatic: {
+        status: automatic.status, speedSeconds: automatic.speedSeconds, timerMinutes: automatic.timerMinutes,
+        timerSeconds: automatic.timerSeconds, timerSummary: automatic.timerSummary, followHighlight: automatic.followHighlight,
+      },
+      speech: {
+        state: speech.state, timerMode: speech.timerMode, timerMinutes: speech.timerMinutes, timerSeconds: speech.timerSeconds,
+        followHighlight: speech.followHighlight, pauseOnInterruption: speech.pauseOnInterruption, allowMixing: speech.allowMixing,
+        backgroundPlayback: speech.backgroundPlayback, keepScreenOn: speech.keepScreenOn, failurePolicy: speech.failurePolicy,
+        engine: speech.engine, httpEngines: speech.httpEngines, configurationRecovery: speech.configurationRecovery,
+        configurationLoading: speech.configurationLoading, configurationLoadFailed: speech.configurationLoadFailed,
+        voiceOptions: speech.voiceOptions, language: speech.language, person: speech.person,
+      },
+    } satisfies ReaderControlPlaybackSnapshot;
+    const current = { geometry, launch, document, preferences, playback } satisfies
+      ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication>;
     const outer = this.staged;
     this.staged = current;
     try {
