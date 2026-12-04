@@ -238,32 +238,6 @@ test('control delivery updates document.inBookshelf without mutating previous fa
   assert.equal(observed, false);
 });
 
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending: ReaderControlPanelFacts = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled: ReaderControlPanelFacts = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
-});
-
 test('ReaderControlPanel owns the More bottom sheet through the bounded-surface seam', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
@@ -332,58 +306,6 @@ test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGa
   const moduleDeadGap = moduleFrame.navigation.y - (moduleFrame.content.y + moduleFrame.content.height);
   assert.equal(moduleDeadGap, 13);
   assert.ok(moduleDeadGap <= 26);
-});
-
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
-});
-
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
 });
 
 test('automatic paging timer changes require a stopped session and an active surface', () => {

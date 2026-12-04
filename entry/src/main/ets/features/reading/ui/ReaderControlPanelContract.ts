@@ -340,7 +340,6 @@ export type ReaderControlFactWatch =
   | 'layout'
   | 'bookmark'
   | 'brightness'
-  | 'progress'
   | 'recovery';
 
 /** Delivers the native Panel's former one-way resets in declaration order.
@@ -355,12 +354,12 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
   deliver(previous: ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication>,
     next: ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication>,
     watch: (event: ReaderControlFactWatch) => void): void {
-    const g = previous.geometry;
-    const minimum = g.minimum;
+    const priorGeometry = previous.geometry;
+    const minimum = priorGeometry.minimum;
     const geometry = {
-      directSheet: g.directSheet, fixedIsland: g.fixedIsland, allowsTextSelection: g.allowsTextSelection,
-      fontScale: g.fontScale, theme: g.theme, layout: g.layout, reduceMotion: g.reduceMotion, verification: g.verification,
-      inputEnabled: g.inputEnabled, obscured: g.obscured, openRevision: g.openRevision,
+      directSheet: priorGeometry.directSheet, fixedIsland: priorGeometry.fixedIsland, allowsTextSelection: priorGeometry.allowsTextSelection,
+      fontScale: priorGeometry.fontScale, theme: priorGeometry.theme, layout: priorGeometry.layout, reduceMotion: priorGeometry.reduceMotion, verification: priorGeometry.verification,
+      inputEnabled: priorGeometry.inputEnabled, obscured: priorGeometry.obscured, openRevision: priorGeometry.openRevision,
       minimum: {
         receipt: minimum.receipt, preparedRequired: minimum.preparedRequired, identity: minimum.identity,
         committedIdentity: minimum.committedIdentity, requestLocation: minimum.requestLocation,
@@ -368,40 +367,40 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
         ready: minimum.ready, metricsRevision: minimum.metricsRevision,
       },
       temporary: {
-        dismissRevision: g.temporary.dismissRevision, retireRevision: g.temporary.retireRevision, layer: g.temporary.layer,
+        dismissRevision: priorGeometry.temporary.dismissRevision, retireRevision: priorGeometry.temporary.retireRevision, layer: priorGeometry.temporary.layer,
       },
     } satisfies ReaderControlGeometrySnapshot<Receipt, Theme>;
-    const l = previous.launch;
+    const priorLaunch = previous.launch;
     const launch = {
-      sample: l.sample, generation: l.generation, sourceMinimum: l.sourceMinimum, sourceKind: l.sourceKind,
-      ownsControls: l.ownsControls, topBarOffsetY: l.topBarOffsetY, dockOffsetY: l.dockOffsetY, recovering: l.recovering,
+      sample: priorLaunch.sample, generation: priorLaunch.generation, sourceMinimum: priorLaunch.sourceMinimum, sourceKind: priorLaunch.sourceKind,
+      ownsControls: priorLaunch.ownsControls, topBarOffsetY: priorLaunch.topBarOffsetY, dockOffsetY: priorLaunch.dockOffsetY, recovering: priorLaunch.recovering,
     } satisfies ReaderControlLaunchSnapshot<LaunchProfile>;
-    const d = previous.document;
+    const priorDocument = previous.document;
     const document = {
-      bookTitle: d.bookTitle, chapterTitle: d.chapterTitle, progressPercent: d.progressPercent, inBookshelf: d.inBookshelf,
-      chapterSelectionPending: d.chapterSelectionPending, totalChapters: d.totalChapters,
-      readableChapterPosition: d.readableChapterPosition, chapterIndex: d.chapterIndex,
-      source: { id: d.source.id, bookId: d.source.bookId, name: d.source.name },
+      bookTitle: priorDocument.bookTitle, chapterTitle: priorDocument.chapterTitle, progressPercent: priorDocument.progressPercent, inBookshelf: priorDocument.inBookshelf,
+      chapterSelectionPending: priorDocument.chapterSelectionPending, totalChapters: priorDocument.totalChapters,
+      readableChapterPosition: priorDocument.readableChapterPosition, chapterIndex: priorDocument.chapterIndex,
+      source: { id: priorDocument.source.id, bookId: priorDocument.source.bookId, name: priorDocument.source.name },
       bookmarks: {
-        allowChapterStart: d.bookmarks.allowChapterStart, loadFailed: d.bookmarks.loadFailed, message: d.bookmarks.message,
-        recovery: d.bookmarks.recovery, book: d.bookmarks.book, pageStatus: d.bookmarks.pageStatus, pageEnabled: d.bookmarks.pageEnabled,
+        allowChapterStart: priorDocument.bookmarks.allowChapterStart, loadFailed: priorDocument.bookmarks.loadFailed, message: priorDocument.bookmarks.message,
+        recovery: priorDocument.bookmarks.recovery, book: priorDocument.bookmarks.book, pageStatus: priorDocument.bookmarks.pageStatus, pageEnabled: priorDocument.bookmarks.pageEnabled,
       },
       catalog: {
-        publication: d.catalog.publication, revision: d.catalog.revision, complete: d.catalog.complete,
-        loading: d.catalog.loading, loadFailed: d.catalog.loadFailed, chapterCount: d.catalog.chapterCount,
-        position: d.catalog.position, defaultEntries: d.catalog.defaultEntries, contentMetrics: d.catalog.contentMetrics,
+        publication: priorDocument.catalog.publication, revision: priorDocument.catalog.revision, complete: priorDocument.catalog.complete,
+        loading: priorDocument.catalog.loading, loadFailed: priorDocument.catalog.loadFailed, chapterCount: priorDocument.catalog.chapterCount,
+        position: priorDocument.catalog.position, defaultEntries: priorDocument.catalog.defaultEntries, contentMetrics: priorDocument.catalog.contentMetrics,
       },
-      search: { query: d.search.query, revision: d.search.revision, publication: d.search.publication, manga: d.search.manga },
-      replace: d.replace, recovery: { available: d.recovery.available, identity: d.recovery.identity },
-      download: { chapterEnabled: d.download.chapterEnabled, bookEnabled: d.download.bookEnabled, bookActive: d.download.bookActive },
-      allowChapterRefresh: d.allowChapterRefresh,
+      search: { query: priorDocument.search.query, revision: priorDocument.search.revision, publication: priorDocument.search.publication, manga: priorDocument.search.manga },
+      replace: priorDocument.replace, recovery: { available: priorDocument.recovery.available, identity: priorDocument.recovery.identity },
+      download: { chapterEnabled: priorDocument.download.chapterEnabled, bookEnabled: priorDocument.download.bookEnabled, bookActive: priorDocument.download.bookActive },
+      allowChapterRefresh: priorDocument.allowChapterRefresh,
     } satisfies ReaderControlDocumentSnapshot<SearchPublication>;
-    const p = previous.preferences;
+    const priorPreferences = previous.preferences;
     const preferences = {
-      brightness: { percent: p.brightness.percent, automatic: p.brightness.automatic, revision: p.brightness.revision },
-      conversion: { identity: p.conversion.identity, mode: p.conversion.mode },
-      appearance: p.appearance, settings: p.settings, widePageLayout: p.widePageLayout,
-      pageTurnSimulationAvailable: p.pageTurnSimulationAvailable,
+      brightness: { percent: priorPreferences.brightness.percent, automatic: priorPreferences.brightness.automatic, revision: priorPreferences.brightness.revision },
+      conversion: { identity: priorPreferences.conversion.identity, mode: priorPreferences.conversion.mode },
+      appearance: priorPreferences.appearance, settings: priorPreferences.settings, widePageLayout: priorPreferences.widePageLayout,
+      pageTurnSimulationAvailable: priorPreferences.pageTurnSimulationAvailable,
     } satisfies ReaderControlPreferencesSnapshot;
     const automatic = previous.playback.automatic;
     const speech = previous.playback.speech;
@@ -519,16 +518,8 @@ export class ReaderControlFactDelivery<Receipt, Theme, LaunchProfile, SearchPubl
       }
       current.document.source.bookId = next.document.source.bookId;
       current.document.source.name = next.document.source.name;
-      let progressChanged = false;
-      if (current.document.progressPercent !== next.document.progressPercent) {
-        current.document.progressPercent = next.document.progressPercent;
-        progressChanged = true;
-      }
-      if (current.document.chapterSelectionPending !== next.document.chapterSelectionPending) {
-        current.document.chapterSelectionPending = next.document.chapterSelectionPending;
-        progressChanged = true;
-      }
-      if (progressChanged) watch('progress');
+      current.document.progressPercent = next.document.progressPercent;
+      current.document.chapterSelectionPending = next.document.chapterSelectionPending;
       if (current.document.totalChapters !== next.document.totalChapters) {
         current.document.totalChapters = next.document.totalChapters;
         watch('measure');
