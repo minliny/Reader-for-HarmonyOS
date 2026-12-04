@@ -19,7 +19,7 @@ export interface ReaderTtsBackgroundCapability {
  * separate facts; a failed stop never becomes a successful release. */
 export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBridge {
   private readonly context: common.UIAbilityContext;
-  private static retiring: HarmonyTtsBackgroundSession[] = [];
+  private static readonly retiring: Set<HarmonyTtsBackgroundSession> = new Set<HarmonyTtsBackgroundSession>();
   private operationTail: Promise<void> = Promise.resolve();
   private active: boolean = false;
   private closed: boolean = false;
@@ -68,7 +68,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
       }
       try {
         // Preserve exact native task ownership across RuntimeOwner replacement.
-        for (const previous of HarmonyTtsBackgroundSession.retiring.slice()) await previous.close();
+        for (const previous of Array.from(HarmonyTtsBackgroundSession.retiring)) await previous.close();
       } catch (error) {
         this.phase = 'denied'; this.reason = `prior-retirement:${(error as Error).message}`; return;
       }
@@ -171,7 +171,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
 
   async close(): Promise<void> {
     if (!this.closed) { this.closed = true; this.generation += 1; this.active = false; this.revoked = undefined; }
-    if (HarmonyTtsBackgroundSession.retiring.indexOf(this) < 0) HarmonyTtsBackgroundSession.retiring.push(this);
+    HarmonyTtsBackgroundSession.retiring.add(this);
     const task = this.operationTail.then(async (): Promise<void> => this.stopOwnedTask());
     this.operationTail = task.catch((): void => {});
     let failure: Error | undefined = undefined;
@@ -194,7 +194,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
       }
     }
     if (failure !== undefined) throw failure;
-    HarmonyTtsBackgroundSession.retiring = HarmonyTtsBackgroundSession.retiring.filter((owned): boolean => owned !== this);
+    HarmonyTtsBackgroundSession.retiring.delete(this);
   }
 
   private async stopOwnedTask(): Promise<void> {

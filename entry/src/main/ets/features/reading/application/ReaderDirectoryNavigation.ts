@@ -273,7 +273,7 @@ export function isReaderDirectoryViewStale(error: Error): boolean {
 
 export class ReaderDirectoryNavigationGateway implements ReaderDirectoryNavigationPort {
   private readonly runtime: ReadingGatewayRuntime;
-  private static views: Map<string, ReaderDirectoryIdentity> = new Map<string, ReaderDirectoryIdentity>();
+  private static readonly views: Map<string, ReaderDirectoryIdentity> = new Map<string, ReaderDirectoryIdentity>();
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
 
   private viewIdentity(bookId: string, viewId: string): ReaderDirectoryIdentity | undefined {

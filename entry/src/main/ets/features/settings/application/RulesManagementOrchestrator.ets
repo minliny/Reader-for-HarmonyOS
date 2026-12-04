@@ -91,7 +91,7 @@ export const EMPTY_RULES_MANAGEMENT_SNAPSHOT: RulesManagementSnapshot = {
 
 /** Serial UI coordinator; all validation, persistence and bundle semantics stay in Core. */
 export class RulesManagementOrchestrator {
-  private static shared: RulesManagementOrchestrator | undefined;
+  private static readonly owners: WeakMap<ReaderRuntimeOwner, RulesManagementOrchestrator> = new WeakMap();
   private presentationIdentity: string | undefined;
   private readonly gateway: RulesManagementGateway;
   private readonly sourceGateway: SourceGateway;
@@ -123,10 +123,11 @@ export class RulesManagementOrchestrator {
 
   static forRuntime(owner: ReaderRuntimeOwner): RulesManagementOrchestrator | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
-    const shared=RulesManagementOrchestrator.shared;
-    if (shared?.owns(owner)) return shared;
-    const next=new RulesManagementOrchestrator((_snapshot: RulesManagementSnapshot): void => {}, (): boolean => false, owner);
-    RulesManagementOrchestrator.shared=next; return next;
+    let host = RulesManagementOrchestrator.owners.get(owner);
+    if (host !== undefined) return host;
+    host = new RulesManagementOrchestrator((_snapshot: RulesManagementSnapshot): void => {}, (): boolean => false, owner);
+    RulesManagementOrchestrator.owners.set(owner, host);
+    return host;
   }
   attachPresentation(identity: string, emit: (snapshot: RulesManagementSnapshot) => void, current: () => boolean,
     inputCurrent: () => boolean = current): boolean {

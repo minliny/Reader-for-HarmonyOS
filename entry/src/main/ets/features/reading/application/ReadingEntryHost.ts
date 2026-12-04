@@ -83,7 +83,8 @@ interface DetailProjectionIntent { scopeId: number; sessionGeneration: number; l
  * Core/coordinator retain canonical storage/acquisition; the mounted reader
  * and page retain navigation, physical lifecycle, native dialogs and layout. */
 export class ReadingEntryHost {
-  private static shared: ReadingEntryHost | undefined;
+  private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingEntryHost> = new WeakMap();
+  private static readonly activeHosts: Set<ReadingEntryHost> = new Set();
   private readonly runtime: ReaderRuntimeOwner;
   private lease: ReadingEntryLease | undefined;
   private state: ReadingEntrySnapshot = { scopeId: 0, sessionGeneration: 0, toc: [], inBookshelf: false,
@@ -113,14 +114,22 @@ export class ReadingEntryHost {
   }
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingEntryHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_ENTRY_OWNER_RETIRED');
-    if (ReadingEntryHost.shared?.owns(runtime) !== true) {
-      ReadingEntryHost.shared?.retire(); ReadingEntryHost.shared = new ReadingEntryHost(runtime);
+    let host = ReadingEntryHost.hosts.get(runtime);
+    if (host === undefined) {
+      for (const previous of Array.from(ReadingEntryHost.activeHosts)) {
+        previous.retire();
+        ReadingEntryHost.activeHosts.delete(previous);
+      }
+      host = new ReadingEntryHost(runtime);
+      ReadingEntryHost.hosts.set(runtime, host);
+      ReadingEntryHost.activeHosts.add(host);
     }
-    if (ReadingEntryHost.shared.sourceActionUnregister === undefined) {
-      ReadingEntryHost.shared.sourceActionUnregister = registerReaderSourceActionHandler(
-        (action: string, sourceId: string | undefined): boolean => ReadingEntryHost.shared?.handleSourceAction(action, sourceId) === true);
+    if (host.sourceActionUnregister === undefined) {
+      const target = host;
+      target.sourceActionUnregister = registerReaderSourceActionHandler(
+        (action: string, sourceId: string | undefined): boolean => target.handleSourceAction(action, sourceId) === true);
     }
-    return ReadingEntryHost.shared;
+    return host;
   }
   owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
   snapshot(): ReadingEntrySnapshot { return { ...this.state }; }

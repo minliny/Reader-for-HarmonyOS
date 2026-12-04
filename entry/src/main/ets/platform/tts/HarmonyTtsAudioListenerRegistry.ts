@@ -17,7 +17,7 @@ interface AudioListenerCallbacks {
 
 /** Owns the exact native callback identities for one TTS transport. */
 export class HarmonyTtsAudioListenerRegistry {
-  private static retiring: HarmonyTtsAudioListenerRegistry[] = [];
+  private static readonly retiring: Set<HarmonyTtsAudioListenerRegistry> = new Set<HarmonyTtsAudioListenerRegistry>();
   private readonly listeners: AudioListener[];
   private callbacks: AudioListenerCallbacks | undefined;
   private active: boolean = false;
@@ -53,7 +53,7 @@ export class HarmonyTtsAudioListenerRegistry {
     if (this.active) return;
     // RuntimeOwner closes its TTS router only once. The next actual audio
     // activation retries any prior transport's remaining native subscriptions.
-    for (const previous of HarmonyTtsAudioListenerRegistry.retiring.slice()) previous.close();
+    for (const previous of Array.from(HarmonyTtsAudioListenerRegistry.retiring)) previous.close();
     const added: AudioListener[] = [];
     try {
       for (const listener of this.listeners) {
@@ -75,10 +75,9 @@ export class HarmonyTtsAudioListenerRegistry {
     this.callbacks = undefined;
     this.remove(this.listeners);
     if (this.listeners.some((listener: AudioListener): boolean => listener.registered)) {
-      if (!HarmonyTtsAudioListenerRegistry.retiring.includes(this)) HarmonyTtsAudioListenerRegistry.retiring.push(this);
+      HarmonyTtsAudioListenerRegistry.retiring.add(this);
     } else {
-      HarmonyTtsAudioListenerRegistry.retiring = HarmonyTtsAudioListenerRegistry.retiring.filter(
-        (registry: HarmonyTtsAudioListenerRegistry): boolean => registry !== this);
+      HarmonyTtsAudioListenerRegistry.retiring.delete(this);
     }
   }
 

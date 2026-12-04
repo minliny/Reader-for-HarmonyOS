@@ -63,8 +63,7 @@ export interface ReadingOfflineDependencies {
  * durable queue and lease algorithm; this owner has one mutex, one progress
  * snapshot and one receipt, with no body store or generic retry machinery. */
 export class ReadingOfflineHost {
-  private static retainedRuntime: ReadingGatewayRuntime | undefined;
-  private static retainedHost: ReadingOfflineHost | undefined;
+  private static readonly retainedHosts: WeakMap<ReadingGatewayRuntime, ReadingOfflineHost> = new WeakMap();
 
   /** A recreated Index in the same Runtime shares accepted writes/mutex.
    * A lookup from an obsolete Runtime must not replace the current cache. */
@@ -73,15 +72,15 @@ export class ReadingOfflineHost {
     let current = false;
     try { current = ownsRuntime(); } catch (_error) { return undefined; }
     if (!current) return undefined;
-    if (ReadingOfflineHost.retainedRuntime === runtime && ReadingOfflineHost.retainedHost !== undefined) {
-      if (intents !== undefined) ReadingOfflineHost.retainedHost.dependencies.gateway.installClearAuthority(intents);
-      return ReadingOfflineHost.retainedHost;
+    let host = ReadingOfflineHost.retainedHosts.get(runtime);
+    if (host !== undefined) {
+      if (intents !== undefined) host.dependencies.gateway.installClearAuthority(intents);
+      return host;
     }
-    const host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
+    host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
       mangaActions: new MangaDownloadActionsGateway(runtime), ownsRuntime, deliveryFailed,
       coordinator: runtime.getDownloadCoordinator?.() });
-    ReadingOfflineHost.retainedRuntime = runtime;
-    ReadingOfflineHost.retainedHost = host;
+    ReadingOfflineHost.retainedHosts.set(runtime, host);
     return host;
   }
 

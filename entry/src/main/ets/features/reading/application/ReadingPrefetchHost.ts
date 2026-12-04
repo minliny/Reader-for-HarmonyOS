@@ -64,7 +64,8 @@ interface ReadingWindowIntent {
  * coalescing, admission, backoff and publication; never Core's lease protocol,
  * retained reader trees or navigation. Explicit shelf jobs remain per book. */
 export class ReadingPrefetchHost {
-  private static shared: ReadingPrefetchHost | undefined;
+  private static readonly hosts: WeakMap<ReaderRuntimeOwner, ReadingPrefetchHost> = new WeakMap();
+  private static readonly activeHosts: Set<ReadingPrefetchHost> = new Set();
   private readonly runtime: ReaderRuntimeOwner;
   private lifecycle: number = 0;
   private requestedKey: string = '';
@@ -93,10 +94,17 @@ export class ReadingPrefetchHost {
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtime = runtime; }
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingPrefetchHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_PREFETCH_OWNER_RETIRED');
-    if (ReadingPrefetchHost.shared?.owns(runtime) !== true) {
-      ReadingPrefetchHost.shared?.retire(); ReadingPrefetchHost.shared = new ReadingPrefetchHost(runtime);
+    let host = ReadingPrefetchHost.hosts.get(runtime);
+    if (host === undefined) {
+      for (const previous of Array.from(ReadingPrefetchHost.activeHosts)) {
+        previous.retire();
+        ReadingPrefetchHost.activeHosts.delete(previous);
+      }
+      host = new ReadingPrefetchHost(runtime);
+      ReadingPrefetchHost.hosts.set(runtime, host);
+      ReadingPrefetchHost.activeHosts.add(host);
     }
-    return ReadingPrefetchHost.shared;
+    return host;
   }
   owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
   retire(): void {

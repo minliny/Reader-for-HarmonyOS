@@ -73,7 +73,8 @@ export interface SourceSwitchLease {
  * UI retirement stops delivery/acquisition. Accepted durable writes retain
  * their ACK/unknown fact; a matching shelf or pending list is never an ACK. */
 export class SourceSwitchHost {
-  private static shared: SourceSwitchHost | undefined;
+  private static readonly hosts: WeakMap<ReaderRuntimeOwner, SourceSwitchHost> = new WeakMap();
+  private static readonly activeHosts: Set<SourceSwitchHost> = new Set();
   private readonly runtime: ReaderRuntimeOwner;
   private readonly gateway: SourceSwitchGateway;
   private readonly shelf: ReaderCoreGateway;
@@ -174,11 +175,17 @@ export class SourceSwitchHost {
    * A retired Runtime cannot evict a successor or borrow its pending work. */
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): SourceSwitchHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new SourceSwitchIntentRecoveryError('pending', '换源服务已退役，请使用当前服务核对');
-    if (SourceSwitchHost.shared?.owns(runtime) !== true) {
-      SourceSwitchHost.shared?.retire();
-      SourceSwitchHost.shared = new SourceSwitchHost(runtime);
+    let host = SourceSwitchHost.hosts.get(runtime);
+    if (host === undefined) {
+      for (const previous of Array.from(SourceSwitchHost.activeHosts)) {
+        previous.retire();
+        SourceSwitchHost.activeHosts.delete(previous);
+      }
+      host = new SourceSwitchHost(runtime);
+      SourceSwitchHost.hosts.set(runtime, host);
+      SourceSwitchHost.activeHosts.add(host);
     }
-    return SourceSwitchHost.shared;
+    return host;
   }
 
   current(): SourceSwitchSnapshot { return this.snapshot; }

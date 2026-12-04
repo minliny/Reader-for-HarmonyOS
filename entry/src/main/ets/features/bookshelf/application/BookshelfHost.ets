@@ -25,14 +25,14 @@ export {
  * the Runtime and current predicate captured by its originating presentation.
  */
 export class BookshelfHost {
-  private static projectionOwner: BookshelfProjectionOwner | undefined;
-  private static catalogOwner: BookshelfCatalogOwner | undefined;
+  private static readonly projectionOwners: WeakMap<ReaderRuntimeOwner, BookshelfProjectionOwner> = new WeakMap();
+  private static readonly catalogOwners: WeakMap<ReaderRuntimeOwner, BookshelfCatalogOwner> = new WeakMap();
   // One feature-local Runtime lane survives Index reconstruction caused by
   // the system picker. It is never an application-wide task/error registry.
-  private static readableOwner: BookshelfReadableAdmissionOwner | undefined;
+  private static readonly readableOwners: WeakMap<ReaderRuntimeOwner, BookshelfReadableAdmissionOwner> = new WeakMap();
   private readableSubscription: (() => void) | undefined;
   private subscribedReadable: BookshelfReadableAdmissionOwner | undefined;
-  private static operationOwner: BookshelfOperationOwner | undefined;
+  private static readonly operationOwners: WeakMap<ReaderRuntimeOwner, BookshelfOperationOwner> = new WeakMap();
   private operationSubscription: (() => void) | undefined;
   private subscribedOperation: BookshelfOperationOwner | undefined;
   private static readonly managementOwners: WeakMap<ReaderRuntimeOwner, BookshelfManagementOrchestrator> = new WeakMap();
@@ -46,20 +46,25 @@ export class BookshelfHost {
 
   projection(owner: ReaderRuntimeOwner): BookshelfProjectionOwner | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
-    if (BookshelfHost.projectionOwner === undefined || !BookshelfHost.projectionOwner.owns(owner)) {
-      BookshelfHost.projectionOwner = new BookshelfProjectionOwner(owner, (): boolean => ReaderRuntimeOwner.isCurrent(owner),
+    let projection = BookshelfHost.projectionOwners.get(owner);
+    if (projection === undefined) {
+      projection = new BookshelfProjectionOwner(owner, (): boolean => ReaderRuntimeOwner.isCurrent(owner),
         (filter: BookshelfFilter): BookshelfFlowGateway => new BookshelfFlowGateway(owner, filter),
         (ids: string[], current: () => boolean) => new SourceGateway(owner).loadSourcesForIds(ids, current));
+      BookshelfHost.projectionOwners.set(owner, projection);
     }
-    return BookshelfHost.projectionOwner;
+    return projection;
   }
 
   catalog(owner: ReaderRuntimeOwner): BookshelfCatalogOwner | undefined {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
-    if (BookshelfHost.catalogOwner === undefined || !BookshelfHost.catalogOwner.owns(owner))
-      BookshelfHost.catalogOwner = new BookshelfCatalogOwner(owner, (): boolean => ReaderRuntimeOwner.isCurrent(owner),
+    let catalog = BookshelfHost.catalogOwners.get(owner);
+    if (catalog === undefined) {
+      catalog = new BookshelfCatalogOwner(owner, (): boolean => ReaderRuntimeOwner.isCurrent(owner),
         (filter: BookshelfFilter, background: boolean): BookshelfFlowGateway => new BookshelfFlowGateway(owner, filter, background));
-    return BookshelfHost.catalogOwner;
+      BookshelfHost.catalogOwners.set(owner, catalog);
+    }
+    return catalog;
   }
 
   constructor(
@@ -81,13 +86,15 @@ export class BookshelfHost {
       // A late close/read of an old Host may inspect its accepted task, but
       // must not replace the current Runtime's shared feature lane.
       if (this.subscribedOperation?.owns(owner)) return this.subscribedOperation;
-      if (BookshelfHost.operationOwner?.owns(owner)) return BookshelfHost.operationOwner;
+      const retained = BookshelfHost.operationOwners.get(owner);
+      if (retained?.owns(owner)) return retained;
       throw new Error('BOOKSHELF_OPERATION_OWNER_RETIRED');
     }
-    if (BookshelfHost.operationOwner === undefined || !BookshelfHost.operationOwner.owns(owner)) {
-      BookshelfHost.operationOwner = new BookshelfOperationOwner(owner);
+    let operation = BookshelfHost.operationOwners.get(owner);
+    if (operation === undefined) {
+      operation = new BookshelfOperationOwner(owner);
+      BookshelfHost.operationOwners.set(owner, operation);
     }
-    const operation = BookshelfHost.operationOwner;
     if (this.subscribedOperation !== operation || this.operationSubscription === undefined) {
       this.operationSubscription?.(); this.subscribedOperation = operation;
       this.operationSubscription = operation.subscribe((snapshot: BookshelfOperationSnapshot): void => this.emitOperation(snapshot, owner));
@@ -101,9 +108,11 @@ export class BookshelfHost {
       if (this.subscribedReadable?.owns(owner)) return this.subscribedReadable;
       throw new Error('BOOKSHELF_READABLE_OWNER_RETIRED');
     }
-    if (BookshelfHost.readableOwner === undefined || !BookshelfHost.readableOwner.owns(owner))
-      BookshelfHost.readableOwner = new BookshelfReadableAdmissionOwner(owner);
-    const readable = BookshelfHost.readableOwner;
+    let readable = BookshelfHost.readableOwners.get(owner);
+    if (readable === undefined) {
+      readable = new BookshelfReadableAdmissionOwner(owner);
+      BookshelfHost.readableOwners.set(owner, readable);
+    }
     if (this.subscribedReadable !== readable || this.readableSubscription === undefined) {
       this.readableSubscription?.(); this.subscribedReadable = readable;
       this.readableSubscription = readable.subscribe((snapshots: BookshelfReadableAdmissionSnapshot[]): void => this.emitReadable(snapshots, owner));

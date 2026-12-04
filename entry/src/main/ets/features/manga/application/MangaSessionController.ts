@@ -31,7 +31,7 @@ export interface MangaVisiblePage {
 }
 /** Session policy only: Host continues to own scheduling, bytes and decoding. */
 export class MangaSessionController {
-  private static progressLanes: WeakMap<ReadingGatewayRuntime, Map<string, MangaProgressLane>> = new WeakMap();
+  private static readonly progressLanes: WeakMap<ReadingGatewayRuntime, Map<string, MangaProgressLane>> = new WeakMap();
   private readonly runtime: ReadingGatewayRuntime;
   private progressCursor: MangaProgressCursor | undefined;
   private readonly gateway: MangaSessionGateway;

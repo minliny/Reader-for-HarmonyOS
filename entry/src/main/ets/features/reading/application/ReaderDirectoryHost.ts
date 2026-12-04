@@ -53,8 +53,7 @@ export interface ReaderDirectoryDependencies {
  * navigation and its current TOC; this finite owner retains one receipt and
  * one mutex, never another bookmark database or generic task journal. */
 export class ReaderDirectoryHost {
-  private static retainedRuntime: ReadingGatewayRuntime | undefined;
-  private static retainedHost: ReaderDirectoryHost | undefined;
+  private static readonly retainedHosts: WeakMap<ReadingGatewayRuntime, ReaderDirectoryHost> = new WeakMap();
 
   /** A recreated Index in the same Runtime shares accepted writes/mutex.
    * A lookup from an obsolete Runtime must not replace the current cache. */
@@ -63,13 +62,13 @@ export class ReaderDirectoryHost {
     let current = false;
     try { current = ownsRuntime(); } catch (_error) { return undefined; }
     if (!current) return undefined;
-    if (ReaderDirectoryHost.retainedRuntime === runtime && ReaderDirectoryHost.retainedHost !== undefined) {
-      if (intents !== undefined) ReaderDirectoryHost.retainedHost.dependencies.gateway.installBookmarkAuthority(intents);
-      return ReaderDirectoryHost.retainedHost;
+    let host = ReaderDirectoryHost.retainedHosts.get(runtime);
+    if (host !== undefined) {
+      if (intents !== undefined) host.dependencies.gateway.installBookmarkAuthority(intents);
+      return host;
     }
-    const host = new ReaderDirectoryHost({ gateway: new LocalReadingFlowGateway(runtime, intents), ownsRuntime, deliveryFailed });
-    ReaderDirectoryHost.retainedRuntime = runtime;
-    ReaderDirectoryHost.retainedHost = host;
+    host = new ReaderDirectoryHost({ gateway: new LocalReadingFlowGateway(runtime, intents), ownsRuntime, deliveryFailed });
+    ReaderDirectoryHost.retainedHosts.set(runtime, host);
     return host;
   }
 
@@ -91,7 +90,7 @@ export class ReaderDirectoryHost {
   constructor(dependencies: ReaderDirectoryDependencies) { this.dependencies = dependencies; }
 
   static currentForRuntime(runtime: ReadingGatewayRuntime): ReaderDirectoryHost | undefined {
-    return ReaderDirectoryHost.retainedRuntime === runtime ? ReaderDirectoryHost.retainedHost : undefined;
+    return ReaderDirectoryHost.retainedHosts.get(runtime);
   }
 
   private originalBookmarkIntent: ReadingOperationIntent | undefined;
