@@ -5,19 +5,22 @@ import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProb
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { ParagraphRange, type MeasuredReadingLine } from '../application/ReadingMeasurementFacts';
-import { collectForwardMeasuredLines, collectReverseMeasuredLines } from '../application/ReadingMeasuredLineTraversal';
+import { collectForwardMeasuredLines, collectReverseMeasuredLines, type ReaderNativeLineExtents } from '../application/ReadingMeasuredLineTraversal';
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from '../application/ReadingSurfaceLayoutMap';
 import { READER_MEASUREMENT_UNICODE_PROBE, ReaderMeasurementRun,
   type ReaderTitleMeasurement, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { readerAppearanceLineHeight, readerAppearanceParagraphOpticalIndent, readerAppearanceSnapshotFontFamily,
   readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
-import { ArkUILineMetric } from './ReaderArkUILineMetric';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
-import { ReaderNativeParagraphResources, type ReaderNativeParagraphRecipe, readerNativeParagraphKey } from './ReaderNativeParagraph';
+import {
+  ReaderNativeParagraphResources,
+  type ReaderNativeParagraphRecipe,
+  readerNativeParagraphKey,
+  ReaderNativeTextWindow,
+  readerNativeParagraphHeight,
+  readerNativeParagraphLineExtents,
+} from './ReaderNativeParagraph';
 import { ReaderNativeTextMeasurement, READER_CHAPTER_TITLE_FONT_SIZE_FP, type ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
-import { ReaderNativeTextWindow, readerNativeParagraphHeight, readerNativeParagraphLineExtents } from './ReaderNativeTextWindow';
-import type { ReaderNativeLineExtents } from './ReaderNativeLineExtents';
-import { MeasurementParagraph } from './ReadingMeasurementModels';
 import { admitForwardMeasuredLines, advanceMeasuredReadingBatch, selectReverseMeasuredLines,
   type ReaderMeasuredBatchResult, type ReaderMeasuredParagraphResult } from './ReaderMeasuredPagePipeline';
 import { ReaderParagraphLayoutOwner } from './ReaderParagraphLayoutOwner';
@@ -28,6 +31,68 @@ import { ReadingSurfacePageFragment } from './ReadingSurface';
 // shaping retains its bidi and grapheme context across an interior anchor.
 const MAX_MEASUREMENT_BATCH_PARAGRAPHS = 8;
 const MAX_MEASUREMENT_BATCH_UTF16 = 12 * 1024;
+
+class ArkUILineMetric implements ReadingSurfaceLineMetric {
+  startIndex: number;
+  endIndex: number;
+  height: number;
+  topHeight: number;
+  width: number;
+  baseline: number;
+
+  constructor(
+    metric: LineMetrics,
+    heightVp: number,
+    topHeightVp: number,
+    widthVp: number,
+    baselineVp: number,
+  ) {
+    this.startIndex = metric.startIndex;
+    this.endIndex = metric.endIndex;
+    this.height = heightVp;
+    this.topHeight = topHeightVp;
+    this.width = widthVp;
+    this.baseline = baselineVp;
+  }
+}
+
+/**
+ * A bounded paragraph submitted to the native Text measurement owner.
+ * It is discarded after the line metrics have been copied into first-page
+ * fragments, keeping real long chapters bounded by the batch limits below.
+ */
+export class MeasurementParagraph {
+  nativeMeasured: boolean = false;
+  id: string;
+  rangeIndex: number;
+  text: string;
+  chapterStartScalar: number;
+  layoutMap: ReadingSurfaceLayoutMap;
+  controller: TextController;
+  isParagraphStart: boolean;
+  /** Absolute resume target; shaping always receives the complete paragraph. */
+  requestedStartScalar: number;
+
+  constructor(
+    id: string,
+    rangeIndex: number,
+    text: string,
+    chapterStartScalar: number,
+    layoutMap: ReadingSurfaceLayoutMap,
+    controller: TextController,
+    isParagraphStart: boolean,
+    requestedStartScalar: number,
+  ) {
+    this.id = id;
+    this.rangeIndex = rangeIndex;
+    this.text = text;
+    this.chapterStartScalar = chapterStartScalar;
+    this.layoutMap = layoutMap;
+    this.controller = controller;
+    this.isParagraphStart = isParagraphStart;
+    this.requestedStartScalar = requestedStartScalar;
+  }
+}
 
 export class ReaderReadingMeasurementSurface {
   readonly context: () => UIContext;

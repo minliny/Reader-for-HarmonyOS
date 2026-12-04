@@ -1,9 +1,8 @@
 import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ReaderAutoPageState } from './ReaderAutoPageState';
+import { type ReaderAutoPageState, formatReaderAutoPageFullTimerSummary, type ReaderAutoPageFullConfiguration } from './ReaderAutoPageState';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { formatReaderAutoPageFullTimerSummary, type ReaderAutoPageFullConfiguration } from './ReaderAutoPageFullState';
 import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
 import type {
   ReaderControlDirectorySessionPort,
@@ -35,8 +34,13 @@ import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryR
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import type { ReaderControlPage } from './ReaderControlRouting';
 import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
-import type { ReaderControlLocation } from './ReaderControlSessionState';
-import { copyReaderControlSessionState, createReaderControlSessionState, readerControlContentLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
+import {
+  type ReaderControlLocation,
+  copyReaderControlSessionState,
+  createReaderControlSessionState,
+  readerControlContentLocation,
+  type ReaderControlSessionState,
+} from './ReaderControlSessionState';
 import { ReaderControlPanel } from './ReaderControlPanel';
 import {
   ReaderControlPanelFrame, defaultReaderControlIntent, type ReaderControlIntent, type ReaderControlIntentHandler, type ReaderControlIntentResult,

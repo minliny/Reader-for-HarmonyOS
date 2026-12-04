@@ -1,15 +1,27 @@
 import {
-  createReaderAutoPageState, startReaderAutoPage, resumeReaderAutoPage, pauseReaderAutoPage,
-  stopReaderAutoPage, invalidateReaderAutoPageState, setReaderAutoPageSpeed, tickReaderAutoPage,
-  commitReaderAutoPageTurn, retryReaderAutoPageTurn, endReaderAutoPageAtBookEnd,
-  isReaderAutoPageTurnDue, type ReaderAutoPageState, type ReaderAutoPagePauseReason,
+  createReaderAutoPageState,
+  startReaderAutoPage,
+  resumeReaderAutoPage,
+  pauseReaderAutoPage,
+  stopReaderAutoPage,
+  invalidateReaderAutoPageState,
+  setReaderAutoPageSpeed,
+  tickReaderAutoPage,
+  commitReaderAutoPageTurn,
+  retryReaderAutoPageTurn,
+  endReaderAutoPageAtBookEnd,
+  isReaderAutoPageTurnDue,
+  type ReaderAutoPageState,
+  type ReaderAutoPagePauseReason,
   type ReaderAutoPageStopReason,
-} from './ReaderAutoPageState.ts';
-import {
-  createDefaultReaderAutoPageFullConfiguration, normalizeReaderAutoPageFullConfiguration, normalizeReaderAutoPageSpeedSeconds,
-  readerAutoPageFullTimerDurationSeconds, setReaderAutoPageFullSpeed, setReaderAutoPageFullFollowHighlight,
+  createDefaultReaderAutoPageFullConfiguration,
+  normalizeReaderAutoPageFullConfiguration,
+  normalizeReaderAutoPageSpeedSeconds,
+  readerAutoPageFullTimerDurationSeconds,
+  setReaderAutoPageFullSpeed,
+  setReaderAutoPageFullFollowHighlight,
   type ReaderAutoPageFullConfiguration,
-} from './ReaderAutoPageFullState.ts';
+} from './ReaderAutoPageState.ts';
 import type { ReaderPageTurnOutcome } from './ReaderPageGestureState.ts';
 
 export interface ReaderAutoPageHost {

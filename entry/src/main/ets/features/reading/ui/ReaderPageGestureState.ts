@@ -420,3 +420,158 @@ function directionSign(direction: ReaderPageTurnDirection): number {
 function finitePositive(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
+
+const SYSTEM_SIDE_EDGE_VP = 12;
+const PALM_EDGE_VP = 32;
+const POINTER_GEOMETRY_TOLERANCE_VP = 0.5;
+
+export function readerPageSystemOwnsPointer(x: number, width: number, left: number, right: number): boolean {
+  return width > 0 && ((left > 0 && x <= Math.min(left, SYSTEM_SIDE_EDGE_VP)) ||
+    (right > 0 && width - x <= Math.min(right, SYSTEM_SIDE_EDGE_VP)));
+}
+
+export function readerPagePointerBlocksTap(y: number, height: number, bottom: number): boolean {
+  return height > 0 && bottom > 0 && y > height - bottom;
+}
+
+export function readerPagePointerLocalCoordinate(coordinate: number, target: number, stage: number): number {
+  return readerPagePointerCoordinate(Math.max(0, Math.min(target, coordinate)), target, stage);
+}
+
+export function readerPagePointerGeometryValueMatches(frozen: number, current: number): boolean {
+  return Math.abs(frozen - current) <= POINTER_GEOMETRY_TOLERANCE_VP;
+}
+
+export function readerPagePointerAtPalmEdge(x: number, width: number): boolean {
+  return x <= PALM_EDGE_VP || width - x <= PALM_EDGE_VP;
+}
+
+export function readerPageCanOfferPalmHandoff(state: ReaderPageGestureState, tapOnly: boolean,
+  startX: number, width: number): boolean {
+  return !tapOnly && state.phase === 'tracking' && (state.owner === 'undecided' || state.owner === 'longPress') &&
+    state.maxDistance2D < READER_PAGE_GESTURE_TOUCH_SLOP && readerPagePointerAtPalmEdge(startX, width);
+}
+
+/** The candidate's gesture is allocated only on its own DOWN. */
+export class ReaderPagePalmCandidate {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly downReceivedMs: number;
+  readonly state: ReaderPageGestureState;
+
+  constructor(pointerId: number, startX: number, startY: number, downReceivedMs: number,
+    state: ReaderPageGestureState) {
+    this.pointerId = pointerId;
+    this.startX = startX;
+    this.startY = startY;
+    this.downReceivedMs = downReceivedMs;
+    this.state = state;
+  }
+
+  claimsHorizontal(x: number, y: number, finalSample: boolean = false): boolean {
+    const horizontalSlop = finalSample ? READER_PAGE_GESTURE_TOUCH_SLOP : READER_PAGE_GESTURE_DIRECTION_CONFIRM_SLOP;
+    return readerPageGestureIsHorizontal(x - this.startX, y - this.startY, horizontalSlop);
+  }
+
+  replaceLease(oldPointerId: number, end: (id: number) => void, start: (id: number) => boolean): boolean {
+    end(oldPointerId);
+    return start(this.pointerId);
+  }
+}
+
+export type ReaderPageGestureAdmission = 'admitted' | 'preparing' | 'bookmark-unavailable';
+
+/** Both a newly claimed and a held gesture use the same presentation gate. */
+export function readerPageGestureAdmission(state: ReaderPageGestureState,
+  canStartTurn: (direction: ReaderPageTurnDirection) => boolean,
+  canStartBookmark: () => boolean): ReaderPageGestureAdmission {
+  if (state.owner === 'horizontalPage' && state.direction !== undefined && !canStartTurn(state.direction)) {
+    return 'preparing';
+  }
+  if (state.owner === 'bookmark' && !canStartBookmark()) return 'bookmark-unavailable';
+  return 'admitted';
+}
+
+/** Maps missing, reset and stalled native timestamps into one gesture clock. */
+export class ReaderPageInputClock {
+  private initialized: boolean = false;
+  private lastNativeMs: number = -1;
+  private lastReceivedMs: number = 0;
+  private nativeReceivedMs: number = 0;
+  private timeMs: number = 0;
+  private nativeOffsetMs: number = 0;
+  private rebase: boolean = false;
+  resetVelocity: boolean = false;
+
+  sample(timestampNs: number, receivedMs: number): number {
+    const valid = Number.isFinite(timestampNs) && timestampNs >= 0;
+    const nativeMs = valid ? timestampNs / 1_000_000 : -1;
+    const received = !Number.isFinite(receivedMs) ? this.lastReceivedMs :
+      this.initialized ? Math.max(receivedMs, this.lastReceivedMs) : receivedMs;
+    const receiveDelta = received - this.lastReceivedMs;
+    const repeated = valid && nativeMs === this.lastNativeMs;
+    const repeatAge = received - this.nativeReceivedMs;
+    // Coalesced samples within a frame can legitimately share a timestamp.
+    const stalled = repeated && (this.rebase || repeatAge >= 16 || (nativeMs === 0 && receiveDelta > 0));
+    this.resetVelocity = !valid;
+    if (!this.initialized) {
+      this.initialized = true;
+      this.timeMs = valid ? nativeMs : received;
+      this.rebase = !valid;
+    } else if (!valid || (this.lastNativeMs >= 0 && nativeMs < this.lastNativeMs) || stalled) {
+      this.timeMs += stalled && !this.rebase ? repeatAge : receiveDelta;
+      this.rebase = true;
+      this.resetVelocity = true;
+    } else if (this.rebase) {
+      this.timeMs += receiveDelta;
+      this.nativeOffsetMs = this.timeMs - nativeMs;
+      this.rebase = false;
+      this.resetVelocity = true;
+    } else {
+      this.timeMs = Math.max(this.timeMs, nativeMs + this.nativeOffsetMs);
+    }
+    if (valid && !repeated) {
+      this.lastNativeMs = nativeMs;
+      this.nativeReceivedMs = received;
+    }
+    this.lastReceivedMs = received;
+    return this.timeMs;
+  }
+}
+
+/**
+ * The physical reader stage is a rendering choice owned by the reading host.
+ * Keeping the decision pure prevents route/overlay state from selecting a
+ * different renderer as a side effect. The stage component remains mounted by
+ * LocalReadingExperience and retains its existing identity rules.
+ */
+export type ReaderRenderStageKind = 'continuous' | 'paged';
+
+export function readerRenderStageKind(navigationMode: string, hasContinuousContent: boolean): ReaderRenderStageKind {
+  return navigationMode === 'continuous' && hasContinuousContent ? 'continuous' : 'paged';
+}
+
+/**
+ * Pure capability projection for the optional native book-turn surface.
+ * `mountSurface` deliberately remains true after a runtime failure so the
+ * persistent native surface is not detached during an unrelated transition;
+ * `simulationActive` controls whether the surface receives visible content.
+ */
+export interface ReaderBookTurnRuntimeSpec {
+  simulationActive: boolean;
+  mountSurface: boolean;
+}
+
+export function readerBookTurnRuntimeSpec(
+  navigationMode: string,
+  pageTransition: string,
+  reduceMotion: boolean,
+  runtimeFailed: boolean,
+): ReaderBookTurnRuntimeSpec {
+  const requested = navigationMode === 'paged' && pageTransition === 'simulation' && !reduceMotion;
+  return {
+    simulationActive: requested && !runtimeFailed,
+    mountSurface: requested,
+  };
+}

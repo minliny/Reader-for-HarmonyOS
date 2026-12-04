@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import type { UIContext } from '@ohos.arkui.UIContext';
@@ -18,7 +19,6 @@ import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmissio
 import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 
 export interface ReaderChapterAcquisitionScope {

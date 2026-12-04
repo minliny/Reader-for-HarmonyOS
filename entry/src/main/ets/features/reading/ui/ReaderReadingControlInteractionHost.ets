@@ -33,7 +33,7 @@ import type { ReaderReadingContentMutationHost } from './ReaderReadingContentMut
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
-import { readerRenderStageKind } from './ReaderRenderStageSpec';
+import { readerRenderStageKind } from './ReaderPageGestureState';
 import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 
 type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;

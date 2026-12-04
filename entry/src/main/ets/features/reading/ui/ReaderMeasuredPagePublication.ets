@@ -1,3 +1,4 @@
+import { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   admitMeasuredPageEnd,
@@ -38,9 +39,8 @@ import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapsho
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
-import { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReaderNativeParagraphResources } from './ReaderNativeParagraph';
-import { ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, ReaderReadingMeasurementSurface, ReaderReverseParagraphMeasurement } from './ReaderReadingMeasurementNative';
+import { type MeasurementParagraph, ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, ReaderReadingMeasurementSurface, ReaderReverseParagraphMeasurement } from './ReaderReadingMeasurementNative';
 import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
 import { ReadingSurfacePageFragment } from './ReadingSurface';

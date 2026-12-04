@@ -35,7 +35,7 @@ import {
   readerBrightnessTrackWidth,
   sampleBrightnessOverscroll,
   sampleBrightnessSunVisual,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderBrightnessRailMotion.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderBrightnessSession.ts';
 
 test('readerBrightnessNormalized clamps endpoints and handles non-finite input', () => {
   assert.equal(readerBrightnessNormalized(READER_CONTROL_BRIGHTNESS_MIN), 0);

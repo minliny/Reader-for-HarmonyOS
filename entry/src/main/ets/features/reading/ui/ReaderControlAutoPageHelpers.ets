@@ -1,14 +1,14 @@
 import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
-import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import {
+  type ReaderAutoPageStatus,
   READER_AUTO_PAGE_FULL_MAX_MINUTES,
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_MINUTES,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SECONDS,
   READER_AUTO_PAGE_FULL_MAX_SECONDS,
-} from './ReaderAutoPageFullState';
+} from './ReaderAutoPageState';
 import {
   readerControlActor,
   readerControlLerp,

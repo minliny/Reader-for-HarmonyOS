@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderReadingMountHostPort } from './ReaderReadingHostContracts';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -15,7 +16,6 @@ import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,
   type ReaderMaterializedChapterContext,
 } from '../presentation/ReaderPagePresentationModels';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 

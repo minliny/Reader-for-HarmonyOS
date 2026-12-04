@@ -13,8 +13,8 @@ import {
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
-} from './ReaderAutoPageFullState';
-import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
+  type ReaderAutoPageStatus,
+} from './ReaderAutoPageState';
 import type { ReaderControlForm } from './ReaderControlSessionState';
 import { readerControlPlaybackSourceKind } from './ReaderControlPlaybackGeometry';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';

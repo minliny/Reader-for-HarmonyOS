@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
@@ -25,23 +26,27 @@ import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderAutoPageState } from './ReaderAutoPageState';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
-import { cancelReaderPagePan, createReaderPageGestureState,
-  type ReaderPageGesturePhase, type ReaderPageTurnDirection } from './ReaderPageGestureState';
+import {
+  cancelReaderPagePan, createReaderPageGestureState, readerBookTurnRuntimeSpec,
+  type ReaderBookTurnRuntimeSpec, type ReaderPageGesturePhase, type ReaderPageTurnDirection,
+} from './ReaderPageGestureState';
 import { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import { ReaderPageTurnNativeHost, ReaderPageTurnTextureGate, ReaderPageTurnTextureGeometry } from './ReaderPageTurnNativeHost';
+import {
+  ReaderPageTurnNativeHost,
+  ReaderPageTurnTextureGate,
+  ReaderPageTurnTextureGeometry,
+  ReaderPageTurnPresentation,
+} from './ReaderPageTurnNativeHost';
 import { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
 import { ReaderPageTurnSettlementHost, type ReaderPageTurnDeferredEffects,
   type ReaderSettledPageOrigin } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderAdjacentPageEvidence, ReaderPageTurnTarget } from './ReaderPhysicalPaginationOwner';
 import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
 import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
-import { readerBookTurnRuntimeSpec, type ReaderBookTurnRuntimeSpec } from './ReaderRenderStageSpec';
 import type { ReaderSessionCapsuleSnapshot } from './ReaderSessionCapsuleModel';
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 export interface ReaderPageTurnRuntimeScene {
   readonly lifecycle: () => number;

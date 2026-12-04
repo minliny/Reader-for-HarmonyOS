@@ -37,8 +37,8 @@ import {
   READER_AUTO_PAGE_FULL_MIN_MINUTES,
   READER_AUTO_PAGE_FULL_MIN_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
-} from './ReaderAutoPageFullState';
-import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
+  type ReaderAutoPageStatus,
+} from './ReaderAutoPageState';
 import { readerControlLerp, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
   readerControlAutoPageTimerValue,

@@ -4,9 +4,8 @@ import {
   formatReaderPageBottomProgress,
   ReaderPageChromeSnapshot,
   ReaderPageOrdinal,
+  readerPageSurfaceIdentity, readerPageTextureIdentity,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderPageChromeModel.ts';
-import { readerPageSurfaceIdentity, readerPageTextureIdentity }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderPageTurnIdentities.ts';
 import { ReaderSessionMorphMeasurements, ReaderSessionMorphSourceMeasurement }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionMorphState.ts';
 

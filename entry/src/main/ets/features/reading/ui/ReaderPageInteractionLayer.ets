@@ -18,13 +18,7 @@ import {
   type ReaderPageTapIntent,
   type ReaderPageTurnDirection,
   type ReaderPageTurnOutcome,
-} from './ReaderPageGestureState';
-import { READER_ACTION_MIN_TARGET } from '../../../ui/controls/ReaderActionAccessibility';
-import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
-import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { READER_PAGED_INPUT_SCOPE, type LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
-import { ReaderPageInputClock } from './ReaderPageInputClock';
-import {
+  ReaderPageInputClock,
   ReaderPagePalmCandidate,
   readerPageCanOfferPalmHandoff,
   readerPageGestureAdmission,
@@ -33,7 +27,11 @@ import {
   readerPagePointerGeometryValueMatches,
   readerPagePointerLocalCoordinate,
   readerPageSystemOwnsPointer,
-} from './ReaderPagePointerInput';
+} from './ReaderPageGestureState';
+import { READER_ACTION_MIN_TARGET } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
+import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import { READER_PAGED_INPUT_SCOPE, type LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 
 /** Tap and long press share the frozen HarmonyOS 500ms boundary. */
 export const READER_PAGE_TAP_MAX_DURATION_MS = READER_PAGE_GESTURE_LONG_PRESS_MS;

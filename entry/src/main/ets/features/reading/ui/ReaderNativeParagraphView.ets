@@ -2,7 +2,7 @@ import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFee
 import { ReaderNativeParagraphController, ReaderNativeParagraphRecipe, ReaderNativeParagraphResource, ReaderNativeParagraphPosition, readerNativeParagraphResource } from './ReaderNativeParagraph';
 import { ReaderDynamicHighlightRect, readerHighlightCanvasColor, readerLocalHighlightProjection } from './ReaderDynamicHighlight';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
-import { readerSelectedOriginalText } from './ReaderTextSelectionProjection';
+import { readerSelectedOriginalText } from './ReaderTextSelectionPolicy';
 import { readerSelectionShareAnchor, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { copyReaderSelection } from '../application/ReadingPlatformBridge';
 import { readerNativeTextGeometryKey } from './ReaderNativeTextMeasurement';

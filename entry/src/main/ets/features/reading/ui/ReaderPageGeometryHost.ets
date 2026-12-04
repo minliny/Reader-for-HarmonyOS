@@ -1,4 +1,10 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
+import type { MeasureOptions } from '@ohos.measure';
+import {
+  type ReaderTextStyle,
+  TYPE_READER_IMMERSIVE_TIME,
+  TYPE_READER_IMMERSIVE_TOP_TITLE,
+} from '../../../ui/foundation/ReaderTypography';
 import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
@@ -13,12 +19,56 @@ import {
   resolveReaderPageChromeLayout,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
-import {
-  measureReaderPageChromeText,
-  readerPageChromeTopTextStyle,
-  readerPageChromeTopTitleStyle,
-} from './ReaderPageChromeTextMeasurement';
 import { READER_PAGE_CHROME_TOP_ROW_PADDING_VP, resolveReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+
+// Only font metrics are shared, never page/bookmark state. The bounded cache
+// serves both page-owned chrome rasters and the live bookmark overlay.
+const readerPageChromeTextMeasurements: Map<string, Size> = new Map<string, Size>();
+
+export function measureReaderPageChromeText(text: string, style: ReaderTextStyle,
+  layout: ReaderReadingLayoutSnapshot, context: UIContext): Size {
+  const cache = readerPageChromeTextMeasurements;
+  if (text.length === 0) {
+    return { width: 0, height: 0 };
+  }
+  const key = JSON.stringify([text, style.fontSizeFp, style.fontFamily,
+    style.fontWeight, style.lineHeightFp, style.letterSpacingFp, layout.systemFontScale,
+    context.px2vp(1), context.fp2px(1)]);
+  const cached = cache.get(key);
+  if (cached !== undefined) {
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
+  }
+  const options: MeasureOptions = {
+    textContent: text,
+    fontSize: style.fontSizeFp,
+    fontFamily: style.fontFamily,
+    fontWeight: style.fontWeight,
+    letterSpacing: style.letterSpacingFp,
+  };
+  const automatic = style.lineHeightFp === undefined ? context.getMeasureUtils().measureTextSize(options) : undefined;
+  const widthPx = automatic === undefined ? context.getMeasureUtils().measureText(options) : Number(automatic.width ?? 0);
+  const measured: Size = {
+    width: Math.max(0, context.px2vp(widthPx)),
+    height: automatic === undefined ?
+      Math.max(0, context.px2vp(context.fp2px(style.lineHeightFp ?? style.fontSizeFp))) :
+      Math.max(0, context.px2vp(Number(automatic.height ?? 0))),
+  };
+  if (cache.size >= 64) {
+    for (const oldest of cache.keys()) {
+      cache.delete(oldest);
+      break;
+    }
+  }
+  cache.set(key, measured);
+  return measured;
+}
+
+export function readerPageTitleTrackHeight(context: UIContext): number {
+  const style = TYPE_READER_IMMERSIVE_TOP_TITLE;
+  return context.px2vp(context.fp2px((style.lineHeightFp ?? style.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES));
+}
 
 const READER_BOOKMARK_REST_CONTENT_GAP_VP = 4;
 const READER_BOOKMARK_HINT_BODY_GAP_VP = 6;
@@ -50,7 +100,7 @@ export class ReaderPageGeometryHost {
 
   readingLayout(width: number, height: number, metrics: ReaderWindowMetricsSnapshot, expanded: boolean,
     settings: ReaderSettingsSnapshot, margin: number, measureFooter: () => number,
-    getUIContext: () => UIContext, bookTitle: () => string, clockText: () => string): ReaderReadingLayoutSnapshot {
+    getUIContext: () => UIContext, clockText: () => string): ReaderReadingLayoutSnapshot {
     const cutout = settings.extendIntoCutout;
     const hideStatusBar = settings.hideStatusBar === true;
     const hideNavigationBar = settings.hideNavigationBar === true;
@@ -71,11 +121,8 @@ export class ReaderPageGeometryHost {
       undefined, 0, 0, wide, margin, footerHeight, hideNavigationBar);
     if (metrics.ready && layout.pageChromeTopRegionHeight > 0) {
       const context = getUIContext();
-      const topStyle = readerPageChromeTopTextStyle(layout, context);
-      const topTitleStyle = readerPageChromeTopTitleStyle();
-      const titleTrackHeight = context.px2vp(context.fp2px(
-        (topTitleStyle.lineHeightFp ?? topTitleStyle.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES));
-      const clock = measureReaderPageChromeText(clockText(), topStyle, layout, context);
+      const titleTrackHeight = readerPageTitleTrackHeight(context);
+      const clock = measureReaderPageChromeText(clockText(), TYPE_READER_IMMERSIVE_TIME, layout, context);
       const informationHeight = Math.max(titleTrackHeight, clock.height);
       const statusOrigin = Math.max(0, metrics.statusBarRect.top);
       const cutoutBand = metrics.statusBarCutoutRect.height > 0 && metrics.statusBarCutoutRect.top > statusOrigin;
@@ -132,10 +179,6 @@ export class ReaderPageGeometryHost {
     return hideStatusBar ? layout.pageChromeVisualSafeTop : this.bookmarkFeedbackTopBoundary(layout);
   }
 
-  bookmarkPullPaperTop(layout: ReaderReadingLayoutSnapshot, hideStatusBar: boolean): number {
-    return this.bookmarkRibbonPaperTop(layout, hideStatusBar);
-  }
-
   bookmarkPullHintTopInset(layout: ReaderReadingLayoutSnapshot, hideStatusBar: boolean): number {
     if (!hideStatusBar) return 0;
     const metrics = layout.pageChromeStatusMetrics;
@@ -149,10 +192,9 @@ export class ReaderPageGeometryHost {
 
   bookmarkCornerLayout(layout: ReaderReadingLayoutSnapshot, context: UIContext,
     bookTitle: string, clockText: string, settings: ReaderSettingsSnapshot): ReaderPageChromeLayoutSnapshot {
-    const topStyle = readerPageChromeTopTextStyle(layout, context);
-    const topTitleStyle = readerPageChromeTopTitleStyle();
-    const titleTrackHeight = context.px2vp(context.fp2px(
-      (topTitleStyle.lineHeightFp ?? topTitleStyle.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES));
+    const topStyle = TYPE_READER_IMMERSIVE_TIME;
+    const topTitleStyle = TYPE_READER_IMMERSIVE_TOP_TITLE;
+    const titleTrackHeight = readerPageTitleTrackHeight(context);
     const key = JSON.stringify([bookTitle, clockText, layout.viewportWidth,
       layout.viewportHeight, layout.contentTop, layout.contentLeft, layout.contentRight, layout.systemFontScale,
       layout.pageChromeVisualSafeTop, layout.pageChromeVisualSafeLeft, layout.pageChromeVisualSafeRight,

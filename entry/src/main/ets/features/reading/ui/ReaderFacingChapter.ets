@@ -1,5 +1,5 @@
-import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import type { ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';

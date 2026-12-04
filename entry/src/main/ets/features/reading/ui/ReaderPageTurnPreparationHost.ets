@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { lastVisibleReadingScalar } from '../application/ReadingChapterOpening';
@@ -6,7 +7,6 @@ import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex
 import { readingChapterLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { PreparedReaderPageTurn, ReaderMaterializedChapterContext,
   ReaderPageTurnPreparation } from '../presentation/ReaderPagePresentationModels';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { ReaderPagePreparationQueue, type ReaderPagePreparationAttempt } from './ReaderPagePreparationCoordinator';
 import type { ReaderPageTurnNativeHost } from './ReaderPageTurnNativeHost';

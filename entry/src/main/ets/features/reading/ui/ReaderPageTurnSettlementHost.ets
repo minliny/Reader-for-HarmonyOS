@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import curves from '@ohos.curves';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -20,11 +21,10 @@ import { PreparedReaderPageTurn, type ReaderAutomaticPageStart,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import { BOOK_TURN_PROFILE_AUTOMATIC, BOOK_TURN_PROFILE_MANUAL, BOOK_TURN_PROFILE_RAPID } from './BookTurnPresentationSession';
 import { bookTurnInput, stopBookTurnMotion } from './BookTurnMotionState';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderDeferredControlMinimum } from './ReaderControlMinimumState';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { completeReaderPageGestureSettlement, type ReaderPageTurnDirection } from './ReaderPageGestureState';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
+import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReadingPageTurnRenderSnapshot, ReadingPageTurnRenderUpdate } from './ReadingRenderSnapshots';
 import type { ReaderPageTurnOrigin, ReaderTtsFollowLease } from './ReaderTtsPageFollow';

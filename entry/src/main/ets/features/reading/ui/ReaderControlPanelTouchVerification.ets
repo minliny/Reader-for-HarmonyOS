@@ -12,7 +12,7 @@ import type { ReaderControlRuntime, ReaderControlRuntimeUpdate } from './ReaderC
 import type { ReaderControlLocation, ReaderControlSessionState } from './ReaderControlSessionState';
 import { ReaderControlVerificationMotion, type ReaderControlVerificationLayoutInputs } from './ReaderControlVerificationMotion';
 import type { ReaderControlVerificationOrigin, ReaderControlVerificationRequest } from './ReaderControlVerificationSession';
-import { ReaderPageInputClock } from './ReaderPageInputClock';
+import { ReaderPageInputClock } from './ReaderPageGestureState';
 
 export interface ReaderControlTouchVerificationHost {
   readonly facts: () => ReaderControlPanelFacts;

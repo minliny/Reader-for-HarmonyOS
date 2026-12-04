@@ -8,7 +8,6 @@ import curves from '@ohos.curves';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { ReaderSourceSwitchReveal } from '../presentation/ReaderSourceSwitchReveal';
-import { createReaderSourceSwitchWash } from './ReaderSourceSwitchWash';
 import { SOURCE_SWITCH_VISUAL } from '../../../ui/patterns/SourceSwitchVisual';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import { SourceSwitchCompletionOverlay } from '../../../app/composition/SourceSwitchCompletionOverlayBridge';
@@ -207,9 +206,9 @@ export class ReadingSourceSwitchOverlayHost {
       duration: READER_FEEDBACK_EXTENDED_MS,
     }, current);
     if (scope.reducedMotion()) return;
+    const from = 1 - SOURCE_SWITCH_VISUAL.readerEnterFromOpacity;
+    scope.publishOpacity(from);
     if (!readerTransitionFrameSamplingEnabled()) {
-      const from = 1 - SOURCE_SWITCH_VISUAL.readerEnterFromOpacity;
-      scope.publishOpacity(from);
       scope.uiContext().animateTo({
         duration: SOURCE_SWITCH_VISUAL.readerEnterDurationMs,
         curve: curves.cubicBezierCurve(SOURCE_SWITCH_VISUAL.easingX1, SOURCE_SWITCH_VISUAL.easingY1,
@@ -222,7 +221,11 @@ export class ReadingSourceSwitchOverlayHost {
       });
       return;
     }
-    const animator = createReaderSourceSwitchWash(scope.uiContext, scope.publishOpacity);
+    const animator = scope.uiContext().createAnimator({
+      duration: SOURCE_SWITCH_VISUAL.readerEnterDurationMs,
+      easing: `cubic-bezier(${SOURCE_SWITCH_VISUAL.easingX1},${SOURCE_SWITCH_VISUAL.easingY1},${SOURCE_SWITCH_VISUAL.easingX2},${SOURCE_SWITCH_VISUAL.easingY2})`,
+      delay: 0, fill: 'forwards', direction: 'normal', iterations: 1, begin: from, end: 0,
+    });
     this.animator = animator;
     animator.onFrame = (opacity: number): void => {
       if (this.animator !== animator) return;

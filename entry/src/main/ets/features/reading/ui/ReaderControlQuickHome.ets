@@ -34,7 +34,7 @@ import {
   type ReaderBrightnessAutoTransition, type ReaderBrightnessBoundaryEdge, type ReaderBrightnessSunVisual,
   readerBrightnessAutoImpulsePeak, readerBrightnessAutoRingTargetDiameter, readerBrightnessAutoScale,
   readerBrightnessTrackWidth, sampleBrightnessOverscroll, sampleBrightnessSunVisual,
-} from './ReaderBrightnessRailMotion';
+} from './ReaderBrightnessSession';
 import { readableReaderDirectoryEntries } from '../presentation/ReaderDirectoryProjection';
 import {
   commitReaderControlPendingProgress, createReaderControlPendingProgressState,

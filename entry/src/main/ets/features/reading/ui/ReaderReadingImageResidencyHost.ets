@@ -1,3 +1,5 @@
+import type { MeasurementParagraph } from './ReaderReadingMeasurementNative';
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { hasKnownReadingImageGeometry, type ReadingChapterWindow, type ReadingSessionChapter,
@@ -7,14 +9,13 @@ import { ReaderReadingImageResources, sameReaderReadingImageResource, sameReadin
 import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
+import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type {
   ReaderReadingMountHostPort as ReaderReadingMountHost,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
 } from './ReaderReadingHostContracts';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
-import type { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 
 export interface ReaderReadingImageResidencyOwners {
