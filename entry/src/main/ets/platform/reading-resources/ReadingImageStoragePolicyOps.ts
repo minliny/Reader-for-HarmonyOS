@@ -92,7 +92,20 @@ export function assertMangaPolicyCurrentOps(
 
 export async function loadStoragePolicyOps(ctx: ReadingImageStoragePolicyContext): Promise<void> {
   const s = ctx.state;
-  if (s.storagePolicyReady === undefined) s.storagePolicyReady = readStoragePolicyOps(ctx);
+  if (s.storagePolicyReady === undefined) {
+    let auxFailed = false;
+    const work = readStoragePolicyOps(ctx, (): void => { auxFailed = true; });
+    s.storagePolicyReady = work;
+    try { await work; }
+    catch (error) {
+      if (s.storagePolicyReady === work) s.storagePolicyReady = undefined;
+      throw error;
+    }
+    if (auxFailed && s.storagePolicyReady === work) {
+      s.storagePolicyReady = undefined;
+    }
+    return;
+  }
   const work = s.storagePolicyReady;
   try { await work; }
   catch (error) {
@@ -127,21 +140,31 @@ export async function readLegacyStoragePolicySnapshotOps(
   }
 }
 
-async function readStoragePolicyOps(ctx: ReadingImageStoragePolicyContext): Promise<void> {
+async function readStoragePolicyOps(
+  ctx: ReadingImageStoragePolicyContext,
+  onAuxFailure?: () => void,
+): Promise<void> {
   const aux = ctx.auxStorage?.();
   if (aux !== undefined && aux.isAttached()) {
-    const auxPolicy = await aux.getPolicy();
-    if (auxPolicy !== undefined && auxPolicy.updatedAtMs > 0) {
-      if (auxPolicy.maxBytes >= 128 * 1024 * 1024 && auxPolicy.maxBytes < MANGA_CACHE_BUDGET_MAX_BYTES) {
-        ctx.state.configuredCacheLimitBytes = auxPolicy.maxBytes;
-      }
-      if (auxPolicy.maxAgeMs !== undefined) {
-        const days = Math.floor(auxPolicy.maxAgeMs / (24 * 60 * 60 * 1000));
-        if (Number.isSafeInteger(days) && days >= 1 && days <= 365) {
-          ctx.state.configuredCleanupTtlSeconds = days * 24 * 60 * 60;
+    try {
+      const auxPolicy = await aux.getPolicy();
+      if (auxPolicy !== undefined && auxPolicy.updatedAtMs > 0) {
+        if (auxPolicy.maxBytes >= 128 * 1024 * 1024 && auxPolicy.maxBytes < MANGA_CACHE_BUDGET_MAX_BYTES) {
+          ctx.state.configuredCacheLimitBytes = auxPolicy.maxBytes;
+        } else if (auxPolicy.maxBytes >= MANGA_CACHE_BUDGET_MAX_BYTES) {
+          ctx.state.configuredCacheLimitBytes = undefined;
         }
+        if (auxPolicy.maxAgeMs !== undefined) {
+          const days = Math.floor(auxPolicy.maxAgeMs / (24 * 60 * 60 * 1000));
+          if (Number.isSafeInteger(days) && days >= 1 && days <= 365) {
+            ctx.state.configuredCleanupTtlSeconds = days * 24 * 60 * 60;
+          }
+        }
+        return;
       }
-      return;
+    } catch (error) {
+      onAuxFailure?.();
+      console.warn('[ReadingImageStoragePolicyOps] aux.getPolicy failed, falling back to storage-policy.json:', String(error));
     }
   }
   const legacy = await readLegacyStoragePolicySnapshotOps(ctx.filesDir(), (): boolean => !ctx.state.closed);
@@ -160,15 +183,15 @@ export async function persistStoragePolicyOps(
   await ctx.enqueueMangaPolicy(async (): Promise<void> => {
     const s = ctx.state;
     if (s.closed) throw new Error('MANGA_CACHE_CLOSED');
-    const directory = `${readerHostFilesDirectory(ctx.filesDir())}/reader-offline`;
-    await ensureDirectory(directory);
-    await ctx.writeAtomicBytes(`${directory}/storage-policy.json`, new util.TextEncoder().encodeInto(
-      JSON.stringify({ version: 1, limitMb, cleanupAfterDays })));
     const aux = ctx.auxStorage?.();
     if (aux !== undefined && aux.isAttached()) {
       const maxBytes = limitMb === undefined ? MANGA_CACHE_BUDGET_MAX_BYTES : limitMb * 1024 * 1024;
       await aux.setPolicy(maxBytes, cleanupAfterDays * 24 * 60 * 60 * 1000);
     }
+    const directory = `${readerHostFilesDirectory(ctx.filesDir())}/reader-offline`;
+    await ensureDirectory(directory);
+    await ctx.writeAtomicBytes(`${directory}/storage-policy.json`, new util.TextEncoder().encodeInto(
+      JSON.stringify({ version: 1, limitMb, cleanupAfterDays })));
     s.configuredCacheLimitBytes = limitMb === undefined ? undefined : limitMb * 1024 * 1024;
     s.configuredCleanupTtlSeconds = cleanupAfterDays * 24 * 60 * 60;
     s.mangaLastForegroundCheck = 0;
@@ -331,6 +354,7 @@ async function evictAuxImageCacheOps(ctx: ReadingImageStoragePolicyContext, reas
     (): boolean => !ctx.state.closed,
     (): Promise<LegacyPolicySnapshot | undefined> => readLegacyStoragePolicySnapshotOps(ctx.filesDir(), (): boolean => !ctx.state.closed),
     MANGA_CACHE_BUDGET_MAX_BYTES,
+    unlink,
   );
   const capacity = await ctx.mangaStorageCapacity();
   const ttlSeconds = ctx.state.configuredCleanupTtlSeconds ?? MANGA_READ_TTL_SECONDS;

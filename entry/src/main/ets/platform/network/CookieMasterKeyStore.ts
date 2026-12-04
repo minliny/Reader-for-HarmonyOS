@@ -108,31 +108,39 @@ async function queryAssetMasterKey(aliasBytes: Uint8Array): Promise<string | und
 
 async function resolveMasterKeyHex(scope: ReaderPublicFixtureId | null | undefined): Promise<string> {
   const aliasBytes = scopedAliasBytes(scope);
+  // Non-NOT_FOUND errors from queryAssetMasterKey must propagate so we never
+  // fall back to an ephemeral key when an existing persisted key is unreadable.
+  const existing = await queryAssetMasterKey(aliasBytes);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const generatedBytes = await generateRandomKeyBytes();
+  const attrs = new Map<asset.Tag, asset.Value>();
+  attrs.set(asset.Tag.ALIAS, aliasBytes);
+  attrs.set(asset.Tag.SECRET, generatedBytes);
+  attrs.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_POWERED_ON);
+  attrs.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.THROW_ERROR);
   try {
-    const existing = await queryAssetMasterKey(aliasBytes);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const generatedBytes = await generateRandomKeyBytes();
-    const attrs = new Map<asset.Tag, asset.Value>();
-    attrs.set(asset.Tag.ALIAS, aliasBytes);
-    attrs.set(asset.Tag.SECRET, generatedBytes);
-    attrs.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_POWERED_ON);
-    attrs.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.THROW_ERROR);
+    await asset.add(attrs);
+    return bytesToHex(generatedBytes);
+  } catch (addError) {
+    // Handle concurrent first-run creation by re-querying; only fall back to
+    // an ephemeral in-memory key when the key is NOT_FOUND and initial
+    // creation persistence is unavailable (e.g. unit tests without AssetStore).
     try {
-      await asset.add(attrs);
-      return bytesToHex(generatedBytes);
-    } catch (addError) {
-      // Handle concurrent first-run creation by re-querying the persisted key.
       const raced = await queryAssetMasterKey(aliasBytes);
       if (raced !== undefined) {
         return raced;
       }
-      throw addError as Error;
+    } catch (requeryError) {
+      if (assetErrorCode(addError) === asset.ErrorCode.DUPLICATED) {
+        throw requeryError as Error;
+      }
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key persistence unavailable; using ephemeral in-memory key: %{private}s', errorMessageOf(requeryError));
+      return bytesToHex(generatedBytes);
     }
-  } catch (error) {
-    hilog.warn(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key unavailable; using ephemeral in-memory key: %{private}s', errorMessageOf(error));
-    return bytesToHex(await generateRandomKeyBytes());
+    hilog.warn(LOG_DOMAIN, LOG_TAG, 'AssetStore cookie master key persistence unavailable; using ephemeral in-memory key: %{private}s', errorMessageOf(addError));
+    return bytesToHex(generatedBytes);
   }
 }
 

@@ -85,6 +85,8 @@ export class CookieSessionStore {
   private auxMigrationPromise: Promise<void> | null = null;
   private auxMigrationBackend: CookieAuxBackend | undefined = undefined;
   private auxWriteQueue: Promise<void> = Promise.resolve();
+  private readonly pendingAuxDeletes = new Map<string, { scope: string; domain: string; path: string; name: string }>();
+  private readonly pendingAuxUpserts = new Map<string, StoredCookie>();
   private creationSequence: number = Date.now();
   private readonly sessionGenerations: Map<string, number> = new Map();
 
@@ -144,20 +146,24 @@ export class CookieSessionStore {
         },
       );
       // Flush any persistent cookies created in memory prior to backend attach.
-      const preAttachPersistent: JsonObject[] = [];
+      // Only remove each cookie from memory AFTER its aux.cookie.upsertBatch slice commits.
+      const preAttachCookies: StoredCookie[] = [];
       const now = Date.now();
       for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
         const item = this.cookies[index];
         if (item.expiresAtMs !== null && item.expiresAtMs > now) {
-          preAttachPersistent.push(this.toAuxCookieInput(item));
-          this.removeCookieAt(index);
+          preAttachCookies.push(item);
         } else if (item.expiresAtMs !== null) {
           this.removeCookieAt(index);
         }
       }
-      for (let start = 0; start < preAttachPersistent.length; start += MAX_PERSISTED_COOKIES) {
-        const slice = preAttachPersistent.slice(start, Math.min(preAttachPersistent.length, start + MAX_PERSISTED_COOKIES));
-        await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
+      for (let start = 0; start < preAttachCookies.length; start += MAX_PERSISTED_COOKIES) {
+        const sliceCookies = preAttachCookies.slice(start, Math.min(preAttachCookies.length, start + MAX_PERSISTED_COOKIES));
+        const sliceInputs = sliceCookies.map((item: StoredCookie): JsonObject => this.toAuxCookieInput(item));
+        await backend.request('aux.cookie.upsertBatch', { cookies: sliceInputs, nowMs: now });
+        for (const committed of sliceCookies) {
+          this.removeMemoryCookieObject(committed);
+        }
       }
     }).catch((error: Error): void => {
       if (this.auxMigrationPromise === migrationTask) {
@@ -172,9 +178,14 @@ export class CookieSessionStore {
   }
 
   async flush(): Promise<void> {
-    await this.auxWriteQueue.catch((): void => {
-      // Flush waits for queued writes to settle; individual callers handle their own errors.
-    });
+    const backend = this.auxBackend;
+    if (backend !== undefined && (this.pendingAuxDeletes.size > 0 || this.pendingAuxUpserts.size > 0)) {
+      await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, Date.now()));
+    } else {
+      await this.auxWriteQueue.catch((): void => {
+        // Flush waits for queued writes to settle; individual callers handle their own errors.
+      });
+    }
   }
 
   sessionGeneration(sessionId: string): number {
@@ -191,6 +202,7 @@ export class CookieSessionStore {
     const matchedMap = new Map<string, StoredCookie>();
     const backend = this.auxBackend;
     if (backend !== undefined) {
+      await this.tryFlushPendingAuxOps(backend, now);
       const requestPath = parsed.pathname.length === 0 ? '/' : parsed.pathname;
       const result = await backend.request('aux.cookie.query', {
         scope: normalizedSessionId,
@@ -200,10 +212,13 @@ export class CookieSessionStore {
         nowMs: now,
       });
       for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
-        if (this.cookieMatchesUrl(cookie, parsed, now)) {
+        const fullKey = this.fullCookieKey(cookie.sessionId, cookie.domain, cookie.path, cookie.name);
+        if (!this.pendingAuxDeletes.has(fullKey) && this.cookieMatchesUrl(cookie, parsed, now)) {
           matchedMap.set(this.cookieIdentityKey(cookie), cookie);
         }
       }
+      this.overlayPendingAuxUpserts(normalizedSessionId, matchedMap, (cookie: StoredCookie): boolean =>
+        this.cookieMatchesUrl(cookie, parsed, now));
     }
     for (const cookie of (this.cookiesBySession.get(normalizedSessionId) ?? [])) {
       if (this.cookieMatchesUrl(cookie, parsed, now)) {
@@ -233,8 +248,13 @@ export class CookieSessionStore {
     const observed: JsonObject[] = [];
     const now = Date.now();
     const backend = this.auxBackend;
-    const auxUpserts: JsonObject[] = [];
-    const auxDeletes: Array<{ scope: string; domain: string; path: string; name: string }> = [];
+    const finalOps = new Map<string, {
+      kind: 'delete';
+      item: { scope: string; domain: string; path: string; name: string };
+    } | {
+      kind: 'upsert';
+      cookie: StoredCookie;
+    }>();
 
     for (const header of setCookieHeaders) {
       const parsed = this.parseSetCookie(normalizedSessionId, parsedUrl, header);
@@ -244,15 +264,22 @@ export class CookieSessionStore {
       let accepted = true;
       try {
         if (backend !== undefined) {
+          const fullKey = this.fullCookieKey(normalizedSessionId, parsed.domain, parsed.path, parsed.name);
           this.removeMemoryCookieByKey(normalizedSessionId, parsed.domain, parsed.path, parsed.name);
           if (parsed.expiresAtMs !== null && parsed.expiresAtMs <= now) {
-            auxDeletes.push({ scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name });
+            finalOps.set(fullKey, {
+              kind: 'delete',
+              item: { scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name },
+            });
           } else if (parsed.expiresAtMs === null) {
             this.upsertInMemory(parsed, now);
-            auxDeletes.push({ scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name });
+            finalOps.set(fullKey, {
+              kind: 'delete',
+              item: { scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name },
+            });
           } else {
             this.assertCookieShape(parsed);
-            auxUpserts.push(this.toAuxCookieInput(parsed));
+            finalOps.set(fullKey, { kind: 'upsert', cookie: parsed });
           }
         } else {
           this.upsertInMemory(parsed, now);
@@ -266,19 +293,24 @@ export class CookieSessionStore {
       }
     }
 
-    if (backend !== undefined && (auxDeletes.length > 0 || auxUpserts.length > 0)) {
+    if (backend !== undefined && finalOps.size > 0) {
+      for (const entry of Array.from(finalOps.entries())) {
+        const fullKey = entry[0];
+        const op = entry[1];
+        if (op.kind === 'delete') {
+          this.pendingAuxUpserts.delete(fullKey);
+          this.pendingAuxDeletes.set(fullKey, op.item);
+        } else {
+          this.pendingAuxDeletes.delete(fullKey);
+          this.pendingAuxUpserts.set(fullKey, op.cookie);
+        }
+      }
       try {
-        await this.enqueueAuxWrite(async (): Promise<void> => {
-          for (const item of auxDeletes) {
-            await backend.request('aux.cookie.delete', item);
-          }
-          for (let start = 0; start < auxUpserts.length; start += MAX_PERSISTED_COOKIES) {
-            const slice = auxUpserts.slice(start, Math.min(auxUpserts.length, start + MAX_PERSISTED_COOKIES));
-            await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
-          }
-        });
+        await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
       } catch (error) {
-        hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store persistence failed: %{private}s', errorMessageOf(error));
+        // Uncommitted ops remain in pendingAuxDeletes/pendingAuxUpserts so reads see
+        // the latest response cookies and subsequent ops retry persistence.
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store persistence failed; queued retryable fallback: %{private}s', errorMessageOf(error));
       }
     }
     return observed;
@@ -316,6 +348,7 @@ export class CookieSessionStore {
 
     const backend = this.auxBackend;
     if (backend !== undefined) {
+      await this.tryFlushPendingAuxOps(backend, now);
       const queryParams: JsonObject = { scope: sessionId, nowMs: now };
       if (requestedName !== null && requestedName.trim().length > 0) {
         queryParams['name'] = requestedName.trim();
@@ -330,10 +363,12 @@ export class CookieSessionStore {
       }
       const result = await backend.request('aux.cookie.query', queryParams);
       for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
-        if (matchesFilter(cookie)) {
+        const fullKey = this.fullCookieKey(cookie.sessionId, cookie.domain, cookie.path, cookie.name);
+        if (!this.pendingAuxDeletes.has(fullKey) && matchesFilter(cookie)) {
           matchedMap.set(this.cookieIdentityKey(cookie), cookie);
         }
       }
+      this.overlayPendingAuxUpserts(sessionId, matchedMap, matchesFilter);
     }
 
     for (const cookie of (this.cookiesBySession.get(sessionId) ?? [])) {
@@ -408,20 +443,21 @@ export class CookieSessionStore {
 
     const backend = this.auxBackend;
     if (backend !== undefined) {
+      const fullKey = this.fullCookieKey(sessionId, domain, path, name);
       this.removeMemoryCookieByKey(sessionId, domain, path, name);
       if (expiresAtMs !== null && expiresAtMs <= now) {
-        await this.enqueueAuxWrite((): Promise<void> =>
-          backend.request('aux.cookie.delete', { scope: sessionId, domain, path, name }).then((): void => {}));
+        this.pendingAuxUpserts.delete(fullKey);
+        this.pendingAuxDeletes.set(fullKey, { scope: sessionId, domain, path, name });
+        await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
       } else if (expiresAtMs === null) {
         this.upsertInMemory(cookie, now);
-        await this.enqueueAuxWrite((): Promise<void> =>
-          backend.request('aux.cookie.delete', { scope: sessionId, domain, path, name }).then((): void => {}));
+        this.pendingAuxUpserts.delete(fullKey);
+        this.pendingAuxDeletes.set(fullKey, { scope: sessionId, domain, path, name });
+        await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
       } else {
-        await this.enqueueAuxWrite((): Promise<void> =>
-          backend.request('aux.cookie.upsertBatch', {
-            cookies: [this.toAuxCookieInput(cookie)],
-            nowMs: now,
-          }).then((): void => {}));
+        this.pendingAuxDeletes.delete(fullKey);
+        this.pendingAuxUpserts.set(fullKey, cookie);
+        await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
       }
     } else {
       this.upsertInMemory(cookie, now);
@@ -448,6 +484,16 @@ export class CookieSessionStore {
     }
     const backend = this.auxBackend;
     if (backend !== undefined) {
+      for (const entry of Array.from(this.pendingAuxDeletes.entries())) {
+        if (entry[1].scope === normalized) {
+          this.pendingAuxDeletes.delete(entry[0]);
+        }
+      }
+      for (const entry of Array.from(this.pendingAuxUpserts.entries())) {
+        if (entry[1].sessionId === normalized) {
+          this.pendingAuxUpserts.delete(entry[0]);
+        }
+      }
       await this.enqueueAuxWrite((): Promise<void> =>
         backend.request('aux.cookie.clear', { scope: normalized }).then((): void => {}));
     }
@@ -463,15 +509,19 @@ export class CookieSessionStore {
     const merged = new Map<string, StoredCookie>();
     const backend = this.auxBackend;
     if (backend !== undefined) {
+      await this.tryFlushPendingAuxOps(backend, now);
       const result = await backend.request('aux.cookie.query', {
         scope: normalizedSessionId,
         nowMs: now,
       });
       for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
-        if (cookie.expiresAtMs === null || cookie.expiresAtMs > now) {
+        const fullKey = this.fullCookieKey(cookie.sessionId, cookie.domain, cookie.path, cookie.name);
+        if (!this.pendingAuxDeletes.has(fullKey) && (cookie.expiresAtMs === null || cookie.expiresAtMs > now)) {
           merged.set(this.cookieIdentityKey(cookie), cookie);
         }
       }
+      this.overlayPendingAuxUpserts(normalizedSessionId, merged, (cookie: StoredCookie): boolean =>
+        cookie.expiresAtMs === null || cookie.expiresAtMs > now);
     }
     for (const cookie of (this.cookiesBySession.get(normalizedSessionId) ?? [])) {
       if (cookie.expiresAtMs === null || cookie.expiresAtMs > now) {
@@ -531,7 +581,13 @@ export class CookieSessionStore {
     }
     const now = Date.now();
     const backend = this.auxBackend;
-    const auxDeletes: Array<{ scope: string; domain: string; path: string; name: string }> = [];
+    const finalOps = new Map<string, {
+      kind: 'delete';
+      item: { scope: string; domain: string; path: string; name: string };
+    } | {
+      kind: 'upsert';
+      cookie: StoredCookie;
+    }>();
 
     for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
       const cookie = this.cookies[index];
@@ -544,11 +600,14 @@ export class CookieSessionStore {
     }
     if (backend !== undefined) {
       for (const seed of seeds) {
-        auxDeletes.push({ scope: normalizedSessionId, domain: seed.domain, path: seed.path, name: seed.name });
+        const fullKey = this.fullCookieKey(normalizedSessionId, seed.domain, seed.path, seed.name);
+        finalOps.set(fullKey, {
+          kind: 'delete',
+          item: { scope: normalizedSessionId, domain: seed.domain, path: seed.path, name: seed.name },
+        });
       }
     }
 
-    const auxUpserts: JsonObject[] = [];
     for (const record of observed) {
       try {
         const domain = this.normalizeDomain(record.domain);
@@ -579,14 +638,21 @@ export class CookieSessionStore {
         };
         if (backend !== undefined) {
           this.assertCookieShape(cookie);
+          const fullKey = this.fullCookieKey(normalizedSessionId, domain, path, cookie.name);
           this.removeMemoryCookieByKey(normalizedSessionId, domain, path, cookie.name);
           if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
-            auxDeletes.push({ scope: normalizedSessionId, domain, path, name: cookie.name });
+            finalOps.set(fullKey, {
+              kind: 'delete',
+              item: { scope: normalizedSessionId, domain, path, name: cookie.name },
+            });
           } else if (cookie.expiresAtMs === null) {
             this.upsertInMemory(cookie, now);
-            auxDeletes.push({ scope: normalizedSessionId, domain, path, name: cookie.name });
+            finalOps.set(fullKey, {
+              kind: 'delete',
+              item: { scope: normalizedSessionId, domain, path, name: cookie.name },
+            });
           } else {
-            auxUpserts.push(this.toAuxCookieInput(cookie));
+            finalOps.set(fullKey, { kind: 'upsert', cookie });
           }
         } else {
           this.upsertInMemory(cookie, now);
@@ -598,23 +664,19 @@ export class CookieSessionStore {
       }
     }
 
-    if (backend !== undefined && (auxDeletes.length > 0 || auxUpserts.length > 0)) {
-      await this.enqueueAuxWrite(async (): Promise<void> => {
-        const upsertedKeys = new Set<string>();
-        for (const item of auxUpserts) {
-          upsertedKeys.add(`${String(item['scope'])}|${String(item['domain'])}|${String(item['path'])}|${String(item['name'])}`);
+    if (backend !== undefined && finalOps.size > 0) {
+      for (const entry of Array.from(finalOps.entries())) {
+        const fullKey = entry[0];
+        const op = entry[1];
+        if (op.kind === 'delete') {
+          this.pendingAuxUpserts.delete(fullKey);
+          this.pendingAuxDeletes.set(fullKey, op.item);
+        } else {
+          this.pendingAuxDeletes.delete(fullKey);
+          this.pendingAuxUpserts.set(fullKey, op.cookie);
         }
-        for (const item of auxDeletes) {
-          const key = `${item.scope}|${item.domain}|${item.path}|${item.name}`;
-          if (!upsertedKeys.has(key)) {
-            await backend.request('aux.cookie.delete', item);
-          }
-        }
-        for (let start = 0; start < auxUpserts.length; start += MAX_PERSISTED_COOKIES) {
-          const slice = auxUpserts.slice(start, Math.min(auxUpserts.length, start + MAX_PERSISTED_COOKIES));
-          await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
-        }
-      });
+      }
+      await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
     }
   }
 
@@ -626,6 +688,74 @@ export class CookieSessionStore {
       // Error propagates to the returned `run` promise.
     });
     return run;
+  }
+
+  private async tryFlushPendingAuxOps(backend: CookieAuxBackend, now: number): Promise<void> {
+    if (this.pendingAuxDeletes.size === 0 && this.pendingAuxUpserts.size === 0) {
+      return;
+    }
+    try {
+      await this.enqueueAuxWrite((): Promise<void> => this.flushPendingAuxOps(backend, now));
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'pending cookie flush deferred: %{private}s', errorMessageOf(error));
+    }
+  }
+
+  private async flushPendingAuxOps(backend: CookieAuxBackend, now: number): Promise<void> {
+    if (this.auxBackend !== backend) {
+      return;
+    }
+    const deleteEntries = Array.from(this.pendingAuxDeletes.entries());
+    for (const entry of deleteEntries) {
+      const fullKey = entry[0];
+      const item = entry[1];
+      if (this.pendingAuxDeletes.get(fullKey) !== item) {
+        continue;
+      }
+      await backend.request('aux.cookie.delete', item);
+      if (this.pendingAuxDeletes.get(fullKey) === item) {
+        this.pendingAuxDeletes.delete(fullKey);
+      }
+    }
+    const upsertEntries = Array.from(this.pendingAuxUpserts.entries());
+    for (let start = 0; start < upsertEntries.length; start += MAX_PERSISTED_COOKIES) {
+      const slice = upsertEntries.slice(start, Math.min(upsertEntries.length, start + MAX_PERSISTED_COOKIES));
+      const sliceInputs: JsonObject[] = [];
+      for (const entry of slice) {
+        sliceInputs.push(this.toAuxCookieInput(entry[1]));
+      }
+      await backend.request('aux.cookie.upsertBatch', { cookies: sliceInputs, nowMs: now });
+      for (const entry of slice) {
+        if (this.pendingAuxUpserts.get(entry[0]) === entry[1]) {
+          this.pendingAuxUpserts.delete(entry[0]);
+        }
+      }
+    }
+  }
+
+  private overlayPendingAuxUpserts(
+    sessionId: string,
+    target: Map<string, StoredCookie>,
+    predicate: (cookie: StoredCookie) => boolean,
+  ): void {
+    for (const cookie of this.pendingAuxUpserts.values()) {
+      if (cookie.sessionId === sessionId && predicate(cookie)) {
+        target.set(this.cookieIdentityKey(cookie), cookie);
+      }
+    }
+  }
+
+  private fullCookieKey(sessionId: string, domain: string, path: string, name: string): string {
+    return JSON.stringify([sessionId, domain, path, name]);
+  }
+
+  private removeMemoryCookieObject(target: StoredCookie): void {
+    const globalIndex = this.cookies.indexOf(target);
+    if (globalIndex >= 0) {
+      this.removeCookieAt(globalIndex);
+      return;
+    }
+    this.removeCookieFromSessionBucket(target);
   }
 
   private toAuxCookieInput(cookie: StoredCookie): JsonObject {

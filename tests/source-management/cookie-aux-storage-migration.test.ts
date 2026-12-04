@@ -7,7 +7,10 @@ import { test } from 'node:test';
 
 type AssetRecordMap = Map<string, Uint8Array>;
 
-function installCookieTestEnvironment(assetRecords: AssetRecordMap, options: { assetThrows?: boolean } = {}) {
+function installCookieTestEnvironment(
+  assetRecords: AssetRecordMap,
+  options: { assetThrows?: boolean; queryThrows?: boolean; addThrows?: boolean } = {},
+) {
   const portModules = new Map<string, string>([
     ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
     ['@ohos.url', `export default { URL: { parseURL(raw) { return new URL(raw); } } };`],
@@ -44,11 +47,12 @@ function installCookieTestEnvironment(assetRecords: AssetRecordMap, options: { a
       const ErrorCode = { NOT_FOUND: 24000002, DUPLICATED: 24000003 };
       const keyOf = (bytes) => new globalThis.TextDecoder().decode(bytes);
       const getRecords = () => globalThis.__testAssetRecords;
-      const shouldThrow = () => globalThis.__testAssetThrows === true;
+      const shouldQueryThrow = () => globalThis.__testAssetThrows === true || globalThis.__testAssetQueryThrows === true;
+      const shouldAddThrow = () => globalThis.__testAssetThrows === true || globalThis.__testAssetAddThrows === true;
       export default {
         Tag, ReturnType, Accessibility, ConflictResolution, ErrorCode,
         async query(q) {
-          if (shouldThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
+          if (shouldQueryThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
           const alias = keyOf(q.get(Tag.ALIAS));
           const val = getRecords().get(alias);
           if (!val) throw Object.assign(new Error('not found'), { code: ErrorCode.NOT_FOUND });
@@ -57,7 +61,7 @@ function installCookieTestEnvironment(assetRecords: AssetRecordMap, options: { a
           return [item];
         },
         async add(attrs) {
-          if (shouldThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
+          if (shouldAddThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
           const alias = keyOf(attrs.get(Tag.ALIAS));
           const conflict = attrs.get(Tag.CONFLICT_RESOLUTION);
           if (conflict === ConflictResolution.THROW_ERROR && getRecords().has(alias)) {
@@ -66,7 +70,7 @@ function installCookieTestEnvironment(assetRecords: AssetRecordMap, options: { a
           getRecords().set(alias, new Uint8Array(attrs.get(Tag.SECRET)));
         },
         async remove(q) {
-          if (shouldThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
+          if (shouldQueryThrow() || shouldAddThrow()) throw Object.assign(new Error('asset unavailable'), { code: 24000001 });
           const alias = keyOf(q.get(Tag.ALIAS));
           if (!getRecords().delete(alias)) {
             throw Object.assign(new Error('not found'), { code: ErrorCode.NOT_FOUND });
@@ -78,6 +82,8 @@ function installCookieTestEnvironment(assetRecords: AssetRecordMap, options: { a
 
   (globalThis as Record<string, unknown>)['__testAssetRecords'] = assetRecords;
   (globalThis as Record<string, unknown>)['__testAssetThrows'] = options.assetThrows === true;
+  (globalThis as Record<string, unknown>)['__testAssetQueryThrows'] = options.queryThrows === true;
+  (globalThis as Record<string, unknown>)['__testAssetAddThrows'] = options.addThrows === true;
 
   return registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -105,7 +111,21 @@ test('CookieMasterKeyStore generates once in AssetStore, reuses existing key, an
     hooks.deregister();
   }
 
-  const throwingHooks = installCookieTestEnvironment(new Map(), { assetThrows: true });
+  const queryErrorHooks = installCookieTestEnvironment(new Map(), { queryThrows: true });
+  try {
+    const { loadOrCreateCookieMasterKeyHex } = await import(
+      `../../entry/src/main/ets/platform/network/CookieMasterKeyStore.ts?queryfail=${Date.now()}`
+    );
+    await assert.rejects(
+      () => loadOrCreateCookieMasterKeyHex(null),
+      /asset unavailable/,
+      'non-NOT_FOUND AssetStore query failure must fail closed rather than issuing a wrong ephemeral key',
+    );
+  } finally {
+    queryErrorHooks.deregister();
+  }
+
+  const addErrorHooks = installCookieTestEnvironment(new Map(), { addThrows: true });
   try {
     const { loadOrCreateCookieMasterKeyHex } = await import(
       `../../entry/src/main/ets/platform/network/CookieMasterKeyStore.ts?fallback=${Date.now()}`
@@ -115,7 +135,7 @@ test('CookieMasterKeyStore generates once in AssetStore, reuses existing key, an
     assert.match(fallback1, /^[0-9a-f]{64}$/);
     assert.equal(fallback2, fallback1);
   } finally {
-    throwingHooks.deregister();
+    addErrorHooks.deregister();
   }
 });
 
@@ -304,6 +324,147 @@ test('CookieSessionStore losslessly migrates legacy 512-chunk AssetStore jar to 
     const afterClear = await store.cookieHeader('src-gamma', 'https://gamma.example/home');
     assert.equal(afterClear, '');
     assert.ok(auxCalls.some((c) => c.method === 'aux.cookie.clear' && c.params['scope'] === 'src-gamma'));
+  } finally {
+    hooks.deregister();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('Cookie aux store preserves data across AssetStore errors, aux failures, and same-response Set-Cookie overrides', async () => {
+  const records: AssetRecordMap = new Map();
+  const encoder = new TextEncoder();
+  const futureExpiry = Date.now() + 86_400_000;
+  const legacyPayload = encoder.encode(JSON.stringify({
+    formatVersion: 1,
+    cookies: [
+      {
+        sessionId: 'src-retry',
+        name: 'auth',
+        value: 'preserved-secret',
+        domain: 'retry.example.com',
+        path: '/',
+        expiresAtMs: futureExpiry,
+        secure: true,
+        httpOnly: true,
+        sameSite: 'Lax',
+        hostOnly: true,
+        createdAt: 1000,
+      },
+    ],
+  }));
+  const legacyGeneration = 'gen-retry-01';
+  records.set(`reader.cookie.sessions.v1#${legacyGeneration}/0`, legacyPayload);
+  records.set(
+    'reader.cookie.sessions.v1',
+    encoder.encode(JSON.stringify({
+      formatVersion: 2,
+      generation: legacyGeneration,
+      chunkCount: 1,
+    })),
+  );
+
+  const hooks = installCookieTestEnvironment(records, { queryThrows: true });
+  const tempDir = mkdtempSync(join(tmpdir(), 'reader-cookie-retry-test-'));
+  const markerPath = join(tempDir, '.aux-cookies-migrated.v1');
+  try {
+    const { CookieSessionStore } = await import(
+      `../../entry/src/main/ets/platform/network/CookieSessionStore.ts?retry=${Date.now()}`
+    );
+    const auxTable = new Map<string, Record<string, unknown>>();
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    let failUpsert = false;
+
+    const cookieKey = (c: Record<string, unknown>): string =>
+      `${String(c['scope'])}|${String(c['domain'])}|${String(c['path'])}|${String(c['name'])}`;
+
+    const store = new CookieSessionStore();
+    // Finding #3: Pre-attach persistent cookie survives failed initial migration and flushes on retry.
+    await store.storeResponseCookies('src-pre', 'https://pre.example.com/', [
+      `pre=val1; Path=/; Max-Age=3600`,
+    ]);
+
+    store.attachAuxBackend({
+      hasMigrationMarker: async () => existsSync(markerPath),
+      writeMigrationMarker: async () => { writeFileSync(markerPath, 'migrated-v1\n'); },
+      async request(method: string, params: Record<string, unknown>) {
+        calls.push({ method, params });
+        if (method === 'aux.cookie.upsertBatch') {
+          if (failUpsert) {
+            throw new Error('aux db temporarily busy');
+          }
+          for (const item of (params['cookies'] as Array<Record<string, unknown>>)) {
+            auxTable.set(cookieKey(item), item);
+          }
+          return { data: { upsertedCount: (params['cookies'] as unknown[]).length } };
+        }
+        if (method === 'aux.cookie.query') {
+          const out = Array.from(auxTable.values()).filter((r) => r['scope'] === params['scope']);
+          return { data: { cookies: out } };
+        }
+        if (method === 'aux.cookie.delete') {
+          return { data: { deleted: auxTable.delete(cookieKey(params)) } };
+        }
+        if (method === 'aux.cookie.clear') {
+          auxTable.clear();
+          return { data: { removedCount: 0 } };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    });
+
+    // Finding #1: Non-NOT_FOUND AssetStore read error aborts migration WITHOUT writing sentinel.
+    await assert.rejects(() => store.ensureAuxReady(), /asset unavailable/);
+    assert.equal(existsSync(markerPath), false, 'sentinel must NOT be written when AssetStore read fails');
+
+    // Clear query error, but fail aux.cookie.upsertBatch once to test Finding #3 pre-attach retention.
+    (globalThis as Record<string, unknown>)['__testAssetQueryThrows'] = false;
+    failUpsert = true;
+    await assert.rejects(() => store.ensureAuxReady(), /aux db temporarily busy/);
+    assert.equal(existsSync(markerPath), false, 'sentinel must NOT be written when upsertBatch fails');
+    const savedBackend = (store as unknown as { auxBackend: unknown }).auxBackend;
+    store.detachAuxBackend();
+    assert.equal(await store.cookieHeader('src-pre', 'https://pre.example.com/'), 'pre=val1');
+    store.attachAuxBackend(savedBackend as never);
+
+    // Recover aux.cookie.upsertBatch -> both legacy AssetStore cookies AND pre-attach cookie migrate.
+    failUpsert = false;
+    await store.ensureAuxReady();
+    assert.equal(existsSync(markerPath), true);
+    assert.equal(await store.cookieHeader('src-retry', 'https://retry.example.com/'), 'auth=preserved-secret');
+    assert.equal(await store.cookieHeader('src-pre', 'https://pre.example.com/'), 'pre=val1');
+
+    // Finding #4: Same-response overrides preserve final effective op (create then delete -> delete only; delete then create -> upsert).
+    calls.length = 0;
+    await store.storeResponseCookies('src-ord', 'https://ord.example.com/', [
+      'sid=first; Path=/; Max-Age=3600',
+      'sid=; Path=/; Max-Age=0',
+      'reborn=; Path=/; Max-Age=0',
+      'reborn=alive; Path=/; Max-Age=3600',
+    ]);
+    assert.equal(auxTable.has('src-ord|ord.example.com|/|sid'), false);
+    assert.equal(auxTable.get('src-ord|ord.example.com|/|reborn')?.['value'], 'alive');
+    assert.equal(calls.some((c) => c.method === 'aux.cookie.delete' && c.params['name'] === 'sid'), true);
+    assert.equal(
+      calls.some((c) =>
+        c.method === 'aux.cookie.upsertBatch' &&
+        (c.params['cookies'] as Array<Record<string, unknown>>).some((k) => k['name'] === 'sid'),
+      ),
+      false,
+      'sid overridden by Max-Age=0 in the same response must not be upserted',
+    );
+
+    // Finding #5: Aux upsert failure keeps persistent cookie readable via fallback and flushes when Core recovers.
+    failUpsert = true;
+    const observed = await store.storeResponseCookies('src-fb', 'https://fb.example.com/', [
+      'tok=fallback-value; Path=/; Max-Age=3600',
+    ]);
+    assert.equal(observed.length, 1);
+    assert.equal(await store.cookieHeader('src-fb', 'https://fb.example.com/'), 'tok=fallback-value');
+    assert.equal(auxTable.has('src-fb|fb.example.com|/|tok'), false);
+
+    failUpsert = false;
+    assert.equal(await store.cookieHeader('src-fb', 'https://fb.example.com/'), 'tok=fallback-value');
+    assert.equal(auxTable.get('src-fb|fb.example.com|/|tok')?.['value'], 'fallback-value');
   } finally {
     hooks.deregister();
     rmSync(tempDir, { recursive: true, force: true });

@@ -523,10 +523,14 @@ export async function removeMangaGrantOps(
       for (const file of matching) if (!file.external && file.path.endsWith('/manga-identity.json')) {
         await ctx.unlinkIfPresent(file.path);
       }
-      if (removedPaths.length > 0 && ctx.deleteAuxCachePaths !== undefined) {
-        await ctx.deleteAuxCachePaths(removedPaths);
-      }
       removed = true;
+      if (removedPaths.length > 0 && ctx.deleteAuxCachePaths !== undefined) {
+        try {
+          await ctx.deleteAuxCachePaths(removedPaths);
+        } catch (error) {
+          console.warn('[ReadingImageMangaEvictionOps] aux delete failed after manga physical removal:', String(error));
+        }
+      }
     });
   } catch (_) { removed = false; }
   finally {

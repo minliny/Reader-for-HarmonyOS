@@ -77,7 +77,7 @@ async function readRecordSecret(scope: ReaderPublicFixtureId | null | undefined,
     if (errorCode(error) === asset.ErrorCode.NOT_FOUND) {
       return null;
     }
-    return null;
+    throw error as Error;
   }
 }
 
@@ -166,8 +166,8 @@ async function hasMigrationMarker(
       if (await markers.hasMarker()) {
         return true;
       }
-    } catch (_) {
-      // Fall back to AssetStore sentinel check if file marker read failed.
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie migration marker read failed; checking AssetStore sentinel');
     }
   }
   const sentinel = await readRecordSecret(scope, ASSET_MIGRATED_SENTINEL_ALIAS);

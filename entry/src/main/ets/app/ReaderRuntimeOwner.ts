@@ -1153,6 +1153,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const imageBackend: ImageCacheAuxBackend = {
       request: requestAux,
       migrationMarkerPath: `${dataDirectory}/.aux-image-cache-backfilled.v1`,
+      pendingUnlinksPath: `${dataDirectory}/.aux-image-pending-unlinks.json`,
     };
     this.auxCookieBackend = cookieBackend;
     this.auxImageBackend = imageBackend;

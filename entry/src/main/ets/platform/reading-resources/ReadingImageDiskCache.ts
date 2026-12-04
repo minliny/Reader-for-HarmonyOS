@@ -247,6 +247,7 @@ export class ReadingImageDiskCache {
       (): Promise<LegacyPolicySnapshot | undefined> =>
         readLegacyStoragePolicySnapshotOps(this.context.filesDir, (): boolean => !this.storageState.closed),
       MANGA_CACHE_BUDGET_MAX_BYTES,
+      (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
     );
   }
 
@@ -434,11 +435,13 @@ export class ReadingImageDiskCache {
       deleteAuxCachePaths: async (absPaths: string[]): Promise<void> => {
         if (!this.auxStorage.isAttached()) return;
         const rootDir = this.rootDirectory();
+        const relPaths: string[] = [];
         for (const absPath of absPaths) {
           const relPath = toRelativeBlobPath(rootDir, absPath);
-          if (relPath !== undefined) {
-            await this.auxStorage.deleteEntries({ cacheKey: relPath, includePinned: true }, rootDir);
-          }
+          if (relPath !== undefined) relPaths.push(relPath);
+        }
+        if (relPaths.length > 0) {
+          await this.auxStorage.syncDeleteKeys(relPaths);
         }
       },
     };
@@ -740,10 +743,8 @@ export class ReadingImageDiskCache {
     const rootDir = this.rootDirectory();
     const relPath = toRelativeBlobPath(rootDir, path);
     if (relPath === undefined) return;
-    const existing = await this.auxStorage.getEntry(relPath, true);
-    if (existing !== undefined) return;
     const contentHash = await sha256Bytes(bytes);
-    await this.auxStorage.putEntry(
+    await this.auxStorage.syncHit(
       {
         cacheKey: relPath,
         url: identity.imageUrl,
@@ -883,7 +884,7 @@ export class ReadingImageDiskCache {
         const relPath = toRelativeBlobPath(rootDir, path);
         if (relPath !== undefined) {
           const contentHash = digest ?? await sha256Bytes(payload);
-          await this.auxStorage.putEntry(
+          await this.auxStorage.syncPut(
             {
               cacheKey: relPath,
               url: requestedIdentity.imageUrl,
@@ -918,13 +919,6 @@ export class ReadingImageDiskCache {
       this.verifiedDigests.remove(path);
       await this.unlinkIfPresent(path);
       await this.unlinkIfPresent(`${path}.sha256`);
-      if (this.auxStorage.isAttached()) {
-        const rootDir = this.rootDirectory();
-        const relPath = toRelativeBlobPath(rootDir, path);
-        if (relPath !== undefined) {
-          await this.auxStorage.deleteEntries({ cacheKey: relPath, includePinned: true }, rootDir);
-        }
-      }
       // Do not permit a corrupt migrated resource to be loaded again from v1.
       const legacyDirectory = await this.legacyChapterDirectory(requestedIdentity);
       const manifest = await this.readValidManifest(legacyDirectory, LEGACY_CACHE_FORMAT_VERSION);
@@ -932,6 +926,12 @@ export class ReadingImageDiskCache {
       if (manifest !== undefined && sameChapterIdentity(manifest, requestedIdentity) &&
         hasUnambiguousLegacyResourceIdentity(requestedIdentity) && manifest.resourceHashes.indexOf(hash) >= 0) {
         await this.unlinkIfPresent(`${legacyDirectory}/${hash}.bin`);
+      }
+      if (this.auxStorage.isAttached()) {
+        const relPath = toRelativeBlobPath(this.rootDirectory(), path);
+        if (relPath !== undefined) {
+          await this.auxStorage.syncDeleteKeys([relPath]);
+        }
       }
     }); } finally { unpin(); }
   }
@@ -1112,13 +1112,6 @@ export class ReadingImageDiskCache {
     // Record/recover the exact text clear before inspecting historical manga
     // owners: an ownership I/O failure must retain the durable pending intent.
     if (await this.isMangaBook(sourceId, bookId)) await this.maintainMangaStorage('clear', { sourceId, bookId });
-    if (this.auxStorage.isAttached()) {
-      await this.auxStorage.deleteEntries(
-        { sourceId, bookId, includePinned: true },
-        this.rootDirectory(),
-        (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-      );
-    }
   }
 
   /** Core and the download coordinator revoke the exact text consumer first.
@@ -1132,32 +1125,16 @@ export class ReadingImageDiskCache {
     await this.enqueueBookMutation(key, async (): Promise<void> => {
       if (captured !== undefined) {
         await this.clearCapturedTextFiles(sourceId, bookId, chapterIndex, captured, current);
-        if (this.auxStorage.isAttached()) {
-          const rootDir = this.rootDirectory();
-          for (const file of captured) {
-            const relPath = toRelativeBlobPath(rootDir, file.path);
-            if (relPath !== undefined && relPath.endsWith('.bin')) {
-              await this.auxStorage.deleteEntries({ cacheKey: relPath, includePinned: true }, rootDir);
-            }
-          }
-        }
         return;
       }
       await ensureDirectory(`${this.rootDirectory()}/.clear`);
       const marker = `${await this.clearMarkerPath(sourceId, bookId)}.chapter-${chapterIndex}`;
       await this.writeAtomicBytes(marker, new util.TextEncoder().encodeInto('clear'));
       await this.finishPendingChapterClears(sourceId, bookId);
-      if (this.auxStorage.isAttached()) {
-        await this.auxStorage.deleteEntries(
-          { sourceId, bookId, chapterIndex, includePinned: true },
-          this.rootDirectory(),
-          (absPath: string): Promise<void> => this.unlinkIfPresent(absPath),
-        );
-      }
     });
   }
 
-  private clearOpsContext(): ReadingImageClearOpsContext {
+  private clearOpsContext(onUnlinkedBlob?: (absPath: string) => void): ReadingImageClearOpsContext {
     return {
       rootDirectory: (): string => this.rootDirectory(),
       legacyRootDirectory: (): string => this.legacyRootDirectory(),
@@ -1168,20 +1145,45 @@ export class ReadingImageDiskCache {
       writeAtomicBytes: (path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> =>
         this.writeAtomicBytes(path, bytes, isCurrent),
       unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
+      onUnlinkedBlob,
     };
   }
 
   private async clearCapturedTextFiles(sourceId: string, bookId: string, chapterIndex: number,
     captured: ReadingImageCleanupFile[], current?: () => boolean): Promise<void> {
-    await clearCapturedTextFilesOps(this.clearOpsContext(), sourceId, bookId, chapterIndex, captured, current);
+    const deletedRelPaths: string[] = [];
+    const rootDir = this.rootDirectory();
+    await clearCapturedTextFilesOps(this.clearOpsContext((absPath: string): void => {
+      const relPath = toRelativeBlobPath(rootDir, absPath);
+      if (relPath !== undefined) deletedRelPaths.push(relPath);
+    }), sourceId, bookId, chapterIndex, captured, current);
+    if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
+      await this.auxStorage.syncDeleteKeys(deletedRelPaths);
+    }
   }
 
   private async finishPendingChapterClears(sourceId: string, bookId: string): Promise<void> {
-    await finishPendingChapterClearsOps(this.clearOpsContext(), sourceId, bookId);
+    const deletedRelPaths: string[] = [];
+    const rootDir = this.rootDirectory();
+    await finishPendingChapterClearsOps(this.clearOpsContext((absPath: string): void => {
+      const relPath = toRelativeBlobPath(rootDir, absPath);
+      if (relPath !== undefined) deletedRelPaths.push(relPath);
+    }), sourceId, bookId);
+    if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
+      await this.auxStorage.syncDeleteKeys(deletedRelPaths);
+    }
   }
 
   private async finishPendingClear(sourceId: string, bookId: string): Promise<void> {
-    await finishPendingClearOps(this.clearOpsContext(), sourceId, bookId);
+    const deletedRelPaths: string[] = [];
+    const rootDir = this.rootDirectory();
+    await finishPendingClearOps(this.clearOpsContext((absPath: string): void => {
+      const relPath = toRelativeBlobPath(rootDir, absPath);
+      if (relPath !== undefined) deletedRelPaths.push(relPath);
+    }), sourceId, bookId);
+    if (deletedRelPaths.length > 0 && this.auxStorage.isAttached()) {
+      await this.auxStorage.syncDeleteKeys(deletedRelPaths);
+    }
   }
 
   private async ownsTextResource(identity: ReadingImageCacheIdentity): Promise<boolean> {
