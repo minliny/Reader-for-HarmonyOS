@@ -6,7 +6,7 @@ import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirect
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
-import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import type { ReaderReadingNavigationHost } from './ReaderReadingNavigationHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
@@ -121,7 +121,7 @@ export interface ReaderReadingNavigationPorts {
   chapterSelectionToken: () => number;
   advanceChapterSelectionToken: () => number;
   directoryOps: () => ReaderControlDirectoryOperationsHost;
-  chapterPresentation: () => ReaderReadingChapterPresentationHost;
+  pageChrome: () => ReaderReadingPresentationHost;
   acquisition: () => ReaderReadingChapterAcquisitionHost;
   firstPageAdmission: () => ReaderReadingMeasurementAdmissionHost;
   controlInteraction: () => ReaderReadingControlInteractionHost;

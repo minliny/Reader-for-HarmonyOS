@@ -165,7 +165,7 @@ export class ReaderReadingNavigationHost {
     // A slower chapter fetch cannot replace the newly selected chapter.
     this.ports.advanceChapterSelectionToken();
     const selection = this.ports.chapterSelectionToken();
-    this.ports.chapterPresentation().beginRetainedChapterPresentation(chapterIndex, lifecycle, selection);
+    this.ports.pageChrome().beginRetainedChapterPresentation(chapterIndex, lifecycle, selection);
     this.ports.acquisition().resetForChapterSelection();
     this.ports.publishSessionStatus({ loadingChapterIndex: { value: chapterIndex } });
     // A directory selection starts at the chapter's natural first scalar.
@@ -184,7 +184,7 @@ export class ReaderReadingNavigationHost {
     if (Number.isSafeInteger(anchor.requestId) && mount.hasConsumedBookmarkAnchor(anchor.requestId)) return;
     if (mount.gateway === undefined) {
       this.ports.advanceChapterSelectionToken();
-      this.ports.chapterPresentation().beginRetainedChapterPresentation(anchor.chapterIndex, mount.lifecycleToken, this.ports.chapterSelectionToken());
+      this.ports.pageChrome().beginRetainedChapterPresentation(anchor.chapterIndex, mount.lifecycleToken, this.ports.chapterSelectionToken());
       this.ports.acquisition().resetForChapterSelection();
       mount.hydration.armReadyDeadline(mount.lifecycleToken, this.ports.chapterSelectionToken());
       void mount.loadInitialReading(mount.lifecycleToken);
@@ -214,7 +214,7 @@ export class ReaderReadingNavigationHost {
   }
 
   loadAdmittedChapterSelection(request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void {
-    this.ports.chapterPresentation().beginRetainedChapterPresentation(request.chapterIndex, lifecycle, selection,
+    this.ports.pageChrome().beginRetainedChapterPresentation(request.chapterIndex, lifecycle, selection,
       request.refreshContent, request.positionContext, request.ttsOwner);
     const acquisition = this.ports.acquisition();
     acquisition.resetForChapterSelection(false, request.ttsOwner !== undefined);
@@ -233,7 +233,7 @@ export class ReaderReadingNavigationHost {
 
   restoreVerifiedControlSelection(display: ReaderControlSelectionDisplay,
     stored: ReaderControlSelectionStoredProgress): void {
-    this.ports.chapterPresentation().observeRetainedChapterCommit(display.context.chapter.chapterIndex,
+    this.ports.pageChrome().observeRetainedChapterCommit(display.context.chapter.chapterIndex,
       this.ports.mountHost().lifecycleToken, this.ports.chapterSelectionToken());
     const measured = this.ports.measuredPage();
     measured.restoreMaterializedChapterContext(display.context, true);
@@ -244,7 +244,7 @@ export class ReaderReadingNavigationHost {
     measured.desiredChapterProgress = stored.chapterProgress;
     this.ports.publishChromeState({ showChapterTitle: measured.isChapterFirstPageStart(stored.chapterOffset) });
     if (display.continuous) this.ports.surface().rebuildContinuousFragments(false, stored.chapterOffset);
-    this.ports.chapterPresentation().finishRetainedChapterPresentation(this.ports.mountHost().lifecycleToken, this.ports.chapterSelectionToken());
+    this.ports.pageChrome().finishRetainedChapterPresentation(this.ports.mountHost().lifecycleToken, this.ports.chapterSelectionToken());
     this.ports.publishPresentationPhase('ready');
     this.ports.turnRuntime().preparation.schedule();
     this.ports.readingProgress().admitCommittedProgress(stored);
@@ -268,7 +268,7 @@ export class ReaderReadingNavigationHost {
     const lifecycle = mount.lifecycleToken;
     this.ports.advanceChapterSelectionToken();
     const selection = this.ports.chapterSelectionToken();
-    this.ports.chapterPresentation().beginRetainedChapterPresentation(chapterIndex, lifecycle, selection);
+    this.ports.pageChrome().beginRetainedChapterPresentation(chapterIndex, lifecycle, selection);
     const acquisition = this.ports.acquisition();
     acquisition.resetForChapterSelection(true);
     this.ports.firstPageAdmission().markOrdinaryPageMeasurement(chapterIndex, this.ports.chapterSelectionToken(), mount.lifecycleToken);

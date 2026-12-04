@@ -27,7 +27,7 @@ import type {
   ReaderChapterRangeAcquisition,
   ReaderReadingChapterAcquisitionHost,
 } from './ReaderReadingChapterAcquisitionHost';
-import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { UIContext } from '@ohos.arkui.UIContext';
@@ -115,7 +115,7 @@ export interface ReaderReversePagePorts {
   readonly settlement: () => ReaderPageTurnSettlementHost;
   readonly input: () => ReaderPageTurnInputHost;
   readonly acquisition: () => ReaderReadingChapterAcquisitionHost;
-  readonly chapterPresentation: () => ReaderReadingChapterPresentationHost;
+  readonly chapterPresentation: () => ReaderReadingPresentationHost;
   readonly firstPage: () => ReaderReadingMeasurementAdmissionHost;
   readonly mounted: () => boolean;
   readonly selection: () => number;

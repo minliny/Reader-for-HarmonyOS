@@ -1,7 +1,7 @@
 import type { ReadingExitProgressCoordinator } from '../application/ReadingExitProgressCoordinator';
 import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
 import type { ReaderReadingMountHostPort as ReaderReadingMountHost } from './ReaderReadingHostContracts';
-import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
@@ -320,7 +320,7 @@ export interface ReaderNativeRecoveryActors {
   readonly playback: ReaderReadingPlaybackFlowHost;
   readonly runtime: () => ReaderPageTurnRuntimeHost;
   readonly directory: () => ReaderControlDirectoryOperationsHost;
-  readonly chapterPresentation: () => ReaderReadingChapterPresentationHost;
+  readonly chapterPresentation: () => ReaderReadingPresentationHost;
   readonly viewport: () => ReaderReadingViewportHost;
   readonly record: () => ReaderReadingRecordHost;
 }

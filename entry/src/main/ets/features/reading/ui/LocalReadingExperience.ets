@@ -17,7 +17,6 @@ import {
 import {
   type ReaderChapterAcquisitionScope, ReaderReadingChapterAcquisitionHost,
 } from './ReaderReadingChapterAcquisitionHost';
-import { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
 import { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
 import { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import { ReaderReadingNavigationHost } from './ReaderReadingNavigationHost';
@@ -27,7 +26,7 @@ import { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasuremen
 import {
   ReaderReadingMountHost, type ReaderReadingMountRoute, type ReaderReadingMountRoutes,
 } from './ReaderReadingMountHost';
-import { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
+import { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
 import { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
@@ -137,8 +136,8 @@ import { type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSetti
 import {
   buildBookmarkInteractionPorts, buildContentAndSurfacePorts, buildControlGeometryAdapters, buildControlInteractionAdapters,
   buildMountAndMountedSceneAdapters, buildMountedEntryScene, createAuxiliarySession, createChapterAcquisition,
-  createChapterPresentation, createDirectoryOperations, createFirstPageAdmission, createImageResidency,
-  createInputDevices, createMeasuredPage, createReadingPageChrome, createReadingPlayback, createReadingPreferences,
+  createDirectoryOperations, createFirstPageAdmission, createImageResidency,
+  createInputDevices, createMeasuredPage, createReadingPlayback, createReadingPreferences,
   createReadingProgress, createReadingRecovery, createSpeech, type ReaderReadingSessionInput,
 } from './ReaderReadingSessionComposition';
 export { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
@@ -470,7 +469,7 @@ export struct ReadingExperience {
     mountHost: (): ReaderReadingMountHost => this.mountHost,
     turnRuntime: (): ReaderPageTurnRuntimeHost => this.turnRuntime,
     measuredPage: (): ReaderMeasuredPagePublication => this.measuredPage,
-    pageChrome: (): ReaderReadingPageChromeHost => this.pageChrome,
+    pageChrome: (): ReaderReadingPresentationHost => this.pageChrome,
     surface: (): ReaderReadingSurfaceHost => this.surface,
     preferences: (): ReaderReadingPreferencesHost => this.preferences,
     controlDirectory: (): ReaderControlDirectorySession => this.controlDirectory,
@@ -482,7 +481,6 @@ export struct ReadingExperience {
     replacePanel: (): ReaderControlReplacePanel => this.replacePanel,
     quickSearchPublication: (): ReaderContentSearchPublication => this.quickSearchPublication,
     acquisition: (): ReaderReadingChapterAcquisitionHost => this.acquisition,
-    chapterPresentation: (): ReaderReadingChapterPresentationHost => this.chapterPresentation,
     firstPageAdmission: (): ReaderReadingMeasurementAdmissionHost => this.firstPageAdmission,
     firstPageSurfacePublication: (): ReaderFirstPageSurfacePublication => this.firstPageSurfacePublication,
     readingProgress: (): ReaderReadingProgressHost => this.readingProgress,
@@ -741,7 +739,7 @@ export struct ReadingExperience {
       autoPage: (): ReaderAutoPageCoordinator => this.playback.auto,
       bookmark: (): ReaderBookmarkInteractionHost => this.readerBookmark,
       observeChapterTransition: (chapter: number): void =>
-        this.chapterPresentation.observeChapterTransition(this.sourceId === LOCAL_READING_SOURCE_ID ? 'local' : 'cache', chapter),
+        this.pageChrome.observeChapterTransition(this.sourceId === LOCAL_READING_SOURCE_ID ? 'local' : 'cache', chapter),
       resumeAutomaticTurn: (): void => this.playback.auto.resumePendingTurn(),
       resumeSpeechFollow: (): void => this.playback.resumeTtsFollow(),
       invalidateSpeechFollow: (): void => this.playback.invalidateTtsFollow(),
@@ -856,11 +854,7 @@ export struct ReadingExperience {
   private readonly readingProgress: ReaderReadingProgressHost =
     createReadingProgress(this.portHost);
 
-  private readonly pageChrome: ReaderReadingPageChromeHost =
-    createReadingPageChrome(this.portHost);
-
-  private readonly chapterPresentation: ReaderReadingChapterPresentationHost =
-    createChapterPresentation(this.portHost, this.chapterWindow);
+  private readonly pageChrome: ReaderReadingPresentationHost = new ReaderReadingPresentationHost(this.portHost);
 
   private readonly readingViewport: ReaderReadingViewportHost =
     new ReaderReadingViewportHost(this.portHost);
@@ -914,7 +908,7 @@ export struct ReadingExperience {
     currentReadablePosition: (): number => this.navigation.readableChapterPosition(this.presentedControlChapterIndex()),
     currentChapter: (): number => this.presentedControlChapterIndex(),
     chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
-      (this.measuredPage.chapter === undefined && this.chapterPresentation.retainedChapterFrame() !== undefined),
+      (this.measuredPage.chapter === undefined && this.pageChrome.retainedChapterFrame() !== undefined),
     controlInputEnabled: (): boolean => this.controlInteraction.isControlInputEnabled(),
     controlObscured: (): boolean => this.controlObscured,
     chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
@@ -1050,7 +1044,7 @@ export struct ReadingExperience {
 
   private presentedControlChapterIndex(): number {
     return this.measuredPage.chapter?.chapterIndex ??
-      this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
+      this.pageChrome.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
   }
 
   private captureControlPlaybackPresentation(): ReaderControlPlaybackPresentation {

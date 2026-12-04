@@ -1,4 +1,3 @@
-import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
 import { ReaderReadingFailureSurface, type ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
@@ -28,7 +27,7 @@ import type { ReaderReadingControlInteractionHost } from './ReaderReadingControl
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
-import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
@@ -463,7 +462,7 @@ export class ReaderReadingSurfaceHost implements ReaderReadingSurfaceHostPort {
 
 export interface ReaderReadingInputDeviceActors {
   readonly sourceSwitch: ReadingSourceSwitchOverlayHost;
-  readonly chapterPresentation: ReaderReadingChapterPresentationHost;
+  readonly pageChrome: ReaderReadingPresentationHost;
   readonly geometry: ReaderControlGeometryHost;
   readonly recovery: ReaderReadingRecoveryHost;
   readonly selection: ReaderTextSelectionActivity;
@@ -512,7 +511,7 @@ export class ReaderReadingInputDevices {
 
   key(event: KeyEvent): boolean {
     const loading = this.actors.sourceSwitch.shouldShowPreparation() ||
-      this.actors.chapterPresentation.shouldShowChapterLoading() || this.view.session().phase !== 'ready';
+      this.actors.pageChrome.shouldShowChapterLoading() || this.view.session().phase !== 'ready';
     const action = readerHardwareKeyboardShortcut(event, {
       bodyOwnsInput: this.view.pageInputCurrent() && !this.view.windowOverlay() &&
         !this.view.sourceSwitchVisible() && this.view.sourceSwitchFailure().length === 0 &&
@@ -556,7 +555,7 @@ export class ReaderReadingInputDevices {
         ReaderNativeAlertWindow.isPresented(),
       selectionActive: this.actors.selection.active(),
       zoomed: false,
-      chapterLoading: this.view.session().phase !== 'ready' || this.actors.chapterPresentation.shouldShowChapterLoading() ||
+      chapterLoading: this.view.session().phase !== 'ready' || this.actors.pageChrome.shouldShowChapterLoading() ||
         this.actors.directory.selection.ticket !== undefined || this.actors.turn.inputPhase() !== 'idle',
       sourceSwitching: this.view.sourceSwitchRollingBack() || this.view.sourceSwitchFailure().length > 0 ||
         this.actors.mount.gateway?.hasPendingSourceSwitch() === true,
@@ -601,8 +600,7 @@ export interface ReaderMountedReadingSceneActors {
   readonly controlDirectory: ReaderControlDirectorySession;
   readonly controlGeometry: ReaderControlGeometryHost;
   readonly playback: ReaderReadingPlaybackFlowHost;
-  readonly chapterPresentation: ReaderReadingChapterPresentationHost;
-  readonly pageChrome: ReaderReadingPageChromeHost;
+  readonly pageChrome: ReaderReadingPresentationHost;
   readonly sourceSwitch: ReadingSourceSwitchOverlayHost;
   readonly bookmark: ReaderBookmarkInteractionHost;
   readonly turn: ReaderPageTurnRuntimeHost;
@@ -815,7 +813,7 @@ export function ReaderMountedReadingGestures($$: ReaderMountedReadingSceneInput)
     readinessRevision: $$.projection.pageTurnReadinessRevision + $$.projection.pageTurnRenderRevision,
     onPreparationNeeded: (direction: ReaderPageTurnDirection): void => $$.actors.turn.preparation.prepareHeld(direction),
     interactionEnabled: !$$.projection.textSelectionActive && $$.session.phase !== 'failed' &&
-      $$.view.sourceSwitchFailure().length === 0 && !$$.actors.chapterPresentation.shouldShowChapterLoading() &&
+      $$.view.sourceSwitchFailure().length === 0 && !$$.actors.pageChrome.shouldShowChapterLoading() &&
       !$$.actors.sourceSwitch.shouldShowPreparation() &&
       ($$.chrome.readerSettingsSnapshot.navigationMode === 'paged' || !$$.actors.surface.hasContinuousRenderContent()) &&
       $$.actors.controls.isReaderPageInteractionEnabled(),
@@ -1019,7 +1017,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
             readerBookmarkWellOpacity($$.actors.bookmark.pullOffset()) : 0,
         }).id('reader-status-bar-underlay').zIndex(10).hitTestBehavior(HitTestMode.None);
       }
-      if ($$.actors.chapterPresentation.shouldShowChapterLoading()) {
+      if ($$.actors.pageChrome.shouldShowChapterLoading()) {
         ReaderChapterLoadingState({
           theme: $$.chrome.appearanceSnapshot.activeTheme,
           expanded: $$.view.expanded(),
