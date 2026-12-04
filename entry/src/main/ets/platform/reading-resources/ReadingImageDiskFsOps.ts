@@ -1,13 +1,24 @@
 import fileIo from '@ohos.file.fs';
-import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
-import type { BusinessError } from '@ohos.base';
-import { readMangaAtomicPayload } from './MangaAtomicPayloadPort';
+import {
+  assertOperationCurrent,
+  ensureDirectory,
+  isNotFoundError,
+  listFileIfPresent,
+  performAtomicFileWrite,
+  readMangaMetadataBytes,
+  readRawResourceBytes,
+  readResourceFingerprint,
+  readTextAtomicMetadataBytes,
+  removeEmptyDirectory,
+  sha256Bytes,
+  sha256Text,
+  statIfPresent,
+  validResourceFile,
+} from './BlobFileStore';
 import { canonicalReadingImageBaseUrl } from '../../common/ReadingImageIdentity';
-import { ReadingOfflineMaterializationError } from '../contracts/ReadingOfflineContract';
 import {
   CACHE_FORMAT_VERSION,
-  FILE_SYSTEM_NO_SPACE_ERROR,
   LEGACY_CACHE_FORMAT_VERSION,
   MANGA_AUTHORITY_BATCH_SIZE,
   MANGA_CACHE_BUDGET_MAX_BYTES,
@@ -17,8 +28,6 @@ import {
   MANGA_SCRIPT_CACHE_PROFILE,
   MANGA_SYSTEM_RESERVE_FLOOR_BYTES,
   MANGA_SYSTEM_RESERVE_RATIO,
-  MAX_READING_IMAGE_BYTES,
-  READING_IMAGE_WRITE_CHUNK_BYTES,
   TEXT_CACHE_OWNER,
   type MangaExternalFile,
   type MangaInventoryFile,
@@ -33,6 +42,23 @@ import {
   type ReadingImageChapterManifest,
   type ReadingImageFreeSpaceProbe,
 } from './ReadingImageDiskCacheTypes';
+
+export {
+  assertOperationCurrent,
+  ensureDirectory,
+  isNotFoundError,
+  listFileIfPresent,
+  performAtomicFileWrite,
+  readMangaMetadataBytes,
+  readRawResourceBytes,
+  readResourceFingerprint,
+  readTextAtomicMetadataBytes,
+  removeEmptyDirectory,
+  sha256Bytes,
+  sha256Text,
+  statIfPresent,
+  validResourceFile,
+};
 
 export function mangaChapterKey(chapter: MangaStorageChapter): string {
   return JSON.stringify([chapter.sourceId, chapter.bookId, chapter.chapterId, chapter.contentVersion]);
@@ -79,27 +105,6 @@ export function hasUnambiguousLegacyResourceIdentity(identity: ReadingImageCache
     (canonicalReadingImageBaseUrl(identity.baseUrl) ?? '').indexOf('\u0000') < 0;
 }
 
-export async function sha256Bytes(value: Uint8Array): Promise<string> {
-  try {
-    const digest = cryptoFramework.createMd('SHA256');
-    await digest.update({ data: value });
-    const output = await digest.digest();
-    const alphabet = '0123456789abcdef';
-    let result = '';
-    for (const byte of output.data) {
-      result += alphabet.charAt((byte >>> 4) & 0x0f);
-      result += alphabet.charAt(byte & 0x0f);
-    }
-    return result;
-  } catch (error) {
-    throw error as Error;
-  }
-}
-
-export async function sha256Text(value: string): Promise<string> {
-  return sha256Bytes(new util.TextEncoder().encodeInto(value));
-}
-
 export async function bookHash(sourceId: string, bookId: string): Promise<string> {
   return sha256Text(JSON.stringify([sourceId, bookId]));
 }
@@ -127,76 +132,10 @@ export async function legacyResourceHash(identity: ReadingImageCacheIdentity): P
   return sha256Text(`${identity.contentVersion}\u0000${identity.imageUrl}\u0000${baseUrl ?? ''}`);
 }
 
-export function isNotFoundError(error: unknown): boolean {
-  const code = (error as { code?: number | string } | undefined)?.code;
-  return code === 13900002 || code === 'ENOENT';
-}
-
-export async function ensureDirectory(path: string): Promise<void> {
-  try {
-    if (await fileIo.access(path)) {
-      return;
-    }
-  } catch (error) {
-    throw error as Error;
-  }
-  try {
-    await fileIo.mkdir(path, true);
-  } catch (error) {
-    let exists = false;
-    try {
-      exists = await fileIo.access(path);
-    } catch (accessError) {
-      throw accessError as Error;
-    }
-    if (!exists) {
-      throw error;
-    }
-  }
-}
-
-export async function statIfPresent(path: string): Promise<fileIo.Stat | undefined> {
-  try { return await fileIo.stat(path); }
-  catch (error) {
-    if (isNotFoundError(error)) return undefined;
-    throw error;
-  }
-}
-
-export async function listFileIfPresent(path: string): Promise<string[]> {
-  try { return await fileIo.listFile(path); }
-  catch (error) {
-    if (isNotFoundError(error)) return [];
-    throw error;
-  }
-}
-
-export async function removeEmptyDirectory(directory: string): Promise<void> {
-  try {
-    if ((await fileIo.listFile(directory)).length === 0) await fileIo.rmdir(directory);
-  } catch (error) {
-    if (!isNotFoundError(error)) throw error;
-  }
-}
-
-export async function validResourceFile(path: string): Promise<boolean> {
-  try {
-    if (!(await fileIo.access(path))) return false;
-    const stat = await fileIo.stat(path);
-    return !stat.isDirectory() && Number.isSafeInteger(stat.size) && stat.size > 0 && stat.size <= MAX_READING_IMAGE_BYTES;
-  } catch (error) {
-    throw error as Error;
-  }
-}
-
 export function sameChapterIdentity(left: ReadingImageChapterIdentity, right: ReadingImageChapterIdentity): boolean {
   return left.sourceId === right.sourceId && left.bookId === right.bookId &&
     (left.chapterId !== undefined && right.chapterId !== undefined ? left.chapterId === right.chapterId : left.chapterIndex === right.chapterIndex) &&
     left.contentVersion === right.contentVersion;
-}
-
-export function assertOperationCurrent(isCurrent?: () => boolean): void {
-  if (isCurrent !== undefined && !isCurrent()) throw new Error('offline reading image operation was superseded');
 }
 
 export function assertChapterIdentity(identity: ReadingImageChapterIdentity): void {
@@ -230,42 +169,6 @@ export function isTextOwnershipManifest(value: ReadingImageChapterManifest): boo
   return value.manga !== true && value.chapterId === undefined && value.mangaCacheProfile === undefined &&
     (value.cacheOwner === undefined || value.cacheOwner === TEXT_CACHE_OWNER) && Array.isArray(value.resourceHashes) &&
     value.resourceHashes.every((hash: string): boolean => typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash));
-}
-
-export async function readResourceFingerprint(path: string): Promise<string | undefined> {
-  try {
-    const stat = await fileIo.stat(path);
-    if (!stat.isFile() || typeof stat.mtimeNs !== 'bigint' || typeof stat.ctimeNs !== 'bigint') return undefined;
-    return `${stat.ino.toString()}:${stat.size}:${stat.mtimeNs.toString()}:${stat.ctimeNs.toString()}`;
-  } catch (error) {
-    throw error as Error;
-  }
-}
-
-export async function readMangaMetadataBytes(path: string, maximumBytes: number, isCurrent: () => boolean): Promise<Uint8Array> {
-  assertOperationCurrent(isCurrent);
-  try {
-    const stat = await fileIo.stat(path);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > maximumBytes) throw new Error('MANGA_ATOMIC_PAYLOAD_BUDGET');
-    const bytes = await readMangaAtomicPayload(path, stat.size, maximumBytes, isCurrent, true);
-    assertOperationCurrent(isCurrent);
-    return bytes;
-  } catch (error) {
-    throw error as Error;
-  }
-}
-
-export async function readTextAtomicMetadataBytes(path: string, isCurrent: () => boolean): Promise<Uint8Array | undefined> {
-  assertOperationCurrent(isCurrent);
-  try {
-    const stat = await fileIo.stat(path);
-    if (!stat.isFile() || !Number.isSafeInteger(stat.size) || stat.size <= 0) return undefined;
-    const bytes = await readMangaAtomicPayload(path, stat.size, stat.size, isCurrent, 'text-manifest');
-    assertOperationCurrent(isCurrent);
-    return bytes;
-  } catch (error) {
-    throw error as Error;
-  }
 }
 
 export async function readTextManifestIdentity(
@@ -331,6 +234,7 @@ export async function readDiskManifestIdentityAnyVersion(
   profile?: string,
   manga: boolean = false,
   skipAccessCheck: boolean = false,
+  retryIoErrors: boolean = false,
 ): Promise<ReadingImageChapterManifest | undefined> {
   const path = manifestPathForDirectory(directory, profile);
   if (!skipAccessCheck) {
@@ -340,11 +244,20 @@ export async function readDiskManifestIdentityAnyVersion(
       throw error as Error;
     }
   }
+  let bytes: Uint8Array | undefined;
   try {
-    const bytes = manga || directory.includes('/.manga/') || profile !== undefined ?
+    bytes = manga || directory.includes('/.manga/') || profile !== undefined ?
       await readMangaMetadataBytes(path, MANGA_MANIFEST_METADATA_BYTES, isCurrent) :
       await readTextAtomicMetadataBytes(path, isCurrent);
-    if (bytes === undefined) return undefined;
+  } catch (error) {
+    if (retryIoErrors && !isNotFoundError(error) &&
+      !(error instanceof Error && error.message === 'MANGA_ATOMIC_PAYLOAD_BUDGET')) {
+      throw error as Error;
+    }
+    return undefined;
+  }
+  if (bytes === undefined) return undefined;
+  try {
     const raw = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);
     const value = JSON.parse(raw) as ReadingImageChapterManifest;
     if (value.mangaCacheProfile !== profile || !formatVersions.includes(value.formatVersion) || typeof value.sourceId !== 'string' ||
@@ -373,20 +286,6 @@ export async function containsMangaManifest(directory: string, isCurrent: () => 
       }
     }
     return false;
-  } catch (error) {
-    throw error as Error;
-  }
-}
-
-export async function readRawResourceBytes(path: string, isCurrent: () => boolean): Promise<Uint8Array | undefined> {
-  assertOperationCurrent(isCurrent);
-  try {
-    if (!(await fileIo.access(path))) return undefined;
-    const stat = await fileIo.stat(path);
-    if (!stat.isFile() || !Number.isSafeInteger(stat.size) || stat.size <= 0 || stat.size > MAX_READING_IMAGE_BYTES) return undefined;
-    const bytes = await readMangaAtomicPayload(path, stat.size, MAX_READING_IMAGE_BYTES, isCurrent);
-    assertOperationCurrent(isCurrent);
-    return bytes;
   } catch (error) {
     throw error as Error;
   }
@@ -540,52 +439,4 @@ export function mangaDerivedDeletionFilesForChapter(
     if (unsafe.has(file.physicalKey)) return undefined;
   }
   return matching;
-}
-
-export async function performAtomicFileWrite(
-  path: string,
-  tmpPath: string,
-  bytes: Uint8Array,
-  isCurrent?: () => boolean,
-): Promise<void> {
-  try {
-    assertOperationCurrent(isCurrent);
-    const file = await fileIo.open(
-      tmpPath,
-      fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC,
-    );
-    let written = false;
-    try {
-      let writtenBytes = 0;
-      while (writtenBytes < bytes.byteLength) {
-        assertOperationCurrent(isCurrent);
-        const chunk = bytes.slice(writtenBytes, Math.min(bytes.byteLength, writtenBytes + READING_IMAGE_WRITE_CHUNK_BYTES));
-        const wrote = await fileIo.write(file.fd, chunk.buffer);
-        if (!Number.isSafeInteger(wrote) || wrote <= 0 || wrote > chunk.byteLength) {
-          throw new Error('offline reading image destination stopped accepting bytes');
-        }
-        writtenBytes += wrote;
-      }
-      await fileIo.fsync(file.fd);
-      written = true;
-    } finally {
-      try { await fileIo.close(file); }
-      catch (error) { if (written) throw error; }
-    }
-    assertOperationCurrent(isCurrent);
-    await fileIo.rename(tmpPath, path);
-  } catch (error) {
-    try {
-      await fileIo.unlink(tmpPath);
-    } catch (_) {
-      // Temp file may not exist yet; the original write error is handled below.
-    }
-    if ((error as BusinessError).code === FILE_SYSTEM_NO_SPACE_ERROR) {
-      throw new ReadingOfflineMaterializationError(
-        'storage_full',
-        'MANGA_CACHE_STORAGE_FULL',
-      );
-    }
-    throw error;
-  }
 }

@@ -74,6 +74,7 @@ export interface ReadingImageMangaEvictionContext {
   deleteMangaClaiming(key: string): void;
   removeVerifiedDigest(path: string): void;
   unlinkIfPresent(path: string): Promise<void>;
+  deleteAuxCachePaths?: (absPaths: string[]) => Promise<void>;
 }
 
 export function invalidateMangaBudgetInventoryOps(ctx: ReadingImageMangaEvictionContext): void {
@@ -514,13 +515,26 @@ export async function removeMangaGrantOps(
         if (storage === undefined ||
           !(await removeMangaInventoryFilesOps(ctx, external, (): Promise<boolean> => storage.remove(grant, external)))) return;
       }
-      for (const file of matching) if (!file.external && !file.path.endsWith('/manga-identity.json')) {
-        ctx.removeVerifiedDigest(file.path); await ctx.unlinkIfPresent(file.path);
+      const removedPaths: string[] = [];
+      try {
+        for (const file of matching) if (!file.external && !file.path.endsWith('/manga-identity.json')) {
+          ctx.removeVerifiedDigest(file.path);
+          await ctx.unlinkIfPresent(file.path);
+          removedPaths.push(file.path);
+        }
+        for (const file of matching) if (!file.external && file.path.endsWith('/manga-identity.json')) {
+          await ctx.unlinkIfPresent(file.path);
+        }
+        removed = true;
+      } finally {
+        if (removedPaths.length > 0 && ctx.deleteAuxCachePaths !== undefined) {
+          try {
+            await ctx.deleteAuxCachePaths(removedPaths);
+          } catch (error) {
+            console.warn('[ReadingImageMangaEvictionOps] aux delete failed after manga physical removal:', String(error));
+          }
+        }
       }
-      for (const file of matching) if (!file.external && file.path.endsWith('/manga-identity.json')) {
-        await ctx.unlinkIfPresent(file.path);
-      }
-      removed = true;
     });
   } catch (_) { removed = false; }
   finally {
