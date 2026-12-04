@@ -154,9 +154,8 @@ export type SyncRecoveryOutcomeState =
   'interrupted' | 'rejected' | 'failed' | 'tooLarge';
 
 export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' | 'authentication' | 'unchanged' |
-  'readOnly' | 'empty' | 'missingDirectory' | 'tooLarge' | 'providerChanged' | 'conflict' | 'unconfirmed' | 'cleanupPending' |
-  'listed' | 'retirementPending' | 'retirementCompleted' | 'retirementAbandoned' | 'retirementPaused' |
-  'deletionUnavailable' | 'cleanupFailed' | 'replacementUnverified' | 'replacementMissingOriginals';
+  'readOnly' | 'empty' | 'missingDirectory' | 'providerChanged' | 'conflict' | 'unconfirmed' |
+  'listed' | 'retirementCompleted' | 'cleanupFailed';
 
 export interface SyncLibraryBackupResult {
   state: SyncLibraryBackupState;

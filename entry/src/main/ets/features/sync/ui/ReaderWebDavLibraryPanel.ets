@@ -25,7 +25,6 @@ type LibrarySheet = 'archives' | 'schedule';
 const MESSAGES: ReadonlyMap<SyncLibraryBackupState, string> = new Map<SyncLibraryBackupState, string>([
   ['exported', '新备份已上传并完成校验，旧备份已保留'],
   ['retirementCompleted', '所选旧备份已清理'],
-  ['deletionUnavailable', '服务端不支持安全删除，现有备份仍可读取和恢复'],
   ['cleanupFailed', '远端旧包清理未完成，请重试'],
   ['restored', '阅读库已恢复'],
   ['cancelled', '已取消 WebDAV 操作'],
@@ -207,7 +206,7 @@ export struct ReaderWebDavLibraryPanel {
       if (action === 'apply' || outcome.state === 'interrupted') this.onRestoreStateChanged();
       this.preview = undefined;
       if (outcome.state === 'readOnly' && action !== 'remove') this.readOnly = true;
-      if (outcome.state === 'deletionUnavailable' || (outcome.state === 'readOnly' && action === 'remove')) {
+      if (outcome.state === 'readOnly' && action === 'remove') {
         this.deletionUnavailable = true;
       }
       if (outcome.state !== 'listed') this.notice(MESSAGES.get(outcome.state) ?? 'WebDAV 操作未完成，请重试');

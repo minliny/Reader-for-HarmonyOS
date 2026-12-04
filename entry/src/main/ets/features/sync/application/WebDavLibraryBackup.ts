@@ -23,8 +23,7 @@ const BOOKS_DIR = 'books';
 const SKIP_COMPRESSION_FORMATS = new Set(['epub', 'mobi', 'azw', 'azw3', 'cbz', 'zip']);
 
 export type WebDavLibraryBackupFailure = 'authentication' | 'readOnly' | 'missing' | 'corrupt' |
-  'conflict' | 'unconfirmed' | 'cleanupFailed' | 'failed' | 'replacementUnverified' | 'replacementMissingOriginals' |
-  'tooLarge';
+  'conflict' | 'unconfirmed' | 'cleanupFailed' | 'failed' | 'tooLarge';
 
 export class WebDavLibraryBackupError extends Error {
   readonly reason: WebDavLibraryBackupFailure;
@@ -48,14 +47,8 @@ export interface WebDavLibraryPublicationMetadata extends WebDavLibraryIdentity 
 }
 
 export interface WebDavArchiveRow {
-  sha256: string;
-  manifestSha256: string;
-  bytes: number;
-  createdAt?: number;
-  latest: boolean;
-  canDelete: boolean;
-  library: 'same' | 'other' | 'unknown';
   fileName: string;
+  canDelete: boolean;
 }
 
 export interface WebDavBookChunkEntry {
@@ -82,11 +75,7 @@ interface RemoteObject {
   etag?: string;
 }
 
-interface ListingEntry {
-  name: string;
-  createdAt: number;
-  bytes: number;
-}
+interface ListingEntry { name: string; createdAt: number; }
 
 function object(value: unknown): JsonObject {
   if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -212,32 +201,18 @@ export class WebDavLibraryBackup {
     await this.assertCurrent();
     const payload = await this.readBoundedFile(zipPath, zipBytes, zipSha256);
     await this.ensureDirectory(BACKUPS_DIR);
-    let fileName = formatBackupFileName(metadata.createdAt);
-    const existing = await this.getBinary(`${BACKUPS_DIR}/${fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
-    if (existing !== undefined) {
-      if (existing.bytes.length === payload.length && sameBytes(existing.bytes, payload) &&
-        await recoveryDigest(existing.bytes) === zipSha256) {
-        return fileName;
+    const baseMs = new Date(metadata.createdAt).getMilliseconds();
+    for (let offset = -1; offset < 10; offset += 1) {
+      const name = formatBackupFileName(metadata.createdAt, offset < 0 ? undefined : (baseMs + offset) % 1000);
+      const path = `${BACKUPS_DIR}/${name}`;
+      const existing = await this.getBinary(path, WEBDAV_META_ARCHIVE_MAX_BYTES);
+      if (existing === undefined) {
+        await this.publishBinaryImmutable(path, payload, zipSha256, WEBDAV_META_ARCHIVE_MAX_BYTES);
+        return name;
       }
-      const baseMs = new Date(metadata.createdAt).getMilliseconds();
-      let resolved: string | undefined;
-      for (let offset = 0; offset < 10; offset += 1) {
-        const candidate = formatBackupFileName(metadata.createdAt, (baseMs + offset) % 1000);
-        const probe = await this.getBinary(`${BACKUPS_DIR}/${candidate}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
-        if (probe === undefined) {
-          resolved = candidate;
-          break;
-        }
-        if (probe.bytes.length === payload.length && sameBytes(probe.bytes, payload) &&
-          await recoveryDigest(probe.bytes) === zipSha256) {
-          return candidate;
-        }
-      }
-      if (resolved === undefined) throw new WebDavLibraryBackupError('conflict');
-      fileName = resolved;
+      if (sameBytes(existing.bytes, payload) && await recoveryDigest(existing.bytes) === zipSha256) return name;
     }
-    await this.publishBinaryImmutable(`${BACKUPS_DIR}/${fileName}`, payload, zipSha256, WEBDAV_META_ARCHIVE_MAX_BYTES);
-    return fileName;
+    throw new WebDavLibraryBackupError('conflict');
   }
 
   /** Compress, encrypt, and upload one local original book in 1 MB binary chunks, deduplicating by SHA-256. */
@@ -375,16 +350,8 @@ export class WebDavLibraryBackup {
     const resources = await this.parseListing(response);
     const entries = this.parseMetaListings(resources);
     entries.sort((a: ListingEntry, b: ListingEntry): number => b.createdAt - a.createdAt || b.name.localeCompare(a.name, 'en'));
-    return entries.map((entry: ListingEntry, index: number): WebDavArchiveRow => ({
-      sha256: entry.name,
-      manifestSha256: entry.name,
-      bytes: entry.bytes,
-      createdAt: entry.createdAt,
-      latest: index === 0,
-      canDelete: index > 0,
-      library: 'unknown',
-      fileName: entry.name,
-    }));
+    return entries.map((entry: ListingEntry, index: number): WebDavArchiveRow =>
+      ({ fileName: entry.name, canDelete: index > 0 }));
   }
 
   /** Download the selected (or latest) metadata zip (`<= 1 MB`) and verify its ZIP container signature. */
@@ -466,7 +433,7 @@ export class WebDavLibraryBackup {
     const archives = await this.listArchives();
     const target = archives.find((row: WebDavArchiveRow): boolean => row.fileName === fileName);
     if (target === undefined) throw new WebDavLibraryBackupError('missing');
-    if (target.latest) throw new WebDavLibraryBackupError('conflict');
+    if (!target.canDelete) throw new WebDavLibraryBackupError('conflict');
     const current = await this.getBinary(`${BACKUPS_DIR}/${target.fileName}`, WEBDAV_META_ARCHIVE_MAX_BYTES);
     if (current === undefined) return;
     const headers: JsonObject = {};
@@ -637,9 +604,7 @@ export class WebDavLibraryBackup {
       const name = candidate.pathname.slice(backupsCollection.pathname.length);
       const createdAt = parseBackupFileTimestamp(name);
       if (createdAt === undefined) continue;
-      const rawLength = item['contentLength'];
-      const bytes = typeof rawLength === 'number' && Number.isSafeInteger(rawLength) && rawLength > 0 ? rawLength : 0;
-      entries.set(name, { name, createdAt, bytes });
+      entries.set(name, { name, createdAt });
     }
     return Array.from(entries.values());
   }

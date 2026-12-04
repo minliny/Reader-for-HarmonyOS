@@ -310,17 +310,8 @@ export class SyncLibraryBackupCoordinator {
   async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
       const remote = await provider.transport.listArchives();
-      const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow => ({
-        sha256: row.sha256,
-        manifestSha256: row.manifestSha256,
-        bytes: row.bytes,
-        createdAt: row.createdAt,
-        latest: row.latest,
-        canDelete: row.canDelete,
-        library: row.library,
-        providerIdentity: provider.identity,
-        fileName: row.fileName,
-      }));
+      const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow =>
+        ({ fileName: row.fileName, canDelete: row.canDelete, providerIdentity: provider.identity }));
       return archives.length === 0 ? { state: 'empty', archives } : { state: 'listed', archives };
     });
   }
