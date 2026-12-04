@@ -53,6 +53,7 @@ function createFakeCoreRuntime(options: {
     operationId: string; sequence: number; deviceId: string; bookName: string;
     elapsedMillis: number; readAt: number; totalMillis: number;
   };
+  onReadHead?: () => void;
   onAccumulate?: (params: Record<string, unknown>, callIndex: number) => 'dropAckAfterCommit' | 'failBeforeCommit' | 'ok';
 } = {}) {
   let head: Record<string, unknown> | null = options.initialHead ? {
@@ -78,6 +79,7 @@ function createFakeCoreRuntime(options: {
     getUIAbilityContext() { return { filesDir: '/tmp/reading-record-test' }; },
     async request(method: string, params: Record<string, unknown>) {
       if (method === 'read-record.accumulate-receipt') {
+        options.onReadHead?.();
         return { data: { receipt: head } };
       }
       if (method === 'read-record.accumulate') {
@@ -273,5 +275,40 @@ test('ReadingRecordGateway persists active handoff delta so process restart reco
 
   assert.deepEqual(healthyCore.committed.map((c) => [c.sequence, c.bookName, c.elapsedMillis]), [
     [1, '未发送书籍', 9000],
+  ]);
+});
+
+test('ReadingRecordGateway retains activeIntent in pending queue if readHead fails before journal write and handoff B runs', async () => {
+  prefData.clear();
+  prefData.set('device-id', 'dev-1');
+  let failReadHead = true;
+  const failingCore = createFakeCoreRuntime({
+    onReadHead: () => {
+      if (failReadHead) throw new Error('readHead transient error');
+    },
+  });
+  currentOwnerRef = failingCore.owner;
+  const gateway = new ReadingRecordGateway(failingCore.owner as never);
+
+  const intentA = gateway.createIntent('预写失败书籍A', 4000, 100);
+  gateway.handoff(intentA);
+  await gateway.recover(); // pendingLoaded is now true; activeIntent A failed in readHead before delta-journal-v1 was written
+  assert.equal(prefData.get('delta-journal-v1') ?? '', '');
+
+  const intentB = gateway.createIntent('新入队书籍B', 6000, 200);
+  gateway.handoff(intentB); // triggers persistPendingInbox() while activeIntent is still holding intentA
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  gateway.stopBackground();
+
+  failReadHead = false;
+  const healthyCore = createFakeCoreRuntime();
+  currentOwnerRef = healthyCore.owner;
+  const restartedGateway = new ReadingRecordGateway(healthyCore.owner as never);
+  await restartedGateway.recover();
+  restartedGateway.stopBackground();
+
+  assert.deepEqual(healthyCore.committed.map((c) => [c.sequence, c.bookName, c.elapsedMillis]), [
+    [1, '预写失败书籍A', 4000],
+    [2, '新入队书籍B', 6000],
   ]);
 });

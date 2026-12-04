@@ -311,6 +311,14 @@ export class ReadingRecordGateway {
           map.set(slot.acceptanceId, slot);
         }
       }
+      if (this.activeIntent !== undefined && !this.settledAcceptanceIds.has(this.activeIntent.acceptanceId)) {
+        map.set(this.activeIntent.acceptanceId, {
+          acceptanceId: this.activeIntent.acceptanceId,
+          bookName: this.activeIntent.bookName,
+          elapsedMillis: this.activeIntent.elapsedMillis,
+          readAt: this.activeIntent.readAt,
+        });
+      }
       for (const item of this.inbox.values()) {
         map.set(item.acceptanceId, {
           acceptanceId: item.acceptanceId, bookName: item.bookName,
