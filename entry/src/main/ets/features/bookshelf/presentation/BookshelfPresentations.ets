@@ -508,6 +508,7 @@ export class BookshelfMutationPresentation {
       admissions?: BookshelfReadableAdmissionSnapshot[]): void => this.accept(owner, snapshot, admissions));
     this.owner = this.unsubscribe === undefined ? undefined : owner;
     this.operation = this.unsubscribe === undefined ? undefined : operation;
+    if (this.operation !== undefined) this.accept(owner, this.operation.current());
   }
   private accept(owner: ReaderRuntimeOwner, snapshot?: BookshelfOperationSnapshot,
     admissions?: BookshelfReadableAdmissionSnapshot[]): void {
@@ -517,7 +518,9 @@ export class BookshelfMutationPresentation {
       return;
     }
     const imported = snapshot.importPresentation;
-    AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, imported === undefined ? '' : JSON.stringify(imported));
+    // A new runtime has not yet adopted the process's retained import opening.
+    if (snapshot.importIdentity !== 0)
+      AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, imported === undefined ? '' : JSON.stringify(imported));
     if (!this.bound()) return;
     const earlier = this.snapshot;
     this.snapshot = snapshot;
