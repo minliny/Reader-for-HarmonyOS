@@ -12,14 +12,12 @@
   },
   "subtractiveMetrics": {
     "bypassStoreFiles": {
-      "count": 7,
+      "count": 5,
       "files": [
         "app/ReaderHostSnapshotStore.ts",
         "features/bookshelf/application/BookshelfManagementIntentStore.ts",
-        "features/downloads/application/SharedDownloadIntentPreferences.ts",
         "features/reading/application/ReadingProgressIntentFile.ts",
         "features/reading/application/ReadingProgressJournal.ts",
-        "features/settings/application/RulesMutationIntentStore.ts",
         "features/source/application/SourceSwitchIntentStore.ts"
       ]
     },
@@ -37,10 +35,10 @@
       ]
     },
     "nonComponentUiFiles": {
-      "count": 203
+      "count": 195
     },
     "preferencesFiles": {
-      "count": 14,
+      "count": 13,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderControlPlacementPreferences.ts",
@@ -49,7 +47,6 @@
         "app/ReaderSmartGesturePreferences.ts",
         "app/ReaderSystemMigrationPreferences.ts",
         "app/ReaderTtsPrivacyPreferences.ts",
-        "features/downloads/application/SharedDownloadIntentPreferences.ts",
         "features/reading/application/ReaderSettingsGateway.ts",
         "features/reading/application/ReaderTtsPreferencesGateway.ts",
         "features/reading/application/ReadingRecordGateway.ts",
