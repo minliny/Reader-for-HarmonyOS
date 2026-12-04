@@ -9,6 +9,13 @@ import util from '@ohos.util';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
+import {
+  clearWebDavRestoreAnchor,
+  readWebDavRestoreAnchor,
+  validateRestoreAnchor,
+  writeWebDavRestoreAnchor,
+  type WebDavRestoreAnchor,
+} from './WebDavRestoreAnchor';
 import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 
@@ -35,11 +42,7 @@ export interface WebDavBackupJournal {
   configSaveOperationId?: string;
 }
 
-export interface WebDavRestoreJournal {
-  version: number;
-  operationId: string;
-  checksum: string;
-}
+export type WebDavRestoreJournal = WebDavRestoreAnchor;
 
 export type StoredWebDavConfig = {
   url: string;
@@ -90,11 +93,11 @@ export interface StoredWebDavState {
 export class WebDavCredentialStore {
   static readonly instance: WebDavCredentialStore = new WebDavCredentialStore();
 
-  private static assetScope: ReaderPublicFixtureId | null | undefined;
-  private static writeTail: Promise<void> = Promise.resolve();
-  private static warmIntent: WebDavConfigIntent | undefined;
-  private static warmPath: string = '';
-  private static activeConfig: boolean = false;
+  private assetScope: ReaderPublicFixtureId | null | undefined;
+  private writeTail: Promise<void> = Promise.resolve();
+  private warmIntent: WebDavConfigIntent | undefined;
+  private warmPath: string = '';
+  private activeConfig: boolean = false;
   private localModeWriteTail: Promise<void> = Promise.resolve();
   private context: common.UIAbilityContext | undefined;
   private localPreferences: preferences.Preferences | undefined;
@@ -110,10 +113,10 @@ export class WebDavCredentialStore {
       throw new Error('Invalid WebDAV public fixture');
     }
     const scope = fixture?.id ?? null;
-    if (WebDavCredentialStore.assetScope !== undefined && WebDavCredentialStore.assetScope !== scope) {
+    if (this.assetScope !== undefined && this.assetScope !== scope) {
       throw new Error('WebDAV cannot change its data scope in a live process');
     }
-    WebDavCredentialStore.assetScope = scope;
+    this.assetScope = scope;
     if (this.context === context) return;
     this.contextGeneration += 1;
     this.context = context;
@@ -286,12 +289,7 @@ export class WebDavCredentialStore {
       await this.readOrMigrateViewMode();
       if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
       const store = await this.ensureLocalPreferences();
-      const journal = await this.quarantineLocalJournal<WebDavRestoreJournal>(
-        store,
-        LOCAL_RESTORE_JOURNAL_KEY,
-        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
-        (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
-      );
+      const journal = await this.readOrMigrateRestoreAnchor(store);
       if (journal !== undefined && journal.operationId !== restoreOperationId) {
         throw new Error('BOOKSHELF_RESTORE_PENDING');
       }
@@ -386,12 +384,7 @@ export class WebDavCredentialStore {
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
-      return await this.quarantineLocalJournal<WebDavRestoreJournal>(
-        store,
-        LOCAL_RESTORE_JOURNAL_KEY,
-        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
-        (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
-      );
+      return await this.readOrMigrateRestoreAnchor(store);
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
     return next;
@@ -459,14 +452,13 @@ export class WebDavCredentialStore {
   }
 
   saveRestoreJournal(value: WebDavRestoreJournal): Promise<void> {
-    this.validateRestoreJournal(value);
+    validateRestoreAnchor(value);
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      const context = this.context;
+      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      const prior = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      const encoded = JSON.stringify(value);
-      if (prior !== '' && prior !== encoded) throw new Error('上一次恢复尚未完成');
-      try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, encoded); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      await this.readOrMigrateRestoreAnchor(store);
+      await writeWebDavRestoreAnchor(context.filesDir, value);
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
@@ -474,24 +466,34 @@ export class WebDavCredentialStore {
 
   clearRestoreJournal(operationId: string): Promise<void> {
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      const context = this.context;
+      if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
       const store = await this.ensureLocalPreferences();
-      const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
-      if (raw === '') return;
-      if (typeof raw !== 'string') throw new Error('恢复记录无效');
-      const prior = JSON.parse(raw) as WebDavRestoreJournal;
-      this.validateRestoreJournal(prior);
-      if (prior.operationId !== operationId) throw new Error('恢复记录已被替换');
-      try { await store.delete(LOCAL_RESTORE_JOURNAL_KEY); await store.flush(); }
-      catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+      await this.readOrMigrateRestoreAnchor(store);
+      await clearWebDavRestoreAnchor(context.filesDir, operationId);
     });
     this.localModeWriteTail = next.catch((): void => {});
     return next;
   }
 
-  private validateRestoreJournal(value: WebDavRestoreJournal): void {
-    if (value.version !== 1 || typeof value.operationId !== 'string' || value.operationId.length === 0 ||
-      value.operationId.length > 128 || /[\u0000-\u001f\u007f]/.test(value.operationId) ||
-      typeof value.checksum !== 'string' || !/^[0-9a-f]{64}$/.test(value.checksum)) throw new Error('恢复记录无效');
+  private async readOrMigrateRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreAnchor | undefined> {
+    const context = this.context;
+    if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
+    const disk = await readWebDavRestoreAnchor(context.filesDir);
+    const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
+    const legacy = await this.quarantineLocalJournal<WebDavRestoreJournal>(
+      store,
+      LOCAL_RESTORE_JOURNAL_KEY,
+      raw,
+      validateRestoreAnchor,
+    );
+    if (legacy === undefined) return disk;
+    if (disk === undefined) {
+      await writeWebDavRestoreAnchor(context.filesDir, legacy);
+    }
+    try { await store.delete(LOCAL_RESTORE_JOURNAL_KEY); await store.flush(); }
+    catch (error) { this.localPreferencesNeedsReload = true; throw error; }
+    return disk ?? legacy;
   }
 
   private async ensureLocalPreferences(): Promise<preferences.Preferences> {
@@ -515,7 +517,7 @@ export class WebDavCredentialStore {
   /** Serialized read-back; never replays a save or guesses a lost ACK. */
   loadSerialized(): Promise<StoredWebDavConfig | null> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return WebDavCredentialStore.writeTail.then(async (): Promise<StoredWebDavConfig | null> => {
+    return this.writeTail.then(async (): Promise<StoredWebDavConfig | null> => {
       const state = await this.loadState(undefined, path);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return state.config;
     });
@@ -524,7 +526,7 @@ export class WebDavCredentialStore {
   /** One atomic read of config plus its qualified commit identity. */
   loadSerializedState(): Promise<StoredWebDavState> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return WebDavCredentialStore.writeTail.then(async (): Promise<StoredWebDavState> => {
+    return this.writeTail.then(async (): Promise<StoredWebDavState> => {
       const state = await this.loadState(undefined, path);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return state;
     });
@@ -535,7 +537,7 @@ export class WebDavCredentialStore {
   hasSaveReceipt(operationId: string): Promise<boolean> {
     this.validateSaveOperationId(operationId);
     const path = this.intentPath(), generation = this.contextGeneration;
-    return WebDavCredentialStore.writeTail.then(async (): Promise<boolean> => {
+    return this.writeTail.then(async (): Promise<boolean> => {
       if (await this.readConfigIntent(path) !== undefined) return false;
       const state = await this.loadState(undefined, path);
       this.assertAdmission((): boolean => generation === this.contextGeneration);
@@ -550,7 +552,7 @@ export class WebDavCredentialStore {
     this.validateSaveOperationId(identity);
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = WebDavCredentialStore.writeTail.then(async (): Promise<void> => {
+    const next = this.writeTail.then(async (): Promise<void> => {
       this.assertAdmission(current);
       await this.loadBookshelfViewMode();
       this.assertAdmission(current);
@@ -560,8 +562,8 @@ export class WebDavCredentialStore {
       } catch (error) {
         if (!this.isRecoverableFormatError(error)) throw error;
         this.logLoadFailure('save_corrupt_intent', this.errorMessage(error));
-        WebDavCredentialStore.warmPath = path;
-        WebDavCredentialStore.warmIntent = undefined;
+        this.warmPath = path;
+        this.warmIntent = undefined;
       }
       if (existingIntent !== undefined) throw new Error('WebDAV previous configuration intent must be reconciled');
       const payloadHash = await this.configHash(normalized);
@@ -587,7 +589,7 @@ export class WebDavCredentialStore {
       const intent: WebDavConfigIntent = { version: 1, operationId: identity, payloadHash,
         previousOperationId: head?.operationId, previousPayloadHash: head?.payloadHash,
         previousWasLegacy: head === undefined && (existing.config !== null || corruptExisting), phase: 'prepared' };
-      WebDavCredentialStore.activeConfig = true;
+      this.activeConfig = true;
       try {
         await this.writeConfigIntent(intent, evidence, path);
         this.assertAdmission(current);
@@ -597,9 +599,9 @@ export class WebDavCredentialStore {
         this.assertAdmission(current);
         await this.writeConfigHead(intent, evidence, path, current);
         await this.finishConfigIntent(intent, evidence, path, current);
-      } finally { WebDavCredentialStore.activeConfig = false; }
+      } finally { this.activeConfig = false; }
     });
-    WebDavCredentialStore.writeTail = next.catch((): void => {});
+    this.writeTail = next.catch((): void => {});
     return next;
   }
 
@@ -608,7 +610,7 @@ export class WebDavCredentialStore {
   reconcileConfigIntent(admitted?: () => boolean): Promise<WebDavConfigIntent | undefined> {
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = WebDavCredentialStore.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
+    const next = this.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
       this.assertAdmission(current);
       const intent = await this.readConfigIntent(path);
       if (intent === undefined) return undefined;
@@ -616,7 +618,7 @@ export class WebDavCredentialStore {
       if (this.matchesConfigIntent(currentState, intent)) { await this.finishConfigIntent(intent, undefined, path, current); return undefined; }
       return { ...intent };
     });
-    WebDavCredentialStore.writeTail = next.then((): void => {}, (): void => {});
+    this.writeTail = next.then((): void => {}, (): void => {});
     return next;
   }
 
@@ -627,7 +629,7 @@ export class WebDavCredentialStore {
     this.validateSaveOperationId(operationId);
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
-    const next = WebDavCredentialStore.writeTail.then(async (): Promise<void> => {
+    const next = this.writeTail.then(async (): Promise<void> => {
       this.assertAdmission(current);
       const intent = await this.readConfigIntent(path);
       if (intent === undefined || intent.operationId !== operationId) throw new Error('WebDAV original configuration identity unavailable');
@@ -647,21 +649,21 @@ export class WebDavCredentialStore {
       }
       if (!this.matchesConfigIntent(pending, intent) || pending.config === null) throw new Error('WebDAV original secure payload binding invalid; original intent retained');
       this.assertAdmission(current);
-      WebDavCredentialStore.activeConfig = true;
+      this.activeConfig = true;
       try {
         await this.writeConfigIntent({ ...intent, phase: 'mayDispatch' }, evidence, path);
         this.assertAdmission(current);
         await this.writeConfigHead(intent, evidence, path, current);
         await this.finishConfigIntent(intent, evidence, path, current);
-      } finally { WebDavCredentialStore.activeConfig = false; }
+      } finally { this.activeConfig = false; }
     });
-    WebDavCredentialStore.writeTail = next.catch((): void => {});
+    this.writeTail = next.catch((): void => {});
     return next;
   }
 
   loadConfigIntent(): Promise<WebDavConfigIntent | undefined> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return WebDavCredentialStore.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
+    return this.writeTail.then(async (): Promise<WebDavConfigIntent | undefined> => {
       const intent = await this.readConfigIntent(path);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return intent === undefined ? undefined : { ...intent };
     });
@@ -669,7 +671,7 @@ export class WebDavCredentialStore {
 
   canContinueConfigIntent(operationId: string): Promise<boolean> {
     const path = this.intentPath(), generation = this.contextGeneration;
-    return WebDavCredentialStore.writeTail.then(async (): Promise<boolean> => {
+    return this.writeTail.then(async (): Promise<boolean> => {
       const intent = await this.readConfigIntent(path);
       const qualified = intent?.operationId === operationId && this.matchesConfigIntent(await this.loadState(this.configRecordAlias(intent.operationId), path), intent);
       this.assertAdmission((): boolean => generation === this.contextGeneration); return qualified;
@@ -677,7 +679,7 @@ export class WebDavCredentialStore {
   }
 
   async requireConfigSettled(): Promise<void> {
-    if (WebDavCredentialStore.activeConfig || await this.loadConfigIntent() !== undefined) throw new Error('WebDAV original configuration intent remains unresolved');
+    if (this.activeConfig || await this.loadConfigIntent() !== undefined) throw new Error('WebDAV original configuration intent remains unresolved');
   }
 
   private assertAdmission(admitted?: () => boolean): void {
@@ -717,8 +719,8 @@ export class WebDavCredentialStore {
         hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt config intent: %{public}s', detail);
         this.logLoadFailure('corrupt_config_intent', detail);
         disk = undefined;
-        if (WebDavCredentialStore.warmPath === path) {
-          WebDavCredentialStore.warmIntent = undefined;
+        if (this.warmPath === path) {
+          this.warmIntent = undefined;
         }
         try {
           await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
@@ -727,10 +729,10 @@ export class WebDavCredentialStore {
         }
       }
     }
-    const warm = WebDavCredentialStore.warmPath === path ? WebDavCredentialStore.warmIntent : undefined;
+    const warm = this.warmPath === path ? this.warmIntent : undefined;
     if (warm !== undefined && disk !== undefined && (warm.operationId !== disk.operationId || warm.payloadHash !== disk.payloadHash)) throw new Error('WebDAV original intent identity conflict; retained');
     const intent = warm ?? disk;
-    WebDavCredentialStore.warmPath = path; WebDavCredentialStore.warmIntent = intent;
+    this.warmPath = path; this.warmIntent = intent;
     return intent;
   }
   private validateConfigIntent(value: WebDavConfigIntent): void {
@@ -745,7 +747,7 @@ export class WebDavCredentialStore {
   private async writeConfigIntent(intent: WebDavConfigIntent, evidence?: ReaderWriteEvidence, path: string = this.intentPath()): Promise<void> { this.validateConfigIntent(intent);
     evidence?.dispatched();
     await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), JSON.stringify(intent)); evidence?.confirmed();
-    WebDavCredentialStore.warmPath = path; WebDavCredentialStore.warmIntent = intent;
+    this.warmPath = path; this.warmIntent = intent;
   }
   private async finishConfigIntent(intent: WebDavConfigIntent, evidence?: ReaderWriteEvidence, path: string = this.intentPath(), admitted?: () => boolean): Promise<void> {
     const live = await this.readConfigIntent(path);
@@ -788,8 +790,8 @@ export class WebDavCredentialStore {
     this.assertAdmission(admitted);
     evidence?.dispatched();
     await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), ''); evidence?.confirmed();
-    if (WebDavCredentialStore.warmPath !== path || WebDavCredentialStore.warmIntent?.operationId !== intent.operationId) throw new Error('WebDAV original cleanup identity retired');
-    WebDavCredentialStore.warmIntent = undefined;
+    if (this.warmPath !== path || this.warmIntent?.operationId !== intent.operationId) throw new Error('WebDAV original cleanup identity retired');
+    this.warmIntent = undefined;
   }
   private configRecordAlias(operationId: string): string {
     this.validateSaveOperationId(operationId); return CONFIG_RECORD_PREFIX + operationId;
@@ -855,7 +857,7 @@ export class WebDavCredentialStore {
   }
 
   clear(evidence?: ReaderWriteEvidence, admitted?: () => boolean): Promise<void> {
-    const next = WebDavCredentialStore.writeTail.catch((): void => {}).then(async (): Promise<void> => {
+    const next = this.writeTail.catch((): void => {}).then(async (): Promise<void> => {
       if (admitted !== undefined && !admitted()) throw new Error('WebDAV configuration owner retired before dispatch');
       await this.loadBookshelfViewMode();
       if (admitted !== undefined && !admitted()) throw new Error('WebDAV configuration owner retired before dispatch');
@@ -873,7 +875,7 @@ export class WebDavCredentialStore {
         }
       } else await this.remove(evidence);
     });
-    WebDavCredentialStore.writeTail = next.catch((): void => {});
+    this.writeTail = next.catch((): void => {});
     return next;
   }
 
@@ -989,8 +991,8 @@ export class WebDavCredentialStore {
   }
 
   private assetAlias(alias: string): Uint8Array {
-    if (WebDavCredentialStore.assetScope === undefined) WebDavCredentialStore.assetScope = null;
-    const scope = WebDavCredentialStore.assetScope;
+    if (this.assetScope === undefined) this.assetScope = null;
+    const scope = this.assetScope;
     return this.utf8(scope === null ? alias : `reader.public-fixture.${scope}/${alias}`);
   }
 

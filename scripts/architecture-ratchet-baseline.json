@@ -25,7 +25,7 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 53,
+      "count": 52,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderContinuationState.ts",
@@ -70,7 +70,6 @@
         "features/source/application/SourceSwitchHost.ts",
         "features/source/application/SourceSwitchIntentStore.ts",
         "features/sync/application/SyncGateway.ts",
-        "features/sync/application/WebDavCredentialStore.ts",
         "platform/ReaderDocumentPickerActivity.ts",
         "platform/interaction/HarmonySmartGestureHost.ets",
         "platform/network/CookieSessionStore.ts",
