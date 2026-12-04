@@ -199,3 +199,110 @@ test('cleanup sends protection to Core and removes only the captured Host file o
   assert.deepEqual(unlinked, ['/files/cached.webp']);
   assert.deepEqual([result.removedContentBytes, result.deletedFiles, result.deletedBytes], [7, 1, 12]);
 });
+
+test('an unconfirmed resume leaves no runnable job for an unrelated download to drain', async () => {
+  const methods: string[] = [];
+  const runtime = {
+    async request(method: string, params: Payload) {
+      const bookId = String(params.bookId);
+      methods.push(`${bookId}:${method}`);
+      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      if (method === 'cache.download.resume') throw new Error('Core rejected resume');
+      if (method === 'cache.book.status') return { data: {
+        sourceId: 'source', bookId, tocAvailable: true, chapters: [{
+          chapterIndex: 0, title: 'Chapter', url: 'https://example.test/chapter',
+          navigable: true, state: bookId === 'paused' ? 'paused' : 'completed', cachedBytes: 4,
+        }],
+      } };
+      throw new Error(`unexpected request ${method}`);
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const session = (bookId: string) => ({
+    identity: { sourceId: book.sourceId, bookId }, contentKind: 'text', acquisitionMode: 'offline',
+    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [],
+    book, entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/chapter', navigable: true }],
+  });
+  try {
+    await assert.rejects(coordinator.submit(session('paused') as never), /Core rejected resume/);
+    assert.equal(coordinator.job(book.sourceId, 'paused'), undefined);
+    assert.equal((await coordinator.submit(session('other') as never)).accepted, true);
+    await coordinator.close();
+    assert.deepEqual(methods.filter(method => method === 'paused:cache.book.prefetch'), []);
+  } finally {
+    await coordinator.close();
+  }
+});
+
+test('pause fences the active chapter through Core before draining, then settles its retired lease', { timeout: 3000 }, async () => {
+  const chapterUrl = 'https://example.test/chapter/1';
+  let state = 'missing';
+  let prefetchPending = false;
+  let cancelled: (() => boolean) | undefined;
+  let begin = (): void => {};
+  const started = new Promise<void>(resolve => { begin = resolve; });
+  let release = (): void => {};
+  const prefetch = new Promise<void>(resolve => { release = resolve; });
+  const received: string[] = [];
+  const receipts = new Map<string, { action: string; binding: Payload; data: Payload; phase: string }>();
+  const runtime = {
+    async request(method: string, params: Payload, options?: { shouldCancel?: () => boolean }) {
+      const key = String(params.chapterIndex ?? 'book');
+      const prior = receipts.get(key);
+      if (method === query) return { data: { head: prior?.binding ?? null, canResumeOriginal: false,
+        receipt: prior?.binding.operationId === params.operationId ? prior ?? null : null } };
+      if (method === settle) {
+        assert.ok(prior);
+        assert.equal(params.operationId, prior.binding.operationId);
+        prior.phase = 'settled';
+        received.push(`settled:${prior.action}`);
+        return { data: prior };
+      }
+      if (method === 'cache.book.status') return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true,
+        chapters: [{ chapterIndex: 0, title: 'Chapter', url: chapterUrl, cachedBytes: 0, navigable: true, state }] } };
+      let action = '';
+      let data: Payload = {};
+      if (method === 'cache.book.prefetch') {
+        prefetchPending = true;
+        state = 'inProgress';
+        cancelled = options?.shouldCancel;
+        begin();
+        await prefetch;
+        prefetchPending = false;
+        action = 'prefetch';
+        data = { sourceId: book.sourceId, bookId: book.bookId, chapterRange: [0, 1],
+          materializations: [{ chapterIndex: 0, token: 'pause-test-lease', hasImages: false }] };
+      } else if (method === 'cache.download.pause') {
+        assert.equal(prefetchPending, true);
+        assert.equal(cancelled?.(), true);
+        state = 'paused';
+        action = 'pause';
+        data = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: 0, status: state };
+      } else if (method === 'cache.chapter.materialization.report') {
+        assert.equal(params.token, 'pause-test-lease');
+        assert.equal(state, 'paused');
+        action = 'report';
+        data = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: 0, state, retainedCachedBody: true };
+      } else throw new Error(`unexpected request ${method}`);
+      receipts.set(key, { action, binding: { operationId: params.operationId, sequence: params.sequence,
+        payloadFingerprint: fingerprint }, data, phase: 'committed' });
+      if (action === 'pause') release();
+      return { data };
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  try {
+    await coordinator.submit({ identity: { sourceId: book.sourceId, bookId: book.bookId },
+      acquisitionMode: 'offline', contentKind: 'text', detailUrl: book.bookId, tocUrl: '', book,
+      continuationVariables: [], hostRequirements: [], entries: [{ index: 0, title: 'Chapter', url: chapterUrl, navigable: true }],
+    });
+    await started;
+    await coordinator.operate('pause', { book, chapterIndexes: [0], expectedChapters: [{ chapterIndex: 0, chapterId: chapterUrl }] });
+    assert.deepEqual(received, ['settled:pause', 'settled:report', 'settled:prefetch']);
+    assert.equal(coordinator.job(book.sourceId, book.bookId)?.status, 'paused');
+    assert.equal(coordinator.job(book.sourceId, book.bookId)?.completedChapters, 0);
+  } finally {
+    release();
+    await coordinator.close();
+  }
+});
