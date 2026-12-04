@@ -3,9 +3,15 @@ import { BookCoverFailureCache } from '../app/library/BookCoverFailureCache';
 import { readerAppearanceSnapshotFontFamily } from '../features/reading/ui/ReaderAppearanceRenderStyle';
 import { setReaderAppearanceFont, type ReaderAppearanceSnapshot } from '../features/reading/application/ReaderAppearanceState';
 import { ReaderCustomFontHost } from '../app/ReaderCustomFontHost';
+import { SettingsGateway, createDefaultSettingsSnapshot } from '../features/settings/application/SettingsGateway';
+import { createDefaultReaderSettingsSnapshot } from '../common/reading/ReaderSettingsState';
 import { ReaderSettingsGateway } from '../features/reading/application/ReaderSettingsGateway';
+import { ReaderTtsPreferencesGateway } from '../features/reading/application/ReaderTtsPreferencesGateway';
+import { createDefaultReaderTtsPreferencesSnapshot } from '../common/tts/ReaderTtsPreferencesState';
+import { BookshelfViewModeHost } from '../features/bookshelf/application/BookshelfViewModeHost';
+import { ReaderWriteEvidence } from '../app/ReaderWriteEvidence';
 import { SyncGateway } from '../features/sync/application/SyncGateway';
-import { LocalConfigurationReset } from '../features/settings/application/LocalConfigurationReset';
+import { HostConfigurationReset, type HostPreferenceOwnerContext } from '../common/persistence/HostPreferencesStore';
 import { ReaderThemeHost } from '../app/ReaderThemeHost';
 import type { ReaderAppThemeMode, ReaderThemeScheme } from '../ui/foundation/ReaderThemeRegistry';
 import { ReaderNavigationAppearancePreferences } from '../app/ReaderNavigationAppearancePreferences';
@@ -119,6 +125,38 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate<boolean>('readerLayoutInvariantAutomation', true);
     }
     installMangaAtomicPayloadReader();
+    HostConfigurationReset.configure(
+      async (owner: HostPreferenceOwnerContext, assertCurrent: () => void): Promise<void> => {
+        const runtimeOwner = owner as ReaderRuntimeOwner;
+        assertCurrent();
+        await new SettingsGateway(runtimeOwner.getUIAbilityContext()).update(createDefaultSettingsSnapshot(), true,
+          undefined, undefined, (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner));
+        assertCurrent();
+        await new ReaderSettingsGateway(runtimeOwner).update(createDefaultReaderSettingsSnapshot(), true);
+        assertCurrent();
+        await new ReaderTtsPreferencesGateway(runtimeOwner).update(createDefaultReaderTtsPreferencesSnapshot(), true);
+        assertCurrent();
+        await BookshelfViewModeHost.instance.resetDefaults(runtimeOwner);
+        assertCurrent();
+        await ReaderThemeHost.resetAppearanceDefaults();
+        assertCurrent();
+        await ReaderNavigationAppearancePreferences.resetDefaults(
+          (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner));
+        assertCurrent();
+        await ReaderControlPlacementPreferences.resetDefaults();
+        assertCurrent();
+        await ReaderSmartGesturePreferences.resetDefaults(
+          (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner));
+        assertCurrent();
+        await ReaderTtsPrivacyPreferences.resetDefaults(
+          (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner));
+        assertCurrent();
+        AppStorage.setOrCreate('readerBookshelfSelectedGroup', '');
+        AppStorage.setOrCreate('readerBookshelfSourceFilter', 'all');
+        AppStorage.setOrCreate('readerBookshelfContentFilter', 'all');
+      },
+      (): Promise<void> => ReaderThemeHost.prepareUserChange(),
+    );
     const trace = ReaderStartupTrace.install(readerMotionNowMs, (sample: ReaderStartupSample): void => {
       hilog.info(DOMAIN, 'Reader', 'READER_STARTUP %{public}s', JSON.stringify(sample));
     }, DEBUG === true && BUILD_MODE_NAME === 'debug', parameters?.readerTtsTrace === true);
@@ -252,7 +290,10 @@ export default class EntryAbility extends UIAbility {
         try {
           await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
           if (!current()) return;
-          await trace.measure('startup.configuration-recovery', (): Promise<boolean> => LocalConfigurationReset.recover(owner));
+          await trace.measure('startup.configuration-recovery', (): Promise<boolean> => HostConfigurationReset.recover(owner, {
+            isCurrent: (target: ReaderRuntimeOwner): boolean => ReaderRuntimeOwner.isCurrent(target),
+            createEvidence: (): ReaderWriteEvidence => new ReaderWriteEvidence(),
+          }));
         } catch (error) {
           if (this.publicFixture === undefined && current()) {
             const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
@@ -322,7 +363,10 @@ export default class EntryAbility extends UIAbility {
       await Promise.all([this.themeReady, this.bookshelfModeReady, owner.start()]);
       if (this.runtimeOwner !== owner) throw new Error('CONFIGURATION_OWNER_CHANGED');
       await sync.recoverInterruptedRestore();
-      await LocalConfigurationReset.recover(owner);
+      await HostConfigurationReset.recover(owner, {
+        isCurrent: (target: ReaderRuntimeOwner): boolean => ReaderRuntimeOwner.isCurrent(target),
+        createEvidence: (): ReaderWriteEvidence => new ReaderWriteEvidence(),
+      });
     });
     this.retryCoreRecovery = runStartupAttempt;
     this.recoveryReady = runStartupAttempt();

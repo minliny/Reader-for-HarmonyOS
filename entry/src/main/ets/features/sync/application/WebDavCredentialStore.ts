@@ -3,13 +3,14 @@ import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import preferences from '@ohos.data.preferences';
+import type preferences from '@ohos.data.preferences';
+import { openHostPreferences, reloadHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import asset from '@ohos.security.asset';
 import util from '@ohos.util';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
-import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
+import { readerHostFilesDirectory, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 
 const ASSET_ALIAS = 'reader.webdav.config.v2';
@@ -523,15 +524,16 @@ export class WebDavCredentialStore {
     const context = this.context;
     if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
     const generation = this.contextGeneration;
-    const name = readerHostPreferencesName(context.filesDir, LOCAL_PREFERENCES_NAME);
     if (this.localPreferencesNeedsReload) {
       this.localPreferences = undefined;
-      await preferences.removePreferencesFromCache(context, name);
+      const reloaded = await reloadHostPreferences(context, LOCAL_PREFERENCES_NAME);
       if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
       this.localPreferencesNeedsReload = false;
+      this.localPreferences = reloaded;
+      return this.localPreferences;
     }
     if (this.localPreferences !== undefined) return this.localPreferences;
-    const store = await preferences.getPreferences(context, name);
+    const store = await openHostPreferences(context, LOCAL_PREFERENCES_NAME);
     if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
     this.localPreferences = store;
     return this.localPreferences;

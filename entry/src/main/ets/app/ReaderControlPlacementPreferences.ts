@@ -1,6 +1,6 @@
 import common from '@ohos.app.ability.common';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
+import type preferences from '@ohos.data.preferences';
+import { enqueueHostPreferencesOperation, openHostPreferences } from '../common/persistence/HostPreferencesStore';
 import { readerControlAlignment, type ReaderControlAlignment } from '../common/reading/ReaderControlPlacement';
 
 const STORAGE_KEY = 'readerControlAlignment';
@@ -17,8 +17,6 @@ export type ReaderControlPlacementSaveResult = 'ignored' | 'notDispatched' | 'pe
 
 export class ReaderControlPlacementPreferences {
   private static active: ReaderControlPlacementPreferences | undefined = undefined;
-  // Finish dispatched I/O before a successor Ability opens the same store.
-  private static tail: Promise<void> = Promise.resolve();
   private static generation: number = 0;
   private static pendingWrites: Map<string, ReaderControlPlacementSave> = new Map();
   private store: preferences.Preferences | undefined;
@@ -96,7 +94,7 @@ export class ReaderControlPlacementPreferences {
 
   private async open(): Promise<preferences.Preferences> {
     if (this.store !== undefined) return this.store;
-    const store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, PREFERENCES_NAME));
+    const store = await openHostPreferences(this.context, PREFERENCES_NAME);
     this.store = store;
     return store;
   }
@@ -124,8 +122,6 @@ export class ReaderControlPlacementPreferences {
   }
 
   private static enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(operation);
-    this.tail = result.then((): void => {}, (): void => {});
-    return result;
+    return enqueueHostPreferencesOperation(this.active?.context.filesDir, PREFERENCES_NAME, operation);
   }
 }

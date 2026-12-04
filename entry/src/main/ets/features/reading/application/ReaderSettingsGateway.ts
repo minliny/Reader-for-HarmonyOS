@@ -1,5 +1,5 @@
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import preferences from '@ohos.data.preferences';
+import type preferences from '@ohos.data.preferences';
+import { openHostPreferences } from '../../../common/persistence/HostPreferencesStore';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -209,10 +209,7 @@ export class ReaderSettingsGateway {
     if (this.store !== undefined) {
       return this.store;
     }
-    this.store = await preferences.getPreferences(
-      this.runtimeOwner.getUIAbilityContext(),
-      readerHostPreferencesName(this.runtimeOwner.getUIAbilityContext().filesDir, READER_SETTINGS_PREFERENCES_NAME),
-    );
+    this.store = await openHostPreferences(this.runtimeOwner.getUIAbilityContext(), READER_SETTINGS_PREFERENCES_NAME);
     return this.store;
   }
 }
