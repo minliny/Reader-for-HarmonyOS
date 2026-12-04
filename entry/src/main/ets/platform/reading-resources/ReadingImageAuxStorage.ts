@@ -684,7 +684,12 @@ export class ReadingImageAuxStorage {
           directory, [CACHE_FORMAT_VERSION, LEGACY_CACHE_FORMAT_VERSION], isOpen, profile, true, true,
         );
         if (manifest !== undefined && manifest.manga === true &&
-          (mangaOwner === undefined || sameChapterIdentity(manifest, mangaOwner))) {
+          (mangaOwner === undefined || (
+            manifest.sourceId === mangaOwner.sourceId &&
+            manifest.bookId === mangaOwner.bookId &&
+            manifest.chapterId === mangaOwner.chapterId &&
+            manifest.contentVersion === mangaOwner.contentVersion
+          ))) {
           const expected = `${rootDirectory}/${await bookHash(manifest.sourceId, manifest.bookId)}/.manga/` +
             `${await sha256Text(manifest.chapterId ?? '')}/${await sha256Text(manifest.contentVersion)}`;
           if (manifest.chapterId !== undefined && expected === directory) {
