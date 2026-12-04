@@ -60,7 +60,7 @@ import {
 import {
   ReaderControlVerificationMotion, type ReaderControlVerificationLayoutInputs,
 } from './ReaderControlVerificationMotion';
-import { ReaderPageInputClock } from './ReaderPageInputClock';
+import { ReaderPageInputClock } from './ReaderPageGestureState';
 
 export interface ReaderControlMotionEnvironment {
   readonly editingOffset: () => number;

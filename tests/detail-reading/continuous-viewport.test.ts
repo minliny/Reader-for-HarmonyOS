@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderContinuousViewport,
-  type ReaderContinuousViewportFragment } from '../../entry/src/main/ets/features/reading/ui/ReaderContinuousViewport.ts';
+  type ReaderContinuousViewportFragment } from '../../entry/src/main/ets/features/reading/ui/ReaderContinuousReadingProjection.ts';
 
 const paragraph: ReaderContinuousViewportFragment = {
   id: 'text', startScalar: 0, endScalar: 8, isParagraphStart: true, nativeParagraph: { key: 'measured' },

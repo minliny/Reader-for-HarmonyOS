@@ -14,7 +14,7 @@ import {
   createReaderWindowMetricsLayoutKey,
   ReaderReadingLayoutSnapshot,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
-import { readerPageBottomJustifyGap } from '../../entry/src/main/ets/features/reading/ui/ReaderPageBottomJustify.ts';
+import { readerPageBottomJustifyGap } from '../../entry/src/main/ets/features/reading/ui/ReaderPageChromeLayout.ts';
 import {
   ReaderPageChromeMeasurements,
   resolveReaderPageChromeLayout,

@@ -720,7 +720,7 @@ export class ReaderBookmarkInteractionHost {
   }
 
   pullPaperTop(): number {
-    return this.ports.geometry().bookmarkPullPaperTop(this.ports.layout(),
+    return this.ports.geometry().bookmarkRibbonPaperTop(this.ports.layout(),
       this.ports.chrome().settings.hideStatusBar === true);
   }
 

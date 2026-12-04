@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ReaderPagePreparationQueue, type ReaderPagePreparationAttempt }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderPagePreparationCoordinator.ts';
+  from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
 import type { ReaderPageTurnDirection }
   from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
 

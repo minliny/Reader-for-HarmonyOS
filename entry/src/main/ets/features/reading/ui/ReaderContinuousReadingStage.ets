@@ -1,4 +1,4 @@
-import { ReaderContinuousViewport, type ReaderContinuousImageAnchor } from './ReaderContinuousViewport';
+import { ReaderContinuousViewport, type ReaderContinuousImageAnchor } from './ReaderContinuousReadingProjection';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
@@ -6,11 +6,11 @@ import { LengthMetrics } from '@ohos.arkui.node';
 import { READER_ACTION_MIN_TARGET } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
-import { ReaderPageInputClock } from './ReaderPageInputClock';
 import {
   READER_PAGE_GESTURE_LONG_PRESS_MS,
   type ReaderPageTurnDirection,
   type ReaderPageTurnOutcome,
+  ReaderPageInputClock,
 } from './ReaderPageGestureState';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import {

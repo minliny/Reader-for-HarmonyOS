@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
@@ -32,7 +33,6 @@ import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import { readerControlContentLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 const LOCAL_READING_SOURCE_ID = 'local';
 const EMPTY_CONTROL_DIRECTORY_ENTRIES: LocalReadingTocEntry[] = [];

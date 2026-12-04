@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MeasuredReadingLine } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
-import { ReaderPhysicalPaginationOwner } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
-import { admittedMeasuredPageCapacity, admitForwardMeasuredLines, admitMeasuredPageEnd,
-  advanceMeasuredReadingBatch, canonicalMeasuredPageRequest, selectReverseMeasuredLines,
-  type ReaderMeasuredPageEndInput } from '../../entry/src/main/ets/features/reading/ui/ReaderMeasuredPagePipeline.ts';
+import { admittedMeasuredPageCapacity, ReaderPhysicalPaginationOwner,
+  type ReaderMeasuredPageEndInput } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
 
 function measuredLine(index: number, startScalar: number, endScalar: number): MeasuredReadingLine {
   return new MeasuredReadingLine(index, startScalar, endScalar, startScalar, endScalar, 10);
@@ -19,7 +17,7 @@ test('a complete page stops before touching the native paragraph at a known end'
   const owner = new ReaderPhysicalPaginationOwner<number>();
   const batch = [0, 10, 20];
   const calls: string[] = [];
-  assert.equal(advanceMeasuredReadingBatch(batch, owner, {
+  assert.equal(owner.advanceMeasuredReadingBatch(batch, {
     paragraphStart: value => value,
     knownEnd: () => 10,
     consumeParagraph: value => { calls.push('consume:' + value); return 'continue'; },
@@ -35,7 +33,7 @@ test('a pending paragraph leaves the original suffix and a complete batch releas
   const owner = new ReaderPhysicalPaginationOwner<number>();
   const batch = [0, 10, 20];
   const calls: string[] = [];
-  assert.equal(advanceMeasuredReadingBatch(batch, owner, {
+  assert.equal(owner.advanceMeasuredReadingBatch(batch, {
     paragraphStart: value => value, knownEnd: () => undefined,
     consumeParagraph: (value, index) => {
       calls.push('consume:' + value);
@@ -47,7 +45,7 @@ test('a pending paragraph leaves the original suffix and a complete batch releas
     prepareNextBatch: () => assert.fail('waiting does not prepare'),
   }), 'waiting');
   assert.deepEqual(batch, [10, 20]);
-  assert.equal(advanceMeasuredReadingBatch(batch, owner, {
+  assert.equal(owner.advanceMeasuredReadingBatch(batch, {
     paragraphStart: value => value,
     knownEnd: () => undefined,
     consumeParagraph: value => { calls.push('resume:' + value); return 'continue'; },
@@ -61,7 +59,7 @@ test('the forward lane admits span-height differences and never transfers a line
   const owner = new ReaderPhysicalPaginationOwner<number>();
   const lines = [measuredLine(0, 0, 3), measuredLine(1, 3, 6), measuredLine(2, 6, 9)];
   const calls: Array<string> = [];
-  assert.equal(admitForwardMeasuredLines(lines, owner, {
+  assert.equal(owner.admitForwardMeasuredLines(lines, {
     knownEnd: undefined, isParagraphStart: true,
     capacity: () => 23, paragraphSpacing: () => 4,
     spanHeight: (first, last) => { calls.push('measure:' + first + ':' + last); return 10 + last * 12; },
@@ -85,9 +83,9 @@ test('the exact end and crossing checks happen before any native line sizing', (
     spanHeight: (): number => assert.fail('known end wins'),
     appendLine: (): void => assert.fail('known end wins'),
   };
-  assert.equal(admitForwardMeasuredLines([measuredLine(1, 4, 8)], owner, input), 'page-ready');
+  assert.equal(owner.admitForwardMeasuredLines([measuredLine(1, 4, 8)], input), 'page-ready');
   assert.equal(owner.endScalar, 4);
-  assert.throws(() => admitForwardMeasuredLines([measuredLine(1, 3, 8)], owner, input),
+  assert.throws(() => owner.admitForwardMeasuredLines([measuredLine(1, 3, 8)], input),
     /PAGINATION_KNOWN_PAGE_BOUNDARY_CHANGED/);
   assert.throws(() => admittedMeasuredPageCapacity(Number.POSITIVE_INFINITY), /PAGINATION_SURFACE_HEIGHT_INVALID/);
   assert.throws(() => admittedMeasuredPageCapacity(0), /PAGINATION_SURFACE_HEIGHT_INVALID/);
@@ -97,7 +95,7 @@ test('the reverse lane sizes candidates in native order, preserves chronological
   const owner = new ReaderPhysicalPaginationOwner<number>();
   const lines = [measuredLine(4, 12, 15), measuredLine(3, 9, 12), measuredLine(2, 6, 9), measuredLine(1, 3, 6)];
   const calls: string[] = [];
-  const result = selectReverseMeasuredLines(lines, owner,
+  const result = owner.selectReverseMeasuredLines(lines,
     (first, last) => { calls.push('measure:' + first + ':' + last); return (last - first + 1) * 11; },
     start => { calls.push('capacity:' + start); return 25; }, () => 3);
   assert.equal(result.full, true);
@@ -114,19 +112,19 @@ test('a measured page expands an incomplete tail, admits exact whitespace, and r
     gapText: () => assert.fail('unresident gap is not read'),
     lastMeasurable: () => assert.fail('exact end takes precedence'),
   };
-  assert.equal(admitMeasuredPageEnd(owner, { ...base, residentRange: () => assert.fail('empty page') }), 'empty');
+  assert.equal(owner.admitMeasuredPageEnd({ ...base, residentRange: () => assert.fail('empty page') }), 'empty');
   owner.appendFragment(1, 0, 6, 10, true, 0);
-  assert.equal(admitMeasuredPageEnd(owner, base), 'expand-after');
+  assert.equal(owner.admitMeasuredPageEnd(base), 'expand-after');
   assert.equal(owner.endScalar, 6);
-  assert.throws(() => admitMeasuredPageEnd(owner, { ...base, residentRange: () => undefined, gapText: () => 'body' }),
+  assert.throws(() => owner.admitMeasuredPageEnd({ ...base, residentRange: () => undefined, gapText: () => 'body' }),
     /PAGINATION_KNOWN_PAGE_BOUNDARY_CHANGED/);
-  assert.equal(admitMeasuredPageEnd(owner, { ...base, residentRange: () => undefined, gapText: (start, end) => {
+  assert.equal(owner.admitMeasuredPageEnd({ ...base, residentRange: () => undefined, gapText: (start, end) => {
     assert.deepEqual([start, end], [6, 10]);
     return ' \r\n';
   } }), 'ready');
   assert.equal(owner.endScalar, 10);
-  assert.equal(admitMeasuredPageEnd(owner, { ...base, knownEnd: () => undefined, lastMeasurable: () => 7 }), 'expand-after');
-  assert.equal(admitMeasuredPageEnd(owner, { ...base, isReverse: () => true, knownEnd: () => assert.fail('reverse') }), 'ready');
+  assert.equal(owner.admitMeasuredPageEnd({ ...base, knownEnd: () => undefined, lastMeasurable: () => 7 }), 'expand-after');
+  assert.equal(owner.admitMeasuredPageEnd({ ...base, isReverse: () => true, knownEnd: () => assert.fail('reverse') }), 'ready');
 });
 
 test('canonical remeasurement preserves white-space intervals and exact measured or unresolved anchors', () => {
@@ -135,12 +133,14 @@ test('canonical remeasurement preserves white-space intervals and exact measured
   const prefix = new ReadingPaginationPrefix(key, { requestScalar: 0, startScalar: 2, endScalarExclusive: 6 });
   assert.equal(prefix.admit({ requestScalar: 6, startScalar: 8, endScalarExclusive: 12 }), true);
   const start = (): number => 0;
-  assert.deepEqual(canonicalMeasuredPageRequest(owner.index, key, () => prefix, start, 7), { offset: 2, unresolvedAnchor: -1 });
-  assert.deepEqual(canonicalMeasuredPageRequest(owner.index, key, () => prefix, start, 12), { offset: 12, unresolvedAnchor: 12 });
-  assert.deepEqual(canonicalMeasuredPageRequest(owner.index, { ...key, layoutSignature: 'stale' }, () => prefix, start, 8),
+  owner.draft = prefix;
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, start, 7), { offset: 2, unresolvedAnchor: -1 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, start, 12), { offset: 12, unresolvedAnchor: 12 });
+  assert.deepEqual(owner.canonicalMeasuredPageRequest({ ...key, layoutSignature: 'stale' }, start, 8),
     { offset: 0, unresolvedAnchor: 8 });
   owner.index.recordChapter({ key, contentScalarLength: 18, pageStartScalars: [0, 6, 12] });
-  assert.deepEqual(canonicalMeasuredPageRequest(owner.index, key, () => undefined, start, 11), { offset: 6, unresolvedAnchor: -1 });
+  owner.draft = undefined;
+  assert.deepEqual(owner.canonicalMeasuredPageRequest(key, start, 11), { offset: 6, unresolvedAnchor: -1 });
 });
 
 test('forward line admission packs fitting first lines down to bodyCapacity to avoid bottom voids', () => {
@@ -148,7 +148,7 @@ test('forward line admission packs fitting first lines down to bodyCapacity to a
   owner.appendFragment(0, 0, 5, 20, true, 0);
   const multiLines = [measuredLine(0, 5, 10), measuredLine(1, 10, 15)];
   const calls: string[] = [];
-  assert.equal(admitForwardMeasuredLines(multiLines, owner, {
+  assert.equal(owner.admitForwardMeasuredLines(multiLines, {
     knownEnd: undefined, isParagraphStart: true,
     capacity: () => 36, paragraphSpacing: () => 4,
     spanHeight: (first, last) => { calls.push(`${first}:${last}`); return (last - first + 1) * 10; },

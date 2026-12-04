@@ -12,8 +12,6 @@ import {
   readerVerticalFoldCrease,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
 import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
-import type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
-export type { ReaderControlContentBudget, ReaderReadingLayoutMetrics } from './ReaderLayoutGeometryTypes.ts';
 import type { ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState.ts';
 import {
   READER_CONTROL_TOP_BAR_HEIGHT, READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
@@ -23,6 +21,46 @@ import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from '.
 
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementCoordinator.ts';
+
+export interface ReaderReadingLayoutMetrics {
+  widthClass: ReaderWidthClass;
+  viewportWidth: number;
+  viewportHeight: number;
+  contentTop: number;
+  contentRight: number;
+  contentBottom: number;
+  contentLeft: number;
+  titleLineHeightFp: number;
+  titleToBodySpacingVp: number;
+  titleTrackHeightVp: number;
+  systemFontScale: number;
+  pageChromeVisualSafeTop: number;
+  pageChromeTopRegionHeight: number;
+  pageChromeVisualSafeRight: number;
+  pageChromeVisualSafeBottom: number;
+  pageChromeVisualSafeLeft: number;
+  pageChromeInteractiveSafeRight: number;
+  pageChromeInteractiveSafeBottom: number;
+  readonly hideNavigationBar: boolean;
+  pageChromeStatusMetrics: ReaderWindowMetricsSnapshot | undefined;
+  readonly pageChromeFooterHeight: number;
+  readonly facingChapterWidth: number;
+  readonly facingChapterGap: number;
+  bodyWidth(): number;
+  bodyHeight(showChapterTitle: boolean): number;
+  bodyHeightAfterTitle(titleHeightVp: number): number;
+}
+
+export interface ReaderControlContentBudget {
+  key: string;
+  quickContentHeightVp: number;
+  fullContentHeightVp: number;
+  brightnessContentHeightVp?: number;
+  navigationHeightVp: number;
+  headerHeightVp: number;
+  brightnessAutoHeightVp: number;
+  brightnessAutoWidthVp: number;
+}
 
 export const READER_PHONE_REFERENCE_WIDTH = 390;
 export const READER_PHONE_REFERENCE_HEIGHT = 844;

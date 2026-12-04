@@ -7,8 +7,6 @@ import {
   startReaderPagePan,
   updateReaderPagePanInPlace,
   type ReaderPageTurnDirection,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
-import {
   ReaderPagePalmCandidate,
   readerPageCanOfferPalmHandoff,
   readerPageGestureAdmission,
@@ -17,7 +15,7 @@ import {
   readerPagePointerGeometryValueMatches,
   readerPagePointerLocalCoordinate,
   readerPageSystemOwnsPointer,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderPagePointerInput.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderPageGestureState.ts';
 
 test('full-width and full-height mapping admits a bottom swipe and screens a bottom tap', () => {
   const width = 400;

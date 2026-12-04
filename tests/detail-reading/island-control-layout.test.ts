@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readerIslandControlPaint } from '../../entry/src/main/ets/ui/foundation/ReaderIslandControlPaint.ts';
-import { readerIslandPlaybackLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderIslandPlaybackLayout.ts';
+import { readerIslandPlaybackLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderPlaybackLayout.ts';
 import {
   readerControlIslandFontAutoScrollDelta,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlAppearanceGeometry.ts';

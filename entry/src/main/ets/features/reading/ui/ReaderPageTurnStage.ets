@@ -21,9 +21,8 @@ import {
   type ReadingSurfacePageFragment,
   type ReaderDynamicHighlightRect,
 } from './ReadingSurface';
-import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
+import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
 import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderPageBookmarkModel';
-import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import type { BookTurnTexturePage } from './BookTurnTextureCapture';
 
 class ReaderPageTurnFrameCallback extends FrameCallback {

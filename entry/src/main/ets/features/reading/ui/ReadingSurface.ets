@@ -1,4 +1,5 @@
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
+import type { ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
 import { readerNativeTextGeometryKey, READER_CHAPTER_TITLE_FONT_SIZE_FP } from './ReaderNativeTextMeasurement';
 import { ReaderNativeParagraphView } from './ReaderNativeParagraphView';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -7,7 +8,7 @@ import { readerHighlightCanvasColor, readerDynamicHighlightRectsEqual, ReaderHig
 import { FrameCallback } from '@kit.ArkUI';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
 import { copyReaderSelection } from '../application/ReadingPlatformBridge';
-import { readerSelectedOriginalText } from './ReaderTextSelectionProjection';
+import { readerSelectedOriginalText } from './ReaderTextSelectionPolicy';
 import { readerQuoteSelection, readerSelectionShareAnchor, readerShareMessage, readerShareSelectionMenu, readerSystemShareActions } from './ReaderSharePresentation';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import { registerReaderFonts, readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
@@ -34,7 +35,6 @@ import { ReaderBookmarkRibbonFrame, readerBookmarkRibbonRest, type ReaderPageBoo
 import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
-import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import { ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 
 export type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';

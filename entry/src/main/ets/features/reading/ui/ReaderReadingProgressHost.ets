@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
@@ -28,7 +29,6 @@ import type {
 } from './ReaderReadingHostContracts';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
 

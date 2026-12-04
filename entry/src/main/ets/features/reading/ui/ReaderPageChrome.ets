@@ -1,7 +1,9 @@
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import type { ReaderTextStyle } from '../../../ui/foundation/ReaderTypography';
 import {
   readerLineHeightFp,
+  type ReaderTextStyle,
+  TYPE_READER_IMMERSIVE_TIME,
+  TYPE_READER_IMMERSIVE_TOP_TITLE,
   TYPE_READER_IMMERSIVE_PAGE_ORDINAL,
   TYPE_READER_IMMERSIVE_PROGRESS,
 } from '../../../ui/foundation/ReaderTypography';
@@ -24,12 +26,7 @@ import {
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 
-import {
-  measureReaderPageChromeText,
-  readerPageChromeTextMeasurements,
-  readerPageChromeTopTextStyle,
-  readerPageChromeTopTitleStyle,
-} from './ReaderPageChromeTextMeasurement';
+import { measureReaderPageChromeText, readerPageTitleTrackHeight } from './ReaderPageGeometryHost';
 
 /**
  * Figma `Reader/ImmersiveInfo` + the page-owned part of
@@ -61,25 +58,20 @@ export struct ReaderPageChrome {
   @Prop sessionHeight: number = 0;
   @Prop layout: ReaderReadingLayoutSnapshot = createDefaultReaderReadingLayout();
   @Prop appearance: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
-  // Geometry expressions request the same four labels repeatedly in one update.
-  // Share bounded metrics across slot promotion and offscreen raster creation.
-  private textMeasureCache: Map<string, Size> = readerPageChromeTextMeasurements;
   private chromeLayoutCacheKey: string = '';
   private chromeLayoutCache: ReaderPageChromeLayoutSnapshot | undefined = undefined;
   private noSessionChromeLayout: ReaderPageChromeLayoutSnapshot | undefined = undefined;
-  private topTextStyleCacheKey: string = '';
-  private topTextStyleCache: ReaderTextStyle | undefined = undefined;
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (!this.topInfoSuppressed && this.topStartText.length > 0) {
         Row() {
           Text(this.topStartText)
-            .fontFamily(this.topTitleStyle().fontFamily)
-            .fontWeight(this.topTitleStyle().fontWeight)
-            .fontSize(this.topTitleStyle().fontSizeFp)
-            .lineHeight(readerLineHeightFp(this.topTitleStyle().lineHeightFp, this.topTitleStyle().fontSizeFp))
-            .letterSpacing(this.topTitleStyle().letterSpacingFp)
+            .fontFamily(TYPE_READER_IMMERSIVE_TOP_TITLE.fontFamily)
+            .fontWeight(TYPE_READER_IMMERSIVE_TOP_TITLE.fontWeight)
+            .fontSize(TYPE_READER_IMMERSIVE_TOP_TITLE.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_READER_IMMERSIVE_TOP_TITLE.lineHeightFp, TYPE_READER_IMMERSIVE_TOP_TITLE.fontSizeFp))
+            .letterSpacing(TYPE_READER_IMMERSIVE_TOP_TITLE.letterSpacingFp)
             .halfLeading(true)
             .fontColor(this.metaColor())
             .maxLines(READER_PAGE_CHROME_TOP_TITLE_LINES)
@@ -98,11 +90,11 @@ export struct ReaderPageChrome {
         Row({ space: READER_PAGE_CHROME_BATTERY_GAP }) {
           if (this.topEndText.length > 0) {
             Text(this.topEndText)
-              .fontFamily(this.topTextStyle().fontFamily)
-              .fontWeight(this.topTextStyle().fontWeight)
-              .fontSize(this.topTextStyle().fontSizeFp)
-              .lineHeight(readerLineHeightFp(this.topTextStyle().lineHeightFp, this.topTextStyle().fontSizeFp))
-              .letterSpacing(this.topTextStyle().letterSpacingFp)
+              .fontFamily(TYPE_READER_IMMERSIVE_TIME.fontFamily)
+              .fontWeight(TYPE_READER_IMMERSIVE_TIME.fontWeight)
+              .fontSize(TYPE_READER_IMMERSIVE_TIME.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_READER_IMMERSIVE_TIME.lineHeightFp, TYPE_READER_IMMERSIVE_TIME.fontSizeFp))
+              .letterSpacing(TYPE_READER_IMMERSIVE_TIME.letterSpacingFp)
               .fontFeature('"tnum" 1')
               .halfLeading(true)
               .fontColor(this.metaColor())
@@ -186,8 +178,8 @@ export struct ReaderPageChrome {
   private chromeLayout(): ReaderPageChromeLayoutSnapshot {
     const layout = this.layout;
     const context = this.getUIContext();
-    const topStyle = this.topTextStyle();
-    const topTitleStyle = this.topTitleStyle();
+    const topStyle = TYPE_READER_IMMERSIVE_TIME;
+    const topTitleStyle = TYPE_READER_IMMERSIVE_TOP_TITLE;
     const hasBattery = this.hasBattery();
     const key = JSON.stringify([this.topStartText, this.topEndText, hasBattery, this.bottomStartText,
       this.bottomEndText, this.sessionVisible, this.sessionWidth, this.sessionHeight,
@@ -244,29 +236,11 @@ export struct ReaderPageChrome {
   }
 
   private textMeasure(text: string, style: ReaderTextStyle): Size {
-    return measureReaderPageChromeText(text, style, this.layout, this.getUIContext(), this.textMeasureCache);
-  }
-
-  private topTextStyle(): ReaderTextStyle {
-    const context = this.getUIContext();
-    const key = JSON.stringify([this.layout.pageChromeStatusMetrics?.revision,
-      this.layout.pageChromeStatusMetrics?.ready, this.layout.pageChromeTopRegionHeight,
-      this.layout.systemFontScale, context.px2vp(1), context.fp2px(1)]);
-    if (key === this.topTextStyleCacheKey && this.topTextStyleCache !== undefined) return this.topTextStyleCache;
-    const style = readerPageChromeTopTextStyle(this.layout, context);
-    this.topTextStyleCacheKey = key;
-    this.topTextStyleCache = style;
-    return style;
-  }
-
-  private topTitleStyle(): ReaderTextStyle {
-    return readerPageChromeTopTitleStyle();
+    return measureReaderPageChromeText(text, style, this.layout, this.getUIContext());
   }
 
   private titleTrackHeight(): number {
-    const context = this.getUIContext();
-    const style = this.topTitleStyle();
-    return Math.max(0, context.px2vp(context.fp2px((style.lineHeightFp ?? style.fontSizeFp) * READER_PAGE_CHROME_TOP_TITLE_LINES)));
+    return Math.max(0, readerPageTitleTrackHeight(this.getUIContext()));
   }
 
   private hasBattery(): boolean {

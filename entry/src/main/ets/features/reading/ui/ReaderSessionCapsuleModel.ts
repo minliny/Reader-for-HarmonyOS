@@ -1,8 +1,17 @@
+import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import type { ReaderTtsSessionStatus } from '../application/ReaderTtsState';
 
 export type ReaderSessionCapsuleType = 'autoPage' | 'tts';
 export type ReaderSessionCapsuleState = 'preparing' | 'playing' | 'paused';
+
+export const READER_SESSION_CAPSULE_HEIGHT = 24;
+const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
+const TTS_CAPSULE_MIN_WIDTH = 94;
+
+export function readerSessionCapsuleMinimumWidth(type: ReaderSessionCapsuleType): number {
+  return type === 'autoPage' ? AUTO_PAGE_CAPSULE_MIN_WIDTH : TTS_CAPSULE_MIN_WIDTH;
+}
 
 export type ReaderSessionCapsuleInput = {
   mounted: boolean;
@@ -22,25 +31,7 @@ export type ReaderSessionCapsuleSnapshot = {
   countdown: number;
 };
 
-/**
- * The only projection from reader runtimes to the Figma capsule variants.
- * Preparing preserves the authored geometry but reports the honest business
- * state. It never pretends that audio has already started.
- */
-export class ReaderSessionCapsuleMeasurement {
-  readonly type: ReaderSessionCapsuleType;
-  readonly identity: string;
-  readonly width: number;
-  readonly height: number;
-
-  constructor(type: ReaderSessionCapsuleType, identity: string, width: number, height: number) {
-    this.type = type;
-    this.identity = identity;
-    this.width = width;
-    this.height = height;
-  }
-}
-
+/** Preparing preserves the authored geometry and reports the honest business state. */
 export function deriveReaderSessionCapsule(
   input: ReaderSessionCapsuleInput,
 ): ReaderSessionCapsuleSnapshot | undefined {
@@ -75,4 +66,19 @@ export function readerTtsSessionBlocksAutoPageStart(status: ReaderTtsSessionStat
 
 function normalizedCountdown(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
+type ReaderSessionCapsuleColor = 'surface' | 'border' | 'ink' | 'primary' | 'onPrimary';
+
+const CAPSULE_COLOR_ROLES: Record<ReaderSessionCapsuleColor, ReaderAppColorRole> = {
+  surface: 'app.sessionCapsule.surface',
+  border: 'app.sessionCapsule.border',
+  ink: 'app.sessionCapsule.ink',
+  primary: 'TOK_READ_PRIMARY',
+  onPrimary: 'app.sessionCapsule.onPrimary',
+};
+
+/** The standing capsule and its launch actor use the same theme roles. */
+export function readerSessionCapsuleColor(color: ReaderSessionCapsuleColor, scheme: string, override: string = ''): string {
+  return override.length > 0 ? override : readerAppColor(CAPSULE_COLOR_ROLES[color], scheme);
 }

@@ -1,4 +1,5 @@
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import type { ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
@@ -10,7 +11,6 @@ import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderContinuousReadingStage, type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
-import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { ReaderPageInteractionLayer } from './ReaderPageInteractionLayer';
 import type {
@@ -21,9 +21,8 @@ import type {
   ReaderPageTurnOutcome,
 } from './ReaderPageGestureState';
 import type { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
+import { READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID, type ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost } from './ReaderReadingHostContracts';
 import type { ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';

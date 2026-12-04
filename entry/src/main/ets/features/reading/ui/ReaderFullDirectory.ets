@@ -257,7 +257,6 @@ export struct ReaderFullDirectory {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.BottomStart }) {
         FullDirectoryPanel({ navigationPortFactory: this.navigationPortFactory,
-          standaloneCatalog: true,
           detailPage: this.catalogContext === 'detail',
           inputCurrent: (): boolean => this.directoryInputCurrent(identity, bookId) && !this.directoryRulesVisible,
           entries: this.entries,

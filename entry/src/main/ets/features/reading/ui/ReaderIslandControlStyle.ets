@@ -10,9 +10,9 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerIslandControlPaint, type ReaderIslandControlTone } from '../../../ui/foundation/ReaderIslandControlPaint';
 import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerIslandPlaybackLayout, READER_ISLAND_TARGET_VP, READER_ISLAND_TRANSPORT_ICON_VP,
+import { readerIslandPlaybackLayout, READER_PLAYBACK_TARGET_VP, READER_ISLAND_TRANSPORT_ICON_VP,
   READER_ISLAND_TRANSPORT_LABEL_GAP, READER_ISLAND_ACTION_INSET, type ReaderIslandPlaybackLayout
-} from './ReaderIslandPlaybackLayout';
+} from './ReaderPlaybackLayout';
 import { ReaderTextStyle, TYPE_READER_APPEARANCE_RETAINED_STEP_BUTTON_VALUE,
   TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE, TYPE_READER_PANEL_LABEL,
   TYPE_APP_ROW_DETAIL } from '../../../ui/foundation/ReaderTypography';
@@ -126,8 +126,8 @@ export struct ReaderIslandAction {
       .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }
     .id(this.nativeId)
-    .width(this.kind === 'step' ? READER_ISLAND_TARGET_VP : '100%')
-    .constraintSize({ minWidth: READER_ISLAND_TARGET_VP, minHeight: READER_ISLAND_TARGET_VP })
+    .width(this.kind === 'step' ? READER_PLAYBACK_TARGET_VP : '100%')
+    .constraintSize({ minWidth: READER_PLAYBACK_TARGET_VP, minHeight: READER_PLAYBACK_TARGET_VP })
     .padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
     .enabled(this.visualAvailable)
     .accessibilityText(this.accessibleLabel || this.label)
@@ -191,7 +191,7 @@ export struct ReaderIslandSwitchRow {
     }.id(this.nativeId).width('100%').constraintSize({ minHeight: 40 })
       .padding({ left: 2, right: 2, top: 4, bottom: 4 }).opacity(1)
       .backgroundColor(Color.Transparent)
-      .responseRegion({ x: 0, y: -2, width: '100%', height: READER_ISLAND_TARGET_VP })
+      .responseRegion({ x: 0, y: -2, width: '100%', height: READER_PLAYBACK_TARGET_VP })
       .enabled(this.visualAvailable)
       .accessibilityRole(AccessibilityRoleType.SWITCH).accessibilitySelected(this.value)
       .accessibilityText(this.accessibleLabel || this.label)

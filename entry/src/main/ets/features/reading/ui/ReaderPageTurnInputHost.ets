@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
@@ -11,13 +12,12 @@ import {
   BOOK_TURN_TEXTURE_CURRENT, BOOK_TURN_TEXTURE_NEXT, BOOK_TURN_TEXTURE_PREVIOUS,
 } from './BookTurnPresentationSession';
 import { beginBookTurnMotion, bookTurnInput, updateBookTurnMotionInPlace } from './BookTurnMotionState';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { abandonReaderPageGestureTracking, completeReaderPageGestureSettlement, resumeReaderPagePan, type ReaderPageGestureState,
   type ReaderPageTapIntent, type ReaderPageTurnDirection, type ReaderPageTurnOutcome } from './ReaderPageGestureState';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderAdjacentPageEvidence } from './ReaderPhysicalPaginationOwner';

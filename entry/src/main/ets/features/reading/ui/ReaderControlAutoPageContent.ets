@@ -22,8 +22,8 @@ import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
   normalizeReaderAutoPageSpeedSeconds,
-} from './ReaderAutoPageFullState';
-import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
+  type ReaderAutoPageStatus,
+} from './ReaderAutoPageState';
 import { readerControlUnit, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
   ReaderAutoPageProfileFrame, readerControlAutoPageAdjacentTimerValue,

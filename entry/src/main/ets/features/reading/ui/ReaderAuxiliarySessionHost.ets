@@ -1,11 +1,16 @@
 import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
 import type { UIContext } from '@ohos.arkui.UIContext';
+import type { AnimatorResult } from '@ohos.animator';
+import type { FrameNode } from '@ohos.arkui.node';
+import curves from '@ohos.curves';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { READER_CONTROL_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
-import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
-import { readerTransitionLaunchNodes } from '../../../ui/layout/TransitionInvariantEvaluator';
+import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
+import { readerTransitionLaunchNodes, READER_LAUNCH_PROXY, READER_LAUNCH_SHARP } from '../../../ui/layout/TransitionInvariantEvaluator';
 import { ReadingAuxiliaryCapsuleMeasurements, type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
 import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
@@ -26,15 +31,28 @@ import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import { measureReaderSessionCapsule, type ReaderSessionCapsuleMetrics } from './ReaderSessionCapsule';
 import { deriveReaderSessionCapsule, type ReaderSessionCapsuleSnapshot,
   type ReaderSessionCapsuleState, type ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
-import { ReaderSessionLaunchController, type ReaderSessionLaunchCancelReason,
+import { ReaderSessionLaunchController, READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS, type ReaderSessionLaunchCancelReason,
   type ReaderSessionLaunchIdentity, type ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import { READER_SESSION_LAUNCH_CURVES } from './ReaderSessionLaunchCurves';
-import { ReaderSessionLaunchEffects } from './ReaderSessionLaunchEffects';
-import { buildReaderSessionLaunchGeometry, type ReaderSessionLaunchGeometry,
+import { buildReaderSessionLaunchGeometry, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, READER_SESSION_LAUNCH_DURATION_MS,
+  READER_SESSION_LAUNCH_FLIGHT_MS, type ReaderSessionLaunchCurves, type ReaderSessionLaunchGeometry,
   type ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
 import { ReaderSessionMorphMeasurements, readerSessionMorphSourceKindForPage,
   type ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import type { ReaderAutoPageState, ReaderAutoPageStatus } from './ReaderAutoPageState';
+import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
+
+const SESSION_LAUNCH_CALLBACK_GRACE_MS = 250;
+
+// Construct native easing instances once. All actors read the same sampled
+// presentation, so they cannot acquire independent implicit animation clocks.
+const LAUNCH_STANDARD = curves.cubicBezierCurve(.2, 0, 0, 1);
+const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, .58, 1);
+
+const READER_SESSION_LAUNCH_CURVES: ReaderSessionLaunchCurves = {
+  flight: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  expand: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  easeOut: (progress: number): number => LAUNCH_EASE_OUT.interpolate(progress),
+};
 
 export interface ReaderAuxiliarySessionView {
   readonly read: () => ReaderSessionLaunchTransaction | undefined;
@@ -182,7 +200,13 @@ export interface ReaderAuxiliaryCapsulePorts {
  * Only a current transaction can drive an ArkUI frame or restore controls. */
 export class ReaderAuxiliarySessionHost {
   private readonly controller: ReaderSessionLaunchController = new ReaderSessionLaunchController(READER_SESSION_LAUNCH_CURVES);
-  private readonly effects: ReaderSessionLaunchEffects;
+  private sessionLaunchFramePending: boolean = false;
+  private pendingSessionLaunchGeneration: number = 0;
+  private sessionLaunchExitGeneration: number = 0;
+  private sessionLaunchExitAnimator: AnimatorResult | undefined = undefined;
+  private sessionLaunchDeadlineTimer: number = -1;
+  private nativeLaunchToken: number = 0;
+  private nativeLaunchTimer: number = -1;
   private readonly verification: ReaderControlCapsuleVerification;
   private readonly view: ReaderAuxiliarySessionView;
   private readonly control: ReaderAuxiliarySessionControlSurface;
@@ -212,32 +236,6 @@ export class ReaderAuxiliarySessionHost {
     this.control = control;
     this.environment = environment;
     this.capsule = capsule;
-    this.effects = new ReaderSessionLaunchEffects(this.controller, verification, {
-      read: (): ReaderSessionLaunchTransaction | undefined => this.view.read(),
-      publish: (launch: ReaderSessionLaunchTransaction): void => {
-        this.view.publish(launch);
-        this.flushLaunchMotionWaiters();
-      },
-      ready: (): boolean => this.environment.ready(),
-      layoutCurrent: (): boolean => this.layoutCurrent(),
-      retireForLayout: (): void => this.cancel('sourceChanged'),
-      controlSourceReady: (generation: number): boolean => {
-        const source = this.preparedControlSource;
-        return source !== undefined && source.generation === generation && source.current();
-      },
-      fallbackSourceTransfer: (generation: number): void => this.fallbackSourceTransfer(generation),
-      context: (): UIContext => this.environment.uiContext(),
-      observing: (): boolean => this.environment.observing(),
-      drainPageTurn: (): void => this.environment.drainPageTurn(),
-      hideControl: (): void => this.control.hide(),
-      updateWindow: (): void => this.environment.updateWindow(),
-      viewportRevision: (): number => this.environment.viewportRevision(),
-      reducedMotion: (): boolean => this.environment.reducedMotion(),
-      stageOpacity: (): number => this.view.stageOpacity(),
-      setStageOpacity: (opacity: number): void => this.view.setStageOpacity(opacity),
-      finalizeFooter: (): void => this.view.finalizeFooterExit(),
-      finish: (released?: ReaderSessionLaunchTransaction): void => this.finish(released),
-    });
   }
 
   get sourceMinimum(): ReaderControlPlaybackLaunchProfile | undefined { return this.minimumProfile; }
@@ -581,7 +579,7 @@ export class ReaderAuxiliarySessionHost {
   begin(request: ReaderAuxiliarySessionLaunch): boolean {
     this.layoutKey = request.originLayoutKey;
     this.view.setStageOpacity(1);
-    this.effects.invalidateExit();
+    this.sessionLaunchExitGeneration += 1;
     const admission = this.controller.begin(request.identity, request.geometry, readerMotionNowMs(), this.environment.reducedMotion());
     this.flightSourceSample = admission?.sample;
     this.view.publish(admission);
@@ -600,11 +598,11 @@ export class ReaderAuxiliarySessionHost {
     this.view.renderChanged();
     const launch = this.view.read();
     if (launch === undefined) return;
-    if (launch.sourceTransfer !== 'presenting') this.effects.armSourceTransferDeadline(launch.generation);
+    if (launch.sourceTransfer !== 'presenting') this.armSourceTransferDeadline(launch.generation);
     else if (!launch.sample.controlsPresented) this.control.hide();
     this.environment.updateWindow();
     const current = this.view.read();
-    if (current !== undefined) this.effects.scheduleFrame(current.generation);
+    if (current !== undefined) this.scheduleFrame(current.generation);
   }
 
   acknowledgeAutomatic(generation: number, pause: () => void): boolean {
@@ -675,8 +673,7 @@ export class ReaderAuxiliarySessionHost {
     }
     const launch = this.controller.cancel(reason);
     if (launch === undefined) return;
-    this.view.publish(launch);
-    this.flushLaunchMotionWaiters();
+    this.publishLaunchFrame(launch);
     this.verification.ownerState('cancel-request', launch, this.environment.speechFacts(launch),
       launch.geometry.type === 'autoPage' ? this.environment.automaticStatus() : undefined);
     this.verification.finish(launch.generation, reason);
@@ -698,10 +695,10 @@ export class ReaderAuxiliarySessionHost {
         return;
       }
       const duration = readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.environment.reducedMotion());
-      this.effects.armDeadline(duration, (): void => this.finishHandoff(launch.generation));
+      this.armDeadline(duration, (): void => this.finishHandoff(launch.generation));
       this.control.restore(duration);
       this.environment.updateWindow();
-    } else this.effects.fadeExit(launch.generation);
+    } else this.fadeExit(launch.generation);
   }
 
   private fallbackSourceTransfer(generation: number): void {
@@ -714,7 +711,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   onOriginalSourceRetired(generation: number, actorId: string): void {
-    void Promise.resolve().then((): void => this.effects.confirmOriginalRetired(generation, actorId));
+    void Promise.resolve().then((): void => this.confirmOriginalRetired(generation, actorId));
   }
 
   onSourceReady(generation: number): void {
@@ -730,7 +727,7 @@ export class ReaderAuxiliarySessionHost {
     const launch = this.view.read();
     if (launch !== undefined) this.verification.ownerState('handoff-ready', launch, this.environment.speechFacts(launch),
       launch.geometry.type === 'autoPage' ? this.environment.automaticStatus() : undefined);
-    this.effects.fadeExit(generation);
+    this.fadeExit(generation);
   }
 
   reconcileLayout(): ReaderSessionLaunchTransaction | undefined {
@@ -748,23 +745,24 @@ export class ReaderAuxiliarySessionHost {
   }
 
   finish(released?: ReaderSessionLaunchTransaction): void {
-    this.effects.clearDeadline();
+    this.clearDeadline();
     this.verification.discardHandoffFade();
-    this.effects.cancelExitAnimator();
+    this.cancelExitAnimator();
     const launch = released ?? this.view.read();
     if (launch !== undefined) {
       this.verification.ownerState('retired', launch, this.environment.speechFacts(launch),
         launch.geometry.type === 'autoPage' ? this.environment.automaticStatus() : undefined);
       this.verification.finish(launch.generation, launch.cancelReason ?? 'retired');
     }
-    this.effects.invalidateExit();
+    this.sessionLaunchExitGeneration += 1;
     this.controller.dispose();
     this.view.publish(undefined);
     this.flushLaunchMotionWaiters();
     this.flightSourceSample = undefined;
     this.minimumProfile = undefined;
     this.preparedControlSource = undefined;
-    this.effects.retireFrame();
+    this.sessionLaunchFramePending = false;
+    this.cancelNativeLaunch();
     this.view.setStageOpacity(1);
     this.view.clearFooterExit();
     AppStorage.setOrCreate<boolean>('readerSessionChromeOverlayActive', false);
@@ -772,6 +770,277 @@ export class ReaderAuxiliarySessionHost {
     if (this.environment.mounted() && !this.environment.exiting()) {
       this.environment.updateWindow();
       this.environment.drainPageTurn();
+    }
+  }
+
+  private publishLaunchFrame(launch: ReaderSessionLaunchTransaction): void {
+    this.view.publish(launch);
+    this.flushLaunchMotionWaiters();
+  }
+
+  private clearNativeLaunchTimer(): void {
+    if (this.nativeLaunchTimer >= 0) {
+      clearTimeout(this.nativeLaunchTimer);
+      this.nativeLaunchTimer = -1;
+    }
+  }
+
+  private cancelNativeLaunch(): void {
+    this.nativeLaunchToken += 1;
+    this.clearNativeLaunchTimer();
+  }
+
+  private cancelExitAnimator(): void {
+    const animator = this.sessionLaunchExitAnimator;
+    this.sessionLaunchExitAnimator = undefined;
+    animator?.cancel();
+  }
+
+  private clearDeadline(): void {
+    this.cancelNativeLaunch();
+    if (this.sessionLaunchDeadlineTimer >= 0) clearTimeout(this.sessionLaunchDeadlineTimer);
+    this.sessionLaunchDeadlineTimer = -1;
+  }
+
+  private armDeadline(durationMs: number, action: () => void): void {
+    this.clearDeadline();
+    this.sessionLaunchDeadlineTimer = setTimeout(action, durationMs + SESSION_LAUNCH_CALLBACK_GRACE_MS);
+  }
+
+  private armSourceTransferDeadline(generation: number): void {
+    this.clearDeadline();
+    this.sessionLaunchDeadlineTimer = setTimeout((): void => {
+      this.sessionLaunchDeadlineTimer = -1;
+      this.fallbackSourceTransfer(generation);
+    }, READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS);
+  }
+
+  private scheduleFrame(generation: number): void {
+    const active = this.view.read();
+    if ((this.sessionLaunchFramePending && this.pendingSessionLaunchGeneration === generation) ||
+      !this.controller.isCurrent(generation) || (active?.sourceTransfer === 'presenting' && active.sample.finished)) return;
+    this.sessionLaunchFramePending = true;
+    this.pendingSessionLaunchGeneration = generation;
+    const queuedMs = this.verification.queuedFrameTime(generation);
+    this.environment.uiContext().postFrameCallback(new ReaderUIFrameCallback((frameTimeNs: number): void => {
+      const enteredMs = queuedMs === undefined ? undefined : readerMotionNowMs();
+      if (this.pendingSessionLaunchGeneration !== generation) return;
+      this.sessionLaunchFramePending = false;
+      if (!this.environment.ready() || !this.controller.isCurrent(generation)) return;
+      if (!this.layoutCurrent()) {
+        this.cancel('sourceChanged'); return;
+      }
+      const previous = this.view.read();
+      const tick = readerMotionNowMs();
+      if (previous === undefined) return;
+      if (this.environment.observing())
+        this.verification.read(this.environment.uiContext(), previous, frameTimeNs, queuedMs, enteredMs, tick);
+      if (previous.sourceTransfer !== 'presenting') {
+        this.advanceSourceTransfer(previous, tick);
+        return;
+      }
+      const next = this.controller.advance(generation, tick);
+      if (next === undefined) return;
+      this.publishLaunchFrame(next);
+      this.verification.update(next, tick, previous);
+      if (previous?.sample.settled !== true && next.sample.settled && this.environment.observing()) {
+        const endpointQueuedMs = this.verification.queuedFrameTime(generation);
+        this.environment.uiContext().postFrameCallback(new ReaderUIFrameCallback((endpointNs: number): void => {
+          const endpointEnteredMs = endpointQueuedMs === undefined ? undefined : readerMotionNowMs();
+          const current = this.view.read();
+          if (current?.generation !== generation || current.ownership !== 'stage') return;
+          this.verification.read(this.environment.uiContext(), current, endpointNs,
+            endpointQueuedMs, endpointEnteredMs);
+          this.verification.finish(generation, 'visual-settled');
+        }));
+      }
+      if (!previous?.sample.settled && next.sample.settled) this.environment.drainPageTurn();
+      if (previous?.sample.controlsPresented && !next.sample.controlsPresented) {
+        this.control.hide();
+        this.verification.ownerState('panel-hidden', next);
+      }
+      if (previous?.sample.controlsPresented !== next.sample.controlsPresented || next.sample.finished) {
+        this.environment.updateWindow();
+      }
+      if (!next.sample.finished) this.scheduleFrame(generation);
+    }));
+  }
+
+  private confirmOriginalRetired(generation: number, actorId: string): void {
+    const launch = this.view.read();
+    if (launch?.generation !== generation || launch.sourceTransfer !== 'retiringSource' ||
+      launch.identity.sourceActorId !== actorId || !this.environment.ready() || !this.layoutCurrent()) return;
+    this.advanceSourceTransfer(launch, readerMotionNowMs());
+  }
+
+  private advanceSourceTransfer(previous: ReaderSessionLaunchTransaction, tick: number): void {
+    const context = this.environment.uiContext();
+    const source = this.preparedControlSource;
+    const proxyReady = this.receivesLayout(context, READER_LAUNCH_PROXY) && (!previous.sample.sourceNeeded ||
+      (source !== undefined && source.generation === previous.generation && source.current() &&
+        this.receivesLayout(context, READER_LAUNCH_SHARP)));
+    const sourceRetired = previous.sourceTransfer === 'retiringSource' &&
+      this.originalHasRetired(context, previous.identity.sourceActorId);
+    const outcome = this.controller.confirmSourceTransfer(previous.generation, tick, proxyReady, sourceRetired);
+    if (outcome === 'fallback') {
+      this.fallbackSourceTransfer(previous.generation);
+      return;
+    }
+    const admitted = this.controller.snapshot();
+    if (admitted === undefined || admitted.generation !== previous.generation || outcome === 'stale') return;
+    if (admitted !== previous) {
+      this.publishLaunchFrame(admitted);
+      this.verification.update(admitted, tick, previous);
+    }
+    if (outcome === 'present') {
+      this.clearDeadline();
+      if (!admitted.sample.controlsPresented) {
+        this.control.hide();
+        this.environment.updateWindow();
+        this.environment.drainPageTurn();
+      }
+      if (!this.environment.observing() && !readerTransitionFrameSamplingEnabled() && !this.environment.reducedMotion()) {
+        this.startNativeLaunchChain(previous.generation, tick);
+        return;
+      }
+    }
+    this.scheduleFrame(previous.generation);
+  }
+
+  private startNativeLaunchChain(generation: number, startTickMs: number): void {
+    const token = ++this.nativeLaunchToken;
+    this.clearNativeLaunchTimer();
+    const stillActive = (): boolean => token === this.nativeLaunchToken && this.environment.ready() &&
+      this.controller.isCurrent(generation) && this.layoutCurrent();
+    const runPhase = (
+      targetElapsedMs: number,
+      durationMs: number,
+      curve: Curve | curves.ICurve,
+      onPhaseDone: () => void,
+    ): void => {
+      if (!stillActive()) return;
+      let done = false;
+      const complete = (): void => {
+        if (done) return;
+        done = true;
+        this.clearNativeLaunchTimer();
+        if (stillActive()) onPhaseDone();
+      };
+      const advance = (): void => {
+        if (!stillActive()) return;
+        const next = this.controller.advance(generation, startTickMs + targetElapsedMs);
+        if (next !== undefined) this.publishLaunchFrame(next);
+      };
+      this.nativeLaunchTimer = setTimeout(complete, durationMs + 80);
+      try {
+        this.environment.uiContext().animateTo({ duration: durationMs, curve, onFinish: complete }, advance);
+      } catch (_) {
+        advance();
+        complete();
+      }
+    };
+    const phase1Ms = READER_SESSION_LAUNCH_CONTROL_RELEASE_MS;
+    const phase2Ms = READER_SESSION_LAUNCH_FLIGHT_MS - READER_SESSION_LAUNCH_CONTROL_RELEASE_MS;
+    const phase3Ms = READER_SESSION_LAUNCH_DURATION_MS - READER_SESSION_LAUNCH_FLIGHT_MS;
+    const standardCurve = curves.cubicBezierCurve(0.2, 0, 0, 1);
+    runPhase(READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, phase1Ms, standardCurve, (): void => {
+      this.control.hide();
+      this.environment.updateWindow();
+      runPhase(READER_SESSION_LAUNCH_FLIGHT_MS, phase2Ms, Curve.EaseOut, (): void => {
+        runPhase(READER_SESSION_LAUNCH_DURATION_MS, phase3Ms, standardCurve, (): void => {
+          this.environment.drainPageTurn();
+          this.environment.updateWindow();
+        });
+      });
+    });
+  }
+
+  private receivesLayout(context: UIContext, id: string): boolean {
+    try {
+      const node = context.getAttachedFrameNodeById(id);
+      if (node === null || node.isDisposed() || !node.isAttached()) return false;
+      const size = node.getMeasuredSize();
+      return Number(size.width) > 0 && Number(size.height) > 0;
+    } catch (_) { return false; }
+  }
+
+  private originalHasRetired(context: UIContext, id: string): boolean {
+    try {
+      let node: FrameNode | null = context.getAttachedFrameNodeById(id);
+      let depth = 0;
+      while (node !== null && depth < 64) {
+        if (node.isDisposed() || !node.isAttached() || !node.isVisible() || node.getOpacity() <= 0) return true;
+        node = node.getParent();
+        depth += 1;
+      }
+      return depth === 0;
+    } catch (_) { return false; }
+  }
+
+  private fadeExit(generation: number): void {
+    const exit = ++this.sessionLaunchExitGeneration;
+    const launch = this.view.read();
+    const viewportRevision = this.environment.viewportRevision();
+    const ownsExit = (): boolean => exit === this.sessionLaunchExitGeneration &&
+      this.view.read()?.generation === generation;
+    const canObserveFade = (): boolean => this.environment.ready() &&
+      this.environment.viewportRevision() === viewportRevision && ownsExit() &&
+      this.view.read()?.ownership === 'exitPending';
+    const reducedMotion = this.environment.reducedMotion();
+    const ui = this.environment.ready() ? this.environment.uiContext() : undefined;
+    const observingFade = !reducedMotion && ui !== undefined && launch?.generation === generation && canObserveFade() &&
+      this.verification.beginHandoffFade(ui, launch);
+    const finish = (): void => {
+      if (!ownsExit()) return;
+      const released = this.controller.finishExit(generation);
+      if (released && ui !== undefined && observingFade && canObserveFade()) {
+        this.verification.finishHandoffFade(ui, generation);
+      }
+      this.finish(released ? this.controller.snapshot() : undefined);
+    };
+    if (ui === undefined) { finish(); return; }
+    const parameters = reducedMotion ? readerMotionReducedFadeParam(finish) :
+      motionAnimateParam('reader.session.capsule.exit', finish);
+    this.armDeadline(parameters.duration ?? 0, finish);
+    if (reducedMotion) this.view.finalizeFooterExit();
+    const applyExit = (): void => {
+      this.view.setStageOpacity(0);
+      if (!reducedMotion) this.view.finalizeFooterExit();
+    };
+    if ((observingFade || readerTransitionFrameSamplingEnabled()) && !reducedMotion && launch?.cancelReason === 'openControl' && parameters.duration !== undefined) {
+      // Render the exit curve on the still-mounted capsule while the restored
+      // controls own input. Each opacity is written to the actual stage.
+      try {
+        const animator = ui.createAnimator({
+          duration: parameters.duration, easing: 'ease-out', delay: 0, fill: 'forwards',
+          direction: 'normal', iterations: 1, begin: this.view.stageOpacity(), end: 0,
+        });
+        this.sessionLaunchExitAnimator = animator;
+        animator.onFrame = (value: number): void => {
+          if (this.sessionLaunchExitAnimator === animator && ownsExit()) this.view.setStageOpacity(value);
+        };
+        animator.onFinish = (): void => {
+          if (this.sessionLaunchExitAnimator !== animator || !ownsExit()) return;
+          this.sessionLaunchExitAnimator = undefined;
+          applyExit();
+          ui.postFrameCallback(new ReaderUIFrameCallback((): void => finish()));
+        };
+        animator.play();
+      } catch (_) {
+        this.sessionLaunchExitAnimator = undefined;
+        ui.animateTo(parameters, applyExit);
+      }
+    } else {
+      ui.animateTo(parameters, applyExit);
+    }
+    if (observingFade && canObserveFade()) {
+      const context = ui;
+      const observeFrame = (frameTimeNs: number): void => {
+        if (canObserveFade() && this.verification.readHandoffFade(context, generation, frameTimeNs)) {
+          context.postFrameCallback(new ReaderUIFrameCallback(observeFrame));
+        }
+      };
+      context.postFrameCallback(new ReaderUIFrameCallback(observeFrame));
     }
   }
 }

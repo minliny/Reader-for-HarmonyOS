@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { normalizeReadingProgressRatio } from '../application/ReadingChapterOpening';
@@ -11,17 +12,16 @@ import {
   ReaderPageOrdinal,
   formatReaderPageBottomProgress,
   formatReaderPageProgress,
+  readerPageSurfaceIdentity, readerPageTextureIdentity,
+  ReaderFacingChapterPreview, type ReaderFacingChapter,
 } from '../presentation/ReaderPageChromeModel';
 import type { PreparedReaderPageTurn, ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
 import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN } from './ReaderControlMotionGeometry';
-import { ReaderFacingChapterPreview, type ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
-import { readerPageBottomJustifyGap } from './ReaderPageBottomJustify';
+import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
-import { readerPageSurfaceIdentity, readerPageTextureIdentity } from './ReaderPageTurnIdentities';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReadingChromeRenderSnapshot, ReadingPageTurnRenderSnapshot } from './ReadingRenderSnapshots';

@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -9,7 +10,6 @@ import { READER_CHAPTER_LOADING_DELAY_MS, ReaderChapterPresentationGate, type Re
 import { READER_PAGE_TURN_SLOT_A, READER_PAGE_TURN_SLOT_B } from './ReaderPageTurnStage';
 import type { ReaderRetainedChapterFrame } from './ReaderReadingHostContracts';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 
 export interface ReaderReadingChapterPresentationScope {
   readonly lifecycleToken: number;

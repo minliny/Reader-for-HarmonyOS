@@ -1,11 +1,5 @@
+import { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import {
-  admitMeasuredPageEnd,
-  canonicalMeasuredPageRequest,
-  planForwardMeasuredImage,
-  planReverseMeasuredImage,
-  type ReaderMeasuredParagraphResult,
-} from './ReaderMeasuredPagePipeline';
 import {
   prepareReadingChapterLayoutMap,
   ReadingSurfaceLayoutMap,
@@ -25,7 +19,7 @@ import type {
   ReadingSessionChapter,
   ReadingSessionImage,
 } from '../application/ReadingChapterWindow';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderPageTurnInputHostPort as ReaderPageTurnInputHost } from './ReaderReadingHostContracts';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import type {
@@ -37,10 +31,9 @@ import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasu
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
-import { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
-import { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
+import { ReaderPhysicalPaginationOwner, type ReaderMeasuredParagraphResult } from './ReaderPhysicalPaginationOwner';
 import { ReaderNativeParagraphResources } from './ReaderNativeParagraph';
-import { ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, ReaderReadingMeasurementSurface, ReaderReverseParagraphMeasurement } from './ReaderReadingMeasurementNative';
+import { type MeasurementParagraph, ReaderReadingMeasurementNative, ReaderForwardParagraphMeasurement, ReaderReadingMeasurementSurface, ReaderReverseParagraphMeasurement } from './ReaderReadingMeasurementNative';
 import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
@@ -188,8 +181,7 @@ export class ReaderMeasuredPagePublication {
   beginCanonicalModeMeasurement(anchor: number): void {
     const key = this.view.currentPaginationKey();
     const target = Math.max(this.nativeMeasurement.chapterRanges[0].startScalar, Math.min(this.lastMeasurableScalar(), anchor));
-    const request = canonicalMeasuredPageRequest(this.physicalPagination.index, key,
-      (): ReadingPaginationPrefix | undefined => this.physicalPagination.draft,
+    const request = this.physicalPagination.canonicalMeasuredPageRequest(key,
       (): number => this.nativeMeasurement.chapterRanges[0].startScalar, target);
     this.canonicalModeAnchor = request.unresolvedAnchor;
     this.desiredChapterOffset = request.offset;
@@ -711,7 +703,7 @@ export class ReaderMeasuredPagePublication {
 
   consumeForwardMeasuredImage(bodyImage: ReadingSessionImage, batchIndex: number,
     generation: number, selectionToken: number, lifecycleToken: number): ReaderMeasuredParagraphResult {
-    const plan = planForwardMeasuredImage(bodyImage, this.physicalPagination, {
+    const plan = this.physicalPagination.planForwardMeasuredImage(bodyImage, {
       capacity: (_: number): number => this.pendingPageBodyCapacity(),
       lineHeight: (): number => readerAppearanceLineHeight(this.view.appearance()),
       paragraphSpacing: (): number => this.view.appearance().paragraphSpacing,
@@ -832,7 +824,7 @@ export class ReaderMeasuredPagePublication {
       const image = this.images.forParagraph(paragraph);
       let full = false;
       if (image !== undefined) {
-        const plan = planReverseMeasuredImage(image, pending.endScalar, this.physicalPagination, {
+        const plan = this.physicalPagination.planReverseMeasuredImage(image, pending.endScalar, {
           capacity: (start: number): number => this.reversePageCapacityAt(start),
           lineHeight: (): number => readerAppearanceLineHeight(this.view.appearance()),
           paragraphSpacing: (): number => this.view.appearance().paragraphSpacing,
@@ -954,7 +946,7 @@ export class ReaderMeasuredPagePublication {
     if (!this.isMeasurementCurrent(generation, selectionToken, lifecycleToken)) {
       return;
     }
-    const admission = admitMeasuredPageEnd(this.physicalPagination, {
+    const admission = this.physicalPagination.admitMeasuredPageEnd({
       residentRange: (): ReadingDocumentRange | undefined => this.measuringChapter()?.documentRange,
       isReverse: (): boolean => this.previousChapterMeasurement !== undefined,
       knownEnd: (): number | undefined => this.measuredPageEndLimit(),

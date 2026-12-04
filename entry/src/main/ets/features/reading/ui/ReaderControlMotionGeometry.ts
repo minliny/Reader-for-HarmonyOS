@@ -1,6 +1,6 @@
 import type { ReaderControlVisualFrame } from './ReaderControlSessionState.ts';
 import type { ReaderControlMeasuredAxis } from './ReaderControlGestureDriver.ts';
-import type { ReaderControlContentBudget } from './ReaderLayoutGeometryTypes.ts';
+import type { ReaderControlContentBudget } from './ReaderLayoutGeometry.ts';
 import {
   readerControlActor, readerControlUnit,
   type ReaderControlActorFrame,

@@ -4,7 +4,7 @@ import { ReaderInsetsVp, ReaderKeyboardAreaVp, ReaderRectVp, ReaderWindowMetrics
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { readerTtsConfigChoiceHeight, readerTtsConfigChoiceTextWidth, readerTtsConfigCompactVoicePreview, readerTtsConfigPanelBudget,
   readerTtsConfigPanelLayout, readerTtsConfigViewport }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderTtsConfigGeometry.ts';
+  from '../../entry/src/main/ets/features/reading/ui/ReaderPlaybackLayout.ts';
 
 function metrics(width: number, height: number, scale: number, bottom: number,
   left: number = 0, right: number = 0, keyboard: ReaderKeyboardAreaVp = new ReaderKeyboardAreaVp()): ReaderWindowMetricsSnapshot {

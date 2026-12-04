@@ -1,3 +1,5 @@
+import type { MeasurementParagraph } from './ReaderReadingMeasurementNative';
+import { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import {
   type ReaderAuxiliaryCapsuleActivity, type ReaderAuxiliaryCapsuleChrome,
   type ReaderAuxiliaryCapsuleChromeAnchor, type ReaderAuxiliaryCapsuleControl,
@@ -28,8 +30,7 @@ import {
 } from './ReaderControlGeometryHost';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
-import { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import { type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
 import { type ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
 import {
   type ReaderAcquiredChapter, type ReaderChapterAcquisitionEntry, type ReaderChapterAcquisitionPages,
@@ -48,9 +49,8 @@ import {
   type ReaderReadingContentProjection, type ReaderReadingContentScope, type ReaderReadingConversionView,
 } from './ReaderReadingContentMutationHost';
 import { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
-import {
-  type ReaderReadingDocumentIdentity, ReaderReadingDocumentIndexHost, type ReaderReadingDocumentIndexView,
-} from './ReaderReadingDocumentIndexHost';
+import { ReaderReadingNavigationHost } from './ReaderReadingNavigationHost';
+import { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
 import {
   ReaderReadingImageResidencyHost, type ReaderReadingImageResidencyOwners,
   type ReaderReadingImageResidencyView, type ReaderReadingImageScope,
@@ -88,7 +88,6 @@ import {
   type ReaderReadingDirectoryRecovery, ReaderReadingRecoveryHost, type ReaderReadingRecoveryScope,
   type ReaderReadingSourceRecovery,
 } from './ReaderReadingRecoveryHost';
-import { ReaderReadingRouteSelectionHost } from './ReaderReadingRouteSelectionHost';
 import {
   type ReaderReadingSpeechAdvanceSelection, type ReaderReadingSpeechChapter,
   type ReaderReadingSpeechControls, ReaderReadingSpeechHost, type ReaderReadingSpeechPresentation,
@@ -98,8 +97,7 @@ import {
   type ReaderContinuousSurfaceEffects, type ReaderContinuousSurfaceView, ReaderMountedReadingScene,
   type ReaderMountedReadingSceneActors, type ReaderMountedReadingSceneView,
   type ReaderReadingInputDeviceActors, ReaderReadingInputDevices, type ReaderReadingInputDeviceView,
-  type ReaderReadingStageActors, ReaderReadingSurfaceHost, type ReaderReadingViewportEffects,
-  ReaderReadingViewportHost, type ReaderReadingViewportScope, type ReaderReadingViewportView,
+  type ReaderReadingStageActors, ReaderReadingSurfaceHost,
   ReadingChromeRenderSnapshot, type ReadingChromeRenderUpdate, ReadingOverlayRenderSnapshot,
   type ReadingOverlayRenderUpdate, ReadingPageTurnRenderSnapshot, type ReadingPageTurnRenderUpdate,
   ReadingSessionRenderSnapshot, type ReadingSessionRenderUpdate,
@@ -130,8 +128,12 @@ import {
 } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
 import { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
-import type { ReaderAutoPageFullConfiguration } from './ReaderAutoPageFullState';
-import type { ReaderAutoPagePauseReason, ReaderAutoPageState, ReaderAutoPageStatus } from './ReaderAutoPageState';
+import type {
+  ReaderAutoPageFullConfiguration,
+  ReaderAutoPagePauseReason,
+  ReaderAutoPageState,
+  ReaderAutoPageStatus,
+} from './ReaderAutoPageState';
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import {
   type ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification,
@@ -161,14 +163,12 @@ import {
   type ReaderPageTurnDirection,
 } from './ReaderPageGestureState';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import { exportReaderQuoteCard } from './ReaderQuoteCardExporter';
+import { exportReaderQuoteCard, readerSystemShareActions } from './ReaderSharePresentation';
 import {
   type ReaderSessionCapsuleSnapshot, type ReaderSessionCapsuleType, readerTtsSessionBlocksAutoPageStart,
 } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import { readerSystemShareActions } from './ReaderSharePresentation';
 import type { ReaderTtsFollowLease, ReaderTtsFollowScope, ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
-import { MeasurementParagraph, PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 import { window } from '@kit.ArkUI';
 import { settings } from '@kit.BasicServicesKit';
@@ -245,7 +245,6 @@ import {
   buildChapterPresentationAdapters,
   buildControlGeometryAdapters,
   buildControlInteractionAdapters,
-  buildDocumentAndRouteAdapters,
   buildImageAdapters,
   buildInputDeviceAdapters,
   buildMountAndMountedSceneAdapters,
@@ -253,7 +252,6 @@ import {
   buildPageChromeAdapters,
   buildPlaybackAdapters,
   buildRecoveryAdapters,
-  buildViewportAdapters,
   type ReadingExperienceSceneExtras,
 } from './LocalReadingExperienceScenes';
 export { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
@@ -543,6 +541,8 @@ export struct ReadingExperience {
     chapterSelectionToken: (): number => this.chapterSelectionToken,
     advanceChapterSelectionToken: (): number => { this.chapterSelectionToken += 1; return this.chapterSelectionToken; },
     expandedLayout: (): boolean => this.expandedLayout,
+    paneWidthHint: (): number => this.paneWidthHint,
+    paneHeightHint: (): number => this.paneHeightHint,
     appForeground: (): boolean => this.appForeground,
     windowChromeActive: (): boolean => this.windowChromeActive,
     windowChromeOverlayActive: (): boolean => this.windowChromeOverlayActive,
@@ -619,8 +619,7 @@ export struct ReadingExperience {
     readingProgress: (): ReaderReadingProgressHost => this.readingProgress,
     readingViewport: (): ReaderReadingViewportHost => this.readingViewport,
     imageResidency: (): ReaderReadingImageResidencyHost => this.imageResidency,
-    documentIndex: (): ReaderReadingDocumentIndexHost => this.documentIndex,
-    routeSelection: (): ReaderReadingRouteSelectionHost => this.routeSelection,
+    navigation: (): ReaderReadingNavigationHost => this.navigation,
     directoryOps: (): ReaderControlDirectoryOperationsHost => this.directoryOps,
     recovery: (): ReaderReadingRecoveryHost => this.recovery,
     speech: (): ReaderReadingSpeechHost => this.speech,
@@ -638,8 +637,6 @@ export struct ReadingExperience {
     bookTurnComponentId: READER_BOOK_TURN_COMPONENT_ID,
     bookAuthor: (): string => this.bookAuthor,
     sourceName: (): string => this.sourceName,
-    paneWidthHint: (): number => this.paneWidthHint,
-    paneHeightHint: (): number => this.paneHeightHint,
     readingPrefetchListening: (): boolean => this.onReadingPrefetchActivity !== undefined,
     readingPrefetchScreenLocked: (): boolean => this.readingPrefetchScreenLocked,
     setReadingPrefetchScreenLocked: (locked: boolean): void => { this.readingPrefetchScreenLocked = locked; },
@@ -843,20 +840,20 @@ export struct ReadingExperience {
     }, {
       measured: (): ReaderMeasuredPagePublication => this.measuredPage,
       currentChapter: (): number => this.currentChapterIndex(),
-      currentPaginationKey: (): ReadingPaginationKey => this.documentIndex.currentPaginationKey(),
-      paginationKey: (chapter: number): ReadingPaginationKey | undefined => this.documentIndex.paginationKeyForChapter(chapter),
-      paginationLayoutSignature: (): string => this.documentIndex.paginationLayoutSignature(),
-      knownContentVersion: (chapter: number): string | undefined => this.documentIndex.knownContentVersion(chapter),
-      adjacentChapter: (chapter: number, step: number): number | undefined => this.documentIndex.adjacentChapterIndex(chapter, step),
+      currentPaginationKey: (): ReadingPaginationKey => this.navigation.currentPaginationKey(),
+      paginationKey: (chapter: number): ReadingPaginationKey | undefined => this.navigation.paginationKeyForChapter(chapter),
+      paginationLayoutSignature: (): string => this.navigation.paginationLayoutSignature(),
+      knownContentVersion: (chapter: number): string | undefined => this.navigation.knownContentVersion(chapter),
+      adjacentChapter: (chapter: number, step: number): number | undefined => this.navigation.adjacentChapterIndex(chapter, step),
       catalogPending: (): boolean => this.mountHost.entryCatalogPending,
       catalogInFlight: (): boolean => this.mountHost.hydration.catalogInFlight(),
       chapterPosition: (chapter: number): number | undefined => this.mountHost.entryChapterPosition(chapter),
       catalogCount: (): number | undefined => this.mountHost.entryCatalogNavigation?.readableChapterCount,
       hydrateCatalog: (): Promise<void> => this.mountHost.hydration.hydrateCatalog(),
-      measureCommittedPage: (offset: number): void => this.routeSelection.measureCommittedPageAt(offset),
-      openChapter: (chapter: number, offset: number): boolean => this.routeSelection.openPageTurnChapter(chapter, offset),
+      measureCommittedPage: (offset: number): void => this.navigation.measureCommittedPageAt(offset),
+      openChapter: (chapter: number, offset: number): boolean => this.navigation.openPageTurnChapter(chapter, offset),
       requestChapter: (direction: ReaderPageTurnDirection, chapter: number): void => this.acquisition.requestPageTurnChapter(direction, chapter),
-      admitContentVersion: (chapter: number, version: string): void => this.documentIndex.admitChapterContentVersion(chapter, version),
+      admitContentVersion: (chapter: number, version: string): void => this.navigation.admitChapterContentVersion(chapter, version),
     }, {
       projection: (): ReadingPageTurnRenderSnapshot => this.pageTurnProjection,
       publish: (update: ReadingPageTurnRenderUpdate): void => this.publishPageTurnProjection(update),
@@ -881,7 +878,7 @@ export struct ReadingExperience {
       gateway: (): ReadingSessionFlowGateway => this.mountHost.activeGateway(),
       exitProgress: (): ReadingExitProgressCoordinator => this.exitProgress,
       producers: (): ReaderProgressProducerHost => this.progressProducers,
-      layout: (): CoreReadingLayout => this.documentIndex.coreLayout(),
+      layout: (): CoreReadingLayout => this.navigation.coreLayout(),
       canPresentOrdinaryPage: (chapter: ReadingSessionChapter): boolean => this.firstPageAdmission.canPresentOrdinaryPage(chapter),
       visiblePageCurrent: (page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number, lifecycle: number): boolean =>
         this.firstPageAdmission.isOrdinaryFirstPagePresentationCurrent(page, chapter, selection, lifecycle),
@@ -1028,9 +1025,8 @@ export struct ReadingExperience {
     this.chapterWindow, this.chapterPresentationAdapters.lifetime, this.chapterPresentationAdapters.view,
     this.chapterPresentationAdapters.speech, this.chapterPresentationAdapters.ready);
 
-  private readonly viewportAdapters = buildViewportAdapters(this.portHost, this.sceneExtras);
   private readonly readingViewport: ReaderReadingViewportHost =
-    new ReaderReadingViewportHost(this.viewportAdapters.view, this.viewportAdapters.effects);
+    new ReaderReadingViewportHost(this.portHost);
 
   private readonly imageAdapters = buildImageAdapters(this.portHost);
   private readonly imageResidency: ReaderReadingImageResidencyHost =
@@ -1040,16 +1036,13 @@ export struct ReadingExperience {
   private readonly inputDevices: ReaderReadingInputDevices =
     new ReaderReadingInputDevices(this.inputDeviceAdapters.actors, this.inputDeviceAdapters.view);
 
-  private readonly documentAndRouteAdapters = buildDocumentAndRouteAdapters(this.portHost);
-  private readonly documentIndex: ReaderReadingDocumentIndexHost = new ReaderReadingDocumentIndexHost(
+  private readonly navigation: ReaderReadingNavigationHost = new ReaderReadingNavigationHost(
     this.chapterWindow, this.measuredPage, this.mountHost, this.readingViewport, this.imageResidency,
-    this.documentAndRouteAdapters.documentIndexView);
+    this.portHost);
 
-  private readonly routeSelection: ReaderReadingRouteSelectionHost = new ReaderReadingRouteSelectionHost(
-    this.chapterWindow, this.documentAndRouteAdapters.routeActors, this.documentAndRouteAdapters.routeView);
-  private onRequestedChapterChanged(): void { this.routeSelection.requestedChapterChanged(this.requestedChapterIndex); }
+  private onRequestedChapterChanged(): void { this.navigation.requestedChapterChanged(this.requestedChapterIndex); }
   private onRequestedBookmarkAnchorChanged(): void {
-    this.routeSelection.requestedBookmarkAnchorChanged(this.requestedBookmarkAnchor);
+    this.navigation.requestedBookmarkAnchorChanged(this.requestedBookmarkAnchor);
   }
 
   private readonly sceneAdapters = buildMountAndMountedSceneAdapters(this.portHost, this.sceneExtras);
@@ -1082,8 +1075,8 @@ export struct ReadingExperience {
     systemFontScale: (): number => this.readingViewport.readingLayout().systemFontScale,
     appScheme: (): string => this.readerAppScheme,
     windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
-    readableTocCount: (): number => this.documentIndex.readingTocEntries().length,
-    currentReadablePosition: (): number => this.documentIndex.readableChapterPosition(this.presentedControlChapterIndex()),
+    readableTocCount: (): number => this.navigation.readingTocEntries().length,
+    currentReadablePosition: (): number => this.navigation.readableChapterPosition(this.presentedControlChapterIndex()),
     currentChapter: (): number => this.presentedControlChapterIndex(),
     chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
       (this.measuredPage.chapter === undefined && this.chapterPresentation.retainedChapterFrame() !== undefined),
@@ -1142,7 +1135,7 @@ export struct ReadingExperience {
     const index = this.directoryOps.selection.ticket?.targetChapterIndex ?? this.sessionStatus.loadingChapterIndex ??
       this.requestedBookmarkAnchor?.chapterIndex ?? this.requestedChapterIndex;
     return index === undefined ? '' :
-      this.documentIndex.readingTocEntries().find((entry: LocalReadingTocEntry): boolean => entry.index === index)?.title ?? '';
+      this.navigation.readingTocEntries().find((entry: LocalReadingTocEntry): boolean => entry.index === index)?.title ?? '';
   }
   private sourceSwitchCompletionVisibleChanged(): void { this.sourceSwitchOverlay.visibilityChanged(); }
   private sourceSwitchCompletionChanged(): void { this.sourceSwitchOverlay.completionChanged(); }
@@ -1395,7 +1388,7 @@ export struct ReadingExperience {
 
   private currentReadingViewportStart(): number | undefined {
     if (this.chromeState.readerSettingsSnapshot.navigationMode !== 'continuous') return this.measuredPage.page?.startScalar;
-    return this.routeSelection.hasCurrentMaterializedChapter() && this.surface.continuousProjection.fragments.length > 0 ?
+    return this.navigation.hasCurrentMaterializedChapter() && this.surface.continuousProjection.fragments.length > 0 ?
       this.surface.continuousVisibleScalar : undefined;
   }
 

@@ -1,18 +1,18 @@
 import { motionSegment } from '../../../ui/foundation/MotionTimeline.ts';
 import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
-import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
-import {
-  READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS,
-  READER_SESSION_LAUNCH_CONTROL_RELEASE_MS,
-  READER_SESSION_LAUNCH_DOT_SIZE_VP,
-  READER_SESSION_LAUNCH_DURATION_MS,
-  READER_SESSION_LAUNCH_EXPAND_MS,
-  READER_SESSION_LAUNCH_EXPAND_START_MS,
-  READER_SESSION_LAUNCH_FLIGHT_MS,
-  READER_SESSION_LAUNCH_PAUSE_GAP_VP,
-  READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS,
-  READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
-} from './ReaderSessionLaunchTimeline.ts';
+import { readerSessionCapsuleMinimumWidth, READER_SESSION_CAPSULE_HEIGHT, type ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+
+/** Physical milliseconds from the native source transfer to the stage. */
+export const READER_SESSION_LAUNCH_DURATION_MS = 380;
+export const READER_SESSION_LAUNCH_FLIGHT_MS = 220;
+const READER_SESSION_LAUNCH_EXPAND_START_MS = 160;
+const READER_SESSION_LAUNCH_EXPAND_MS =
+  READER_SESSION_LAUNCH_DURATION_MS - READER_SESSION_LAUNCH_EXPAND_START_MS;
+const READER_SESSION_LAUNCH_SOURCE_RELEASE_MS = READER_SESSION_LAUNCH_FLIGHT_MS;
+export const READER_SESSION_LAUNCH_CONTROL_RELEASE_MS = READER_SESSION_LAUNCH_EXPAND_START_MS;
+const READER_SESSION_LAUNCH_SOURCE_CONTENT_FADE_START_MS = 96;
+const READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS = 56;
+const READER_SESSION_LAUNCH_PAUSE_GAP_VP = 4;
 
 export interface ReaderSessionLaunchCurves {
   flight: (p: number) => number;
@@ -117,8 +117,8 @@ export function buildReaderSessionLaunchGeometry(
   const legacy = input.fixedIsland === true ? undefined : readerSessionLaunchDesign(source.kind);
   const type: ReaderSessionCapsuleType = source.kind === 'quickAutoPage' || source.kind === 'fullAutoPagePlayback' ?
     'autoPage' : 'tts';
-  const dotSize = READER_SESSION_LAUNCH_DOT_SIZE_VP;
-  const minimumCapsuleWidth = type === 'autoPage' ? 96 : 94;
+  const dotSize = READER_SESSION_CAPSULE_HEIGHT;
+  const minimumCapsuleWidth = readerSessionCapsuleMinimumWidth(type);
   const width = input.capsuleWidth ?? minimumCapsuleWidth;
   const height = input.capsuleHeight ?? dotSize;
   if (!Number.isFinite(source.left) || !Number.isFinite(source.top) ||
@@ -220,8 +220,8 @@ export function sampleReaderSessionLaunch(
   const capsuleContentReveal = motionSegment(time, READER_SESSION_LAUNCH_SOURCE_RELEASE_MS,
     READER_SESSION_LAUNCH_CAPSULE_CONTENT_REVEAL_MS, curves.easeOut);
   const outgoing = motionSegment(time, 0, READER_SESSION_LAUNCH_CONTROL_RELEASE_MS, curves.flight);
-  const expandedWidth = geometry.capsuleWidth - READER_SESSION_LAUNCH_DOT_SIZE_VP;
-  const expandedHeight = geometry.capsuleHeight - READER_SESSION_LAUNCH_DOT_SIZE_VP;
+  const expandedWidth = geometry.capsuleWidth - READER_SESSION_CAPSULE_HEIGHT;
+  const expandedHeight = geometry.capsuleHeight - READER_SESSION_CAPSULE_HEIGHT;
   const proxyLeft = geometry.sourceLeft + (geometry.dotLeft - geometry.sourceLeft) * flight - expandedWidth * expansion;
   const authoredFooter = geometry.footerStart + (geometry.footerDot - geometry.footerStart) * flight +
     (geometry.footerEnd - geometry.footerDot) * expansion;
@@ -240,8 +240,8 @@ export function sampleReaderSessionLaunch(
     proxyTop: geometry.sourceTop + (geometry.targetTop + expandedHeight / 2 - geometry.sourceTop) * flight -
       expandedHeight / 2 * expansion,
     proxyWidth: geometry.sourceWidth +
-      (READER_SESSION_LAUNCH_DOT_SIZE_VP - geometry.sourceWidth) * flight + expandedWidth * expansion,
-    proxyHeight: geometry.sourceHeight + (READER_SESSION_LAUNCH_DOT_SIZE_VP - geometry.sourceHeight) * flight + expandedHeight * expansion,
+      (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceWidth) * flight + expandedWidth * expansion,
+    proxyHeight: geometry.sourceHeight + (READER_SESSION_CAPSULE_HEIGHT - geometry.sourceHeight) * flight + expandedHeight * expansion,
     sourceWidth: geometry.sourceWidth, sourceHeight: geometry.sourceHeight, sourceRadius: geometry.sourceRadius,
     // Actual Scroll viewport clipping is retained on the first frame and
     // releases continuously as the existing flight leaves the source region.

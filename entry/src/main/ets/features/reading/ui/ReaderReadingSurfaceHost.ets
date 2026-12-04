@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
@@ -10,29 +11,26 @@ import { ReaderChapterLoadingState } from './ReaderChapterLoadingState';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_READING_PAPER } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerVisualSafeTop, readerInteractiveSafeBottom, readerInteractiveSafeLeft,
   type ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
-import { readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
+import { readerAppearanceLineHeight, readerAppearanceParagraphIndent, readerAppearanceSnapshotFontFamily,
+  readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
 import { ReaderSessionCapsule } from './ReaderSessionCapsule';
 import { ReaderSessionLaunchStage } from './ReaderSessionLaunchStage';
-import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageFullState';
+import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageState';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
-import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
+import { type ReaderSessionCapsuleType, readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerRenderStageKind } from './ReaderRenderStageSpec';
-import { ReaderControlDirectoryHost, type ReaderNativeControlFrameInput } from './ReaderControlDirectoryHost';
+import { ReaderControlDirectoryHost, type ReaderNativeControlFrameInput, type ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
-import { ReaderSourceSwitchOverlay } from './ReadingSourceSwitchOverlayHost';
+import { ReaderSourceSwitchOverlay, type ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
-import type { ReadingSourceSwitchOverlayHost } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
 import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
-import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
 import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
@@ -41,16 +39,18 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
 import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import type { ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { ReaderNativeParagraphRecipe } from './ReaderNativeParagraph';
-import type { ReaderPageTurnDirection, ReaderPageTurnOutcome } from './ReaderPageGestureState';
+import { readerNativeParagraphKey, type ReaderNativeParagraphRecipe } from './ReaderNativeParagraph';
+import { READER_CHAPTER_TITLE_FONT_SIZE_FP } from './ReaderNativeTextMeasurement';
+import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
+import { readerRenderStageKind,
+  type ReaderPageTurnDirection, type ReaderPageTurnOutcome
+} from './ReaderPageGestureState';
 import { type ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { ReaderContinuousReadingProjection, type ReaderContinuousHighlight } from './ReaderContinuousReadingProjection';
-import { materializeReaderContinuousImage, materializeReaderContinuousText, materializeReaderContinuousTitle, ReaderContinuousTextStyleContext } from './ReaderContinuousFragmentMaterializer';
-import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
-import { type ReadingSessionImage } from '../application/ReadingChapterWindow';
+import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
+import { hasKnownReadingImageGeometry, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { ReaderBookmarkCornerFeedback, type ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -67,7 +67,6 @@ import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertW
 import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
   type ReaderSmartGestureAction, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import { readerControlContentLocation } from './ReaderControlSessionState';
-import { readerTtsSessionBlocksAutoPageStart } from './ReaderSessionCapsuleModel';
 import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
 import {
   ReadingChromeRenderSnapshot,
@@ -80,12 +79,6 @@ import {
   type ReadingSessionRenderUpdate,
 } from './ReadingRenderSnapshots';
 import {
-  ReaderReadingViewportHost,
-  type ReaderReadingViewportEffects,
-  type ReaderReadingViewportScope,
-  type ReaderReadingViewportView,
-} from './ReaderReadingViewportHost';
-import {
   ReaderContinuousReadingPaint,
   ReaderMountedReadingGestures,
   ReaderPagedReadingPaint,
@@ -94,6 +87,7 @@ import {
   type ReaderPagedReadingPaintFacts,
   type ReaderReadingStageActors,
 } from './ReaderReadingPaintBuilders';
+import type { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
 import type { ReaderReadingSurfaceHostPort } from './ReaderReadingHostContracts';
 
 export {
@@ -101,7 +95,6 @@ export {
   ReadingOverlayRenderSnapshot,
   ReadingPageTurnRenderSnapshot,
   ReadingSessionRenderSnapshot,
-  ReaderReadingViewportHost,
   ReaderContinuousReadingPaint,
   ReaderMountedReadingGestures,
   ReaderPagedReadingPaint,
@@ -113,9 +106,6 @@ export type {
   ReadingOverlayRenderUpdate,
   ReadingPageTurnRenderUpdate,
   ReadingSessionRenderUpdate,
-  ReaderReadingViewportEffects,
-  ReaderReadingViewportScope,
-  ReaderReadingViewportView,
   ReaderContinuousReadingPaintFacts,
   ReaderMountedReadingInput,
   ReaderPagedReadingPaintFacts,
@@ -357,19 +347,15 @@ export class ReaderReadingSurfaceHost implements ReaderReadingSurfaceHostPort {
       return;
     }
     const appearance = this.view.appearance();
-    const context = new ReaderContinuousTextStyleContext(
-      (): number => this.view.measurementTextWidth(), (): UIContext => this.view.context(), this.measuredPage.nativeMeasurement.punctuationOverflow);
+    const punctuationOverflow = this.measuredPage.nativeMeasurement.punctuationOverflow;
     const fragments = this.continuousProjection.project(chapter, this.measuredPage.nativeMeasurement.chapterRanges, preserveExisting,
       (startScalar: number): ReadingSessionImage | undefined => this.view.imageAt(startScalar),
       (id: string, image: ReadingSessionImage): ReadingSurfacePageFragment =>
         this.materializeContinuousImage(id, image, appearance),
       (id: string, text: string, startScalar: number, endScalar: number): ReadingSurfacePageFragment =>
-        materializeReaderContinuousText(id, text, startScalar, endScalar, appearance, context,
-          (): ReaderNativeParagraphRecipe | undefined => this.measuredPage.selection === this.view.selection() ?
-            this.view.visibleFragments().find((visible: ReadingSurfacePageFragment): boolean =>
-              visible.nativeParagraph?.startScalar === startScalar && visible.nativeParagraph.text === text)?.nativeParagraph : undefined));
-    this.continuousTitleRecipe = materializeReaderContinuousTitle(chapter.chapterTitle, this.measuredPage.nativeMeasurement.title(),
-      appearance, context, (): number => this.view.layout().titleLineHeightFp);
+        this.materializeContinuousText(id, text, startScalar, endScalar, appearance, punctuationOverflow));
+    this.continuousTitleRecipe = this.materializeContinuousTitle(chapter.chapterTitle,
+      this.measuredPage.nativeMeasurement.title(), appearance);
     this.continuousProjection.commit(chapter, fragments, initialScalar ?? this.continuousVisibleScalar,
       (): string => this.view.layoutSignature());
     if (initialScalar !== undefined) {
@@ -384,10 +370,50 @@ export class ReaderReadingSurfaceHost implements ReaderReadingSurfaceHostPort {
     this.effects.bumpRevision();
   }
 
-  materializeContinuousImage(id: string, image: ReadingSessionImage,
+  private materializeContinuousText(id: string, text: string, startScalar: number, endScalar: number,
+    appearance: ReaderAppearanceSnapshot, punctuationOverflow: boolean): ReadingSurfacePageFragment {
+    const measured = this.measuredPage.selection === this.view.selection() ?
+      this.view.visibleFragments().find((visible: ReadingSurfacePageFragment): boolean =>
+        visible.nativeParagraph?.startScalar === startScalar && visible.nativeParagraph.text === text)?.nativeParagraph :
+      undefined;
+    const fragment = new ReadingSurfacePageFragment(id, text, true, startScalar, endScalar);
+    // A semantic paragraph remains whole. ArkUI owns wrapping and exact line coordinates.
+    fragment.nativeParagraph = { key: measured?.key ?? readerNativeParagraphKey(), text: fragment.text,
+      startScalar: startScalar, firstLine: 0, lastLine: 0, wholeParagraph: true,
+      style: { widthVp: this.view.measurementTextWidth(),
+        fontFamily: readerAppearanceSnapshotFontFamily(appearance),
+        fontSize: appearance.fontSize, fontWeight: FontWeight.Regular,
+        lineHeight: readerAppearanceLineHeight(appearance), letterSpacing: appearance.letterSpacing,
+        color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
+        alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
+        breakAll: false, bookBody: true, punctuationOverflow: punctuationOverflow,
+        indentVp: this.view.context().px2vp(this.view.context().fp2px(
+          readerAppearanceParagraphIndent(appearance.fontSize, appearance.indent))) } };
+    fragment.nativeParagraphFirst = true;
+    return fragment;
+  }
+
+  private materializeContinuousTitle(title: string, measured: ReaderNativeParagraphRecipe | undefined,
+    appearance: ReaderAppearanceSnapshot): ReaderNativeParagraphRecipe {
+    return measured?.text === title ? measured : {
+      key: readerNativeParagraphKey(), text: title, startScalar: 0,
+      firstLine: 0, lastLine: 0, wholeParagraph: true,
+      style: { widthVp: this.view.measurementTextWidth(), color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
+        fontFamily: readerRegisteredFontFamily(this.view.context().getFont(),
+          readerAppearanceSnapshotFontFamily(appearance)), fontWeight: FontWeight.Bold,
+        fontSize: READER_CHAPTER_TITLE_FONT_SIZE_FP, lineHeight: this.view.layout().titleLineHeightFp,
+        letterSpacing: 0, alignment: TextAlign.Center, breakAll: true },
+    };
+  }
+
+  private materializeContinuousImage(id: string, image: ReadingSessionImage,
     appearance: ReaderAppearanceSnapshot): ReadingSurfacePageFragment {
-    return materializeReaderContinuousImage(id, image, appearance, (): number => this.view.layout().bodyHeight(false),
-      (bodyImage: ReadingSessionImage, capacity: number): number => this.view.scaledImageHeight(bodyImage, capacity));
+    const capacity = Math.max(readerAppearanceLineHeight(appearance), this.view.layout().bodyHeight(false));
+    const imageHeight = image.state === 'ready' || hasKnownReadingImageGeometry(image) ?
+      this.view.scaledImageHeight(image, capacity) : readerAppearanceLineHeight(appearance);
+    return new ReadingSurfacePageFragment(id, '', true, image.startScalar, image.endScalar,
+      image.state === 'ready' ? image.pixelMap : undefined, imageHeight,
+      image.state === 'ready' ? image.fileUri : undefined, imageHeight, image.imageWidthBasisPoints);
   }
 
   refreshContinuousImageFragment(image: ReadingSessionImage): boolean {

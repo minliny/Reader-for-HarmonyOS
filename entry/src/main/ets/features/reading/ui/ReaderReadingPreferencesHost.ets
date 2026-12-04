@@ -30,7 +30,6 @@ import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowS
 import { commitReadingAppearance, loadReadingAppearance } from '../application/ReadingAppearanceAdmission';
 import { readerAppearanceChromeTone, readerAppearanceSnapshotFontFamily, readerAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
-import { ReaderScreenAwakeLease } from './ReaderScreenAwakeLease';
 
 export interface ReaderReadingPreferenceScope {
   readonly lifecycleToken: number;
@@ -778,4 +777,109 @@ export class ReaderReadingPreferencesHost {
     return this.lifetime.sessionActive(this.lifetime.scope().lifecycleToken) &&
       this.window.foreground() && this.window.chromeActive();
   }
+}
+
+/**
+ * Session-local keep-screen-on lease.
+ *
+ * Finite choices never mutate the device's global screen timeout. They hold
+ * the Reader window awake for the selected interval after each interaction,
+ * then release it back to the system policy.
+ */
+class ReaderScreenAwakeLease {
+  private readonly onKeepScreenOnChanged: (keepScreenOn: boolean) => void;
+  private timeout: ReaderScreenTimeout = 'system';
+  private foreground: boolean = true;
+  private keepScreenOn: boolean = false;
+  private timer: number = -1;
+  private generation: number = 0;
+  private disposed: boolean = false;
+
+  constructor(onKeepScreenOnChanged: (keepScreenOn: boolean) => void) {
+    this.onKeepScreenOnChanged = onKeepScreenOnChanged;
+  }
+
+  configure(timeout: ReaderScreenTimeout, foreground: boolean): void {
+    if (this.disposed) {
+      return;
+    }
+    this.timeout = timeout;
+    this.foreground = foreground;
+    this.rearm();
+  }
+
+  setForeground(foreground: boolean): void {
+    if (this.disposed || this.foreground === foreground) {
+      return;
+    }
+    this.foreground = foreground;
+    this.rearm();
+  }
+
+  rearm(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.invalidateTimer();
+    if (!this.foreground || this.timeout === 'system') {
+      this.publish(false);
+      return;
+    }
+    this.publish(true);
+    const durationMs = readerScreenAwakeLeaseDurationMs(this.timeout);
+    if (durationMs <= 0) {
+      return;
+    }
+    const generation = this.generation;
+    this.timer = setTimeout((): void => {
+      this.timer = -1;
+      if (this.disposed || generation !== this.generation || !this.foreground ||
+        readerScreenAwakeLeaseDurationMs(this.timeout) <= 0) {
+        return;
+      }
+      this.publish(false);
+    }, durationMs);
+  }
+
+  currentKeepScreenOn(): boolean {
+    return this.keepScreenOn;
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.invalidateTimer();
+    this.keepScreenOn = false;
+    this.disposed = true;
+  }
+
+  private invalidateTimer(): void {
+    this.generation = this.generation >= Number.MAX_SAFE_INTEGER ? 1 : this.generation + 1;
+    if (this.timer >= 0) {
+      clearTimeout(this.timer);
+      this.timer = -1;
+    }
+  }
+
+  private publish(keepScreenOn: boolean): void {
+    if (this.keepScreenOn === keepScreenOn) {
+      return;
+    }
+    this.keepScreenOn = keepScreenOn;
+    this.onKeepScreenOnChanged(keepScreenOn);
+  }
+}
+
+function readerScreenAwakeLeaseDurationMs(timeout: ReaderScreenTimeout): number {
+  if (timeout === 'oneMinute') {
+    return 60 * 1000;
+  }
+  if (timeout === 'fiveMinutes') {
+    return 5 * 60 * 1000;
+  }
+  if (timeout === 'tenMinutes') {
+    return 10 * 60 * 1000;
+  }
+  return 0;
 }

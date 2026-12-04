@@ -9,8 +9,12 @@ import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
-import type { ReaderAutoPageFullConfiguration } from './ReaderAutoPageFullState';
-import type { ReaderAutoPagePauseReason, ReaderAutoPageState, ReaderAutoPageStatus } from './ReaderAutoPageState';
+import type {
+  ReaderAutoPageFullConfiguration,
+  ReaderAutoPagePauseReason,
+  ReaderAutoPageState,
+  ReaderAutoPageStatus,
+} from './ReaderAutoPageState';
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnDirection, ReaderPageTurnOutcome } from './ReaderPageGestureState';

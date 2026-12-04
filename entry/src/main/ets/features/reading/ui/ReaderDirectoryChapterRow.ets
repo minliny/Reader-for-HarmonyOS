@@ -13,7 +13,7 @@ import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfa
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import { readerDirectoryAccessibilityText, readerDirectoryIndentVp } from './ReaderDirectoryHierarchy';
+import { readerDirectoryChapterTitle } from '../presentation/ReaderDirectoryProjection';
 
 /** Shared chapter presentation; all storage operations remain with the owner. */
 @Component
@@ -98,11 +98,21 @@ export struct ReaderDirectoryChapterRow {
     }
   }
 
+  private level(): number {
+    const level = this.entry.level;
+    return level !== undefined && Number.isInteger(level) && level > 0 ? level : 1;
+  }
+
+  private chapterAccessibility(): string {
+    const action = this.entry.navigable === false ? '卷标题' : '打开章节';
+    const level = this.level();
+    return level === 1 ? `${action}：${this.entry.title}` : `第${level}级，${action}：${this.entry.title}`;
+  }
+
   @Builder
   private chapterTitle() {
     Row({ space: 6 }) {
-      Text(this.entry.title.trim().length > 0 && this.entry.title.trim() !== '第话' && this.entry.title.trim() !== '第 话' ?
-        this.entry.title : `第${Math.max(1, this.entry.index + 1)}话`)
+      Text(readerDirectoryChapterTitle(this.entry))
         .layoutWeight(this.variant === 'standalone' && this.entry.index === this.currentChapterIndex ? 0 : 1)
         .flexShrink(this.variant === 'standalone' && this.entry.index === this.currentChapterIndex ? 1 : 0)
         .constraintSize({ minWidth: 0 })
@@ -126,7 +136,7 @@ export struct ReaderDirectoryChapterRow {
       }
     }.width(this.variant === 'standalone' ? '100%' : undefined)
       .layoutWeight(this.variant === 'standalone' ? 0 : 1)
-      .padding({ left: (this.entry.index === this.currentChapterIndex ? 6 : 9) + readerDirectoryIndentVp(this.entry), right: 9 })
+      .padding({ left: (this.entry.index === this.currentChapterIndex ? 6 : 9) + Math.min(3, this.level() - 1) * 12, right: 9 })
       .alignItems(VerticalAlign.Center);
   }
 
@@ -176,7 +186,7 @@ export struct ReaderDirectoryChapterRow {
   }
 
   private previewActionLabel(): string {
-    const label = readerDirectoryAccessibilityText(this.entry);
+    const label = this.chapterAccessibility();
     return this.entry.navigable === false ? `${label}，${this.previewGroupCollapsed ? '展开' : '收起'}` : label;
   }
 
@@ -208,7 +218,7 @@ export struct ReaderDirectoryChapterRow {
       }.layoutWeight(1).constraintSize({
         minHeight: this.compactSheet ? this.rowHeight : this.variant === 'standalone' ? Math.max(48, this.rowHeight) : Math.max(44, this.rowHeight),
       }).height(this.rowHeight)
-        .accessibilityText(readerDirectoryAccessibilityText(this.entry))
+        .accessibilityText(this.chapterAccessibility())
         .id(this.selectionFocusId)
         .enabled(this.entry.navigable !== false)
         .responseRegion(this.compactSheet ? readerActionTouchRegion('100%', '100%') :

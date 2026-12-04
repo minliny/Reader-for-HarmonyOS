@@ -2,6 +2,53 @@ import { ReaderRectVp, type ReaderWindowMetricsSnapshot } from '../../../ui/foun
 import { readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport, type ReaderOverlayPlacement }
   from '../../../ui/layout/ReaderOverlayGeometry';
 
+export const READER_PLAYBACK_TARGET_VP = 44;
+export const READER_ISLAND_TRANSPORT_ICON_VP = 18;
+export const READER_ISLAND_TRANSPORT_LABEL_GAP = 3;
+export const READER_ISLAND_ACTION_INSET = 3;
+const READER_ISLAND_PLAYBACK_INSET_X = 10;
+const READER_ISLAND_PLAYBACK_INSET_Y = 6;
+const READER_ISLAND_PLAYBACK_STATUS_GAP = 2;
+const READER_ISLAND_PLAYBACK_ACTION_GAP = 6;
+
+const PLAYBACK_MIN_HEIGHT_VP = 84;
+const STATUS_MIN_HEIGHT_VP = 22;
+
+export interface ReaderIslandPlaybackFonts {
+  actionSize: number;
+  actionLineHeight: number;
+  statusLineHeight: number;
+}
+
+export interface ReaderIslandPlaybackLayout {
+  columns: number;
+  rowHeight: number;
+  statusHeight: number;
+  height: number;
+}
+
+export function readerIslandPlaybackLayout(cardWidth: number, fontScale: number, labelLength: number,
+  fonts: ReaderIslandPlaybackFonts): ReaderIslandPlaybackLayout {
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const minActionWidth = Math.max(READER_PLAYBACK_TARGET_VP, Math.ceil(labelLength * fonts.actionSize * scale) +
+    READER_ISLAND_TRANSPORT_ICON_VP + READER_ISLAND_TRANSPORT_LABEL_GAP + 2 * READER_ISLAND_ACTION_INSET);
+  const innerWidth = Math.floor(Math.max(0, cardWidth - 2 * READER_ISLAND_PLAYBACK_INSET_X));
+  const gap = READER_ISLAND_PLAYBACK_ACTION_GAP;
+  const compactWidth = Math.floor((innerWidth - 3 * gap) / 4.25);
+  const pairWidth = Math.floor((innerWidth - gap) / 2);
+  const columns = compactWidth >= minActionWidth ? 4 : pairWidth >= minActionWidth ? 2 : 1;
+  const rowHeight = Math.max(READER_PLAYBACK_TARGET_VP, Math.ceil(fonts.actionLineHeight * scale));
+  const statusHeight = Math.max(STATUS_MIN_HEIGHT_VP, Math.ceil(fonts.statusLineHeight * scale));
+  const rows = 4 / columns;
+  return {
+    columns,
+    rowHeight,
+    statusHeight,
+    height: Math.max(PLAYBACK_MIN_HEIGHT_VP, rows * rowHeight + (rows - 1) * gap +
+      statusHeight + READER_ISLAND_PLAYBACK_STATUS_GAP + 2 * READER_ISLAND_PLAYBACK_INSET_Y),
+  };
+}
+
 export const READER_TTS_CONFIG_BODY_GAP = 6;
 export const READER_TTS_CONFIG_BODY_HORIZONTAL_PADDING = 8;
 export const READER_TTS_CONFIG_BODY_TOP_PADDING = 4;
@@ -10,7 +57,6 @@ export const READER_TTS_CONFIG_CHOICE_GAP = 10;
 export const READER_TTS_CONFIG_CHOICE_PAD_X = 12;
 export const READER_TTS_CONFIG_VOICE_BADGE_WIDTH = 34;
 
-const TTS_CONFIG_TARGET_SIZE_VP = 44;
 const TTS_CONFIG_MARGIN_X = 16;
 const TTS_CONFIG_MARGIN_Y = 12;
 const TTS_CONFIG_ANCHOR_GAP = 4;
@@ -22,8 +68,8 @@ export function readerTtsConfigViewport(metrics: ReaderWindowMetricsSnapshot, pr
   const footprint = readerOverlayPanel(safe, preferredWidth, 0, 'bottom');
   const rect = host === undefined && metrics.keyboardArea.visible ?
     readerOverlayViewport(metrics, undefined, undefined, footprint) : safe;
-  const marginX = Math.min(TTS_CONFIG_MARGIN_X, Math.max(0, (rect.width - TTS_CONFIG_TARGET_SIZE_VP) / 2));
-  const marginY = Math.min(TTS_CONFIG_MARGIN_Y, Math.max(0, (rect.height - TTS_CONFIG_TARGET_SIZE_VP) / 2));
+  const marginX = Math.min(TTS_CONFIG_MARGIN_X, Math.max(0, (rect.width - READER_PLAYBACK_TARGET_VP) / 2));
+  const marginY = Math.min(TTS_CONFIG_MARGIN_Y, Math.max(0, (rect.height - READER_PLAYBACK_TARGET_VP) / 2));
   return new ReaderRectVp(rect.left + marginX, rect.top + marginY,
     Math.max(0, rect.width - 2 * marginX), Math.max(0, rect.height - 2 * marginY));
 }
@@ -81,7 +127,7 @@ export function readerTtsConfigPanelLayout(viewport: ReaderRectVp, preferredWidt
   const rect = readerOverlayPanel(viewport, preferredWidth, budget.panelHeight, placement, anchor, TTS_CONFIG_ANCHOR_GAP);
   const interior = Math.max(0, rect.height - 2 * budget.borderWidth);
   const splitBodyHeight = interior - budget.headerHeight - budget.footerHeight;
-  const compact = splitBodyHeight < Math.min(TTS_CONFIG_TARGET_SIZE_VP, budget.bodyHeight);
+  const compact = splitBodyHeight < Math.min(READER_PLAYBACK_TARGET_VP, budget.bodyHeight);
   const bodyHeight = compact ? interior : splitBodyHeight;
   return { rect, headerHeight: budget.headerHeight, bodyHeight, compact, scrollRequired: rect.height < budget.panelHeight };
 }

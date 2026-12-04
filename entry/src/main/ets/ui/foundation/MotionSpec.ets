@@ -120,7 +120,7 @@ const ENTRIES: MotionSpecEntry[] = [
   { id: 'reader.panel.full.incoming', durationMs: 330, curve: Curve.EaseOut },
   { id: 'reader.panel.full.outgoing', durationMs: 150, curve: curves.cubicBezierCurve(0.45, 0, 0.55, 1) },
   // The independent capsule exit uses this clock. The physical launch
-  // sequence is authored by ReaderSessionLaunchTimeline.
+  // sequence is authored by ReaderSessionLaunchPresentation.
   { id: 'reader.session.capsule.exit', durationMs: 200, curve: Curve.EaseOut },
   // Page turns use ReaderPageSettlementTimeline / Native motion directly.
   // Their distance/velocity clock must not acquire an implicit second animation.

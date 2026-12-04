@@ -1,3 +1,25 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
+import type { UIContext } from '@ohos.arkui.UIContext';
+import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
+import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
+import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
+import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
+import type { ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
+import type { ReaderReadingChapterAcquisitionHost } from './ReaderReadingChapterAcquisitionHost';
+import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
+import type { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
+import type { ReaderReadingNavigationHost } from './ReaderReadingNavigationHost';
+import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
+import type { ReaderReadingMountHost } from './ReaderReadingMountHost';
+import type { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
+import type { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
+import type { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
+import type { ReaderReadingSpeechHost } from './ReaderReadingSpeechHost';
+import type { ReaderReadingSurfaceHost } from './ReaderReadingSurfaceHost';
+import type {
+  ReadingChromeRenderSnapshot, ReadingChromeRenderUpdate, ReadingPageTurnRenderSnapshot,
+  ReadingPageTurnRenderUpdate, ReadingSessionRenderSnapshot, ReadingSessionRenderUpdate,
+} from './ReadingRenderSnapshots';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
 import type { ReadingEntryHydrationCoordinator } from '../application/ReadingEntryHydrationCoordinator';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
@@ -9,7 +31,6 @@ import type { ReaderControlSessionState } from './ReaderControlSessionState';
 import type { ReaderNativeParagraphRecipe } from './ReaderNativeParagraph';
 import type { ReaderPageTurnDirection, ReaderPageTurnOutcome } from './ReaderPageGestureState';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
 
 export interface ReaderRetainedChapterFrame {
@@ -74,4 +95,39 @@ export interface ReaderReadingSurfaceHostPort {
   refreshContinuousImageFragment(image: ReadingSessionImage): boolean;
   continuousTtsHighlight(renderRevision: number): ReaderContinuousHighlight | undefined;
   performContinuousPageTurn(direction: ReaderPageTurnDirection, viewportFraction?: number): ReaderPageTurnOutcome;
+}
+
+/** Accesses published navigation state and live owners at the time of each action. */
+export interface ReaderReadingNavigationPorts {
+  sourceId: () => string;
+  bookId: () => string;
+  expandedLayout: () => boolean;
+  readerWindowMetricsRevision: () => number;
+  chromeState: () => ReadingChromeRenderSnapshot;
+  pageTurnProjection: () => ReadingPageTurnRenderSnapshot;
+  sessionStatus: () => ReadingSessionRenderSnapshot;
+  publishChromeState: (update: ReadingChromeRenderUpdate) => void;
+  publishPageTurnProjection: (update: ReadingPageTurnRenderUpdate) => void;
+  publishSessionStatus: (update: ReadingSessionRenderUpdate) => void;
+  publishPresentationPhase: (phase: ReadingPhase) => void;
+  uiContext: () => UIContext;
+  mountHost: () => ReaderReadingMountHost;
+  turnRuntime: () => ReaderPageTurnRuntimeHost;
+  measuredPage: () => ReaderMeasuredPagePublication;
+  surface: () => ReaderReadingSurfaceHost;
+  preferences: () => ReaderReadingPreferencesHost;
+  auxiliarySession: () => ReaderAuxiliarySessionHost;
+  navigation: () => ReaderReadingNavigationHost;
+  chapterSelectionToken: () => number;
+  advanceChapterSelectionToken: () => number;
+  directoryOps: () => ReaderControlDirectoryOperationsHost;
+  chapterPresentation: () => ReaderReadingChapterPresentationHost;
+  acquisition: () => ReaderReadingChapterAcquisitionHost;
+  firstPageAdmission: () => ReaderReadingMeasurementAdmissionHost;
+  controlInteraction: () => ReaderReadingControlInteractionHost;
+  speech: () => ReaderReadingSpeechHost;
+  playback: () => ReaderReadingPlaybackFlowHost;
+  readingProgress: () => ReaderReadingProgressHost;
+  paneWidthHint: () => number;
+  paneHeightHint: () => number;
 }

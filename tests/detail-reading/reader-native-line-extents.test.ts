@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ReaderNativeLineExtents } from '../../entry/src/main/ets/features/reading/ui/ReaderNativeLineExtents.ts';
+import { ReaderNativeLineExtents } from '../../entry/src/main/ets/features/reading/application/ReadingMeasuredLineTraversal.ts';
 
 test('progressively measured forward and reverse page spans read each shaped line once', () => {
   const count = 512;

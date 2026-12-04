@@ -1,3 +1,4 @@
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type {
   LocalReadingDownloadState,
   LocalReadingProgressState,
@@ -19,7 +20,7 @@ import type {
 } from './ReadingRenderSnapshots';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { resolveReadingChapterOpeningAnchor } from '../application/ReadingChapterOpening';
-import { ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
+import { ReadingPaginationPrefix, type ReadingPaginationKey, type ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
 import type { HarmonySmartGestureHost } from '../application/ReadingPlatformBridge';
 import type { ReaderProgressProducerHost } from '../application/ReaderProgressProducerHost';
 import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
@@ -37,9 +38,9 @@ import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
-import type { ReaderPageTurnPresentation } from './ReaderPageTurnPresentation';
+import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
 import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnPreparationHost';
+import type { ReaderPageTurnPreparationHost } from './ReaderPageTurnRuntimeHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderReadingPageChromeHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingChapterPresentationHost } from './ReaderReadingChapterPresentationHost';
@@ -78,7 +79,6 @@ import type { InitialReadingOpenRequest, InitialReadingSelection, InitialReading
 import { ReadingInteractiveChapterPreparation, type ReadingNearEndCatalogRequest } from '../application/ReadingInteractiveChapterPreparation';
 import { InitialReadingToc, type ParagraphRange } from '../application/ReadingMeasurementFacts';
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
-import type { ReadingPaginationKey, ReadingPaginationPrefixObservation } from '../application/ReadingPaginationIndex';
 import type { ReadingSessionSource } from '../application/ReadingSessionContracts';
 import { LocalBookImportGateway as LocalBookImportController } from '../../../app/services/LocalBookImportService';
 import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
@@ -89,7 +89,6 @@ import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmark
 import { readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';
 import { readingEntryHandoff, ReaderRetainedPageInput, retainConfirmedReadingPage } from '../presentation/ReaderRetainedPresentationHost';
 import { readerAppearanceSnapshotFontFamily } from './ReaderAppearanceRenderStyle';
-import type { PhysicalReadingPage } from './ReadingMeasurementModels';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 
 export interface ReaderReadingMountRoute {
